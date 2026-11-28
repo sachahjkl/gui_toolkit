@@ -5,6 +5,12 @@
   # git and gh are the system's (gh with its own login).
   description = "gui_toolkit: a fast, native, immediate-mode GUI toolkit in Odin";
 
+  # The binary cache that the CI fills: nix run and nix develop download what it already built.
+  nixConfig = {
+    extra-substituters = ["https://cache.froment.software"];
+    extra-trusted-public-keys = ["homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg="];
+  };
+
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
     git-hooks = {
