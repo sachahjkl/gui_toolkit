@@ -33,7 +33,7 @@ clipboard_sequence :: proc() -> u32 { return sync.atomic_load(&clip.seq) }
 // connection (no window yet, offscreen), the store.
 clipboard_formats :: proc() -> Clipboard_Formats {
 	if wlc.display != nil {
-		if wlc.data_source != nil { return clip_store_formats() }
+		if wl_owns_clipboard() { return clip_store_formats() }
 		if wlc.offer != nil { return clipboard_formats_from_mimes(wlc.offer_mimes[:]) }
 		return {}
 	}

@@ -102,10 +102,10 @@ Wl_Message :: struct {
 @(private = "file") WL_SEAT_VERSION :: 5   // (its events, capabilities and name, are the same up to 10)
 
 // How long a capture may take before it is given up: a compositor that never answers must not hold the worker.
-@(private = "file") CAPTURE_TIMEOUT :: 5 * time.Second
+@(private = "file") CAPTURE_TIMEOUT :: 15 * time.Second
 // How long a round trip may take. A compositor answers one at once; one that does not (its side of the connection
 // gone, or stuck) held the worker for good with wl_display_roundtrip, and every capture after it with the worker.
-@(private = "file") ROUNDTRIP_TIMEOUT :: 2 * time.Second
+@(private = "file") ROUNDTRIP_TIMEOUT :: 5 * time.Second
 @(private = "file") WL_DISPLAY_SYNC :: 0
 
 @(private)
@@ -772,6 +772,22 @@ wl_pointer :: proc(st: ^Wl_State) -> (at: [2]i32, output: u64, ok: bool) {
 		st.pointer = l.proxy_marshal_flags(st.seat, WL_SEAT_GET_POINTER, l.pointer_interface, l.proxy_get_version(st.seat), 0, nil)
 		if st.pointer == nil { return }
 	}
+	// Tear down temporary cursor sessions right after reading the pointer: leaving them alive while the capture
+	// connection sleeps lets cursor-motion events fill the unread Wayland socket buffer until the compositor drops it.
+	defer {
+		for o in st.outputs {
+			if o.cursor_session != nil {
+				l.proxy_marshal_flags(o.cursor_session, CURSOR_SESSION_DESTROY, nil, l.proxy_get_version(o.cursor_session), WL_MARSHAL_FLAG_DESTROY)
+				o.cursor_session = nil
+			}
+			if o.cursor_source != nil {
+				l.proxy_marshal_flags(o.cursor_source, SOURCE_DESTROY, nil, l.proxy_get_version(o.cursor_source), WL_MARSHAL_FLAG_DESTROY)
+				o.cursor_source = nil
+			}
+			o.cursor_in = false
+		}
+		if !st.broken { l.display_flush(st.display) }
+	}
 	for o in st.outputs { if o.cursor_session == nil { wl_cursor_session_of(st, o) } }
 	if !wl_roundtrip(st) { return }
 	// The cursor's picture may meet two outputs: the one whose buffer holds the hotspot is where the pointer is.
@@ -1360,7 +1376,7 @@ Wl_Stream :: struct {
 }
 
 // How long a stream's start waits for the compositor's constraints.
-@(private = "file") STREAM_OPEN_TIMEOUT :: 2 * time.Second
+@(private = "file") STREAM_OPEN_TIMEOUT :: 5 * time.Second
 
 @(private)
 wl_stream_open :: proc(st: ^Wl_State, stream: ^Stream) -> (err: Error) {
@@ -1680,11 +1696,18 @@ wl_dispatch_wait :: proc(st: ^Wl_State, wait: time.Duration, done: proc(data: ra
 		l.display_flush(d)
 		return true
 	}
-	l.display_flush(d)
+	if l.display_flush(d) < 0 && posix.errno() != .EAGAIN {
+		l.display_cancel_read(d)
+		return false
+	}
 	ms := i32(0)
 	if wait > 0 { ms = i32(max(time.duration_milliseconds(wait), 1)) }
 	p := posix.pollfd{fd = posix.FD(st.fd), events = {.IN}}
 	if posix.poll(&p, 1, ms) > 0 {
+		if p.revents & {.HUP, .ERR, .NVAL} != {} && .IN not_in p.revents {
+			l.display_cancel_read(d)
+			return false
+		}
 		if l.display_read_events(d) < 0 { return false }
 		return l.display_dispatch_pending(d) >= 0
 	}

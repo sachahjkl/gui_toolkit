@@ -12,7 +12,11 @@ import "core:math"
 // and kept with the outputs.
 pointer :: proc(s: ^Session) -> (at: [2]i32, output: u64, ok: bool) {
 	if s == nil || !revive(s) { return }
-	return platform_pointer(s)
+	at, output, ok = platform_pointer(s)
+	if !ok && s.streams == 0 && platform_broken(s) && revive(s) {
+		at, output, ok = platform_pointer(s)
+	}
+	return
 }
 
 // A point of a buffer (physical pixels, `size` its width and height before the turn) shown turned as `turn` says, on

@@ -38,6 +38,14 @@ Wl_Conn :: struct {
 	shm:        Wl_Proxy,
 	data_device_manager: Wl_Proxy,
 	data_device: Wl_Proxy,
+	// ext_data_control_manager_v1 (v1) or zwlr_data_control_manager_v1 (v2): lets clipboard_set publish even without
+	// keyboard focus (tray apps, OCR after overlay hide, copy right before closing an editor).
+	dc_tables:     [2]Wl_Data_Control_Tables,   // 0: ext_data_control_v1, 1: zwlr_data_control_v1
+	dc_globals:    [2]struct { name, version: u32 },
+	dc_proto:      int,                         // 0: ext, 1: wlr
+	dc_manager:    Wl_Proxy,
+	dc_device:     Wl_Proxy,
+	dc_source:     Wl_Proxy,
 	xdg_wm_base: Wl_Proxy,
 	decoration_manager: Wl_Proxy,
 	toplevel_drag_manager: Wl_Proxy, // xdg_toplevel_drag_manager_v1 (optional): a drag carries a window (Drag_Carry)
@@ -253,6 +261,7 @@ wl_connect_now :: proc() -> bool {
 			wl.data_device_interface, wl.proxy_get_version(wlc.data_device_manager), 0, nil, wlc.seat)
 		if wlc.data_device != nil { l.proxy_add_listener(wlc.data_device, &data_device_listener, nil) }
 	}
+	wl_data_control_init()
 	if wlc.ti_manager != nil && wlc.seat != nil {
 		wlc.text_input = wl.proxy_marshal_flags(wlc.ti_manager, ZWP_TI_MANAGER_GET_TEXT_INPUT,
 			&zwp_ti_iface, wl.proxy_get_version(wlc.ti_manager), 0, nil, wlc.seat)
@@ -312,6 +321,8 @@ registry_global :: proc "c" (data: rawptr, registry: Wl_Proxy, name: u32, iface:
 			wl.proxy_add_listener(wlc.seat, &seat_listener, nil)
 		}
 	case "wl_data_device_manager": wlc.data_device_manager = bind(name, wl.data_device_manager_interface, WL_DATA_DEVICE_MANAGER_VERSION, version)
+	case "ext_data_control_manager_v1":  wlc.dc_globals[0] = {name, version}
+	case "zwlr_data_control_manager_v1": wlc.dc_globals[1] = {name, version}
 	case "xdg_wm_base":   wlc.xdg_wm_base = bind(name, &xdg_wm_base_iface, XDG_WM_BASE_VERSION, version)
 	case "zxdg_decoration_manager_v1": wlc.decoration_manager = bind(name, &zxdg_decoration_manager_iface, 1, version)
 	case "zwp_text_input_manager_v3": wlc.ti_manager = bind(name, &zwp_ti_manager_iface, 1, version)

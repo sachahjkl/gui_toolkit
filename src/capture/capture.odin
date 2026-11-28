@@ -129,7 +129,13 @@ revive :: proc(s: ^Session) -> bool {
 outputs :: proc(s: ^Session) -> []Output {
 	strings_free_outputs(s)
 	clear(&s.outputs)
-	if revive(s) { platform_outputs(s) }
+	if !revive(s) { return s.outputs[:] }
+	platform_outputs(s)
+	if s.streams == 0 && platform_broken(s) && revive(s) {
+		strings_free_outputs(s)
+		clear(&s.outputs)
+		platform_outputs(s)
+	}
 	return s.outputs[:]
 }
 
@@ -137,12 +143,23 @@ outputs :: proc(s: ^Session) -> []Output {
 windows :: proc(s: ^Session) -> []Window {
 	strings_free_windows(s)
 	clear(&s.windows)
-	if revive(s) { platform_windows(s) }
+	if !revive(s) { return s.windows[:] }
+	platform_windows(s)
+	if s.streams == 0 && platform_broken(s) && revive(s) {
+		strings_free_windows(s)
+		clear(&s.windows)
+		platform_windows(s)
+	}
 	return s.windows[:]
 }
 
 // Whether `windows` says where each window is: a region can then be framed on the window under the pointer.
-windows_have_rects :: proc(s: ^Session) -> bool { return revive(s) && platform_windows_have_rects(s) }
+windows_have_rects :: proc(s: ^Session) -> bool {
+	if !revive(s) { return false }
+	if platform_windows_have_rects(s) { return true }
+	if s.streams == 0 && platform_broken(s) && revive(s) { return platform_windows_have_rects(s) }
+	return false
+}
 
 // The order of the channels of the frames `output`, `window` and `desktop` give from now on: B, G, R, A (the
 // default: the systems' own) or R, G, B, A (what a texture, a PNG encoder or a clipboard takes). Asked here, the
@@ -161,7 +178,11 @@ cursor_support :: proc(s: ^Session) -> bool { return s != nil && backend_draws_c
 // One output's picture.
 output :: proc(s: ^Session, id: u64, allocator := context.allocator) -> (f: Frame, err: Error) {
 	if !revive(s) { return {}, .Failed }
-	f = platform_output(s, id, allocator) or_return
+	f, err = platform_output(s, id, allocator)
+	if err != .None && s.streams == 0 && platform_broken(s) && revive(s) {
+		f, err = platform_output(s, id, allocator)
+	}
+	if err != .None { return }
 	frame_order_set(&f, s.order)
 	return
 }
@@ -169,7 +190,11 @@ output :: proc(s: ^Session, id: u64, allocator := context.allocator) -> (f: Fram
 // One window's picture, its own content (what is over it is not in it). .Unsupported where the backend cannot.
 window :: proc(s: ^Session, id: u64, allocator := context.allocator) -> (f: Frame, err: Error) {
 	if !revive(s) { return {}, .Failed }
-	f = platform_window(s, id, allocator) or_return
+	f, err = platform_window(s, id, allocator)
+	if err != .None && s.streams == 0 && platform_broken(s) && revive(s) {
+		f, err = platform_window(s, id, allocator)
+	}
+	if err != .None { return }
 	frame_order_set(&f, s.order)
 	return
 }
@@ -178,7 +203,11 @@ window :: proc(s: ^Session, id: u64, allocator := context.allocator) -> (f: Fram
 // output, transparent). What a region is cut from, and what a selection is drawn over.
 desktop :: proc(s: ^Session, allocator := context.allocator) -> (f: Frame, err: Error) {
 	if !revive(s) { return {}, .Failed }
-	f = platform_desktop(s, allocator) or_return
+	f, err = platform_desktop(s, allocator)
+	if err != .None && s.streams == 0 && platform_broken(s) && revive(s) {
+		f, err = platform_desktop(s, allocator)
+	}
+	if err != .None { return }
 	frame_order_set(&f, s.order)
 	return
 }
