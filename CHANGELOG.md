@@ -5,6 +5,22 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.370.2] - 2026-11-28 13:38
+
+### Added
+- **Per-tab close button and middle-click close on stacked view tabs.** The active tab of a stacked view panel now has
+its own close cross, and middle-clicking any view tab closes only that view while keeping the rest of the stack open.
+Also adds breathing room after a closed non-empty `debug.section` when an outer-depth item follows.
+
+### Fixed
+- **Palette items in Recent are no longer duplicated below.** When a command or session appears under Recent, it is
+omitted from the list underneath so each entry appears at most once (and remaining items of a single-source list get
+their source heading instead of merging into Recent).
+- **Tabs no longer waste side padding before truncating words.** `ui.tabs` and `ui.tabs_ex` previously combined a 1 em
+spacer with the label's own `text_pad` on both sides (about 3 em of empty padding per tab). Tabs now use a single
+tight side inset (0.45 em in dense strips such as the debug window, 0.7 em elsewhere) with `text_pad = 0`, leaving
+more room for tab titles.
+
 ## [0.370.1] - 2026-11-28 12:08
 
 ### Fixed
@@ -5335,6 +5351,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.370.2]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.370.2
 [0.370.1]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.370.1
 [0.370.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.370.0
 [0.369.1]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.369.1
