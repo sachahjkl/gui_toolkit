@@ -2,6 +2,10 @@
 
 ## Now
 
+- **A faster renderer.** GPU timings per pass, then eight steps: the damage handed to the system, large shapes
+  split, hidden pixels skipped, a glyph cache for small text, a cheaper large blur, only changed shapes uploaded, compute
+  tiles for dense paths, and the latency checked. Less power and fewer dropped frames on large screens. Intent:
+  [src/md/infrastructure/render-efficiency.md](src/md/infrastructure/render-efficiency.md).
 - **Wren on the toolkit's licence card.** Wren shows `ui.licence_card` and the shop's thank-you page, as every other
   program does since this toolkit version, and drops its `about_card*.odin` and its card shaders: one card. Intent:
   [src/md/features/licence-card.md](src/md/features/licence-card.md).
