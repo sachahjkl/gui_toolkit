@@ -5,6 +5,18 @@ project's site from its own sources, and checks them in a real browser. The tool
 Tower's (`ocntools site build`) and Wren's documentation (its `docsite` tool). A project gives its names, address and
 colours (`Meta`, `Docs`), its home page as the template (`site/index.html`), its CHANGELOG.md and its documents (`docs/`).
 
+## Less text
+
+A program's home page shows; it does not explain. It holds:
+
+- the name and the short label of the program;
+- one download or install line per system;
+- screenshots, with captions of a few words;
+- if needed, short cards: a title and one line each, for facts that the screenshots do not show.
+
+Do not write stories, scenarios, design rationale or long explanations of features. These go in the README, the
+documentation or the intent folder.
+
 ## The changelog's pages
 
 `build_changelog(site, out, {changes, version_mark, downloads, meta})` copies the folder `site` to `out`, then writes:

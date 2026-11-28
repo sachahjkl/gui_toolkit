@@ -100,7 +100,6 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
 .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 28px; margin-bottom: 72px; }
 .gallery figcaption { text-align: left; }
 .gallery figcaption strong { display: block; color: var(--text); font: 700 0.98rem var(--mono); margin-bottom: 2px; }
-.gallery figcaption .what { display: block; color: var(--weak); }
 .gallery figcaption .api { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-top: 6px; }
 .gallery figcaption .api a { margin-left: auto; white-space: nowrap; }
 .gallery figcaption .api a::after { content: " \2192"; }

@@ -63,6 +63,7 @@ Apply these to every task, before you write code:
 - Every new function has its documentation (`docs/`), its test and a changelog fragment (see Changelog).
 - A new global needs a class in `tools/globals_allowed.txt`. Names and protocols fold by ASCII (`ascii.lower`); a Unicode fold
   is listed in `tools/unicode_case_allowed.txt`. The tests `tests/globals` and `tests/unicode_case` check both.
+- A program's website shows, it does not explain: name, install line, screenshots, one-line cards ([docs/site.md](docs/site.md#less-text)).
 - Automation is a command of `tools/tk`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.
 - Commits: author and committer `sachahjkl <sacha@sacha.house>`, no attribution trailer, no session link.
