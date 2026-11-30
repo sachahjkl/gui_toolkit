@@ -1,6 +1,7 @@
 package render
 
 import "core:fmt"
+import "core:math"
 import "core:time"
 import win "core:sys/windows"
 import "vendor:wgpu"
@@ -178,6 +179,18 @@ wgpu_present_sync :: proc(asked: u32, mode: wgpu.PresentMode) -> u32 {
 	return asked == 0 && mode == .Fifo ? 1 : asked
 }
 
+// Pure: projects `now_ns` onto the first vblank of the grid (`sync_ns` + k * period_ns) whose deadline (`lead_ns` before
+// the vblank) `now_ns` makes, then adds `sync_interval - 1` refreshes. Matches platform.jit_start.
+@(private)
+wgpu_present_shown_ns :: proc(sync_ns, now_ns: i64, period_ns, lead_ns: f64, sync_interval: u32) -> (shown_ns: i64, advance: u64) {
+	if period_ns <= 0 || sync_interval == 0 { return now_ns, 0 }
+	since := f64(now_ns - sync_ns) + lead_ns
+	k := since <= 0 ? u64(0) : u64(math.ceil(since / period_ns))
+	advance = k + u64(sync_interval - 1)
+	shown_ns = sync_ns + i64(f64(advance) * period_ns)
+	return
+}
+
 // A surface configured: what was counted of the one before says nothing about it (present_reset, on Direct3D 11).
 @(private)
 present_reset_wgpu :: proc(r: ^Renderer) {
@@ -209,11 +222,11 @@ wgpu_present_done :: proc(r: ^Renderer, now: time.Tick, vsync: bool) {
 	shown := now
 	index: u64
 	if ok && sync > 0 && p.period_ns > 0 {
-		// the first vblank after the present (a little margin for the GPU), then `interval - 1` more of them
-		since := f64(time.tick_diff(p.sync_tick, now)) + PRESENT_GPU_MARGIN_NS
-		k := since <= 0 ? 0 : u64(since / p.period_ns) + 1
-		shown._nsec = p.sync_tick._nsec + i64(f64(k + u64(sync - 1)) * p.period_ns)
-		index = refresh + k + u64(sync - 1)
+		// On Linux (counted), use the compositor lead learned from wp_presentation / Present; on Windows DWM, use the GPU margin.
+		lead := counted ? p.lead_ns : PRESENT_GPU_MARGIN_NS
+		shown_ns, adv := wgpu_present_shown_ns(p.sync_tick._nsec, now._nsec, p.period_ns, lead, sync)
+		shown._nsec = shown_ns
+		index = refresh + adv
 	} else if ok {
 		index = refresh + u64(max(f64(time.tick_diff(p.sync_tick, now)), 0) / max(p.period_ns, 1))
 	}

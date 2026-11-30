@@ -398,6 +398,8 @@ frame_end :: proc(r: ^Renderer, vsync := true) {
 	}
 	when USE_WGPU { wgpu_frame_end(r, vsync) } else { d3d_frame_end(r, vsync) }
 	r.damage.building, r.damage.skip_present = false, false
+	// Clear any unconsumed timestamps (e.g. a frame whose present was skipped) so they never leak into a later frame.
+	r.present.input, r.present.read = {}, {}
 	if !r.first_present_noted && r.present.presents > 0 {
 		r.first_present_noted = true
 		first := base.start_mark("render: first frame shown")   // (the process's first: a later window prints no steps)

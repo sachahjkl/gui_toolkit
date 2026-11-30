@@ -865,6 +865,61 @@ an_animation_starts_its_frames_just_in_time :: proc(t: ^testing.T) {
 		platform.frame_cost_estimate(&c.cost), c.counts)
 }
 
+// Wayland, continuous pointer input: host feeds Event.stamp + read_at + continuous to the renderer so latency_summary
+// records real samples, and continuous input stays paced through host_pace (JIT + slot cap) instead of presenting
+// unpaced on every mouse move in Mailbox mode.
+@(test)
+input_to_present_latency_is_measured_and_paced :: proc(t: ^testing.T) {
+	if !wayland() { return }
+	context.allocator = runtime.heap_allocator()   // (the connection's state outlives a test)
+	s := Swinging{to = 1}
+	shared: host.Shared
+	h := new(host.Host)
+	defer free(h)
+	if !host.host_open(h, &shared, {title = "latency", size = {320, 200}}, swinging_build, &s) {
+		testing.expect(t, false, "the renderer starts (Vulkan: lavapipe on the virtual desktop)")
+		return
+	}
+	defer host.host_close(h)
+	host.host_show(h)
+	// Warm up until wp_presentation has learned vblank timing and Frame_Cost has enough samples.
+	warm := time.tick_now()
+	for time.duration_milliseconds(time.tick_since(warm)) < 600 {
+		host.hosts_wait({h})
+		host.host_frame(h)
+	}
+	render.set_latency_probe(&shared.r, true)
+	render.latency_reset(&shared.r)
+	jit_before, late_before := h.pacer.just_in_time, h.pacer.just_in_time_late
+	presents_before, shown_before, missed_before := render.present_totals(&shared.r)
+	// Drive continuous pointer input for 1 second (what a mouse moving over the window sends).
+	frames := 0
+	start := time.tick_now()
+	for time.duration_milliseconds(time.tick_since(start)) < 1000 {
+		x := f32(20 + (frames * 7) % 280)
+		platform.inject_event(h.win, {kind = .Mouse_Move, pos = {x, 80}})
+		host.hosts_wait({h})
+		host.host_frame(h)
+		frames += 1
+	}
+	sum := render.latency_summary(&shared.r)
+	presents_after, shown_after, missed_after := render.present_totals(&shared.r)
+	jit := h.pacer.just_in_time - jit_before
+	late := h.pacer.just_in_time_late - late_before
+	v, _ := platform.vblank_timing(platform.native_surface_handles(h.win))
+	log.infof(
+		"wayland latency (1 s continuous pointer): frames=%d presents=%d shown=%d missed=%d jit=%d late=%d lead=%.2f ms | samples=%d (with_input=%d/%d) period=%.2f ms | wait p50=%.2f work p50=%.2f present p50=%.2f scan p50=%.2f total p50=%.2f p95=%.2f max=%.2f ms",
+		frames, presents_after - presents_before, shown_after - shown_before, missed_after - missed_before,
+		jit, late, v.lead_ns / 1e6,
+		sum.samples, sum.with_input, sum.frames, sum.period_ms,
+		sum.wait.p50, sum.work.p50, sum.present.p50, sum.scan.p50, sum.total.p50, sum.total.p95, sum.total.max)
+	testing.expectf(t, sum.samples > 0, "latency probe recorded input samples (got %d)", sum.samples)
+	testing.expectf(t, sum.work.p50 > 0 && sum.total.p50 > 0, "measured work %.2f ms and total %.2f ms", sum.work.p50, sum.total.p50)
+	// Paced to the 60 Hz virtual output (not unpaced 200+ fps on Mailbox).
+	testing.expectf(t, frames <= 80, "continuous pointer input stayed paced at ~60 Hz (got %d frames in 1 s)", frames)
+	testing.expectf(t, jit + late > 0, "continuous pointer input used JIT timing (%d jit, %d late)", jit, late)
+}
+
 @(test)
 the_display_server_says_when_pictures_are_shown :: proc(t: ^testing.T) {
 	if desktop() == "" { return }

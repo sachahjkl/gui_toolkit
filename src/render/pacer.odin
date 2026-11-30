@@ -53,7 +53,7 @@ pace_frame :: proc(p: ^Pacer, r: ^Renderer, w: ^platform.Window, idled := false,
 	latency := 1
 	if inner {
 		at_once = platform.cadence_inner_frame(&p.cadence, resized, p.presented, time.tick_now()._nsec)
-		if at_once { latency = 2 } else if !p.slot_held { p.slot_held = wait_for_frame(r) }
+		if at_once { latency = 2 } else if !p.slot_held { p.slot_held = wait_frame_slot(r, w) }
 	} else {
 		// (the screen's vblanks, for the start just in time: unknown, the frame waits for its slot alone)
 		in_ := platform.Cadence_Inputs{
@@ -67,7 +67,9 @@ pace_frame :: proc(p: ^Pacer, r: ^Renderer, w: ^platform.Window, idled := false,
 		at_once, latency = d.present_at_once, d.latency
 		if d.just_in_time { p.just_in_time += 1 }
 		if d.just_in_time_late { p.just_in_time_late += 1 }
-		if d.wait_swap_chain && !p.slot_held { p.slot_held = wait_for_frame(r) }
+		// wait_frame_slot pumps and timestamps input during the latency wait on Windows, and avoids acquiring a wgpu
+		// swap chain image before wait_slot sleeps for the JIT window on Linux.
+		if d.wait_swap_chain && !p.slot_held { p.slot_held = wait_frame_slot(r, w) }
 		// No frame before its slot: on a screen that does not hold the app back, a 1 kHz mouse made 430 frames a second. After
 		// the swap chain, and only what is left: the decision is made just after the last present, always early, and a screen
 		// that paces the app has by now passed the slot. Slept before, the two waits add up (60 Hz: 40 frames a second).

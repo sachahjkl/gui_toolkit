@@ -294,3 +294,25 @@ composite bilinear read, which both paths share when `scale < 1`):
   - Added `render.present_damage_last` and verified the full damage-to-present pipeline in headless offscreen tests (`src/render/present_test.odin`) plus a Windows fake-`ISwapChain1` `Present1` recorder test (`src/render/present_d3d_test.odin`).
   - Did not add shadowed `wl_surface.damage_buffer` calls before `wgpu.SurfacePresent`; Wayland/X11 incremental present waits on `wgpu-native` exposing `VK_KHR_incremental_present`.
   - **Pending GPU measure:** DWM composition bandwidth and frame-time delta on a Windows GPU machine (this server has no GPU).
+
+### Step 8 — Input to screen as late as possible (latency)
+
+- **Audit against `vblank.md` and `frame-latency-object.md`:**
+  - The core machinery was already built and tested: DXGI frame-latency object debt tracking (`present.odin`, `present_windows.odin`, `latency_object_test.odin`), Wayland `wp_presentation` and X11 `Present` vblank + lead learning (`window_wl_linux.odin`, `x11_ext_linux.odin`, `vblank.odin`), and `jit_start` (`platform/pacing.odin`).
+  - Four real gaps remained in the live path:
+    1. `render.pace_frame` (`src/render/pacer.odin:56,70`) called `wait_for_frame(r)` instead of `wait_frame_slot(r, w)` (`wait_frame_slot` had zero callers). On Windows this waited with `WaitForSingleObjectEx` without pumping/stamping input; on WebGPU it called `wgpu_ensure_frame` (`SurfaceGetCurrentTexture`) before `wait_slot` slept for the JIT window and before `poll_events` saw resizes.
+    2. `gt:host` (`src/host/host.odin:493`) called only `render.mark_input(r)` and never called `set_frame_input` (with `Event.stamp`), `set_frame_read`, or `set_frame_continuous`. Because `d.read` was always 0, `render.latency_summary` and `devtools` metrics recorded 0 samples in every `gt:host` program; because `p.continuous` was always false, `present_totals.missed` was always 0 on every backend. Skipped partial frames (`skip_present`) also left `p.input` / `p.read` stale.
+    3. On Wayland (`.Mailbox`, `host_present_free == true`), when input arrived while `wl_surface.frame` was pending, `host_frame` (`src/host/host.odin:401,415`) skipped `host_pace` and then flipped `shown = true` after `poll_events`, presenting continuous pointer input unpaced and bypassing `jit_start`.
+    4. `wgpu_present_done` (`src/render/wgpu_present.odin:198`) projected `Displayed_Frame.shown` with hardcoded `PRESENT_GPU_MARGIN_NS` (0.5 ms) instead of the learned compositor lead `p.lead_ns` on Linux (`counted == true`).
+- **Changes:**
+  - Switched `render.pace_frame` to `wait_frame_slot(r, w)`.
+  - Updated `host_frame` / `host_picture` (`src/host/host.odin`) to drop the pending frame callback before `host_pace` when `events_waiting(h.win)` is true on a non-blocking surface, feed earliest user-input `Event.stamp` (`set_frame_input`), post-poll `read_at` (`set_frame_read`), and `set_frame_continuous(r, h.paced && !h.rested)`.
+  - Cleared unconsumed `r.present.input` / `r.present.read` at the end of `render.frame_end` (`src/render/api.odin`).
+  - Updated `wgpu_present_done` (`src/render/wgpu_present.odin`) to project `shown` with `p.lead_ns` when `counted == true` via pure `wgpu_present_shown_ns`.
+- **Headless measures (workhorse, Mesa lavapipe Vulkan, headless `sway` 60 Hz output, `tests/linux_desktop`):**
+  - Before: `render.latency_summary` returned `samples = 0` on every `gt:host` program; `present_totals.missed` was always 0; `an_animation_starts_its_frames_just_in_time` (2 s): 120 frames, 100 JIT, 12 late, 118 shown.
+  - After:
+    - `an_animation_starts_its_frames_just_in_time` (2 s): 119 frames, 99 JIT, 12 late, 117 shown, 0 missed.
+    - `input_to_present_latency_is_measured_and_paced` (1 s continuous pointer motion): 50 frames, 50 presents, 50 shown (0 discarded, 0 missed), 50 JIT / 0 late, 50/50 latency samples recorded; stages p50: `wait` 0.00 ms, `work` 0.34 ms, `present` 0.50 ms, `scan` 6.15 ms, `total` p50 7.00 ms / p95 14.46 ms / max 15.65 ms (under one refresh).
+    - Under heavy CPU load (load average 22.6): 52 frames, 52 presents, 52 shown, 49 JIT / 3 late, `work` p50 0.50 ms, `present` p50 5.77 ms, `scan` p50 9.78 ms, `total` p50 16.04 ms / p95 30.71 ms.
+  - **Pending GPU measure:** Windows D3D11 + real Wayland/X11 GPU input-to-screen latency (`RENDER_PROBE` / `latency_summary`) on hardware (this server has no GPU).

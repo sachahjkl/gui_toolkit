@@ -397,6 +397,12 @@ host_frame :: proc(h: ^Host, inner := false) {
 		platform.frame_shown_forget(h.win)
 		pending = false
 	}
+	// Input arrived while waiting for the compositor's frame callback on a non-blocking surface (Wayland Mailbox):
+	// drop the callback before pacing so host_pace runs JIT and slot caps instead of presenting unpaced after poll_events.
+	if pending && free && platform.events_waiting(h.win) {
+		platform.frame_shown_forget(h.win)
+		pending = false
+	}
 	shown := !pending
 	at_once := shown ? host_pace(h, inner) : false
 	if h.paced && !inner { host_steps(h) }
@@ -404,6 +410,7 @@ host_frame :: proc(h: ^Host, inner := false) {
 	h.slept = false
 	if h.before_input != nil { h.before_input(h) }
 	events := platform.poll_events(h.win, false)
+	read_at := time.tick_now()
 	if h.close_asked != nil && platform.is_closed(h.win) {
 		platform.cancel_close(h.win)
 		kept := make([dynamic]platform.Event, 0, len(events), context.temp_allocator)
@@ -420,7 +427,7 @@ host_frame :: proc(h: ^Host, inner := false) {
 	_ = platform.take_paint_request(h.win)
 	if platform.is_closed(h.win) { return }
 	ui.use(&h.state)   // (a frame of another window may have run in that call)
-	host_picture(h, events, at_once, shown)
+	host_picture(h, events, read_at, at_once, shown)
 	if h.after_frame != nil { h.after_frame(h) }
 	// (the windows of its views: opened, shown, closed between two frames, then their frames, after this one's)
 	if !inner { host_views_frames(h) }
@@ -484,16 +491,37 @@ host_pace :: proc(h: ^Host, inner: bool) -> (at_once: bool) {
 	return render.pace_frame(&h.pacer, &h.shared.r, h.win, idled = h.slept, dragging = dragging, inner = inner)
 }
 
+// Earliest timestamp among user input events in this batch (zero: none).
+@(private = "file")
+host_input_stamp :: proc(events: []platform.Event) -> (earliest: time.Tick) {
+	for e in events {
+		if e.stamp._nsec == 0 { continue }
+		#partial switch e.kind {
+		case .Key_Press, .Key_Release, .Text, .Mouse_Move, .Mouse_Press, .Mouse_Release,
+		     .Scroll, .Pointer_Down, .Pointer_Move, .Pointer_Up, .Hotkey:
+			if earliest._nsec == 0 || e.stamp._nsec < earliest._nsec { earliest = e.stamp }
+		}
+	}
+	return
+}
+
 @(private = "file")
 // `shown`: the last picture was shown (else this frame reads and builds, and draws nothing).
-host_picture :: proc(h: ^Host, read: []platform.Event, at_once, shown: bool) {
+host_picture :: proc(h: ^Host, read: []platform.Event, read_at: time.Tick, at_once, shown: bool) {
 	sh := h.shared
 	r := &sh.r
 	render.surface_scope(r, &h.surface)
-	render.mark_input(r)
 	events := read
 	if len(events) > 0 { host_settle(h) }
 	if h.still != nil && h.still(h, events) { return }
+	if first := host_input_stamp(read); first._nsec != 0 {
+		// Preserve the earliest stamp if a prior frame was held waiting for the compositor's word.
+		if r.present.input._nsec == 0 || first._nsec < r.present.input._nsec { render.set_frame_input(r, first) }
+		render.set_frame_read(r, read_at)
+	} else if r.present.input._nsec != 0 {
+		render.set_frame_read(r, read_at)
+	}
+	render.set_frame_continuous(r, h.paced && !h.rested)
 	if h.input != nil { events = h.input(h, events) }
 	size := Vec2{f32(h.win.size.x), f32(h.win.size.y)}
 	now := ui.now_ms()
