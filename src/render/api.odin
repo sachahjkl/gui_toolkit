@@ -208,7 +208,10 @@ resize :: proc(r: ^Renderer, size: [2]int) {
 // renderer with a window (use `resize`). False: the new target could not be made (the old one is kept).
 resize_offscreen :: proc(r: ^Renderer, size: [2]int) -> bool {
 	if size.x <= 0 || size.y <= 0 || size == r.size { return size == r.size }
-	when USE_WGPU { return wgpu_resize_offscreen(r, size) } else { return d3d_resize_offscreen(r, size) }
+	ok: bool
+	when USE_WGPU { ok = wgpu_resize_offscreen(r, size) } else { ok = d3d_resize_offscreen(r, size) }
+	if ok { r.present.presented_full = false }
+	return ok
 }
 
 // Whether the renderer draws into an offscreen target (init_offscreen), not a window's swap chain or surface.

@@ -74,6 +74,7 @@ Damage_State :: struct {
 	target_rtv:   ^d3d11.IRenderTargetView,
 	target_size:  [2]int,
 	target_ready: bool,                       // it holds the last frame
+	copied_partial: bool,                     // only the dirty rects were copied to frame_tex (d3d_damage_show)
 	clear_tex:    ^d3d11.ITexture2D,          // a texture of the clear color, copied into the region
 	clear_rtv:    ^d3d11.IRenderTargetView,
 	clear_size:   [2]int,

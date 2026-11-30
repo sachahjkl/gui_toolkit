@@ -82,7 +82,9 @@ capture_pending :: proc(r: ^Renderer) -> bool { return r.capture.requested || r.
 capture_copy :: proc(r: ^Renderer) {
 	c := &r.capture
 	c.requested = false
-	if r.frame_tex == nil || r.lost { c.failed = true; return }
+	// When only dirty rects were copied to back buffer 0 before Present1, the kept target holds the complete frame.
+	src := r.damage.copied_partial && r.damage.target_ready && r.damage.target != nil ? r.damage.target : r.frame_tex
+	if src == nil || r.lost { c.failed = true; return }
 	fw, fh := r.size.x, r.size.y
 	x, y, w, h := c.rect[0], c.rect[1], c.rect[2], c.rect[3]
 	if w <= 0 || h <= 0 { x, y, w, h = 0, 0, fw, fh }
@@ -91,7 +93,7 @@ capture_copy :: proc(r: ^Renderer) {
 	if x1 <= x0 || y1 <= y0 { c.failed = true; return }
 	c.got = {x0, y0, x1 - x0, y1 - y0}
 	desc: d3d11.TEXTURE2D_DESC
-	r.frame_tex->GetDesc(&desc)
+	src->GetDesc(&desc)
 	size := [2]int{c.got[2], c.got[3]}
 	if c.staging == nil || c.staging_size != size || c.format != desc.Format {
 		if c.staging != nil { c.staging->Release(); c.staging = nil }
@@ -103,7 +105,7 @@ capture_copy :: proc(r: ^Renderer) {
 		c.staging_size, c.format = size, desc.Format
 	}
 	box := d3d11.BOX{left = u32(x0), top = u32(y0), front = 0, right = u32(x1), bottom = u32(y1), back = 1}
-	r.ctx->CopySubresourceRegion(c.staging, 0, 0, 0, 0, r.frame_tex, 0, &box)
+	r.ctx->CopySubresourceRegion(c.staging, 0, 0, 0, 0, src, 0, &box)
 	c.pending = true
 }
 

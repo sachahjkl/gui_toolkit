@@ -44,3 +44,131 @@ wgpu_present_sync_follows_the_surface :: proc(t: ^testing.T) {
 	testing.expect_value(t, wgpu_present_sync(0, .Immediate), 0)
 	testing.expect_value(t, wgpu_present_sync(2, .Fifo), 2)
 }
+
+// Present1 dirty-rect planning enforces DXGI flip-model rules purely (no swap chain required).
+@(test)
+present_damage_plan_enforces_flip_model_rules :: proc(t: ^testing.T) {
+	bounds := [2]int{800, 600}
+	one := [?]Damage_Rect{{10, 20, 110, 80}}
+	// First present (or after resize / SetSourceSize) must be full-frame.
+	d := present_damage_plan(true, false, false, one[:], bounds)
+	testing.expect(t, !d.partial && !d.skipped && d.count == 0, "before first full present: full frame")
+
+	// Normal partial frame: exact rect forwarded.
+	d = present_damage_plan(true, true, false, one[:], bounds)
+	testing.expect(t, d.partial && !d.skipped && d.count == 1, "partial frame forwards rect")
+	testing.expect_value(t, d.rects[0], Damage_Rect{10, 20, 110, 80})
+
+	// Tearing forces full-frame present.
+	d = present_damage_plan(true, true, true, one[:], bounds)
+	testing.expect(t, !d.partial && d.count == 0, "tearing: full frame")
+
+	// No damage region (partial redraw off or frame reads itself) forces full-frame present.
+	d = present_damage_plan(false, true, false, one[:], bounds)
+	testing.expect(t, !d.partial && d.count == 0, "no region: full frame")
+
+	// Out-of-bounds rects are clamped to presented bounds; completely outside or empty rects are dropped.
+	mixed := [?]Damage_Rect{{-5, -10, 50, 40}, {900, 700, 950, 750}, {760, 580, 850, 650}, {20, 20, 20, 40}}
+	d = present_damage_plan(true, true, false, mixed[:], bounds)
+	testing.expect(t, d.partial && d.count == 2, "clamped and non-empty rects kept")
+	testing.expect_value(t, d.rects[0], Damage_Rect{0, 0, 50, 40})
+	testing.expect_value(t, d.rects[1], Damage_Rect{760, 580, 800, 600})
+
+	// All rects outside bounds collapse to a full present (never partial with count 0).
+	outside := [?]Damage_Rect{{800, 0, 900, 100}}
+	d = present_damage_plan(true, true, false, outside[:], bounds)
+	testing.expect(t, !d.partial && d.count == 0, "all outside: full frame")
+
+	// A single rect covering the whole presented bounds collapses to a full present.
+	whole := [?]Damage_Rect{{0, 0, 800, 600}}
+	d = present_damage_plan(true, true, false, whole[:], bounds)
+	testing.expect(t, !d.partial && d.count == 0, "whole frame rect: full present")
+}
+
+// End-to-end headless test: damage rectangles marked on a renderer flow through frame_submit into frame_end's present
+// damage record, obeying first-present, skip-empty, resize, scroll, tearing, and mode-off rules.
+@(test)
+headless_partial_frames_deliver_damage_rects_to_present :: proc(t: ^testing.T) {
+	r: Renderer
+	if !init_offscreen(&r, {320, 240}, warp = true) {
+		testing.expect(t, false, "offscreen renderer starts")
+		return
+	}
+	defer destroy(&r)
+	set_partial_redraw(&r, true)
+
+	insts := [?]Rect_Inst{{dst = {10, 10, 50, 50}, colors = {{1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}}}}
+	batches := [?]Batch{{clip = {0, 0, 320, 240}, first = 0, count = 1}}
+	frame := Frame_Data{insts = insts[:], batches = batches[:]}
+
+	// Frame 1: first frame after init must present full even when damage is marked.
+	frame_begin(&r, {0, 0, 0, 1})
+	damage_begin(&r)
+	damage_add(&r, {10, 10, 50, 50})
+	frame_submit(&r, frame)
+	frame_end(&r)
+	d := present_damage_last(&r)
+	testing.expect(t, !d.partial && !d.skipped, "first frame is full present")
+
+	// Frame 2: two disjoint dirty rects reach the present layer unchanged.
+	frame_begin(&r, {0, 0, 0, 1})
+	damage_begin(&r)
+	damage_add(&r, {8, 12, 48, 44})
+	damage_add(&r, {200, 150, 260, 190})
+	frame_submit(&r, frame)
+	frame_end(&r)
+	d = present_damage_last(&r)
+	testing.expect(t, d.partial && !d.skipped && d.count == 2, "two dirty rects reach present")
+	testing.expect_value(t, d.rects[0], Damage_Rect{8, 12, 48, 44})
+	testing.expect_value(t, d.rects[1], Damage_Rect{200, 150, 260, 190})
+
+	// Frame 3: empty damage skips present.
+	frame_begin(&r, {0, 0, 0, 1})
+	damage_begin(&r)
+	frame_submit(&r, frame)
+	frame_end(&r)
+	d = present_damage_last(&r)
+	testing.expect(t, d.skipped && !d.partial, "empty damage skips present")
+
+	// Frame 4: after resize, the first present at the new size must be full.
+	testing.expect(t, resize_offscreen(&r, {400, 300}), "offscreen resize succeeds")
+	frame_begin(&r, {0, 0, 0, 1})
+	damage_begin(&r)
+	damage_add(&r, {10, 10, 30, 30})
+	frame_submit(&r, frame)
+	frame_end(&r)
+	d = present_damage_last(&r)
+	testing.expect(t, !d.partial && !d.skipped, "first frame after resize is full present")
+
+	// Frame 5: damage_scroll hands both old and moved regions to present.
+	frame_begin(&r, {0, 0, 0, 1})
+	damage_begin(&r)
+	damage_scroll(&r, {20, 20, 100, 60}, 0, 10)
+	frame_submit(&r, frame)
+	frame_end(&r)
+	d = present_damage_last(&r)
+	testing.expect(t, d.partial && !d.skipped && d.count == 1, "overlapping scroll regions fused and sent")
+	testing.expect_value(t, d.rects[0], Damage_Rect{20, 20, 100, 70})
+
+	// Frame 6: tearing present forces full frame even with partial damage.
+	r.present.tearing_ok = true
+	set_present_mode(&r, .Tearing)
+	frame_begin(&r, {0, 0, 0, 1})
+	damage_begin(&r)
+	damage_add(&r, {10, 10, 40, 40})
+	frame_submit(&r, frame)
+	frame_end(&r, vsync = false)
+	d = present_damage_last(&r)
+	testing.expect(t, !d.partial && !d.skipped, "tearing present is full")
+
+	// Frame 7: partial redraw off forces full frame.
+	set_present_mode(&r, .Vsync)
+	set_partial_redraw(&r, false)
+	frame_begin(&r, {0, 0, 0, 1})
+	damage_begin(&r)
+	damage_add(&r, {10, 10, 40, 40})
+	frame_submit(&r, frame)
+	frame_end(&r)
+	d = present_damage_last(&r)
+	testing.expect(t, !d.partial && !d.skipped, "partial redraw off is full")
+}

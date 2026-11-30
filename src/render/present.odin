@@ -98,6 +98,9 @@ Present_State :: struct {
 	max_latency:   int,                    // the swap chain's MaximumFrameLatency (0: not set yet = 1)
 	latency_debt:  int,                    // counts the latency object holds beyond what the frames in flight justify (latency_presented, latency_lowered)
 	slot_taken:    bool,                   // a wait took a count of the latency object and no present used it (a frame that presented nothing keeps it)
+	// Direct3D 11 FLIP_SEQUENTIAL requires a full present after creation, ResizeBuffers or SetSourceSize before dirty rects are allowed.
+	presented_full: bool,
+	last_damage:    Present_Damage,        // damage rects handed to (or skipped by) the last frame_end
 }
 
 // Vsync (default) or Tearing (see the package comment). Tearing without system support stays Vsync.
@@ -153,6 +156,54 @@ vblank_grid :: proc(r: ^Renderer) -> (last: time.Tick, period_ns: f64, ok: bool)
 // (qpc_to_tick(qpc): a QueryPerformanceCounter value on core:time's tick scale, present_windows.odin; zero elsewhere,
 // present_other.odin)
 
+// Damage rectangles handed to the present of a frame (Present1 dirty rects on Direct3D 11).
+// `partial` false and `skipped` false: a full-frame present. `skipped` true: no present was issued.
+Present_Damage :: struct {
+	partial: bool,
+	skipped: bool,
+	rects:   [MAX_DAMAGE_RECTS]Damage_Rect,
+	count:   int,
+}
+
+// The damage handed to (or skipped by) the last frame_end on the current window.
+present_damage_last :: proc(r: ^Renderer) -> Present_Damage { return r.present.last_damage }
+
+// Pure: decides whether a present passes dirty rectangles or presents the whole frame, enforcing DXGI flip-model rules
+// (full present before the first successful present, after resize / SetSourceSize, or with tearing; rects clamped to
+// the presented bounds, empty rects dropped, a single full-bounds rect collapsed to a full present).
+present_damage_plan :: proc(have_region, presented_full, allow_tearing: bool, rects: []Damage_Rect, bounds: [2]int) -> (d: Present_Damage) {
+	if !have_region || !presented_full || allow_tearing || len(rects) == 0 || bounds.x <= 0 || bounds.y <= 0 {
+		return
+	}
+	for rc in rects {
+		if d.count >= MAX_DAMAGE_RECTS { break }
+		c := clamp_rect(rc, bounds)
+		if rect_empty(c) { continue }
+		d.rects[d.count] = c
+		d.count += 1
+	}
+	if d.count == 0 { return }
+	if d.count == 1 && d.rects[0] == {0, 0, i32(bounds.x), i32(bounds.y)} {
+		return {}
+	}
+	d.partial = true
+	return
+}
+
+// Bounds of the presented region of the current surface (never larger than buffer_size or source_size).
+@(private)
+present_damage_bounds :: proc(r: ^Renderer) -> [2]int {
+	b := r.size
+	if r.buffer_size.x > 0 && r.buffer_size.y > 0 { b = {min(b.x, r.buffer_size.x), min(b.y, r.buffer_size.y)} }
+	if r.source_size.x > 0 && r.source_size.y > 0 { b = {min(b.x, r.source_size.x), min(b.y, r.source_size.y)} }
+	return b
+}
+
+@(private)
+present_damage_for :: proc(r: ^Renderer, allow_tearing: bool) -> Present_Damage {
+	return present_damage_plan(r.damage.have_region, r.present.presented_full, allow_tearing, r.damage.rects[:r.damage.count], present_damage_bounds(r))
+}
+
 // What one Present is asked for: `sync` refreshes to wait (0: at once), `allow_tearing` the tearing flag (DXGI allows it
 // only with sync 0, on a swap chain made for it), `mode` the mode the frame is presented in (wgpu: Immediate or Fifo).
 Present_Call :: struct {
@@ -190,6 +241,8 @@ present_reset :: proc(r: ^Renderer) {
 	p.stats_ok, p.stats_fails = false, 0
 	p.max_latency, p.latency_debt = 1, 0   // (create_swapchain sets 1)
 	p.slot_taken = false
+	p.presented_full = false
+	p.last_damage = {}
 }
 
 // The latency object is a semaphore the system raises by the difference when MaximumFrameLatency is raised and does NOT take
@@ -218,7 +271,8 @@ latency_presented :: proc(p: ^Present_State) {
 @(private)
 present_destroy :: proc(r: ^Renderer) { delete(r.present.out); delete(r.present.probe.samples) }
 
-// Presents the frame (frame_end). Returns the HRESULT of Present.
+// Presents the frame (frame_end) through Present1, passing the frame's dirty rectangles when the flip-model rules allow.
+// Returns the HRESULT of Present1.
 @(private)
 present_frame :: proc(r: ^Renderer, vsync: bool) -> win.HRESULT {
 	p := &r.present
@@ -227,12 +281,40 @@ present_frame :: proc(r: ^Renderer, vsync: bool) -> win.HRESULT {
 	sync := pc.sync
 	flags: dxgi.PRESENT
 	if pc.allow_tearing { flags += {.ALLOW_TEARING} }
+	plan := present_damage_for(r, pc.allow_tearing)
+	// If d3d_damage_show only copied dirty rects to the back buffer, a full present (e.g. tearing) needs the whole frame first.
+	if !plan.partial && r.damage.copied_partial {
+		when !USE_WGPU { d3d_damage_show_full(r, r.frame_tex) }
+		r.damage.copied_partial = false
+	}
+	rects: [MAX_DAMAGE_RECTS]dxgi.RECT
+	params: dxgi.PRESENT_PARAMETERS
+	if plan.partial {
+		for i in 0 ..< plan.count {
+			rc := plan.rects[i]
+			rects[i] = {left = rc.x0, top = rc.y0, right = rc.x1, bottom = rc.y1}
+		}
+		params.DirtyRectsCount = u32(plan.count)
+		params.pDirtyRects = &rects[0]
+	}
+	p.last_damage = plan
 	call := time.tick_now()
 	ps := profile_present_begin(r)
-	hr := r.swapchain->Present(sync, flags)
+	hr := r.swapchain->Present1(sync, flags, &params)
+	if plan.partial && hr == dxgi.ERROR_INVALID_CALL {
+		// Defensive fallback if a driver or Wine rejects dirty rects: copy full target and retry full-frame Present1.
+		when !USE_WGPU {
+			if r.damage.copied_partial { d3d_damage_show_full(r, r.frame_tex); r.damage.copied_partial = false }
+		}
+		p.presented_full = false
+		full_params: dxgi.PRESENT_PARAMETERS
+		p.last_damage = {}
+		hr = r.swapchain->Present1(sync, flags, &full_params)
+	}
 	profile_present_end(r, ps)
 	now := time.tick_now()
-	if hr_failed(hr) { return hr }
+	if hr == 0 { p.presented_full = true }   // S_OK only: DXGI_STATUS_OCCLUDED did not flip the chain
+	if hr_failed(hr) { p.presented_full = false; return hr }
 	if r.latency_handle != nil { latency_presented(p) } else { p.slot_taken = false }
 	p.presents += 1
 	id: u32

@@ -141,14 +141,19 @@ region covers and the pixels of the whole frame, and whether a region is in effe
 
 ### How each backend presents a partial frame
 
-* **Direct3D 11 / DXGI** (`src/render/damage_d3d.odin`): a `FLIP_DISCARD` swap chain allows no dirty rectangles and does not keep
-  the back buffer's content between frames. So a frame with a region composes into a **target kept across frames**, and the
-  whole target is copied to the back buffer and presented. As on WebGPU, the rasterization is partial and the present full.
-* **WebGPU / wgpu-native**: the pinned version (29.0.1.1) exposes only `SurfacePresent`, **not** a present-with-damage
-  entry point, and a surface texture does not keep its content between frames either. So the renderer composes every
-  frame with a region into a **persistent render target** kept across frames (`src/render/damage_wgpu.odin`): a whole frame clears
-  it and draws everything; a partial frame loads it (`LoadOp::Load`, keeping the content) and draws only the scissored
-  rectangles. The whole target is then drawn to the surface texture (a surface takes no `CopyDst`: `ps_copy` of `mip.wgsl`) and
-  presented in full. **The rasterization is
-  partial (the win: fewer pixels shaded, fewer pictures replayed); the present is full** — the documented limit of this
-  backend until wgpu-native gains present-with-damage.
+* **Direct3D 11 / DXGI** (`src/render/damage_d3d.odin`, `src/render/present.odin`): the swap chain uses `FLIP_SEQUENTIAL`
+  and presents through `IDXGISwapChain1::Present1`. A frame with a region composes into a **target kept across frames**.
+  Once a full frame has been presented (after creation, `ResizeBuffers` or `SetSourceSize`), a partial non-tearing frame
+  copies only its dirty rectangles into back buffer 0 and passes them in `DXGI_PRESENT_PARAMETERS.pDirtyRects`; DXGI
+  preserves the rest of the frame across buffers and passes the dirty region to DWM. A frame with no damage skips
+  `Present1` and the back-buffer copy. `render.present_damage_last(r)` reports the damage handed to (or skipped by) the
+  last `frame_end`.
+* **WebGPU / wgpu-native**: the pinned version (29.0.1.1) exposes only `SurfacePresent`, **not** `VK_KHR_incremental_present`
+  (`VkPresentRegionsKHR`) or `eglSwapBuffersWithDamageKHR`. On Wayland, Mesa's Vulkan WSI emits
+  `wl_surface.damage_buffer(0, 0, INT32_MAX, INT32_MAX)` before `wl_surface.commit`, which unions over any damage request
+  sent beforehand; on X11, Vulkan WSI presents the whole pixmap. So the renderer composes every frame with a region into a
+  **persistent render target** kept across frames (`src/render/damage_wgpu.odin`): a whole frame clears it and draws
+  everything; a partial frame loads it (`LoadOp::Load`, keeping the content) and draws only the scissored rectangles. The
+  whole target is then drawn to the surface texture (a surface takes no `CopyDst`: `ps_copy` of `mip.wgsl`) and
+  presented in full (or skipped when damage is empty). **The rasterization is partial; the present is full** until
+  wgpu-native exposes incremental present.

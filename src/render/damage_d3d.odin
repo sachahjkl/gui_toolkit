@@ -10,12 +10,12 @@ when !USE_WGPU {
 
 // Partial redraw on the Direct3D 11 backend. See damage.odin for the region.
 //
-// The swap chain is FLIP_DISCARD: its buffers do not keep what was drawn from one frame to the next, and it takes no dirty
-// rectangles (that swap effect does not allow partial presentation). So, as on WebGPU (damage_wgpu.odin), a frame with a
-// region composes into a target kept across frames: the first one whole, the next ones only inside their regions. The target
-// is then copied whole to the back buffer and presented. The rasterization is partial (the win: fewer pixels shaded, fewer
-// pictures replayed); the present is full. A frame without a region is drawn straight to the back buffer, as without partial
-// redraw, and the next region starts over from a whole frame.
+// The swap chain is FLIP_SEQUENTIAL: it keeps flip-model composition and accepts dirty rectangles in IDXGISwapChain1::Present1.
+// A frame with a region composes into a target kept across frames: the first one whole, the next ones only inside their
+// regions. When Present1 will present dirty rectangles (after the first full present, not after a resize/SetSourceSize),
+// only those rectangles are copied from the kept target into back buffer 0 and passed as pDirtyRects to Present1; DXGI
+// preserves the rest of the frame across buffers and hands DWM only the dirty area. Full presents (first frame, resize,
+// tearing, no region) copy the whole target and present with DirtyRectsCount = 0.
 
 // What partial redraw holds on the device, for the window whose Damage_State it is.
 @(private)
@@ -78,14 +78,42 @@ d3d_clear_region :: proc(r: ^Renderer) -> bool {
 	return true
 }
 
-// The target, composed: copied whole to what `frame_tex` is (the back buffer, or the offscreen image).
+// Copies the whole kept target to `frame_tex` (full present or offscreen target).
 @(private)
-d3d_damage_show :: proc(r: ^Renderer, frame_tex: ^d3d11.ITexture2D) {
-	if frame_tex == nil { return }
+d3d_damage_show_full :: proc(r: ^Renderer, frame_tex: ^d3d11.ITexture2D) {
+	if frame_tex == nil || r.damage.target == nil { return }
 	size := r.size
 	if r.swapchain != nil { size = {min(size.x, r.buffer_size.x), min(size.y, r.buffer_size.y)} }
+	if size.x <= 0 || size.y <= 0 { return }
 	box := d3d11.BOX{left = 0, top = 0, front = 0, right = u32(size.x), bottom = u32(size.y), back = 1}
 	r.ctx->CopySubresourceRegion(frame_tex, 0, 0, 0, 0, r.damage.target, 0, &box)
+}
+
+// The target, composed: copies only the dirty rects to the swap chain back buffer when Present1 will present them
+// partially (skipping the copy altogether when the present will be skipped), else copies the whole target.
+@(private)
+d3d_damage_show :: proc(r: ^Renderer, frame_tex: ^d3d11.ITexture2D) {
+	r.damage.copied_partial = false
+	if frame_tex == nil || r.damage.target == nil { return }
+	if r.swapchain != nil && r.damage.skip_present && r.swap_retired == nil { return }
+	if r.swapchain != nil && r.damage.have_region && r.present.presented_full && r.swap_retired == nil && r.damage.count > 0 {
+		bounds := present_damage_bounds(r)
+		if bounds.x > 0 && bounds.y > 0 {
+			copied := false
+			for rc in r.damage.rects[:r.damage.count] {
+				c := clamp_rect(rc, bounds)
+				if rect_empty(c) { continue }
+				box := d3d11.BOX{left = u32(c.x0), top = u32(c.y0), front = 0, right = u32(c.x1), bottom = u32(c.y1), back = 1}
+				r.ctx->CopySubresourceRegion(frame_tex, 0, u32(c.x0), u32(c.y0), 0, r.damage.target, 0, &box)
+				copied = true
+			}
+			if copied {
+				r.damage.copied_partial = true
+				return
+			}
+		}
+	}
+	d3d_damage_show_full(r, frame_tex)
 }
 
 // Exchanges the kept target with the one a frame is drawn into on the side (damage.odin: verify).

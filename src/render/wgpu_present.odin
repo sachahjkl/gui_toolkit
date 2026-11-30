@@ -127,19 +127,32 @@ wgpu_frame_end :: proc(r: ^Renderer, vsync := true) {
 		if g.surface != nil && !g.surface_copy { src = g.damage_ready ? g.damage_target : nil }
 		capture_copy_wgpu(r, src, g.surface_format, r.space)
 	}
-	if g.surface == nil {   // offscreen
+	if g.surface == nil {   // offscreen: no surface present, record damage plan for headless tests
+		if r.damage.skip_present {
+			r.present.last_damage = {skipped = true}
+		} else {
+			pc := present_call(r.present.mode, r.present.tearing_ok, max(r.present.interval, 1), vsync)
+			r.present.last_damage = present_damage_for(r, pc.allow_tearing)
+			r.present.presented_full = true
+		}
 		wgpu_poll(r, true)   // (no present paces an offscreen frame: on a slow device they would pile up, and a read-back wait behind them)
 		return
 	}
 	if r.damage.skip_present {   // a region of nothing: the window keeps what it shows, and the texture stays acquired
+		r.present.last_damage = {skipped = true}
 		return   // (slot_taken stays: the timer's signal waited for is the next present's)
 	}
+	// wgpu-native exposes only SurfacePresent without VK_KHR_incremental_present; Mesa's Vulkan WSI emits full
+	// wl_surface.damage_buffer(0, 0, INT32_MAX, INT32_MAX) before commit, which unions over any prior damage request.
+	pc := present_call(r.present.mode, r.present.tearing_ok, max(r.present.interval, 1), vsync)
+	r.present.last_damage = present_damage_for(r, pc.allow_tearing)
 	// (asked before the present, which commits the surface: the answer is this picture's)
 	platform.vblank_ask(r.surface_handles)
 	t_pre := time.tick_now()
 	r.present.call = t_pre
 	ps := profile_present_begin(r)
 	wgpu.SurfacePresent(g.surface)
+	r.present.presented_full = true
 	profile_present_end(r, ps)
 	now := time.tick_now()
 	if wgpu_trace() {
@@ -169,6 +182,8 @@ wgpu_present_sync :: proc(asked: u32, mode: wgpu.PresentMode) -> u32 {
 @(private)
 present_reset_wgpu :: proc(r: ^Renderer) {
 	r.present.slot_taken = false
+	r.present.presented_full = false
+	r.present.last_damage = {}
 	r.wg.latency.have_index = false
 	r.wg.latency.have_seen = false
 }

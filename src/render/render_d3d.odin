@@ -65,7 +65,8 @@ create_swapchain :: proc(r: ^Renderer, sized_by_surface := false) -> bool {
 		// window's size. (With NONE, DWM drew a source region smaller than the buffers magnified.) A frame that
 		// comes after the window changed size is stretched for the refresh it is shown in.
 		Scaling     = .STRETCH,
-		SwapEffect  = .FLIP_DISCARD,
+		// FLIP_SEQUENTIAL keeps flip-model zero-copy DWM composition while allowing Present1 dirty rects.
+		SwapEffect  = .FLIP_SEQUENTIAL,
 		AlphaMode   = .UNSPECIFIED,
 	}
 	when LOW_LATENCY { desc.Flags = {.FRAME_LATENCY_WAITABLE_OBJECT} }
@@ -627,6 +628,7 @@ create_target :: proc(r: ^Renderer) {
 d3d_resize :: proc(r: ^Renderer, size: [2]int) {
 	if size.x <= 0 || size.y <= 0 || size == r.size { return }
 	if r.swapchain == nil { r.size = size; return }   // (a recovery half done: the one that makes the chain takes the size)
+	r.present.presented_full = false   // new client size needs a full present before dirty rects
 	if r.fixed_surface {
 		// The surface keeps its size: the window shows its top-left `size` pixels, 1:1, clipped by the client area (see
 		// set_fixed_surface). Grown beyond the surface, the buffers follow (one step shown scaled by the system).
@@ -671,6 +673,7 @@ resize_buffers :: proc(r: ^Renderer, size: [2]int) {
 	if is_device_loss(hr) { r.lost = true }
 	create_target(r)   // (refused otherwise: the buffers stay as they were, and buffer_size says so)
 	r.source_size = r.buffer_size   // ResizeBuffers presents the whole buffers again
+	r.present.presented_full = false
 }
 
 // Presents only the region [0, size) of the buffers. false: not available (the buffers must be the size shown).
@@ -683,6 +686,7 @@ set_source_size :: proc(r: ^Renderer, size: [2]int) -> bool {
 	defer sc2->Release()
 	if win.FAILED(sc2->SetSourceSize(u32(size.x), u32(size.y))) { return false }
 	r.source_size = size
+	r.present.presented_full = false
 	return true
 }
 
@@ -869,6 +873,7 @@ d3d_frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
 		for k in 0 ..< 3 { c[k] = linear_to_srgb(c[k] / c.a) * c.a }
 	}
 	r.damage.clear = c
+	r.damage.copied_partial = false
 	// A frame that may be partial decides at d3d_frame_submit, once its region is known: whole, or per rectangle.
 	if r.damage.mode == .On {
 		r.damage.have_clear = true
@@ -958,7 +963,14 @@ upload_structured :: proc(r: ^Renderer, buf: ^^d3d11.IBuffer, view: ^^d3d11.ISha
 
 // Presents the frame: `vsync` false presents at once (with tearing where supported) whatever set_present_mode says.
 d3d_frame_end :: proc(r: ^Renderer, vsync := true) {
-	if r.swapchain == nil {   // offscreen: no present to tell, ask
+	if r.swapchain == nil {   // offscreen: no swap chain present, record damage plan for headless tests
+		if r.damage.skip_present {
+			r.present.last_damage = {skipped = true}
+		} else {
+			pc := present_call(r.present.mode, r.present.tearing_ok, max(r.present.interval, 1), vsync)
+			r.present.last_damage = present_damage_for(r, pc.allow_tearing)
+			r.present.presented_full = true
+		}
 		r.ctx->Flush()
 		if is_device_loss(r.device->GetDeviceRemovedReason()) { r.lost = true }
 		return
@@ -966,6 +978,7 @@ d3d_frame_end :: proc(r: ^Renderer, vsync := true) {
 	// a region of nothing: the window keeps what it shows, and the slot waited for stays free. (Not a chain just made: it has
 	// to be presented before the visual shows it; the kept target was copied whole into it.)
 	if r.damage.skip_present && r.swap_retired == nil {
+		r.present.last_damage = {skipped = true}
 		// (slot_taken stays: the count waited for is the next present's)
 		if is_device_loss(r.device->GetDeviceRemovedReason()) { r.lost = true }
 		return
