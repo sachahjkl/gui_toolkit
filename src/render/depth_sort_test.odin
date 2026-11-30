@@ -71,6 +71,7 @@ depth_pass_matches_painters_order_pixel_for_pixel :: proc(t: ^testing.T) {
 	r: Renderer
 	if !init_offscreen(&r, {W, H}, warp = true) { return }
 	defer destroy(&r)
+	set_depth_pass(&r, true)
 
 	build_scene :: proc(plain_opaque: bool) -> ([7]Rect_Inst, [3]Batch) {
 		insts := [7]Rect_Inst{
@@ -135,6 +136,7 @@ depth_pass_handles_empty_batches_between_draws :: proc(t: ^testing.T) {
 	r: Renderer
 	if !init_offscreen(&r, {W, H}, warp = true) { return }
 	defer destroy(&r)
+	set_depth_pass(&r, true)
 
 	// Two opaque quads separated by an empty batch (as push_clip / pop_clip produce): later quad must stay in front.
 	insts := [3]Rect_Inst{

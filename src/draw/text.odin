@@ -217,7 +217,7 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 	lcd_side: f32 = !lcd || !slug || !xf.simple ? 0 : (stripes == .Bgr ? -1 : 1)
 	// Small static screen-aligned unscaled text in Slug mode draws from cached Gray coverage pages (KIND_GLYPH)
 	// rasterized with the exact Slug formula; large, zoomed, rotated, skewed, or animated-scale text stays Slug.
-	use_slug_atlas := slug && !c.renderer.slug.failed && xf.simple && abs(sc - 1) <= 1e-4 && size <= font.SLUG_ATLAS_MAX_PPEM && (c.rec == nil || k == 1)
+	use_slug_atlas := slug && !c.renderer.slug.failed && xf.simple && abs(sc - 1) <= 1e-4 && size <= font.SLUG_ATLAS_MAX_PPEM && (c.rec == nil || k == 1) && (!lcd || render.text_subpixel_supported(c.renderer, false))
 	// the text color as color glyphs with text-color layers are drawn in it (sRGB; the alpha is the image's tint)
 	enc :: #force_inline proc(v: f32) -> u8 { return u8(clamp(render.linear_to_srgb(clamp(v, 0, 1)) * 255 + 0.5, 0, 255)) }
 	fg := [3]u8{enc(color.r), enc(color.g), enc(color.b)}

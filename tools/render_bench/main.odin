@@ -196,6 +196,7 @@ run_showcase :: proc(sc: Bench_Scene, scale, frames: int, use_gpu: bool) -> (row
 	// Disable partial redraw so every measured frame draws the whole scene.
 	render.set_partial_redraw(r, false)
 	render.set_gpu_profile(r, true)
+	render.set_depth_pass(r, true)
 
 	// Settle layout and one-shot scene setups (e.g. graph_fit on build 2).
 	first_bytes := 0
@@ -249,6 +250,7 @@ run_synthetic :: proc(sc: Bench_Scene, scale, frames: int, use_gpu: bool) -> (ro
 
 	render.set_partial_redraw(&r, false)
 	render.set_gpu_profile(&r, true)
+	render.set_depth_pass(&r, true)
 	render.set_corner_smoothing(&r, 1)
 
 	submit_one :: proc(r: ^render.Renderer, dc: ^draw.Context, sc: Bench_Scene, size: [2]int, scale: int) {

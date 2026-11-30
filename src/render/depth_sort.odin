@@ -14,6 +14,12 @@ package render
 // Ranks are packed into the upper 16 bits of Rect_Inst.clip (clip index in the lower 16 bits), keeping Rect_Inst at
 // 144 bytes and supporting up to DEPTH_MAX_OPAQUE opaque quads per run regardless of total instance count.
 
+// The depth pass of an offscreen renderer (a test, an export, tk render_bench): off unless asked, as its pipelines would be
+// compiled while it draws (WebGPU: tens of milliseconds each, seconds on WARP). A window's renderer needs no ask: its
+// pre-warming thread makes the depth pipelines after the others, and its frames use the pass once they are made, never
+// waiting for them. Direct3D 11 makes its depth states at once: it uses the pass whatever this says.
+set_depth_pass :: proc(r: ^Renderer, on: bool) { r.depth_asked = on }
+
 @(private) DEPTH_MAX_CLIPS  :: 65535
 @(private) DEPTH_MAX_OPAQUE :: 32766   // 2 * 32766 + 1 = 65533 <= 65535
 

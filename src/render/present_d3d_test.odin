@@ -22,6 +22,7 @@ Fake_SwapChain :: struct {
 	vtable:       ^dxgi.ISwapChain1_VTable,
 	next_hr:      win.HRESULT,
 	retry_hr:     win.HRESULT,
+	retry:        bool,   // (retry_hr is what the next call returns: S_OK is 0, so a flag says it is set)
 	present_seq:  u32,
 	calls:        [8]Fake_Present_Call,
 	call_count:   int,
@@ -44,7 +45,7 @@ fake_present1 :: proc "system" (this: ^dxgi.ISwapChain1, sync: u32, flags: dxgi.
 		f.call_count += 1
 	}
 	hr := f.next_hr
-	if f.retry_hr != 0 { f.next_hr, f.retry_hr = f.retry_hr, 0 }
+	if f.retry { f.next_hr, f.retry = f.retry_hr, false }
 	if hr == 0 { f.present_seq += 1 }
 	return hr
 }
@@ -106,7 +107,7 @@ d3d_present_frame_hands_dirty_rects_to_present1 :: proc(t: ^testing.T) {
 
 	// 4. Driver rejects dirty rects with DXGI_ERROR_INVALID_CALL: falls back to a full-frame retry.
 	fake.next_hr = dxgi.ERROR_INVALID_CALL
-	fake.retry_hr = 0
+	fake.retry_hr, fake.retry = 0, true
 	testing.expect_value(t, present_frame(&r, true), win.HRESULT(0))
 	testing.expect_value(t, fake.call_count, 5)
 	testing.expect_value(t, fake.calls[3].dirty_count, u32(2))

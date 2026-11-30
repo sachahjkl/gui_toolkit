@@ -193,6 +193,7 @@ Wgpu_State :: struct {
 	pipe_lock:     sync.Mutex,           // pipelines are made by the render thread and by the pre-warming thread: guards the lists
 	pipe_made:     sync.Cond,            // a pipeline was made (with pipe_lock)
 	prewarm:       ^thread.Thread,
+	prewarm_stop:  bool,                 // (atomic) the renderer goes: the pre-warming thread makes no more pipelines
 	early:         ^Wgpu_Early,          // the first frame's pipelines made with the device made early (wgpu_preload_shaders)
 	prewarm_format: wgpu.TextureFormat,  // the view format it makes pipelines for (`view_format` changes with the window in use)
 	// start-up costs, milliseconds (wgpu_costs)
@@ -1002,7 +1003,7 @@ wgpu_release_depth :: proc(g: ^Wgpu_State) {
 // `dual`: blended per colour stripe (rect_dual.wgsl) for KIND_GLYPH + FLAG_LCD when the device takes it.
 @(private)
 wgpu_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace: bool, dual := false, depth := Depth_Mode.None) -> wgpu.RenderPipeline {
-	return wgpu_instance_pipeline(r, format, replace, false, dual && !replace && depth != .Opaque && r.wg.can_dual, depth)
+	return wgpu_instance_pipeline(r, format, replace, false, WGPU_RECT_DUAL && dual && !replace && depth != .Opaque && r.wg.can_dual, depth)
 }
 
 // Slug text (slug.wgsl): the same instances and bindings, its own entry points. `dual`: blended per colour stripe (slug_dual.wgsl),
@@ -1429,14 +1430,47 @@ wgpu_prewarm_start :: proc(r: ^Renderer) {
 // One made already, or made early (wgpu_early_adopt), is not made again.
 @(private)
 wgpu_make_pipelines :: proc(r: ^Renderer, frame: wgpu.TextureFormat) {
+	g := &r.wg
+	stop :: proc(g: ^Wgpu_State) -> bool { return sync.atomic_load(&g.prewarm_stop) }
 	wgpu_pipeline(r, frame, false)
 	wgpu_slug_pipeline(r, frame, false)
+	if stop(g) { return }
 	wgpu_pipeline(r, .RGBA16Float, false)
 	wgpu_fx_pipeline(r, .RGBA16Float)
+	if stop(g) { return }
 	wgpu_fx_pipeline(r, .RGBA8Unorm)
 	wgpu_pipeline(r, frame, true)
+	if stop(g) { return }
 	wgpu_pipeline(r, .RGBA16Float, true)
 	wgpu_mip_pipeline(r, r.space == .Srgb ? .RGBA8Unorm : .RGBA8UnormSrgb)
+	// last: the depth pass waits for these (wgpu_depth_pipes_ready), the first frames draw without it
+	dual := g.can_dual
+	if stop(g) { return }
+	wgpu_pipeline(r, frame, false, depth = .Opaque)
+	if stop(g) { return }
+	wgpu_pipeline(r, frame, false, depth = .Translucent)
+	if stop(g) { return }
+	wgpu_slug_pipeline(r, frame, false, depth = .Translucent)
+	if dual && !stop(g) { wgpu_slug_pipeline(r, frame, false, true, .Translucent) }
+	if dual && WGPU_RECT_DUAL && !stop(g) { wgpu_pipeline(r, frame, false, true, .Translucent) }
+}
+
+// The pipelines of a window's depth pass in `frame` are made (by the pre-warming thread): a frame uses the pass from then
+// on, and never waits for its compiles. Looks only: a pipeline being made counts as not ready.
+@(private)
+wgpu_depth_pipes_ready :: proc(r: ^Renderer, frame: wgpu.TextureFormat) -> bool {
+	g := &r.wg
+	sync.mutex_guard(&g.pipe_lock)
+	ready :: proc(list: []Wgpu_Pipe, depth: Depth_Mode, dual: bool, frame: wgpu.TextureFormat) -> bool {
+		for p in list { if p.format == frame && !p.replace && p.depth == depth && p.dual == dual { return p.ready } }
+		return false
+	}
+	if !ready(g.pipes[:], .Opaque, false, frame) || !ready(g.pipes[:], .Translucent, false, frame) || !ready(g.slug_pipes[:], .Translucent, false, frame) { return false }
+	if g.can_dual {
+		if !ready(g.slug_pipes[:], .Translucent, true, frame) { return false }
+		if WGPU_RECT_DUAL && !ready(g.pipes[:], .Translucent, true, frame) { return false }
+	}
+	return true
 }
 
 // Whether a window's surface offers half floats with premultiplied alpha (wgpu_frame_formats). Before the surface
@@ -1538,7 +1572,10 @@ wgpu_early_release :: proc(g: ^Wgpu_State) {
 @(private)
 wgpu_prewarm_stop :: proc(g: ^Wgpu_State) {
 	if g.prewarm == nil { return }
+	// (a short-lived window, a test's, goes before its pipelines are all made: it waits for the compile under way only)
+	sync.atomic_store(&g.prewarm_stop, true)
 	thread.join(g.prewarm)
+	sync.atomic_store(&g.prewarm_stop, false)
 	thread.destroy(g.prewarm)
 	g.prewarm = nil
 }

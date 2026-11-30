@@ -216,6 +216,8 @@ frame, never the process. `gt:draw` makes no instance of a rectangle or an image
 
 `odin run tools/tk -- render_bench` renders fixed showcase and synthetic scenes headless at 1x and 2x and prints CPU time, instance counts, upload bytes, and per-pass GPU timestamps.
 
+**The depth pass.** Opaque plain shapes are drawn front to back with a depth test before the rest, so the GPU skips what they cover. A window uses it once its pre-warming thread has made the depth pipelines; its first frames draw without it. An offscreen renderer uses it only after `render.set_depth_pass(&r, true)`: its pipelines are then compiled when it first draws. Direct3D 11 always uses it.
+
 ## Adding another backend
 
 A new backend implements the `when USE_WGPU` / `when !USE_WGPU` set that `api.odin` dispatches

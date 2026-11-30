@@ -340,3 +340,20 @@ Step 5 (Dual Kawase blur) on the `blur` scene (two frosted backdrop panels at si
 | 2x (2560x1440) | 0.132 ms (0.307 ms) | **0.059 ms** (0.234 ms) | **-55% (2.24x)** |
 
 Every implemented step (1, 2, 3, 4, 5, 6, 8) delivers a measured GPU, bandwidth or latency win on real hardware and is merged; Step 7 (compute tiles) stays deferred because real showcase scenes have `cpts = 0`.
+
+## After the merge: what the Windows CI found
+
+- **The depth pass compiled in the frame.** Each new renderer compiled three to five more pipelines (opaque and translucent,
+  rects and Slug, per colour stripe) while it drew its first frames. On WebGPU over Direct3D 12 on WARP a test package that
+  opens one renderer per test grew from 516 s to 658 s (`node_graph`, the same VM), past the CI's 600 s. Now a window's
+  pre-warming thread makes the depth pipelines after the others, and a frame uses the pass only once they are made
+  (`wgpu_depth_pipes_ready`, a look under the lock, never a wait). An offscreen renderer keeps the painter's order unless
+  `set_depth_pass` asks: its compiles would be the frame's. `tk render_bench` and the depth tests ask. Refused: a
+  depth thread for offscreen renderers, whose destroy would wait for compiles nobody used.
+- **The atlas per colour stripe on Direct3D 12.** `rect_dual.wgsl` through wgpu-native on Direct3D 12 (WARP) drew atlas
+  text with no ink, and shapes in a frame with text per colour stripe blended apart from `ps_main` (32 205 pixels of
+  `tests/subpixel`). Lavapipe and Direct3D 11 are right. `WGPU_RECT_DUAL` is off on Windows: there the small text per
+  colour stripe stays Slug (`slug_dual.wgsl`, right on Direct3D 12) and the shapes keep `ps_main`. To revisit with a
+  newer wgpu-native.
+- **SSH has no desktop.** The Windows VM runs a window's tests only in the console session of its user: a scheduled task
+  (`schtasks /IT`) runs them there; over SSH every window test crashes, on the last green commit too.

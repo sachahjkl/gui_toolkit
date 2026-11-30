@@ -363,8 +363,12 @@ Frame_Data :: struct {
 // atlas (the Windows default); WebGPU blends both Slug and the coverage atlas when the device has dual-source blending.
 text_subpixel_supported :: proc(r: ^Renderer, slug: bool) -> bool {
 	// (the CPU stage blends each channel by itself: cpu_raster.odin)
-	when USE_WGPU { return r.wg.can_dual || cpu_stage_active(r) } else { return !slug }
+	when USE_WGPU { return (r.wg.can_dual && (slug || WGPU_RECT_DUAL)) || cpu_stage_active(r) } else { return !slug }
 }
+
+// Whether WebGPU draws the instanced quads per colour stripe (rect_dual.wgsl). Measured on Direct3D 12 through wgpu-native
+// (WARP): its atlas text has no ink and its shapes blend apart from ps_main's; there the small text stays Slug (slug_dual).
+WGPU_RECT_DUAL :: ODIN_OS != .Windows
 
 // Failed: a device recovered could not make it again. It holds nothing and draws nothing; its owner still has the handle, so the slot
 // waits for destroy_texture.
@@ -510,6 +514,7 @@ Renderer :: struct {
 	prof:        Gpu_Profiler,            // set_gpu_profile: GPU time of each step (gpu_profile.odin)
 	stats:       Frame_Stats,             // counts and upload traffic of the last frame_submit
 	depth:       Depth_Plan,              // front-to-back opaque + back-to-front translucent plan (depth_sort.odin)
+	depth_asked: bool,                    // set_depth_pass: an offscreen renderer's depth pass (a window's comes when its pipelines are made)
 	inst_diff_tmp: [dynamic][2]int,       // scratch dirty ranges for instance upload (inst_diff.odin)
 	depth_tex:   ^d3d11.ITexture2D,       // D3D11 D32_FLOAT depth buffer for target 0
 	depth_dsv:   ^d3d11.IDepthStencilView,

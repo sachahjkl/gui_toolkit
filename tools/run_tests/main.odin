@@ -218,10 +218,12 @@ STEPS := []Step{
 	// (no WebGPU group: over WARP its motion takes five minutes, past a group's time; Linux runs it on WebGPU)
 	{name = "licence_card", one = true, oses = EVERYWHERE, text = true},
 	{name = "setup", one = true, oses = EVERYWHERE, text = true},
-	// (on WARP 360 s, past a group's 4 minutes: two shards)
-	{name = "scenarios", one = true, shards = {.Ci2, .Ci3}, sample = true, oses = EVERYWHERE, text = true},
+	// (on WARP 360 s, past a group's 4 minutes: two shards; the depth pass's pipelines made with each window took a runner
+	// past its 600 s per shard: four)
+	{name = "scenarios", one = true, shards = {.Ci2, .Ci3, .Ci6, .Ci7}, sample = true, oses = EVERYWHERE, text = true},
 	// (ui.node_graph and tooltip_near: a process of their own, each frame of a graph is half a second on WARP)
-	{name = "node_graph", one = true, wgpu = .Ci9, sample = true, oses = EVERYWHERE, text = true},
+	// (a window per test: 516 s on one runner, past its 600 s on a slow one: two shards)
+	{name = "node_graph", one = true, shards = {.Ci9, .Ci11}, sample = true, oses = EVERYWHERE, text = true},
 	{name = "cli", oses = EVERYWHERE},
 	{name = "prewarm", oses = EVERYWHERE, wgpu = .Ci5},   // (Linux's renderer is wgpu: it runs there as it is)
 	{name = "edged", one = true, wgpu = .Ci1, oses = EVERYWHERE, text = true},   // (the edged finish, Kernel, the dashboard's pieces: a process of their own)

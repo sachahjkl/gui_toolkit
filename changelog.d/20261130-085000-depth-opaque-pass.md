@@ -1,3 +1,3 @@
 type: Changed
 
-**Front-to-back opaque depth pass**: draw guaranteed-opaque plain quads front to back with a `Depth32Float` / `D32_FLOAT` depth test before translucent primitives back to front, skipping covered pixels while keeping exact painter's-order output.
+**Opaque shapes hide what is under them on the GPU.** A window draws its opaque plain shapes front to back with a depth test before the rest, so covered pixels are skipped and the picture stays the same. Its first frames draw without the pass until the pre-warming thread has made its pipelines: no frame waits for a compile. An offscreen renderer uses it only when asked (`render.set_depth_pass`).
