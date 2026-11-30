@@ -668,11 +668,13 @@ cr_inst :: proc(s: ^Cr, inst: ^Rect_Inst, b: Batch, rc: [4]int) {
 	uvx := dpx * ssz / size / tex
 	uvy := dpy * ssz / size / tex
 	srcn := inst.src / tex
+	subrect := flags & FLAG_SUBRECT != 0
+	full_center := subrect ? (inst.colors[1].xy + inst.colors[1].zw) * 0.5 : [2]f32{}
 	// the corner colours, premultiplied, in the interpolation's values (vs_main)
 	lerp := cr_lerp_space(g, flags)
 	cs: [4][4]f32
 	for k in 0 ..< 4 {
-		c := kind >= KIND_GRADIENT ? inst.colors[0] : inst.colors[k]
+		c := kind >= KIND_GRADIENT || subrect ? inst.colors[0] : inst.colors[k]
 		if lerp == CR_SPACE_SRGB { c.rgb = cr_encode3(c.rgb) }
 		cs[k] = {c.r * c.a, c.g * c.a, c.b * c.a, c.a}
 	}
@@ -687,7 +689,7 @@ cr_inst :: proc(s: ^Cr, inst: ^Rect_Inst, b: Batch, rc: [4]int) {
 	image, image_td := cr_texels(s, b.image)
 	if kind == KIND_GLYPH && atlas == nil { s.exact = false; return }
 	if kind == KIND_IMAGE && image == nil { s.exact = false; return }
-	half := size * 0.5
+	half := subrect ? (inst.colors[1].zw - inst.colors[1].xy) * 0.5 : size * 0.5
 	// (a plain shape: a pixel more than one pixel inside its straight parts has coverage 1, or 0 inside a ring's hole,
 	// with no distance to compute)
 	plain := kind == KIND_SHAPE && !xf && inst.soft <= 1 && flat && inst.clip == 0
@@ -707,7 +709,7 @@ cr_inst :: proc(s: ^Cr, inst: ^Rect_Inst, b: Batch, rc: [4]int) {
 			} else {
 				t = (screen - dst.xy) / size
 			}
-			p := (t - 0.5) * size
+			p := subrect ? screen - full_center : (t - 0.5) * size
 			lpos := inst.dst.xy + t * size
 			uv := (inst.src.xy + t * ssz) / tex
 			// the colour at this pixel: the strip's two triangles (v1-v2 is their diagonal)
@@ -804,6 +806,9 @@ cr_inst :: proc(s: ^Cr, inst: ^Rect_Inst, b: Batch, rc: [4]int) {
 					color = {color.r, color.g, color.b, color.a * texel.a}
 					color.rgb *= cr_convert(straight, tex_space, g.space)
 				}
+				if flags & FLAG_PLAIN != 0 {
+					if inst.clip == 0 { cr_blend(&row[x], color); continue }
+				} else {
 				if plain {
 					ax, ay := abs(p.x), abs(p.y)
 					if inst.border <= 0 {
@@ -833,6 +838,7 @@ cr_inst :: proc(s: ^Cr, inst: ^Rect_Inst, b: Batch, rc: [4]int) {
 					}
 				}
 				color.a *= coverage
+				}
 			}
 			if inst.clip != 0 { color.a *= cr_clip_coverage(s, screen, inst.clip) }
 			if dither && color.a > 0 {

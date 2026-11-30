@@ -630,7 +630,79 @@ rect_corners :: proc(c: ^Context, r: Rect, colors: [4]Color, radii: [4]f32, bord
 		inst.xform = gpu_xform(c, xf)
 	}
 	for i in 0 ..< 4 { inst.colors[i].a *= alpha }
+	if c.rec == nil && xf.simple && inst.soft <= 1 {
+		if inst.border <= 0 && inst.radii == {} && rect_is_whole_pixels(inst.dst) {
+			inst.flags |= render.FLAG_PLAIN
+			append(&c.insts, inst)
+			return
+		}
+		if inst.clip == 0 && (inst.radii != {} || inst.border > 0) && inst.colors[0] == inst.colors[1] && inst.colors[0] == inst.colors[2] && inst.colors[0] == inst.colors[3] {
+			if split_rounded_rect(c, inst) { return }
+		}
+	}
 	append(&c.insts, inst)
+}
+
+// Minimum inner rectangle dimensions and area (pixels) where splitting a rounded or bordered rectangle pays for
+// the 3-4 extra strip instances by removing per-pixel SDF math (and skipping the empty hole of bordered rects).
+@(private) SPLIT_MIN_INNER_DIM  :: 16
+@(private) SPLIT_MIN_INNER_AREA :: 64 * 64
+// Upper bound of rect.wgsl's corner_boost (1 + 0.25 * corner_smoothing) for squircle corners.
+@(private) SPLIT_SQUIRCLE_BOOST :: 1.25
+
+@(private)
+rect_is_whole_pixels :: proc(dst: [4]f32) -> bool {
+	return math.floor(dst[0]) == dst[0] && math.floor(dst[1]) == dst[1] && math.floor(dst[2]) == dst[2] && math.floor(dst[3]) == dst[3]
+}
+
+// Splits a large uniform-color screen-space rounded or bordered rectangle into four disjoint edge/corner strips
+// (FLAG_SUBRECT, evaluating the parent SDF only on the rim) plus one interior whole-pixel quad (FLAG_PLAIN, no SDF,
+// omitted when border > 0). Returns false when the inner box is too small to pay.
+@(private)
+split_rounded_rect :: proc(c: ^Context, inst: render.Rect_Inst) -> bool {
+	x0, y0, x1, y1 := inst.dst[0], inst.dst[1], inst.dst[2], inst.dst[3]
+	if x1 <= x0 || y1 <= y0 { return false }
+	boost: f32 = (inst.flags & render.FLAG_CIRCLE) != 0 ? 1.0 : SPLIT_SQUIRCLE_BOOST
+	rt := max(inst.radii[0], inst.radii[2])
+	rb := max(inst.radii[1], inst.radii[3])
+	mt, mb, ml, mr: f32
+	if inst.border <= 0 {
+		mt = max(rt * boost, 1.0)
+		mb = max(rb * boost, 1.0)
+		ml, mr = 1.0, 1.0
+	} else {
+		mt = inst.border + max(rt - inst.border, 0) * boost + 1.0
+		mb = inst.border + max(rb - inst.border, 0) * boost + 1.0
+		ml = inst.border + 1.0
+		mr = inst.border + 1.0
+	}
+	ix0, iy0 := math.ceil(x0 + ml), math.ceil(y0 + mt)
+	ix1, iy1 := math.floor(x1 - mr), math.floor(y1 - mb)
+	iw, ih := ix1 - ix0, iy1 - iy0
+	if iw < SPLIT_MIN_INNER_DIM || ih < SPLIT_MIN_INNER_DIM || iw * ih < SPLIT_MIN_INNER_AREA { return false }
+
+	strip := inst
+	strip.flags |= render.FLAG_SUBRECT
+	strip.colors[1] = inst.dst
+	strips := [4][4]f32{
+		{x0, y0, x1, iy0},   // top (covers top corners)
+		{x0, iy1, x1, y1},   // bottom (covers bottom corners)
+		{x0, iy0, ix0, iy1}, // left straight edge
+		{ix1, iy0, x1, iy1}, // right straight edge
+	}
+	for s in strips {
+		if s[2] <= s[0] || s[3] <= s[1] || outside_clip(c, s) { continue }
+		strip.dst = s
+		append(&c.insts, strip)
+	}
+	if inst.border <= 0 {
+		inner := inst
+		inner.dst = {ix0, iy0, ix1, iy1}
+		inner.radii = {}
+		inner.flags |= render.FLAG_PLAIN
+		if !outside_clip(c, inner.dst) { append(&c.insts, inner) }
+	}
+	return true
 }
 
 ////////////////////////////////

@@ -94,6 +94,8 @@ FLAG_MATRIX :: 0x20000 // color matrices applied to the texel (straight sRGB val
 FLAG_LCD :: 0x80000 // glyph: three coverages per pixel side by side in the atlas (font.Glyph_Image.lcd); `src` is three times as wide as `dst`
 FLAG_IMAGE_PIXELATED :: 0x100000 // image: nearest neighbour when magnifying, trilinear when minifying (CSS image-rendering: pixelated)
 FLAG_IMAGE_NEAREST :: 0x200000   // image: nearest neighbour at every scale (CSS image-rendering: crisp-edges)
+FLAG_PLAIN :: 0x400000           // shape: axis-aligned whole-pixel quad with full coverage (no per-pixel SDF)
+FLAG_SUBRECT :: 0x800000         // shape: one strip of a split uniform-color rounded rect (colors[0] = color, colors[1] = full screen rect)
 FLAG_PROJECT :: 0x40000 // image: a layer drawn through a homography (draw.draw_plane). `xform` is the first of two
                         // entries of the transform table that hold the 3x3 matrix mapping layer texels to homogeneous screen
                         // pixels, then ceil(cuts / 2) entries of cuts (half-planes a x + b y + c >= 0 of the layer's texel space,

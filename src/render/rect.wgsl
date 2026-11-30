@@ -47,6 +47,8 @@ const FLAG_PROJECT: u32 = 0x40000u;
 const FLAG_LCD: u32 = 0x80000u;
 const FLAG_IMAGE_PIXELATED: u32 = 0x100000u;
 const FLAG_IMAGE_NEAREST: u32 = 0x200000u;
+const FLAG_PLAIN: u32 = 0x400000u;
+const FLAG_SUBRECT: u32 = 0x800000u;
 const BLEND_SHIFT: u32 = 8u;
 const SPACE_LINEAR: u32 = 0u;
 const SPACE_SRGB: u32 = 1u;
@@ -391,17 +393,23 @@ fn vs_main(i: VSIn) -> PSIn {
 		pix = mix(dst.xy, dst.zw, corner);
 	}
 	var o: PSIn;
+	let screen_pix = pix;
 	pix = pix - g.target_origin;
 	o.pos = float4(pix.x / g.viewport_size.x * 2.0 - 1.0, 1.0 - pix.y / g.viewport_size.y * 2.0, 0.0, 1.0);
-	o.rect_pos = (t - 0.5) * size;
-	o.half_size = size * 0.5;
+	if ((i.extra.z & FLAG_SUBRECT) != 0u) {
+		o.half_size = (i.c1.zw - i.c1.xy) * 0.5;
+		o.rect_pos = screen_pix - (i.c1.xy + i.c1.zw) * 0.5;
+	} else {
+		o.rect_pos = (t - 0.5) * size;
+		o.half_size = size * 0.5;
+	}
 	o.lpos = i.dst.xy + t * (i.dst.zw - i.dst.xy);
 	let tex = max(style.w, 1.0);
 	o.uv = mix(i.src.xy, i.src.zw, t) / tex;
 	o.src = i.src / tex;
-	// gradients and shadows have one color; their other "colors" are parameters
+	// gradients, shadows and split sub-strips have one color; their other "colors" are parameters
 	var c = i.c3;
-	if (kind >= KIND_GRADIENT || i.vid == 0u) { c = i.c0; } else if (i.vid == 1u) { c = i.c1; } else if (i.vid == 2u) { c = i.c2; }
+	if (kind >= KIND_GRADIENT || (i.extra.z & FLAG_SUBRECT) != 0u || i.vid == 0u) { c = i.c0; } else if (i.vid == 1u) { c = i.c1; } else if (i.vid == 2u) { c = i.c2; }
 	c.a = c.a * rp.m1.z;   // the replay's alpha (1 for immediate instances)
 	if (lerp_space(i.extra.z) == SPACE_SRGB) { c = float4(srgb_encode(c.rgb), c.a); }
 	o.color = float4(c.rgb * c.a, c.a);   // premultiplied: a transparent corner does not drag the others' hue to black
@@ -475,8 +483,8 @@ fn rect_sdf_dir(p: float2, half_size: float2, r0: f32) -> float3 {
 	let d = abs(p) - half_size + r;
 	let q = max(d, float2(0.0));
 	var outside = length(q);
-	if (shape_n > 2.01) {
-		outside = pow(pow(max(q.x, 1e-6), shape_n) + pow(max(q.y, 1e-6), shape_n), 1.0 / shape_n);
+	if (shape_n > 2.01 && q.x > 0.0 && q.y > 0.0) {
+		outside = pow(pow(q.x, shape_n) + pow(q.y, shape_n), 1.0 / shape_n);
 	}
 	var dir: float2;
 	if (q.x > 0.0 && q.y > 0.0) { dir = normalize(q); } else if (d.x > d.y) { dir = float2(1.0, 0.0); } else { dir = float2(0.0, 1.0); }
@@ -1167,29 +1175,31 @@ var<private> lcd_weight: float3 = float3(1.0, 1.0, 1.0);
 			if (texel.a > 0.0) { straight = texel.rgb / texel.a; }
 			color = float4(color.rgb * convert_space(straight, tex_space, g.target_space), color.a * texel.a);
 		}
-		var r = 0.0;
-		if (!project) { r = corner_radius(p, i.radii); }
-		let border = i.style.x;
-		let soft = i.style.y;
-		var coverage: f32;
-		if (soft > 1.0) {
-			// soft shape (shadows, glows): the edge fades over 2*soft pixels inside the rect
-			let s = rect_sdf(p, i.half_size - soft * 2.0, max(r - soft * 2.0, 0.0));
-			coverage = 1.0 - smoothstep(0.0, soft * 2.0, s);
-		} else {
-			let sd = rect_sdf_dir(p, i.half_size, r);
-			var s = sd.x;
-			if (xf) { s = to_px(s, sd.yz, dpx, dpy); }
-			coverage = saturate(0.5 - s);
-			if (border > 0.0) {
-				let id = rect_sdf_dir(p, i.half_size - border, max(r - border, 0.0));
-				var inner = id.x;
-				if (xf) { inner = to_px(inner, id.yz, dpx, dpy); }
-				coverage = coverage * saturate(inner + 0.5);
-				coverage = edge_like_srgb(coverage, color.rgb, i.src * max(i.style.w, 1.0));
+		if ((i.extra.z & FLAG_PLAIN) == 0u) {
+			var r = 0.0;
+			if (!project) { r = corner_radius(p, i.radii); }
+			let border = i.style.x;
+			let soft = i.style.y;
+			var coverage: f32;
+			if (soft > 1.0) {
+				// soft shape (shadows, glows): the edge fades over 2*soft pixels inside the rect
+				let s = rect_sdf(p, i.half_size - soft * 2.0, max(r - soft * 2.0, 0.0));
+				coverage = 1.0 - smoothstep(0.0, soft * 2.0, s);
+			} else {
+				let sd = rect_sdf_dir(p, i.half_size, r);
+				var s = sd.x;
+				if (xf) { s = to_px(s, sd.yz, dpx, dpy); }
+				coverage = saturate(0.5 - s);
+				if (border > 0.0) {
+					let id = rect_sdf_dir(p, i.half_size - border, max(r - border, 0.0));
+					var inner = id.x;
+					if (xf) { inner = to_px(inner, id.yz, dpx, dpy); }
+					coverage = coverage * saturate(inner + 0.5);
+					coverage = edge_like_srgb(coverage, color.rgb, i.src * max(i.style.w, 1.0));
+				}
 			}
+			color.a = color.a * coverage;
 		}
-		color.a = color.a * coverage;
 	}
 	if (clipped) { color.a = color.a * any_clip_coverage(screen, i.extra.y); }
 	if (dither && color.a > 0.0) {
