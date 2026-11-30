@@ -2,7 +2,10 @@
 
 The renderer (`src/render`, `src/draw`) already draws every shape from one quad with its distance computed per pixel
 (`rect.wgsl`, `rect.hlsl`), text from its outlines (Slug), only what changed (`draw/damage.odin`), and keeps filter
-results across frames (`draw/layer_cache.odin`). This file plans the next eight steps and records what each one found.
+results across frames (`draw/layer_cache.odin`). This file plans the next seven steps and records what each one found.
+
+Refused: a compute pass that sorts shapes into screen tiles (Vello, Pathfinder). Real interface scenes have no
+polygon to speak of; a second rendering path for every backend costs more than it could save.
 
 ## The rule
 
@@ -29,9 +32,7 @@ over fixed showcase scenes at 1x and 2x. Every step below reports its numbers he
    within the test's tolerance; the exact Gaussian stays for small radii.
 6. **Only the changed shapes uploaded.** The instance buffer keeps the ranges of the frame before; a range whose bytes
    are the same is not written again.
-7. **Shapes sorted into tiles by a compute pass.** For dense vector content (paths, graphs), a compute pass bins the
-   shapes into screen tiles and each tile draws only its list. Only when the measures show paths are the cost.
-8. **Input to screen as late as possible.** The frame starts as late as it can and still reaches the next vblank
+7. **Input to screen as late as possible.** The frame starts as late as it can and still reaches the next vblank
    (see [vblank.md](vblank.md), [frame-latency-object.md](frame-latency-object.md)); this step checks what remains.
 
 ## Findings
@@ -142,18 +143,6 @@ After Step 6 (`tk render_bench -frames:6`, 2x scenes):
 | rounded_rects 2x | 180 | 25,920 B | 0 B | -100.0% | 26,432 -> 512 B |
 | overdraw 2x | 160 | 23,040 B | 0 B | -100.0% | 23,552 -> 512 B |
 | polygons 2x | 1560 | 224,640 B | 0 B | -100.0% | 289,408 -> 64,768 B |
-
-### Step 7: Compute tiles (deferred — evidence from measures)
-
-Audit: no compute pipeline or tile binning exists in `src/render/`. `draw.path_fill` (`src/draw/path.odin:159`) uses `push_clip_polygon` + `rect`, where `rect.wgsl` `polygon_sdf` evaluates two passes over the polygon's edges per pixel.
-
-Decision: **wait** (do not add compute-tile binning now).
-
-Evidence:
-- `graph` (`examples/showcase --scene=graph`) has **0** polygon clip vertices (`cpts = 0`). Its Bezier links use `draw.path_stroke` (rotated rounded-rect segments), and 64–68% of its instances are Slug text (1,168 of 1,722–1,829). Its lavapipe frame time (10.24 ms @1x, 30.46 ms @2x) is within 6% of `controls` (9.63 ms @1x, 29.07 ms @2x): paths do not dominate the node graph.
-- All five showcase scenes (`controls`, `controls_glass`, `settings`, `graph`, `themes`) have `cpts = 0`. Across `src/ui/`, `path_fill` / `push_clip_polygon` appear only in `tab_face.odin`, `line_graph.odin`, `licence_card.odin`, and `mark_editor_draw.odin`.
-- Only the synthetic `polygons` stress scene (24 overlapping 64-vertex filled stars = 1,584 `cpts` + 1,560 stroke quads) is path-bound (33.01 ms @1x, 120.76 ms @2x on lavapipe).
-- Adding a compute tile binner across WebGPU, Direct3D 11 (new CS 5.0 shaders and DXBC), and the OpenGL fallback carries high complexity for a workload that does not dominate real UI scenes. Revisit only if hardware GPU measurements on dense `mark_editor` ink drawings or `gt:svg` scenes show `polygon_sdf` dominating frame time.
 
 ### Step 4: Small static text from a glyph cache
 
@@ -295,7 +284,7 @@ composite bilinear read, which both paths share when `scale < 1`):
   - Did not add shadowed `wl_surface.damage_buffer` calls before `wgpu.SurfacePresent`; Wayland/X11 incremental present waits on `wgpu-native` exposing `VK_KHR_incremental_present`.
   - **Pending GPU measure:** DWM composition bandwidth and frame-time delta on a Windows GPU machine (this server has no GPU).
 
-### Step 8 — Input to screen as late as possible (latency)
+### Step 7 — Input to screen as late as possible (latency)
 
 - **Audit against `vblank.md` and `frame-latency-object.md`:**
   - The core machinery was already built and tested: DXGI frame-latency object debt tracking (`present.odin`, `present_windows.odin`, `latency_object_test.odin`), Wayland `wp_presentation` and X11 `Present` vblank + lead learning (`window_wl_linux.odin`, `x11_ext_linux.odin`, `vblank.odin`), and `jit_start` (`platform/pacing.odin`).
@@ -339,7 +328,7 @@ Step 5 (Dual Kawase blur) on the `blur` scene (two frosted backdrop panels at si
 | 1x (1280x720) | 0.134 ms (0.195 ms) | **0.042 ms** (0.101 ms) | **-69% (3.19x)** |
 | 2x (2560x1440) | 0.132 ms (0.307 ms) | **0.059 ms** (0.234 ms) | **-55% (2.24x)** |
 
-Every implemented step (1, 2, 3, 4, 5, 6, 8) delivers a measured GPU, bandwidth or latency win on real hardware and is merged; Step 7 (compute tiles) stays deferred because real showcase scenes have `cpts = 0`.
+Every step delivers a measured GPU, bandwidth or latency win on real hardware and is merged.
 
 ## After the merge: what the Windows CI found
 
