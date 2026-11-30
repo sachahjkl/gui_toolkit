@@ -39,10 +39,10 @@ platform.clipboard_set_image(win, {rgba = paint.to_rgba8(c, context.temp_allocat
 gantt, pie, mindmap, timeline, git graph, and more) and gives the drawing `svg.draw_doc` draws; `why` says what is wrong
 with a text that is no diagram. `mermaid.to_svg` gives the SVG itself.
 
-The layout is mermaid-svg's (native/mermaid, a Rust crate of one dependency, MIT), built by `tools/tk build_native` (its part `mermaid`) into
+The layout is [merman](https://github.com/Latias94/merman)'s (Mermaid's parser, layouts and SVG in Rust, MIT or Apache-2.0; native/mermaid), built by `tools/tk build_native` (its part `mermaid`) into
 `build/native/gt_native.lib` (`libgt_native.a` on Linux), which the package links. A program that has a Rust library of
 its own builds `gt_mermaid` into it (`gt_mermaid = { path = "…/native/mermaid" }`, its `gt_mermaid_*` functions stay
-exported) and builds with `-define:MERMAID_NATIVE_LINK=false`, as for the text backend. It adds about 1 MB to a program.
+exported) and builds with `-define:MERMAID_NATIVE_LINK=false`, as for the text backend.
 
 ### A graph laid out in another direction
 
@@ -50,7 +50,8 @@ A flowchart says its direction on its header (`flowchart LR`); a class, state, E
 own (`direction LR`). `mermaid.diagram(text, dark, direction = .Left_Right)` lays the same diagram out another way:
 `.Top_Down`, `.Left_Right`, `.Bottom_Top`, `.Right_Left` (`.Text`: as the text says). `takes_direction(text)` says whether
 its kind has one, `direction_of(text)` which one its text says, `with_direction(text, d)` gives the text rewritten.
-mermaid-svg has one layout (layered, Sugiyama): `flowchart-elk` and `layout: elk` are laid out with it too.
+merman lays a diagram out as Mermaid does (dagre by default; `layout: elk` with ELK). Its labels are SVG text in
+Mermaid's classic look, and its colours are in a style sheet, which the svg package reads.
 
 A layout takes time in proportion to the diagram: a program that lays one out again while it shows it (a viewer where the
 person picks the direction) does it in a task (`ui.task`) and keeps the result.

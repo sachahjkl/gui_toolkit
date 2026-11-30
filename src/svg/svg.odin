@@ -2,8 +2,8 @@
 // or made into pixels on the CPU (raster.odin: a picture to copy or save).
 // It reads what diagrams and icons use, not the whole of SVG: svg, g, path, rect, circle, ellipse, line, polyline, polygon, text
 // and tspan, markers (drawn where a line starts or ends), transforms, fill, stroke, stroke-width, stroke-dasharray, opacity,
-// font-size, font-weight, text-anchor, and the style attribute. A linear gradient is its first colour; what it does not know
-// (style sheets, filters, images, clips) is left out, and the rest is drawn.
+// font-size, font-weight, text-anchor, the style attribute and style sheets (css.odin). A linear gradient is its first colour;
+// what it does not know (filters, images, clips) is left out, and the rest is drawn.
 //
 //	doc, ok := svg.parse(text)
 //	defer svg.destroy(&doc)
@@ -68,12 +68,14 @@ parse :: proc(src: string) -> (doc: Document, ok: bool) {
 	doc.items = make([dynamic]Item, a)
 	p := Parser{src = src, doc = &doc, a = a}
 	p.markers = make(map[string]^Node, allocator = context.temp_allocator)
+	p.rules = make([dynamic]Css_Rule, context.temp_allocator)
 	root := read_tree(&p)
 	p.tree = root
 	svg := find_svg(root)
 	if svg == nil { destroy(&doc); return }
 	doc.view = view_of(svg)
 	collect_markers(&p, svg)
+	collect_sheets(&p, svg)
 	walk(&p, svg, IDENTITY, Style{fill = Color{0, 0, 0, 1}, stroke_width = 1, font_size = 16, opacity = 1})
 	return doc, true
 }
@@ -94,7 +96,8 @@ Node :: struct {
 	name:     string,
 	attrs:    [dynamic][2]string,
 	children: [dynamic]^Node,
-	text:     string,   // the characters directly in it (text, tspan)
+	text:     string,   // the characters directly in it (text, tspan, style)
+	parent:   ^Node,    // (style sheets match by ancestors)
 }
 
 @(private)
@@ -105,6 +108,7 @@ Parser :: struct {
 	a:       mem.Allocator,          // the document's
 	markers: map[string]^Node,
 	tree:    ^Node,
+	rules:   [dynamic]Css_Rule,       // the <style> elements' (css.odin)
 	use_depth: int,                  // the <use> being followed, one in another
 }
 
@@ -144,6 +148,7 @@ read_tree :: proc(p: ^Parser) -> ^Node {
 		case:
 			n, closed := read_tag(p)
 			if n == nil { return root }
+			n.parent = top
 			append(&top.children, n)
 			if !closed { append(&stack, n) }
 		}
@@ -345,9 +350,10 @@ transform_of :: proc(s: string) -> Affine {
 	return m
 }
 
-// The element's own style over what it inherits: its attributes, then its style attribute (which wins).
+// The element's own style over what it inherits: its attributes, the style sheets' rules, its style attribute, then the
+// rules marked !important (CSS's cascade).
 @(private)
-style_of :: proc(n: ^Node, parent: Style) -> Style {
+style_of :: proc(p: ^Parser, n: ^Node, parent: Style) -> Style {
 	st := parent
 	st.opacity = 1   // (the group's opacity is multiplied in by walk)
 	set :: proc(st: ^Style, key, value: string) {
@@ -367,12 +373,12 @@ style_of :: proc(n: ^Node, parent: Style) -> Style {
 		}
 	}
 	for a in n.attrs { set(&st, a[0], a[1]) }
+	normal, important := sheet_decls(p, n)
+	for d in normal { set(&st, d.key, d.value) }
 	if css, ok := attr(n, "style"); ok {
-		for decl in strings.split(css, ";", context.temp_allocator) {
-			colon := strings.index_byte(decl, ':')
-			if colon > 0 { set(&st, strings.trim_space(decl[:colon]), decl[colon + 1:]) }
-		}
+		for d in decls_read(css) { set(&st, d.key, d.value) }
 	}
+	for d in important { set(&st, d.key, d.value) }
 	return st
 }
 
@@ -431,6 +437,28 @@ color_of :: proc(v: string) -> (Color, bool) {
 		}
 		return c, true
 	}
+	if strings.has_prefix(s, "hsl") {
+		// (Mermaid's themes write their tints so)
+		open := strings.index_byte(s, '(')
+		close := strings.last_index_byte(s, ')')
+		if open < 0 || close < open { return {}, false }
+		v := numbers(s[open + 1:close])
+		if len(v) < 3 { return {}, false }
+		h := v[0] / 360 - math.floor(v[0] / 360)
+		sat, l := clamp(v[1] / 100, 0, 1), clamp(v[2] / 100, 0, 1)
+		q := l < 0.5 ? l * (1 + sat) : l + sat - l * sat
+		pp := 2 * l - q
+		hue :: proc(pp, q, t_: f32) -> f32 {
+			t := t_ - math.floor(t_)
+			if t < 1.0 / 6 { return pp + (q - pp) * 6 * t }
+			if t < 0.5 { return q }
+			if t < 2.0 / 3 { return pp + (q - pp) * (2.0 / 3 - t) * 6 }
+			return pp
+		}
+		c := Color{hue(pp, q, h + 1.0 / 3), hue(pp, q, h), hue(pp, q, h - 1.0 / 3), 1}
+		if len(v) >= 4 { c.a = clamp(v[3] > 1 ? v[3] / 100 : v[3], 0, 1) }   // (0.5 or 50%)
+		return c, true
+	}
 	switch ascii.lower(s, context.temp_allocator) {   // (a colour's name: ASCII)
 	case "black":  return {0, 0, 0, 1}, true
 	case "white":  return {1, 1, 1, 1}, true
@@ -441,6 +469,8 @@ color_of :: proc(v: string) -> (Color, bool) {
 	case "yellow": return {1, 1, 0, 1}, true
 	case "orange": return {1, 0.647, 0, 1}, true
 	case "purple": return {0.5, 0, 0.5, 1}, true
+	case "lightgrey", "lightgray": return {0.827, 0.827, 0.827, 1}, true
+	case "darkgrey", "darkgray":   return {0.663, 0.663, 0.663, 1}, true
 	}
 	return {}, false
 }
@@ -516,7 +546,7 @@ walk :: proc(p: ^Parser, n: ^Node, m: Affine, parent: Style) {
 	case "defs", "marker", "title", "desc", "style", "script", "clipPath", "mask", "pattern", "filter", "symbol", "linearGradient", "radialGradient", "metadata":
 		return
 	}
-	st := style_of(n, parent)
+	st := style_of(p, n, parent)
 	st.opacity *= parent.opacity
 	gradient_colors(p, n, &st)
 	mm := m
@@ -706,7 +736,8 @@ markers_add :: proc(p: ^Parser, n: ^Node, segs: []Seg, m: Affine, st: Style) {
 		t = mul(t, Affine{cs, sn, -sn, cs, 0, 0})
 		t = mul(t, Affine{k * sx, 0, 0, k * sy, 0, 0})
 		t = mul(t, Affine{1, 0, 0, 1, -rx, -ry})   // (refX, refY: in the marker's own coordinates, its viewBox's)
-		inner := Style{fill = Color{0, 0, 0, 1}, stroke_width = 1, font_size = st.font_size, opacity = st.opacity}
+		inner := style_of(p, mk, Style{fill = Color{0, 0, 0, 1}, stroke_width = 1, font_size = st.font_size, opacity = 1})
+		inner.opacity *= st.opacity
 		for c in mk.children { walk(p, c, t, inner) }
 	}
 }
@@ -910,37 +941,60 @@ arc_add :: proc(segs: ^[dynamic]Seg, from: Vec2, rx_, ry_, rot: f32, large, swee
 	}
 }
 
-// A coordinate of a text (its unit, if any, dropped: "1.2em" is read by the caller).
+// A position of a text or a tspan: a number, in px, pt or em (of `size`, its font's).
 @(private)
-coord :: proc(n: ^Node, key: string) -> (f32, bool) {
-	v, ok := attr(n, key)
+text_coord :: proc(n: ^Node, key: string, size: f32) -> (f32, bool) {
+	raw, ok := attr(n, key)
 	if !ok { return 0, false }
-	return length(v, true, true)
+	t := strings.trim_space(raw)
+	if strings.has_suffix(t, "em") {
+		v, used := number_at(t, 0)
+		if used == 0 { return 0, false }
+		return v * size, true
+	}
+	return length(t, true, true)
 }
 
-// A text element and its tspans: a line each where they say where (x, y, dy), else following.
+// A text element and its tspans: a line each where they say where (x, y, dy), else following. A tspan's own tspans
+// are its words, one line (Mermaid writes a line so: a tspan of rows, a tspan per word in it).
 @(private)
 text_items :: proc(p: ^Parser, n: ^Node, m: Affine, st: Style) {
-	x, _ := coord(n, "x")
-	y, _ := coord(n, "y")
-	if dy, ok := coord(n, "dy"); ok { y += dy }
-	if len(n.children) == 0 {
+	x, _ := text_coord(n, "x", st.font_size)
+	y, _ := text_coord(n, "y", st.font_size)
+	if dy, ok := text_coord(n, "dy", st.font_size); ok { y += dy }
+	has_spans := false
+	for c in n.children { if c.name == "tspan" { has_spans = true; break } }
+	if !has_spans {
 		item_text(p, n.text, {x, y}, m, st)
 		return
 	}
 	at := Vec2{x, y}
 	for c in n.children {
 		if c.name != "tspan" { continue }
-		cs := style_of(c, st)
+		cs := style_of(p, c, st)
 		cs.opacity *= st.opacity
-		if tx, ok := coord(c, "x"); ok { at.x = tx }
-		if ty, ok := coord(c, "y"); ok { at.y = ty }
-		if dy, ok := coord(c, "dy"); ok {
-			// ("1.2em": a line down)
-			raw, _ := attr(c, "dy")
-			at.y += strings.has_suffix(raw, "em") ? dy / 16 * cs.font_size : dy
+		if tx, ok := text_coord(c, "x", cs.font_size); ok { at.x = tx }
+		if ty, ok := text_coord(c, "y", cs.font_size); ok { at.y = ty }
+		if dy, ok := text_coord(c, "dy", cs.font_size); ok { at.y += dy }
+		line := c.text
+		words := 0
+		for w in c.children { if w.name == "tspan" { words += 1 } }
+		if words > 0 {
+			b := strings.builder_make(context.temp_allocator)
+			first := true
+			for w in c.children {
+				if w.name != "tspan" { continue }
+				if first {
+					// (the line's weight is its first word's)
+					ws := style_of(p, w, cs)
+					cs.bold = ws.bold
+					first = false
+				}
+				strings.write_string(&b, w.text)
+			}
+			line = strings.to_string(b)
 		}
-		item_text(p, c.text, at, m, cs)
+		item_text(p, line, at, m, cs)
 	}
 }
 

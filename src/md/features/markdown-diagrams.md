@@ -32,14 +32,21 @@ out the blocks with `gt:mermaid`, for each theme lightness, and kept the drawing
 - **The cache outlives no task.** Each task holds a reference to a small link to the cache. `diagrams_destroy` cuts the
   link; an answer that comes after it frees its drawing and does nothing else. The link goes with the last reference.
   So a program can destroy the cache while layouts run.
-- **The scale.** Mermaid draws its text at 14 px. The diagram is drawn at the text's size (`em / 14`), never shrunk to
+- **The scale.** Mermaid draws its text at 16 px. The diagram is drawn at the text's size (`em / 16`), never shrunk to
   its column: squeezed, its words were too small to read. A diagram wider than its column scrolls sideways, as a wide
   table does (the column's width of the last frame decides: the box keeps its key).
 - **The words are the program's.** A block that is no diagram shows its text, as the code block. The reason
   (`Diagram.why`) is for a program that wants to say it.
 
+- **The engine is merman** (native/mermaid), Mermaid's parser, layouts and SVG ported to Rust. Its labels are SVG text
+  (`htmlLabels: false`), in the classic look; its colours are in a style sheet, which the svg package reads (css.odin).
+  On a flowchart of nested subgraphs it took 4 ms.
+
 ## Refused
 
+- **mermaid-svg** (the engine until v0.370). Its layout set nested subgraphs over each other and cut the top of the
+  drawing: a diagram of three machines with their services was unreadable.
+- **mermaid-rs-renderer.** It laid out the same flowchart in 240 ms, with long detours in its lines.
 - **A layout at load for both lightnesses** (papier's way). It lays out diagrams that are never shown in a theme, and it
   runs on the loader's thread, which `markdown.view` does not own.
 - **The viewer's chrome in `markdown`** (opencode native's direction menu, copy as picture). That is the program's

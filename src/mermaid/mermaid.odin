@@ -1,6 +1,6 @@
 // Package mermaid: a Mermaid diagram's text (flowchart, sequence, class, state, ER, gantt, pie, mindmap, timeline, git
-// graph...) to a drawing the svg package draws with the toolkit's paths and fonts. The diagram is laid out by mermaid-svg,
-// in native/mermaid (gt_mermaid): no browser, no JavaScript.
+// graph...) to a drawing the svg package draws with the toolkit's paths and fonts. The diagram is laid out by merman
+// (Mermaid's own parser and layouts, in Rust), in native/mermaid (gt_mermaid): no browser, no JavaScript.
 //
 //	doc, why := mermaid.diagram(text, dark = true)
 //	if why == "" { svg.draw_doc(dc, &doc, at, scale, {regular = f, bold = fb}); svg.destroy(&doc) }

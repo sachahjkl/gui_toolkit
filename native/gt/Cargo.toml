@@ -40,7 +40,13 @@ panic = "unwind"   # every entry point of every part catches panics: a part that
 incremental = false
 
 # (a diagram takes milliseconds; the size of Mermaid's code is what every program that draws one pays)
-[profile.release.package.mermaid-svg]
+[profile.release.package.merman]
+opt-level = "s"
+[profile.release.package.merman-core]
+opt-level = "s"
+[profile.release.package.merman-render]
+opt-level = "s"
+[profile.release.package.dugong]
 opt-level = "s"
 [profile.release.package.gt_mermaid]
 opt-level = "s"

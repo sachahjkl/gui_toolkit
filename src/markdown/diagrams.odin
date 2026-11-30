@@ -23,8 +23,8 @@ import "../ui"
 
 // The diagrams kept when Diagrams.kept is 0: the one drawn least recently goes first.
 DIAGRAMS_KEPT :: 32
-// Mermaid draws its text at 14 px: at the text's size divided by this, a diagram's text is as large as the text around it.
-DIAGRAM_FONT_PX :: 14
+// Mermaid draws its text at 16 px: at the text's size divided by this, a diagram's text is as large as the text around it.
+DIAGRAM_FONT_PX :: 16
 
 // A diagram's text to a drawing, on a chore (never the interface's thread). why: "" for a diagram, else why it is none
 // (the caller copies it: it may be in the chore's temporary memory).

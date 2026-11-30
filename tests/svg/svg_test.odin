@@ -1,5 +1,5 @@
-// The svg package's reading: elements, paths, colours, transforms, markers and texts, on its own drawings and on what mermaid-svg
-// writes (flowchart.svg, sequence.svg: native/mermaid's output, kept). Pure: no window.
+// The svg package's reading: elements, paths, colours, transforms, markers and texts, on its own drawings and on what an earlier
+// Mermaid engine wrote (flowchart.svg, sequence.svg: mermaid-svg's output, kept). Pure: no window.
 //   odin test tests/svg -collection:gt=src -vet
 package svg_test
 
@@ -150,6 +150,45 @@ styles_and_transforms_are_applied :: proc(t: ^testing.T) {
 	testing.expect(t, ts[0].bold && ts[0].anchor == .End)
 	testing.expect_value(t, ts[0].size, f32(16))
 	testing.expect(t, near(ts[0].at, {20, 32}))
+}
+
+// A style sheet: rules by id, class, tag and ancestor, a child combinator, specificity over order, the style attribute
+// over the sheet, !important over both; @keyframes and :hover skipped; hsl() colours. A row of words in tspans is one
+// line, placed in em.
+@(test)
+a_style_sheet_is_applied :: proc(t: ^testing.T) {
+	src := `<svg id="d" viewBox="0 0 100 100"><style>/* a comment { } */
+@keyframes dash { to { stroke-dashoffset: 0; } }
+#d .node rect { fill: #00f; stroke: hsl(120, 100%, 50%) }
+.node rect { fill: #f00 }
+#d .edge:hover { stroke: #f00 }
+#d > g.edge path, line { stroke: #0f0; stroke-width: 3px }
+.label text { fill: #ccc; text-anchor: middle; font-size: 10px }
+.forced { fill: #fff !important }
+</style>
+<g class="node default"><rect x="0" y="0" width="10" height="10"/><rect class="forced" x="0" y="0" width="10" height="10" style="fill: #000"/></g>
+<g class="edge"><path d="M0 0 L10 0" fill="none"/></g>
+<g class="label"><text y="-10"><tspan x="0" y="-0.1em" dy="1.1em"><tspan font-weight="bold">Two</tspan><tspan> words</tspan></tspan></text></g>
+</svg>`
+	doc, ok := svg.parse(src)
+	defer svg.destroy(&doc)
+	if !testing.expect(t, ok) { return }
+	ss := shapes(&doc)
+	if !testing.expect_value(t, len(ss), 3) { return }
+	testing.expect_value(t, ss[0].fill.? or_else svg.Color{}, svg.Color{0, 0, 1, 1})   // (#d .node rect: more specific than .node rect)
+	testing.expect_value(t, ss[0].stroke.? or_else svg.Color{}, svg.Color{0, 1, 0, 1})   // (hsl)
+	testing.expect_value(t, ss[1].fill.? or_else svg.Color{}, svg.Color{1, 1, 1, 1})   // (!important over the style attribute)
+	testing.expect_value(t, ss[2].stroke.? or_else svg.Color{}, svg.Color{0, 1, 0, 1})   // (the child combinator; :hover skipped)
+	testing.expect_value(t, ss[2].stroke_width, f32(3))
+	ts := texts(&doc)
+	if !testing.expect_value(t, len(ts), 1) { return }
+	testing.expect_value(t, ts[0].text, "Two words")
+	testing.expect(t, ts[0].bold, "the line's weight is its first word's")
+	testing.expect_value(t, ts[0].anchor, svg.Anchor.Middle)
+	testing.expect_value(t, ts[0].size, f32(10))
+	testing.expect(t, near(ts[0].at, {0, 10}), "at 1 em: -0.1em, then 1.1em down")
+	c := ts[0].color
+	testing.expect(t, abs(c.r - 0.8) < 0.01, "the sheet's fill")
 }
 
 // A marker turned to its line: an arrow at the end of a line going down points down.

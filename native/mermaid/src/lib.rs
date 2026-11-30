@@ -1,11 +1,8 @@
-//! gt_mermaid: a Mermaid diagram's text to SVG, through mermaid-svg (its parser, its layout, its SVG). The toolkit's mermaid
-//! package calls it and draws the SVG with its svg package.
+//! gt_mermaid: a Mermaid diagram's text to SVG, through merman (its parser, its layout, its SVG: Mermaid's own, in Rust).
+//! The toolkit's mermaid package calls it and draws the SVG with its svg package. Its labels are SVG text, not HTML
+//! (htmlLabels false: the svg package draws no foreignObject), in Mermaid's classic look.
 //!
 //! Every entry point catches panics: a diagram the library cannot draw is an error the program shows as the diagram's text.
-//!
-//! A gantt chart whose `dateFormat` is `X` (seconds since 1970) or `x` (milliseconds), which mermaid-svg does not read, is
-//! given to it in `YYYY-MM-DD HH:mm:ss` (epoch_gantt). A gantt chart's section names, which mermaid-svg sets on the
-//! edge of their band, are moved half its padding in (gantt_labels).
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -49,15 +46,13 @@ pub unsafe extern "C" fn gt_mermaid_render(
     let result = catch_unwind(AssertUnwindSafe(|| {
         let text = String::from_utf8_lossy(text);
         let name = String::from_utf8_lossy(name);
-        let mut t = mermaid_svg::Theme::by_name(&name).unwrap_or_default();
-        if font_size > 0.0 {
-            t = t.with_font_size(font_size);
+        let full = format!("{}\n{}", init(&name, font_size), text);
+        let request = merman::RenderRequest::svg(full.as_str(), merman::OperationControl::new(), merman::SvgRequest::default());
+        match merman::Renderer::new().render(request) {
+            Ok(merman::RenderOutput::Svg(Some(svg))) => Ok(svg.svg().to_string()),
+            Ok(_) => Err("not a diagram".to_string()),
+            Err(e) => Err(e.to_string()),
         }
-        let svg = match epoch_gantt(&text) {
-            Some(text) => mermaid_svg::render_with(&text, &t),
-            None => mermaid_svg::render_with(&text, &t),
-        };
-        svg.map(|svg| gantt_labels(&svg))
     }));
     let (code, body) = match result {
         Ok(Ok(svg)) => (GT_MERMAID_OK, svg),
@@ -81,89 +76,15 @@ pub unsafe extern "C" fn gt_mermaid_free(p: *mut u8, len: usize) {
     }
 }
 
-/// A gantt chart in `dateFormat X` or `x`, its dates written as `YYYY-MM-DD HH:mm:ss` (UTC). None: not one.
-/// A task's dates are its numbers after the `:` (a duration has a unit, an id a letter: they stay as they are).
-fn epoch_gantt(text: &str) -> Option<String> {
-    let mut lines = text.lines();
-    let first = lines.clone().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("%%"))?;
-    if first != "gantt" {
-        return None;
-    }
-    let scale = lines.clone().find_map(|l| match l.trim().strip_prefix("dateFormat")?.trim() {
-        "X" => Some(1.0),
-        "x" => Some(0.001),
-        _ => None,
-    })?;
-    let mut out = String::with_capacity(text.len() + 64);
-    for line in lines.by_ref() {
-        let t = line.trim();
-        let indent = &line[..line.len() - line.trim_start().len()];
-        if t.starts_with("dateFormat") {
-            out.push_str(indent);
-            out.push_str("dateFormat YYYY-MM-DD HH:mm:ss");
-        } else if let Some(colon) = task_colon(t) {
-            out.push_str(indent);
-            out.push_str(&t[..=colon]);
-            let parts: Vec<String> = t[colon + 1..]
-                .split(',')
-                .map(|p| {
-                    let v = p.trim();
-                    match v.parse::<f64>() {
-                        Ok(n) if v.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') => format!(" {}", civil(n * scale)),
-                        _ => p.to_string(),
-                    }
-                })
-                .collect();
-            out.push_str(&parts.join(","));
-        } else {
-            out.push_str(line);
-        }
-        out.push('\n');
-    }
-    Some(out)
-}
-
-/// A gantt chart's section names away from the edge of their band: mermaid-svg sets them at the band's x, the whole
-/// padding after them (its gutter is the widest name and that padding); half of it goes before. Another drawing: as it is.
-fn gantt_labels(svg: &str) -> String {
-    if !svg.contains(r#"aria-roledescription="gantt""#) {
-        return svg.to_string();
-    }
-    // the bands: the first rect drawn is a section's, its x the gutter's edge; the padding is that x (the chart's own)
-    let Some(at) = svg.find("<rect x=\"") else { return svg.to_string() };
-    let rest = &svg[at + 9..];
-    let Some(end) = rest.find('"') else { return svg.to_string() };
-    let edge = &rest[..end];
-    let Ok(pad) = edge.parse::<f64>() else { return svg.to_string() };
-    let from = format!("<text x=\"{edge}\" ");
-    let to = format!("<text x=\"{}\" ", pad + pad / 2.0);
-    svg.replace(&from, &to)
-}
-
-/// Where a task line's `:` is (a directive's is not a task's: `title`, `axisFormat`...).
-fn task_colon(t: &str) -> Option<usize> {
-    const DIRECTIVES: [&str; 14] = ["title", "dateFormat", "axisFormat", "tickInterval", "excludes", "includes", "todayMarker",
-        "weekday", "weekend", "section", "displayMode", "inclusiveEndDates", "topAxis", "click"];
-    if t.is_empty() || t.starts_with("%%") || DIRECTIVES.iter().any(|d| t.starts_with(d)) {
-        return None;
-    }
-    t.find(':')
-}
-
-/// Seconds since 1970 as `YYYY-MM-DD HH:mm:ss`, UTC (Howard Hinnant's civil_from_days).
-fn civil(secs: f64) -> String {
-    let total = secs.floor() as i64;
-    let (days, rest) = (total.div_euclid(86_400), total.rem_euclid(86_400));
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}", rest / 3600, rest % 3600 / 60, rest % 60)
+/// The init directive put before the diagram's text: its theme (Mermaid's names; another: "default"), SVG text for labels,
+/// the classic look, the font size (0: the theme's). A directive in the text itself is read after it, and wins.
+fn init(theme: &str, font_size: f64) -> String {
+    let theme = match theme {
+        "dark" | "neutral" | "forest" | "base" => theme,
+        _ => "default",
+    };
+    let size = if font_size > 0.0 { format!(r#", "themeVariables": {{"fontSize": "{font_size}px"}}"#) } else { String::new() };
+    format!(r#"%%{{init: {{"theme": "{theme}", "look": "classic", "htmlLabels": false, "flowchart": {{"htmlLabels": false}}{size}}}}}%%"#)
 }
 
 unsafe fn bytes<'a>(p: *const u8, len: usize) -> &'a [u8] {
@@ -193,19 +114,7 @@ mod tests {
         let (code, svg) = render(EPOCH, "dark");
         assert_eq!(code, GT_MERMAID_OK, "{svg}");
         assert!(svg.contains("Read the folder") && svg.contains("Answer"));
-        let text = epoch_gantt(EPOCH).unwrap();
-        assert!(text.contains("dateFormat YYYY-MM-DD HH:mm:ss"));
-        assert!(text.contains(":a2, 1970-01-01 00:00:00, 1970-01-01 00:00:03"), "{text}");
-        assert!(text.contains(":after a2, 1970-01-01 00:00:01"), "the start an id: {text}");
-        assert!(text.contains("title Calls") && text.contains("axisFormat %S s"), "the directives as they were: {text}");
-        let ms = epoch_gantt("gantt\ndateFormat x\nA :a, 1500, 2000\n").unwrap();
-        assert!(ms.contains("1970-01-01 00:00:01, 1970-01-01 00:00:02"), "milliseconds: {ms}");
-        assert!(epoch_gantt("gantt\ndateFormat YYYY-MM-DD\nA :a, 2026-01-01, 3d\n").is_none(), "another format: as it is");
-        assert!(epoch_gantt("flowchart LR\nA --> B\n").is_none(), "not a gantt");
-        assert_eq!(civil(1_794_351_911.0), "2026-11-10 23:05:11");
-        // a section's name half the padding in from its band's edge, the band where it was
-        assert!(svg.contains(r#"<rect x="16" "#) && !svg.contains(r#"<text x="16" "#), "{svg}");
-        assert!(svg.contains(r#"<text x="24" "#));   // (date -u -d @1794351911)
+        assert!(svg.contains(">02 s<"), "the axis in seconds: {svg}");
     }
 
     #[test]
