@@ -110,7 +110,10 @@ wgpu_gl_pipelines :: proc(r: ^Renderer, buf: []u8) -> string {
 	wgpu_pipeline(r, .RGBA16Float, false)             // a layer's content
 	wgpu_fx_pipeline(r, .RGBA16Float)                 // its filters
 	wgpu_mip_pipeline(r, g.surface_format, true)      // the kept target drawn to the surface (every GL window frame)
-	if g.can_dual { wgpu_slug_pipeline(r, g.view_format, false, true) }   // text per colour stripe (rect + slug + slug_dual)
+	if g.can_dual {
+		wgpu_pipeline(r, g.view_format, false, true)
+		wgpu_slug_pipeline(r, g.view_format, false, true)
+	}   // text per colour stripe (rect + rect_dual + slug + slug_dual)
 	inner: [INIT_DETAIL_BYTES]u8   // (not `buf`: the sentence below is written there from it)
 	why := wgpu_gl_scope_pop(g, inner[:])
 	if why == "" { return "" }

@@ -71,6 +71,7 @@ text_destroy :: proc(c: ^Context) {
 
 @(private)
 text_begin_frame :: proc(c: ^Context) {
+	c.slug_atlas_budget = font.SLUG_ATLAS_FRAME_BUDGET
 	if c.fonts != nil { font.atlas_begin_frame(c.fonts, c) }
 }
 
@@ -146,16 +147,21 @@ glyph_missing :: proc(c: ^Context, img: font.Glyph_Image, ready: u64) {
 }
 
 // The current batch samples `tex` as its coverage texture (t0); a different one starts a new batch.
+// LCD glyphs also separate from batches that bind an image or layer composite so WebGPU keeps layers off rect_dual.
 @(private)
-use_glyph_tex :: proc(c: ^Context, tex: render.Texture) {
+use_glyph_tex :: proc(c: ^Context, tex: render.Texture, lcd := false) {
 	b := &c.batches[len(c.batches) - 1]
-	if b.tex == tex { return }
+	if b.tex == tex && (!lcd || b.image == 0) {
+		if lcd { c.batch_has_lcd = true }
+		return
+	}
 	if len(c.insts) > b.first {
 		close_batch(c)
 		start_batch(c)
 		b = &c.batches[len(c.batches) - 1]
 	}
 	b.tex = tex
+	if lcd { c.batch_has_lcd = true }
 }
 
 // Draws `s` (shaped with the cascade's fallback and features, bidi resolved with the direction of its first strong
@@ -209,14 +215,95 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 	lcd := stripes != .Off && render.text_subpixel_supported(c.renderer, slug)
 	lcd_bitmaps := lcd && !slug && baked && !capped
 	lcd_side: f32 = !lcd || !slug || !xf.simple ? 0 : (stripes == .Bgr ? -1 : 1)
+	// Small static screen-aligned unscaled text in Slug mode draws from cached Gray coverage pages (KIND_GLYPH)
+	// rasterized with the exact Slug formula; large, zoomed, rotated, skewed, or animated-scale text stays Slug.
+	use_slug_atlas := slug && !c.renderer.slug.failed && xf.simple && abs(sc - 1) <= 1e-4 && size <= font.SLUG_ATLAS_MAX_PPEM && (c.rec == nil || k == 1)
 	// the text color as color glyphs with text-color layers are drawn in it (sRGB; the alpha is the image's tint)
 	enc :: #force_inline proc(v: f32) -> u8 { return u8(clamp(render.linear_to_srgb(clamp(v, 0, 1)) * 255 + 0.5, 0, 255)) }
 	fg := [3]u8{enc(color.r), enc(color.g), enc(color.b)}
 	ready := font.color_ready_generation(c.fonts)
 	// What each glyph is drawn from, looked up for the whole run (the atlas lock taken once, shared with the other threads
-	// that draw): its Slug data, else its bitmap at its subpixel position, `pens` the whole pixel its pen snaps to (when
-	// the bitmap is not stretched).
+	// that draw): cached coverage atlas (for small static Slug text), Slug data, or regular atlas bitmaps.
 	n := len(glyphs)
+	pens := make([]f32, n, context.temp_allocator)
+	if use_slug_atlas {
+		skip: []bool
+		cl: Rect
+		if c.rec == nil {
+			cl = c.clips[len(c.clips) - 1].rect
+			skip = make([]bool, n, context.temp_allocator)
+			margin := size * 2
+			for g, i in glyphs {
+				gx, gy := pos.x + g.x + o.x, pos.y + g.y + o.y
+				skip[i] = gx + margin <= cl.min.x || gx - margin >= cl.max.x || gy + margin <= cl.min.y || gy - margin >= cl.max.y
+			}
+		}
+		items := make([]font.Slug_Atlas_Item, n, context.temp_allocator)
+		font.slug_atlas_glyphs(c.fonts, glyphs, size, pos.x + o.x, lcd, pens, items, &c.slug_atlas_budget, skip)
+		need_atlas := false
+		for it in items { if it.kind == .Atlas { need_atlas = true; break } }
+		imgs: []font.Glyph_Image
+		if need_atlas {
+			reqs := make([]font.Glyph_Request, n, context.temp_allocator)
+			for g, i in glyphs {
+				if items[i].kind != .Atlas { continue }
+				lx := pos.x + g.x
+				sub := 0
+				pens[i], sub = font.subpixel(c.fonts, lx)
+				reqs[i] = {g.face, g.id, u8(sub), false}
+			}
+			imgs = make([]font.Glyph_Image, n, context.temp_allocator)
+			font.glyph_images(c.fonts, raster, reqs, imgs, fg)
+		}
+		for g, i in glyphs {
+			lx, ly := pos.x + g.x, pos.y + g.y
+			switch items[i].kind {
+			case .Blank:
+				continue
+			case .Hit:
+				if c.rec != nil && !noted { picture_note_text(c, xf.gpu, sf); noted = true }
+				img := items[i].img
+				x0 := pens[i] + img.offset.x
+				y0 := math.round(ly + o.y) + img.offset.y
+				dst := [4]f32{x0, y0, x0 + img.size.x, y0 + img.size.y}
+				if c.rec == nil && (dst[2] <= cl.min.x || dst[0] >= cl.max.x || dst[3] <= cl.min.y || dst[1] >= cl.max.y) { continue }
+				tex := glyph_texture(c, int(img.page))
+				if tex == 0 { continue }
+				if c.rec != nil { picture_note_page(c.rec, img) }
+				use_glyph_tex(c, tex, img.lcd)
+				append(&c.insts, render.Rect_Inst{
+					dst = dst, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
+					tex_size = page_size, xform = gpu, clip = shape, flags = img.lcd ? render.FLAG_LCD : 0,
+				})
+			case .Fallback:
+				sg := items[i].slug
+				if c.rec != nil { picture_note_slug(c.rec, sg) }
+				slug_inst(c, sg, lx * sc + o.x, math.round(ly * sc + o.y), size * sc, col, 0, shape, size * sc, lcd_side)
+			case .Atlas:
+				if c.rec != nil && !noted { picture_note_text(c, xf.gpu, sf); noted = true }
+				img := imgs[i]
+				if img.page < 0 { glyph_missing(c, img, ready); continue }
+				x0 := pens[i] + img.offset.x
+				y0 := math.round(ly) + img.offset.y
+				dst := [4]f32{x0 * sc + o.x, y0 * sc + o.y, (x0 + img.size.x) * sc + o.x, (y0 + img.size.y) * sc + o.y}
+				if c.rec == nil && (dst[2] <= cl.min.x || dst[0] >= cl.max.x || dst[3] <= cl.min.y || dst[1] >= cl.max.y) { continue }
+				tex := glyph_texture(c, int(img.page))
+				if tex == 0 { continue }
+				if c.rec != nil { picture_note_page(c.rec, img) }
+				if img.color {
+					r := Rect{{(dst[0] - o.x) / sc, (dst[1] - o.y) / sc}, {(dst[2] - o.x) / sc, (dst[3] - o.y) / sc}}
+					image_inst(c, tex, r, img.uv, {1, 1, 1, color.a}, {}, texture_flags(c, tex))
+					continue
+				}
+				use_glyph_tex(c, tex, img.lcd)
+				append(&c.insts, render.Rect_Inst{
+					dst = dst, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
+					tex_size = page_size, xform = gpu, clip = shape, flags = img.lcd ? render.FLAG_LCD : 0,
+				})
+			}
+		}
+		return
+	}
 	slugs: []font.Slug_Glyph
 	if slug {
 		// screen-aligned text says its size on the screen: small sizes may get outlines hinted for it
@@ -224,7 +311,6 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 		font.slug_glyphs(c.fonts, glyphs, xf.simple ? size * sc : 0, slugs)
 	}
 	reqs := make([]font.Glyph_Request, n, context.temp_allocator)   // face 0 (drawn by Slug): no bitmap
-	pens := make([]f32, n, context.temp_allocator)
 	for g, i in glyphs {
 		if slug && slugs[i].kind != .Atlas { continue }
 		lx := pos.x + g.x
@@ -303,7 +389,7 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 			image_inst(c, tex, r, img.uv, {1, 1, 1, color.a}, {}, texture_flags(c, tex))
 			continue
 		}
-		use_glyph_tex(c, tex)
+		use_glyph_tex(c, tex, img.lcd)
 		append(&c.insts, render.Rect_Inst{
 			dst = dst, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
 			tex_size = page_size, xform = gpu, clip = shape, flags = img.lcd ? render.FLAG_LCD : 0,

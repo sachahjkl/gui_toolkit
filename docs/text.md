@@ -263,7 +263,15 @@ The path, from the font to the screen:
    are kept, then the least recently used page that no current frame draws from is cleared (new epoch: pictures that
    drew from it are stale, `slug_pages_hold`), else one more is made. A glyph the provider has no outline for, a color
    glyph, or one that does not fit a row is drawn from the atlas (`Slug_Kind.Atlas`); a space is `Blank`.
-4. **Draw** (`src/draw/slug.odin`, `src/render/slug.wgsl`): a glyph is one `KIND_SLUG` instance in the ordinary instance list (so
+4. **Small static glyph cache** (`src/font/slug_atlas.odin`): screen-aligned unscaled glyphs at or under
+   `font.SLUG_ATLAS_MAX_PPEM` (48 px, covering 13–24 logical px at 2x HiDPI) rasterize on first use from their Slug
+   data with the exact `SlugRender` formula into the atlas's Gray R8 pages (1 byte/pixel grayscale, or 3 consecutive
+   bytes/pixel for `FLAG_LCD`) and draw as `KIND_GLYPH` quads in the main `rect` pipeline with zero per-pixel curve
+   evaluation and zero pipeline switches. Each frame has a fixed sample budget (`font.SLUG_ATLAS_FRAME_BUDGET`); misses
+   past the budget or after an atlas eviction draw immediately with `KIND_SLUG` so a frame never stalls or drops glyphs.
+   Large (`> 48` px), zoomed, rotated, skewed or animated-scale text stays `KIND_SLUG`. `font.slug_atlas_stats` reports
+   cache diagnostics.
+5. **Draw** (`src/draw/slug.odin`, `src/render/slug.wgsl`): a Slug glyph is one `KIND_SLUG` instance in the ordinary instance list (so
    order, clips, fades, transforms and pictures are as for any primitive); `slug_runs` tells the renderer which ones, and
    `frame_submit` draws a batch in pieces, switching between the two pipelines in order. The vertex shader grows each
    glyph's box by half a pixel on screen whatever the transform (the reference's dynamic dilation); the pixel shader is
@@ -299,8 +307,9 @@ setting `appearance.text.subpixel` is `auto` by default ([settings.md](settings.
 - **Blending**: three coverages need a blend factor per channel, which is dual-source blending: the shader writes the colour and
   what to blend it by. Anything but such text writes its alpha on all three channels, the same blend as by the alpha to the bit
   (tested), so on Direct3D 11 the whole frame's target uses it (`rect_dual.wgsl`, around `ps_main` made a function by
-  `module_source`) and no batch is split. On WebGPU only the Slug pipeline does, when the device has the `dual-source-blending`
-  feature (`text_subpixel_supported`); `rect.wgsl` keeps its entry point as it is there, see the note above it.
+  `module_source`) and no batch is split. On WebGPU both the Slug pipeline (`slug_dual.wgsl`) and non-image rect batches
+  (`rect_dual.wgsl`, for `KIND_GLYPH` with `FLAG_LCD`) use it when the device has the `dual-source-blending` feature
+  (`text_subpixel_supported`); image and layer batches keep `rect.wgsl`'s `ps_main` entry point.
 - **Elsewhere**: a layer has one alpha per pixel, so the frame's own target is the only one blended per channel. There the usual
   shader averages the three coverages: the same glyphs and pictures are right in a layer, in grey. Text that does not run along the
   pixels' rows has no stripes: under a transform it is asked for in grey, and a picture recorded with them and replayed turned

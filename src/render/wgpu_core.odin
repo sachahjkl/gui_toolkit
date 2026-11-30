@@ -167,7 +167,7 @@ Wgpu_State :: struct {
 	errors_seen:   int,                  // the device's error count at the last submit (wgpu_submit)
 	surface_copy:  bool,                 // the surface's textures can be copied from (GL's cannot: a frame is composed into the kept target)
 	// shaders, layouts, pipelines
-	module_rect, module_fx, module_mip, module_slug, module_slug_dual: wgpu.ShaderModule,
+	module_rect, module_rect_dual, module_fx, module_mip, module_slug, module_slug_dual: wgpu.ShaderModule,
 	can_dual: bool,   // the device has dual-source blending
 	bgl0, bgl1, bgl_fx, bgl_mip, bgl_app: wgpu.BindGroupLayout,
 	pl_main, pl_fx, pl_mip, pl_app: wgpu.PipelineLayout,
@@ -999,9 +999,10 @@ wgpu_release_depth :: proc(g: ^Wgpu_State) {
 }
 
 // The instanced-quad pipeline for a target of `format`; `replace`: no blending (FLAG_BLEND composites write their result).
+// `dual`: blended per colour stripe (rect_dual.wgsl) for KIND_GLYPH + FLAG_LCD when the device takes it.
 @(private)
-wgpu_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace: bool, depth := Depth_Mode.None) -> wgpu.RenderPipeline {
-	return wgpu_instance_pipeline(r, format, replace, false, false, depth)
+wgpu_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace: bool, dual := false, depth := Depth_Mode.None) -> wgpu.RenderPipeline {
+	return wgpu_instance_pipeline(r, format, replace, false, dual && !replace && depth != .Opaque && r.wg.can_dual, depth)
 }
 
 // Slug text (slug.wgsl): the same instances and bindings, its own entry points. `dual`: blended per colour stripe (slug_dual.wgsl),
@@ -1022,10 +1023,23 @@ wgpu_instance_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace
 	{
 		// (the modules under the lock: two threads never make one twice; a module takes milliseconds, a pipeline tens)
 		sync.mutex_guard(&g.pipe_lock)
-		if dual && g.module_slug_dual == nil {
+		if dual && slug && g.module_slug_dual == nil {
+			compile_own_begin()
 			g.module_slug_dual = wgpu_module(g, "slug_dual.wgsl", WGPU_SLUG_DUAL_SOURCE)
+			compile_own_end()
 			if g.module_slug_dual == nil {
 				fmt.eprintln("render: wgpu: the shaders of text per colour stripe were refused by the device")
+				g.can_dual = false
+				dual = false
+			}
+		}
+		if dual && !slug && g.module_rect_dual == nil {
+			src := module_source(.Rect_Dual, context.temp_allocator)
+			compile_own_begin()
+			g.module_rect_dual = wgpu_module(g, "rect_dual.wgsl", src)
+			compile_own_end()
+			if g.module_rect_dual == nil {
+				fmt.eprintln("render: wgpu: the atlas shaders of text per colour stripe were refused by the device")
 				g.can_dual = false
 				dual = false
 			}
@@ -1040,7 +1054,7 @@ wgpu_instance_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace
 				return nil
 			}
 		}
-		module = dual ? g.module_slug_dual : (slug ? g.module_slug : g.module_rect)
+		module = slug ? (dual ? g.module_slug_dual : g.module_slug) : (dual ? g.module_rect_dual : g.module_rect)
 	}
 	// (only the keys the early ones are: a thread that wants another never waits for them)
 	if !replace && !dual && depth == .None { wgpu_early_adopt(g, format) }
@@ -1072,7 +1086,7 @@ wgpu_instance_pipeline_create :: proc(device: wgpu.Device, layout: wgpu.Pipeline
 	if dual { blend.color = {operation = .Add, srcFactor = .Src1, dstFactor = .OneMinusSrc1} }
 	no_blend := replace || depth == .Opaque
 	target := wgpu.ColorTargetState{format = format, blend = no_blend ? nil : &blend, writeMask = wgpu.ColorWriteMaskFlags_All}
-	fs := wgpu.FragmentState{module = module, entryPoint = dual ? "ps_slug_dual" : (slug ? "ps_slug" : "ps_main"), targetCount = 1, targets = &target}
+	fs := wgpu.FragmentState{module = module, entryPoint = dual ? (slug ? "ps_slug_dual" : "ps_main_dual") : (slug ? "ps_slug" : "ps_main"), targetCount = 1, targets = &target}
 	ds := wgpu.DepthStencilState{
 		format = .Depth32Float,
 		depthWriteEnabled = depth == .Opaque ? .True : .False,
@@ -1584,7 +1598,7 @@ wgpu_release_shaders :: proc(g: ^Wgpu_State) {
 	rel(&g.pl_app, wgpu.PipelineLayoutRelease); rel(&g.bgl_app, wgpu.BindGroupLayoutRelease)
 	rel(&g.bgl0, wgpu.BindGroupLayoutRelease); rel(&g.bgl1, wgpu.BindGroupLayoutRelease)
 	rel(&g.bgl_fx, wgpu.BindGroupLayoutRelease); rel(&g.bgl_mip, wgpu.BindGroupLayoutRelease)
-	rel(&g.module_rect, wgpu.ShaderModuleRelease); rel(&g.module_fx, wgpu.ShaderModuleRelease); rel(&g.module_mip, wgpu.ShaderModuleRelease); rel(&g.module_slug, wgpu.ShaderModuleRelease); rel(&g.module_slug_dual, wgpu.ShaderModuleRelease)
+	rel(&g.module_rect, wgpu.ShaderModuleRelease); rel(&g.module_rect_dual, wgpu.ShaderModuleRelease); rel(&g.module_fx, wgpu.ShaderModuleRelease); rel(&g.module_mip, wgpu.ShaderModuleRelease); rel(&g.module_slug, wgpu.ShaderModuleRelease); rel(&g.module_slug_dual, wgpu.ShaderModuleRelease)
 }
 
 // Takes what the renderer's device is made of out of it.

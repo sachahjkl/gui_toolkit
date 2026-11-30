@@ -282,6 +282,7 @@ STEPS := []Step{
 	// some ten seconds: the whole package with it was four minutes.)
 	{name = "subpixel_fxc", path = "tests/subpixel", one = true, defines = {"TOOLKIT_RENDER=wgpu", "TOOLKIT_WGPU_DX12_COMPILER=fxc", "FONT_TEXT_RENDERER=slug", "ODIN_TEST_NAMES=subpixel_test.light_text_on_dark_reaches_its_colour"}},
 	{name = "slug", wgpu = .Ci1, sample = true},
+	{name = "slug_atlas", oses = EVERYWHERE, text = true, wgpu = .Ci1},
 	{name = "colr", need = .Emoji, wgpu = .Ci1},
 	{name = "color_glyphs", wgpu = .Ci9},
 	{name = "color_glyphs_builtin", path = "tests/color_glyphs", defines = {"COLR_ENGINE=builtin"}},

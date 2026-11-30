@@ -39,7 +39,7 @@ Cr_Globals :: struct {
 	space:         u32,
 	text_gamma, text_contrast, text_exponent: f32,
 	dual:          bool,   // the frame blends text per colour stripe (Frame_Data.subpixel, the frame's own target)
-	dual_atlas:    bool,   // ... atlas glyphs too: Direct3D 11's per-channel blend (rect_dual.wgsl); WebGPU averages them
+	dual_atlas:    bool,   // ... atlas glyphs too: per-channel blend (rect_dual.wgsl)
 }
 
 @(private)
@@ -70,7 +70,7 @@ cpu_raster_frame :: proc(r: ^Renderer, f: Frame_Data) -> (exact: bool) {
 		space = u32(r.space), text_gamma = tg, text_contrast = r.text.contrast,
 		text_exponent = max(r.text.coverage_exponent, TEXT_COVERAGE_EXPONENT_MIN),
 		dual = f.subpixel,
-		dual_atlas = f.subpixel && !USE_WGPU,
+		dual_atlas = f.subpixel,
 	}
 	w, h := r.size.x, r.size.y
 	if len(r.cpu.frame) < w * h || w <= 0 || h <= 0 { return false }

@@ -174,6 +174,8 @@ Context :: struct {
 	apps:     [dynamic]render.App_Draw,        // application shader draws of this frame (app_shader.odin)
 	app_params: [dynamic][4]f32,               // their parameters
 	slug:     Slug_GPU,                        // textures of the font's Slug glyph pages
+	slug_atlas_budget: int,                    // remaining per-frame sample budget for small-text Slug atlas misses (text.odin)
+	batch_has_lcd:     bool,                   // current batch holds a FLAG_LCD glyph (kept apart from b.image != 0 batches)
 	// retained drawing (picture.odin)
 	rec:      ^Picture,                        // the picture being recorded, nil = drawing the frame
 	saved:    Saved_Frame,                     // the frame's lists while a picture is recorded
@@ -324,6 +326,7 @@ begin_frame :: proc(c: ^Context, size: Vec2) {
 start_batch :: proc(c: ^Context) {
 	top := c.clips[len(c.clips) - 1]
 	cl := top.rect
+	c.batch_has_lcd = false
 	append(&c.batches, render.Batch{clip = {cl.min.x, cl.min.y, cl.max.x, cl.max.y}, tex = c.atlas, first = len(c.insts), target = c.target, shape = top.shape})
 }
 
@@ -350,8 +353,8 @@ close_batch :: proc(c: ^Context) {
 image_batch :: proc(c: ^Context, tex: render.Texture, wrap: bool) -> ^render.Batch {
 	b := &c.batches[len(c.batches) - 1]
 	by_wrap := render.image_wrap_splits_batches(c.renderer)
-	if b.image != tex || (by_wrap && b.image_wrap != wrap) {
-		if b.image != 0 && len(c.insts) > b.first {
+	if b.image != tex || (by_wrap && b.image_wrap != wrap) || c.batch_has_lcd {
+		if (b.image != 0 || c.batch_has_lcd) && len(c.insts) > b.first {
 			close_batch(c)
 			start_batch(c)
 			b = &c.batches[len(c.batches) - 1]

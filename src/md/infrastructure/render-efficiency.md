@@ -154,3 +154,41 @@ Evidence:
 - All five showcase scenes (`controls`, `controls_glass`, `settings`, `graph`, `themes`) have `cpts = 0`. Across `src/ui/`, `path_fill` / `push_clip_polygon` appear only in `tab_face.odin`, `line_graph.odin`, `licence_card.odin`, and `mark_editor_draw.odin`.
 - Only the synthetic `polygons` stress scene (24 overlapping 64-vertex filled stars = 1,584 `cpts` + 1,560 stroke quads) is path-bound (33.01 ms @1x, 120.76 ms @2x on lavapipe).
 - Adding a compute tile binner across WebGPU, Direct3D 11 (new CS 5.0 shaders and DXBC), and the OpenGL fallback carries high complexity for a workload that does not dominate real UI scenes. Revisit only if hardware GPU measurements on dense `mark_editor` ink drawings or `gt:svg` scenes show `polygon_sdf` dominating frame time.
+
+### Step 4: Small static text from a glyph cache
+
+#### Audit
+
+Ordinary UI text at 13–16 px took two different paths before this change:
+
+- **Windows default (`SYSTEM_RASTERIZER == true`, `src/font/font_windows.odin:6`)**: `DEFAULT_TEXT_RENDERER` is `.Atlas` (`src/font/font.odin:161`). `draw.glyph_run` (`src/draw/text.odin:205, 226–242, 306–310`) already rasterizes glyphs through DirectWrite (`src/font/raster_windows.odin:31–88`) into 2048x2048 R8 atlas pages and emits `KIND_GLYPH` instances (`src/render/rect.wgsl:1106–1129`, `rect_dual.wgsl` for ClearType LCD). Zero per-pixel curve work runs on this path.
+- **Linux / macOS default (`SYSTEM_RASTERIZER == false`, `src/font/font_other.odin:5`) and Windows with `text_renderer == .Slug`**: `DEFAULT_TEXT_RENDERER` is `.Slug` (`src/font/font.odin:161`). `font_other.odin:229–240` rasterizes only color glyphs (COLR and CBDT). Every outline glyph at every size goes through `font.slug_glyphs` and `slug_inst` (`src/draw/text.odin:220–258`, `src/draw/slug.odin:93–116`) as `KIND_SLUG`. The small-text hinting option (`slug_hint_ppem`, `src/font/slug_cache.odin:166–168`, default `0`) hints only the vector outline in `native/text` and still evaluates Slug curves per pixel. Every pixel of 13–16 px UI text runs 1x `SlugRender` in grayscale (4x when supersampled) and 3x `SlugRender` in LCD mode (6x when supersampled; LCD is on by default on Linux via fontconfig), and `frame_walk.odin:65–86` splits every batch between the `rect` and `slug` pipelines. In addition, WebGPU (`src/render/wgpu_core.odin:965–1037`, `src/render/render.odin:360–363`) had a dual-source pipeline only for `slug_dual.wgsl`, not for `rect_dual.wgsl`.
+
+#### Design
+
+- **Scope**: Only `.Slug` mode changes; Windows `.Atlas` (DirectWrite) stays untouched.
+- **Eligibility**: In `draw.glyph_run`, screen-aligned unscaled text (`xf.simple && abs(sc - 1) <= 1e-4`) at `size <= 48` px (`SLUG_ATLAS_MAX_PPEM`), directly or in a 1:1 `draw.Picture` (`c.rec == nil || k == 1`), when `!c.renderer.slug.failed`, draws from cached Gray R8 atlas pages (`KIND_GLYPH`). Large text (`> 48` px), rotated, skewed, scaled, or animated-scale text stays `KIND_SLUG`.
+- **Exact parity**: `src/font/slug_atlas.odin` rasterizes each small glyph from its `Slug_Page` curve and band data with the exact `SlugRender` formula, including `slug_darken`, `slug_stripe_weight`, `slug_supersample_ppem`, `slug_hint_ppem`, and 3-stripe LCD (`FLAG_LCD`). `rect.wgsl` applies the same `text_coverage` (`text_gamma`, `text_contrast`, `text_exponent`).
+- **WebGPU dual-source for `KIND_GLYPH`**: `wgpu_core.odin` compiles `module_source(.Rect_Dual)` on demand when `can_dual` is true. `wgpu_frame.odin` selects `rect_dual` only when `s.dual && s.bound_image == 0`, and `draw.use_glyph_tex` starts a fresh batch for `FLAG_LCD` if `b.image != 0`, so layer composites never run through `rect_dual` (avoiding the DX12 helper-function issue noted on `rect.wgsl:1049`). `cpu_raster.odin` enables `dual_atlas` for WebGPU as well.
+- **Bounded per-frame budget and eviction safety**: Each frame of a `draw.Context` gets a fixed sample budget (`SLUG_ATLAS_FRAME_BUDGET`). Cache hits read under the shared atlas lock with zero rasterization. Once misses exhaust the budget (cold start or after an atlas eviction), remaining glyphs in that frame draw immediately via `KIND_SLUG` with zero missing glyphs and zero frame stall.
+- **Refused**: Replacing `Picture` text with Slug only (leaves `gt:term` at 100% Slug and breaks direct-vs-replay parity in `tests/subpixel`); asynchronous worker completion for outlines (introduces nondeterministic damage rects in partial redraw tests while bounded CPU rasterization with immediate Slug fallback already caps frame work cleanly).
+
+#### Measures
+
+Text-heavy scene (`tests/slug_atlas`, `-define:SLUG_ATLAS_BENCH=true`, 1280x800, Inconsolata monospace, 40 rows at 14 px and 19 rows at 28 px, software Vulkan via lavapipe, uncontended median of 6 frames; hardware GPU timestamps remain to measure once on a GPU):
+
+| Scene | Path | `KIND_GLYPH` | `KIND_SLUG` | `slug_runs` | Curve evals / frame | Warmup upload | Steady upload | Lavapipe ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 14 px grayscale (40 rows) | Before (Slug) | 0 | 2,216 | 40 | 1,357,768 (10.5/px) | 0 B | 0 B | 103.01 |
+| 14 px grayscale (40 rows) | After (Atlas) | 2,216 | 0 | 0 | 0 | 81,920 B (75 glyphs) | 0 B | 72.08 (-30%) |
+| 14 px LCD RGB (40 rows) | Before (Slug) | 0 | 2,216 | 40 | 4,072,856 (31.5/px) | 0 B | 0 B | 79.16 |
+| 14 px LCD RGB (40 rows) | After (Atlas) | 2,216 | 0 | 0 | 0 | 81,920 B (75 glyphs) | 0 B | 49.59 (-37%) |
+| 28 px grayscale (19 rows) | Before (Slug) | 0 | 1,043 | 19 | 2,081,065 (10.5/px) | 0 B | 0 B | 111.85 |
+| 28 px grayscale (19 rows) | After (Atlas) | 1,043 | 0 | 0 | 0 | 155,648 B (75 glyphs) | 0 B | 63.90 (-43%) |
+| 28 px LCD RGB (19 rows) | Before (Slug) | 0 | 1,043 | 19 | 6,242,929 (31.5/px) | 0 B | 0 B | 93.73 |
+| 28 px LCD RGB (19 rows) | After (Atlas) | 1,043 | 0 | 0 | 0 | 155,648 B (75 glyphs) | 0 B | 58.48 (-38%) |
+
+Pixel parity against pure Slug (`tests/slug_atlas`):
+- Exact integer-x glyphs: `0.039/255` (darken+ss+hint gray), `0.042/255` (LCD RGB and BGR), `0.076/255` (darken+ss+hint LCD).
+- Full proportional and monospace paragraphs with 1/4 px subpixel snapping: `1.21–2.13/255` mean diff (tolerance `< 5/255`), ink within `+-2.3%`.
+- `tests/cpu_first` (`examples/fidget` GPU vs `cpu_raster.odin`): 0 pixels differ by more than 6; mean channel diff `0.0018–0.0106/255`.

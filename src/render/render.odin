@@ -358,10 +358,10 @@ Frame_Data :: struct {
 }
 
 // Whether text can have a coverage per colour stripe here: the renderer's blending, for `slug` or atlas text. Direct3D 11 blends the
-// atlas (the Windows default), WebGPU Slug (the default elsewhere), when the device has dual-source blending.
+// atlas (the Windows default); WebGPU blends both Slug and the coverage atlas when the device has dual-source blending.
 text_subpixel_supported :: proc(r: ^Renderer, slug: bool) -> bool {
 	// (the CPU stage blends each channel by itself: cpu_raster.odin)
-	when USE_WGPU { return slug && (r.wg.can_dual || cpu_stage_active(r)) } else { return !slug }
+	when USE_WGPU { return r.wg.can_dual || cpu_stage_active(r) } else { return !slug }
 }
 
 // Failed: a device recovered could not make it again. It holds nothing and draws nothing; its owner still has the handle, so the slot

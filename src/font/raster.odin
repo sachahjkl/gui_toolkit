@@ -2,6 +2,7 @@ package font
 
 import "base:runtime"
 import "core:math"
+import "core:slice"
 import "core:sync"
 
 // Glyph bitmaps. Coverage (grayscale antialiasing, raw coverage: the renderer applies its text correction, see
@@ -83,7 +84,8 @@ Atlas :: struct {
 	users:  map[rawptr]u64,    // draw contexts in a frame: the clock at its start
 	evictions: int,
 	settings_generation: u64,  // bumps when the rendering settings change (bitmaps made before no longer match)
-	slug:   Slug_Store,        // glyph curves of the Slug renderer (slug_cache.odin); shares the lock and the clock
+	slug:       Slug_Store,    // glyph curves of the Slug renderer (slug_cache.odin); shares the lock and the clock
+	slug_atlas: Slug_Atlas,    // cached coverage bitmaps for small static Slug text (slug_atlas.odin)
 }
 
 @(private) LOG_MAX :: 4096
@@ -115,6 +117,7 @@ atlas_init :: proc(a: ^Atlas) {
 	a.users = make(map[rawptr]u64)
 	a.clock = 1
 	slug_init(&a.slug)
+	slug_atlas_init(&a.slug_atlas)
 }
 
 @(private)
@@ -128,6 +131,7 @@ atlas_destroy :: proc(a: ^Atlas) {
 	delete(a.fg_pending)
 	delete(a.users)
 	slug_destroy(&a.slug)
+	slug_atlas_destroy(&a.slug_atlas)
 }
 
 @(private) atlas_lock :: proc(a: ^Atlas) { sync.rw_mutex_lock(&a.mu) }
@@ -148,6 +152,7 @@ atlas_forget_face :: proc(a: ^Atlas, face: Font_Id) {
 	for k in a.pending { if k >> GLYPH_KEY_SLOT_SHIFT == slot { delete_key(&a.pending, k) } }
 	for k in a.fg_pending { if k.key >> GLYPH_KEY_SLOT_SHIFT == slot { delete_key(&a.fg_pending, k) } }
 	slug_forget_face(&a.slug, face)
+	slug_atlas_forget_face(&a.slug_atlas, slot)
 }
 
 // A draw context starts a frame: the pages it draws from are kept until atlas_end_frame.
@@ -179,6 +184,7 @@ clear_atlas :: proc(s: ^State) {
 	defer atlas_unlock(a)
 	clear(&a.glyphs)
 	clear(&a.fg_glyphs)
+	slug_atlas_clear(&a.slug_atlas)
 	for p in a.pages { page_reset(p) }
 }
 
@@ -229,7 +235,7 @@ atlas_sync_page :: proc(s: ^State, i: int, since: u64, user: rawptr, upload: Upl
 
 @(private)
 page_reset :: proc(p: ^Page) {
-	for i in 0 ..< len(p.pixels) { p.pixels[i] = 0 }
+	slice.zero(p.pixels)
 	clear(&p.shelves)
 	clear(&p.log)
 	p.version += 1
@@ -329,6 +335,7 @@ atlas_alloc :: proc(s: ^State, kind: Page_Kind, w, h: int) -> (page, x, y: int, 
 		if victim >= 0 {
 			for k, g in a.glyphs { if int(g.page) == victim { delete_key(&a.glyphs, k) } }
 			for k, g in a.fg_glyphs { if int(g.page) == victim { delete_key(&a.fg_glyphs, k) } }
+			slug_atlas_evict_page(&a.slug_atlas, victim)
 			page_reset(a.pages[victim])
 			a.evictions += 1
 			if x, y, ok = page_alloc(a.pages[victim], w, h); ok { return victim, x, y, true }

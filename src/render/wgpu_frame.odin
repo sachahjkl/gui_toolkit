@@ -529,7 +529,8 @@ walk_draw_app :: proc(r: ^Renderer, s: ^Submit, f: Frame_Data, b: Batch) { wgpu_
 @(private)
 walk_draw :: proc(r: ^Renderer, s: ^Submit, slug: bool, first, count: int) {
 	if count <= 0 || (slug && !s.slug_ok) { return }
-	pipe := slug ? wgpu_slug_pipeline(r, s.cur_format, s.replace, s.dual, s.depth_mode) : wgpu_pipeline(r, s.cur_format, s.replace, s.depth_mode)
+	// Layer and image batches (bound_image != 0) keep plain ps_main so DX12 never runs a layer composite through rect_dual.
+	pipe := slug ? wgpu_slug_pipeline(r, s.cur_format, s.replace, s.dual, s.depth_mode) : wgpu_pipeline(r, s.cur_format, s.replace, s.dual && s.bound_image == 0, s.depth_mode)
 	if pipe == nil { return }
 	if pipe != s.bound_pipe { s.bound_pipe = pipe; wgpu.RenderPassEncoderSetPipeline(s.pass, pipe) }
 	if slug { r.stats.slug_insts += count }

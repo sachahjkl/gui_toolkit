@@ -96,6 +96,7 @@ Saved_Frame :: struct {
 	target:  int,
 	floor:   Stack_Levels,
 	planes:  int,       // the planes open in the frame: those above end with the recording
+	batch_has_lcd: bool,
 	// stacks reused by recordings
 	spare_clips:  [dynamic]Clip,
 	spare_alphas: [dynamic]f32,
@@ -124,7 +125,7 @@ picture_begin :: proc(c: ^Context, pic: ^Picture, raster_scale: f32 = 1) {
 	append(&pic.clips, render.Clip_Data{})
 	append(&pic.clip_rects, Rect{})
 	s := &c.saved
-	s.planes, s.floor = len(c.planes), c.floor
+	s.planes, s.floor, s.batch_has_lcd = len(c.planes), c.floor, c.batch_has_lcd
 	s.insts, s.batches, s.clips, s.alphas, s.xforms = c.insts, c.batches, c.clips, c.alphas, c.xforms
 	s.clip_table, s.clip_points, s.grads, s.open_layers, s.target = c.clip_table, c.clip_points, c.grads, c.open_layers, c.target
 	c.insts, c.batches, c.clip_table, c.clip_points, c.grads = pic.insts, pic.batches, pic.clips, pic.points, pic.grads
@@ -154,7 +155,7 @@ picture_end :: proc(c: ^Context) {
 	s.spare_clips, s.spare_alphas, s.spare_xforms, s.spare_open = c.clips, c.alphas, c.xforms, c.open_layers
 	c.insts, c.batches, c.clips, c.alphas, c.xforms = s.insts, s.batches, s.clips, s.alphas, s.xforms
 	c.clip_table, c.clip_points, c.grads, c.open_layers, c.target = s.clip_table, s.clip_points, s.grads, s.open_layers, s.target
-	c.floor = s.floor
+	c.floor, c.batch_has_lcd = s.floor, s.batch_has_lcd
 	s.insts, s.batches, s.clips, s.alphas, s.xforms, s.clip_table, s.clip_points, s.grads, s.open_layers = {}, {}, {}, {}, {}, {}, {}, {}, {}
 	pic.slug_runs, c.slug_runs, s.slug_runs = c.slug_runs, s.slug_runs, {}
 	c.rec = nil

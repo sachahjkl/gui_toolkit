@@ -139,8 +139,8 @@ slug_order_clip_and_rotation :: proc(t: ^testing.T) {
 	testing.expect(t, rot > 60, "no rotated text")
 }
 
-// A picture of Slug text replays at any scale without going stale (no bitmaps depend on the scale), and looks like the
-// text drawn directly; reusing its glyph page makes it stale.
+// A picture of Slug text (above SLUG_ATLAS_MAX_PPEM, where outlines stay Slug) replays at any scale without going
+// stale (no bitmaps depend on the scale), and looks like the text drawn directly; reusing its glyph page makes it stale.
 @(test)
 slug_in_pictures :: proc(t: ^testing.T) {
 	f := new(Fx)
@@ -151,7 +151,7 @@ slug_in_pictures :: proc(t: ^testing.T) {
 	defer draw.picture_destroy(&pic)
 	record :: proc(f: ^Fx) {
 		draw.picture_begin(&f.dc, &pic)
-		draw.text(&f.dc, f.ui, 16, {4, 20}, BLACK, "Picture text 123")
+		draw.text(&f.dc, f.ui, 52, {4, 48}, BLACK, "Pic 123")
 		draw.picture_end(&f.dc)
 	}
 	@(static) result: draw.Replay_Result
@@ -159,15 +159,15 @@ slug_in_pictures :: proc(t: ^testing.T) {
 	scale = 1
 	direct := frame(f, proc(f: ^Fx) {
 		draw.push_scale(&f.dc, {0, 0}, scale)
-		draw.text(&f.dc, f.ui, 16, {4, 20}, BLACK, "Picture text 123")
+		draw.text(&f.dc, f.ui, 52, {4, 48}, BLACK, "Pic 123")
 		draw.pop_xform(&f.dc)
 	})
 	frame(f, record)
-	for k in ([?]f32{1, 3}) {
+	for k in ([?]f32{1, 2}) {
 		scale = k
 		direct = frame(f, proc(f: ^Fx) {
 			draw.push_scale(&f.dc, {0, 0}, scale)
-			draw.text(&f.dc, f.ui, 16, {4, 20}, BLACK, "Picture text 123")
+			draw.text(&f.dc, f.ui, 52, {4, 48}, BLACK, "Pic 123")
 			draw.pop_xform(&f.dc)
 		})
 		replayed := frame(f, proc(f: ^Fx) { result = draw.replay(&f.dc, &pic, draw.affine_scale({scale, scale})) })
