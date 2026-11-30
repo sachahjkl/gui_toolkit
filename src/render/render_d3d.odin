@@ -223,6 +223,9 @@ d3d_destroy :: proc(r: ^Renderer) {
 	d3d_damage_release(&r.damage)
 	heaps_destroy(r)
 	rel(&r.sampler); rel(&r.sampler_img); rel(&r.sampler_wrap); rel(&r.raster); rel(&r.blend)
+	rel(&r.depth_dsv); rel(&r.depth_tex); r.depth_size = {}
+	rel(&r.ds_none); rel(&r.ds_opaque); rel(&r.ds_translucent)
+	depth_plan_destroy(&r.depth)
 	rel(&r.layout); rel(&r.ps); rel(&r.vs); rel(&r.rtv); rel(&r.offscreen)
 	slug_destroy(r)
 	capture_destroy(r)
@@ -466,6 +469,9 @@ init_pipeline :: proc(r: ^Renderer) -> bool {
 
 	bd.RenderTarget[0] = {BlendEnable = false, RenderTargetWriteMask = u8(d3d11.COLOR_WRITE_ENABLE_ALL)}
 	r.device->CreateBlendState(&bd, &r.blend_replace)
+	r.device->CreateDepthStencilState(&{DepthEnable = false, DepthWriteMask = .ZERO, DepthFunc = .ALWAYS}, &r.ds_none)
+	r.device->CreateDepthStencilState(&{DepthEnable = true, DepthWriteMask = .ALL, DepthFunc = .LESS}, &r.ds_opaque)
+	r.device->CreateDepthStencilState(&{DepthEnable = true, DepthWriteMask = .ZERO, DepthFunc = .LESS}, &r.ds_translucent)
 	d3d_app_blend_states(r)
 	d3d_app_empty_texture(r)
 	// filter passes and reduced layers: the shader makes the transparent border itself (sample_border: the same code runs on WebGPU)

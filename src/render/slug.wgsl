@@ -240,11 +240,11 @@ fn vs_slug(i: VSIn) -> SlugPS {
 	let dil = SlugDilate(float4(lp, nrm), float4(em, 0.0, 0.0), jac, m0, m1, m3, g.viewport_size);
 	let p = dil.zw;
 	o.tex = dil.xy;
-	o.pos = float4(p.x * m0.x + p.y * m0.y + m0.w, p.x * m1.x + p.y * m1.y + m1.w, 0.0, 1.0);
+	o.pos = float4(p.x * m0.x + p.y * m0.y + m0.w, p.x * m1.x + p.y * m1.y + m1.w, depth_from_clip(i.extra.y), 1.0);
 
 	o.banding = i.radii;
 	o.glyph = vec4<i32>(i32(i.extra.w & 0xFFFFu), i32(i.extra.w >> 16u), i32(i.extra.z & 0xFFu), i32((i.extra.z >> 8u) & 0xFFu));
-	o.clip = i.extra.y;
+	o.clip = i.extra.y & 0xFFFFu;
 	o.small = i.c1;
 	if (m.abcd.y != 0.0 || m.abcd.z != 0.0) { o.small.z = 0.0; }   // (turned: the text no longer runs along the stripes)
 

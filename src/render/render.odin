@@ -506,6 +506,13 @@ Renderer :: struct {
 	gpu_timing:  bool,                    // set_gpu_timing: measure without -define:GPU_TIMING
 	prof:        Gpu_Profiler,            // set_gpu_profile: GPU time of each step (gpu_profile.odin)
 	stats:       Frame_Stats,             // counts and upload traffic of the last frame_submit
+	depth:       Depth_Plan,              // front-to-back opaque + back-to-front translucent plan (depth_sort.odin)
+	depth_tex:   ^d3d11.ITexture2D,       // D3D11 D32_FLOAT depth buffer for target 0
+	depth_dsv:   ^d3d11.IDepthStencilView,
+	depth_size:  [2]int,
+	ds_none:     ^d3d11.IDepthStencilState,
+	ds_opaque:   ^d3d11.IDepthStencilState,
+	ds_translucent: ^d3d11.IDepthStencilState,
 	video:       Video_Pipeline,          // video.odin: decoded pictures to RGBA textures
 	canvas:      Canvas_Pipeline,         // canvas.odin: 2D canvas drawing
 	targets_gen: u64,                     // targets_generation

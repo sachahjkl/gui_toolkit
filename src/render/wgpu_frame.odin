@@ -143,6 +143,7 @@ Submit :: struct {
 	vb_retained, vb_set: bool,
 	vb_page:    int,                   // the page of instances bound (upload_instances); -1: none
 	replace:    bool,                  // the batch's composite replaces what it read (FLAG_BLEND)
+	depth_mode: Depth_Mode,            // active depth mode of the current batch
 	slug_ok:    bool,
 }
 
@@ -330,9 +331,10 @@ wgpu_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 			fmt.eprintfln("render: wgpu: the first frame took %.0f ms, its shaders compiled by FXC: put dxcompiler.dll and dxil.dll next to the program (tools/tk fetch_wgpu) and Direct3D 12 compiles them with DXC, in a fraction of that", ms)
 		}
 	}
-	frame := f
+	frame := wgpu_ensure_depth(r, r.size) ? depth_plan_build(&r.depth, f) : f
+	r.stats.opaque_insts = r.depth.opaque_count
 	s := Submit{r = r, f = &frame}
-	s.use_target, s.do_partial = wgpu_damage_setup(r, region, f)
+	s.use_target, s.do_partial = wgpu_damage_setup(r, region, frame)
 	defer {
 		delete(s.groups); delete(s.views); delete(s.replay_off)
 	}
@@ -340,18 +342,18 @@ wgpu_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	// (queue writes, before the encoder: they reach the GPU before what it encodes all the same. A buffer the device
 	// could not make leaves the frame undrawn, and nothing of it encoded)
 	table_bytes := 0
-	b_xf, ok_xf := upload_table(g, &g.xforms, raw_data(f.xforms), len(f.xforms), size_of(Xform_Data), g.max_binding)
-	b_cl, ok_cl := upload_table(g, &g.clips, raw_data(f.clips), len(f.clips), size_of(Clip_Data), g.max_binding)
-	b_pt, ok_pt := upload_table(g, &g.points, raw_data(f.points), len(f.points), size_of([2]f32), g.max_binding)
-	b_gr, ok_gr := upload_table(g, &g.grads, raw_data(f.grads), len(f.grads), size_of([4]f32), g.max_binding)
+	b_xf, ok_xf := upload_table(g, &g.xforms, raw_data(frame.xforms), len(frame.xforms), size_of(Xform_Data), g.max_binding)
+	b_cl, ok_cl := upload_table(g, &g.clips, raw_data(frame.clips), len(frame.clips), size_of(Clip_Data), g.max_binding)
+	b_pt, ok_pt := upload_table(g, &g.points, raw_data(frame.points), len(frame.points), size_of([2]f32), g.max_binding)
+	b_gr, ok_gr := upload_table(g, &g.grads, raw_data(frame.grads), len(frame.grads), size_of([4]f32), g.max_binding)
 	table_bytes = b_xf + b_cl + b_pt + b_gr
 	uploaded := ok_xf && ok_cl && ok_pt && ok_gr
-	if len(f.apps) > 0 {
-		b_ap, ok_ap := upload_table(g, &g.app_params, raw_data(f.app_params), len(f.app_params), size_of([4]f32), g.max_binding)
+	if len(frame.apps) > 0 {
+		b_ap, ok_ap := upload_table(g, &g.app_params, raw_data(frame.app_params), len(frame.app_params), size_of([4]f32), g.max_binding)
 		table_bytes += b_ap
 		uploaded &&= ok_ap
 	}
-	inst_up, inst_bytes, ok_inst := upload_instances(g, f.insts)
+	inst_up, inst_bytes, ok_inst := upload_instances(g, frame.insts)
 	uploaded &&= ok_inst
 	if !uploaded { wgpu_frame_lost(r); return }
 	r.stats.insts_uploaded = inst_up
@@ -361,7 +363,7 @@ wgpu_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	// uniform arena: the constants of every target bound, replay and filter pass of this submit, at their own offsets
 	passes := 0
 	for op in f.ops { if op.kind == .Pass { passes += 1 } }
-	need := (len(f.batches) + len(f.replays) + ARENA_SPARE_ENTRIES) * ARENA_ALIGN + passes * PASS_CONSTANTS_SIZE
+	need := (len(frame.batches) + len(frame.replays) + ARENA_SPARE_ENTRIES) * ARENA_ALIGN + passes * PASS_CONSTANTS_SIZE
 	if need > g.max_buffer { wgpu_over_limit(g, "constants", need, g.max_buffer); wgpu_frame_lost(r); return }
 	s.enc = wgpu.DeviceCreateCommandEncoder(g.device)
 	if GPU_TIMING || r.gpu_timing || r.prof.on { wprof_begin(r, s.enc); s.timed = g.pf.slot >= 0 }
@@ -405,13 +407,13 @@ wgpu_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	if s.do_partial {
 		s.uncleared = !wgpu_damage_clear_region(r, &s)
 	} else if s.use_target {
-		wgpu_begin_target(r, &s, &frame, 0)
+		wgpu_begin_target(r, &s, &frame, 0, false)
 		end_pass(&s)
 	}
 
 	s.bound_replay, s.bound_tex, s.bound_image, s.bound_backdrop = -1, -1, -1, -1
 	s.slug_ok = int(f.slug_curves) > 0 && int(f.slug_bands) > 0 && !r.slug.failed
-	when USE_WGPU { frame_walk(r, &s, frame, s.do_partial, frame_has_slug(f)) }
+	when USE_WGPU { frame_walk(r, &s, frame, s.do_partial, frame_has_slug(frame)) }
 	end_pass(&s)
 	// partial redraw: the frame was composed into the persistent target; copy it whole to the surface for a full present
 	if s.use_target && !r.damage.side { wgpu_damage_blit_to_surface(r, &s) }
@@ -457,9 +459,9 @@ walk_op :: proc(r: ^Renderer, s: ^Submit, f: Frame_Data, op: ^Op) -> (rebound: b
 }
 
 @(private)
-walk_target :: proc(r: ^Renderer, s: ^Submit, f: Frame_Data, target: int) -> (ok: bool, size: [2]int, origin: [2]f32) {
+walk_target :: proc(r: ^Renderer, s: ^Submit, f: Frame_Data, target: int, want_depth: bool) -> (ok: bool, size: [2]int, origin: [2]f32) {
 	end_pass(s)
-	ok, size, origin, s.cur_format, s.g_off = wgpu_begin_target(r, s, s.f, target)
+	ok, size, origin, s.cur_format, s.g_off = wgpu_begin_target(r, s, s.f, target, want_depth)
 	s.dual = f.subpixel && target == 0
 	s.bound_pipe = nil
 	s.bound_replay, s.bound_tex, s.bound_image, s.bound_backdrop = -1, -1, -1, -1
@@ -468,7 +470,8 @@ walk_target :: proc(r: ^Renderer, s: ^Submit, f: Frame_Data, target: int) -> (ok
 }
 
 @(private)
-walk_bind :: proc(r: ^Renderer, s: ^Submit, f: Frame_Data, b: Batch, rc: [4]i32) {
+walk_bind :: proc(r: ^Renderer, s: ^Submit, f: Frame_Data, b: Batch, mode: Depth_Mode, rc: [4]i32) {
+	s.depth_mode = mode
 	g := &r.wg
 	if (b.replay > 0) != s.vb_retained || !s.vb_set {
 		s.vb_retained, s.vb_set = b.replay > 0, true
@@ -509,7 +512,7 @@ walk_draw_app :: proc(r: ^Renderer, s: ^Submit, f: Frame_Data, b: Batch) { wgpu_
 @(private)
 walk_draw :: proc(r: ^Renderer, s: ^Submit, slug: bool, first, count: int) {
 	if count <= 0 || (slug && !s.slug_ok) { return }
-	pipe := slug ? wgpu_slug_pipeline(r, s.cur_format, s.replace, s.dual) : wgpu_pipeline(r, s.cur_format, s.replace)
+	pipe := slug ? wgpu_slug_pipeline(r, s.cur_format, s.replace, s.dual, s.depth_mode) : wgpu_pipeline(r, s.cur_format, s.replace, s.depth_mode)
 	if pipe == nil { return }
 	if pipe != s.bound_pipe { s.bound_pipe = pipe; wgpu.RenderPassEncoderSetPipeline(s.pass, pipe) }
 	if slug { r.stats.slug_insts += count }
@@ -550,7 +553,7 @@ wgpu_write_replay :: proc(g: ^Wgpu_State, rp: ^Replay, retained: bool) -> u32 {
 
 // Opens a render pass on `target` (0 = the frame, k = layers[k - 1]): viewport, the Globals of the target in the arena.
 @(private)
-wgpu_begin_target :: proc(r: ^Renderer, s: ^Submit, f: ^Frame_Data, target: int) -> (ok: bool, size: [2]int, origin: [2]f32, format: wgpu.TextureFormat, g_off: u32) {
+wgpu_begin_target :: proc(r: ^Renderer, s: ^Submit, f: ^Frame_Data, target: int, want_depth: bool) -> (ok: bool, size: [2]int, origin: [2]f32, format: wgpu.TextureFormat, g_off: u32) {
 	g := &r.wg
 	view := g.frame_rtv
 	// partial redraw: target 0 goes to the persistent damage target instead of the surface texture (damage_wgpu.odin)
@@ -578,7 +581,8 @@ wgpu_begin_target :: proc(r: ^Renderer, s: ^Submit, f: ^Frame_Data, target: int)
 			g.clear_pending = false
 		}
 	}
-	s.pass = wgpu.CommandEncoderBeginRenderPass(s.enc, &{colorAttachmentCount = 1, colorAttachments = &att})
+	dsa := wgpu.RenderPassDepthStencilAttachment{view = g.depth_view, depthLoadOp = .Clear, depthStoreOp = .Discard, depthClearValue = 1.0}
+	s.pass = wgpu.CommandEncoderBeginRenderPass(s.enc, &{colorAttachmentCount = 1, colorAttachments = &att, depthStencilAttachment = (want_depth && target == 0 && g.depth_view != nil) ? &dsa : nil})
 	s.pass_kind = target == 0 ? .Draw_Frame : .Draw_Layer
 	wgpu.RenderPassEncoderSetViewport(s.pass, 0, 0, f32(size.x), f32(size.y), 0, 1)
 	return true, size, origin, format, g_off

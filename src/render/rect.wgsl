@@ -202,6 +202,13 @@ fn mat_simple(m: Mat) -> bool { return m.abcd.y == 0.0 && m.abcd.z == 0.0 && m.a
 
 fn mat_scale(m: Mat) -> f32 { return sqrt(abs(m.abcd.x * m.abcd.w - m.abcd.y * m.abcd.z)); }
 
+// Depth rank packed into the upper 16 bits of extra.y (0 = no depth test, 1..65535 = back..front).
+fn depth_from_clip(extra_y: u32) -> f32 {
+	let d = extra_y >> 16u;
+	if (d == 0u) { return 0.0; }
+	return f32(65536u - d) / 65536.0;
+}
+
 fn replay_mat() -> Mat { return mat_make(rp.m0, rp.m1.xy); }
 fn replay_inv() -> Mat { return mat_make(rp.i0, rp.i1.xy); }
 fn is_retained() -> bool { return rp.misc.x != 0u; }
@@ -297,10 +304,11 @@ fn vs_project(i: VSIn) -> PSIn {
 	let hy = dot(r1, p);
 	let hw = dot(r2, p);
 	var o: PSIn;
+	let pz = select(depth_from_clip(i.extra.y), 0.5, (i.extra.y >> 16u) == 0u);
 	o.pos = float4(
 		(hx - hw * g.target_origin.x) / g.viewport_size.x * 2.0 - hw,
 		hw - (hy - hw * g.target_origin.y) / g.viewport_size.y * 2.0,
-		0.5 * hw, hw);
+		pz * hw, hw);
 	o.rect_pos = lp - (frame.xy + frame.zw) * 0.5;
 	o.half_size = (frame.zw - frame.xy) * 0.5;
 	o.lpos = lp;
@@ -311,7 +319,7 @@ fn vs_project(i: VSIn) -> PSIn {
 	if (lerp_space(i.extra.z) == SPACE_SRGB) { c = float4(srgb_encode(c.rgb), c.a); }
 	o.color = float4(c.rgb * c.a, c.a);
 	o.style = float4(0.0, 1.0, i.style.z, 1.0);
-	o.extra = uint4(1u, i.extra.y, i.extra.z, i.extra.w);
+	o.extra = uint4(1u, i.extra.y & 0xFFFFu, i.extra.z, i.extra.w);
 	o.p0 = i.c1;
 	// the cuts, 3 floats each, packed one after the other in the flat varyings p1 p2 radii ca cb
 	var packed: array<float4, 5>;
@@ -395,7 +403,7 @@ fn vs_main(i: VSIn) -> PSIn {
 	var o: PSIn;
 	let screen_pix = pix;
 	pix = pix - g.target_origin;
-	o.pos = float4(pix.x / g.viewport_size.x * 2.0 - 1.0, 1.0 - pix.y / g.viewport_size.y * 2.0, 0.0, 1.0);
+	o.pos = float4(pix.x / g.viewport_size.x * 2.0 - 1.0, 1.0 - pix.y / g.viewport_size.y * 2.0, depth_from_clip(i.extra.y), 1.0);
 	if ((i.extra.z & FLAG_SUBRECT) != 0u) {
 		o.half_size = (i.c1.zw - i.c1.xy) * 0.5;
 		o.rect_pos = screen_pix - (i.c1.xy + i.c1.zw) * 0.5;
@@ -415,7 +423,7 @@ fn vs_main(i: VSIn) -> PSIn {
 	o.color = float4(c.rgb * c.a, c.a);   // premultiplied: a transparent corner does not drag the others' hue to black
 	o.radii = radii;
 	o.style = style;
-	o.extra = uint4(select(0u, 1u, xf), i.extra.y, i.extra.z, i.extra.w);
+	o.extra = uint4(select(0u, 1u, xf), i.extra.y & 0xFFFFu, i.extra.z, i.extra.w);
 	o.p0 = i.c1;
 	o.p1 = i.c2;
 	o.p2 = i.c3;
@@ -1072,7 +1080,8 @@ var<private> lcd_weight: float3 = float3(1.0, 1.0, 1.0);
 	let screen = i.pos.xy + g.target_origin;
 	let clipped = i.extra.y != 0u || rp.misc.y != 0u;
 	let project = (i.extra.z & FLAG_PROJECT) != 0u;
-	if (project && !inside_cuts(i)) { discard; }
+	// Return transparent instead of discard so hardware keeps early-Z enabled for the opaque depth pass.
+	if (project && !inside_cuts(i)) { return float4(0.0); }
 	if ((i.extra.z & FLAG_BLEND) != 0u) {
 		// the layer's texel and what lay under it; the batch writes the result (no hardware blending)
 		let lt = layer_texel(i, screen, tex_space);
@@ -1097,7 +1106,7 @@ var<private> lcd_weight: float3 = float3(1.0, 1.0, 1.0);
 		if ((sflags & (SHADOW_INSET | SHADOW_HOLE)) != 0u) { other = rrect_coverage(lp, i.p0, i.p1, ldx, ldy); }
 		var keep = 1.0 - other;
 		if ((sflags & SHADOW_INSET) != 0u) { keep = other; }
-		if (keep <= 0.0) { discard; }
+		if (keep <= 0.0) { return float4(0.0); }
 		var mask: f32;
 		if (sigma * px_per_unit < 0.33) { mask = rrect_coverage(lp, i.src, i.radii, ldx, ldy); } else { mask = blurred_rrect(lp, i.src, i.radii, sigma); }
 		if ((sflags & SHADOW_INSET) != 0u) { mask = keep * (1.0 - mask); } else { mask = keep * mask; }

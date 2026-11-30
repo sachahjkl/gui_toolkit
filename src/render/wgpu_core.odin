@@ -68,6 +68,7 @@ compile_own_end :: proc() {
 Wgpu_Pipe :: struct {
 	format:  wgpu.TextureFormat,
 	replace: bool,
+	depth:   Depth_Mode,
 	pipe:    wgpu.RenderPipeline,
 	dual:    bool,   // Slug text blended per channel (slug_dual.wgsl)
 	ready:   bool,   // made; else a thread is making it (wgpu_pipe_find), and the others that want it wait for it
@@ -169,6 +170,9 @@ Wgpu_State :: struct {
 	s_atlas, s_img, s_wrap, s_fx, s_mip: wgpu.Sampler,
 	dummy_r8, dummy_rgba, dummy_curves, dummy_bands: wgpu.Texture,
 	dummy_r8_view, dummy_rgba_view, dummy_curves_view, dummy_bands_view: wgpu.TextureView,
+	depth_tex:     wgpu.Texture,
+	depth_view:    wgpu.TextureView,
+	depth_size:    [2]int,
 	// tables of the frame
 	inst:          [dynamic]Wgpu_Table,  // the frame's instances in pages of inst_page each (page_run)
 	inst_page:     int,                  // instances one page holds: the device's largest buffer
@@ -961,21 +965,48 @@ wgpu_blend :: proc() -> wgpu.BlendState {
 	}
 }
 
+// Ensures a Depth32Float attachment of `size` exists for target-0 depth passes.
+@(private)
+wgpu_ensure_depth :: proc(r: ^Renderer, size: [2]int) -> bool {
+	g := &r.wg
+	if size.x <= 0 || size.y <= 0 || g.device == nil { return false }
+	if g.depth_view != nil && g.depth_size == size { return true }
+	wgpu_release_depth(g)
+	g.depth_tex = wgpu.DeviceCreateTexture(g.device, &{
+		label = "depth", usage = {.RenderAttachment}, dimension = ._2D,
+		size = {u32(size.x), u32(size.y), 1}, format = .Depth32Float, mipLevelCount = 1, sampleCount = 1,
+	})
+	if g.depth_tex == nil { return false }
+	g.depth_view = wgpu.TextureCreateView(g.depth_tex, &{
+		format = .Depth32Float, dimension = ._2D, mipLevelCount = 1, arrayLayerCount = 1, aspect = .DepthOnly,
+	})
+	if g.depth_view == nil { wgpu_release_depth(g); return false }
+	g.depth_size = size
+	return true
+}
+
+@(private)
+wgpu_release_depth :: proc(g: ^Wgpu_State) {
+	if g.depth_view != nil { wgpu.TextureViewRelease(g.depth_view); g.depth_view = nil }
+	if g.depth_tex != nil { wgpu.TextureRelease(g.depth_tex); g.depth_tex = nil }
+	g.depth_size = {}
+}
+
 // The instanced-quad pipeline for a target of `format`; `replace`: no blending (FLAG_BLEND composites write their result).
 @(private)
-wgpu_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace: bool) -> wgpu.RenderPipeline {
-	return wgpu_instance_pipeline(r, format, replace, false, false)
+wgpu_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace: bool, depth := Depth_Mode.None) -> wgpu.RenderPipeline {
+	return wgpu_instance_pipeline(r, format, replace, false, false, depth)
 }
 
 // Slug text (slug.wgsl): the same instances and bindings, its own entry points. `dual`: blended per colour stripe (slug_dual.wgsl),
 // when the device takes it.
 @(private)
-wgpu_slug_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace: bool, dual := false) -> wgpu.RenderPipeline {
-	return wgpu_instance_pipeline(r, format, replace, true, dual && !replace && r.wg.can_dual)
+wgpu_slug_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace: bool, dual := false, depth := Depth_Mode.None) -> wgpu.RenderPipeline {
+	return wgpu_instance_pipeline(r, format, replace, true, dual && !replace && r.wg.can_dual, depth)
 }
 
 @(private)
-wgpu_instance_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace: bool, slug: bool, want_dual: bool) -> wgpu.RenderPipeline {
+wgpu_instance_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace: bool, slug: bool, want_dual: bool, depth := Depth_Mode.None) -> wgpu.RenderPipeline {
 	g := &r.wg
 	dual := want_dual
 	// r.slug.failed: the device refused the Slug module (or a test says it did): its runs are skipped, as on Direct3D 11
@@ -1006,11 +1037,11 @@ wgpu_instance_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace
 		module = dual ? g.module_slug_dual : (slug ? g.module_slug : g.module_rect)
 	}
 	// (only the keys the early ones are: a thread that wants another never waits for them)
-	if !replace && !dual { wgpu_early_adopt(g, format) }
-	key := Wgpu_Pipe{format = format, replace = replace, dual = dual}
+	if !replace && !dual && depth == .None { wgpu_early_adopt(g, format) }
+	key := Wgpu_Pipe{format = format, replace = replace, depth = depth, dual = dual}
 	if made, mine := wgpu_pipe_find(g, list, key); !mine { return made }
 	t0 := time.tick_now()
-	pipe := wgpu_instance_pipeline_create(g.device, g.pl_main, module, format, replace, slug, dual)
+	pipe := wgpu_instance_pipeline_create(g.device, g.pl_main, module, format, replace, slug, dual, depth)
 	wgpu_pipe_made(g, list, key, pipe, t0)
 	return pipe
 }
@@ -1018,7 +1049,7 @@ wgpu_instance_pipeline :: proc(r: ^Renderer, format: wgpu.TextureFormat, replace
 // A pipeline of the instances (rect.wgsl, slug.wgsl), from the device's objects alone: the early pipelines' threads
 // make theirs without a Wgpu_State, which moves into the renderer while they compile.
 @(private)
-wgpu_instance_pipeline_create :: proc(device: wgpu.Device, layout: wgpu.PipelineLayout, module: wgpu.ShaderModule, format: wgpu.TextureFormat, replace, slug, dual: bool) -> wgpu.RenderPipeline {
+wgpu_instance_pipeline_create :: proc(device: wgpu.Device, layout: wgpu.PipelineLayout, module: wgpu.ShaderModule, format: wgpu.TextureFormat, replace, slug, dual: bool, depth := Depth_Mode.None) -> wgpu.RenderPipeline {
 	attrs := [?]wgpu.VertexAttribute{
 		{format = .Float32x4, offset = 0, shaderLocation = 0},
 		{format = .Float32x4, offset = 16, shaderLocation = 1},
@@ -1033,13 +1064,20 @@ wgpu_instance_pipeline_create :: proc(device: wgpu.Device, layout: wgpu.Pipeline
 	vb := wgpu.VertexBufferLayout{stepMode = .Instance, arrayStride = size_of(Rect_Inst), attributeCount = len(attrs), attributes = raw_data(attrs[:])}
 	blend := wgpu_blend()
 	if dual { blend.color = {operation = .Add, srcFactor = .Src1, dstFactor = .OneMinusSrc1} }
-	target := wgpu.ColorTargetState{format = format, blend = replace ? nil : &blend, writeMask = wgpu.ColorWriteMaskFlags_All}
+	no_blend := replace || depth == .Opaque
+	target := wgpu.ColorTargetState{format = format, blend = no_blend ? nil : &blend, writeMask = wgpu.ColorWriteMaskFlags_All}
 	fs := wgpu.FragmentState{module = module, entryPoint = dual ? "ps_slug_dual" : (slug ? "ps_slug" : "ps_main"), targetCount = 1, targets = &target}
+	ds := wgpu.DepthStencilState{
+		format = .Depth32Float,
+		depthWriteEnabled = depth == .Opaque ? .True : .False,
+		depthCompare = .Less,
+	}
 	compile_own_begin()
 	pipe := wgpu.DeviceCreateRenderPipeline(device, &{
 		label = slug ? "slug" : "rect", layout = layout,
 		vertex = {module = module, entryPoint = slug ? "vs_slug" : "vs_main", bufferCount = 1, buffers = &vb},
 		primitive = {topology = .TriangleStrip, frontFace = .CCW, cullMode = .None},
+		depthStencil = depth != .None ? &ds : nil,
 		multisample = {count = 1, mask = 0xFFFFFFFF},
 		fragment = &fs,
 	})
@@ -1055,7 +1093,7 @@ wgpu_pipe_find :: proc(g: ^Wgpu_State, list: ^[dynamic]Wgpu_Pipe, key: Wgpu_Pipe
 	sync.mutex_guard(&g.pipe_lock)
 	for {
 		at := -1
-		for p, i in list { if p.format == key.format && p.replace == key.replace && p.dual == key.dual { at = i; break } }
+		for p, i in list { if p.format == key.format && p.replace == key.replace && p.depth == key.depth && p.dual == key.dual { at = i; break } }
 		if at < 0 {
 			append(list, key)   // (not ready: the others wait for this thread)
 			return nil, true
@@ -1071,7 +1109,7 @@ wgpu_pipe_find :: proc(g: ^Wgpu_State, list: ^[dynamic]Wgpu_Pipe, key: Wgpu_Pipe
 wgpu_pipe_made :: proc(g: ^Wgpu_State, list: ^[dynamic]Wgpu_Pipe, key: Wgpu_Pipe, pipe: wgpu.RenderPipeline, began: time.Tick) {
 	sync.mutex_guard(&g.pipe_lock)
 	for &p, i in list {
-		if p.ready || p.format != key.format || p.replace != key.replace || p.dual != key.dual { continue }
+		if p.ready || p.format != key.format || p.replace != key.replace || p.depth != key.depth || p.dual != key.dual { continue }
 		if pipe == nil { ordered_remove(list, i) } else { p.pipe, p.ready = pipe, true }
 		break
 	}
@@ -1505,6 +1543,7 @@ wgpu_release_objects :: proc(r: ^Renderer) {
 	r.targets_gen += 1
 	wgpu_profile_release(r)
 	wgpu_release_frame(g)
+	wgpu_release_depth(g)
 	wgpu_damage_release_target(r)
 	wgpu_video_release(g)
 	for &d in r.apps { if d.live { wgpu_app_shader_release(r, &d) } }
@@ -1583,6 +1622,7 @@ wgpu_destroy :: proc(r: ^Renderer) {
 	wgpu_heaps_destroy(r)
 	wgpu_release_device(r)
 	present_destroy(r)
+	depth_plan_destroy(&r.depth)
 	delete(r.textures); delete(r.free_textures); delete(r.targets); delete(r.scratch)
 	delete(r.wg.inst)
 	delete(r.wg.pipes); delete(r.wg.fx_pipes); delete(r.wg.mip_pipes); delete(r.wg.slug_pipes)

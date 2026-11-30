@@ -53,12 +53,14 @@ d3d_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 		if td.unfilled { zero_unfilled(r, &td) }
 		if td.mips_dirty { r.ctx->GenerateMips(td.view); td.mips_dirty = false }
 	}
-	table_bytes := upload_structured(r, &r.xform_buf, &r.xform_view, &r.xform_cap, raw_data(f.xforms), len(f.xforms), size_of(Xform_Data))
-	table_bytes += upload_structured(r, &r.clip_buf, &r.clip_view, &r.clip_cap, raw_data(f.clips), len(f.clips), size_of(Clip_Data))
-	table_bytes += upload_structured(r, &r.points_buf, &r.points_view, &r.points_cap, raw_data(f.points), len(f.points), size_of([2]f32))
-	table_bytes += upload_structured(r, &r.grads_buf, &r.grads_view, &r.grads_cap, raw_data(f.grads), len(f.grads), size_of([4]f32))
-	if len(f.apps) > 0 { table_bytes += upload_structured(r, &r.app_params_buf, &r.app_params_view, &r.app_params_cap, raw_data(f.app_params), len(f.app_params), size_of([4]f32)) }
-	inst_up, inst_bytes, ok_inst := d3d_upload_instances(r, f.insts)
+	plan_f := d3d_ensure_depth(r, r.size) ? depth_plan_build(&r.depth, f) : f
+	r.stats.opaque_insts = r.depth.opaque_count
+	table_bytes := upload_structured(r, &r.xform_buf, &r.xform_view, &r.xform_cap, raw_data(plan_f.xforms), len(plan_f.xforms), size_of(Xform_Data))
+	table_bytes += upload_structured(r, &r.clip_buf, &r.clip_view, &r.clip_cap, raw_data(plan_f.clips), len(plan_f.clips), size_of(Clip_Data))
+	table_bytes += upload_structured(r, &r.points_buf, &r.points_view, &r.points_cap, raw_data(plan_f.points), len(plan_f.points), size_of([2]f32))
+	table_bytes += upload_structured(r, &r.grads_buf, &r.grads_view, &r.grads_cap, raw_data(plan_f.grads), len(plan_f.grads), size_of([4]f32))
+	if len(plan_f.apps) > 0 { table_bytes += upload_structured(r, &r.app_params_buf, &r.app_params_view, &r.app_params_cap, raw_data(plan_f.app_params), len(plan_f.app_params), size_of([4]f32)) }
+	inst_up, inst_bytes, ok_inst := d3d_upload_instances(r, plan_f.insts)
 	if !ok_inst { kept = false; return }
 	r.stats.insts_uploaded = inst_up
 	r.stats.inst_bytes = inst_bytes
@@ -67,9 +69,9 @@ d3d_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	profile_step(r, .Upload, 0, 0, 0, r.stats.upload_bytes)
 
 	bind_main(r)
-	slug_frame := frame_has_slug(f)
+	slug_frame := frame_has_slug(plan_f)
 	has_slug := slug_frame && slug_pipeline_ensure(r)
-	if has_slug { slug_bind_inputs(r, f) }
+	if has_slug { slug_bind_inputs(r, plan_f) }
 	if slug_frame && !has_slug { r.slug.ready = false }   // no Slug shaders: its runs are skipped (draw_batch_split), the rest is drawn
 	write_replay(r, nil, false)
 	if r.prof.cur != nil && r.rtv != nil && r.swapchain != nil && !composing {
@@ -80,15 +82,36 @@ d3d_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	}
 	// a partial frame clears only its region
 	if partial && r.damage.have_clear { r.damage.have_clear = false; kept = d3d_clear_region(r) }
-	s := D3d_Submit{cur = -1, page = -1, has_slug = has_slug, bound = -1, bound_image = -1, bound_backdrop = -1, dual_frame = f.subpixel && d3d_dual_ensure(r)}
-	frame_walk(r, &s, f, partial, slug_frame)
+	s := D3d_Submit{cur = -1, page = -1, has_slug = has_slug, bound = -1, bound_image = -1, bound_backdrop = -1, dual_frame = plan_f.subpixel && d3d_dual_ensure(r)}
+	frame_walk(r, &s, plan_f, partial, slug_frame)
 	walk_flush(r, &s)
 	unbind_inputs(r)
 	if has_slug {
 		slug_select(r, false)
 		slug_unbind_inputs(r)
 	}
+	r.ctx->OMSetDepthStencilState(r.ds_none, 0)
 	r.ctx->OMSetBlendState(r.blend, nil, ~u32(0))
+}
+
+// Ensures a D32_FLOAT depth target of `size` exists for target-0 depth passes.
+@(private)
+d3d_ensure_depth :: proc(r: ^Renderer, size: [2]int) -> bool {
+	if size.x <= 0 || size.y <= 0 || r.device == nil || r.ds_opaque == nil || r.ds_translucent == nil { return false }
+	if r.depth_dsv != nil && r.depth_size == size { return true }
+	if r.depth_dsv != nil { r.depth_dsv->Release(); r.depth_dsv = nil }
+	if r.depth_tex != nil { r.depth_tex->Release(); r.depth_tex = nil }
+	r.depth_size = {}
+	if hr_failed(r.device->CreateTexture2D(&{
+		Width = u32(size.x), Height = u32(size.y), MipLevels = 1, ArraySize = 1, Format = .D32_FLOAT,
+		SampleDesc = {Count = 1}, Usage = .DEFAULT, BindFlags = {.DEPTH_STENCIL},
+	}, nil, &r.depth_tex)) || r.depth_tex == nil { return false }
+	if hr_failed(r.device->CreateDepthStencilView(r.depth_tex, nil, &r.depth_dsv)) || r.depth_dsv == nil {
+		r.depth_tex->Release(); r.depth_tex = nil
+		return false
+	}
+	r.depth_size = size
+	return true
 }
 
 // The frame's instances, page by page (D3D11_BUFFER_BYTES_MAX each: what every device can make, and a size that fits
@@ -145,7 +168,8 @@ D3d_Submit :: struct {
 	drawing:     bool,    // profile: a run of draw calls into `cur` is open
 	has_slug:    bool,    // the Slug shaders are there and their inputs bound
 	bound, bound_image, bound_backdrop: Texture,
-	replacing:   bool,    // the blend state of FLAG_BLEND composites is bound
+	replacing:   bool,    // the blend state of FLAG_BLEND composites is bound (or opaque depth pass)
+	depth_mode:  Depth_Mode,
 	bound_replay: int,    // the Replay in b2 (0: immediate instances, identity)
 	retained_vb: bool,    // the retained instance heap is the bound vertex buffer
 	page:        int,     // else the page of the frame's instances bound (-1: none)
@@ -209,23 +233,24 @@ walk_op :: proc(r: ^Renderer, s: ^D3d_Submit, f: Frame_Data, op: ^Op) -> (reboun
 	s.retained_vb = false
 	s.page = -1   // (bind_main bound no page)
 	s.replacing = false
+	s.depth_mode = .None
 	s.dual_bound = false
 	return true
 }
 
 @(private)
-walk_target :: proc(r: ^Renderer, s: ^D3d_Submit, f: Frame_Data, target: int) -> (ok: bool, size: [2]int, origin: [2]f32) {
+walk_target :: proc(r: ^Renderer, s: ^D3d_Submit, f: Frame_Data, target: int, want_depth: bool) -> (ok: bool, size: [2]int, origin: [2]f32) {
 	walk_flush(r, s)
 	s.cur = target
 	s.dual = s.dual_frame && target == 0
-	ok, size, origin = bind_target(r, f, target)
+	ok, size, origin = bind_target(r, f, target, want_depth)
 	s.bound, s.bound_image, s.bound_backdrop = -1, -1, -1
 	profile_target_change(r)
 	return
 }
 
 @(private)
-walk_bind :: proc(r: ^Renderer, s: ^D3d_Submit, f: Frame_Data, b: Batch, rc: [4]i32) {
+walk_bind :: proc(r: ^Renderer, s: ^D3d_Submit, f: Frame_Data, b: Batch, mode: Depth_Mode, rc: [4]i32) {
 	if (b.replay > 0) != s.retained_vb {
 		s.retained_vb = b.replay > 0
 		s.page = -1   // (the frame's own: walk_draw binds the page each run is in)
@@ -245,9 +270,18 @@ walk_bind :: proc(r: ^Renderer, s: ^D3d_Submit, f: Frame_Data, b: Batch, rc: [4]
 		r.ctx->PSSetShaderResources(5, 1, &bd)
 		s.bound, s.bound_image, s.bound_backdrop = b.tex, b.image, b.backdrop
 	}
-	if (b.backdrop != 0) != s.replacing {
+	if mode != s.depth_mode {
+		s.depth_mode = mode
+		switch mode {
+		case .None:        r.ctx->OMSetDepthStencilState(r.ds_none, 0)
+		case .Opaque:      r.ctx->OMSetDepthStencilState(r.ds_opaque, 0)
+		case .Translucent: r.ctx->OMSetDepthStencilState(r.ds_translucent, 0)
+		}
+	}
+	want_replace := b.backdrop != 0 || mode == .Opaque
+	if want_replace != s.replacing {
 		d3d_dual_select(r, s, false)
-		s.replacing = b.backdrop != 0
+		s.replacing = want_replace
 		r.ctx->OMSetBlendState(s.replacing ? r.blend_replace : r.blend, nil, ~u32(0))
 	}
 	sc := d3d11.RECT{left = rc[0], top = rc[1], right = rc[2], bottom = rc[3]}
@@ -335,7 +369,7 @@ unbind_inputs :: proc(r: ^Renderer) {
 
 // Makes `target` (0 = the frame, k = layers[k - 1]) the render target: viewport, origin in the constant buffer.
 @(private)
-bind_target :: proc(r: ^Renderer, f: Frame_Data, target: int) -> (ok: bool, size: [2]int, origin: [2]f32) {
+bind_target :: proc(r: ^Renderer, f: Frame_Data, target: int, want_depth := false) -> (ok: bool, size: [2]int, origin: [2]f32) {
 	rtv := r.rtv
 	size = r.size
 	space := r.space
@@ -355,7 +389,9 @@ bind_target :: proc(r: ^Renderer, f: Frame_Data, target: int) -> (ok: bool, size
 	vp := d3d11.VIEWPORT{0, 0, f32(size.x), f32(size.y), 0, 1}
 	r.ctx->RSSetViewports(1, &vp)
 	target_rtv := rtv
-	r.ctx->OMSetRenderTargets(1, &target_rtv, nil)
+	dsv := (want_depth && target == 0 && r.depth_dsv != nil) ? r.depth_dsv : nil
+	if dsv != nil { r.ctx->ClearDepthStencilView(dsv, {.DEPTH}, 1.0, 0) }
+	r.ctx->OMSetRenderTargets(1, &target_rtv, dsv)
 	return true, size, origin
 }
 

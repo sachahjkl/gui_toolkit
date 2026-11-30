@@ -15,18 +15,22 @@ when USE_WGPU {
 @(private)
 frame_walk :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, partial, split_slug: bool) {
 	cur, cur_ok := -1, false
+	cur_run: u32 = 0
 	cur_size: [2]int
 	cur_origin: [2]f32
 	for b, bi in f.batches {
 		if b.op > 0 {
-			if walk_op(r, s, f, &f.ops[b.op - 1]) { cur = -1 }   // (it left another target or pipeline bound)
+			if walk_op(r, s, f, &f.ops[b.op - 1]) { cur = -1; cur_run = 0 }   // (it left another target or pipeline bound)
 			continue
 		}
 		if b.count == 0 { continue }
 		if b.replay > len(f.replays) || (b.replay > 0 && !walk_heap_ready(r)) { continue }
-		if b.target != cur {
+		mode := r.depth.active && bi < len(r.depth.batch_mode) ? r.depth.batch_mode[bi] : Depth_Mode.None
+		run := r.depth.active && bi < len(r.depth.batch_run) ? r.depth.batch_run[bi] : 0
+		if b.target != cur || run != cur_run {
 			cur = b.target
-			cur_ok, cur_size, cur_origin = walk_target(r, s, f, cur)
+			cur_run = run
+			cur_ok, cur_size, cur_origin = walk_target(r, s, f, cur, run != 0)
 		}
 		if !cur_ok { continue }
 		// partial redraw: a batch drawing into the frame target (cur == 0, screen pixels) is drawn once per rectangle of the
@@ -36,24 +40,24 @@ frame_walk :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, partial, split
 			d := &r.damage
 			for rr in d.rects[:d.count] {
 				cut := [4]f32{max(b.clip.x, f32(rr.x0)), max(b.clip.y, f32(rr.y0)), min(b.clip.z, f32(rr.x1)), min(b.clip.w, f32(rr.y1))}
-				walk_batch(r, s, f, b, bi, cut, cur_size, cur_origin, split_slug)
+				walk_batch(r, s, f, b, bi, mode, cut, cur_size, cur_origin, split_slug)
 			}
 			continue
 		}
-		walk_batch(r, s, f, b, bi, b.clip, cur_size, cur_origin, split_slug)
+		walk_batch(r, s, f, b, bi, mode, b.clip, cur_size, cur_origin, split_slug)
 	}
 }
 
 // One draw of a batch, under the scissor `clip` (screen pixels).
 @(private)
-walk_batch :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, b: Batch, bi: int, clip: [4]f32, size: [2]int, origin: [2]f32, split_slug: bool) {
+walk_batch :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, b: Batch, bi: int, mode: Depth_Mode, clip: [4]f32, size: [2]int, origin: [2]f32, split_slug: bool) {
 	rc := [4]i32{
 		i32(clamp(clip.x - origin.x, 0, f32(size.x))), i32(clamp(clip.y - origin.y, 0, f32(size.y))),
 		i32(clamp(clip.z - origin.x, 0, f32(size.x))), i32(clamp(clip.w - origin.y, 0, f32(size.y))),
 	}
 	if rc[2] <= rc[0] || rc[3] <= rc[1] { return }
 	r.stats.batches += 1
-	walk_bind(r, s, f, b, rc)
+	walk_bind(r, s, f, b, mode, rc)
 	if b.app > 0 {
 		walk_draw_app(r, s, f, b)
 	} else if split_slug {
