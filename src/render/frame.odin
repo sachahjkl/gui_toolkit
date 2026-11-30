@@ -115,7 +115,8 @@ d3d_ensure_depth :: proc(r: ^Renderer, size: [2]int) -> bool {
 }
 
 // The frame's instances, page by page (D3D11_BUFFER_BYTES_MAX each: what every device can make, and a size that fits
-// ByteWidth). A page no frame used for a while is released (shrink_due). False: a buffer could not be made or mapped.
+// ByteWidth). Uses a DEFAULT vertex buffer updated in dirty byte ranges via UpdateSubresource so unchanged ranges are
+// skipped (inst_diff.odin). A page no frame used for a while is released (shrink_due).
 @(private)
 d3d_upload_instances :: proc(r: ^Renderer, insts: []Rect_Inst) -> (uploaded: int, bytes: int, ok: bool) {
 	if r.inst_page <= 0 { r.inst_page = elements_within(D3D11_BUFFER_BYTES_MAX, size_of(Rect_Inst)) }
@@ -124,25 +125,41 @@ d3d_upload_instances :: proc(r: ^Renderer, insts: []Rect_Inst) -> (uploaded: int
 	if len(r.inst_pages) < pages { runtime.resize(&r.inst_pages, pages) }
 	for &p, k in r.inst_pages {
 		part := k < pages ? insts[k * page:min(len(insts), (k + 1) * page)] : nil
-		if p.buf != nil && shrink_due(p.cap, len(part), &p.low) { p.buf->Release(); p.buf, p.cap = nil, 0 }
+		if p.buf != nil && shrink_due(p.cap, len(part), &p.low) {
+			p.buf->Release()
+			p.buf, p.cap = nil, 0
+			delete(p.shadow)
+			p.shadow = nil
+		}
 		if len(part) == 0 { continue }
 		if p.buf == nil || len(part) > p.cap {
 			if p.buf != nil { p.buf->Release(); p.buf = nil }
 			p.cap = min(max(len(part), p.cap * 2, INST_CAP_MIN), page)
-			if fault_hit(.Create_Buffer) || hr_failed(r.device->CreateBuffer(&{ByteWidth = u32(p.cap * size_of(Rect_Inst)), Usage = .DYNAMIC, BindFlags = {.VERTEX_BUFFER}, CPUAccessFlags = {.WRITE}}, nil, &p.buf)) {
+			if fault_hit(.Create_Buffer) || hr_failed(r.device->CreateBuffer(&{ByteWidth = u32(p.cap * size_of(Rect_Inst)), Usage = .DEFAULT, BindFlags = {.VERTEX_BUFFER}}, nil, &p.buf)) {
 				p.buf, p.cap = nil, 0
+				clear(&p.shadow)
 				return 0, 0, false
 			}
+			clear(&p.shadow)
 		}
-		mapped: d3d11.MAPPED_SUBRESOURCE
-		if fault_hit(.Map) || hr_failed(r.ctx->Map(p.buf, 0, .WRITE_DISCARD, {}, &mapped)) { return 0, 0, false }   // (a device gone: frame_end finds out)
-		b := len(part) * size_of(Rect_Inst)
-		mem.copy(mapped.pData, raw_data(part), b)
-		r.ctx->Unmap(p.buf, 0)
-		uploaded += len(part)
-		bytes += b
+		inst_diff_ranges(p.shadow[:], part, &r.inst_diff_tmp)
+		if len(r.inst_diff_tmp) == 0 { continue }
+		if fault_hit(.Map) { return 0, 0, false }   // keeps lifecycle fault injection coverage for instance uploads
+		for rng in r.inst_diff_tmp {
+			cnt := rng[1] - rng[0]
+			off := rng[0] * size_of(Rect_Inst)
+			b := cnt * size_of(Rect_Inst)
+			box := d3d11.BOX{left = u32(off), top = 0, front = 0, right = u32(off + b), bottom = 1, back = 1}
+			r.ctx->UpdateSubresource(p.buf, 0, &box, &part[rng[0]], 0, 0)
+			uploaded += cnt
+			bytes += b
+		}
+		inst_shadow_commit(&p.shadow, part, r.inst_diff_tmp[:])
 	}
-	for len(r.inst_pages) > pages && r.inst_pages[len(r.inst_pages) - 1].buf == nil { pop(&r.inst_pages) }
+	for len(r.inst_pages) > pages && r.inst_pages[len(r.inst_pages) - 1].buf == nil {
+		last := pop(&r.inst_pages)
+		delete(last.shadow)
+	}
 	return uploaded, bytes, true
 }
 

@@ -259,7 +259,7 @@ release_device_objects :: proc(r: ^Renderer) {
 	d3d_app_objects_release(r)
 	canvas_pipeline_release(r)
 	rel(&r.xform_view); rel(&r.xform_buf); rel(&r.clip_view); rel(&r.clip_buf); rel(&r.globals)
-	for &p in r.inst_pages { rel(&p.buf) }
+	for &p in r.inst_pages { rel(&p.buf); delete(p.shadow) }
 	clear(&r.inst_pages)
 	rel(&r.ps_dual); rel(&r.blend_dual)
 	rel(&r.points_view); rel(&r.points_buf); rel(&r.blend_replace); rel(&r.fx_vs); rel(&r.fx_ps); rel(&r.fx_constants)

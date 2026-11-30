@@ -168,7 +168,10 @@ wgpu_set_limits :: proc(g: ^Wgpu_State, buffer, binding: int) {
 	page := elements_within(g.max_buffer, size_of(Rect_Inst))
 	if page == g.inst_page { return }
 	g.inst_page = page
-	for &t in g.inst { if t.buf != nil { wgpu.BufferRelease(t.buf) } }
+	for &t in g.inst {
+		if t.buf != nil { wgpu.BufferRelease(t.buf) }
+		delete(t.shadow)
+	}
 	clear(&g.inst)
 }
 
@@ -201,29 +204,43 @@ upload_table :: proc(g: ^Wgpu_State, t: ^Wgpu_Table, data: rawptr, n, stride: in
 	return bytes, true
 }
 
-// The frame's instances, page by page. A page no frame used for a while is released (shrink_due); false: a buffer
-// could not be made, the frame is not drawn.
+// The frame's instances, page by page. Only ranges that differ from the page's shadow of the GPU buffer are written
+// (inst_diff.odin). A page no frame used for a while is released (shrink_due); false: a buffer could not be made.
 @(private)
-upload_instances :: proc(g: ^Wgpu_State, insts: []Rect_Inst) -> (uploaded: int, bytes: int, ok: bool) {
+upload_instances :: proc(r: ^Renderer, g: ^Wgpu_State, insts: []Rect_Inst) -> (uploaded: int, bytes: int, ok: bool) {
 	page := g.inst_page
 	pages := pages_for(len(insts), page)
 	if len(g.inst) < pages { runtime.resize(&g.inst, pages) }
 	for &t, k in g.inst {
 		part := k < pages ? insts[k * page:min(len(insts), (k + 1) * page)] : nil
-		if t.buf != nil && shrink_due(t.cap, len(part), &t.low) { wgpu.BufferRelease(t.buf); t.buf, t.cap = nil, 0 }
+		if t.buf != nil && shrink_due(t.cap, len(part), &t.low) {
+			wgpu.BufferRelease(t.buf)
+			t.buf, t.cap = nil, 0
+			delete(t.shadow)
+			t.shadow = nil
+		}
 		if len(part) == 0 { continue }
 		if t.buf == nil || len(part) > t.cap {
 			if t.buf != nil { wgpu.BufferRelease(t.buf) }
 			t.cap = min(max(len(part), t.cap * 2, INST_CAP_MIN), page)
 			t.buf = wgpu.DeviceCreateBuffer(g.device, &{label = "instances", usage = {.Vertex, .CopyDst}, size = u64(t.cap * size_of(Rect_Inst))})
-			if t.buf == nil { t.cap = 0; return 0, 0, false }
+			if t.buf == nil { t.cap = 0; clear(&t.shadow); return 0, 0, false }
+			clear(&t.shadow)
 		}
-		b := len(part) * size_of(Rect_Inst)
-		wgpu.QueueWriteBuffer(g.queue, t.buf, 0, raw_data(part), uint(b))
-		uploaded += len(part)
-		bytes += b
+		inst_diff_ranges(t.shadow[:], part, &r.inst_diff_tmp)
+		for rng in r.inst_diff_tmp {
+			cnt := rng[1] - rng[0]
+			b := cnt * size_of(Rect_Inst)
+			wgpu.QueueWriteBuffer(g.queue, t.buf, u64(rng[0] * size_of(Rect_Inst)), &part[rng[0]], uint(b))
+			uploaded += cnt
+			bytes += b
+		}
+		if len(r.inst_diff_tmp) > 0 { inst_shadow_commit(&t.shadow, part, r.inst_diff_tmp[:]) }
 	}
-	for len(g.inst) > pages && g.inst[len(g.inst) - 1].buf == nil { pop(&g.inst) }
+	for len(g.inst) > pages && g.inst[len(g.inst) - 1].buf == nil {
+		last := pop(&g.inst)
+		delete(last.shadow)
+	}
 	return uploaded, bytes, true
 }
 
@@ -353,7 +370,7 @@ wgpu_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 		table_bytes += b_ap
 		uploaded &&= ok_ap
 	}
-	inst_up, inst_bytes, ok_inst := upload_instances(g, frame.insts)
+	inst_up, inst_bytes, ok_inst := upload_instances(r, g, frame.insts)
 	uploaded &&= ok_inst
 	if !uploaded { wgpu_frame_lost(r); return }
 	r.stats.insts_uploaded = inst_up

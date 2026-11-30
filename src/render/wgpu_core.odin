@@ -81,6 +81,12 @@ Wgpu_Table :: struct {
 	low: int,   // shrink_due
 }
 
+@(private)
+Wgpu_Inst_Page :: struct {
+	using table: Wgpu_Table,
+	shadow: [dynamic]Rect_Inst,   // last bytes uploaded to buf (dirty-range diff)
+}
+
 // Shared with the callbacks wgpu-native calls (possibly from another thread): the renderer itself may move. Every field is atomic.
 @(private)
 Wgpu_Shared :: struct {
@@ -174,7 +180,7 @@ Wgpu_State :: struct {
 	depth_view:    wgpu.TextureView,
 	depth_size:    [2]int,
 	// tables of the frame
-	inst:          [dynamic]Wgpu_Table,  // the frame's instances in pages of inst_page each (page_run)
+	inst:          [dynamic]Wgpu_Inst_Page, // the frame's instances in pages of inst_page each (page_run)
 	inst_page:     int,                  // instances one page holds: the device's largest buffer
 	xforms, clips, points, grads, app_params: Wgpu_Table,
 	max_buffer:    int,                  // bytes: the device's largest buffer (maxBufferSize)
@@ -1547,7 +1553,10 @@ wgpu_release_objects :: proc(r: ^Renderer) {
 	wgpu_damage_release_target(r)
 	wgpu_video_release(g)
 	for &d in r.apps { if d.live { wgpu_app_shader_release(r, &d) } }
-	for &t in g.inst { if t.buf != nil { wgpu.BufferRelease(t.buf) } }
+	for &t in g.inst {
+		if t.buf != nil { wgpu.BufferRelease(t.buf) }
+		delete(t.shadow)
+	}
 	clear(&g.inst)
 	for t in ([?]^Wgpu_Table{&g.xforms, &g.clips, &g.points, &g.grads, &g.app_params}) {
 		if t.buf != nil { wgpu.BufferRelease(t.buf) }
@@ -1623,6 +1632,7 @@ wgpu_destroy :: proc(r: ^Renderer) {
 	wgpu_release_device(r)
 	present_destroy(r)
 	depth_plan_destroy(&r.depth)
+	delete(r.inst_diff_tmp)
 	delete(r.textures); delete(r.free_textures); delete(r.targets); delete(r.scratch)
 	delete(r.wg.inst)
 	delete(r.wg.pipes); delete(r.wg.fx_pipes); delete(r.wg.mip_pipes); delete(r.wg.slug_pipes)

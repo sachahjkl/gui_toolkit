@@ -435,11 +435,12 @@ Window_Target :: struct {
 	swap_space:  u64,                     // the space_epoch they were made in
 }
 
-// Direct3D 11: one page of a frame's instances, a dynamic vertex buffer.
+// Direct3D 11: one page of a frame's instances, updated in dirty ranges via UpdateSubresource.
 D3d_Page :: struct {
-	buf: ^d3d11.IBuffer,
-	cap: int,   // instances
-	low: int,   // shrink_due
+	buf:    ^d3d11.IBuffer,
+	cap:    int,                  // instances
+	low:    int,                  // shrink_due
+	shadow: [dynamic]Rect_Inst,   // last bytes uploaded to buf (dirty-range diff)
 }
 
 Renderer :: struct {
@@ -507,6 +508,7 @@ Renderer :: struct {
 	prof:        Gpu_Profiler,            // set_gpu_profile: GPU time of each step (gpu_profile.odin)
 	stats:       Frame_Stats,             // counts and upload traffic of the last frame_submit
 	depth:       Depth_Plan,              // front-to-back opaque + back-to-front translucent plan (depth_sort.odin)
+	inst_diff_tmp: [dynamic][2]int,       // scratch dirty ranges for instance upload (inst_diff.odin)
 	depth_tex:   ^d3d11.ITexture2D,       // D3D11 D32_FLOAT depth buffer for target 0
 	depth_dsv:   ^d3d11.IDepthStencilView,
 	depth_size:  [2]int,

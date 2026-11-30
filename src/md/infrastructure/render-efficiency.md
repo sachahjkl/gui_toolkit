@@ -118,3 +118,27 @@ After Step 3 (`tk render_bench -frames:6`, lavapipe — GPU ms indicative only; 
 | rounded_rects | 2x | 20 | 13.50 -> 9.53 | 13.249 -> 9.306 | -69% |
 | overdraw | 1x | 16 | 13.65 -> 4.97 | 13.532 -> 4.847 | -75% |
 | overdraw | 2x | 16 | 51.93 -> 17.90 | 51.719 -> 17.656 | -76% |
+
+### Step 6: Only the changed shapes uploaded
+
+Audit: both `upload_instances` (`src/render/wgpu_frame.odin:210`) and `d3d_upload_instances` (`src/render/frame.odin:96`) uploaded the entire instance slice every frame (`wgpu.QueueWriteBuffer` from offset 0 on WebGPU; `Map(.WRITE_DISCARD)` + `mem.copy` on Direct3D 11).
+
+Design (`src/render/inst_diff.odin`):
+- Each instance page keeps a CPU `shadow: [dynamic]Rect_Inst` of the bytes currently in its GPU vertex buffer.
+- `inst_diff_ranges` scans each page in 32-instance (4,608-byte) chunks with `mem.compare_ptrs`, coalesces consecutive dirty chunks, and trims identical leading and trailing instances inside each dirty run. Unchanged frames issue zero GPU writes; a single edited rectangle uploads exactly 144 bytes.
+- WebGPU writes only each dirty range with `wgpu.QueueWriteBuffer(queue, buf, offset, ptr, bytes)`. Direct3D 11 uses a `Usage = .DEFAULT` vertex buffer updated per dirty byte range via `UpdateSubresource` with a 1D `D3D11_BOX` (keeping the `.Map` fault injection hook for `tests/lifecycle`).
+- Reallocation, shrink (`shrink_due`), page-size change, and device recovery clear the page shadow so the new GPU buffer receives a full upload.
+- Tested in `src/render/inst_diff_test.odin` (pure range diffing + GPU pixel/stats check for 0-byte unchanged frame, 144-byte single-rect edit, and full re-upload after simulated device loss).
+
+After Step 6 (`tk render_bench -frames:6`, 2x scenes):
+
+| scene | insts | inst_std before | inst_std after | reduction | up_std_B before -> after |
+|---|---:|---:|---:|---:|---:|
+| controls 2x (animated) | 1422 | 204,768 B | 6,624 B | -96.8% | 208,896 -> 10,752 B |
+| controls_glass 2x | 1019 | 146,736 B | 6,624 B | -95.5% | 150,864 -> 10,752 B |
+| settings 2x | 3389 | 488,016 B | 0 B | -100.0% | 490,912 -> 1,024 B |
+| graph 2x (pulsing node) | 1829 | 263,376 B | 720 B | -99.7% | 277,488 -> 13,808 B |
+| themes 2x | 1709 | 246,096 B | 0 B | -100.0% | 250,224 -> 4,128 B |
+| rounded_rects 2x | 180 | 25,920 B | 0 B | -100.0% | 26,432 -> 512 B |
+| overdraw 2x | 160 | 23,040 B | 0 B | -100.0% | 23,552 -> 512 B |
+| polygons 2x | 1560 | 224,640 B | 0 B | -100.0% | 289,408 -> 64,768 B |
