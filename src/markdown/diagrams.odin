@@ -122,24 +122,33 @@ diagram_block :: proc(id: string, c: Code, o: View_Options) {
 		return
 	}
 	em := ui.font_size()
-	// (the column's width as laid out last frame: the box keeps its key; at the first frame, the text's size alone)
+	// (the column's width as laid out last frame: the box keeps its key; at the first frame, as wide as it needs)
 	col := ui.parent_box()
 	avail := col.rect.max.x - col.rect.min.x - 2 * col.text_pad
+	// At the text's size, never shrunk to the column: a diagram squeezed below it has words too small to read. A wider
+	// one scrolls sideways, as a wide table does.
 	scale := em / DIAGRAM_FONT_PX
-	if avail > 0 { scale = min(scale, max(avail, em * 8) / max(d.doc.view[2], 1)) }
 	sz := svg.size(&d.doc, scale)
-	ui.next({width = ui.fill(), height = ui.px(math.ceil(sz.y)), axis = .X})
-	if ui.row(id = strings.concatenate({id, "_row"}, context.temp_allocator)) {
-		ui.spacer(ui.fill())
-		dd := ui.frame_new(Diagram_Draw)
-		face := o.prose != 0 ? o.prose : ui.text_face(.Prose)
-		if face == 0 { face = ui.top_style().font }
-		dd^ = {doc = &d.doc, scale = scale, regular = face, bold = ui.styled_face(face, true, false)}
-		ui.a11y({role = .Image, name = "diagram"})
-		ui.next({width = ui.px(math.ceil(sz.x)), height = ui.px(math.ceil(sz.y))})
-		ui.custom(strings.concatenate({id, "_diagram"}, context.temp_allocator), diagram_draw, dd)
-		ui.spacer(ui.fill())
+	overflow := avail > 0 && math.ceil(sz.x) > avail
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+	hs := ui.build_box(overflow ? {.View_Scroll_X, .Clip} : {}, strings.concatenate({id, "_row"}, context.temp_allocator))
+	if overflow {
+		ui.scroll_fades(hs, .X, math.round(em * TABLE_FADE_EM))
+		_ = ui.signal(hs)   // (the wheel sideways, or Shift+wheel, scrolls it in its signal)
+	} else {
+		hs.view_off, hs.view_target = {}, {}
 	}
+	ui.push_parent(hs)
+	defer ui.pop_parent()
+	if !overflow { ui.spacer(ui.fill()) }
+	dd := ui.frame_new(Diagram_Draw)
+	face := o.prose != 0 ? o.prose : ui.text_face(.Prose)
+	if face == 0 { face = ui.top_style().font }
+	dd^ = {doc = &d.doc, scale = scale, regular = face, bold = ui.styled_face(face, true, false)}
+	ui.a11y({role = .Image, name = "diagram"})
+	ui.next({width = ui.px(math.ceil(sz.x)), height = ui.px(math.ceil(sz.y))})
+	ui.custom(strings.concatenate({id, "_diagram"}, context.temp_allocator), diagram_draw, dd)
+	if !overflow { ui.spacer(ui.fill()) }
 }
 
 // A diagram in a preview: fitted to the box, then zoomed and moved (ui.preview). `face` 0: the prose face. The diagram's

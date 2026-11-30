@@ -32,8 +32,9 @@ out the blocks with `gt:mermaid`, for each theme lightness, and kept the drawing
 - **The cache outlives no task.** Each task holds a reference to a small link to the cache. `diagrams_destroy` cuts the
   link; an answer that comes after it frees its drawing and does nothing else. The link goes with the last reference.
   So a program can destroy the cache while layouts run.
-- **The scale.** Mermaid draws its text at 14 px. The diagram is drawn at the text's size (`em / 14`), and never wider
-  than its column (the column's width of the last frame: the box keeps its key).
+- **The scale.** Mermaid draws its text at 14 px. The diagram is drawn at the text's size (`em / 14`), never shrunk to
+  its column: squeezed, its words were too small to read. A diagram wider than its column scrolls sideways, as a wide
+  table does (the column's width of the last frame decides: the box keeps its key).
 - **The words are the program's.** A block that is no diagram shows its text, as the code block. The reason
   (`Diagram.why`) is for a program that wants to say it.
 

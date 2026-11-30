@@ -55,10 +55,10 @@ a_mermaid_block_shows_its_text_then_its_diagram :: proc(t: ^testing.T) {
 	testing.expect_value(t, pending_count(&app.diagrams), 2)
 	testing.expect(t, session.find(s, "md_b1") != nil, "the first block's text")
 	testing.expect(t, session.find(s, "md_b1_diagram") == nil, "no diagram yet")
-	// the chore answers: the diagram, at the text's size, no wider than the column
+	// the chore answers: the diagram, at the text's size
 	b := session.wait_box(s, "md_b1_diagram")
 	w := b.rect.max.x - b.rect.min.x
-	testing.expectf(t, w > 0 && w <= 600, "drawn at a width that fits: %v", w)
+	testing.expectf(t, abs(w - 200 * ui.font_size() / markdown.DIAGRAM_FONT_PX) < 1, "drawn at the text's size: %v", w)
 	testing.expect(t, session.find(s, "md_b1") == nil, "the text gave way")
 	// no diagram: the text stays (its reason kept); a block still being written: its text, nothing asked
 	testing.expect(t, session.find(s, "md_b2") != nil, "not a diagram: its text")
@@ -69,6 +69,24 @@ a_mermaid_block_shows_its_text_then_its_diagram :: proc(t: ^testing.T) {
 	why_found := false
 	for _, d in app.diagrams.entries { if d.why == "no diagram here" { why_found = true } }
 	testing.expect(t, why_found, "the reason kept")
+}
+
+// A diagram wider than its column keeps the text's size and scrolls sideways: squeezed, its words were too small to read.
+@(test)
+a_wide_diagram_scrolls_and_is_not_squeezed :: proc(t: ^testing.T) {
+	app: Diagram_App
+	app.diagrams.layout = fake_layout
+	defer markdown.diagrams_destroy(&app.diagrams)
+	defer markdown.doc_destroy(&app.doc)
+	app.text = "```mermaid\ngraph TD\nA-->B\n```\n"
+	s := session.start(t, {size = {120, 300}, user = &app, build = diagram_build})
+	_ = session.wait_box(s, "md_b0_diagram")
+	session.frames(s, 2)
+	b := session.get(s, "md_b0_diagram")
+	w := b.rect.max.x - b.rect.min.x
+	testing.expectf(t, abs(w - 200 * ui.font_size() / markdown.DIAGRAM_FONT_PX) < 1, "not squeezed to the column: %v", w)
+	row := session.get(s, "md_b0_row")
+	testing.expect(t, .View_Scroll_X in row.flags, "the wide diagram's row scrolls sideways")
 }
 
 @(test)
