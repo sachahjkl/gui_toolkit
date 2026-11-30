@@ -592,15 +592,45 @@ run_filters :: proc(c: ^Context, input: render.Image_Ref, filters: []Filter, m: 
 	k := affine_scale_factor(m)
 	limit := max(c.renderer.blur_sigma_limit, 2)
 	failed := false
-	// a gaussian of `sigma` screen pixels over `src`: on an image reduced by a power of two when large (one pass reduces
-	// by up to 8), two separable passes at that scale; the result stays reduced
+	// a blur of `sigma` screen pixels over `src`: exact separable gaussian for small radii (<= limit), Dual Kawase on a
+	// reduced 2-level pyramid for large radii (pre-reduced so sigma * scale lands in one octave, then 2 downsamples + 2
+	// tent upsamples); the result stays reduced for the composite's bilinear sample
 	blur :: proc(ch: ^Chain, src: render.Image_Ref, src_linear: bool, sigma, limit: f32, base: u32) -> (out: render.Image_Ref, ok: bool) {
-		scale: f32 = 1
-		for sigma * scale > limit && scale > BLUR_MIN_SCALE { scale *= 0.5 }
-		scale = min(scale, src.scale)
 		s := src
 		lin := src_linear
 		variance: f32   // added by the reductions and the resampling, screen px^2
+		if sigma >= limit && sigma * src.scale >= render.KAWASE_MIN_SIGMA_TEX {
+			scale: f32 = 1
+			for sigma * scale > render.KAWASE_OCTAVE_MAX && scale > BLUR_MIN_SCALE { scale *= 0.5 }
+			scale = min(scale, src.scale)
+			// use Dual Kawase when sigma * scale stays inside the 2-level pyramid's accurate octave; extreme radii that
+			// hit BLUR_MIN_SCALE (sigma > ~396 px) or already-coarse inputs fall through to separable gaussian
+			if sigma * scale <= render.KAWASE_OCTAVE_MAX && sigma * scale >= render.KAWASE_MIN_SIGMA_TEX {
+				for s.scale > scale * BLUR_SCALE_ABOVE {
+					f := 2
+					for f < render.DOWNSAMPLE_FACTOR_MAX && s.scale / f32(f * 2) >= scale * BLUR_SCALE_BELOW { f *= 2 }
+					d := chain_target(ch, s.scale / f32(f), s.origin) or_return
+					append(&ch.passes, render.Pass{mode = .Downsample, factor = f, flags = base | (lin ? render.PASS_IN_LINEAR : 0), src = s, dst = d})
+					variance += f32(f * f - 1) / 12 / (s.scale * s.scale)
+					s, lin = d, false
+				}
+				variance += render.kawase_composite_var_px(s.scale)
+				rem_tex_var := max((sigma * sigma - variance) * (s.scale * s.scale), render.KAWASE_MIN_TEX_VAR)
+				d_off, u_off := render.kawase_offsets(rem_tex_var)
+				d1 := chain_target(ch, s.scale * 0.5, s.origin) or_return
+				append(&ch.passes, render.Pass{mode = .Kawase_Down, flags = base | (lin ? render.PASS_IN_LINEAR : 0), src = s, dst = d1, offset = {d_off, d_off}})
+				d2 := chain_target(ch, s.scale * 0.25, s.origin) or_return
+				append(&ch.passes, render.Pass{mode = .Kawase_Down, flags = base, src = d1, dst = d2, offset = {d_off, d_off}})
+				u1 := chain_target(ch, s.scale * 0.5, s.origin) or_return
+				append(&ch.passes, render.Pass{mode = .Kawase_Up, flags = base, src = d2, dst = u1, offset = {u_off, u_off}})
+				u2 := chain_target(ch, s.scale, s.origin) or_return
+				append(&ch.passes, render.Pass{mode = .Kawase_Up, flags = base, src = u1, dst = u2, offset = {u_off, u_off}})
+				return u2, true
+			}
+		}
+		scale: f32 = 1
+		for sigma * scale > limit && scale > BLUR_MIN_SCALE { scale *= 0.5 }
+		scale = min(scale, src.scale)
 		for s.scale > scale * BLUR_SCALE_ABOVE {
 			f := 2
 			for f < render.DOWNSAMPLE_FACTOR_MAX && s.scale / f32(f * 2) >= scale * BLUR_SCALE_BELOW { f *= 2 }

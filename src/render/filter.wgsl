@@ -11,6 +11,8 @@ const MODE_DOWNSAMPLE: u32 = 2u;
 const MODE_SHADOW: u32 = 3u;
 const MODE_MASK: u32 = 4u;
 const MODE_LUT: u32 = 5u;
+const MODE_KAWASE_DOWN: u32 = 6u;
+const MODE_KAWASE_UP: u32 = 7u;
 const LUT_SIZE: f32 = 256.0;
 const PASS_IN_LINEAR: u32 = 1u;
 const PASS_OUT_LINEAR: u32 = 2u;
@@ -114,6 +116,26 @@ fn ps_fx(@builtin(position) pos: float4) -> @location(0) float4 {
 			}
 		}
 		c = c / f32(n * n);
+	} else if (pc.mode == MODE_KAWASE_DOWN) {
+		// Dual Kawase 2x downsample (5 bilinear taps: center 4/8, four diagonals at +-offset 1/8 each)
+		let d = pc.offset;
+		c = sample_at(true, tc, pc.src_size, pc.src_dim, lin) * 0.5
+			+ (sample_at(true, tc + float2(-d.x, -d.y), pc.src_size, pc.src_dim, lin)
+			 + sample_at(true, tc + float2( d.x, -d.y), pc.src_size, pc.src_dim, lin)
+			 + sample_at(true, tc + float2(-d.x,  d.y), pc.src_size, pc.src_dim, lin)
+			 + sample_at(true, tc + float2( d.x,  d.y), pc.src_size, pc.src_dim, lin)) * 0.125;
+	} else if (pc.mode == MODE_KAWASE_UP) {
+		// Dual Kawase 2x upsample (9-tap separable tent [1 2 1; 2 4 2; 1 2 1] / 16 at +-offset): keeps the center tap so large offsets do not dip
+		let o = pc.offset;
+		c = (sample_at(true, tc, pc.src_size, pc.src_dim, lin) * 4.0
+			+ (sample_at(true, tc + float2(-o.x, 0.0), pc.src_size, pc.src_dim, lin)
+			 + sample_at(true, tc + float2( o.x, 0.0), pc.src_size, pc.src_dim, lin)
+			 + sample_at(true, tc + float2(0.0, -o.y), pc.src_size, pc.src_dim, lin)
+			 + sample_at(true, tc + float2(0.0,  o.y), pc.src_size, pc.src_dim, lin)) * 2.0
+			+ (sample_at(true, tc + float2(-o.x, -o.y), pc.src_size, pc.src_dim, lin)
+			 + sample_at(true, tc + float2( o.x, -o.y), pc.src_size, pc.src_dim, lin)
+			 + sample_at(true, tc + float2(-o.x,  o.y), pc.src_size, pc.src_dim, lin)
+			 + sample_at(true, tc + float2( o.x,  o.y), pc.src_size, pc.src_dim, lin))) * (1.0 / 16.0);
 	} else if (pc.mode == MODE_SHADOW) {
 		let a = sample_at(true, (p - pc.offset - pc.src_origin) * pc.src_scale, pc.src_size, pc.src_dim, false).a;
 		let o = sample_at(false, (p - pc.src2_origin) * pc.src2_scale, pc.src2_size, pc.src2_dim, (pc.flags & PASS_SRC2_LINEAR) != 0u);

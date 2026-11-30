@@ -192,3 +192,91 @@ Pixel parity against pure Slug (`tests/slug_atlas`):
 - Exact integer-x glyphs: `0.039/255` (darken+ss+hint gray), `0.042/255` (LCD RGB and BGR), `0.076/255` (darken+ss+hint LCD).
 - Full proportional and monospace paragraphs with 1/4 px subpixel snapping: `1.21–2.13/255` mean diff (tolerance `< 5/255`), ink within `+-2.3%`.
 - `tests/cpu_first` (`examples/fidget` GPU vs `cpu_raster.odin`): 0 pixels differ by more than 6; mean channel diff `0.0018–0.0106/255`.
+
+### Step 5: Dual Kawase blur for large radii
+
+#### Audit of the previous implementation
+
+- `draw.filter_blur(sigma)` (`src/draw/effects.odin:128`), `draw.filter_drop_shadow` (`src/draw/effects.odin:131`),
+  `draw.pop_layer` (`src/draw/effects.odin:363`), and `draw.backdrop_capture` (`src/draw/effects.odin:719`) all call
+  `run_filters` -> `blur` (`src/draw/effects.odin:597-619`).
+- Downsampling already existed: when `sigma > blur_sigma_limit` (`DEFAULT_BLUR_SIGMA_LIMIT :: 8`,
+  `src/render/filter.odin:16`), `blur` reduced the image with `Pass_Mode.Downsample` (box average of factor 2, 4 or 8
+  using `(factor / 2)^2` bilinear taps in `src/render/filter.wgsl:107-116`), subtracted the reduction and composite
+  bilinear variance, ran 2 separable Gaussian passes (`Pass_Mode.Blur`, `blur_taps` in `src/render/filter.odin:62-84`),
+  and returned the reduced image for the composite (`FLAG_SCALED`).
+- Cost bottleneck: at `sigma_tex` near `limit = 8`, `blur_taps` emitted 13 tap pairs = 25 bilinear fetches per pixel
+  per direction (50 fetches per pixel at the working scale). At `sigma = 8`, the blur ran at full resolution
+  (`103.68M` texture fetches at 1920x1080).
+- `cache_full_key` (`src/draw/layer_cache.odin:188-209`) and `damage.odin:285` already hash `blur_sigma_limit`,
+  `filter_precision`, `space`, and every filter's `sigma`.
+
+#### Design decisions
+
+- **Two new filter pass modes** (`Pass_Mode.Kawase_Down` and `Pass_Mode.Kawase_Up` in `src/render/render.odin` and
+  `src/render/filter.wgsl`, reusing `Pass.offset` with no constant-buffer layout change):
+  - `Kawase_Down` (2x downsample): standard 5-tap Dual Kawase kernel (center weight 4/8, four diagonals at `+-offset`
+    weight 1/8 each).
+  - `Kawase_Up` (2x upsample): 9-tap separable tent kernel (`[1 2 1; 2 4 2; 1 2 1] / 16` at `(0, 0)`, cardinals `+-o`,
+    diagonals `(+-o, +-o)`).
+- **Refused: 8-tap Bjorge upsample (zero center weight).** Head-to-head simulation against the exact Gaussian on a
+  32x32 square showed up to 4.84% max error (failing the 2.5% tolerance at `sigma = 12, 18, 20, 24`) because removing
+  the center tap hollows out peaks when `offset > 0.6`. Adding the 1 center tap (9 taps) eliminates the center dip,
+  keeps the kernel separable and isotropic, and cuts error 3x-5x.
+- **Refused: upsampling Dual Kawase all the way back to full resolution (1x).** A single full-resolution upsample pass
+  at 1920x1080 writes 2.07M pixels and fetches 16.6M-18.7M samples, which is 5x-16x more work than the existing reduced
+  Gaussian at `sigma = 32` and `sigma = 64`. Keeping the output at the reduced working scale (`scale <= 0.5`,
+  bilinearly sampled by the composite via `FLAG_SCALED`) cuts both texture samples and pixels written at every large
+  radius.
+- **Exact piecewise-linear variance matching (`src/render/filter.odin`).** Because bilinear interpolation adds
+  `f * (1 - f)` variance per tap, the 1D variance of both `Kawase_Down` (at integer texel corners) and `Kawase_Up`
+  (at quarter-texel centers) is exact piecewise linear in offset with no quadratic residual. `kawase_offsets` inverts
+  those functions analytically across a 2-level pyramid (`5 * v_down + 20 * v_up = rem_tex_var`), keeping `sigma * scale`
+  in `(3.5, 7.0]` texels (`KAWASE_OCTAVE_MAX :: 7.0`) so the bottom pyramid texel never greatly exceeds `sigma`.
+- **Small radii and chained blurs.** Below `blur_sigma_limit`, exact full-resolution separable Gaussian runs unchanged.
+  If an input is already reduced so `sigma * src.scale < KAWASE_MIN_SIGMA_TEX (3.0)`, or an extreme radius hits
+  `BLUR_MIN_SCALE` (`sigma > ~448 px`), the chain falls back to separable Gaussian.
+
+#### Switch radius choice (software Vulkan / lavapipe pixel comparison)
+
+Measured on lavapipe (WebGPU, 256x256, Linear blend space, Half filter precision) comparing Dual Kawase against the
+exact full-resolution GPU Gaussian (`blur_sigma_limit = 40`) and the analytic `erf` box blur:
+
+| `sigma` (px) | Layer vs GPU Gaussian (max / mean) | Layer vs analytic `erf` (max / mean) | Backdrop red/blue split vs GPU Gaussian (max / mean of 255) |
+|---|---|---|---|
+| 4.0 | 1.390% / 0.0079% | 1.035% / 0.0088% | 6 / 0.088 |
+| 6.0 | 2.169% / 0.0276% | 2.113% / 0.0279% | 9 / 0.111 |
+| 7.0 | 2.222% / 0.0304% | 2.144% / 0.0314% | 8 / 0.127 |
+| **8.0 (switch)** | **0.839% / 0.0124%** | **0.852% / 0.0131%** | **7 / 0.105** |
+| 10.0 | 2.104% / 0.0332% | 1.562% / 0.0337% | — |
+| 12.0 | 2.762% / 0.0427% | 2.231% / 0.0441% | 6 / 0.161 |
+| 16.0 | 1.129% / 0.0184% | 0.781% / 0.0231% | 4 / 0.133 |
+| 20.0 | 2.746% / 0.0674% | 2.430% / 0.0768% | — |
+| 24.0 | 1.924% / 0.0771% | 1.953% / 0.0868% | 5 / 0.280 |
+| 32.0 | 0.576% / 0.0305% | 0.534% / 0.0387% | 3 / 0.174 |
+
+- **Chosen switch radius: `sigma >= 8` px (`DEFAULT_BLUR_SIGMA_LIMIT :: 8`).** At 8 px, Dual Kawase enters directly at
+  half resolution (`scale = 0.5`), reaches a local error minimum against the exact Gaussian (0.839% max, 0.0124% mean
+  coverage), and keeps continuity across the switch (`7.99` Gaussian vs `8.00` Dual Kawase) under 1.5% max and 0.2%
+  mean.
+- **Test tolerances (`tests/gpufx/gpufx_test.odin`):** layer blur within 1.5% max in fp16 (2.0% in Unorm8 due to
+  5-pass 8-bit intermediate quantization) at the switch radius (8 px), and 2.8% max / 0.5% mean across 8..30 px vs
+  exact GPU Gaussian (and 2.5% max / 0.6% mean vs analytic `erf` in `reduced_blurs_stay_close_to_the_gaussian`);
+  backdrop blur within 8/255 max (sRGB gamma amplifies tiny linear tail differences near zero by 12.92x) and 1.0/255
+  mean; continuity across `7.99` vs `8.00` within 1.5% fp16 / 2.0% Unorm8 max and 0.2% mean.
+
+#### Work counts at 1920x1080 (before vs after)
+
+Exact pass counts, destination pixels written, and texture samples fetched for one 1920x1080 blur (excluding the final
+composite bilinear read, which both paths share when `scale < 1`):
+
+| `sigma` (px) | Before (reduced Gaussian, `limit = 8`) | After (Dual Kawase, `sigma >= 8`) | Samples reduction | Pixels written reduction |
+|---|---|---|---|---|
+| **8** | 2 passes (1x H+V, 25 fetches/px) / 4,147,200 px / **103,680,000** samples | 5 passes (box 2x + 2 down + 2 up, out 1/2) / 1,328,400 px / **7,160,400** samples | **14.5x fewer** | **3.1x fewer** |
+| **16** | 3 passes (box 2x + 1/2 H+V, 25 fetches/px) / 1,555,200 px / **26,438,400** samples | 5 passes (box 4x + 2 down + 2 up, out 1/4) / 332,160 px / **2,179,200** samples | **12.1x fewer** | **4.7x fewer** |
+| **32** | 3 passes (box 4x + 1/4 H+V, 25 fetches/px) / 388,800 px / **6,998,400** samples | 5 passes (box 8x + 2 down + 2 up, out 1/8) / 83,160 px / **934,440** samples | **7.5x fewer** | **4.7x fewer** |
+| **64** | 3 passes (box 8x + 1/8 H+V, 25 fetches/px) / 97,200 px / **2,138,400** samples | 6 passes (box 8x + box 2x + 2 down + 2 up, out 1/16) / 53,310 px / **631,110** samples | **3.4x fewer** | **1.8x fewer** |
+
+- GPU wall-time measurement on hardware (per "The rule") remains to be collected on a GPU machine before merge.
+- Direct3D 11 DXBC blobs (`src/render/shaders/filter_ps.dxbc`) require Windows `D3DCompile` (`gh workflow run shaders.yml`
+  or `odin run tools/shaders` on Windows); `src/render/shaders/filter.hlsl` is already regenerated by `naga 29.0.4`.

@@ -692,7 +692,7 @@ wgpu_run_pass :: proc(r: ^Renderer, s: ^Submit, p: ^Pass) {
 		kind: Gpu_Step
 		switch p.mode {
 		case .Color, .Lut: kind = .Color   // (both pointwise colour passes)
-		case .Blur: kind = .Blur
+		case .Blur, .Kawase_Down, .Kawase_Up: kind = .Blur
 		case .Downsample: kind = .Downsample
 		case .Shadow: kind = .Shadow
 		case .Mask: kind = .Mask

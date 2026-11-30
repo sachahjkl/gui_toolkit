@@ -11,13 +11,22 @@ GAUSSIAN_REACH_SIGMAS :: 3
 // The smallest standard deviation blur_taps computes.
 @(private) BLUR_TAPS_MIN_SIGMA :: 0.05
 
-// Blurs with a larger standard deviation (screen pixels) run on images reduced by powers of two (see
-// set_blur_sigma_limit).
+// Blurs with a standard deviation at or above this (screen pixels) use Dual Kawase on a reduced pyramid instead of a
+// full-resolution separable gaussian (see set_blur_sigma_limit). Chosen from pixel comparisons against the exact
+// gaussian: at 8 px Dual Kawase runs at half resolution with < 0.9 % max coverage error (< 0.02 % mean) and < 1 %
+// continuity across the switch (src/md/infrastructure/render-efficiency.md).
 DEFAULT_BLUR_SIGMA_LIMIT :: 8
 
-// Standard deviation, in screen pixels, above which a blur is computed on an image reduced by 2, 4, 8...: the cost of
-// a pass is then bounded (about 3 * limit taps per side) whatever the radius. Lower is faster and softer; clamped to
-// 2 .. MAX_BLUR_SIGMA.
+// Dual Kawase working octave in texels of the pyramid's top level:
+// - Below KAWASE_MIN_SIGMA_TEX, separable gaussian is both exact and cheaper than a 2-level pyramid.
+// - Above KAWASE_OCTAVE_MAX, pre-reduction halves the working scale so every sigma lands in (3.5, 7.0] texels,
+//   keeping the bottom pyramid texel size close to or smaller than sigma (avoiding grid-phase aliasing).
+KAWASE_MIN_SIGMA_TEX :: 3.0
+KAWASE_OCTAVE_MAX :: 7.0
+KAWASE_MIN_TEX_VAR :: 8.5
+
+// Standard deviation, in screen pixels, at and above which a blur switches from exact full-resolution separable
+// gaussian to Dual Kawase on a reduced pyramid. Lower is faster and softer; clamped to 2 .. MAX_BLUR_SIGMA.
 set_blur_sigma_limit :: proc(r: ^Renderer, sigma: f32) { r.blur_sigma_limit = clamp(sigma, 2, MAX_BLUR_SIGMA) }
 
 // Storage of the intermediate and final images of filter chains: Unorm8 (sRGB-encoded premultiplied 8-bit values,
@@ -91,4 +100,41 @@ blur_taps :: proc(sigma: f32, out: ^[MAX_BLUR_TAPS / 2][4]f32) -> int {
 		put(out, &n, (f32(i) * a + f32(i + 1) * b) / (a + b), a + b)
 	}
 	return n
+}
+
+// Exact inverse of the 1D variance of a 5-tap Kawase downsample centered on a texel corner (tc = integer):
+// piecewise linear in offset d because the quadratic tap shift cancels the bilinear f*(1-f) term on each half-texel
+// interval (d <= 0.5 is flat at 0.25; slope 1 on [0.5, 1.5]; slope 2 on [1.5, 2.5]).
+kawase_down_offset :: proc(v: f32) -> f32 {
+	if v <= 0.25 { return 0.5 }
+	if v <= 1.25 { return 0.5 + (v - 0.25) }
+	return 1.5 + (v - 1.25) * 0.5
+}
+
+// Exact inverse of the 1D variance of a 9-tap separable tent upsample centered on a quarter texel (tc = k + 0.25/0.75):
+// piecewise linear with breakpoints at 0.25, 0.75, 1.25, 1.75 (flat at 3/16 for o <= 0.25, then slopes 0.5, 1.0, 1.5, 2.0).
+kawase_up_offset :: proc(v: f32) -> f32 {
+	if v <= 0.1875 { return 0.25 }
+	if v <= 0.4375 { return 0.25 + (v - 0.1875) / 0.5 }
+	if v <= 0.9375 { return 0.75 + (v - 0.4375) }
+	if v <= 1.6875 { return 1.25 + (v - 0.9375) / 1.5 }
+	return 1.75 + (v - 1.6875) * 0.5
+}
+
+// Tap offsets (in source texels) for a 2-level Dual Kawase pyramid (2 downsamples + 2 upsamples) to match total 1D
+// variance rem_tex_var in top-level texels^2. Total variance is 5*v_down + 20*v_up (level weights 1+4 and 16+4).
+// Keeps d >= 1.0 (down variance >= 0.75) and shares high variance with d so neither kernel stretches into ringing.
+kawase_offsets :: proc(rem_tex_var: f32) -> (down_off, up_off: f32) {
+	v := max(rem_tex_var, KAWASE_MIN_TEX_VAR)
+	v_down := clamp(v / 25, 0.75, 2.0)
+	v_up := (v - 5 * v_down) / 20
+	return kawase_down_offset(v_down), kawase_up_offset(v_up)
+}
+
+// Exact variance (screen px^2) added by bilinearly compositing a reduced texture of power-of-two scale < 1 back to
+// scale 1: average of f*(1-f) over the F = 1/scale phases, scaled by F^2, equals (F^2 - 1) / 6.
+kawase_composite_var_px :: proc(scale: f32) -> f32 {
+	if scale >= 1 { return 0 }
+	f := 1 / scale
+	return (f * f - 1) / 6
 }

@@ -286,6 +286,8 @@ Pass_Mode :: enum u32 {
 	             // as premultiplied white
 	Lut,         // a table per channel: src2 = LUT_SIZE x 1 raw texels (create_texture_data, .RGBA8), texel i the value
 	             // each channel's i / (LUT_SIZE - 1) becomes, on straight sRGB values; linear between texels
+	Kawase_Down, // Dual Kawase 2x downsample: 5 bilinear taps (center 4/8, four diagonals at +-offset 1/8 each)
+	Kawase_Up,   // Dual Kawase 2x upsample: 9-tap separable tent (center 4/16, cardinals 2/16, diagonals 1/16, at +-offset)
 }
 
 // The entries of a table of the Lut pass, per channel (one texel each, RGBA: the four channels side by side).
@@ -311,7 +313,7 @@ Pass :: struct {
 	src, src2, dst: Image_Ref,   // dst.tex is written (cleared first); sources are sampled bilinearly
 	dir:    [2]f32,
 	sigma:  f32,
-	offset: [2]f32,              // Shadow: screen pixels
+	offset: [2]f32,              // Shadow: screen pixels; Kawase_Down / Kawase_Up: tap offset in src texels
 	color:  [4]f32,              // Shadow: sRGB, straight alpha
 	matrices: [MAX_COLOR_MATRICES][20]f32,   // Color: row-major 4 x 5 (r g b a 1) on straight sRGB values
 	matrix_count: int,

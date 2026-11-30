@@ -94,8 +94,8 @@ each_config :: proc(t: ^testing.T, body: proc(t: ^testing.T, f: ^Fx)) {
 	}
 }
 
-// Blurs above the full-resolution limit run on an image reduced by 2, 4, 8 (one pass) and come back through the
-// composite's bilinear sampling: within 2.5 % of coverage of the exact gaussian everywhere, and 0.6 % on average.
+// Blurs at and above the switch limit run Dual Kawase on a reduced pyramid and come back through the composite's
+// bilinear sampling: within 2.5 % of coverage of the exact gaussian everywhere, and 0.6 % on average.
 @(test)
 reduced_blurs_stay_close_to_the_gaussian :: proc(t: ^testing.T) {
 	each_config(t, proc(t: ^testing.T, f: ^Fx) {
@@ -487,8 +487,8 @@ gpu_profile_counts_steps :: proc(t: ^testing.T) {
 		p, ok = render.gpu_profile(&f.r)
 	}
 	if !ok { return }   // no timestamps on this device
-	// blur(20) with the limit at 8: a reduction by 4 in one pass, two blur passes; grayscale goes to the composite
-	testing.expectf(t, p.steps[.Clear].count == 1 && p.steps[.Downsample].count == 1 && p.steps[.Blur].count == 2 && p.steps[.Color].count == 0, "steps: %v", p.steps)
+	// blur(20) with the limit at 8: a reduction by 4 in one pass, then 2 Kawase down + 2 Kawase up; grayscale goes to the composite
+	testing.expectf(t, p.steps[.Clear].count == 1 && p.steps[.Downsample].count == 1 && p.steps[.Blur].count == 4 && p.steps[.Color].count == 0, "steps: %v", p.steps)
 	testing.expectf(t, p.steps[.Draw_Layer].count == 1 && p.steps[.Draw_Frame].count >= 1, "draw runs: %v", p.steps)
 	sum: f32
 	for s in p.steps { sum += s.ms }
@@ -665,6 +665,181 @@ path_fill_overlaps_have_no_seams :: proc(t: ^testing.T) {
 		if v := cov(img, int(at.x), int(at.y)); v > 0.1 && v < 0.9 { soft += 1 }
 	}
 	testing.expectf(t, soft > 0, "the hole's edge is soft")
+}
+
+// Day-one test for Dual Kawase:
+// 1. At and above DEFAULT_BLUR_SIGMA_LIMIT (8 px), Dual Kawase runs (Kawase_Down + Kawase_Up passes, no Gaussian .Blur)
+//    and matches the exact full-resolution GPU Gaussian within tolerance on both layer blurs and backdrops.
+// 2. Continuity across the switch radius: stepping from just below the limit (exact Gaussian) to at/above it (Dual
+//    Kawase) introduces no visible jump on either layers or backdrops.
+// 3. Layer cache keys include blur_sigma_limit: changing the limit across a cached blur's radius invalidates the entry.
+// 4. Edge cases: tiny clamped-edge backdrop with a large radius preserves constant colour; chained blurs on an already
+//    reduced image succeed without error.
+@(test)
+dual_kawase_matches_gaussian_and_is_continuous_across_the_switch :: proc(t: ^testing.T) {
+	count_blur_passes :: proc(ops: []render.Op) -> (gauss, kawase: int) {
+		for op in ops {
+			if op.kind != .Pass { continue }
+			if op.pass.mode == .Blur { gauss += 1 }
+			if op.pass.mode == .Kawase_Down || op.pass.mode == .Kawase_Up { kawase += 1 }
+		}
+		return
+	}
+	each_config(t, proc(t: ^testing.T, f: ^Fx) {
+		draw.set_layer_cache(&f.dc, 0)
+		// 1. Layer blur: Dual Kawase (default limit = 8) vs exact full-res GPU Gaussian (limit = MAX_BLUR_SIGMA)
+		for sigma in ([]f32{8, 10, 12, 16, 20, 24, 30}) {
+			current_sigma = sigma
+			render.set_blur_sigma_limit(&f.r, render.DEFAULT_BLUR_SIGMA_LIMIT)
+			dk := frame(f, proc(dc: ^draw.Context) {
+				fl := [1]draw.Filter{draw.filter_blur(current_sigma)}
+				draw.push_effects(dc, {{64, 64}, {96, 96}}, draw.Layer_Effects{alpha = 1, filters = fl[:]})
+				draw.rect(dc, {{64, 64}, {96, 96}}, draw.WHITE)
+				draw.pop_layer(dc)
+			})
+			g_dk, k_dk := count_blur_passes(f.dc.ops[:])
+			testing.expectf(t, g_dk == 0 && k_dk == 4, "%v %v blur(%v) at default limit: want 4 Kawase passes, got gauss=%d kawase=%d", current_space, current_format, sigma, g_dk, k_dk)
+			render.set_blur_sigma_limit(&f.r, render.MAX_BLUR_SIGMA)
+			ref := frame(f, proc(dc: ^draw.Context) {
+				fl := [1]draw.Filter{draw.filter_blur(current_sigma)}
+				draw.push_effects(dc, {{64, 64}, {96, 96}}, draw.Layer_Effects{alpha = 1, filters = fl[:]})
+				draw.rect(dc, {{64, 64}, {96, 96}}, draw.WHITE)
+				draw.pop_layer(dc)
+			})
+			g_ref, k_ref := count_blur_passes(f.dc.ops[:])
+			testing.expectf(t, g_ref == 2 && k_ref == 0, "%v %v blur(%v) at MAX limit: want 2 Gaussian passes, got gauss=%d kawase=%d", current_space, current_format, sigma, g_ref, k_ref)
+			worst, sum: f32
+			for y in 0 ..< SIZE.y {
+				for x in 0 ..< SIZE.x {
+					d := abs(cov(dk, x, y) - cov(ref, x, y))
+					worst = max(worst, d)
+					sum += d
+				}
+			}
+			mean := sum / f32(SIZE.x * SIZE.y)
+			// tighter bound right at the switch radius (sigma = 8: 1.5 % in fp16, 2.0 % with 8-bit intermediate quantization), 2.8 % max / 0.5 % mean across all large radii
+			switch_tol: f32 = current_format == .Half ? 0.015 : 0.020
+			max_tol: f32 = sigma == render.DEFAULT_BLUR_SIGMA_LIMIT ? switch_tol : 0.028
+			testing.expectf(t, worst < max_tol && mean < 0.005, "%v %v layer Dual Kawase vs Gaussian at sigma=%v: max=%.4f mean=%.5f", current_space, current_format, sigma, worst, mean)
+		}
+		// 2. Backdrop blur (clamped edges): Dual Kawase vs exact GPU Gaussian at switch (8) and large (16)
+		for sigma in ([]f32{8, 16}) {
+			current_sigma = sigma
+			backdrop_scene :: proc(dc: ^draw.Context) {
+				draw.rect(dc, {{0, 0}, {80, 160}}, draw.Color{1, 0, 0, 1})
+				draw.rect(dc, {{80, 0}, {160, 160}}, draw.Color{0, 0, 1, 1})
+				fl := [1]draw.Filter{draw.filter_blur(current_sigma)}
+				draw.backdrop(dc, {{24, 24}, {136, 136}}, {10, 10, 10, 10}, fl[:])
+			}
+			render.set_blur_sigma_limit(&f.r, render.DEFAULT_BLUR_SIGMA_LIMIT)
+			dk := frame(f, backdrop_scene)
+			g_dk, k_dk := count_blur_passes(f.dc.ops[:])
+			testing.expectf(t, g_dk == 0 && k_dk == 4, "backdrop blur(%v): want 4 Kawase passes, got gauss=%d kawase=%d", sigma, g_dk, k_dk)
+			render.set_blur_sigma_limit(&f.r, render.MAX_BLUR_SIGMA)
+			ref := frame(f, backdrop_scene)
+			worst_lvl := max_diff(dk, ref)
+			sum_lvl := 0
+			for i in 0 ..< len(dk) { sum_lvl += abs(int(dk[i]) - int(ref[i])) }
+			mean_lvl := f32(sum_lvl) / f32(len(dk))
+			// sRGB gamma amplifies tiny linear tail differences near 0 by ~12.9x, so 8-bit level bound is 8/255 (< 1/255 mean)
+			testing.expectf(t, worst_lvl <= 8 && mean_lvl < 1.0, "%v %v backdrop Dual Kawase vs Gaussian at sigma=%v: max=%d/255 mean=%.3f/255", current_space, current_format, sigma, worst_lvl, mean_lvl)
+		}
+		// 3. Continuity across the switch radius (7.99 exact Gaussian vs 8.00 Dual Kawase, and 7.95 vs 8.05)
+		render.set_blur_sigma_limit(&f.r, render.DEFAULT_BLUR_SIGMA_LIMIT)
+		current_sigma = render.DEFAULT_BLUR_SIGMA_LIMIT - 0.01
+		below := frame(f, proc(dc: ^draw.Context) {
+			fl := [1]draw.Filter{draw.filter_blur(current_sigma)}
+			draw.push_effects(dc, {{64, 64}, {96, 96}}, draw.Layer_Effects{alpha = 1, filters = fl[:]})
+			draw.rect(dc, {{64, 64}, {96, 96}}, draw.WHITE)
+			draw.pop_layer(dc)
+		})
+		g_b, k_b := count_blur_passes(f.dc.ops[:])
+		testing.expectf(t, g_b == 2 && k_b == 0, "just below switch: exact Gaussian (got g=%d k=%d)", g_b, k_b)
+		current_sigma = render.DEFAULT_BLUR_SIGMA_LIMIT
+		at_switch := frame(f, proc(dc: ^draw.Context) {
+			fl := [1]draw.Filter{draw.filter_blur(current_sigma)}
+			draw.push_effects(dc, {{64, 64}, {96, 96}}, draw.Layer_Effects{alpha = 1, filters = fl[:]})
+			draw.rect(dc, {{64, 64}, {96, 96}}, draw.WHITE)
+			draw.pop_layer(dc)
+		})
+		g_a, k_a := count_blur_passes(f.dc.ops[:])
+		testing.expectf(t, g_a == 0 && k_a == 4, "at switch: Dual Kawase (got g=%d k=%d)", g_a, k_a)
+		switch_worst, switch_sum: f32
+		for y in 0 ..< SIZE.y {
+			for x in 0 ..< SIZE.x {
+				d := abs(cov(below, x, y) - cov(at_switch, x, y))
+				switch_worst = max(switch_worst, d)
+				switch_sum += d
+			}
+		}
+		cont_tol: f32 = current_format == .Half ? 0.015 : 0.020
+		testing.expectf(t, switch_worst < cont_tol && switch_sum / f32(SIZE.x * SIZE.y) < 0.002,
+			"%v %v continuity across switch (7.99 vs 8.00): max=%.4f mean=%.5f", current_space, current_format, switch_worst, switch_sum / f32(SIZE.x * SIZE.y))
+
+		// 4. Edge cases: tiny 8x8 backdrop with large blur (32) keeps uniform colour; chained blurs on reduced image succeed
+		uniform := frame(f, proc(dc: ^draw.Context) {
+			draw.rect(dc, {{0, 0}, {160, 160}}, draw.srgb(0.4, 0.7, 0.2))
+			fl := [1]draw.Filter{draw.filter_blur(32)}
+			draw.backdrop(dc, {{76, 76}, {84, 84}}, {}, fl[:])
+		})
+		p := px(uniform, 80, 80)
+		outside := px(uniform, 10, 10)
+		testing.expectf(t, abs(p[0] - outside[0]) <= 2 && abs(p[1] - outside[1]) <= 2 && abs(p[2] - outside[2]) <= 2,
+			"%v %v tiny 8x8 backdrop blur(32) stays uniform: got %v want %v", current_space, current_format, p, outside)
+		chained := frame(f, proc(dc: ^draw.Context) {
+			fl := [2]draw.Filter{draw.filter_blur(16), draw.filter_blur(8)}
+			draw.push_effects(dc, {{64, 64}, {96, 96}}, draw.Layer_Effects{alpha = 1, filters = fl[:]})
+			draw.rect(dc, {{64, 64}, {96, 96}}, draw.WHITE)
+			draw.pop_layer(dc)
+		})
+		// two blurs of sigma 16 and 8 compose to sigma = sqrt(256 + 64) = 17.89
+		comp_sigma := math.sqrt(f32(16 * 16 + 8 * 8))
+		ch_worst: f32
+		for y in 0 ..< SIZE.y {
+			for x in 0 ..< SIZE.x {
+				ch_worst = max(ch_worst, abs(cov(chained, x, y) - gauss_box(f32(x) + 0.5, f32(y) + 0.5, 64, 64, 96, 96, comp_sigma)))
+			}
+		}
+		testing.expectf(t, ch_worst < 0.035, "%v %v chained blur(16)+blur(8) within %.4f of gaussian(17.89)", current_space, current_format, ch_worst)
+	})
+}
+
+// Changing blur_sigma_limit across a cached layer's blur radius invalidates the layer cache so Dual Kawase and exact
+// Gaussian results are never confused.
+@(test)
+blur_limit_change_invalidates_layer_cache :: proc(t: ^testing.T) {
+	current_space, current_format = .Linear, .Half
+	f: Fx
+	if !open(&f) { testing.fail_now(t, "no device (WARP, lavapipe)") }
+	defer close(&f)
+	scene_filters, scene_blend, scene_key, scene_shift, scene_cache = []draw.Filter{draw.filter_blur(10)}, .Normal, 1, {}, true
+	defer scene_filters = nil
+
+	render.set_blur_sigma_limit(&f.r, render.DEFAULT_BLUR_SIGMA_LIMIT)   // 10 >= 8 -> Dual Kawase
+	drawn = 0
+	_ = frame(&f, card)
+	_ = frame(&f, card)
+	_ = frame(&f, card)
+	testing.expectf(t, drawn == 2, "cached after two frames (drawn %d)", drawn)
+	drawn = 0
+	_ = frame(&f, card)
+	testing.expectf(t, drawn == 0, "hit while blur_sigma_limit holds (drawn %d)", drawn)
+
+	// raise limit above 10: switches blur(10) to exact Gaussian -> must miss and redraw
+	render.set_blur_sigma_limit(&f.r, 20)
+	drawn = 0
+	_ = frame(&f, card)
+	testing.expectf(t, drawn == 1, "raising blur_sigma_limit invalidates the kept Dual Kawase result (drawn %d)", drawn)
+	_ = frame(&f, card)
+	drawn = 0
+	_ = frame(&f, card)
+	testing.expectf(t, drawn == 0, "kept again under new limit (drawn %d)", drawn)
+
+	// lower limit back to 8: switches back to Dual Kawase -> must miss and redraw
+	render.set_blur_sigma_limit(&f.r, render.DEFAULT_BLUR_SIGMA_LIMIT)
+	drawn = 0
+	_ = frame(&f, card)
+	testing.expectf(t, drawn == 1, "lowering blur_sigma_limit invalidates the kept Gaussian result (drawn %d)", drawn)
 }
 
 @(private = "file")

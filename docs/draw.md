@@ -211,12 +211,13 @@ the blend with what is already drawn. `push_layer(dc, bounds, alpha)` is `push_e
   them, and a chain of identities runs no pass. `filters_outset(m, filters)` is how far they spread content, in
   screen pixels (left, top, right, bottom); the layer is grown by it, and so is the area whose content may spread
   into the visible part.
-- **Blur**: two separable passes, taps folded in bilinear pairs. Above `render.set_blur_sigma_limit` (8 screen
-  pixels by default) the image is first reduced by 2, 4 or 8 in one pass (box averages through bilinear taps; 16 and
-  more in two), blurred there (the variance of the reduction and of the bilinear resampling taken off the
-  gaussian's), and stays reduced: the next pass, or the composite (`render.FLAG_SCALED`), samples it back up. The
-  cost per pixel is bounded whatever the radius; `tests/gpufx` keeps the result within 2.5 % of coverage of the exact
-  gaussian (0.6 % on average) from sigma 3 to 30. What lies outside the layer is transparent.
+- **Blur**: below `render.set_blur_sigma_limit` (8 screen pixels by default), two exact separable Gaussian passes
+  with taps folded in bilinear pairs. At and above the limit, the image is pre-reduced by powers of two (box passes of
+  2, 4 or 8) so `sigma * scale` lands in `(3.5, 7.0]` texels, then filtered with a 2-level Dual Kawase pyramid
+  (two 5-tap downsamples and two 9-tap separable tent upsamples whose tap offsets match the remaining Gaussian variance
+  analytically). The output stays at the working reduced scale so the composite (`render.FLAG_SCALED`) samples it back
+  up bilinearly. `tests/gpufx` checks Dual Kawase against the exact Gaussian across radii and continuity across the
+  switch radius (8 px) for both layers and backdrops. What lies outside a layer is transparent; backdrops clamp edges.
 - **Color matrices**: up to `render.MAX_COLOR_MATRICES` consecutive ones run in one pass; those that end a chain are
   applied by the composite itself (`render.FLAG_MATRIX`, matrices in the frame's gradient table): a layer with only
   color filters runs no pass at all.

@@ -13,7 +13,7 @@ Gpu_Step :: enum u8 {
 	Clear,        // a layer cleared before it is drawn
 	Copy,         // a snapshot of what a target holds (backdrops, blend modes)
 	Color,        // filter pass: color matrices (or a resample)
-	Blur,         // filter pass: one direction of a gaussian
+	Blur,         // filter pass: one direction of a gaussian, or a Dual Kawase downsample / upsample pass
 	Downsample,   // filter pass: reduction by 2, 4 or 8 before a large blur
 	Shadow,       // filter pass: drop shadow composited under its input
 	Mask,         // filter pass: a mask layer folded into the coverage, or the coverage applied to the content
