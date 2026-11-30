@@ -960,6 +960,21 @@ fr Animations
 en Whether transitions move: as the system asks (its setting to reduce motion), always, or never.
 fr Si les transitions bougent : comme le demande le système (son réglage de réduction des animations), toujours, ou jamais.
 
+en Diagrams
+fr Diagrammes
+
+en The colours of diagrams: as the program, or a theme of their own on its own background, light or dark.
+fr Les couleurs des diagrammes : celles du programme, ou un thème à eux sur son propre fond, clair ou sombre.
+
+en As the program
+fr Comme le programme
+
+en Neutral
+fr Neutre
+
+en Forest
+fr Forêt
+
 en The system's title bar
 fr La barre de titre du système
 
@@ -1023,8 +1038,14 @@ fr La famille du texte de l'interface. Par défaut : celle du programme.
 en Monospace font
 fr Police à chasse fixe
 
-en The family of code and of what lines up in columns. Default: the program's.
-fr La famille du code et de ce qui s'aligne en colonnes. Par défaut : celle du programme.
+en The family of code and of what lines up in columns, and its OpenType features. Default: the program's.
+fr La famille du code et de ce qui s'aligne en colonnes, et ses fonctionnalités OpenType. Par défaut : celle du programme.
+
+en Monospace font features
+fr Fonctionnalités de la police à chasse fixe
+
+en The OpenType features of the monospace font, as tags: on (zero), off (-ss01). Empty: the font's defaults.
+fr Les fonctionnalités OpenType de la police à chasse fixe, en balises : activée (zero), désactivée (-ss01). Vide : celles de la police.
 
 en Reading font
 fr Police de lecture
@@ -2554,6 +2575,30 @@ fr Résultat suivant (Entrée)
 en Close (Escape)
 fr Fermer (Échap)
 
+en Features (%d)
+fr Fonctionnalités (%d)
+
+en Features
+fr Fonctionnalités
+
+en The font's OpenType features
+fr Les fonctionnalités OpenType de la police
+
+en Defaults
+fr Par défaut
+
+en Stylistic sets and variants
+fr Jeux stylistiques et variantes
+
+en Numbers
+fr Chiffres
+
+en Ligatures
+fr Ligatures
+
+en Letter forms
+fr Formes des lettres
+
 en %s (default)
 fr %s (par défaut)
 
@@ -2568,6 +2613,24 @@ fr Autres familles
 
 en monospace
 fr chasse fixe
+
+en %d OpenType features available
+fr %d fonctionnalités OpenType disponibles
+
+en No OpenType features
+fr Aucune fonctionnalité OpenType
+
+en Embedded
+fr Intégrée
+
+en %s · weights %d–%d
+fr %s · graisses %d–%d
+
+en %s · 1 weight
+fr %s · 1 graisse
+
+en %s · %d weights
+fr %s · %d graisses
 
 en Press the keys…
 fr Appuyez sur les touches…

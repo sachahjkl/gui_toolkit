@@ -35,7 +35,7 @@ platform.clipboard_set_image(win, {rgba = paint.to_rgba8(c, context.temp_allocat
 
 ## mermaid: a diagram's text
 
-`mermaid.diagram(text, dark)` lays out a [Mermaid](https://mermaid.js.org) diagram (flowchart, sequence, class, state, ER,
+`mermaid.diagram(text, theme)` lays out a [Mermaid](https://mermaid.js.org) diagram (flowchart, sequence, class, state, ER,
 gantt, pie, mindmap, timeline, git graph, and more) and gives the drawing `svg.draw_doc` draws; `why` says what is wrong
 with a text that is no diagram. `mermaid.to_svg` gives the SVG itself.
 
@@ -47,7 +47,7 @@ exported) and builds with `-define:MERMAID_NATIVE_LINK=false`, as for the text b
 ### A graph laid out in another direction
 
 A flowchart says its direction on its header (`flowchart LR`); a class, state, ER or requirement diagram on a line of its
-own (`direction LR`). `mermaid.diagram(text, dark, direction = .Left_Right)` lays the same diagram out another way:
+own (`direction LR`). `mermaid.diagram(text, theme, direction = .Left_Right)` lays the same diagram out another way:
 `.Top_Down`, `.Left_Right`, `.Bottom_Top`, `.Right_Left` (`.Text`: as the text says). `takes_direction(text)` says whether
 its kind has one, `direction_of(text)` which one its text says, `with_direction(text, d)` gives the text rewritten.
 merman lays a diagram out as Mermaid does (dagre by default; `layout: elk` with ELK). Its labels are SVG text in
@@ -58,6 +58,6 @@ person picks the direction) does it in a task (`ui.task`) and keeps the result.
 
 ### In Markdown
 
-`mermaid.layout(text, dark)` is `diagram` as `markdown.Diagrams.layout` takes it: a program gives it, and every closed
+`mermaid.layout(text, theme)` is `diagram` as `markdown.Diagrams.layout` takes it: a program gives it, and every closed
 ```` ```mermaid ```` block of the Markdown it shows becomes its diagram, laid out on a chore and kept
 ([markdown.md](markdown.md), "Mermaid diagrams").

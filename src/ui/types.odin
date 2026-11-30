@@ -413,6 +413,7 @@ State :: struct {
 	hotkey_recorder: Key,               // the hotkey_field that records the next combination (0: none)
 	toasts:      [TOAST_SLOTS]Toast,
 	toast_pos:   Toast_Position,
+	diagram_theme: Diagram_Theme,   // set_diagram_theme
 	toast_serial: u64,
 	toast_area:  Rect,
 	toast_area_set: bool,

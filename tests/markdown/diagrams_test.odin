@@ -4,6 +4,7 @@ package markdown_test
 // closed block shows its text, then its diagram once the chore answers; a block still being written and a text that is
 // no diagram stay text; the bound drops the diagram drawn least recently; the cache destroyed while a layout runs.
 
+import "core:math"
 import "core:strings"
 import "core:testing"
 import "gt:markdown"
@@ -14,11 +15,13 @@ import "gt:ui"
 @(private = "file")
 FAKE_SVG :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect x="0" y="0" width="200" height="100" fill="#ff0000"/></svg>`
 
-// A "graph" is a diagram of 200 × 100; anything else is none.
+// A "graph" is a diagram of 200 × 100 (300 wide in Mermaid's forest theme: the test sees which one was laid out);
+// anything else is none.
 @(private = "file")
-fake_layout :: proc(text: string, dark: bool) -> (doc: svg.Document, why: string) {
+fake_layout :: proc(text: string, theme: string) -> (doc: svg.Document, why: string) {
 	if !strings.has_prefix(text, "graph") { return {}, "no diagram here" }
 	d, _ := svg.parse(FAKE_SVG)
+	if theme == "forest" { d.view[2] = 300 }
 	return d, ""
 }
 
@@ -87,6 +90,35 @@ a_wide_diagram_scrolls_and_is_not_squeezed :: proc(t: ^testing.T) {
 	testing.expectf(t, abs(w - 200 * ui.font_size() / markdown.DIAGRAM_FONT_PX) < 1, "not squeezed to the column: %v", w)
 	row := session.get(s, "md_b0_row")
 	testing.expect(t, .View_Scroll_X in row.flags, "the wide diagram's row scrolls sideways")
+}
+
+// The program's lightness first; a theme chosen (ui.set_diagram_theme) lays the diagram out again in it, on its own
+// background, a margin around it; a viewer's theme of its own (diagram_of's) is another entry.
+@(test)
+a_chosen_diagram_theme_is_laid_out_on_its_background :: proc(t: ^testing.T) {
+	app: Diagram_App
+	app.diagrams.layout = fake_layout
+	defer markdown.diagrams_destroy(&app.diagrams)
+	defer markdown.doc_destroy(&app.doc)
+	app.text = "```mermaid\ngraph TD\nA-->B\n```\n"
+	s := session.start(t, {size = {800, 400}, user = &app, build = diagram_build})
+	k := ui.font_size() / markdown.DIAGRAM_FONT_PX
+	b := session.wait_box(s, "md_b0_diagram")
+	w := b.rect.max.x - b.rect.min.x
+	testing.expectf(t, abs(w - 200 * k) < 1, "as the program, no background: %v", w)
+	ui.set_diagram_theme(s.state, .Forest)
+	session.frame(s)
+	session.wait_until(s, proc(s: ^session.Session) -> bool { return pending_count(&(^Diagram_App)(s.user).diagrams) == 0 }, "the new layout")
+	session.frames(s, 2)
+	b = session.get(s, "md_b0_diagram")
+	w = b.rect.max.x - b.rect.min.x
+	pad := 2 * math.round(ui.font_size() * markdown.DIAGRAM_PAD_EM)
+	testing.expectf(t, abs(w - (300 * k + pad)) < 1, "the forest theme, with its background's margin: %v", w)
+	backed := 0
+	for _, d in app.diagrams.entries { if d.backed { backed += 1 } }
+	testing.expect_value(t, backed, 1)
+	testing.expect_value(t, markdown.diagram_theme_resolve(.Program, true), ui.Diagram_Theme.Dark)
+	testing.expect_value(t, markdown.diagram_theme_resolve(.Forest, true), ui.Diagram_Theme.Forest)
 }
 
 @(test)

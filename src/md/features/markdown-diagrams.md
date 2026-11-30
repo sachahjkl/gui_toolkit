@@ -19,8 +19,15 @@ out the blocks with `gt:mermaid`, for each theme lightness, and kept the drawing
 - **The layout runs on a chore (`ui.task`), never on the interface's thread.** A layout takes milliseconds to tens of
   milliseconds, in proportion to the diagram, and it runs in the native library. Until it answers, the block shows its
   text as a code block. The answer comes at a next build; the task's post wakes the window.
-- **One entry per text and lightness.** The key is the FNV-1a hash of the text, with the lightness mixed in. A theme
-  change from dark to light lays out again once, then both stay. The lightness is the State's theme's (`Theme.dark`).
+- **One entry per text and theme.** The key is the FNV-1a hash of the text, with the theme drawn in and whether it has
+  its background mixed in. A change of theme lays out again once, then both stay.
+- **The diagram's theme is the person's, not the program's.** A program in a dark theme may hold a diagram the person
+  reads better light. `ui.Diagram_Theme` is the program's lightness (`.Program`, the default) or one of Mermaid's
+  themes; it lives in the State (`ui.set_diagram_theme`, from the standard preference `appearance.diagram_theme`), so
+  every program has it with no code. A viewer gives `diagram_of` a theme of its own (`diagram_theme_dropdown`).
+- **A chosen theme brings its background.** Mermaid's themes are made for their background: white, or #333 for the dark
+  one. Drawn on the program's, a light diagram in a dark program loses its contrast. So a chosen theme is drawn on its
+  own background, a margin of `DIAGRAM_PAD_EM` around it, rounded as a table. `.Program` draws on the program's.
 - **A bound on the entries (`DIAGRAMS_KEPT` by default).** At the bound, the entry used least recently (by the build
   index) goes. A pending entry never goes: its task writes it. An entry the current build asked for never goes either:
   its box draws it after the build. With more diagrams on the screen than the bound, the cache keeps more for a while.

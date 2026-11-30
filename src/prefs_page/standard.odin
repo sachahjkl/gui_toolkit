@@ -99,6 +99,8 @@ PROSE_FONT_PREF :: "appearance.text.prose_font"
 EMOJI_FONT_PREF :: "appearance.text.emoji_font"
 FRAME_RATE_PREF :: "rendering.frame_rate"
 ROWS_ZEBRA_PREF :: "appearance.rows.zebra"
+// The diagrams' theme (ui.Diagram_Theme): as the program, or one of Mermaid's on its own background.
+DIAGRAM_THEME_PREF :: "appearance.diagram_theme"
 ROWS_RULES_PREF :: "appearance.rows.rules"
 // (classeur's names: its people's values carry over as they are)
 KEYS_CUSTOM_PREF  :: "keys.custom"
@@ -122,6 +124,8 @@ FONT_SIZE_MAX :: 24
 @(private = "file", rodata) SMOOTH_CHOICES := [?]string{"follow", "on", "off"}
 @(private = "file", rodata) CURVE_CHOICES := [?]string{"impulse", "ease_out", "exponential"}
 @(private = "file", rodata) SCROLLBAR_SIZE_CHOICES := [?]string{"thin", "wide"}   // ui.Scrollbar_Size in its order
+// (ui.Diagram_Theme in its order)
+@(private = "file", rodata) DIAGRAM_THEME_CHOICES := [?]string{"program", "light", "dark", "neutral", "forest"}
 @(private = "file", rodata) TOAST_CHOICES := [?]string{"top_left", "top_center", "top_right", "middle_left", "middle_right", "bottom_left", "bottom_center", "bottom_right"}
 // ("auto": the system's, system_stripes; the others are font.Subpixel_Text in its order, one further)
 @(private = "file", rodata) SUBPIXEL_CHOICES := [?]string{"auto", "off", "rgb", "bgr"}
@@ -287,6 +291,11 @@ standard_register :: proc(prefs: ^config.Prefs, sets: Standard, defaults: Standa
 			name = "appearance.animations", title = i18n.later("Animations"), kind = .String, default = {s = "system"},
 			description = i18n.later("Whether transitions move: as the system asks (its setting to reduce motion), always, or never."),
 			choices = ANIMATION_CHOICES[:], choice_labels = labels(a, i18n.later("System"), i18n.later("On"), i18n.later("Off")), tags = MOTION_TAGS[:],
+		})
+		append(&defs, config.Def{
+			name = DIAGRAM_THEME_PREF, title = i18n.later("Diagrams"), kind = .String, default = {s = "program"},
+			description = i18n.later("The colours of diagrams: as the program, or a theme of their own on its own background, light or dark."),
+			choices = DIAGRAM_THEME_CHOICES[:], choice_labels = labels(a, i18n.later("As the program"), i18n.later("Light"), i18n.later("Dark"), i18n.later("Neutral"), i18n.later("Forest")),
 		})
 		config.title_register(prefs, "window", i18n.later("Window"), ORDER_WINDOW)
 		append(&defs, config.Def{
@@ -970,6 +979,8 @@ apply_appearance :: proc(prefs: ^config.Prefs, s: ^ui.State, t: Standard_Targets
 		if v, ok := number_value(prefs, name); ok && t.renderer != nil { render.set_corner_smoothing(t.renderer, f32(v)) }
 	case "appearance.animations":
 		if i, ok := choice_value(prefs, name, ANIMATION_CHOICES[:]); ok { ui.set_animations(s, ui.Animations(i)) }
+	case DIAGRAM_THEME_PREF:
+		if i, ok := choice_value(prefs, name, DIAGRAM_THEME_CHOICES[:]); ok { ui.set_diagram_theme(s, ui.Diagram_Theme(i)) }
 	case "window.toast_position":
 		if i, ok := choice_value(prefs, name, TOAST_CHOICES[:]); ok { ui.set_toast_position(s, ui.Toast_Position(i)) }
 	case SYSTEM_TITLE_PREF:

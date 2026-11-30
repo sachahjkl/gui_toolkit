@@ -2,7 +2,7 @@
 // graph...) to a drawing the svg package draws with the toolkit's paths and fonts. The diagram is laid out by merman
 // (Mermaid's own parser and layouts, in Rust), in native/mermaid (gt_mermaid): no browser, no JavaScript.
 //
-//	doc, why := mermaid.diagram(text, dark = true)
+//	doc, why := mermaid.diagram(text, theme = "dark")
 //	if why == "" { svg.draw_doc(dc, &doc, at, scale, {regular = f, bold = fb}); svg.destroy(&doc) }
 //
 // It links build/native/gt_native.lib (tools/tk build_native, with the part mermaid). A program that has a Rust library of its own builds gt_mermaid
@@ -69,11 +69,11 @@ to_svg :: proc(text: string, theme := "default", font_size: f64 = 0, allocator :
 	return s, ""
 }
 
-// The diagram as a drawing (svg.destroy frees it). why: "" when it is one, else why not (temp memory). `direction`: the way
-// its graph runs (with_direction); .Text: as its text says.
-diagram :: proc(text: string, dark := false, font_size: f64 = 0, direction := Direction.Text) -> (doc: svg.Document, why: string) {
+// The diagram as a drawing (svg.destroy frees it). why: "" when it is one, else why not (temp memory). `theme`: Mermaid's
+// ("default", "dark", "neutral", "forest"); `direction`: the way its graph runs (with_direction), .Text: as its text says.
+diagram :: proc(text: string, theme := "default", font_size: f64 = 0, direction := Direction.Text) -> (doc: svg.Document, why: string) {
 	src := direction == .Text ? text : with_direction(text, direction, context.temp_allocator)
-	s, err := to_svg(src, dark ? "dark" : "default", font_size, context.temp_allocator)
+	s, err := to_svg(src, theme, font_size, context.temp_allocator)
 	if err != "" { return {}, err }
 	d, ok := svg.parse(s)
 	if !ok { return {}, "the library gave no drawing" }
@@ -82,7 +82,7 @@ diagram :: proc(text: string, dark := false, font_size: f64 = 0, direction := Di
 
 // The diagram as its text says, for markdown.Diagrams.layout (a markdown.Diagram_Layout): on a chore, never the
 // interface's thread.
-layout :: proc(text: string, dark: bool) -> (doc: svg.Document, why: string) { return diagram(text, dark) }
+layout :: proc(text: string, theme: string) -> (doc: svg.Document, why: string) { return diagram(text, theme) }
 
 // The way a diagram's graph runs: mermaid's text says it ("flowchart LR", or "direction LR" in a class, state, ER or
 // requirement diagram), and the same layout lays it out the other ways. .Text: as the text says.

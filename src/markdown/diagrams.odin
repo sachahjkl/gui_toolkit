@@ -1,7 +1,8 @@
 package markdown
 
 // Mermaid diagrams in Markdown (src/md/features/markdown-diagrams.md): a closed ```mermaid block drawn as its diagram,
-// laid out on a chore by the procedure the program gives (mermaid.layout), kept by its text and the theme's lightness.
+// laid out on a chore by the procedure the program gives (mermaid.layout), kept by its text and its theme
+// (ui.diagram_theme: the program's lightness, or one chosen, drawn on its own background).
 //
 //	app.diagrams = markdown.Diagrams{layout = mermaid.layout}     // the program keeps it: it does not move once used
 //	markdown.view(&doc, "note", text, {diagrams = &app.diagrams})
@@ -18,6 +19,7 @@ import "core:sync"
 import "../ascii"
 import "../draw"
 import "../font"
+import "../i18n"
 import svg "../svg"
 import "../ui"
 
@@ -26,13 +28,31 @@ DIAGRAMS_KEPT :: 32
 // Mermaid draws its text at 16 px: at the text's size divided by this, a diagram's text is as large as the text around it.
 DIAGRAM_FONT_PX :: 16
 
-// A diagram's text to a drawing, on a chore (never the interface's thread). why: "" for a diagram, else why it is none
-// (the caller copies it: it may be in the chore's temporary memory).
-Diagram_Layout :: #type proc(text: string, dark: bool) -> (doc: svg.Document, why: string)
+// A diagram's text to a drawing in Mermaid's theme `theme` ("default", "dark", "neutral", "forest"), on a chore (never
+// the interface's thread). why: "" for a diagram, else why it is none (the caller copies it: it may be in the chore's
+// temporary memory).
+Diagram_Layout :: #type proc(text: string, theme: string) -> (doc: svg.Document, why: string)
+
+// Mermaid's name of each theme (.Program is resolved first: diagram_theme_resolve).
+@(rodata) DIAGRAM_THEME_MERMAID := [ui.Diagram_Theme]string{.Program = "default", .Light = "default", .Dark = "dark", .Neutral = "neutral", .Forest = "forest"}
+// The background of a chosen theme, Mermaid's own: white, and #333 for the dark one.
+@(rodata) DIAGRAM_BACKGROUND := [ui.Diagram_Theme]draw.Color{.Program = {1, 1, 1, 1}, .Light = {1, 1, 1, 1}, .Dark = {0.2, 0.2, 0.2, 1}, .Neutral = {1, 1, 1, 1}, .Forest = {1, 1, 1, 1}}
+// The margin of a chosen theme's background around its diagram, in em.
+DIAGRAM_PAD_EM :: 0.75
+// The words of each theme (diagram_theme_dropdown, the standard preference's choices).
+@(rodata) DIAGRAM_THEME_WORDS := [ui.Diagram_Theme]string{.Program = "As the program", .Light = "Light", .Dark = "Dark", .Neutral = "Neutral", .Forest = "Forest"}
+
+// The theme a diagram is drawn in: `t`, or for .Program the program's lightness.
+diagram_theme_resolve :: proc(t: ui.Diagram_Theme, program_dark: bool) -> ui.Diagram_Theme {
+	if t != .Program { return t }
+	return program_dark ? .Dark : .Light
+}
 
 // A diagram laid out, or being laid out.
 Diagram :: struct {
 	doc:     svg.Document,
+	theme:   ui.Diagram_Theme,   // the one it is drawn in (never .Program)
+	backed:  bool,               // a theme chosen: drawn on its background (DIAGRAM_BACKGROUND)
 	why:     string,   // not a diagram: why (owned; "": it is one)
 	pending: bool,     // its layout runs: no drawing yet
 	used:    u64,      // the build that last asked for it
@@ -59,7 +79,7 @@ Diagram_Job :: struct {
 	link:   ^Diagrams_Link,
 	key:    u64,
 	text:   string,   // (owned)
-	dark:   bool,
+	theme:  ui.Diagram_Theme,
 	layout: Diagram_Layout,
 	doc:    svg.Document,
 	why:    string,   // (owned)
@@ -83,13 +103,16 @@ is_mermaid :: proc(lang: string) -> bool {
 	return ascii.equal_fold(word, "mermaid")
 }
 
-// The diagram of `text` in the lightness of the theme being built: laid out (its doc, or its `why`), or pending, its
-// layout asked of the chores. nil: no layout, or outside a build. On the interface's thread, during a build.
-diagram_of :: proc(ds: ^Diagrams, text: string) -> ^Diagram {
+// The diagram of `text` in `theme` (nil: the State's, ui.diagram_theme; .Program: the lightness of the theme being
+// built): laid out (its doc, or its `why`), or pending, its layout asked of the chores. nil: no layout, or outside a
+// build. On the interface's thread, during a build.
+diagram_of :: proc(ds: ^Diagrams, text: string, theme: Maybe(ui.Diagram_Theme) = nil) -> ^Diagram {
 	s := ui.current_state()
 	if ds.layout == nil || s == nil { return nil }
-	dark := s.theme == nil || s.theme.dark
-	key := hash.fnv64a(transmute([]u8)text) ~ (dark ? HASH_MIX_A : 0)
+	chosen := theme.? or_else ui.diagram_theme(s)
+	t := diagram_theme_resolve(chosen, s.theme == nil || s.theme.dark)
+	backed := chosen != .Program
+	key := hash.fnv64a(transmute([]u8)text) ~ (u64(t) * HASH_MIX_A) ~ (backed ? HASH_MIX_A >> 1 : 0)
 	if d, ok := ds.entries[key]; ok {
 		d.used = s.build_index
 		return d
@@ -103,11 +126,11 @@ diagram_of :: proc(ds: ^Diagrams, text: string) -> ^Diagram {
 	heap := runtime.heap_allocator()
 	if ds.entries == nil { ds.entries = make(map[u64]^Diagram, heap) }
 	d := new(Diagram, heap)
-	d^ = {pending = true, used = s.build_index}
+	d^ = {pending = true, used = s.build_index, theme = t, backed = backed}
 	ds.entries[key] = d
 	sync.atomic_add(&ds.link.refs, 1)
 	job := new(Diagram_Job, heap)
-	job^ = {link = ds.link, key = key, text = strings.clone(text, heap), dark = dark, layout = ds.layout}
+	job^ = {link = ds.link, key = key, text = strings.clone(text, heap), theme = t, layout = ds.layout}
 	ui.task(s, job_work, job_done, job, job_lost)
 	return d
 }
@@ -128,7 +151,8 @@ diagram_block :: proc(id: string, c: Code, o: View_Options) {
 	// At the text's size, never shrunk to the column: a diagram squeezed below it has words too small to read. A wider
 	// one scrolls sideways, as a wide table does.
 	scale := em / DIAGRAM_FONT_PX
-	sz := svg.size(&d.doc, scale)
+	pad: f32 = d.backed ? math.round(em * DIAGRAM_PAD_EM) : 0
+	sz := svg.size(&d.doc, scale) + 2 * pad
 	overflow := avail > 0 && math.ceil(sz.x) > avail
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
 	hs := ui.build_box(overflow ? {.View_Scroll_X, .Clip} : {}, strings.concatenate({id, "_row"}, context.temp_allocator))
@@ -144,7 +168,7 @@ diagram_block :: proc(id: string, c: Code, o: View_Options) {
 	dd := ui.frame_new(Diagram_Draw)
 	face := o.prose != 0 ? o.prose : ui.text_face(.Prose)
 	if face == 0 { face = ui.top_style().font }
-	dd^ = {doc = &d.doc, scale = scale, regular = face, bold = ui.styled_face(face, true, false)}
+	dd^ = {doc = &d.doc, scale = scale, regular = face, bold = ui.styled_face(face, true, false), pad = pad, backed = d.backed, background = DIAGRAM_BACKGROUND[d.theme], radius = math.round(TABLE_RADIUS_PX * ui.scale())}
 	ui.a11y({role = .Image, name = "diagram"})
 	ui.next({width = ui.px(math.ceil(sz.x)), height = ui.px(math.ceil(sz.y))})
 	ui.custom(strings.concatenate({id, "_diagram"}, context.temp_allocator), diagram_draw, dd)
@@ -157,12 +181,29 @@ diagram_view :: proc(id: string, p: ^ui.Preview, d: ^Diagram, face: font.Font_Id
 	f := face != 0 ? face : ui.text_face(.Prose)
 	if f == 0 { f = ui.top_style().font }
 	dd := ui.frame_new(Diagram_Draw)
-	dd^ = {doc = &d.doc, regular = f, bold = ui.styled_face(f, true, false)}
+	dd^ = {doc = &d.doc, regular = f, bold = ui.styled_face(f, true, false), backed = d.backed, background = DIAGRAM_BACKGROUND[d.theme]}
 	content := [2]f32{d.doc.view[2], d.doc.view[3]} * (ui.font_size() / DIAGRAM_FONT_PX)
 	return ui.preview(id, p, content, proc(dc: ^draw.Context, dst: ui.Rect, user: rawptr) {
 		dd := (^Diagram_Draw)(user)
-		svg.draw_doc(dc, dd.doc, dst.min, (dst.max.x - dst.min.x) / max(dd.doc.view[2], 1), {regular = dd.regular, bold = dd.bold})
+		k := (dst.max.x - dst.min.x) / max(dd.doc.view[2], 1)
+		// (the margin scales with the drawing: at every zoom the diagram keeps its frame of its own colour)
+		if dd.backed {
+			m := DIAGRAM_PAD_EM * DIAGRAM_FONT_PX * k
+			draw.rect(dc, {dst.min - m, dst.max + m}, dd.background, m * 0.5)
+		}
+		svg.draw_doc(dc, dd.doc, dst.min, k, {regular = dd.regular, bold = dd.bold})
 	}, dd, o)
+}
+
+// A dropdown of the diagrams' themes, for a viewer: the person picks the look of the diagram shown. `theme` is the
+// program's to keep; give it to diagram_of. true: changed.
+diagram_theme_dropdown :: proc(id: string, theme: ^ui.Diagram_Theme) -> bool {
+	words: [len(ui.Diagram_Theme)]string
+	for t in ui.Diagram_Theme { words[int(t)] = i18n.tr(DIAGRAM_THEME_WORDS[t]) }
+	i := int(theme^)
+	if !ui.dropdown(id, words[:], &i) { return false }
+	theme^ = ui.Diagram_Theme(i)
+	return true
 }
 
 @(private = "file")
@@ -170,12 +211,17 @@ Diagram_Draw :: struct {
 	doc:           ^svg.Document,
 	scale:         f32,
 	regular, bold: font.Font_Id,
+	pad:           f32,          // the margin of its background
+	backed:        bool,
+	background:    draw.Color,
+	radius:        f32,
 }
 
 @(private = "file")
 diagram_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	dd := (^Diagram_Draw)(user)
-	svg.draw_doc(dc, dd.doc, b.rect.min, dd.scale, {regular = dd.regular, bold = dd.bold})
+	if dd.backed { draw.rect(dc, b.rect, dd.background, dd.radius) }
+	svg.draw_doc(dc, dd.doc, b.rect.min + dd.pad, dd.scale, {regular = dd.regular, bold = dd.bold})
 }
 
 @(private = "file")
@@ -210,7 +256,7 @@ link_release :: proc(l: ^Diagrams_Link) {
 @(private = "file")
 job_work :: proc(data: rawptr) {
 	job := (^Diagram_Job)(data)
-	doc, why := job.layout(job.text, job.dark)
+	doc, why := job.layout(job.text, DIAGRAM_THEME_MERMAID[job.theme])
 	job.doc, job.why = doc, strings.clone(why, runtime.heap_allocator())
 }
 

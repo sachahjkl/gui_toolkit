@@ -83,15 +83,22 @@ markdown.view(&doc, "note", text, {diagrams = &app.diagrams})
 markdown.diagrams_destroy(&app.diagrams)                    // at the end; a layout still running is dropped
 ```
 
-- **`Diagrams`**: `layout` (a `Diagram_Layout`: `proc(text, dark) -> (svg.Document, why)`, run on a chore, never on
-  the interface's thread; `mermaid.layout` is gt:mermaid's), `kept` (the bound, 0: `DIAGRAMS_KEPT`, 32). One entry per
-  text and theme lightness (`ui.Theme.dark`); at the bound the one drawn least recently goes. `markdown` does not
+- **`Diagrams`**: `layout` (a `Diagram_Layout`: `proc(text, theme) -> (svg.Document, why)`, `theme` Mermaid's name, run on a
+  chore, never on the interface's thread; `mermaid.layout` is gt:mermaid's), `kept` (the bound, 0: `DIAGRAMS_KEPT`, 32). One
+  entry per text and theme; at the bound the one drawn least recently goes. `markdown` does not
   import `gt:mermaid`: a program links the native library only when it gives `mermaid.layout`.
-- **`diagram_of(ds, text) -> ^Diagram`**: during a build, the entry of `text` in the theme's lightness, its layout asked
-  of the chores the first time. `Diagram.pending`: not laid out yet; `Diagram.why`: why it is no diagram; else
+- **`diagram_of(ds, text, theme = nil) -> ^Diagram`**: during a build, the entry of `text` in `theme` (nil: the State's,
+  `ui.diagram_theme`), its layout asked of the chores the first time. `Diagram.pending`: not laid out yet; `Diagram.why`: why it is no diagram; else
   `Diagram.doc`. nil: no layout, or outside a build.
 - **`diagram_block(id, c, o)`**: a mermaid block as `view` builds it: its diagram at the text's size (`DIAGRAM_FONT_PX`),
-  no wider than the column and centred, else `code_block`. A program's own `View_Options.code` calls it for its mermaid
+  centred, scrolling sideways when wider than the column, else `code_block`. A program's own `View_Options.code` calls it for its mermaid
   blocks (`is_mermaid(c.lang)`).
 - **`diagram_view(id, preview, d, face = 0, o = {})`**: a laid-out diagram in a `ui.preview`: fitted to its box, then
   zoomed and moved. Its unit at 100 % is its size beside the text.
+- **The theme.** `ui.set_diagram_theme(state, t)` (the standard preference `appearance.diagram_theme`) gives every
+  diagram a `ui.Diagram_Theme`: `.Program` follows the program's lightness; `.Light`, `.Dark`, `.Neutral` and `.Forest` are
+  Mermaid's themes, each drawn on its own background (`DIAGRAM_BACKGROUND`, a margin of `DIAGRAM_PAD_EM`), so a light
+  diagram in a dark program keeps its contrast. `Diagram.theme` is the one it is drawn in, `Diagram.backed` whether it has
+  its background. `diagram_theme_resolve(t, dark)` gives the theme of `.Program`.
+- **`diagram_theme_dropdown(id, &theme) -> bool`**: a viewer's choice of the theme of the diagram it shows; the program
+  keeps `theme` and gives it to `diagram_of`.

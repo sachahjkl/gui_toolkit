@@ -16,7 +16,7 @@ FLOW :: "flowchart TD\n  A[User types /goal] --> B{Commands read?}\n  B -->|yes|
 
 @(test)
 a_diagram_is_a_drawing_and_a_mistake_says_why :: proc(t: ^testing.T) {
-	doc, why := mermaid.diagram(FLOW, dark = true)
+	doc, why := mermaid.diagram(FLOW, theme = "dark")
 	defer svg.destroy(&doc)
 	testing.expect_value(t, why, "")
 	testing.expect(t, doc.view[2] > 0 && doc.view[3] > 0, "a size")
@@ -37,7 +37,7 @@ App :: struct { doc: svg.Document, scale: f32 }
 a_diagram_is_drawn :: proc(t: ^testing.T) {
 	app: App
 	why: string
-	app.doc, why = mermaid.diagram(FLOW, dark = true)
+	app.doc, why = mermaid.diagram(FLOW, theme = "dark")
 	defer svg.destroy(&app.doc)
 	if !testing.expect_value(t, why, "") { return }
 	app.scale = 1.5
