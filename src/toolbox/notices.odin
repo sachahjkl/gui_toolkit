@@ -5,7 +5,7 @@ import cli "../cli"
 // THIRD-PARTY-NOTICES: the licences of what a program's executable holds besides its own code, as a binary's distribution
 // must give them:
 //
-//   - gui_toolkit (MIT) and its attributions (NOTICE.md), the fonts it embeds (Roboto, Inconsolata), Lucide's icons;
+//   - gui_toolkit (MIT) and its attributions (NOTICE.md), the fonts it embeds (Roboto, Paper Mono), Lucide's icons;
 //   - Odin's core library (the compiler's root, `odin root`);
 //   - wgpu-native (MIT or Apache-2.0), linked statically (its release archive has no licence: the texts are kept here);
 //   - the works the program states (Project.works): a library it links or a font it embeds, with its licence's text;
@@ -62,7 +62,7 @@ Notice_Crate :: struct {
 	{"gui_toolkit", "MIT", "LICENSE"},
 	{"gui_toolkit's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT)", "MIT", "NOTICE.md"},
 	{"Roboto (the embedded interface font)", "Apache-2.0", "src/font/data/Roboto-LICENSE.txt"},
-	{"Inconsolata (the embedded monospace font)", "OFL-1.1", "src/font/data/Inconsolata-OFL.txt"},
+	{"Paper Mono (the embedded monospace font)", "OFL-1.1", "src/font/data/PaperMono-OFL.txt"},
 	{"Lucide (the icons)", "ISC", "src/lucide/LICENSE.txt"},
 	{"The Nix snowflake (the setup's screen for a copy from the Nix store)", "CC-BY-4.0", "src/setup/nix-snowflake-LICENSE.txt"},
 }

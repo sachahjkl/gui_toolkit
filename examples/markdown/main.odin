@@ -169,7 +169,7 @@ main :: proc() {
 	ok: bool
 	app.ui_font, ok, _ = font.load_system_or_embedded(&app.fonts, platform.system_font_path("segoeui.ttf"), font.FALLBACK_UI_DATA)
 	if !ok { fmt.eprintln("cannot load a UI font"); return }
-	app.mono, _, _ = font.load_system_or_embedded(&app.fonts, platform.system_font_path("consola.ttf"), font.FALLBACK_MONO_DATA)
+	app.mono, _ = font.load_embedded(&app.fonts, font.FALLBACK_MONO_DATA)
 	draw.init(&app.dc, &app.r, &app.fonts)
 	ui.init(&app.ui_state, &app.fonts, &app.theme)
 	app.announcer = {mode = .Window, state = &app.ui_state}

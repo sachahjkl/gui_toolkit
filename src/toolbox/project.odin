@@ -67,7 +67,7 @@ Feature :: enum u8 {
 	Mermaid,            // Mermaid diagrams (gt:mermaid, native/mermaid)
 	Devtools,           // the CDP endpoint in a release build too (TOOLKIT_DEVTOOLS=true); a -debug build has it anyway
 	Lucide_Subset,      // only the Lucide icons the sources name are compiled in (lucide_subset, LUCIDE_SUBSET)
-	No_Fallback_Fonts,  // no Roboto or Inconsolata compiled in (FONT_EMBED_FALLBACK=false): the system's fonts only
+	No_Fallback_Fonts,  // no Roboto or Paper Mono compiled in (FONT_EMBED_FALLBACK=false): the system's fonts only
 	Webp,               // WebP read and written (IMAGE_WEBP=true, native/webp): libwebp built into the program, every system
 	Pdf,                // PDF files opened, rendered and written (GT_PDF=true, native/pdf): gt:pdf, hayro built into the program
 	Filesearch,         // fast file search over directory trees (GT_FILESEARCH=true, native/filesearch): gt:filesearch, fff-search built in

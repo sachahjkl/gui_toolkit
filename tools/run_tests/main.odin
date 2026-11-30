@@ -290,6 +290,7 @@ STEPS := []Step{
 	{name = "font_memory", oses = EVERYWHERE},
 	{name = "font_default", oses = EVERYWHERE},   // (built with no define: the backend each system gets by default)
 	{name = "lucide_subset", oses = EVERYWHERE, text = true},
+	{name = "font_features", oses = EVERYWHERE, text = true},   // (Paper Mono's OpenType features: read, applied, stored)
 	// (a release's defaults: the debug window, no devtools' endpoint; then neither)
 	{name = "lean_build", oses = EVERYWHERE, defines = {"TOOLKIT_DEVTOOLS=false", "FONT_EMBED_FALLBACK=false"}, text = true},
 	{name = "lean_build_bare", path = "tests/lean_build", oses = EVERYWHERE, defines = {"TOOLKIT_DEVTOOLS=false", "TOOLKIT_DEBUG_WINDOW=false", "FONT_EMBED_FALLBACK=false"}, text = true},

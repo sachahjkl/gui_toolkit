@@ -111,6 +111,9 @@ platform_release_face :: proc(f: ^Font) {
 @(private)
 platform_system_face :: proc(f: ^Font) -> bool { return f.file == nil && f.memory == nil }
 
+@(private)
+platform_memory_face :: proc(f: ^Font) -> bool { return f.memory != nil }
+
 // What unload forgets of a face besides the atlas: its color glyphs.
 @(private)
 platform_forget_face :: proc(s: ^State, id: Font_Id) { color_forget_face(s, id) }

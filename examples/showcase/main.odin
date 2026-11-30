@@ -10,6 +10,7 @@
 //                                                     window), dialog (and a dialog), tabs (every terminal)
 //   build/showcase --scene=files                      the file browser over the page, on a demo source (files.odin)
 //   build/showcase --scene=values --value=size        a value and the control it gets (values.odin: --unit=, --open)
+//   build/showcase --scene=fonts --open               the monospace font's list open (fonts.odin: --unit=features)
 //   build/showcase --headless                         no window of the system: what tk screenshots runs
 //   build/showcase --size=1280x800                    the window's size
 //   build/showcase --rounding=0                       the rounding setting (0 square .. 2), over the default 1
@@ -23,7 +24,6 @@ import "core:strings"
 import config "gt:config"
 import "gt:devtools"
 import flowgraph "gt:flowgraph"
-import "gt:font"
 import host "gt:host"
 import "gt:platform"
 import prefs_page "gt:prefs_page"
@@ -31,14 +31,14 @@ import "gt:render"
 import "gt:ui"
 import "gt:ascii"
 
-Scene :: enum { Intents, Controls, Palette, Menus, Dialog, Confirm, Prompt, Settings, Graph, Toasts, Themes, Toolbar, Views, Files, Steppers, Values, Wheels, Editor }
+Scene :: enum { Intents, Controls, Palette, Menus, Dialog, Confirm, Prompt, Settings, Graph, Toasts, Themes, Toolbar, Views, Files, Steppers, Values, Wheels, Editor, Fonts }
 
 // The scenes' names on the command line (--scene=), and their titles in the sidebar.
 SCENE_NAMES := [Scene]string{
 	.Intents = "intents", .Controls = "controls", .Palette = "palette", .Menus = "menus", .Dialog = "dialog",
 	.Confirm = "confirm", .Prompt = "prompt", .Settings = "settings", .Graph = "graph", .Toasts = "toasts", .Themes = "themes",
 	.Toolbar = "toolbar", .Views = "views", .Files = "files", .Steppers = "steppers", .Values = "values",
-	.Wheels = "wheels", .Editor = "editor",
+	.Wheels = "wheels", .Editor = "editor", .Fonts = "fonts",
 }
 
 WINDOW_SIZE :: [2]int{1280, 800}
@@ -106,6 +106,9 @@ App :: struct {
 	tab_style:      Maybe(ui.Tab_Style),   // --tabs=: the style of the scene's strips (nil: each one's own)
 	tab_demo:       Tab_Demo,
 	tab_demo_state: Tab_Demo_State,
+
+	// the fonts scene (fonts.odin): its picker and its features
+	fonts_demo:     Fonts_Demo,
 
 	// the overlays: views of the window's own Views, shown as dialogs (in memory only: the showcase keeps no file)
 	palette:      ui.Command_Palette,   // (its usage memory in memory only: the showcase keeps no file)
@@ -181,10 +184,6 @@ open :: proc(o: Open_Options) -> ^App {
 	}
 	h := &app.main
 	h.state.icon_font = ui.lucide_icons()   // (the palette's, the menus' and the buttons' glyphs are Lucide's)
-	// (the host loads the interface's face only: the code and the facts are in a monospace one, the system's or the one compiled in)
-	if mono, ok, _ := font.load_system_or_embedded(&app.shared.fonts, headless ? "" : platform.system_font_path("consola.ttf"), font.FALLBACK_MONO_DATA); ok {
-		h.state.mono_font = mono
-	}
 	ui.set_animations(&h.state, .On)          // (a dialog fades in, a toast glides: the same on every system)
 	ui.set_toast_position(&h.state, .Bottom_Right)
 	h.after_input = 4
@@ -199,6 +198,7 @@ open :: proc(o: Open_Options) -> ^App {
 	values_reset(app)
 	settings_open(app, page, advanced)
 	values_open(&app.values, value, unit, open)
+	fonts_demo_init(app, open, ascii.equal_fold(unit, "features"))
 	// (after the settings: the command line's rounding, a picture at another rounding than the setting's default)
 	if rounding >= 0 { _ = config.set_float(&app.prefs, "appearance.rounding", rounding) }
 	graph_make(app)
@@ -213,6 +213,7 @@ close :: proc(app: ^App) {
 	graph_destroy(app)
 	if app.editor.ready { ui.dock_destroy(&app.editor.dock) }
 	values_close(&app.values)
+	fonts_demo_close(app)
 	settings_close(app)
 	ui.palette_destroy(&app.palette)
 	ui.line_edit_destroy(&app.file_name)

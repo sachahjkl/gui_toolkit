@@ -92,6 +92,9 @@ UPDATE_CHANNEL_PREF  :: "update.channel"
 UPDATE_BASE_URL_PREF :: "update.base_url"
 UI_FONT_PREF    :: "appearance.text.ui_font"
 MONO_FONT_PREF  :: "appearance.text.mono_font"
+// the monospace face's OpenType features (font.features_parse: "cv01,zero,-ss01"; "": its family's defaults), set by
+// the Features button on the monospace font's line: no line of its own (line_of)
+MONO_FEATURES_PREF :: "appearance.text.mono_features"
 PROSE_FONT_PREF :: "appearance.text.prose_font"
 EMOJI_FONT_PREF :: "appearance.text.emoji_font"
 FRAME_RATE_PREF :: "rendering.frame_rate"
@@ -147,6 +150,7 @@ FONT_SIZE_MAX :: 24
 @(private = "file", rodata) DENSITY_TAGS := [?]string{"compact", "spacing", "rows"}
 @(private = "file", rodata) MOTION_TAGS := [?]string{"motion", "transitions", "reduce motion"}
 @(private = "file", rodata) FONT_TAGS := [?]string{"typeface", "family", "font"}
+@(private = "file", rodata) MONO_FONT_TAGS := [?]string{"typeface", "family", "font", "features", "ligatures", "opentype"}
 @(private = "file", rodata) ROWS_TAGS := [?]string{"zebra", "stripes", "lines", "table", "list"}
 @(private = "file", rodata) TEXT_LOOK_TAGS := [?]string{"antialiasing", "cleartype", "smoothing", "sharpness", "weight"}
 @(private = "file", rodata) SCROLL_TAGS := [?]string{"wheel", "glide", "smooth"}
@@ -320,8 +324,13 @@ standard_register :: proc(prefs: ^config.Prefs, sets: Standard, defaults: Standa
 		})
 		append(&defs, config.Def{
 			name = MONO_FONT_PREF, title = i18n.later("Monospace font"), kind = .String, value_kind = .Font_Family, default = {s = ""},
-			description = i18n.later("The family of code and of what lines up in columns. Default: the program's."),
-			tags = FONT_TAGS[:],
+			description = i18n.later("The family of code and of what lines up in columns, and its OpenType features. Default: the program's."),
+			tags = MONO_FONT_TAGS[:],
+		})
+		append(&defs, config.Def{
+			name = MONO_FEATURES_PREF, title = i18n.later("Monospace font features"), kind = .String, default = {s = ""},
+			description = i18n.later("The OpenType features of the monospace font, as tags: on (zero), off (-ss01). Empty: the font's defaults."),
+			tags = MONO_FONT_TAGS[:],
 		})
 		append(&defs, config.Def{
 			name = PROSE_FONT_PREF, title = i18n.later("Reading font"), kind = .String, value_kind = .Font_Family, default = {s = ""},
@@ -811,6 +820,12 @@ differs_from_default :: proc(prefs: ^config.Prefs, name: string) -> bool {
 	return value != default
 }
 
+// The preference whose line shows `name` ("": its own): the monospace font's features are its button.
+line_of :: proc(name: string) -> string {
+	if name == MONO_FEATURES_PREF { return MONO_FONT_PREF }
+	return ""
+}
+
 // The program's face a family preference replaces: the standard ones' (the face standard_watch gives it to); the
 // interface's for any other. A family picker names that face as its default, and lists monospaced families first for
 // the monospace one.
@@ -1037,6 +1052,10 @@ apply_text :: proc(prefs: ^config.Prefs, s: ^ui.State, t: Standard_Targets, name
 	case UI_FONT_PREF, MONO_FONT_PREF, PROSE_FONT_PREF:
 		if config.ref_of(prefs, name) == config.NO_REF { return }
 		ui.use_text_family(s, standard_face_of(name), strings.trim_space(config.string_of(prefs, name)))
+		return
+	case MONO_FEATURES_PREF:
+		if config.ref_of(prefs, name) == config.NO_REF { return }
+		ui.use_text_features(s, .Mono, config.string_of(prefs, name))
 		return
 	}
 	if r := t.renderer; r != nil {

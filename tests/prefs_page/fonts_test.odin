@@ -137,11 +137,12 @@ a_font_chosen_applies_at_once :: proc(t: ^testing.T) {
 
 	testing.expect_value(t, config.set_from_string(&app.prefs, prefs_page.UI_FONT_PREF, "Alpha Sans", .User), config.Set_Error.None)
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
-		return ui.state_text_face(s.state, .Interface) == (^Fonts_App)(s.user).alpha
+		return font.features_base(&s.own.fonts, ui.state_text_face(s.state, .Interface)) == (^Fonts_App)(s.user).alpha
 	}, "the chosen family's face", BOUND)
 	session.frames(s, 2)
 	if b := picker_of(s, prefs_page.UI_FONT_PREF); testing.expect(t, b != nil, "the interface's font picker") {
-		testing.expect_value(t, b.font, app.alpha)   // (the window's base font: what every box draws in)
+		// (the window's base font: what every box draws in; Paper Mono carries its default features over alpha)
+		testing.expect_value(t, font.features_base(&s.own.fonts, b.font), app.alpha)
 	}
 
 	testing.expect_value(t, config.set_from_string(&app.prefs, prefs_page.UI_FONT_PREF, "", .User), config.Set_Error.None)
@@ -197,13 +198,44 @@ a_missing_font_keeps_the_programs :: proc(t: ^testing.T) {
 		_, loading := ui.text_family(s.state, .Mono)
 		return !loading
 	}, "the chore's answer", BOUND)
-	testing.expect_value(t, ui.state_text_face(s.state, .Mono), s.own.mono_font)
+	testing.expect_value(t, font.features_base(&s.own.fonts, ui.state_text_face(s.state, .Mono)), s.own.mono_font)
 	testing.expect_value(t, ui.text_faces_serial(s.state), serial)
 
 	testing.expect_value(t, config.set_from_string(&app.prefs, prefs_page.MONO_FONT_PREF, "Alpha Sans", .User), config.Set_Error.None)
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
-		return ui.state_text_face(s.state, .Mono) == (^Fonts_App)(s.user).alpha
+		return font.features_base(&s.own.fonts, ui.state_text_face(s.state, .Mono)) == (^Fonts_App)(s.user).alpha
 	}, "the chosen family's face", BOUND)
 	testing.expect(t, ui.text_faces_serial(s.state) != serial, "the serial moved")
 	testing.expect_value(t, ui.state_text_face(s.state, .Interface), s.own.ui_font)   // (the others stay)
+}
+
+// Monospace OpenType features share the monospace font's line (no line of their own) and apply live to ui.mono_font().
+@(test)
+mono_features_apply_live :: proc(t: ^testing.T) {
+	app: Fonts_App
+	defer fonts_end(&app)
+	s := fonts_start(t, &app)
+	testing.expect(t, session.find(s, "set_" + prefs_page.MONO_FEATURES_PREF) == nil, "mono_features has no row of its own")
+	line := session.find(s, "set_" + prefs_page.MONO_FONT_PREF)
+	testing.expect(t, line != nil && session.find(s, "features", within = line) != nil, "Features button sits on mono_font's row")
+
+	default_face := ui.state_text_face(s.state, .Mono)
+	testing.expect(t, default_face != s.own.mono_font, "Paper Mono applies its default features")
+	testing.expect_value(t, font.features_base(&s.own.fonts, default_face), s.own.mono_font)
+	spec, chosen := ui.text_features(s.state, .Mono)
+	testing.expect(t, !chosen && spec == "", "empty before user choice")
+
+	serial := ui.text_faces_serial(s.state)
+	testing.expect_value(t, config.set_from_string(&app.prefs, prefs_page.MONO_FEATURES_PREF, "cv01,zero,ss01", .User), config.Set_Error.None)
+	custom_face := ui.state_text_face(s.state, .Mono)
+	testing.expect(t, custom_face != default_face, "custom features produce a distinct face")
+	testing.expect_value(t, font.features_base(&s.own.fonts, custom_face), s.own.mono_font)
+	testing.expect(t, ui.text_faces_serial(s.state) != serial, "serial moves on feature change")
+	spec, chosen = ui.text_features(s.state, .Mono)
+	testing.expect(t, chosen && spec == "cv01,zero,ss01", "chosen spec reported back")
+
+	testing.expect_value(t, config.set_from_string(&app.prefs, prefs_page.MONO_FEATURES_PREF, "", .User), config.Set_Error.None)
+	testing.expect_value(t, ui.state_text_face(s.state, .Mono), default_face)
+	spec, chosen = ui.text_features(s.state, .Mono)
+	testing.expect(t, !chosen && spec == "", "empty resets to defaults")
 }

@@ -167,6 +167,7 @@ Page :: struct {
 	diagnostics:  Diagnostics_View,    // the Diagnostics page's (diagnostics.odin)
 	font_families: ui.Font_Families,   // the families (ui.text_font_source), read at a picker's first opening (shared by the pickers)
 	font_pickers:  map[string]^ui.Font_Picker,   // each Font_Family preference's picker, by its name (keys owned)
+	mono_features: ui.Font_Features_Picker,      // the monospace font's Features button (MONO_FEATURES_PREF)
 	// the Color preference whose picker is unfolded (owned; "": none), and that picker
 	color_open:   string,
 	color:        ui.Color_Pick,
@@ -208,6 +209,7 @@ destroy :: proc(p: ^Page) {
 	diagnostics_destroy(&p.diagnostics)
 	for k, fp in p.font_pickers { ui.font_picker_destroy(fp); free(fp); delete(k) }
 	delete(p.font_pickers)
+	ui.font_features_destroy(&p.mono_features)
 	ui.font_families_destroy(&p.font_families)
 	delete(p.color_open)
 	ui.color_pick_destroy(&p.color)
@@ -226,6 +228,7 @@ editing :: proc(p: ^Page) -> bool {
 	if ui.hotkey_recording() { return true }   // (its Escape gives the recording up)
 	if p.number_typed { return true }
 	for _, fp in p.font_pickers { if fp.open { return true } }   // (its Escape closes it)
+	if p.mono_features.open { return true }
 	// (the colour picker's too, while its line is built: another page shown leaves it closed for Escape)
 	if p.color_open != "" && p.state != nil && p.color_build + 1 >= p.state.build_index { return true }
 	k := ui.focus_key()
@@ -289,6 +292,7 @@ BODY_MIN_EM :: 26
 @(private) NUMBER_EM       :: 15
 @(private) LIST_EM         :: 13
 @(private) FIELD_EM        :: 15
+@(private) FEATURES_EM     :: 8     // the monospace font's Features button beside its picker
 @(private) NUMBER_FIELD_EM :: 9
 @(private) SWITCH_EM       :: 3.6
 @(private = "file") CARD_H_EM       :: 3.6
@@ -361,26 +365,26 @@ program_pages_of :: proc(prefs: ^config.Prefs, o: Page_Options) -> []Page_Info {
 }
 
 // The preferences of a page: its own list (those registered), else its category's; never a hidden one (Def.hidden: the
-// program's own).
+// program's own), nor one another line shows (line_of).
 page_names :: proc(prefs: ^config.Prefs, pg: Page_Info) -> []string {
 	if pg.build != nil { return nil }
 	if pg.names == nil { return names_of(prefs, pg.category) }
 	out := make([dynamic]string, 0, len(pg.names), context.temp_allocator)
 	for name in pg.names {
 		r, ok := prefs.index[name]
-		if ok && !prefs.entries[r].def.hidden { append(&out, name) }
+		if ok && !prefs.entries[r].def.hidden && line_of(name) == "" { append(&out, name) }
 	}
 	return out[:]
 }
 
 // The names of a category's preferences, in their order in the registry (the order the program declared them in); not the
-// hidden ones.
+// hidden ones, nor those another line shows.
 @(private)
 names_of :: proc(prefs: ^config.Prefs, category: string) -> []string {
 	out := make([dynamic]string, context.temp_allocator)
 	for e in prefs.entries {
 		path := config.path_of(e.def.name)
-		if len(path) > 0 && path[0] == category && !e.def.hidden { append(&out, e.def.name) }
+		if len(path) > 0 && path[0] == category && !e.def.hidden && line_of(e.def.name) == "" { append(&out, e.def.name) }
 	}
 	return out[:]
 }

@@ -212,7 +212,7 @@ open :: proc(o: Open_Options) -> ^App {
 	use_system := !o.headless && !slice.contains(o.args, "--embedded_fonts")
 	app.ui_font, ok, _ = font.load_system_or_embedded(&app.fonts, use_system ? platform.system_font_path("segoeui.ttf") : "", font.FALLBACK_UI_DATA)
 	if !ok { fmt.eprintln("cannot load a UI font"); return nil }
-	app.mono, ok, _ = font.load_system_or_embedded(&app.fonts, use_system ? platform.system_font_path("consola.ttf") : "", font.FALLBACK_MONO_DATA)
+	app.mono, ok = font.load_embedded(&app.fonts, font.FALLBACK_MONO_DATA)
 	if !ok { app.mono = app.ui_font }
 	app.icons, ok = font.load_embedded(&app.fonts, ui.ICON_FONT_DATA)
 	if !ok { fmt.eprintln("cannot load the icon font"); return nil }

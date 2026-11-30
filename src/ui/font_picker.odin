@@ -29,6 +29,10 @@ FONT_PICKER_LOAD_BATCH :: 8
 // The list at most, the popover at least, a heading's height, in ems.
 @(private = "file") FONT_PICKER_LIST_EM :: 20
 @(private = "file") FONT_PICKER_WIDTH_EM :: 22
+@(private = "file") FONT_PICKER_LIST_WIDTH_EM :: 28
+// The card beside the list: its width and the room between them, in ems.
+@(private = "file") FONT_PICKER_CARD_EM :: 22
+@(private = "file") FONT_PICKER_CARD_GAP_EM :: 0.45
 @(private = "file") FONT_PICKER_HEADING_EM :: 1.7
 // The rows' identities (Virtual_List ids): a family's is its index after these.
 @(private = "file") FONT_ROW_ID_DEFAULT :: 1
@@ -82,6 +86,7 @@ Font_Families :: struct {
 	loading: bool,                   // a batch of faces is on a chore
 	reads:   int,                    // the times the list was read, and the faces asked (a test: lazily, once)
 	asked:   int,
+	facts:   map[font.Font_Id]Font_Face_Facts,   // by face (font_families_facts; features in the heap)
 }
 
 font_families_destroy :: proc(fam: ^Font_Families) {
@@ -91,6 +96,8 @@ font_families_destroy :: proc(fam: ^Font_Families) {
 	for k in fam.faces { delete(k, a) }
 	delete(fam.faces)
 	delete(fam.wanted)
+	for _, f in fam.facts { font.face_features_free(f.features, a) }
+	delete(fam.facts)
 	fam^ = {}
 }
 
@@ -392,7 +399,8 @@ font_picker_drop :: proc(st: ^Font_Picker, fam: ^Font_Families, drop_id: string,
 			}
 		}
 	}
-	w := max(btn.rect.max.x - btn.rect.min.x, math.round(em * FONT_PICKER_WIDTH_EM))
+	w := max(btn.rect.max.x - btn.rect.min.x, math.round(em * FONT_PICKER_LIST_WIDTH_EM))
+	list_rect: Rect
 	status := ""
 	switch {
 	case fam.reading == .Reading:                    status = i18n.tr("Reading the fonts…")
@@ -400,6 +408,7 @@ font_picker_drop :: proc(st: ^Font_Picker, fam: ^Font_Families, drop_id: string,
 	}
 	if popover(drop_id, btn.rect, w, .Below, align_right = false) {
 		panel := parent_box()
+		list_rect = panel.rect
 		inner := max(w - 2 * border_inset(panel), 0)
 		pad := math.round(em * 0.35)
 		spacer(px(pad))
@@ -445,6 +454,9 @@ font_picker_drop :: proc(st: ^Font_Picker, fam: ^Font_Families, drop_id: string,
 		spacer(px(pad))
 	}
 	if cancelled { font_picker_close(st); return }
+	if st.vl.sel >= 0 && st.vl.sel < len(st.rows) && list_rect.max.x > list_rect.min.x {
+		font_picker_card(st, fam, drop_id, list_rect, st.rows[st.vl.sel], default_label, default_face)
+	}
 	if pick >= 0 && pick < len(st.rows) {
 		r := st.rows[pick]
 		#partial switch r.kind {
@@ -486,7 +498,8 @@ font_picker_row :: proc(st: ^Font_Picker, fam: ^Font_Families, i: int, value, de
 	defer pop_tags()
 	if selected { push_tags("selected") }
 	defer if selected { pop_tags() }
-	next({width = fill(), height = px(row_h), axis = .X, cross = .Center, radius = font_size() * shape_of(.Row)})
+	// (as tall as a row, taller when its name wraps: a family's name is never cut)
+	next({width = fill(), height = children_sum(), axis = .X, cross = .Center, radius = font_size() * shape_of(.Row)})
 	flags := Box_Flags{.Clickable, .Draw_Hot_Effects, .Row}
 	if selected { flags += {.Draw_Background, .Chosen} }
 	rb := build_box(flags, vlist_row_name(i))
@@ -494,29 +507,123 @@ font_picker_row :: proc(st: ^Font_Picker, fam: ^Font_Families, i: int, value, de
 	sig := signal(rb)
 	if sig.hovering && s.mouse_moved && st.vl.sel != i { st.vl.sel = i }
 	if parent(rb) {
+		next({width = px(0), height = px(row_h)})
+		build_box({}, "###strut")
 		spacer(px(em * 0.9))
-		next({width = fill(), text_pad = 0})
 		if face != 0 {
 			push_style_copy()
 			top_style().font = face
 		}
-		matched_label("###t", title, r.ranges)
+		runs := make([dynamic]Rich_Run, context.temp_allocator)
+		match_runs(title, r.ranges, {}, &runs)
+		next({width = fill(), text_pad = 0})
+		_ = rich_paragraph("###t", runs[:], selectable = false)
 		if face != 0 { pop_style() }
 		if mono {
 			spacer(px(em * 0.6))
 			if tags("weak") {
-				next({width = text_size(), height = pct(1), text_pad = 0, font_size = math.round(em * 0.85)})
+				next({width = text_size(), height = text_size(), text_pad = 0, font_size = math.round(em * 0.85)})
 				build_box({.Draw_Text}, fmt.tprintf("%s###m", i18n.tr("monospace")))
 			}
 		}
 		if current {
 			spacer(px(em * 0.5))
-			next({width = px(em * 1.2), height = pct(1), font = lucide_icons(), font_size = em, text_align = .Center, text_pad = 0})
+			next({width = px(em * 1.2), height = px(row_h), font = lucide_icons(), font_size = em, text_align = .Center, text_pad = 0})
 			build_box({.Draw_Text, .No_Text_Trunc}, fmt.tprintf("%s###c", lucide.CHECK))
 		}
 		spacer(px(em * 0.9))
 	}
 	return sig.clicked
+}
+
+// The card beside the list for its selected row (under the pointer, or reached by the keys): the family's whole name,
+// where it comes from and its weights, two lines drawn in it, and how many OpenType features it has. On the list's
+// right, else its left; none when neither side has room.
+@(private = "file")
+font_picker_card :: proc(st: ^Font_Picker, fam: ^Font_Families, drop_id: string, list: Rect, r: Font_Picker_Row, default_label: string, default_face: font.Font_Id) {
+	s := gs()
+	em := font_size()
+	if r.kind == .Heading { return }
+	title, face, weights, embedded := default_label, default_face, 0, false
+	if r.kind == .Family {
+		f := fam.list[r.index]
+		title, weights = f.name, f.weights
+		face = font_families_face(fam, f.name)
+	} else if s.fonts != nil && default_face != 0 {
+		embedded = font.face_embedded(s.fonts, default_face)
+	}
+	facts := font_families_facts(fam, face)
+	preview_face := face
+	if face != 0 && s.fonts != nil {
+		if defs := font.default_features(s.fonts, face); defs != nil {
+			preview_face = font.with_features(s.fonts, face, defs)
+		}
+	}
+	w := math.round(em * FONT_PICKER_CARD_EM)
+	gap := math.round(em * FONT_PICKER_CARD_GAP_EM)
+	x := list.max.x + gap
+	if x + w > s.window_size.x {
+		x = list.min.x - gap - w
+		if x < 0 { return }
+	}
+	anchor := Rect{min = {x, list.min.y}, max = {x, list.min.y}}
+	if popover(fmt.tprintf("%s_card", drop_id), anchor, w, .Below, align_right = false) {
+		pad := math.round(em * 0.75)
+		spacer(px(pad))
+		next({width = fill(), height = children_sum(), axis = .X})
+		if row(id = "###fpc_in") {
+			spacer(px(pad))
+			next({width = fill(), height = children_sum(), axis = .Y, gap = {0, math.round(em * 0.4)}})
+			if column(id = "###fpc_col") {
+				next({width = fill(), font_size = math.round(em * 1.05), text_pad = 0})
+				paragraph(fmt.tprintf("%s###fpc_title", text_shown(title)), selectable = false)
+				if tags("weak") {
+					next({width = fill(), font_size = math.round(em * 0.85), text_pad = 0})
+					paragraph(fmt.tprintf("%s###fpc_meta", font_card_origin(embedded, weights, facts)), selectable = false)
+				}
+				next({width = fill(), height = children_sum(), axis = .Y})
+				if well("###fpc_well") {
+					spacer(px(math.round(em * 0.4)))
+					specimens := [2]string{"Aa Bb 0O 1Il -> !=", "The quick brown fox 0123"}
+					for line, i in specimens {
+						next({width = fill(), height = children_sum(), axis = .X})
+						if row(id = fmt.tprintf("###fpc_s%d", i)) {
+							spacer(px(math.round(em * 0.7)))
+							next({width = fill(), text_pad = 0})
+							if preview_face != 0 { next_merge({font = preview_face}) }
+							label(fmt.tprintf("%s###t", line))
+						}
+					}
+					spacer(px(math.round(em * 0.4)))
+				}
+				if facts != nil {
+					n := 0
+					for f in facts.features { if font_feature_shown(f) { n += 1 } }
+					if tags("weak") {
+						next({width = fill(), font_size = math.round(em * 0.85), text_pad = 0})
+						words := n > 0 ? fmt.tprintf(i18n.tr("%d OpenType features available"), n) : i18n.tr("No OpenType features")
+						paragraph(fmt.tprintf("%s###fpc_features", words), selectable = false)
+					}
+				}
+			}
+			spacer(px(pad))
+		}
+		spacer(px(pad))
+	}
+}
+
+// Where a face comes from and its weights: "System · 8 weights", "Embedded · weights 100–800".
+@(private = "file")
+font_card_origin :: proc(embedded: bool, weights: int, facts: ^Font_Face_Facts) -> string {
+	origin := embedded ? i18n.tr("Embedded") : i18n.tr("System")
+	if facts != nil && facts.weight_max > facts.weight_min {
+		return fmt.tprintf(i18n.tr("%s · weights %d–%d"), origin, int(facts.weight_min), int(facts.weight_max))
+	}
+	switch weights {
+	case 0: return origin
+	case 1: return fmt.tprintf(i18n.tr("%s · 1 weight"), origin)
+	}
+	return fmt.tprintf(i18n.tr("%s · %d weights"), origin, weights)
 }
 
 @(private = "file")

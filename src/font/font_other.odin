@@ -243,6 +243,7 @@ native_source :: proc(f: ^Font) -> (src: Native_Source, ok: bool) {
 }
 
 @(private) platform_system_face :: proc(f: ^Font) -> bool { return false }
+@(private) platform_memory_face :: proc(f: ^Font) -> bool { return len(f.data) > 0 }
 
 // The tables of a face from the native backend: they live as long as the face.
 @(private)

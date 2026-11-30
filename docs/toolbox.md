@@ -599,7 +599,7 @@ it on its own sources in the toolbox's tests.
 own code at `out` (`NOTICES_FILE`, `THIRD-PARTY-NOTICES`), or with `check_only` says whether `out` is up to date. It returns
 "" when all is well, else why not:
 
-- gui_toolkit (MIT) and its attributions (`NOTICE.md`), Roboto, Inconsolata and Lucide's icons, from the toolkit's checkout;
+- gui_toolkit (MIT) and its attributions (`NOTICE.md`), Roboto, Paper Mono and Lucide's icons, from the toolkit's checkout;
 - Odin's core library (`<odin root>/LICENSE`, BSD-3-Clause);
 - wgpu-native (MIT or Apache-2.0), whose texts the toolbox keeps (`src/toolbox/licences`: its release archive has none);
 - the program's works (`p.works`), in their order;

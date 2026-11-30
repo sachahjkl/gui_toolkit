@@ -84,7 +84,10 @@ control_width :: proc(o: Page_Options, e: ^config.Entry, c: Control, em: f32) ->
 		labels, _ := choices_of(o, e)
 		return ui.segmented_width(labels), WIDE_SHARE
 	case .List, .Keys, .Color: return em * LIST_EM, share
-	case .Font_Family:    return em * FIELD_EM, share
+	case .Font_Family:
+		// (the monospace font's line holds its Features button too)
+		if e.def.name == MONO_FONT_PREF { return em * (FIELD_EM + FEATURES_EM), share }
+		return em * FIELD_EM, share
 	case .Number:         return em * NUMBER_EM, share
 	case .Field:
 		if e.def.kind == .String { return em * FIELD_EM, share }
@@ -176,9 +179,25 @@ font_control :: proc(p: ^Page, prefs: ^config.Prefs, o: Page_Options, e: ^config
 	face := standard_face_of(e.def.name)
 	value := strings.trim_space(e.value.s)
 	def := ui.program_text_face(ui.current_state(), face)
-	ui.next({width = width, height = height})
-	if v, chosen := ui.font_picker("###font", fp, fam, value, {default_face = def, monospace = face == .Mono, name = config.title_of(e.def)}).?; chosen {
-		apply(p, prefs, o, e.def.name, v)
+	features := config.ref_of(prefs, MONO_FEATURES_PREF)
+	if e.def.name != MONO_FONT_PREF || features == config.NO_REF {
+		ui.next({width = width, height = height})
+		if v, chosen := ui.font_picker("###font", fp, fam, value, {default_face = def, monospace = face == .Mono, name = config.title_of(e.def)}).?; chosen {
+			apply(p, prefs, o, e.def.name, v)
+		}
+		return
+	}
+	// the monospace font: its picker, then its Features button
+	ui.next({width = width, height = height, axis = .X, cross = .Center, gap = {math.round(ui.font_size() * ui.CONTROL_GAP), 0}})
+	if ui.row(.Center, id = "###font_row") {
+		ui.next({width = ui.fill(), height = height})
+		if v, chosen := ui.font_picker("###font", fp, fam, value, {default_face = def, monospace = true, name = config.title_of(e.def)}).?; chosen {
+			apply(p, prefs, o, e.def.name, v)
+		}
+		shown := ui.text_face(.Mono)
+		if v, chosen := ui.font_features_button("###features", &p.mono_features, fam, shown, config.string_of(prefs, MONO_FEATURES_PREF)).?; chosen {
+			apply(p, prefs, o, MONO_FEATURES_PREF, v)
+		}
 	}
 }
 

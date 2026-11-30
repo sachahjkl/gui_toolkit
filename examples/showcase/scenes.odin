@@ -58,6 +58,7 @@ scene_build :: proc(app: ^App, s: Scene, em: f32) {
 			case .Steppers: steppers_build(app, em)
 			case .Values:   values_build(app, em)
 			case .Wheels:   wheels_build(app, em)
+			case .Fonts:    fonts_build(app, em)
 			}
 			ui.spacer(ui.px(em * 1.2))
 		}

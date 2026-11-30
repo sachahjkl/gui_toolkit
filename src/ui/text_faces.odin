@@ -10,9 +10,14 @@ package ui
 //   the program's -> (a family asked) -> loading -> (the chore's answer) -> the family's | missing (the program's)
 //   any -> (Default, "") -> the program's, at once
 // A newer ask drops the answer of an older one.
+//
+// Each face then draws with the OpenType features the person chose for it (use_text_features), else its family's
+// defaults (font.default_features: Paper Mono's modern set). The featured face is made again only when the face or the
+// list changes.
 
 import "base:runtime"
 import "core:log"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "../ascii"
@@ -137,10 +142,65 @@ text_font_source :: proc(s: ^State) -> Font_Source {
 	return font_system_source(r.fonts)
 }
 
+// The OpenType features the person chose for a text face, and the face they made from the face in use.
+Text_Features :: struct {
+	chosen: []font.Feature,   // (heap) the list chosen, when `set`
+	set:    bool,             // false: the family's defaults (font.default_features)
+	serial: u64,              // counts the changes of the list
+	base:   font.Font_Id,     // the face `face` was made from, at the list's serial `made`
+	made:   u64,
+	face:   font.Font_Id,
+}
+
+// The OpenType features of the face `which`, as a preference stores them (font.features_parse: "cv01,zero,-ss01"); "":
+// its family's defaults. Applied to whichever family the face is, at the next build of every window.
+use_text_features :: proc(s: ^State, which: Text_Face, spec: string) {
+	tf := &s.text_features[which]
+	a := runtime.heap_allocator()
+	trimmed := strings.trim_space(spec)
+	list := font.features_parse(trimmed, context.temp_allocator)
+	set := trimmed != ""
+	if set == tf.set && slice.equal(list, tf.chosen) { return }
+	delete(tf.chosen, a)
+	tf.chosen = set ? slice.clone(list, a) : nil
+	tf.set = set
+	tf.serial += 1
+	s.anim_busy = true
+}
+
+// The features the face `which` of `s` draws with: the person's list ("" when they chose none: `chosen` false).
+text_features :: proc(s: ^State, which: Text_Face) -> (spec: string, chosen: bool) {
+	tf := &style_root(s).text_features[which]
+	return font.features_format(tf.chosen), tf.set
+}
+
 // The face `which` of `s` draws in: the chosen family's once loaded, else the program's own (0: none of its own: the
-// monospace and reading faces then follow the interface's, which the caller takes).
+// reading face then follows the interface's, which the caller takes), with its features.
 state_text_face :: proc(s: ^State, which: Text_Face) -> font.Font_Id {
 	r := style_root(s)
+	return text_featured(r, which, text_face_plain(r, which))
+}
+
+// The face `base` with the features of `which`: made when the face or the list changes, kept.
+@(private = "file")
+text_featured :: proc(r: ^State, which: Text_Face, base: font.Font_Id) -> font.Font_Id {
+	tf := &r.text_features[which]
+	if base == 0 || r.fonts == nil { return base }
+	if tf.face != 0 && tf.base == base && tf.made == tf.serial { return tf.face }
+	plain := font.features_base(r.fonts, base)
+	face := base
+	if tf.set {
+		face = font.with_features(r.fonts, plain, tf.chosen)
+	} else if defaults := font.default_features(r.fonts, plain); defaults != nil {
+		face = font.with_features(r.fonts, plain, defaults)
+	}
+	tf.base, tf.made, tf.face = base, tf.serial, face
+	return face
+}
+
+// The face `which` draws in before its features.
+@(private = "file")
+text_face_plain :: proc(r: ^State, which: Text_Face) -> font.Font_Id {
 	if f := r.text_chosen[which].face; f != 0 { return f }
 	// (the theme's family is the interface's alone, and only while the person asked none: the person's word wins, even
 	// while their family loads or is missing)
@@ -180,6 +240,7 @@ text_faces_serial :: proc(s: ^State) -> u64 {
 	r := style_root(s)
 	n := r.text_serial + r.text_themed.serial
 	for ff in r.text_chosen { n += ff.serial }
+	for tf in r.text_features { n += tf.serial }
 	return n
 }
 
@@ -195,7 +256,11 @@ text_own_face :: proc(r: ^State, which: Text_Face) -> font.Font_Id {
 	if f := r.text_own[which]; f != 0 { return f }
 	switch which {
 	case .Interface: return r.base_style.font
-	case .Mono:      return r.mono_font
+	case .Mono:
+		if r.mono_font != 0 { return r.mono_font }
+		// (no face of the program's own: the embedded Paper Mono, as a widget's marks, loaded when first needed)
+		if r.paper_mono == 0 && r.fonts != nil && len(font.FALLBACK_MONO_DATA) > 0 { r.paper_mono, _ = font.load_embedded(r.fonts, font.FALLBACK_MONO_DATA) }
+		return r.paper_mono
 	case .Prose:     return 0
 	}
 	return 0
@@ -204,5 +269,6 @@ text_own_face :: proc(r: ^State, which: Text_Face) -> font.Font_Id {
 @(private)
 text_faces_destroy :: proc(s: ^State) {
 	for &ff in s.text_chosen { family_face_destroy(&ff) }
+	for &tf in s.text_features { delete(tf.chosen, runtime.heap_allocator()); tf = {} }
 	family_face_destroy(&s.text_themed)
 }

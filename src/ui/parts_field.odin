@@ -357,8 +357,8 @@ parts_spoken :: proc(parts: []Field_Part, values: []int) -> string {
 	return strings.to_string(b)
 }
 
-// A press of this frame landed outside the field and its popover.
-@(private = "file")
+// A press of this frame landed outside the field and its popover (the font picker's features too).
+@(private)
 pressed_outside :: proc(field: ^Box, popover_id: string) -> bool {
 	s := gs()
 	hit: Key

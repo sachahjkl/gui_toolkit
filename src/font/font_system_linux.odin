@@ -3,6 +3,7 @@ package font
 
 import "base:runtime"
 import "core:c"
+import "core:math/bits"
 import "core:strings"
 import "core:sync"
 import "../ascii"
@@ -226,16 +227,30 @@ fc_list_families :: proc(family: string, allocator: runtime.Allocator) -> []Fami
 	defer FcObjectSetDestroy(os)
 	FcObjectSetAdd(os, "family")
 	FcObjectSetAdd(os, "spacing")
+	FcObjectSetAdd(os, "weight")
 	fs := FcFontList(nil, p, os)
 	if fs == nil { return nil }
 	defer FcFontSetDestroy(fs)
-	out := make([dynamic]Family, 0, int(fs.nfont), allocator)
+	// (one pattern per family, spacing and weight: the weights of a family are counted as a set of fontconfig's 0..255)
+	Seen :: struct { mono: bool, weights: [4]u64 }
+	seen := make(map[string]Seen, int(fs.nfont), context.temp_allocator)
 	for i in 0 ..< int(fs.nfont) {
 		name: cstring
 		if FcPatternGetString(fs.fonts[i], "family", 0, &name) != .Match || name == nil { continue }
-		spacing: c.int
+		spacing, weight: c.int
 		mono := FcPatternGetInteger(fs.fonts[i], "spacing", 0, &spacing) == .Match && spacing >= FC_DUAL
-		append(&out, Family{name = strings.clone(string(name), allocator), monospace = mono})
+		e := seen[string(name)] or_else Seen{}
+		e.mono ||= mono
+		if FcPatternGetInteger(fs.fonts[i], "weight", 0, &weight) == .Match && weight >= 0 && weight < 256 {
+			e.weights[weight / 64] |= 1 << u64(weight % 64)
+		}
+		seen[strings.clone(string(name), context.temp_allocator)] = e
+	}
+	out := make([dynamic]Family, 0, len(seen), allocator)
+	for name, e in seen {
+		n := 0
+		for w in e.weights { n += int(bits.count_ones(w)) }
+		append(&out, Family{name = strings.clone(name, allocator), monospace = e.mono, weights = n})
 	}
 	return families_sorted(&out, allocator)
 }

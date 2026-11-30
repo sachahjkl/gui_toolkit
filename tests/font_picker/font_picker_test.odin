@@ -54,6 +54,10 @@ App :: struct {
 	mono:     bool,
 	chosen:   [dynamic]string,
 	default_face: font.Font_Id,
+	// the Features button beside the picker, of the default face; its list as a preference stores it (heap)
+	with_features: bool,
+	features: ui.Font_Features_Picker,
+	spec:     string,
 }
 
 @(private = "file")
@@ -66,16 +70,26 @@ build :: proc(s: ^session.Session) {
 		delete(app.value, a)
 		app.value = strings.clone(v, a)
 	}
+	if app.with_features {
+		if v, ok := ui.font_features_button("###features", &app.features, &app.families, app.default_face, app.spec).?; ok {
+			a := runtime.heap_allocator()
+			delete(app.spec, a)
+			app.spec = strings.clone(v, a)
+		}
+	}
 }
 
+// `paper`: the default face is the embedded Paper Mono (its features, its weights), in a window wide enough for the
+// card beside the list.
 @(private = "file")
-start :: proc(t: ^testing.T, app: ^App, value := "", mono := false, many := 0) -> ^session.Session {
+start :: proc(t: ^testing.T, app: ^App, value := "", mono := false, many := 0, paper := false) -> ^session.Session {
 	a := runtime.heap_allocator()
 	app.value, app.mono, app.fake.many = strings.clone(value, a), mono, many
 	app.families.source = fake_source(&app.fake)
 	app.chosen.allocator = a
-	s := session.start(t, {build = build, user = app, size = {700, 600}})
+	s := session.start(t, {build = build, user = app, size = paper ? {1200, 700} : {700, 600}})
 	app.default_face = s.own.ui_font
+	if paper { app.default_face = s.own.mono_font }
 	session.frames(s, 2)
 	return s
 }
@@ -84,7 +98,9 @@ start :: proc(t: ^testing.T, app: ^App, value := "", mono := false, many := 0) -
 app_destroy :: proc(app: ^App) {
 	a := runtime.heap_allocator()
 	ui.font_picker_destroy(&app.picker)
+	ui.font_features_destroy(&app.features)
 	ui.font_families_destroy(&app.families)
+	delete(app.spec, a)
 	for c in app.chosen { delete(c, a) }
 	delete(app.chosen)
 	delete(app.value, a)
@@ -132,7 +148,7 @@ a_face_says_its_family :: proc(t: ^testing.T) {
 	ui_face, ok := font.load_embedded(&fonts, font.FALLBACK_UI_DATA)
 	if testing.expect(t, ok, "Roboto") { testing.expect_value(t, font.family_of(&fonts, ui_face), "Roboto") }
 	mono, ok2 := font.load_embedded(&fonts, font.FALLBACK_MONO_DATA)
-	if testing.expect(t, ok2, "Inconsolata") { testing.expect_value(t, font.family_of(&fonts, mono), "Inconsolata") }
+	if testing.expect(t, ok2, "Paper Mono") { testing.expect_value(t, font.family_of(&fonts, mono), "Paper Mono") }
 	testing.expect_value(t, font.family_of(&fonts, 0), "")
 }
 
@@ -206,6 +222,43 @@ monospace_first :: proc(t: ^testing.T) {
 		for w, i in want { testing.expectf(t, names[i] == w, "row %d: %s, not %s", i, names[i], w) }
 	}
 	testing.expect(t, session.find_text(s, "Other families") != nil, "the heading")
+}
+
+// The card beside the list says what the selected row is: Default here, the embedded Paper Mono, its weights (its
+// wght axis) and its features, read on a chore.
+@(test)
+the_card_tells_the_selected_face :: proc(t: ^testing.T) {
+	app: App
+	defer app_destroy(&app)
+	s := start(t, &app, mono = true, paper = true)
+	open(s, &app)
+	_ = session.wait_text(s, "Embedded · weights 100–800", BOUND)
+	_ = session.wait_text(s, "Aa Bb 0O 1Il -> !=", BOUND)
+	box := session.wait_text(s, "OpenType features available", BOUND)
+	testing.expectf(t, box != nil && strings.has_prefix(box.text, "8 "), "Paper Mono's eight shown features: %q", box.text if box != nil else "")
+}
+
+// The Features button counts Paper Mono's defaults, a check box stores the whole list, Defaults gives "" back.
+@(test)
+the_features_toggle_and_reset :: proc(t: ^testing.T) {
+	app: App
+	defer app_destroy(&app)
+	app.with_features = true
+	s := start(t, &app, mono = true, paper = true)
+	_ = session.wait_text(s, "Features (5)", BOUND)
+	session.click(s, "features")
+	_ = session.wait_text(s, "Coding ligatures", BOUND)
+	testing.expect(t, session.find_text(s, "ss01") != nil, "the tag beside its name")
+	session.click_text(s, "Coding ligatures")
+	session.frames(s, 2)
+	testing.expect_value(t, app.spec, "cv01,zero,ss02,ss03,ss04,ss01")
+	_ = session.wait_text(s, "Features (6)", BOUND)
+	session.click_text(s, "Defaults")
+	session.frames(s, 2)
+	testing.expect_value(t, app.spec, "")
+	session.key(s, .Escape)
+	session.frames(s, 2)
+	testing.expect(t, !app.features.open, "Escape closes it")
 }
 
 // Escape closes, nothing chosen; the list is read once whatever the openings.

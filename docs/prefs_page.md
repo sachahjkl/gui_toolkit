@@ -115,12 +115,15 @@ interface (each nil: left alone): `renderer` (`set_corner_smoothing`, `set_text_
 interface at each frame; nil: `ui.set_partial_redraw`). A preference at its default is left alone, so what a program set
 itself stays until the user changes it.
 
-The family settings (`appearance.text.ui_font`, `mono_font`, `prose_font`) apply live, in every window of the program
-(its views' windows too), with no restart: `ui.use_text_family` loads the family's face on a chore and swaps it in when
-it comes ([font-picker.md](font-picker.md), "The text faces"). `Standard_Targets.faces` gives the program's own faces,
-which "Default" draws in (each 0: `Build_Params.base.font`, `State.mono_font`, the interface's for prose); keep giving
-the program's own face as `Build_Params.base.font`: the toolkit puts the chosen one in its place.
-`Standard_Targets.font_source` gives the families another way (a test's; zero: the system's).
+The family settings (`appearance.text.ui_font`, `mono_font`, `prose_font`) and `appearance.text.mono_features`
+(`MONO_FEATURES_PREF`) apply live, in every window of the program (its views' windows too), with no restart:
+`ui.use_text_family` loads the family's face on a chore and swaps it in when it comes, and `ui.use_text_features`
+applies the monospace face's OpenType features ([font-picker.md](font-picker.md), "The text faces"). `MONO_FEATURES_PREF`
+shares `MONO_FONT_PREF`'s row as its `Features (N)` button (`line_of`), rather than taking a row of its own.
+`Standard_Targets.faces` gives the program's own faces, which "Default" draws in (each 0: `Build_Params.base.font`,
+`State.mono_font` else the embedded Paper Mono, the interface's for prose); keep giving the program's own face as
+`Build_Params.base.font`: the toolkit puts the chosen one in its place. `Standard_Targets.font_source` gives the
+families another way (a test's; zero: the system's).
 
 `standard_watch(w, prefs, state, targets)` applies them, then watches the registry (`config.watch`): a change of one
 applies that one alone, at once, on the thread that changed it. A zoom by Ctrl+wheel is not undone by a change of the

@@ -8,11 +8,13 @@ import base "../base"
 // Families as a person chooses them: the system's list (system_families), and the family a face is (family_of). The
 // font picker (ui.font_picker, src/md/features/font-picker.md) reads both.
 
-// One installed family: its name, as the system's font service names it ("DejaVu Sans Mono"), and whether its faces say
-// they are monospace (fontconfig's spacing; DirectWrite's IsMonospacedFont; false where the service does not say).
+// One installed family: its name, as the system's font service names it ("DejaVu Sans Mono"), whether its faces say
+// they are monospace (fontconfig's spacing; DirectWrite's IsMonospacedFont; false where the service does not say), and
+// how many weights its faces have (0: the service does not say).
 Family :: struct {
 	name:      string,
 	monospace: bool,
+	weights:   int,
 }
 
 // The family `id` is (a cascade's: its first live face's), as a person reads it: the family it was loaded as
@@ -26,6 +28,14 @@ family_of :: proc(s: ^State, id: Font_Id) -> string {
 	return f.name
 }
 
+// Whether the face of `id` (a cascade's: its first live face) was loaded from memory (load_embedded, load_memory): a
+// font the program carries, not one of the system's.
+face_embedded :: proc(s: ^State, id: Font_Id) -> bool {
+	if s == nil { return false }
+	f := face_ptr(s, primary_face(s, id))
+	return f != nil && platform_memory_face(f)
+}
+
 // Sorts `out` by name and keeps each family once (a font set can list one twice; a family is monospace when one of its
 // entries is), its names in `allocator`.
 @(private)
@@ -35,6 +45,7 @@ families_sorted :: proc(out: ^[dynamic]Family, allocator: runtime.Allocator) -> 
 	for i in 0 ..< len(out) {
 		if k > 0 && out[k - 1].name == out[i].name {
 			out[k - 1].monospace ||= out[i].monospace
+			out[k - 1].weights = max(out[k - 1].weights, out[i].weights)
 			delete(out[i].name, allocator)
 			continue
 		}
@@ -71,10 +82,21 @@ face_name_family :: proc(f: ^Font) -> string {
 	return name_table_family(data, runtime.heap_allocator())
 }
 
-// The family a `name` table gives, in `allocator`: name 16 before name 1; among the records of one name, Windows'
-// American English, then any Windows one, then Unicode's, then Macintosh's English in Mac Roman (its ASCII alone).
+// One string from a `name` table by its OpenType name ID, in `allocator`: Windows American English, then any
+// Windows record, then Unicode, then Macintosh English (ASCII). "" when absent.
+@(private)
+name_table_string :: proc(data: []u8, wanted: int, allocator := context.allocator) -> string {
+	return name_table_pick(data, wanted, -1, allocator)
+}
+
+// The family a `name` table gives, in `allocator`: name 16 before name 1.
 @(private)
 name_table_family :: proc(data: []u8, allocator := context.allocator) -> string {
+	return name_table_pick(data, NAME_TYPOGRAPHIC_FAMILY, NAME_FAMILY, allocator)
+}
+
+@(private = "file")
+name_table_pick :: proc(data: []u8, preferred, fallback: int, allocator := context.allocator) -> string {
 	if len(data) < NAME_HEADER_BYTES { return "" }
 	count, storage := base.read_be16(data, 2), base.read_be16(data, 4)
 	best, best_rank := -1, 0
@@ -85,10 +107,10 @@ name_table_family :: proc(data: []u8, allocator := context.allocator) -> string 
 		length, offset := base.read_be16(data, at + 8), base.read_be16(data, at + 10)
 		if storage + offset + length > len(data) || length == 0 { continue }
 		rank := 0
-		switch name {
-		case NAME_TYPOGRAPHIC_FAMILY: rank = 10
-		case NAME_FAMILY:             rank = 0
-		case:                         continue
+		switch {
+		case name == preferred:                rank = 10
+		case fallback >= 0 && name == fallback: rank = 0
+		case:                                   continue
 		}
 		switch {
 		case platform == NAME_PLATFORM_WINDOWS && encoding != NAME_WINDOWS_SYMBOL && language == NAME_WINDOWS_EN_US: rank += 5

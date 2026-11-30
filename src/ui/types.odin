@@ -403,6 +403,8 @@ State :: struct {
 	text_source: Font_Source,
 	text_chosen: [Text_Face]Family_Face,
 	text_themed: Family_Face,           // the interface's family the theme names (Theme_Font.family), under the person's
+	text_features: [Text_Face]Text_Features,   // the OpenType features each face draws with (use_text_features)
+	paper_mono:  font.Font_Id,           // the embedded Paper Mono: the monospace face of a program that gives none, loaded when first needed
 	// family loads still reading `fonts` on a chore (atomic): destroy waits for them, as the owner frees `fonts` next
 	font_jobs:   i32,
 	text_serial: u64,

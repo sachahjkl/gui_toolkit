@@ -493,7 +493,7 @@ open :: proc(args: []string, headless_default := false) -> ^App {
 	ok: bool
 	app.font, ok, _ = font.load_system_or_embedded(&app.fonts, platform.system_font_path("segoeui.ttf"), font.FALLBACK_UI_DATA)
 	if !ok { fmt.eprintln("whatsnew: no UI font"); return nil }
-	if mono, mok, _ := font.load_system_or_embedded(&app.fonts, platform.system_font_path("consola.ttf"), font.FALLBACK_MONO_DATA); mok { app.mono = mono }
+	if mono, mok := font.load_embedded(&app.fonts, font.FALLBACK_MONO_DATA); mok { app.mono = mono }
 	draw.init(&app.dc, &app.r, &app.fonts)
 	ui.apply_palette(&app.theme, ui.palette_of("Midnight"), render.blend_space(&app.r))
 	ui.init(&app.s, &app.fonts, &app.theme)

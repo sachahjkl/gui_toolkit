@@ -15,7 +15,7 @@ PowerShell 5.1).
 | Rust, the stable toolchain of [rustup](https://rustup.rs) (`x86_64-pc-windows-msvc`) | stable | only for the two optional native libraries (section 4: native text, accessibility) |
 
 Nothing else: the default build (Direct3D 11, DirectWrite, no accessibility) uses only Odin's `core:` and `vendor:` and
-the system. The fonts it falls back to (Roboto, Inconsolata, the icon font) are compiled into the exe.
+the system. The fonts it falls back to (Roboto, Paper Mono, the icon font) are compiled into the exe; Paper Mono is also the monospace face of a program that gives none.
 
 ## 2. A new project with the toolkit as a submodule
 
@@ -248,7 +248,7 @@ above.
 | `TOOLKIT_WGPU_DX12_COMPILER` | `auto` (default), `dxc`, `fxc` | |
 | `TOOLKIT_DEVTOOLS` | `true` in a `-debug` build and a test, else `false` | `true`: the CDP endpoint of `devtools.start_from_env` in a release build ([devtools.md](devtools.md)) |
 | `LUCIDE_SUBSET` | `""` (default: the whole Lucide font), an absolute path | the program's icons only, made by `toolbox.lucide_subset` ([lucide.md](lucide.md)) |
-| `FONT_EMBED_FALLBACK` | `true` (default), `false` | `false`: no Roboto or Inconsolata compiled in; only for a program that loads its fonts itself |
+| `FONT_EMBED_FALLBACK` | `true` (default), `false` | `false`: no Roboto or Paper Mono compiled in; only for a program that loads its fonts itself |
 
 What each costs in the executable: [builds.md](builds.md). A program's tool declares them once in `toolbox.Project.features`.
 

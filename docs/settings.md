@@ -61,7 +61,8 @@ A program with tables asks for this set; it is not in `STANDARD_ALL`. Its defaul
 | Name | Default | Range, choices | Applied by |
 |---|---|---|---|
 | `appearance.text.ui_font` | "" (the program's; the page names it: "Roboto (default)") | a family (the page's font picker) | `ui.use_text_family(.Interface)`, live (loaded on a chore) |
-| `appearance.text.mono_font` | "" | a family (the monospace ones first) | `ui.use_text_family(.Mono)`, live: `ui.mono_font()` |
+| `appearance.text.mono_font` | "" (the program's, else the embedded Paper Mono) | a family (the monospace ones first) | `ui.use_text_family(.Mono)`, live: `ui.mono_font()` |
+| `appearance.text.mono_features` | "" (the family's defaults: `font.default_features`) | OpenType tags (`cv01,zero,-ss01`; set by the Features button on `mono_font`'s line) | `ui.use_text_features(.Mono)`, live: `ui.mono_font()` |
 | `appearance.text.prose_font` | "" | a family | `ui.use_text_family(.Prose)`, live: `ui.prose_font()`, a markdown view's text |
 | `appearance.text.emoji_font` | "" | a font file | the program, at the start (`font.set_emoji_source`) |
 | `appearance.text.system_fallback` | `true` | | `font.Settings.system_fallback` |

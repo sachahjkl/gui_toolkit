@@ -132,6 +132,8 @@ desktop/integration_windows.odin WINDOWS_BACKEND const  # a backend's table of p
 desktop/terminal_linux.odin TERMINALS const  # a table: the terminals tried in their order
 draw/failures.odin forced_failures thread  # the failures a test forces, on its thread
 font/failures.odin forced_failures thread  # the failures a test forces, on its thread
+font/features.odin PAPER_MONO_DEFAULT_FEATURES const  # Paper Mono's default OpenType feature set
+font/features.odin PAPER_MONO_GRID_FEATURES const  # Paper Mono's strict cell-grid OpenType feature set
 font/font_other.odin other_system const  # a system font service's table of procedures
 font/font_system_linux.odin fc_once process  # fontconfig's initialization, once for the process
 font/font_system_linux.odin fc_ok const  # written under fc_once, then only read

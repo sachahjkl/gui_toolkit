@@ -11,6 +11,7 @@
 package font
 
 import "base:runtime"
+import "core:fmt"
 import "core:math"
 import "core:strings"
 import "core:sync"
@@ -469,13 +470,45 @@ Simulations :: bit_set[Simulation; u32]
 Axis :: struct { tag: [4]u8, min, max, default: f32 }
 
 // The face of the same family in bold and / or italic: the family's own face for a system font (Segoe UI Bold, not
-// Segoe UI made a little thicker), else simulated (with_simulations: a web font family without that face).
+// Segoe UI made a little thicker), a variable face's own weight (Paper Mono at 700), else simulated (with_simulations:
+// a web font family without that face). A cascade's faces each so. Kept by key: the widgets ask it at every build.
 styled_face :: proc(s: ^State, id: Font_Id, bold, italic: bool) -> Font_Id {
-	f := face_ptr(s, id)
-	if f == nil || (!bold && !italic) { return id }
+	if !bold && !italic { return id }
+	if font_ptr(s, id) == nil { return id }
+	key := fmt.tprintf("styled:%x|%v|%v", u64(id), bold, italic)
+	if nid, ok := find_key(s, key); ok { return nid }
+	nid := styled_face_made(s, id, bold, italic)
+	remember_key(s, key, nid)
+	return nid
+}
+
+@(private = "file")
+styled_face_made :: proc(s: ^State, id: Font_Id, bold, italic: bool) -> Font_Id {
+	fp := font_ptr(s, id)
+	if fp == nil { return id }
+	if fp.kind == .Cascade {
+		out := make([]Cascade_Entry, len(fp.entries), context.temp_allocator)
+		changed := false
+		for e, i in fp.entries {
+			out[i] = e
+			if nf := styled_face(s, e.font, bold, italic); nf != e.font { out[i].font = nf; changed = true }
+		}
+		if !changed { return id }
+		return cascade(s, out, fp.features, fp.no_system_fallback, fp.lang)
+	}
+	f := fp
 	if platform_system_face(f) && len(f.family) > 1 {
 		family := from_wide(f.family, context.temp_allocator)
 		if nid, ok := load_system(s, family, bold ? FONT_WEIGHT_BOLD : FONT_WEIGHT_NORMAL, italic ? .Italic : .Normal); ok && nid != id { return nid }
+	}
+	if bold {
+		for ax in axes(s, id, context.temp_allocator) {
+			if ax.tag == {'w', 'g', 'h', 't'} && ax.max >= f32(FONT_WEIGHT_BOLD) {
+				v := [1]Axis_Value{{tag = {'w', 'g', 'h', 't'}, value = f32(FONT_WEIGHT_BOLD)}}
+				nid := with_variations(s, id, v[:])
+				return italic ? with_simulations(s, nid, false, true) : nid
+			}
+		}
 	}
 	return with_simulations(s, id, bold, italic)
 }
@@ -569,15 +602,16 @@ primary_face :: proc(s: ^State, id: Font_Id) -> Font_Id {
 }
 
 // Fallback fonts compiled into every exe that loads them (Odin's #load: no file next to the exe). Used when a system
-// font is missing, e.g. under Wine. Roboto: Apache 2.0, Inconsolata: SIL OFL 1.1 (licences in font/data).
-// -define:FONT_EMBED_FALLBACK=false leaves them out (Roboto 159 KB, Inconsolata 85 KB): both are then empty, and
+// font is missing, e.g. under Wine, and as the default embedded monospace face (Paper Mono). Roboto: Apache 2.0,
+// Paper Mono: SIL OFL 1.1 (licences in font/data).
+// -define:FONT_EMBED_FALLBACK=false leaves them out (Roboto 159 KB, Paper Mono 124 KB): both are then empty, and
 // load_system_or_embedded fails when the system's font is missing. Only for a program that loads its fonts itself: on
 // Linux there is no Segoe UI, and Roboto is host.host_open's interface font.
 FONT_EMBED_FALLBACK :: #config(FONT_EMBED_FALLBACK, true)
 
 when FONT_EMBED_FALLBACK {
 	FALLBACK_UI_DATA   :: #load("data/Roboto-Regular.ttf")
-	FALLBACK_MONO_DATA :: #load("data/Inconsolata-Regular.ttf")
+	FALLBACK_MONO_DATA :: #load("data/PaperMono.ttf")
 } else {
 	FALLBACK_UI_DATA   :: []byte{}
 	FALLBACK_MONO_DATA :: []byte{}

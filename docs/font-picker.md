@@ -1,10 +1,14 @@
 # The font picker (`src/ui/font_picker.odin`)
 
-A button that shows the family in use, drawn in that family, and opens a list of the system's families under a search
-field. "Default" heads the list: the family the program draws in when none is chosen, named ("Roboto (default)"). Each
-family's name is drawn in itself; the monospace families are marked. The settings page uses it for the three family
-settings (`appearance.text.ui_font`, `mono_font`, `prose_font`, [prefs_page.md](prefs_page.md)); a program's own screen
-can use it too. The reasons: [src/md/features/font-picker.md](../src/md/features/font-picker.md).
+A button that shows the family in use, drawn in that family, and opens a wide list of the system's families under a
+search field. "Default" heads the list: the family the program draws in when none is chosen, named ("Paper Mono
+(default)"). Each family's name wraps instead of eliding and draws in its own face; monospace families are marked.
+Selecting or hovering a row shows a live detail card beside the list with the full family name, origin (System or
+Embedded) and weight count or variable range, a two-line specimen, and the count of available OpenType features. A
+companion `Features (N)` button opens a popover to toggle the active face's OpenType features. The settings page uses
+them for the family settings (`appearance.text.ui_font`, `mono_font`, `mono_features`, `prose_font`,
+[prefs_page.md](prefs_page.md)); a program's own screen can use them too. The reasons:
+[src/md/features/font-picker.md](../src/md/features/font-picker.md).
 
 ```
  ┌───────────────────────────────┐
@@ -56,6 +60,36 @@ ui.font_families_destroy(&app.families)
   read (once), `font_families_face` gives each row's face, and `font_families_ask(&families)`, once per build after the
   rows, loads the faces they asked for on a chore.
 
+## Features (`src/ui/font_features.odin`)
+
+`font_features_button` places a compact `Features (N)` button beside a font picker. When the face exposes
+user-toggleable OpenType features (`font.face_features`), the button opens a popover grouped by category (Stylistic
+sets and variants, Numbers, Ligatures, Letter forms). Each row has a check box, the human name, the monospace OpenType
+tag, and a live specimen shaped with only that feature enabled. `Defaults` resets the preference to `""`. The button
+is disabled while facts load or when the face exposes no shown features.
+
+```odin
+app.mono_features: ui.Font_Features_Picker
+
+if v, ok := ui.font_features_button("###features", &app.mono_features, &app.families, ui.mono_font(), app.mono_spec).?; ok {
+	set_mono_features(app, v)   // "": the family's defaults
+}
+
+// at the end
+ui.font_features_destroy(&app.mono_features)
+```
+
+- `font_features_button(id, &st, &families, face, value) -> Maybe(string)`: `face` is the face in use (its prior
+  feature wrapper is stripped via `font.features_base`); `value` is the stored preference string (`""` for the
+  family's defaults). Returns a new formatted feature list (`font.features_format`, temporary memory; `""` for
+  Defaults) when changed in this build.
+- `Font_Features_Picker`, `font_features_destroy(&st)`: the button's open state and cached per-feature sample faces.
+- `Font_Face_Facts`, `font_families_facts(&families, face) -> ^Font_Face_Facts`: caches a face's OpenType features
+  and variable `wght` range inside `Font_Families`, read once on a chore (returns `nil` until ready).
+- `font_feature_shown(f)`: filters out positional text-editor forms (`subs`, `sups`, `ordn`, `case`).
+- `font_features_active(facts, list) -> int`: counts shown non-default-on features enabled by `list` (the `N` in
+  `Features (N)`).
+
 ## The text faces (`src/ui/text_faces.odin`)
 
 A program has three text faces: the interface's, the monospace one and the reading one (`ui.Text_Face`: `Interface`,
@@ -76,10 +110,15 @@ if n := ui.text_faces_serial(&h.state); n != app.faces_seen { app.faces_seen = n
 ```
 
 - `set_text_faces(s, own, source)`: the program's own faces (each 0: the interface's is `Build_Params.base.font`, the
-  monospace one `State.mono_font`, the reading one the interface's) and where the families come from (zero: the
-  system's). `Build_Params.base.font` stays the program's own face: `begin_build` puts the chosen one in its place.
+  monospace one `State.mono_font` else the embedded Paper Mono loaded lazily, the reading one the interface's) and where
+  the families come from (zero: the system's). `Build_Params.base.font` stays the program's own face: `begin_build`
+  puts the chosen one in its place.
 - `use_text_family(s, which, family)`: the family for one face; "" puts the program's back at once. A family the source
   has no face for leaves the program's, and is logged.
+- `use_text_features(s, which, spec)`, `text_features(s, which) -> (spec, chosen)`: sets or reads the OpenType feature
+  list (`font.features_parse`) applied to `which` via `font.with_features`. Empty `spec` restores the family's
+  defaults (`font.default_features`, which enables `font.PAPER_MONO_DEFAULT_FEATURES` for Paper Mono). Changes bump
+  `text_faces_serial`.
 - `state_text_face(s, which)`, `text_face(which)`: the face in use (0: the program has none of its own for it).
   `mono_font()` and `prose_font()` fall back to the interface's. `program_text_face(s, which)`: what Default draws in.
 - `text_family(s, which) -> (family, loading)`, `text_faces_serial(s)`: what was asked, and a count that moves with

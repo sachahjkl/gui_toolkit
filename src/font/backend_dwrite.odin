@@ -190,12 +190,27 @@ dwrite_families :: proc(s: ^State, allocator: runtime.Allocator) -> []Family {
 		names: ^IDWriteLocalizedStrings
 		if fam->GetFamilyNames(&names) >= 0 && names != nil {
 			name := localized_string(names, allocator)
-			if name != "" { append(&out, Family{name = name, monospace = dwrite_family_monospace(fam)}) } else { delete(name, allocator) }
+			if name != "" { append(&out, Family{name = name, monospace = dwrite_family_monospace(fam), weights = dwrite_family_weights(fam)}) } else { delete(name, allocator) }
 			com_release(names)
 		}
 		com_release(fam)
 	}
 	return families_sorted(&out, allocator)
+}
+
+// How many weights the family's faces have (DirectWrite's weights are 1..999: a set of them, counted).
+@(private = "file")
+dwrite_family_weights :: proc(fam: ^IDWriteFontFamily) -> int {
+	seen: [16]u64
+	n := 0
+	for i in 0 ..< fam->GetFontCount() {
+		dwf: ^IDWriteFont
+		if fam->GetFont(i, &dwf) < 0 || dwf == nil { continue }
+		w := clamp(int(dwf->GetWeight()), 0, 1023)
+		com_release(dwf)
+		if seen[w / 64] & (1 << u64(w % 64)) == 0 { seen[w / 64] |= 1 << u64(w % 64); n += 1 }
+	}
+	return n
 }
 
 // Whether the family's regular face says it is monospace (IDWriteFont1, Windows 8+; before it: none is).

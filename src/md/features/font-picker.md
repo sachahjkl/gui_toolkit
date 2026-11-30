@@ -12,19 +12,24 @@ finds one as it is typed. Every program has it, through the settings page; a pro
 
 ## Decisions
 
+- **Paper Mono is the default embedded monospace face.** `font.FALLBACK_MONO_DATA` embeds Paper Mono (variable weight
+  100–800, SIL OFL 1.1) in place of Inconsolata. When a program gives no monospace face of its own, `text_own_face`
+  loads Paper Mono lazily into `State.paper_mono`. `font.default_features` enables `PAPER_MONO_DEFAULT_FEATURES`
+  (single-story a, slashed zero, duospace glyphs, narrow space, small arrows) with coding ligatures (`ss01`) off by
+  default; `PAPER_MONO_GRID_FEATURES` leaves duospace and narrow space off for fixed-cell terminals.
 - **A default is a family, named.** "" in the settings file means "the program's", but the field shows the family the
-  program draws in, marked: "Roboto (default)". The name comes from gt:font (`font.family_of`), from the program's own
-  face (`ui.program_text_face`), which the State keeps beside the chosen one: a family chosen does not rename the
+  program draws in, marked: "Paper Mono (default)". The name comes from gt:font (`font.family_of`), from the program's
+  own face (`ui.program_text_face`), which the State keeps beside the chosen one: a family chosen does not rename the
   default.
 - **The family of a face is read from its `name` table when nothing else says it.** A face loaded by family
   (`load_system`) has that family. A face loaded from a file or from memory (the hosts' Segoe UI file, the embedded
-  Roboto) has none: its typographic family (name 16), else its family (name 1), in the Windows records first. Read
-  once, when the face is published, into its own field: `Font.family` stays empty for such a face, because it is the
-  base of the system fallback and an embedded family the system lacks would change what the fallback picks.
-- **The families come with a monospace flag** (`font.Family`). fontconfig's `spacing` (mono, dual, charcell), the
-  regular face's `IDWriteFont1::IsMonospacedFont` on Windows. CoreText marks none (macOS is not a target): the picker
-  then shows one list. `font.system_families` returns them; there is one list of families in gt:font, not a second one
-  without the flag.
+  Roboto and Paper Mono) has none: its typographic family (name 16), else its family (name 1), in the Windows records
+  first. Read once, when the face is published, into its own field: `Font.family` stays empty for such a face, because
+  it is the base of the system fallback and an embedded family the system lacks would change what the fallback picks.
+- **The families come with a monospace flag and weight count** (`font.Family`). fontconfig's `spacing` (mono, dual,
+  charcell) and distinct `weight` values; DirectWrite's `IDWriteFont1::IsMonospacedFont` and distinct font weights on
+  Windows. CoreText marks none (macOS is not a target): the picker then shows one list. `font.system_families` returns
+  them; there is one list of families in gt:font, not a second one without the metadata.
 - **The list is read on a chore, once, and kept** (`ui.Font_Families`, the caller's, shared by the pickers of a page).
   A fontconfig or DirectWrite listing reads the disk. It is read at the first opening, not at the page's: a person who
   never opens a picker costs nothing. A family installed during the run shows at the next start; refused: a watcher of
@@ -47,8 +52,26 @@ finds one as it is typed. Every program has it, through the settings page; a pro
   the field keeps the keyboard, and Up, Down, Page Up, Page Down, Enter and Escape are the picker's while it does.
   Home and End stay the field's. A click on the list gives the list the keyboard (its own keys, as every list); a
   letter typed then goes back to the field (`type_to_field`): the list has no type-ahead.
-- **Choosing applies at once.** The picker returns the value chosen ("" for the default); the settings page sets the
-  preference in the same build, as for every other control, and the toolkit applies it (below). No `restart`.
+- **Wide list, names never cut, live detail card beside the list.** The list popover is 28 em wide and each row uses
+  a wrapping `rich_paragraph` over a `row_h` strut so long family names wrap instead of eliding. Selecting or hovering
+  a row opens a non-interactive card beside the list (on its right, else its left, omitted when neither side fits): full
+  family name, origin (System or Embedded via `font.face_embedded`) with weight count or variable `wght` range, a
+  two-line specimen (`Aa Bb 0O 1Il -> !=` / `The quick brown fox 0123`) rendered in that face (with its
+  `default_features` when present), and the count of user-toggleable OpenType features.
+- **OpenType features in a dedicated `Features (N)` popover beside the picker** (`ui.font_features_button`).
+  `font.face_features` parses GSUB and GPOS FeatureList + FeatureParams + `name` tables in pure Odin (identical on
+  DirectWrite and HarfRust), drops internal shaping tags, and reads human labels and samples from the font.
+  `font_families_facts` reads a face's features and `wght` axis once on a chore and caches them in `Font_Families`.
+  The button counts active non-default-on features, disables itself when a face exposes no shown features, and opens a
+  grouped list (Stylistic sets and variants, Numbers, Ligatures, Letter forms; scrolled past 12 items). Each row has a
+  checkbox, human name, monospace tag, and a live specimen shaped with only that feature enabled. `Defaults` resets to
+  `""` (the family's defaults). Refused: inline feature chips inside the font dropdown or a separate settings row.
+- **`appearance.text.mono_features` shares the monospace font's row.** `prefs_page.line_of` maps `MONO_FEATURES_PREF`
+  to `MONO_FONT_PREF`, so pages, search and the palette show one row with both controls; `MONO_FONT_TAGS` includes
+  `"features"`, `"ligatures"` and `"opentype"` so searching finds it. Refused: a raw text input row for feature tags.
+- **Choosing applies at once.** The picker and the features button return the value chosen ("" for default); the
+  settings page sets the preference in the same build, as for every other control, and the toolkit applies it (below).
+  No `restart`.
 
 ## Who applies the families
 
@@ -61,8 +84,13 @@ native's fork); each had its own bugs and none followed a change without a resta
   in `Standard_Targets.faces`) and the chosen family's face (`Family_Face`), with a serial. The style root holds them:
   a view's window reads its owner's, so every window follows with nothing to copy.
 - **The face is loaded on a chore**, by the program's `Font_Source` (the system's: `font.load_system`), with its bold
-  and italic faces: `font.styled_face` reads the disk for a system face, and a bold word drawn on the interface's
-  thread must find them in gt:font's cache. Until the answer the program's face stays; the swap is one build.
+  and italic faces: `font.styled_face` reads the disk for a system face, instantiates `wght=700` on variable faces
+  (such as Paper Mono), preserves feature cascades, and caches its result by key. Until the answer the program's face
+  stays; the swap is one build.
+- **OpenType features apply on top of the active face** (`ui.use_text_features`, `Text_Features`). `state_text_face`
+  strips any prior single-face feature wrapper via `font.features_base` and applies either the user's parsed list
+  (`font.features_parse`) or `font.default_features` via `font.with_features`. The featured `Font_Id` is cached and
+  rebuilt only when the base face or feature serial changes; changing features bumps `text_faces_serial`.
 - **`begin_build` puts the interface face in use in the base style's place** (the chosen one, else the program's given
   in the targets), after `Build_Params.base` (the owner's for a view's window). The program keeps giving its own face as the base: Default is then the program's again with
   nothing to restore, and the page names it. Refused: the program reading the chosen face into its base each build;
@@ -83,6 +111,9 @@ native's fork); each had its own bugs and none followed a change without a resta
   outside it, the keyboard leaving it) -> closed. Opening selects the current family and puts it in view.
 - The families: none -> reading (the first opening) -> ready. Not read again.
 - A family's face: not asked -> asked (its row built) -> loaded | missing.
+- A face's facts (`Font_Face_Facts`): not asked -> reading (on a chore) -> ready. Not read again.
+- The features button (`Font_Features_Picker`): closed -> (click when face has shown features) -> open -> (click,
+  Escape, press outside, or face loses features) -> closed.
 - A text face (`Family_Face`): the program's -> (a family asked) -> loading -> (the chore's answer, if still the last
   ask) -> the family's | missing (the program's). Any -> (Default) -> the program's, at once.
 
