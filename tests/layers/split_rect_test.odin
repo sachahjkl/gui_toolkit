@@ -29,7 +29,9 @@ expect_exact_pixels :: proc(t: ^testing.T, a, b: []u8, w, h: int, label: string)
 	first_x, first_y := -1, -1
 	for i := 0; i < len(a); i += 4 {
 		d := max(abs(int(a[i]) - int(b[i])), abs(int(a[i + 1]) - int(b[i + 1])), abs(int(a[i + 2]) - int(b[i + 2])), abs(int(a[i + 3]) - int(b[i + 3])))
-		if d > 0 {
+		// (one 8-bit step: a strip's pixel is shaded from screen coordinates, the whole rect's from its own corner, and
+		// another device than lavapipe rounds the two apart at fractional edges: WARP on Direct3D 12)
+		if d > 1 {
 			if first_x < 0 {
 				px := i / 4
 				first_x, first_y = px % w, px / w
@@ -38,7 +40,7 @@ expect_exact_pixels :: proc(t: ^testing.T, a, b: []u8, w, h: int, label: string)
 			if d > max_diff { max_diff = d }
 		}
 	}
-	testing.expectf(t, diffs == 0, "%s: %d pixels differ (max diff %d, first at %d,%d)", label, diffs, max_diff, first_x, first_y)
+	testing.expectf(t, diffs == 0, "%s: %d pixels differ by more than 1 (max diff %d, first at %d,%d)", label, diffs, max_diff, first_x, first_y)
 }
 
 @(test)

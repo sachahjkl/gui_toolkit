@@ -275,12 +275,13 @@ the_persons_family_wins_over_the_themes :: proc(t: ^testing.T) {
 	themed := s.own.mono_font   // (a face that stands for the theme's family, loaded)
 	s.state.text_themed.face = themed
 	defer s.state.text_themed.face = 0
-	testing.expect_value(t, ui.state_text_face(s.state, .Interface), themed)
+	// (the face drawn carries its family's default OpenType features: the plain face under them is the theme's)
+	testing.expect_value(t, font.features_base(s.state.fonts, ui.state_text_face(s.state, .Interface)), themed)
 	ui.use(s.state)
 	ui.use_text_family(s.state, .Interface, "A family of the person's")
 	testing.expect(t, ui.state_text_face(s.state, .Interface) != themed, "the person's word wins")
 	ui.use_text_family(s.state, .Interface, "")
-	testing.expect_value(t, ui.state_text_face(s.state, .Interface), themed)
+	testing.expect_value(t, font.features_base(s.state.fonts, ui.state_text_face(s.state, .Interface)), themed)
 }
 
 @(private = "file")

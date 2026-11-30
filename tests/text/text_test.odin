@@ -115,7 +115,8 @@ fallback_per_character :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testin
 	defer teardown(s)
 	latin, ok := font.load_embedded(s, font.FALLBACK_MONO_DATA)
 	testing.expect(t, ok)
-	text := "\u2190 retour \u0915\u093f \U0001F600 \u4e2d\u6587"
+	// (Devanagari first: Paper Mono draws the arrows itself, and no monospace Latin face has Devanagari)
+	text := "\u0915\u093f retour \u2190 \U0001F600 \u4e2d\u6587"
 	sh := font.shape(s, latin, 16, text, {}, context.temp_allocator)
 	faces: map[font.Font_Id]bool
 	defer delete(faces)
@@ -124,7 +125,7 @@ fallback_per_character :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testin
 		testing.expectf(t, g.id != 0, "glyph %v (cluster %d) is .notdef", g, g.cluster)
 	}
 	testing.expect(t, len(faces) >= 3, "the arrow, Devanagari, emoji and CJK should come from other faces")
-	// the arrow's glyph is not from the latin face
+	// the Devanagari glyph is not from the latin face
 	for g in sh.glyphs {
 		if g.cluster == 0 { testing.expect(t, g.face != latin) }
 	}
