@@ -142,3 +142,15 @@ After Step 6 (`tk render_bench -frames:6`, 2x scenes):
 | rounded_rects 2x | 180 | 25,920 B | 0 B | -100.0% | 26,432 -> 512 B |
 | overdraw 2x | 160 | 23,040 B | 0 B | -100.0% | 23,552 -> 512 B |
 | polygons 2x | 1560 | 224,640 B | 0 B | -100.0% | 289,408 -> 64,768 B |
+
+### Step 7: Compute tiles (deferred — evidence from measures)
+
+Audit: no compute pipeline or tile binning exists in `src/render/`. `draw.path_fill` (`src/draw/path.odin:159`) uses `push_clip_polygon` + `rect`, where `rect.wgsl` `polygon_sdf` evaluates two passes over the polygon's edges per pixel.
+
+Decision: **wait** (do not add compute-tile binning now).
+
+Evidence:
+- `graph` (`examples/showcase --scene=graph`) has **0** polygon clip vertices (`cpts = 0`). Its Bezier links use `draw.path_stroke` (rotated rounded-rect segments), and 64–68% of its instances are Slug text (1,168 of 1,722–1,829). Its lavapipe frame time (10.24 ms @1x, 30.46 ms @2x) is within 6% of `controls` (9.63 ms @1x, 29.07 ms @2x): paths do not dominate the node graph.
+- All five showcase scenes (`controls`, `controls_glass`, `settings`, `graph`, `themes`) have `cpts = 0`. Across `src/ui/`, `path_fill` / `push_clip_polygon` appear only in `tab_face.odin`, `line_graph.odin`, `licence_card.odin`, and `mark_editor_draw.odin`.
+- Only the synthetic `polygons` stress scene (24 overlapping 64-vertex filled stars = 1,584 `cpts` + 1,560 stroke quads) is path-bound (33.01 ms @1x, 120.76 ms @2x on lavapipe).
+- Adding a compute tile binner across WebGPU, Direct3D 11 (new CS 5.0 shaders and DXBC), and the OpenGL fallback carries high complexity for a workload that does not dominate real UI scenes. Revisit only if hardware GPU measurements on dense `mark_editor` ink drawings or `gt:svg` scenes show `polygon_sdf` dominating frame time.
