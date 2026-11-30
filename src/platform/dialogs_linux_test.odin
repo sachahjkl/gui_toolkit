@@ -14,7 +14,8 @@ import "core:time"
 @(test)
 open_path_uses_xdg_open_not_openuri_portal :: proc(t: ^testing.T) {
 	sync.mutex_guard(&env_lock)
-	dir := fmt.tprintf("%s/gt_open_path_%d", os.temp_dir(context.temp_allocator), os.get_pid())
+	tmp, _ := os.temp_dir(context.temp_allocator)
+	dir := fmt.tprintf("%s/gt_open_path_%d", tmp, os.get_pid())
 	_ = os.remove_all(dir)
 	if !testing.expect(t, os.make_directory_all(dir) == nil, "make temp dir") { return }
 	defer _ = os.remove_all(dir)
@@ -52,6 +53,8 @@ open_path_uses_xdg_open_not_openuri_portal :: proc(t: ^testing.T) {
 		}
 		time.sleep(5 * time.Millisecond)
 	}
-	expected := fmt.tprintf("%s\n%s\n", target, file_uri)
-	testing.expect_value(t, got, expected)
+	// (two detached launches: either may write first)
+	a := fmt.tprintf("%s\n%s\n", target, file_uri)
+	b := fmt.tprintf("%s\n%s\n", file_uri, target)
+	testing.expectf(t, got == a || got == b, "xdg-open got both paths, in any order: %q", got)
 }

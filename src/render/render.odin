@@ -370,6 +370,12 @@ text_subpixel_supported :: proc(r: ^Renderer, slug: bool) -> bool {
 // (WARP): its atlas text has no ink and its shapes blend apart from ps_main's; there the small text stays Slug (slug_dual).
 WGPU_RECT_DUAL :: ODIN_OS != .Windows
 
+// Whether a window's pre-warming thread makes the depth pass's pipelines, and its frames use it once they are made. Not
+// on Direct3D 12 through wgpu-native: FXC took seconds per pipeline on a CI runner and held the device the while, so
+// every capture and poll of the window waited (a test 1 s became 11 s). Windows draws with Direct3D 11 by default,
+// whose depth pass stays; an offscreen renderer still asks for it (set_depth_pass).
+WGPU_WINDOW_DEPTH :: ODIN_OS != .Windows
+
 // Failed: a device recovered could not make it again. It holds nothing and draws nothing; its owner still has the handle, so the slot
 // waits for destroy_texture.
 Texture_Kind :: enum u8 { None, R8, RGBA, Target, Snapshot, Slug_Curves, Slug_Bands, Data, Failed }

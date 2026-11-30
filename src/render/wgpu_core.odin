@@ -1444,6 +1444,7 @@ wgpu_make_pipelines :: proc(r: ^Renderer, frame: wgpu.TextureFormat) {
 	wgpu_pipeline(r, .RGBA16Float, true)
 	wgpu_mip_pipeline(r, r.space == .Srgb ? .RGBA8Unorm : .RGBA8UnormSrgb)
 	// last: the depth pass waits for these (wgpu_depth_pipes_ready), the first frames draw without it
+	when !WGPU_WINDOW_DEPTH { return }
 	dual := g.can_dual
 	if stop(g) { return }
 	wgpu_pipeline(r, frame, false, depth = .Opaque)

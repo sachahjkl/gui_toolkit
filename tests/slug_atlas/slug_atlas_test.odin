@@ -110,6 +110,13 @@ cached_atlas_matches_slug_grayscale_and_gamma :: proc(t: ^testing.T) {
 	}
 }
 
+// Whether small static text in these stripes is drawn from the coverage atlas: per colour stripe only where the backend
+// blends each channel by itself (draw/text.odin's use_slug_atlas).
+@(private = "file")
+atlas_draws :: proc(r: ^render.Renderer, stripes: font.Subpixel_Text) -> bool {
+	return stripes == .Off || render.text_subpixel_supported(r, false)
+}
+
 // Cached small static text matches pure Slug in LCD subpixel mode (RGB and BGR) and with Slug small-text options.
 @(test)
 cached_atlas_matches_slug_lcd_and_options :: proc(t: ^testing.T) {
@@ -132,6 +139,11 @@ cached_atlas_matches_slug_lcd_and_options :: proc(t: ^testing.T) {
 		_ = frame(a, sample_lines, false)
 		img_cached := frame(a, sample_lines, false)
 		glyphs, slugs := count_kinds(&a.dc)
+		if !atlas_draws(&a.r, c.stripes) {
+			// (no atlas per colour stripe on this backend, render.WGPU_RECT_DUAL: the text stays Slug)
+			testing.expectf(t, glyphs == 0 && slugs > 80, "%s: expected Slug only, got %d / %d", c.name, glyphs, slugs)
+			continue
+		}
 		testing.expectf(t, glyphs > 80 && slugs == 0, "%s: expected cached KIND_GLYPH only, got %d / %d", c.name, glyphs, slugs)
 		img_slug := frame(b, sample_lines, true)
 		diff, ink_c, ink_s := compare(img_cached, img_slug)
@@ -375,7 +387,11 @@ measure_text_heavy_scene_before_and_after :: proc(t: ^testing.T) {
 		ga, sa := count_kinds(&f_after.dc)
 
 		testing.expectf(t, sb > 1000 && gb == 0, "%s before: expected >1000 Slug insts", cfg.name)
-		testing.expectf(t, ga == sb && sa == 0 && len(f_after.dc.slug_runs) == 0, "%s after: expected %d glyph / 0 slug, got %d / %d", cfg.name, sb, ga, sa)
+		if atlas_draws(&f_after.r, cfg.stripes) {
+			testing.expectf(t, ga == sb && sa == 0 && len(f_after.dc.slug_runs) == 0, "%s after: expected %d glyph / 0 slug, got %d / %d", cfg.name, sb, ga, sa)
+		} else {
+			testing.expectf(t, ga == 0 && sa == sb, "%s after: no atlas per colour stripe here, expected %d slug, got %d / %d", cfg.name, sb, ga, sa)
+		}
 		testing.expect_value(t, steady_atlas_bytes, 0)
 	}
 }

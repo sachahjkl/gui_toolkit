@@ -339,6 +339,11 @@ Every step delivers a measured GPU, bandwidth or latency win on real hardware an
   (`wgpu_depth_pipes_ready`, a look under the lock, never a wait). An offscreen renderer keeps the painter's order unless
   `set_depth_pass` asks: its compiles would be the frame's. `tk render_bench` and the depth tests ask. Refused: a
   depth thread for offscreen renderers, whose destroy would wait for compiles nobody used.
+- **The pre-warming thread held the device.** On the CI's WARP runners, FXC compiled each depth pipeline for seconds,
+  and wgpu-native held the device while it did: a window's captures and polls waited, and a test of 1 s took 11 s
+  (`session` 12 s to 69 s, `layers` 98 s to 564 s; `lifecycle` saw no capture in its bound). A window drawn by WebGPU
+  on Windows now makes no depth pipelines and uses no depth pass (`WGPU_WINDOW_DEPTH`); on the VM the three reference
+  scenarios went back from 56.3 s to 54.6 s (53.2 s before the pass). Direct3D 11, the default there, keeps its pass.
 - **The atlas per colour stripe on Direct3D 12.** `rect_dual.wgsl` through wgpu-native on Direct3D 12 (WARP) drew atlas
   text with no ink, and shapes in a frame with text per colour stripe blended apart from `ps_main` (32 205 pixels of
   `tests/subpixel`). Lavapipe and Direct3D 11 are right. `WGPU_RECT_DUAL` is off on Windows: there the small text per

@@ -348,7 +348,7 @@ wgpu_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 			fmt.eprintfln("render: wgpu: the first frame took %.0f ms, its shaders compiled by FXC: put dxcompiler.dll and dxil.dll next to the program (tools/tk fetch_wgpu) and Direct3D 12 compiles them with DXC, in a fraction of that", ms)
 		}
 	}
-	depth := r.depth_asked || (g.surface != nil && wgpu_depth_pipes_ready(r, g.view_format))
+	depth := r.depth_asked || (WGPU_WINDOW_DEPTH && g.surface != nil && wgpu_depth_pipes_ready(r, g.view_format))
 	frame := depth && wgpu_ensure_depth(r, r.size) ? depth_plan_build(&r.depth, f) : f
 	if !depth { r.depth.active = false }
 	r.stats.opaque_insts = r.depth.opaque_count
