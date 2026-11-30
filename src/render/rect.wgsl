@@ -1080,8 +1080,9 @@ var<private> lcd_weight: float3 = float3(1.0, 1.0, 1.0);
 	let screen = i.pos.xy + g.target_origin;
 	let clipped = i.extra.y != 0u || rp.misc.y != 0u;
 	let project = (i.extra.z & FLAG_PROJECT) != 0u;
-	// Return transparent instead of discard so hardware keeps early-Z enabled for the opaque depth pass.
-	if (project && !inside_cuts(i)) { return float4(0.0); }
+	// (discard, not a transparent colour: an opaque pipeline has no blending, it would write that colour. A projected
+	// quad is never in the opaque pass, so its early depth test is not lost)
+	if (project && !inside_cuts(i)) { discard; }
 	if ((i.extra.z & FLAG_BLEND) != 0u) {
 		// the layer's texel and what lay under it; the batch writes the result (no hardware blending)
 		let lt = layer_texel(i, screen, tex_space);
@@ -1106,7 +1107,7 @@ var<private> lcd_weight: float3 = float3(1.0, 1.0, 1.0);
 		if ((sflags & (SHADOW_INSET | SHADOW_HOLE)) != 0u) { other = rrect_coverage(lp, i.p0, i.p1, ldx, ldy); }
 		var keep = 1.0 - other;
 		if ((sflags & SHADOW_INSET) != 0u) { keep = other; }
-		if (keep <= 0.0) { return float4(0.0); }
+		if (keep <= 0.0) { discard; }
 		var mask: f32;
 		if (sigma * px_per_unit < 0.33) { mask = rrect_coverage(lp, i.src, i.radii, ldx, ldy); } else { mask = blurred_rrect(lp, i.src, i.radii, sigma); }
 		if ((sflags & SHADOW_INSET) != 0u) { mask = keep * (1.0 - mask); } else { mask = keep * mask; }

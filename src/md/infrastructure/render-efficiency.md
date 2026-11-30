@@ -349,5 +349,10 @@ Every step delivers a measured GPU, bandwidth or latency win on real hardware an
   `tests/subpixel`). Lavapipe and Direct3D 11 are right. `WGPU_RECT_DUAL` is off on Windows: there the small text per
   colour stripe stays Slug (`slug_dual.wgsl`, right on Direct3D 12) and the shapes keep `ps_main`. To revisit with a
   newer wgpu-native.
+- **A transparent colour is no discard.** The depth pass's step returned `float4(0.0)` where `ps_main` discarded (a
+  projected quad outside its cuts, a shadow's hole), to keep early depth. Compiled by DXC on WARP, every window's frame
+  then took seconds and its captures came black (`lifecycle` 43 s to 162 s, failing); FXC, which the VM used, hid it.
+  An opaque pipeline has no blending either: it would have written that colour. Both are `discard` again; neither is
+  in the opaque pass. The VM now has DXC (`tk fetch_wgpu`), as the CI.
 - **SSH has no desktop.** The Windows VM runs a window's tests only in the console session of its user: a scheduled task
   (`schtasks /IT`) runs them there; over SSH every window test crashes, on the last green commit too.
