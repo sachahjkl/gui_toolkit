@@ -102,7 +102,7 @@ window and the font are then made side by side); a program that asked earlier ke
 small window, `-o:speed`, Xvfb): the first frame shown 592 ms after the process started before, 205 ms after
 ([src/md/infrastructure/fast-start.md](../src/md/infrastructure/fast-start.md)).
 
-**The first frame on the CPU** (Linux; Windows on Direct3D 11). `init_window(..., cpu_first = true)` returns at once
+**The first frame on the CPU** (Linux). `init_window(..., cpu_first = true)` returns at once
 while the device made early is still being made: the renderer is in its CPU stage (`render.cpu_stage_active`). Its
 first frame is drawn on the CPU, with the shaders' formulas, and shown on the window: through the platform on Linux
 (`platform.show_pixels`: a `wl_shm` buffer on Wayland, `PutImage` on X11), through a WARP device's swap chain on the
