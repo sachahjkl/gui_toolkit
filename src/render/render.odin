@@ -503,6 +503,7 @@ Renderer :: struct {
 	gpu_last_frame: int,                  // 1 + the timed submit `gpu_last_ms` belongs to (0: none yet)
 	gpu_timing:  bool,                    // set_gpu_timing: measure without -define:GPU_TIMING
 	prof:        Gpu_Profiler,            // set_gpu_profile: GPU time of each step (gpu_profile.odin)
+	stats:       Frame_Stats,             // counts and upload traffic of the last frame_submit
 	video:       Video_Pipeline,          // video.odin: decoded pictures to RGBA textures
 	canvas:      Canvas_Pipeline,         // canvas.odin: 2D canvas drawing
 	targets_gen: u64,                     // targets_generation
@@ -969,6 +970,30 @@ gpu_result :: proc(r: ^Renderer) -> (ms: f32, frame: int, ok: bool) {
 	if r.gpu_last_frame == 0 { return 0, -1, false }
 	return r.gpu_last_ms, r.gpu_last_frame - 1, true
 }
+
+// True when the active device supports GPU timestamp queries.
+gpu_timestamps_supported :: proc(r: ^Renderer) -> bool {
+	if r == nil { return false }
+	when USE_WGPU { return r.wg.can_timestamp } else { return r.device != nil }
+}
+
+// Counts and upload traffic of the last frame_submit.
+Frame_Stats :: struct {
+	insts:          int,   // instances in Frame_Data.insts
+	insts_uploaded: int,   // instances written to GPU instance buffers
+	inst_bytes:     int,   // bytes written to GPU instance buffers
+	table_bytes:    int,   // bytes written to storage tables (xforms, clips, points, grads, app_params)
+	const_bytes:    int,   // bytes written to uniform / constant buffers
+	upload_bytes:   int,   // total bytes uploaded (inst_bytes + table_bytes + const_bytes)
+	batches:        int,   // non-empty draw batches submitted
+	draw_calls:     int,   // draw calls issued to the GPU
+	slug_insts:     int,   // instances drawn by the Slug pipeline
+	opaque_insts:   int,   // instances drawn in the front-to-back opaque depth pass
+	clip_points:    int,   // polygon clip vertices in Frame_Data.points
+}
+
+// Counts and upload traffic of the last frame_submit.
+frame_stats :: proc(r: ^Renderer) -> Frame_Stats { return r.stats }
 
 // Smallest instance buffer (instances) and frame table (elements) made: both grow by doubling from there.
 @(private) INST_CAP_MIN :: 4096

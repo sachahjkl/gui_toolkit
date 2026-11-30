@@ -182,7 +182,7 @@ wgpu_over_limit :: proc(g: ^Wgpu_State, what: string, bytes, limit: int) {
 
 // `limit`: the bytes the table can bind; elements past it are not uploaded (the shader reads zeros for them).
 @(private)
-upload_table :: proc(g: ^Wgpu_State, t: ^Wgpu_Table, data: rawptr, n, stride: int, limit: int) -> bool {
+upload_table :: proc(g: ^Wgpu_State, t: ^Wgpu_Table, data: rawptr, n, stride: int, limit: int) -> (bytes: int, ok: bool) {
 	room := elements_within(limit, stride)
 	n := n
 	if n > room { wgpu_over_limit(g, "tables", n * stride, limit); n = room }
@@ -191,16 +191,19 @@ upload_table :: proc(g: ^Wgpu_State, t: ^Wgpu_Table, data: rawptr, n, stride: in
 		if t.buf != nil { wgpu.BufferRelease(t.buf) }
 		t.cap = min(max(n, t.cap * 2, TABLE_CAP_MIN), room)
 		t.buf = wgpu.DeviceCreateBuffer(g.device, &{label = "table", usage = {.Storage, .CopyDst}, size = u64(t.cap * stride)})
-		if t.buf == nil { t.cap = 0; return false }
+		if t.buf == nil { t.cap = 0; return 0, false }
 	}
-	if n > 0 { wgpu.QueueWriteBuffer(g.queue, t.buf, 0, data, uint(n * stride)) }
-	return true
+	if n > 0 {
+		bytes = n * stride
+		wgpu.QueueWriteBuffer(g.queue, t.buf, 0, data, uint(bytes))
+	}
+	return bytes, true
 }
 
 // The frame's instances, page by page. A page no frame used for a while is released (shrink_due); false: a buffer
 // could not be made, the frame is not drawn.
 @(private)
-upload_instances :: proc(g: ^Wgpu_State, insts: []Rect_Inst) -> bool {
+upload_instances :: proc(g: ^Wgpu_State, insts: []Rect_Inst) -> (uploaded: int, bytes: int, ok: bool) {
 	page := g.inst_page
 	pages := pages_for(len(insts), page)
 	if len(g.inst) < pages { runtime.resize(&g.inst, pages) }
@@ -212,12 +215,15 @@ upload_instances :: proc(g: ^Wgpu_State, insts: []Rect_Inst) -> bool {
 			if t.buf != nil { wgpu.BufferRelease(t.buf) }
 			t.cap = min(max(len(part), t.cap * 2, INST_CAP_MIN), page)
 			t.buf = wgpu.DeviceCreateBuffer(g.device, &{label = "instances", usage = {.Vertex, .CopyDst}, size = u64(t.cap * size_of(Rect_Inst))})
-			if t.buf == nil { t.cap = 0; return false }
+			if t.buf == nil { t.cap = 0; return 0, 0, false }
 		}
-		wgpu.QueueWriteBuffer(g.queue, t.buf, 0, raw_data(part), uint(len(part) * size_of(Rect_Inst)))
+		b := len(part) * size_of(Rect_Inst)
+		wgpu.QueueWriteBuffer(g.queue, t.buf, 0, raw_data(part), uint(b))
+		uploaded += len(part)
+		bytes += b
 	}
 	for len(g.inst) > pages && g.inst[len(g.inst) - 1].buf == nil { pop(&g.inst) }
-	return true
+	return uploaded, bytes, true
 }
 
 // Binds the page of the frame's instances that holds `first`: its place in that page, and how many of the `count`
@@ -291,6 +297,7 @@ end_pass :: proc(s: ^Submit) {
 @(private)
 wgpu_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	defer recycle_targets(r)
+	r.stats = {insts = len(f.insts), clip_points = len(f.points)}
 	g := &r.wg
 	wgpu_lost_poll(r)
 	// resolve this frame's damage region; a partial frame composes into the persistent target (damage_wgpu.odin)
@@ -332,13 +339,25 @@ wgpu_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	t_enter := time.tick_now()
 	// (queue writes, before the encoder: they reach the GPU before what it encodes all the same. A buffer the device
 	// could not make leaves the frame undrawn, and nothing of it encoded)
-	uploaded := upload_table(g, &g.xforms, raw_data(f.xforms), len(f.xforms), size_of(Xform_Data), g.max_binding)
-	uploaded &&= upload_table(g, &g.clips, raw_data(f.clips), len(f.clips), size_of(Clip_Data), g.max_binding)
-	uploaded &&= upload_table(g, &g.points, raw_data(f.points), len(f.points), size_of([2]f32), g.max_binding)
-	uploaded &&= upload_table(g, &g.grads, raw_data(f.grads), len(f.grads), size_of([4]f32), g.max_binding)
-	if len(f.apps) > 0 { uploaded &&= upload_table(g, &g.app_params, raw_data(f.app_params), len(f.app_params), size_of([4]f32), g.max_binding) }
-	uploaded &&= upload_instances(g, f.insts)
+	table_bytes := 0
+	b_xf, ok_xf := upload_table(g, &g.xforms, raw_data(f.xforms), len(f.xforms), size_of(Xform_Data), g.max_binding)
+	b_cl, ok_cl := upload_table(g, &g.clips, raw_data(f.clips), len(f.clips), size_of(Clip_Data), g.max_binding)
+	b_pt, ok_pt := upload_table(g, &g.points, raw_data(f.points), len(f.points), size_of([2]f32), g.max_binding)
+	b_gr, ok_gr := upload_table(g, &g.grads, raw_data(f.grads), len(f.grads), size_of([4]f32), g.max_binding)
+	table_bytes = b_xf + b_cl + b_pt + b_gr
+	uploaded := ok_xf && ok_cl && ok_pt && ok_gr
+	if len(f.apps) > 0 {
+		b_ap, ok_ap := upload_table(g, &g.app_params, raw_data(f.app_params), len(f.app_params), size_of([4]f32), g.max_binding)
+		table_bytes += b_ap
+		uploaded &&= ok_ap
+	}
+	inst_up, inst_bytes, ok_inst := upload_instances(g, f.insts)
+	uploaded &&= ok_inst
 	if !uploaded { wgpu_frame_lost(r); return }
+	r.stats.insts_uploaded = inst_up
+	r.stats.inst_bytes = inst_bytes
+	r.stats.table_bytes = table_bytes
+	r.stats.upload_bytes = inst_bytes + table_bytes
 	// uniform arena: the constants of every target bound, replay and filter pass of this submit, at their own offsets
 	passes := 0
 	for op in f.ops { if op.kind == .Pass { passes += 1 } }
@@ -347,7 +366,7 @@ wgpu_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	s.enc = wgpu.DeviceCreateCommandEncoder(g.device)
 	if GPU_TIMING || r.gpu_timing || r.prof.on { wprof_begin(r, s.enc); s.timed = g.pf.slot >= 0 }
 	wgpu_generate_mips(r, &s)
-	if s.timed { wprof_step(r, s.enc, .Upload, 0, 0, 0, len(f.insts) * size_of(Rect_Inst)) }
+	if s.timed { wprof_step(r, s.enc, .Upload, 0, 0, 0, r.stats.upload_bytes) }
 
 
 	t_uploaded := time.tick_now()
@@ -396,6 +415,8 @@ wgpu_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	end_pass(&s)
 	// partial redraw: the frame was composed into the persistent target; copy it whole to the surface for a full present
 	if s.use_target && !r.damage.side { wgpu_damage_blit_to_surface(r, &s) }
+	r.stats.const_bytes = g.arena_used
+	r.stats.upload_bytes = r.stats.inst_bytes + r.stats.table_bytes + r.stats.const_bytes
 	if s.timed { wprof_end(r, s.enc) }
 	t_encoded := time.tick_now()
 	cb := wgpu.CommandEncoderFinish(s.enc)
@@ -491,7 +512,9 @@ walk_draw :: proc(r: ^Renderer, s: ^Submit, slug: bool, first, count: int) {
 	pipe := slug ? wgpu_slug_pipeline(r, s.cur_format, s.replace, s.dual) : wgpu_pipeline(r, s.cur_format, s.replace)
 	if pipe == nil { return }
 	if pipe != s.bound_pipe { s.bound_pipe = pipe; wgpu.RenderPassEncoderSetPipeline(s.pass, pipe) }
+	if slug { r.stats.slug_insts += count }
 	if s.vb_retained {
+		r.stats.draw_calls += 1
 		wgpu.RenderPassEncoderDraw(s.pass, QUAD_VERTICES, u32(count), 0, u32(first))
 		return
 	}
@@ -499,6 +522,7 @@ walk_draw :: proc(r: ^Renderer, s: ^Submit, slug: bool, first, count: int) {
 	for count > 0 {
 		at, n, ok := wgpu_bind_page(r, s, first, count)
 		if !ok { return }
+		r.stats.draw_calls += 1
 		wgpu.RenderPassEncoderDraw(s.pass, QUAD_VERTICES, u32(n), 0, u32(at))
 		first, count = first + n, count - n
 	}

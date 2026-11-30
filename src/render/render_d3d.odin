@@ -924,7 +924,7 @@ raw_buffer_view :: proc(r: ^Renderer, buf: ^d3d11.IBuffer, bytes: int) -> ^d3d11
 // (Re)creates a dynamic raw buffer (the tables of the frame) and its view when `n` elements do not fit, then uploads `data`.
 // A buffer refused or not mapped uploads nothing: its table reads as zeros, and frame_end finds a device gone.
 @(private)
-upload_structured :: proc(r: ^Renderer, buf: ^^d3d11.IBuffer, view: ^^d3d11.IShaderResourceView, cap: ^int, data: rawptr, n, stride: int) {
+upload_structured :: proc(r: ^Renderer, buf: ^^d3d11.IBuffer, view: ^^d3d11.IShaderResourceView, cap: ^int, data: rawptr, n, stride: int) -> int {
 	// (one buffer: past what every device makes, the elements are not uploaded and the shader reads zeros for them)
 	room := elements_within(D3D11_BUFFER_BYTES_MAX, stride)
 	n := n
@@ -936,15 +936,17 @@ upload_structured :: proc(r: ^Renderer, buf: ^^d3d11.IBuffer, view: ^^d3d11.ISha
 		if fault_hit(.Create_Buffer) || hr_failed(r.device->CreateBuffer(&{ByteWidth = u32(cap^ * stride), Usage = .DYNAMIC, BindFlags = {.SHADER_RESOURCE},
 			CPUAccessFlags = {.WRITE}, MiscFlags = {.BUFFER_ALLOW_RAW_VIEWS}}, nil, buf)) {
 			buf^, cap^ = nil, 0
-			return
+			return 0
 		}
 		view^ = raw_buffer_view(r, buf^, cap^ * stride)
 	}
-	if n == 0 { return }
+	if n == 0 { return 0 }
 	mapped: d3d11.MAPPED_SUBRESOURCE
-	if buf^ == nil || fault_hit(.Map) || hr_failed(r.ctx->Map(buf^, 0, .WRITE_DISCARD, {}, &mapped)) { return }
-	mem.copy(mapped.pData, data, n * stride)
+	if buf^ == nil || fault_hit(.Map) || hr_failed(r.ctx->Map(buf^, 0, .WRITE_DISCARD, {}, &mapped)) { return 0 }
+	bytes := n * stride
+	mem.copy(mapped.pData, data, bytes)
 	r.ctx->Unmap(buf^, 0)
+	return bytes
 }
 
 // Presents the frame: `vsync` false presents at once (with tearing where supported) whatever set_present_mode says.

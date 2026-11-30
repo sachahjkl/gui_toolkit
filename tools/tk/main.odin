@@ -128,6 +128,7 @@ COMMANDS := []toolbox.Command {
 	{name = "doc_check", usage = "[--root folder] [--extra folder]...: the files, flags and names the documentation cites exist", run = proc(args: []string) -> cli.Exit { return toolbox.done(run_doc_check(args)) }},
 	{name = "ci", usage = ": what the CI checks on this system: odin check of every package, the examples, the tests", checked = true, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_ci(args)) }},
 	{name = "desktop_tests", usage = "[x11|randr|wayland]: Linux: the backends against real servers on a virtual desktop nobody sees", checked = true, positionals = -1, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_desktop_tests(args)) }},
+	{name = "render_bench", usage = "[-only:a,b] [-scale:1|2|both] [-frames:N] [-gpu]: headless render timings, instance counts and upload bytes on showcase and synthetic scenes at 1x and 2x", run = proc(args: []string) -> cli.Exit { return toolbox.done(run_render_bench(args)) }},
 }
 
 // (each command's work says why it fails; done turns that into the exit code and says it as "tk <command>: why")

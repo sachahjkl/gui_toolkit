@@ -208,6 +208,14 @@ frame, never the process. `gt:draw` makes no instance of a rectangle or an image
 - **Device loss / recovery** exists on both (`render.recover`); on Linux it recreates the wgpu device and surface from
   the stored `Surface_Handles`.
 
+## Frame statistics and GPU profiling
+
+`render.frame_stats(&r)` returns `render.Frame_Stats` for the last `frame_submit`: instance counts (`insts`, `insts_uploaded`, `slug_insts`, `opaque_insts`), polygon clip vertices (`clip_points`), draw batches and draw calls, and upload traffic in bytes (`inst_bytes`, `table_bytes`, `const_bytes`, `upload_bytes`).
+
+`render.gpu_timestamps_supported(&r)` reports whether the active device supports GPU timestamp queries (always true on Direct3D 11; true on WebGPU when the adapter exposes `TimestampQuery` and `TimestampQueryInsideEncoders`). `render.set_gpu_profile(&r, true)` records timestamps per pass and `render.gpu_profile(&r)` returns the latest completed `Gpu_Profile`.
+
+`odin run tools/tk -- render_bench` renders fixed showcase and synthetic scenes headless at 1x and 2x and prints CPU time, instance counts, upload bytes, and per-pass GPU timestamps.
+
 ## Adding another backend
 
 A new backend implements the `when USE_WGPU` / `when !USE_WGPU` set that `api.odin` dispatches

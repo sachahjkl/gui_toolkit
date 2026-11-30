@@ -15,6 +15,7 @@ when !USE_WGPU {
 // filter passes). Pooled targets are handed back to the pool afterwards.
 d3d_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	defer recycle_targets(r)
+	r.stats = {insts = len(f.insts), clip_points = len(f.points)}
 	// Resolve this frame's damage region (damage.odin, damage_d3d.odin). A frame with a region composes into the kept target,
 	// which is then copied to the frame's own. A partial frame keeps the target's content outside the region; the deferred
 	// clear (frame_begin) is done per rectangle below. A full frame clears the whole target now.
@@ -52,13 +53,18 @@ d3d_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 		if td.unfilled { zero_unfilled(r, &td) }
 		if td.mips_dirty { r.ctx->GenerateMips(td.view); td.mips_dirty = false }
 	}
-	upload_structured(r, &r.xform_buf, &r.xform_view, &r.xform_cap, raw_data(f.xforms), len(f.xforms), size_of(Xform_Data))
-	upload_structured(r, &r.clip_buf, &r.clip_view, &r.clip_cap, raw_data(f.clips), len(f.clips), size_of(Clip_Data))
-	upload_structured(r, &r.points_buf, &r.points_view, &r.points_cap, raw_data(f.points), len(f.points), size_of([2]f32))
-	upload_structured(r, &r.grads_buf, &r.grads_view, &r.grads_cap, raw_data(f.grads), len(f.grads), size_of([4]f32))
-	if len(f.apps) > 0 { upload_structured(r, &r.app_params_buf, &r.app_params_view, &r.app_params_cap, raw_data(f.app_params), len(f.app_params), size_of([4]f32)) }
-	if !d3d_upload_instances(r, f.insts) { kept = false; return }
-	profile_step(r, .Upload, 0, 0, 0, len(f.insts) * size_of(Rect_Inst))
+	table_bytes := upload_structured(r, &r.xform_buf, &r.xform_view, &r.xform_cap, raw_data(f.xforms), len(f.xforms), size_of(Xform_Data))
+	table_bytes += upload_structured(r, &r.clip_buf, &r.clip_view, &r.clip_cap, raw_data(f.clips), len(f.clips), size_of(Clip_Data))
+	table_bytes += upload_structured(r, &r.points_buf, &r.points_view, &r.points_cap, raw_data(f.points), len(f.points), size_of([2]f32))
+	table_bytes += upload_structured(r, &r.grads_buf, &r.grads_view, &r.grads_cap, raw_data(f.grads), len(f.grads), size_of([4]f32))
+	if len(f.apps) > 0 { table_bytes += upload_structured(r, &r.app_params_buf, &r.app_params_view, &r.app_params_cap, raw_data(f.app_params), len(f.app_params), size_of([4]f32)) }
+	inst_up, inst_bytes, ok_inst := d3d_upload_instances(r, f.insts)
+	if !ok_inst { kept = false; return }
+	r.stats.insts_uploaded = inst_up
+	r.stats.inst_bytes = inst_bytes
+	r.stats.table_bytes = table_bytes
+	r.stats.upload_bytes = inst_bytes + table_bytes
+	profile_step(r, .Upload, 0, 0, 0, r.stats.upload_bytes)
 
 	bind_main(r)
 	slug_frame := frame_has_slug(f)
@@ -88,7 +94,7 @@ d3d_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 // The frame's instances, page by page (D3D11_BUFFER_BYTES_MAX each: what every device can make, and a size that fits
 // ByteWidth). A page no frame used for a while is released (shrink_due). False: a buffer could not be made or mapped.
 @(private)
-d3d_upload_instances :: proc(r: ^Renderer, insts: []Rect_Inst) -> bool {
+d3d_upload_instances :: proc(r: ^Renderer, insts: []Rect_Inst) -> (uploaded: int, bytes: int, ok: bool) {
 	if r.inst_page <= 0 { r.inst_page = elements_within(D3D11_BUFFER_BYTES_MAX, size_of(Rect_Inst)) }
 	page := r.inst_page
 	pages := pages_for(len(insts), page)
@@ -102,16 +108,19 @@ d3d_upload_instances :: proc(r: ^Renderer, insts: []Rect_Inst) -> bool {
 			p.cap = min(max(len(part), p.cap * 2, INST_CAP_MIN), page)
 			if fault_hit(.Create_Buffer) || hr_failed(r.device->CreateBuffer(&{ByteWidth = u32(p.cap * size_of(Rect_Inst)), Usage = .DYNAMIC, BindFlags = {.VERTEX_BUFFER}, CPUAccessFlags = {.WRITE}}, nil, &p.buf)) {
 				p.buf, p.cap = nil, 0
-				return false
+				return 0, 0, false
 			}
 		}
 		mapped: d3d11.MAPPED_SUBRESOURCE
-		if fault_hit(.Map) || hr_failed(r.ctx->Map(p.buf, 0, .WRITE_DISCARD, {}, &mapped)) { return false }   // (a device gone: frame_end finds out)
-		mem.copy(mapped.pData, raw_data(part), len(part) * size_of(Rect_Inst))
+		if fault_hit(.Map) || hr_failed(r.ctx->Map(p.buf, 0, .WRITE_DISCARD, {}, &mapped)) { return 0, 0, false }   // (a device gone: frame_end finds out)
+		b := len(part) * size_of(Rect_Inst)
+		mem.copy(mapped.pData, raw_data(part), b)
 		r.ctx->Unmap(p.buf, 0)
+		uploaded += len(part)
+		bytes += b
 	}
 	for len(r.inst_pages) > pages && r.inst_pages[len(r.inst_pages) - 1].buf == nil { pop(&r.inst_pages) }
-	return true
+	return uploaded, bytes, true
 }
 
 // Binds the page of the frame's instances that holds `first`: its place in that page, and how many of the `count`
@@ -254,7 +263,9 @@ walk_draw :: proc(r: ^Renderer, s: ^D3d_Submit, slug: bool, first, count: int) {
 	if count <= 0 || (slug && !r.slug.ready) { return }
 	slug_select(r, slug)
 	d3d_dual_select(r, s, s.dual && !s.replacing && !slug)
+	if slug { r.stats.slug_insts += count }
 	if s.retained_vb {
+		r.stats.draw_calls += 1
 		r.ctx->DrawInstanced(QUAD_VERTICES, u32(count), 0, u32(first))
 		return
 	}
@@ -262,6 +273,7 @@ walk_draw :: proc(r: ^Renderer, s: ^D3d_Submit, slug: bool, first, count: int) {
 	for count > 0 {
 		at, n, ok := d3d_bind_page(r, s, first, count)
 		if !ok { return }
+		r.stats.draw_calls += 1
 		r.ctx->DrawInstanced(QUAD_VERTICES, u32(n), 0, u32(at))
 		first, count = first + n, count - n
 	}
@@ -338,6 +350,8 @@ bind_target :: proc(r: ^Renderer, f: Frame_Data, target: int) -> (ok: bool, size
 	if fault_hit(.Map) || hr_failed(r.ctx->Map(r.globals, 0, .WRITE_DISCARD, {}, &mapped)) { return false, {}, {} }   // (a device gone: frame_end finds out)
 	(^Globals)(mapped.pData)^ = target_globals(r, size, origin, space)
 	r.ctx->Unmap(r.globals, 0)
+	r.stats.const_bytes += size_of(Globals)
+	r.stats.upload_bytes += size_of(Globals)
 	vp := d3d11.VIEWPORT{0, 0, f32(size.x), f32(size.y), 0, 1}
 	r.ctx->RSSetViewports(1, &vp)
 	target_rtv := rtv

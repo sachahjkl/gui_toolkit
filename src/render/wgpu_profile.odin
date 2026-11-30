@@ -32,6 +32,7 @@ Wgpu_Prof :: struct {
 @(private)
 wprof_init :: proc(r: ^Renderer) -> bool {
 	g := &r.wg
+	if !g.can_timestamp { return false }
 	if g.pf.qs != nil { return g.pf.resolve != nil }
 	g.pf.slot = -1
 	g.pf.qs = wgpu.DeviceCreateQuerySet(g.device, &{label = "gpu time", type = .Timestamp, count = GPU_QUERY_FRAMES * WPROF_QUERIES})

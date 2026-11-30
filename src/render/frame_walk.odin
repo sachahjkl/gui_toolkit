@@ -52,6 +52,7 @@ walk_batch :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, b: Batch, bi: 
 		i32(clamp(clip.z - origin.x, 0, f32(size.x))), i32(clamp(clip.w - origin.y, 0, f32(size.y))),
 	}
 	if rc[2] <= rc[0] || rc[3] <= rc[1] { return }
+	r.stats.batches += 1
 	walk_bind(r, s, f, b, rc)
 	if b.app > 0 {
 		walk_draw_app(r, s, f, b)
