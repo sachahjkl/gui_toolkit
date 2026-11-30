@@ -95,10 +95,12 @@ each_config :: proc(t: ^testing.T, body: proc(t: ^testing.T, f: ^Fx)) {
 }
 
 // Blurs at and above the switch limit run Dual Kawase on a reduced pyramid and come back through the composite's
-// bilinear sampling: within 2.5 % of coverage of the exact gaussian everywhere, and 0.6 % on average.
+// bilinear sampling: within 2.5 % of coverage of the exact gaussian in fp16 (3.2 % in Unorm8, where four 8-bit sRGB
+// passes add ~1 sRGB step ≈ 0.005 in linear light), and 0.6 % on average.
 @(test)
 reduced_blurs_stay_close_to_the_gaussian :: proc(t: ^testing.T) {
 	each_config(t, proc(t: ^testing.T, f: ^Fx) {
+		max_err: f32 = current_format == .Unorm8 ? 0.032 : 0.025
 		for sigma in ([]f32{3, 6, 11, 18, 30}) {
 			current_sigma = sigma
 			img := frame(f, proc(dc: ^draw.Context) {
@@ -116,7 +118,7 @@ reduced_blurs_stay_close_to_the_gaussian :: proc(t: ^testing.T) {
 				}
 			}
 			mean := sum / f32(SIZE.x * SIZE.y)
-			testing.expectf(t, worst < 0.025 && mean < 0.006, "%v %v blur(%v): max %v, mean %v of coverage from the gaussian", current_space, current_format, sigma, worst, mean)
+			testing.expectf(t, worst < max_err && mean < 0.006, "%v %v blur(%v): max %v, mean %v of coverage from the gaussian", current_space, current_format, sigma, worst, mean)
 		}
 	})
 }

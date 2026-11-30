@@ -22,7 +22,7 @@ DPI_2X :: 192
 WARMUP_FRAMES :: 4
 DEFAULT_FRAMES :: 8
 
-Scene_Kind :: enum { Showcase, Rounded_Rects, Overdraw, Polygons }
+Scene_Kind :: enum { Showcase, Rounded_Rects, Overdraw, Polygons, Blur }
 
 Bench_Scene :: struct {
 	name: string,
@@ -39,6 +39,7 @@ SCENES := [?]Bench_Scene{
 	{"rounded_rects",  .Rounded_Rects, nil},
 	{"overdraw",       .Overdraw,      nil},
 	{"polygons",       .Polygons,      nil},
+	{"blur",           .Blur,          nil},
 }
 
 Row :: struct {
@@ -296,6 +297,17 @@ run_synthetic :: proc(sc: Bench_Scene, scale, frames: int, use_gpu: bool) -> (ro
 				draw.path_fill(dc, &p, col)
 				draw.path_stroke(dc, &p, 2 * s, {0.9, 0.95, 1, 1})
 			}
+		case .Blur:
+			// Rich background cards + two large frosted-glass backdrop panels (sigma 8 and 16 logical px: 16 and 32 px at 2x).
+			for i in 0 ..< 16 {
+				x := f32(20 + (i % 4) * 310) * s
+				y := f32(20 + (i / 4) * 170) * s
+				draw.rect(dc, {{x, y}, {x + 280 * s, y + 145 * s}}, {0.15 + f32(i % 4) * 0.12, 0.25 + f32(i / 4) * 0.1, 0.55, 1}, 12 * s)
+			}
+			f1 := [1]draw.Filter{draw.filter_blur(8 * s)}
+			draw.backdrop(dc, {{40 * s, 40 * s}, {620 * s, 680 * s}}, {16 * s, 16 * s, 16 * s, 16 * s}, f1[:])
+			f2 := [1]draw.Filter{draw.filter_blur(16 * s)}
+			draw.backdrop(dc, {{660 * s, 40 * s}, {1240 * s, 680 * s}}, {16 * s, 16 * s, 16 * s, 16 * s}, f2[:])
 		}
 		draw.end_frame(dc)
 		render.frame_end(r)

@@ -316,3 +316,27 @@ composite bilinear read, which both paths share when `scale < 1`):
     - `input_to_present_latency_is_measured_and_paced` (1 s continuous pointer motion): 50 frames, 50 presents, 50 shown (0 discarded, 0 missed), 50 JIT / 0 late, 50/50 latency samples recorded; stages p50: `wait` 0.00 ms, `work` 0.34 ms, `present` 0.50 ms, `scan` 6.15 ms, `total` p50 7.00 ms / p95 14.46 ms / max 15.65 ms (under one refresh).
     - Under heavy CPU load (load average 22.6): 52 frames, 52 presents, 52 shown, 49 JIT / 3 late, `work` p50 0.50 ms, `present` p50 5.77 ms, `scan` p50 9.78 ms, `total` p50 16.04 ms / p95 30.71 ms.
   - **Pending GPU measure:** Windows D3D11 + real Wayland/X11 GPU input-to-screen latency (`RENDER_PROBE` / `latency_summary`) on hardware (this server has no GPU).
+
+### Hardware GPU measures (NVIDIA GeForce RTX 4070 SUPER, Vulkan, driver 595.71.05)
+
+Headless offscreen `tk render_bench -gpu -frames:20` at 2x (2560x1440), before and after each step:
+
+| scene (2x) | base gpu_ms | +Step 2 (split) | +Step 3 (depth) | +Step 6 (uploads) | +Step 4 (text-cache) | total GPU | draw calls | steady upload |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| controls | 0.521 | 0.489 (-6%) | 0.461 (-12%) | 0.465 | **0.333** | **-36% (1.56x)** | 80 -> 14 | 201 KB -> 11 KB |
+| controls_glass | 0.362 | 0.316 (-13%) | 0.290 (-20%) | 0.295 | **0.162** | **-55% (2.23x)** | 83 -> 14 | 143 KB -> 11 KB |
+| settings | 0.397 | 0.330 (-17%) | 0.280 (-29%) | 0.285 | **0.151** | **-62% (2.63x)** | 157 -> 25 | 461 KB -> 1 KB |
+| graph | 0.613 | 0.575 (-6%) | 0.480 (-22%) | 0.479 | **0.333** | **-46% (1.84x)** | 124 -> 75 | 264 KB -> 14 KB |
+| themes | 0.379 | 0.357 (-6%) | 0.318 (-16%) | 0.316 | **0.179** | **-53% (2.12x)** | 101 -> 11 | 213 KB -> 4 KB |
+| rounded_rects | 0.375 | 0.208 (-45%) | 0.113 (-70%) | 0.113 | **0.114** | **-70% (3.29x)** | 1 -> 2 | 6 KB -> 512 B |
+| overdraw | 1.046 | 0.921 (-12%) | 0.156 (-85%) | 0.156 | **0.157** | **-85% (6.66x)** | 1 -> 2 | 5 KB -> 512 B |
+| polygons | 1.804 | 1.793 | 1.794 | 1.797 | 1.811 | 0% | 48 -> 48 | 289 KB -> 65 KB |
+
+Step 5 (Dual Kawase blur) on the `blur` scene (two frosted backdrop panels at sigma 8 and 16 logical px):
+
+| dpi | before filter_ms (total) | after Dual Kawase filter_ms (total) | filter speedup |
+|---|---:|---:|---:|
+| 1x (1280x720) | 0.134 ms (0.195 ms) | **0.042 ms** (0.101 ms) | **-69% (3.19x)** |
+| 2x (2560x1440) | 0.132 ms (0.307 ms) | **0.059 ms** (0.234 ms) | **-55% (2.24x)** |
+
+Every implemented step (1, 2, 3, 4, 5, 6, 8) delivers a measured GPU, bandwidth or latency win on real hardware and is merged; Step 7 (compute tiles) stays deferred because real showcase scenes have `cpts = 0`.
