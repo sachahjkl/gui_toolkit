@@ -90,6 +90,34 @@ the_handlers_of_a_file :: proc(t: ^testing.T) {
 	testing.expect(t, !has_icon, "a handler with no Icon key has no icon")
 }
 
+// Every file has a way to open: a type no application declares gets those of application/octet-stream, every file's
+// parent, last; the chooser lists every usable application a menu shows; an application chosen for a type ("Always use
+// for this type") becomes its default, even one whose entry does not list the type.
+@(test)
+any_file_has_handlers_and_a_chooser :: proc(t: ^testing.T) {
+	files := [?][2]string{
+		MIME_FILES[0], MIME_FILES[1],
+		{"sysdata/applications/editor.desktop", entry("Editor", "editor %f", "text/plain;")},
+		{"sysdata/applications/hex.desktop", entry("Hex", "hex %f", "application/octet-stream;")},
+		{"sysdata/applications/viewer.desktop", entry("Viewer", "viewer %f", "image/png;")},
+		{"sysdata/applications/hidden.desktop", entry("Hidden", "hidden %f", "text/plain;", "NoDisplay=true\n")},
+		{"sysdata/applications/vim.desktop", entry("Vim", "vim %F", "text/plain;", "Terminal=true\n")},
+	}
+	roots, base := roots_make(t, "any_file", files[:])
+	defer os.remove_all(base)
+	testing.expect_value(t, handler_ids(roots, "/x/notes.zzz"), "hex.desktop*")
+	testing.expect_value(t, handler_ids(roots, "/x/a.txt"), "editor.desktop*|hex.desktop|hidden.desktop")
+	testing.expect_value(t, handler_ids(roots, "/x/a.png"), "viewer.desktop*|hex.desktop")
+	db := mime_database(roots, context.temp_allocator)
+	apps := applications_of(&db, context.allocator)
+	defer handlers_destroy(apps)
+	testing.expect_value(t, ids_of(apps), "editor.desktop|hex.desktop|viewer.desktop")
+	testing.expect(t, default_write(roots, "text/plain", "viewer.desktop"), "mimeapps.list written")
+	testing.expect_value(t, handler_ids(roots, "/x/a.txt"), "viewer.desktop*|editor.desktop|hex.desktop|hidden.desktop")
+	data, _ := os.read_entire_file(fmt.tprintf("%s/config/mimeapps.list", base), context.temp_allocator)
+	testing.expect_value(t, string(data), "[Added Associations]\ntext/plain=viewer.desktop;\n\n[Default Applications]\ntext/plain=viewer.desktop;\n")
+}
+
 // mimeapps.list as the MIME Applications specification orders it: a level removes only for the levels after it, a
 // desktop's own list gives defaults only, an association of the system's data does not reach an entry the user's data
 // has, and with no [Default Applications] the most preferred application is the default.

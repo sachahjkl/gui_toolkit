@@ -26,6 +26,7 @@ import "core:strings"
 import "core:sync"
 import "core:sys/linux"
 import "../ascii"
+import "../fsx"
 import i18n "../i18n"
 import "../platform"
 
@@ -133,6 +134,56 @@ handler_icon_native :: proc(icon: string, size: int, allocator: runtime.Allocato
 }
 
 @(private)
+applications_native :: proc(allocator: runtime.Allocator) -> []Handler {
+	sync.mutex_guard(&mime_cache.mutex)
+	return applications_of(mime_cache_get(&mime_cache, xdg_roots()), allocator)
+}
+
+// The applications a person can choose for any file: the usable entries a menu shows, by name.
+@(private)
+applications_of :: proc(db: ^Mime_Database, allocator: runtime.Allocator) -> []Handler {
+	list := make([dynamic]App_Entry, context.temp_allocator)
+	for _, e in db.apps { if e.usable && e.listed { append(&list, e) } }
+	slice.sort_by(list[:], proc(a, b: App_Entry) -> bool {
+		la, lb := ascii.lower(a.name, context.temp_allocator), ascii.lower(b.name, context.temp_allocator)
+		return la < lb || la == lb && a.id < b.id
+	})
+	out := make([]Handler, len(list), allocator)
+	for e, i in list { out[i] = handler_clone(e.id, e.name, e.icon, false, allocator) }
+	return out
+}
+
+@(private)
+set_default_handler_native :: proc(path, id: string) -> bool {
+	roots := xdg_roots()
+	mime: string
+	{
+		sync.mutex_guard(&mime_cache.mutex)
+		mime = strings.clone(mime_of_file(mime_cache_get(&mime_cache, roots), path), context.temp_allocator)
+	}
+	return default_write(roots, mime, id)
+}
+
+// Writes `id` as the default of `mime` in the person's mimeapps.list (the first configuration root), and among its added
+// associations: an application whose entry does not list the type becomes one of its handlers, and so its default
+// (mime_default takes an associated one only). Written in one rename: another program reads the file at any time.
+@(private)
+default_write :: proc(roots: Xdg_Roots, mime, id: string) -> bool {
+	if len(roots.config) == 0 || mime == "" || id == "" { return false }
+	path := strings.concatenate({roots.config[0], "/mimeapps.list"}, context.temp_allocator)
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil && os.exists(path) { return false }
+	text := mimeapps_with_id(string(data), "[Added Associations]", mime, id, true)
+	text = mimeapps_with_default(text, mime, id, true)
+	if !ensure_dir(roots.config[0]) { return false }
+	return fsx.write_atomic(path, transmute([]byte)text)
+}
+
+// Linux has no dialog of its own: the toolkit's chooser lists applications().
+@(private)
+open_with_dialog_native :: proc(path: string) -> bool { return false }
+
+@(private)
 open_with_native :: proc(path: string, id: string) -> bool {
 	args: []string
 	ok: bool
@@ -150,6 +201,7 @@ App_Entry :: struct {
 	mimes:  []string,
 	level:  int,    // the index in mime_levels of the applications/ folder it is in
 	usable: bool,   // an application that can open a file here
+	listed: bool,   // a menu shows it (not NoDisplay): the chooser of every application lists it
 }
 
 // What one mimeapps.list says: by MIME type, the desktop file ids of each group, in the file's order.
@@ -472,7 +524,9 @@ mime_of_name :: proc(db: ^Mime_Database, name: string) -> string {
 	return best
 }
 
-// `mime` and the types it is a kind of (mime/subclasses, and text/plain for text/*), nearest first.
+// `mime` and the types it is a kind of (mime/subclasses, and text/plain for text/*), nearest first, then
+// application/octet-stream: every file is bytes (shared-mime-info), so an application for any file is offered last. Not
+// for a folder (inode/*): it is no file of bytes.
 @(private)
 mime_family :: proc(db: ^Mime_Database, mime: string) -> []string {
 	out := make([dynamic]string, context.temp_allocator)
@@ -481,8 +535,11 @@ mime_family :: proc(db: ^Mime_Database, mime: string) -> []string {
 		if ps, ok := db.parents[out[i]]; ok { for p in ps { if !slice.contains(out[:], p) { append(&out, p) } } }
 	}
 	if strings.has_prefix(mime, "text/") && !slice.contains(out[:], "text/plain") { append(&out, "text/plain") }
+	if !strings.has_prefix(mime, "inode/") && !slice.contains(out[:], OCTET_STREAM) { append(&out, OCTET_STREAM) }
 	return out[:]
 }
+
+@(private = "file") OCTET_STREAM :: "application/octet-stream"
 
 // How deep the folders under applications/ are read. Ids with a folder are one or two deep (kde4-okular.desktop); the
 // limit and the folders already read stop a link that loops (x -> ..).
@@ -527,6 +584,7 @@ app_entry_read :: proc(id, file, text: string, allocator: runtime.Allocator) -> 
 	e.icon = value(text, "Icon", allocator)
 	e.mimes = split_list(value(text, "MimeType", allocator), allocator)
 	_, exec_valid := exec_expand(e.exec, "/", e.name, e.icon, file, context.temp_allocator)
+	e.listed = value(text, "NoDisplay", context.temp_allocator) != "true"
 	e.usable = value(text, "Type", context.temp_allocator) == "Application" && value(text, "Hidden", context.temp_allocator) != "true" &&
 		value(text, "Terminal", context.temp_allocator) != "true" && exec_valid && e.name != ""
 	return e

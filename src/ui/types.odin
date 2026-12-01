@@ -523,6 +523,7 @@ State :: struct {
 	tab_skip:     int,
 	views:        ^Views,                // its Views: set_views' (the program's), else &own_views (state_views)
 	own_views:    Views,                 // made at its first use, destroyed with the State
+	open_with_chooser: ^Open_With,        // the chooser of "Open with" open in this window, built by end_build (open_with.odin)
 	views_attached: [dynamic]^Views,     // the Views whose views this State builds at the end of its builds (views.odin)
 	views_frame_build: u64,              // the build whose views_frame built the internal windows (end_build does not)
 	views_space_stack: [dynamic]bool,    // views_frame and views_dock being built: did each push the content's box?

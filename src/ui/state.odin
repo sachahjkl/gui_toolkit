@@ -404,6 +404,8 @@ end_build :: proc() {
 	assert(len(s.parent_stack) == 0 && len(s.popup_stack) == 0 && len(s.modal_stack) == 0, "ui: a view's build left a scope open")
 	// (keys held for the file browser that no build of it took, a browser that closed or moved: the frame ends with them)
 	overlay_release_keys(s, .File_Dialog)
+	open_with_chooser_build(s)   // ("Choose an application…": over the views' dialogs, the file browser's among them)
+	assert(len(s.parent_stack) == 0 && len(s.popup_stack) == 0 && len(s.modal_stack) == 0, "ui: the chooser left a scope open")
 	text_reveal_build(s)   // (over the page and its dialogs, under the toasts and the menus)
 	toasts_build()   // (over everything the program built, under its menus)
 	// (the debug window's key, after every reader of keys: a program's own shortcut on the same chord wins. debug_hook.odin)

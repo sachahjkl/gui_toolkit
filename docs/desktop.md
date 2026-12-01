@@ -322,6 +322,18 @@ an `id` and a `name` for a menu, and `icon`, where its icon is; free the list wi
 `open_with(path, id)` opens the file with one of them. The system's default application is `platform.open_path`.
 `ui.Open_With` builds the submenu ([menus.md](menus.md#open-with)).
 
+A file of a type no application declares still opens: "Choose an application…" lists every application, or shows the
+system's dialog.
+
+- `applications()` lists every application a person can choose, by name: on Linux the usable desktop entries a menu
+  shows (not `NoDisplay`). Empty on Windows and elsewhere. It reads files: call it on a worker.
+- `set_default_handler(path, id)` makes `id` the application of the type of the file at `path`: on Linux the person's
+  `mimeapps.list` gets it first in `[Default Applications]` and in `[Added Associations]` (`mimeapps_with_id`), so an
+  application whose entry does not list the type becomes its default. False on Windows, whose dialog keeps the choice.
+- `open_with_dialog(path)` shows the system's "Open with" dialog where there is one (`OPEN_WITH_DIALOG`: Windows,
+  `SHOpenWithDialog` with "Always use this app"; it opens the file itself). It blocks until the dialog closes: call it
+  on a worker. False elsewhere.
+
 `handler_icon(h, size)` reads a handler's icon, about `size` pixels square: on Linux the desktop entry's `Icon` key in
 the person's icon theme (`theme_icon`), on Windows the shell's icon location of the handler
 (`IAssocHandler.GetIconLocation`, "file,index", drawn by `SHDefExtractIconW`). ok is false when it has none, and
@@ -339,7 +351,8 @@ reads the system's files the first time a type is asked: call it on a worker and
   A level's `mimeapps.list` adds and removes associations for itself and the levels after it; its
   `<desktop>-mimeapps.list` (each name of `$XDG_CURRENT_DESKTOP`, in lower case) gives defaults only. The default of a type
   is the first `[Default Applications]` entry, level by level, that is associated with the type; else the most preferred
-  application of the type. The type comes before its parents. The id is the desktop file id
+  application of the type. The type comes before its parents, and `application/octet-stream` comes last for every file
+  that is not a folder: shared-mime-info makes it the parent of every type of file. The id is the desktop file id
   (`org.gnome.TextEditor.desktop`). `open_with` runs its `Exec` line, the field codes replaced (`exec_expand`), with
   `platform.launch_detached`. What was read stays in a cache of the process until a file or a folder read changes (one
   `statx` each: under 1 ms for 83 entries in 9 data directories, against 10 to 16 ms to read everything again in a debug
