@@ -310,6 +310,24 @@ control_height :: proc() -> f32 { return math.round(dense(font_size() * CONTROL_
 // A quiet button's words, of the font size.
 @(private = "file") BUTTON_QUIET_SCALE :: 0.9
 
+// The padding at a button's two ends and what the gap between its glyph and its words gains, by the rules of rounded
+// ends (spacing.md): the glyph's end concentric with it, the words' end given back what its round takes, the gap the one
+// seen between the glyph and the capitals. `pad` is the toolkit's padding, `height` the control's, `radius` its
+// corners', `line` and `cap` its words' line and capitals, `text_pad` the words' own padding, `cell` the glyph's
+// cell (0: no glyph) and `icon` the glyph's size in it. With no words, both ends are the padding (an icon button keeps
+// its shape).
+@(private = "file")
+button_ends :: proc(pad, height, radius, line, cap, text_pad, cell, icon: f32, has_text: bool) -> (lead, trail, gap: f32) {
+	if !has_text || pad <= 0 { return pad, pad, 0 }
+	trail = math.round(pad + round_end_edge(radius, height * 0.5))
+	if cell <= 0 { return trail, trail, 0 }
+	lead = math.round(concentric_end_inset(height, cell))
+	// (what is there already: the glyph's cell's blank beside the icon, and the words' own padding)
+	have := (cell - min(icon, cell)) * 0.5 + text_pad
+	gap = math.round(max(0, icon_gap((height - line) * 0.5, pad, line, cap) - have))
+	return
+}
+
 @(private = "file")
 button_row :: proc(id, text, icon: string, face: Button_Face, o: Button_Options) -> (sig: Signal) {
 	s := gs()
@@ -317,12 +335,14 @@ button_row :: proc(id, text, icon: string, face: Button_Face, o: Button_Options)
 	// (what the caller's `next` says of the words: they are a box in the row, which `next` does not reach)
 	m := s.has_next ? s.next_mod : Style_Mod{}
 	pad := em * BUTTON_PAD_EM
-	if _, given := m.text_pad.?; given { pad = 0 }
+	// (the rules of rounded ends apply to the toolkit's own padding: one the caller gives is kept as given)
+	own_pad := true
+	if _, given := m.text_pad.?; given { pad, own_pad = 0, false }
 	w := o.width != {} ? o.width : m.width.? or_else {}
 	if w.kind == .Text {   // its words' width and this much on each side: the padding, the row as wide as what is in it
 		// (the row's border is inside that much: a row as wide as its children counts it on each side)
 		pad = max(0, w.value - max(1, math.round(s.scale)))
-		w = {}
+		w, own_pad = {}, false
 	}
 	if w.kind == .Children_Sum { w = {} }
 	words_size := m.font_size.? or_else em
@@ -357,6 +377,12 @@ button_row :: proc(id, text, icon: string, face: Button_Face, o: Button_Options)
 	s.next_mod.width = w == {} ? children_sum() : w
 	s.next_mod.height = h
 	if s.next_mod.radius == nil { s.next_mod.radius = em * shape_of(face == .Row ? Shape_Role.Row : Shape_Role.Control) }
+	lead, trail, gap := pad, pad, f32(0)
+	if own_pad && face != .Row {
+		cap := font.metrics(s.fonts, words_font, words_size).cap_height
+		has_glyph := icon != "" || o.busy
+		lead, trail, gap = button_ends(pad, line, s.next_mod.radius.? or_else 0, lh, cap, m.text_pad.? or_else top_style().text_pad, has_glyph ? em * BUTTON_GLYPH_EM : 0, em, text != "")
+	}
 	ink := face == .Ghost ? button_ink(o.intent) : nil
 	fg := m.fg
 	if fg == nil { fg = ink }
@@ -378,7 +404,7 @@ button_row :: proc(id, text, icon: string, face: Button_Face, o: Button_Options)
 		row_elide := face == .Row   // (a navigation or list row stays one sleek line: elides with "…" + tooltip)
 		label_fills := row_elide && wide && (align == .Left || (icon == "" && !o.busy))
 		// (the padding stays in a width too small: the words wrap or elide, they are never against the edge)
-		if pad > 0 { spacer(px(pad)) }
+		if lead > 0 { spacer(px(lead)) }
 		if wide && !label_fills && align != .Left { spacer(fill()) }
 		glyph_w: f32 = 0
 		if o.busy {
@@ -395,6 +421,7 @@ button_row :: proc(id, text, icon: string, face: Button_Face, o: Button_Options)
 			next({width = px(glyph_w), height = glyph_h, font = o.icon_font != 0 ? o.icon_font : s.icon_font, text_align = .Center, fg = o.icon_color != nil ? o.icon_color : ink})
 			build_box({.Draw_Text, .No_Text_Trunc}, fmt.tprintf("%s###ico", icon))
 		}
+		if glyph_w > 0 && gap > 0 { spacer(px(gap)) }
 		// Non-row buttons never cut their words: they grow, or wrap onto more lines when narrow, keeping single-line
 		// vertical padding so wrapped text never sits flush against the pill edges. A .Row stays one sleek line and
 		// truncates with "…", showing its full words in a tooltip on hover (plus text_reveal on clicking "…").
@@ -422,12 +449,12 @@ button_row :: proc(id, text, icon: string, face: Button_Face, o: Button_Options)
 			if tooltip() { tooltip_text(text_shown(text)) }
 		}
 		if wide && !label_fills && align != .Right { spacer(fill()) }
-		if pad > 0 { spacer(px(pad)) }
+		if trail > 0 { spacer(px(trail)) }
 		// A width given in pixels is a least: the button grows to its words on one line when they need more. (A share of
 		// the row (fill) gives way to what is beside it; its words wrap or elide then.)
 		if w.kind == .Pixels && !row_elide {
 			border := 2 * max(1, math.round(s.scale))
-			b.pref[.X].value = max(w.value, math.ceil(2 * pad + glyph_w + label.text_dim.x + 2 * label.text_pad + border))
+			b.pref[.X].value = max(w.value, math.ceil(lead + trail + glyph_w + (glyph_w > 0 ? gap : 0) + label.text_dim.x + 2 * label.text_pad + border))
 		}
 	}
 	return
@@ -438,8 +465,12 @@ button_row :: proc(id, text, icon: string, face: Button_Face, o: Button_Options)
 button_width :: proc(text: string, glyph := false) -> f32 {
 	st := top_style()
 	em := st.font_size
-	w := 2 * em * BUTTON_PAD_EM + text_width(st.font, em, display_part(text)) + 2 * st.text_pad + 2 * max(1, math.round(gs().scale))
-	if glyph { w += em * BUTTON_GLYPH_EM }
+	s := gs()
+	line := dense(em * CONTROL_HEIGHT_EM)
+	m := font.metrics(s.fonts, st.font, em)
+	cell := glyph ? em * BUTTON_GLYPH_EM : 0
+	lead, trail, gap := button_ends(em * BUTTON_PAD_EM, line, em * shape_of(.Control), math.ceil(m.line_height), m.cap_height, st.text_pad, cell, em, text != "")
+	w := lead + trail + cell + gap + text_width(st.font, em, display_part(text)) + 2 * st.text_pad + 2 * max(1, math.round(s.scale))
 	return math.ceil(w)
 }
 

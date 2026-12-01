@@ -113,3 +113,8 @@ card_box :: proc() -> ^Box {
 	s := gs()
 	return len(s.card_stack) > 0 ? s.card_stack[len(s.card_stack) - 1] : nil
 }
+
+// The gap seen between an icon and its words in a control padded `pad_y` above and below its line and `pad_x` at its
+// ends: the ends' padding less the blank a line of `line` has above and below its capitals (`cap` tall), never less
+// than the vertical padding (spacing.md, "Rounded ends").
+icon_gap :: proc(pad_y, pad_x, line, cap: f32) -> f32 { return max(pad_y, pad_x - (line - cap) * 0.5) }

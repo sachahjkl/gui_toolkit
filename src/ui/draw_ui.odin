@@ -219,6 +219,19 @@ box_drawn_radii :: proc(s: ^State, b: ^Box) -> (radii: [4]f32) {
 // and the gap between them is `inset` all along. Past the outer radius, the inner corner is square.
 concentric_radius :: proc(outer, inset: f32) -> f32 { return max(outer - inset, 0) }
 
+// What a round end of radius `radius` takes from text at it, over a control `half_height` from its middle to its top:
+// a quarter circle leaves r * (1 - pi/4) of the width out on average over the height, scaled by r / half_height so that
+// a small corner takes almost nothing (spacing.md, "Rounded ends"). Added to the padding on the text's side.
+round_end_edge :: proc(radius, half_height: f32) -> f32 {
+	if half_height <= 0 || radius <= 0 { return 0 }
+	r := min(radius, half_height)
+	return r * (1 - math.PI / 4) * r / half_height
+}
+
+// The padding at an end that makes an item of `item` concentric with a control `height` tall: as far from the end as
+// from the top and the bottom (spacing.md, "Rounded ends").
+concentric_end_inset :: proc(height, item: f32) -> f32 { return max(0, (height - item) * 0.5) }
+
 // A control of `size` in corner `c` of `outer` (drawn with corners of `outer_radius`), `inset` from both edges that meet
 // there: the same margin from the side and from the top or bottom. `radius`: its corner there, concentric with `outer`'s.
 corner_place :: proc(outer: Rect, outer_radius: f32, c: Corner, size: Vec2, inset: f32) -> (r: Rect, radius: f32) {

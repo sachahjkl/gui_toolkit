@@ -168,6 +168,12 @@ Every gap and inset of a page is a step of one scale ([spacing.md](../src/md/fea
 `GROUP_GAP`, `ITEM_GAP`, `LINE_GAP`, `ICON_GAP`, `CONTROL_GAP`, `TOOL_GAP`, `INNER_PAD`. `ui.space(step)` is a spacer of
 that many font sizes, on whole pixels. A program uses the roles, never values of its own.
 
+A control rounded at its ends places what is at them by three rules ([spacing.md](../src/md/features/spacing.md),
+"Rounded ends"), which `ui.button` and `ui.pill` follow and a program's own control can too:
+`ui.concentric_end_inset(height, item)` (an icon at an end, as far from it as from the top and the bottom),
+`ui.round_end_edge(radius, half_height)` (what a round end takes from text at it, added to the padding) and
+`ui.icon_gap(pad_y, pad_x, line, cap)` (the gap seen between an icon and the capitals of its words).
+
 `if ui.card("Title", icon) { ... }` is a panel whose content sits `CARD_PAD` from its four edges; nothing follows it, the
 page puts `GROUP_GAP` or `ITEM_GAP` between two cards. `if ui.list_card("###id") { if ui.card_row("###a") { ... } }` is
 a card of rows split by hairlines, each row `ROW_PAD` above and below, its first and last rows `CARD_PAD` from its edges.

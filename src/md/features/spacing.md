@@ -101,6 +101,26 @@ It is the author's, not the users': Ctrl+Alt+Shift+W toggles it, in a build with
 (`Overlay.setShowDebugBorders`). A gap is drawn across its whole parent: it has no size across the parent's axis, and
 the room it makes is the parent's width (or height).
 
+## Rounded ends
+
+A control rounded at its ends (a button, a pill) loses room at them: its end cap eats into what sits there. Three rules,
+from a study of pill buttons (Diego Haz), keep its contents where the eye expects them. They apply when the control's
+padding is the toolkit's own; a width or padding the caller gives is kept as given.
+
+- **An icon at an end is concentric with it** (`concentric_end_inset`): the icon is as far from the end as from the top
+  and the bottom. With the pad px and the glyph's cell, the icon's side gets `(height - cell) / 2` instead of px. The
+  rule of nested corners (`concentric_radius`: inner radius = outer radius - padding) applied to a round end.
+- **Text at an end gets back what the round end takes** (`round_end_edge`): `r * (1 - pi/4) * r / (height / 2)` more
+  than px. A quarter circle of radius r leaves `r * (1 - pi/4)` of the width out on average over the height; the factor
+  `r / (height / 2)` brings it to almost nothing for a square-ish theme, whose corners take nothing.
+- **The gap between an icon and its words is what is seen** (`icon_gap`): `max(py, px - (line - cap) / 2)`. A line
+  of text has blank above and below its capitals; the gap counts the capitals' height, not the line's, and is never
+  less than the vertical padding py.
+
+Refused from the same study: a height of `2 py + 1 line` and an icon of one line's height. `CONTROL_HEIGHT_EM` keeps every
+control of a row as tall as the others, and the glyph's cell is the toolkit's. The badge is a count: one digit is a
+circle, its ends are its whole shape.
+
 ## Subtle points
 
 - The steps are rounded to whole pixels where they are used (`space`), never in the constants: a scale multiplied

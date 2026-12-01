@@ -10,6 +10,7 @@ package ui
 import "core:fmt"
 import "core:math"
 import "../draw"
+import "../font"
 
 Pill_Options :: struct {
 	mono: bool,   // its words in the monospace face (a version, a hash)
@@ -19,6 +20,11 @@ Pill_Options :: struct {
 @(private = "file") PILL_INK_LIGHT :: 0.25
 @(private = "file") PILL_WASH :: 0.16
 @(private = "file") PILL_LINE :: 0.55
+// Its padding at the ends, in em, before the rules of rounded ends (spacing.md); its icon's cell and size, its words' size.
+@(private = "file") PILL_PAD_EM :: 0.65
+@(private = "file") PILL_ICON_CELL_EM :: 1.1
+@(private = "file") PILL_ICON_EM :: 0.85
+@(private = "file") PILL_TEXT_EM :: 0.88
 
 // A pill of colour `c` (`icon` "": none). Its height is the text's line (dense), its width its words'. It takes no press.
 pill :: proc(id, text, icon: string, c: Color, o := Pill_Options{}) {
@@ -31,15 +37,25 @@ pill :: proc(id, text, icon: string, c: Color, o := Pill_Options{}) {
 	a11y_default(b, {role = .Label, name = text})
 	push_parent(b)
 	defer pop_parent()
-	spacer(px(math.round(em * 0.6)))
+	// (the rules of rounded ends: the icon concentric with its end, the words' end given back what the round takes, the
+	// gap the one seen between the icon and the capitals)
+	text_font := o.mono ? mono_font() : top_style().font
+	tm := font.metrics(gs().fonts, text_font, em * PILL_TEXT_EM)
+	line := math.ceil(tm.line_height)
+	pad := em * PILL_PAD_EM
+	words_end := math.round(pad + round_end_edge(h * 0.5, h * 0.5))
 	if icon != "" {
-		next({width = px(math.round(em * 1.1)), height = pct(1), font = lucide_icons(), font_size = em * 0.85, fg = ink, text_align = .Center, text_pad = 0})
+		cell, size := math.round(em * PILL_ICON_CELL_EM), em * PILL_ICON_EM
+		spacer(px(math.round(concentric_end_inset(h, cell))))
+		next({width = px(cell), height = pct(1), font = lucide_icons(), font_size = size, fg = ink, text_align = .Center, text_pad = 0})
 		a11y({ignore = true})
 		build_box({.Draw_Text, .No_Text_Trunc}, fmt.tprintf("%s###icon", icon))
-		spacer(px(math.round(em * 0.3)))
+		spacer(px(math.round(max(0, icon_gap((h - line) * 0.5, pad, line, tm.cap_height) - (cell - size) * 0.5))))
+	} else {
+		spacer(px(words_end))
 	}
-	next({width = text_size(0), height = pct(1), fg = ink, text_pad = 0, font = o.mono ? mono_font() : nil, font_size = em * 0.88})
+	next({width = text_size(0), height = pct(1), fg = ink, text_pad = 0, font = o.mono ? mono_font() : nil, font_size = em * PILL_TEXT_EM})
 	a11y({ignore = true})
 	build_box({.Draw_Text, .No_Text_Trunc}, fmt.tprintf("%s###text", text))
-	spacer(px(math.round(em * 0.7)))
+	spacer(px(words_end))
 }
