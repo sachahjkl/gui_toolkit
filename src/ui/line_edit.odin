@@ -22,6 +22,9 @@ Line_Edit :: struct {
 	group:      Edit_Kind,    // what the last recorded edit was: consecutive typing is one undo step
 	group_ms:   f64,
 	word:       Word_Drag,    // the word a double click took, while its button is held
+	glide:      Caret_Glide,  // the caret's motion to its place (caret_motion.odin)
+	gliding:    bool,         // it moved at the last draw: the next build asks for a frame
+	glide_seen: int,          // the caret's index at the last build: a change starts a motion
 }
 
 // A double click takes a word; until the button goes up the selection goes on by words from it, and a frame made
@@ -181,6 +184,7 @@ Edit_Result :: struct {
 }
 
 Line_Edit_Draw :: struct {
+	field:       ^Line_Edit,   // its caret's motion is written back
 	text:        string,
 	placeholder: string,
 	placeholder_focused: bool,   // the placeholder shows under the caret too (Line_Edit_Options)
@@ -296,9 +300,17 @@ line_edit_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 		}
 	}
 	draw.text(dc, b.font, b.font_size, {x0, baseline}, b.text_color, d.text)
-	if d.focused && d.caret_on {
-		cx := math.round(x0 + font.x_from_index(s.fonts, b.font, b.font_size, d.text, d.cursor))
-		draw.rect(dc, {{cx, cy - m.line_height * 0.5}, {cx + max(1, math.round(b.font_size / CARET_WIDTH_DIVISOR)), cy + m.line_height * 0.5}}, d.caret)
+	if d.focused && (d.caret_on || (d.field != nil && d.field.gliding)) {
+		// (in the text's coordinates, from x0: a scroll of the field moves the text, the caret does not glide for it)
+		cx := math.round(font.x_from_index(s.fonts, b.font, b.font_size, d.text, d.cursor))
+		at := Rect{{cx, cy - m.line_height * 0.5 - b.rect.min.y}, {cx + max(1, math.round(b.font_size / CARET_WIDTH_DIVISOR)), cy + m.line_height * 0.5 - b.rect.min.y}}
+		shape := caret_shape_of(at)
+		if d.field != nil {
+			moving: bool
+			shape, moving = caret_glide(&d.field.glide, at, s.time_ms, caret_feel(s))
+			d.field.gliding = moving
+		}
+		caret_draw(dc, shape, {math.round(x0), b.rect.min.y}, d.caret)
 	}
 }
 
@@ -544,6 +556,10 @@ line_edit :: proc(id: string, f: ^Line_Edit, o := Line_Edit_Options{}) -> (res: 
 		d.placeholder, d.placeholder_focused = strings.clone(o.placeholder, frame_allocator()), o.placeholder_focused
 		d.cursor, d.mark, d.scroll_x = cursor, mark, f.scroll_x
 		d.focused = focused
+		d.field = f
+		// (a draw cannot ask for frames: the build that moves the caret, and each build while it glides, asks)
+		if f.gliding || cursor != f.glide_seen { keep_animating() }
+		f.glide_seen = cursor
 		since := now - f.edited_ms
 		d.caret_on = !s.inactive && (since < CARET_SOLID_MS || (int(since) / CARET_BLINK_MS) % 2 == 0)
 		d.selection = color("selection")

@@ -67,6 +67,9 @@ Text_Edit :: struct {
 	rects_ok:   bool,
 	built:      u64,       // the build that last made it: the rects are of an editor still there
 	word:       Word_Drag, // the word a double click took, while its button is held
+	glide:      Caret_Glide, // the caret's motion to its place (caret_motion.odin)
+	gliding:    bool,      // it moved at the last draw: the next build asks for a frame
+	glide_seen: int,       // the caret's index at the last build: a change starts a motion
 }
 
 // The caret and the other end of the selection of a text_edit as last drawn, in window coordinates (a line-tall bar
@@ -372,7 +375,17 @@ text_edit_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 			draw.text(dc, b.font, b.font_size, {math.round(text_x0), math.round(y + baseline_off)}, b.text_color, line_text)
 		}
 	}
-	if d.focused && d.caret_on { draw.rect(dc, caret_rect, d.caret) }
+	if d.focused && (d.caret_on || (d.area != nil && d.area.gliding)) {
+		// (in the content's coordinates: a scroll moves the text, the caret does not glide for it)
+		origin := Vec2{text_x0, top}
+		shape := caret_shape_of({caret_rect.min - origin, caret_rect.max - origin})
+		if d.area != nil {
+			moving: bool
+			shape, moving = caret_glide(&d.area.glide, {caret_rect.min - origin, caret_rect.max - origin}, s.time_ms, caret_feel(s))
+			d.area.gliding = moving
+		}
+		caret_draw(dc, shape, origin, d.caret)
+	}
 	draw.pop_clip(dc)
 
 	// scrollbars: the toolkit's (scrollbar_paint), at the editor's place: it scrolls itself
@@ -916,6 +929,9 @@ edit_fill_draw :: proc(e: ^Edit_Build, content: Vec2, placeholder: string, mono:
 	d.cursor, d.mark, d.upstream, d.scroll = a.cursor, a.mark, a.upstream, a.scroll
 	d.focused = res.focused
 	since := e.now - a.edited_ms
+	// (a draw cannot ask for frames: the build that moves the caret, and each build while it glides, asks)
+	if a.gliding || a.cursor != a.glide_seen { keep_animating() }
+	a.glide_seen = a.cursor
 	d.caret_on = !s.inactive && (since < CARET_SOLID_MS || (int(since) / CARET_BLINK_MS) % 2 == 0)
 	d.gutter, d.pad, d.line_h = gutter, pad, lh
 	d.selection = color("selection")

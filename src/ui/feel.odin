@@ -28,6 +28,8 @@ Feel :: struct {
 	key_repeat_delay_ms: int,   // a held key repeats after this long, where the system leaves it to the program and does not say (Wayland). 600
 	key_repeat_rate:     int,   // then this many times a second, likewise. 25
 	fling_stop_speed:    f32,   // a fling of the finger is over under this speed, pixels per second (platform.touch_fling). 20
+	caret_motion:        Caret_Motion,   // how a caret goes to its new place (caret_motion.odin). Glide
+	caret_ms:            int,   // and in how long; 0: it jumps. 90
 }
 
 FEEL_DEFAULT :: Feel{
@@ -49,6 +51,8 @@ FEEL_DEFAULT :: Feel{
 	key_repeat_delay_ms = 600,
 	key_repeat_rate     = 25,
 	fling_stop_speed    = 20,
+	caret_motion        = .Glide,
+	caret_ms            = 90,
 }
 
 // Least values that keep each one working: an undo history of one step, a zoom that still grows, a repeat that is not every

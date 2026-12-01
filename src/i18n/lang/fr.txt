@@ -975,6 +975,33 @@ fr Neutre
 en Forest
 fr Forêt
 
+en Caret
+fr Caret
+
+en Caret motion
+fr Mouvement du caret
+
+en How the caret goes to its new place: at once, gliding, with a little spring, or stretching along the way.
+fr Comment le caret rejoint sa nouvelle place : d'un coup, en glissant, avec un petit rebond, ou en s'étirant en chemin.
+
+en None
+fr Aucune
+
+en Glide
+fr Glissement
+
+en Spring
+fr Rebond
+
+en Trail
+fr Traînée
+
+en Caret motion time
+fr Durée du mouvement du caret
+
+en How long the caret takes to reach its new place. 0: it jumps.
+fr Le temps que met le caret à rejoindre sa nouvelle place. 0 : il saute.
+
 en The system's title bar
 fr La barre de titre du système
 
@@ -1104,9 +1131,6 @@ fr Courbe de mélange
 en How a letter's colour meets its background. None: as the blending space does. sRGB: in linear light, as Chromium on Windows. Power: through the gamma above, as Chromium on Linux.
 fr La rencontre de la couleur d'une lettre et de son fond. Aucune : comme le fait l'espace de mélange. sRGB : en lumière linéaire, comme Chromium sous Windows. Puissance : par le gamma ci-dessus, comme Chromium sous Linux.
 
-en None
-fr Aucune
-
 en Power
 fr Puissance
 
@@ -1205,9 +1229,6 @@ fr Si un cran de la molette glisse ou saute. Suivre : comme les animations.
 
 en Follow
 fr Suivre
-
-en Glide
-fr Glissement
 
 en How long a glide lasts. 0: a jump.
 fr La durée d'un glissement. 0 : un saut.

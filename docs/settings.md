@@ -38,6 +38,8 @@ names every standard preference.
 | `appearance.rounding` | 1 | 0 to 2 | `ui.set_rounding` |
 | `appearance.corner_smoothing` | 1 | 0 to 1 | `render.set_corner_smoothing` |
 | `appearance.animations` | `system` | `system`, `on`, `off` | `ui.set_animations` |
+| `appearance.caret.motion` | `glide` | `none`, `glide`, `spring`, `trail` | `ui.Feel.caret_motion` |
+| `appearance.caret.duration` | `90` | 0 to 400 ms | `ui.Feel.caret_ms` |
 | `appearance.diagram_theme` | `program` | `program`, `light`, `dark`, `neutral`, `forest` | `ui.set_diagram_theme` |
 
 ## Window (`Appearance`)

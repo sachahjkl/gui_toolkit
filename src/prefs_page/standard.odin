@@ -99,6 +99,10 @@ PROSE_FONT_PREF :: "appearance.text.prose_font"
 EMOJI_FONT_PREF :: "appearance.text.emoji_font"
 FRAME_RATE_PREF :: "rendering.frame_rate"
 ROWS_ZEBRA_PREF :: "appearance.rows.zebra"
+// The caret's motion and its time (ui.Feel.caret_motion, caret_ms).
+CARET_MOTION_PREF :: "appearance.caret.motion"
+CARET_DURATION_PREF :: "appearance.caret.duration"
+@(private = "file", rodata) CARET_TAGS := [?]string{"cursor", "smooth", "animation", "caret"}
 // The diagrams' theme (ui.Diagram_Theme): as the program, or one of Mermaid's on its own background.
 DIAGRAM_THEME_PREF :: "appearance.diagram_theme"
 ROWS_RULES_PREF :: "appearance.rows.rules"
@@ -124,6 +128,8 @@ FONT_SIZE_MAX :: 24
 @(private = "file", rodata) SMOOTH_CHOICES := [?]string{"follow", "on", "off"}
 @(private = "file", rodata) CURVE_CHOICES := [?]string{"impulse", "ease_out", "exponential"}
 @(private = "file", rodata) SCROLLBAR_SIZE_CHOICES := [?]string{"thin", "wide"}   // ui.Scrollbar_Size in its order
+// (ui.Caret_Motion in its order)
+@(private = "file", rodata) CARET_MOTION_CHOICES := [?]string{"none", "glide", "spring", "trail"}
 // (ui.Diagram_Theme in its order)
 @(private = "file", rodata) DIAGRAM_THEME_CHOICES := [?]string{"program", "light", "dark", "neutral", "forest"}
 @(private = "file", rodata) TOAST_CHOICES := [?]string{"top_left", "top_center", "top_right", "middle_left", "middle_right", "bottom_left", "bottom_center", "bottom_right"}
@@ -296,6 +302,18 @@ standard_register :: proc(prefs: ^config.Prefs, sets: Standard, defaults: Standa
 			name = DIAGRAM_THEME_PREF, title = i18n.later("Diagrams"), kind = .String, default = {s = "program"},
 			description = i18n.later("The colours of diagrams: as the program, or a theme of their own on its own background, light or dark."),
 			choices = DIAGRAM_THEME_CHOICES[:], choice_labels = labels(a, i18n.later("As the program"), i18n.later("Light"), i18n.later("Dark"), i18n.later("Neutral"), i18n.later("Forest")),
+		})
+		config.title_register(prefs, "appearance.caret", i18n.later("Caret"))
+		append(&defs, config.Def{
+			name = CARET_MOTION_PREF, title = i18n.later("Caret motion"), kind = .String, default = {s = CARET_MOTION_CHOICES[int(ui.FEEL_DEFAULT.caret_motion)]},
+			description = i18n.later("How the caret goes to its new place: at once, gliding, with a little spring, or stretching along the way."),
+			choices = CARET_MOTION_CHOICES[:], choice_labels = labels(a, i18n.later("None"), i18n.later("Glide"), i18n.later("Spring"), i18n.later("Trail")),
+			tags = CARET_TAGS[:],
+		})
+		append(&defs, config.Def{
+			name = CARET_DURATION_PREF, title = i18n.later("Caret motion time"), kind = .Int, default = {i = i64(ui.FEEL_DEFAULT.caret_ms)}, bounded = true, min = 0, max = ui.CARET_MS_MAX, value_kind = .Duration,
+			description = i18n.later("How long the caret takes to reach its new place. 0: it jumps."),
+			tags = CARET_TAGS[:],
 		})
 		config.title_register(prefs, "window", i18n.later("Window"), ORDER_WINDOW)
 		append(&defs, config.Def{
@@ -981,6 +999,18 @@ apply_appearance :: proc(prefs: ^config.Prefs, s: ^ui.State, t: Standard_Targets
 		if i, ok := choice_value(prefs, name, ANIMATION_CHOICES[:]); ok { ui.set_animations(s, ui.Animations(i)) }
 	case DIAGRAM_THEME_PREF:
 		if i, ok := choice_value(prefs, name, DIAGRAM_THEME_CHOICES[:]); ok { ui.set_diagram_theme(s, ui.Diagram_Theme(i)) }
+	case CARET_MOTION_PREF:
+		if i, ok := choice_value(prefs, name, CARET_MOTION_CHOICES[:]); ok {
+			f := ui.feel(s)
+			f.caret_motion = ui.Caret_Motion(i)
+			if f != ui.feel(s) { ui.set_feel(s, f) }
+		}
+	case CARET_DURATION_PREF:
+		if v, ok := number_value(prefs, name); ok {
+			f := ui.feel(s)
+			f.caret_ms = int(math.round(v))
+			if f != ui.feel(s) { ui.set_feel(s, f) }
+		}
 	case "window.toast_position":
 		if i, ok := choice_value(prefs, name, TOAST_CHOICES[:]); ok { ui.set_toast_position(s, ui.Toast_Position(i)) }
 	case SYSTEM_TITLE_PREF:
