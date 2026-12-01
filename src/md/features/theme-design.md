@@ -176,8 +176,10 @@ does not reduce to rings of the face:
   (`radius * 0.6`, `* 0.8`), not by a ring's width.
 - **Blurred and offset shadows** (`box_shadow` under a key, `inset_shadow` in a well and a pressed key) are a shape's
   blur moved down, not a ring's.
-- **Hover and focus mix into the edge** (a rim brighter by `BEVEL_RIM_HOT * hot`, a well's edge toward the accent by its
-  focus), and the gradients of the faces run from their top to their bottom.
+- **Hover and focus mix into the edge** (a rim brighter by `BEVEL_RIM_HOT * hot`, a well's lit rim toward the accent by
+  its focus), and the gradients of the faces run from their top to their bottom. A well's focus ring is its lit rim's
+  pixel outside its dark edge, never the edge itself: the outline keeps its place, focused or not. **Why.** The rim
+  faded out and the edge turned to the accent: a focused field looked a pixel smaller on each side (two at 1.875).
 - **Glass's gloss** is two half-faces of four stops, and **Gradient's** lit face is a gradient with a rim fading down
   its sides (`lit_face`): no ring at all.
 

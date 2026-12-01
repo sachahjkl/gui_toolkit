@@ -249,10 +249,13 @@ machined_well :: proc(dc: ^draw.Context, r: Rect, radius: f32, base: Color, focu
 	// (filled shapes from the outside in, each over the antialiased edge of the one under it: the lit rim of the opening,
 	// the dark edge, the surface. Three strokes side by side left gaps in the curves at a small size, their greys
 	// changing along them; and the surface stops inside the edge, so a lit colour spills nothing onto the rim)
-	// the rim of the opening, lit: without it a dark well on a dark panel has no edge (the accent's ring replaces it)
-	if focus < 0.99 { draw.rect(dc, draw.rect_pad(r, p), relief_shine((0.1 + WELL_RIM_HOT * hot) * (1 - focus)), radius + p) }
-	edge := focus > VISIBLE ? draw.mix(relief_shade(0.9), with_alpha(accent, 0.85), focus) : relief_shade(0.9)
-	draw.rect(dc, r, edge, radius)
+	// the rim of the opening, lit: without it a dark well on a dark panel has no edge. Focused, the accent's ring takes
+	// its place, outside the dark edge: the ring on the edge itself, the rim gone, drew the well a pixel smaller on each
+	// side while it had the focus
+	rim := relief_shine(0.1 + WELL_RIM_HOT * hot)
+	if focus > VISIBLE { rim = draw.mix(rim, with_alpha(accent, 0.85), focus) }
+	draw.rect(dc, draw.rect_pad(r, p), rim, radius + p)
+	draw.rect(dc, r, relief_shade(0.9), radius)
 	inner, ir := draw.rect_pad(r, -p), max(0, radius - p)
 	draw.rect(dc, inner, base, ir)
 	draw.inset_shadow(dc, inner, radii4(ir), draw.rect_shift(draw.rect_pad(inner, -0.5 * s), {0, 2.5 * s}), radii4(ir), 3.5 * s, relief_shade(0.85))
