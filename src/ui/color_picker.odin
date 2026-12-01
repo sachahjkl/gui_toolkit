@@ -68,10 +68,12 @@ Swatch_Draw :: struct { c: Srgba }
 @(private = "file")
 swatch_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	d := (^Swatch_Draw)(user)
-	draw.push_clip(dc, b.rect)
+	// (cut to the swatch's round corners: the checker under it, square, showed white at them)
+	rr := box_drawn_radius(gs(), b)
+	draw.push_clip_rounded(dc, b.rect, {rr, rr, rr, rr})
 	defer draw.pop_clip(dc)
 	checker_draw(dc, b.rect, b.font_size)
-	draw.rect(dc, b.rect, draw.srgb(d.c.r, d.c.g, d.c.b, d.c.a), box_drawn_radius(gs(), b))
+	draw.rect(dc, b.rect, draw.srgb(d.c.r, d.c.g, d.c.b, d.c.a), rr)
 }
 
 // `text` false: no format switch and no text field (a caller whose own field holds the colour's text).

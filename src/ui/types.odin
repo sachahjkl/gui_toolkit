@@ -169,6 +169,7 @@ Box :: struct {
 	slant:       platform.Slant,   // a Clickable box whose sides lean (a trapezoid tab): only that shape is hit (reset each build)
 	hit_outset:  f32,              // frame pixels its hit area reaches past its rect on each side: a thin handle grabbed wider than it is drawn (reset each build)
 	ring_at:     proc(b: ^Box) -> (ring: Rect, radii: [4]f32),   // where its focus ring goes when its visible shape is not its rect (a tab's: tab_face.odin; reset each build)
+	focus_own:   bool,             // its custom draw draws its keyboard focus itself (focus_ring_draw), under what sits on its edge: a node's ports (reset each build)
 	clip_overhang: f32,            // a .Clip box: frame pixels its clip reaches past its left and right edges while its content fits along X: a chosen tab's feet past a strip's view (tab_face.odin; reset each build)
 	gap_step:    f32,              // a .Gap made by space: its step of the spacing scale (0: a gap off the scale; reset each build)
 	plate:       ^Plate_Look,      // a .Plate box's own face and frame (nil: the theme's, from its background; this build's arena; reset each build)

@@ -1091,8 +1091,14 @@ menu_control_begin :: proc(label: string, id := "") -> bool {
 	if s.mouse_moved && row.first_build != s.build_index && draw.rect_contains(row.rect, s.mouse) { lv.sel = -1 }
 	push_parent(row)
 	spacer(px(em * (MENU_ROW_LEAD_EM + MENU_ICON_EM)))
+	// (the letters a search found lit, as an item's are: a control is found by its label too)
 	next({width = px(math.ceil(col + 2 * st.text_pad)), height = px(line)})
-	build_box({.Draw_Text, .No_Text_Trunc}, fmt.tprintf("%s###lbl", text))
+	if q := menu_query(lv); q != "" {
+		_, ranges, _ := fuzzy_score(q, text)
+		matched_label("###lbl", text, ranges)
+	} else {
+		build_box({.Draw_Text, .No_Text_Trunc}, fmt.tprintf("%s###lbl", text))
+	}
 	spacer(px(em * MENU_CONTROL_GAP_EM))
 	next({width = children_sum(), height = children_sum(), axis = .X, cross = .Center})
 	push_parent(build_box({}, "###ctl"))

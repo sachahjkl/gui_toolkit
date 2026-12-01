@@ -271,6 +271,7 @@ node_graph_build :: proc(f: ^Node_Graph_Frame) {
 			next({fixed_x = lo.x, fixed_y = lo.y, fixed_w = size.x, fixed_h = size.y})
 			nb := build_box({}, node_graph_node_id(n.id))
 			nb.custom, nb.custom_user = node_graph_node_draw, nd
+			nb.focus_own = true   // (its ring under its ports, which sit on its edge)
 			a11y_default(nb, {role = .Group, name = n.title, description = n.subtitle, selected = f.sel[n.id]})
 			if g.detail && f.o.body != nil {
 				if parent(nb) {
@@ -553,6 +554,9 @@ node_graph_node_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 		draw.rect(dc, ring, c.accent, radius + 2 * p, 2 * p)
 	}
 	machined_plate(dc, r, radius, c.panel, relief_darken(c.panel, 0.06), 6 * min(d.k / d.sc, 1))
+	focus_ring_draw(dc, b, r, {radius, radius, radius, radius})
+	// (an end of a link in the emphasis: its edge in the link's colour, under the ports as the focus is)
+	if d.lit.a > 0 { draw.rect(dc, draw.rect_pad(r, p), d.lit, radius + p, 1.5 * p) }
 
 	// the header: the node's accent over the panel, its icon, title and subtitle, the state's mark at its right
 	// (inside the plate's edge, its corners concentric: on the plate's whole rect it hid the plate's edge along its top
@@ -651,7 +655,6 @@ node_graph_node_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	}
 	if d.state == .Failed { draw.rect(dc, r, c.bad, radius, 1.5 * p) }
 	// (an end of a link in the emphasis: its edge in the link's colour, outside a failed node's)
-	if d.lit.a > 0 { draw.rect(dc, draw.rect_pad(r, p), d.lit, radius + p, 1.5 * p) }
 	if d.message != "" {
 		size := d.em * 0.85
 		ink := d.state == .Failed ? c.bad : c.weak
@@ -683,7 +686,8 @@ node_graph_over_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 		mr := Rect{o + d.map_rect.min, o + d.map_rect.max}
 		radius := rad(4 * d.sc)
 		machined_plate(dc, mr, radius, c.panel, c.panel, 4)
-		draw.push_clip(dc, mr)
+		// (cut to the plate's round corners too: the view's frame, larger than the map near an end, ran past them)
+		draw.push_clip_rounded(dc, mr, {radius, radius, radius, radius})
 		for nr, i in d.map_nodes {
 			q := Rect{o + nr.min, o + nr.max}
 			draw.rect(dc, q, d.map_selected[i] ? c.accent : c.weak, rad(1.5 * d.sc))

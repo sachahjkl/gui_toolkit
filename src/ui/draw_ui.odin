@@ -276,7 +276,7 @@ draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children := 
 		sc := tuned(color_from_tags(s, b.tags_key, "drop_shadow"))
 		draw.rect_corners(dc, draw.rect_shift(draw.rect_pad(r, DROP_SHADOW_SPREAD_PX * scale), {DROP_SHADOW_OFFSET_PX * scale, DROP_SHADOW_OFFSET_PX * scale}), colors4(sc), radii, 0, DROP_SHADOW_SOFT_PX * scale)
 	}
-	keyboard_focus := !bare && s.focus_visible && b.key == s.focus_key
+	keyboard_focus := !bare && !b.focus_own && s.focus_visible && b.key == s.focus_key
 	focus_ring := (.Draw_Focus_Ring in flags && b.focus_t > FOCUS_T_EPS) || keyboard_focus
 	// the machined finish draws its reliefs itself (machined.odin): the face, and for a well or a bevel its edge and focus
 	machined_face, machined_whole: bool
@@ -351,6 +351,15 @@ draw_box :: proc(s: ^State, dc: ^draw.Context, b: ^Box, scale: f32, children := 
 	if squished { draw.pop_xform(dc) }
 	if fade { draw.pop_alpha(dc) }
 	if b.transparency != 0 { draw.pop_alpha(dc) }
+}
+
+// The keyboard focus of box `b` on `ring`, for a box whose custom draw places it itself (Box.focus_own): under what
+// it draws after, a node's ports on its edge, where draw_box's ring, drawn over the box, crossed them. Nothing when `b`
+// does not have the keyboard or the focus is not shown.
+focus_ring_draw :: proc(dc: ^draw.Context, b: ^Box, ring: Rect, radii: [4]f32) {
+	s := gs()
+	if !s.focus_visible || b.key != s.focus_key || box_bare(b) { return }
+	focus_mark(s, dc, b, ring, radii, true, s.scale)
 }
 
 // The theme's focus of box `b` on `ring` (its rect, a row's face): a ring, or dots (Theme_Focus). `keyboard_focus`

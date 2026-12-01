@@ -702,6 +702,7 @@ build_box :: proc(flags: Box_Flags, id: string = "") -> ^Box {
 	b.hit_outset = 0
 	b.clip_overhang = 0
 	b.ring_at = nil
+	b.focus_own = false
 	b.gap_step = 0
 	b.plate = nil
 	b.swap = nil
