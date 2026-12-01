@@ -13,6 +13,9 @@ import "../draw"
 import img "../image"
 import "../render"
 
+// A picture whose side is this share of the box or nearer is drawn at its own pixels, centred, not resampled.
+LOGO_NATIVE_SHARE :: 0.25
+
 // One size of the logo: its pixels once decoded, its texture once drawn.
 @(private)
 Logo_Size :: struct {
@@ -70,12 +73,20 @@ logo_draw_in :: proc(s: ^State, dc: ^draw.Context, r: Rect, radius: f32) -> bool
 	if len(l.sizes) == 0 || dc == nil || dc.renderer == nil { return false }
 	if l.renderer != nil && l.renderer != dc.renderer { logo_release(l) }
 	want := max(r.max.x - r.min.x, r.max.y - r.min.y)
-	// (the smallest picture that covers the box in pixels: a 256 px logo drawn at 24 px with no mipmaps shimmers)
-	pick := -1
+	// (a picture within LOGO_NATIVE_SHARE of the box is drawn at its own pixels: resampled by a small factor with no
+	// mipmaps, 32 px drawn at 17 px or 16 px at 20 px, a logo blurs)
+	pick, native := -1, false
 	for z, i in l.sizes {
 		if z.failed { continue }
-		pick = i
-		if f32(max(z.side.x, z.side.y)) >= want { break }
+		if abs(f32(max(z.side.x, z.side.y)) - want) <= want * LOGO_NATIVE_SHARE { pick, native = i, true; break }
+	}
+	// (else the smallest picture that covers the box in pixels: a 256 px logo drawn at 24 px with no mipmaps shimmers)
+	if !native {
+		for z, i in l.sizes {
+			if z.failed { continue }
+			pick = i
+			if f32(max(z.side.x, z.side.y)) >= want { break }
+		}
 	}
 	if pick < 0 { return false }
 	z := &l.sizes[pick]
@@ -88,7 +99,7 @@ logo_draw_in :: proc(s: ^State, dc: ^draw.Context, r: Rect, radius: f32) -> bool
 		render.update_texture_rgba(dc.renderer, z.texture, 0, 0, z.side.x, z.side.y, z.rgba)
 	}
 	w, h := r.max.x - r.min.x, r.max.y - r.min.y
-	k := min(w / f32(z.side.x), h / f32(z.side.y))
+	k := native ? 1 : min(w / f32(z.side.x), h / f32(z.side.y))
 	dw, dh := f32(z.side.x) * k, f32(z.side.y) * k
 	o := Vec2{math.round(r.min.x + (w - dw) * 0.5), math.round(r.min.y + (h - dh) * 0.5)}
 	draw.image(dc, z.texture, {o, {o.x + math.round(dw), o.y + math.round(dh)}}, radius = radius)

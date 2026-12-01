@@ -35,6 +35,22 @@ logo_build :: proc(s: ^session.Session) {
 	}
 }
 
+// A picture near the box's size (36 px in a 40 px box) is drawn at its own pixels, centred: not stretched to the box.
+@(test)
+a_logo_near_the_box_size_is_drawn_at_its_pixels :: proc(t: ^testing.T) {
+	app: Logo_App
+	app.files = {logo_png(64, {1, 0, 0, 1}), logo_png(36, {0, 0, 1, 1})}
+	s := session.start(t, {size = {200, 100}, user = &app, build = logo_build})
+	b := session.get(s, "logo")
+	session.wait_until(s, proc(s: ^session.Session) -> bool { return ui.logo_ready(s.state) }, "the logo decoded")
+	session.frames(s, 2)
+	img := session.capture(s)
+	c := session.pixel(img, int(b.rect.min.x) + 20, int(b.rect.min.y) + 20)
+	testing.expectf(t, c.b > 200 && c.r < 60, "the 36 px picture drawn: %v", c)
+	edge := session.pixel(img, int(b.rect.min.x) + 1, int(b.rect.min.y) + 20)
+	testing.expectf(t, edge.b < 200, "drawn at its 36 pixels, not stretched to the 40 px box: %v", edge)
+}
+
 @(test)
 the_program_s_logo_is_drawn_once_decoded :: proc(t: ^testing.T) {
 	app: Logo_App

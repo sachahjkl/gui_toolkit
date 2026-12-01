@@ -14,6 +14,10 @@ Lucide glyph there, or its own texture with its own code.
 - **The size that covers the box, no mipmaps.** The logo's sizes are drawn as they are: the smallest whose side covers
   the box in pixels. A 256 px picture scaled to 24 px with no mipmaps shimmers; a mipmapped data texture reads the colours
   as raw values, and a logo's are sRGB (the licence card's logo is not mipmapped for the same reason).
+- **A size near the box is drawn at its own pixels.** A picture within `LOGO_NATIVE_SHARE` (25 %) of the box is drawn
+  1:1, centred on whole pixels, a little smaller or larger than the box. Resampled with no mipmaps, a picture blurs even
+  by a small factor: feuille's 32 px leaf in a 17 px title bar box was soft, a 16 px one at 125 % too. Refused: mipmaps
+  (the colour reason above) and a box the program must size to a picture (the scale changes it).
 - **A texture per size, at its first draw, on the renderer that draws it.** A size never drawn uploads nothing. The
   State keeps them and destroys them in `ui.destroy`, which the host calls before the renderer goes.
 - **The program's own wins in the About modal.** `logo_draw`, then `logo` (a texture), then the State's logo, then
