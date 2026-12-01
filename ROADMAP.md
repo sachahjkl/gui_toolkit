@@ -2,6 +2,9 @@
 
 ## Now
 
+- **Our own GPU backends.** Vulkan, then Direct3D 12, written against the APIs in place of wgpu-native and
+  Direct3D 11: a pipeline cache on disk for a faster start, incremental present on Wayland, no shader compiler at run
+  time. Intent: [src/md/infrastructure/gpu-backends.md](src/md/infrastructure/gpu-backends.md).
 - **Wren on the toolkit's licence card.** Wren shows `ui.licence_card` and the shop's thank-you page, as every other
   program does since this toolkit version, and drops its `about_card*.odin` and its card shaders: one card. Intent:
   [src/md/features/licence-card.md](src/md/features/licence-card.md).
@@ -274,11 +277,9 @@
   library: `sftp://` on Windows too, and no gvfs on Linux. Today a share is mounted by the system and read as a path
   (`gt:location`). It waits for a need the mounts do not meet; its cost is keys, agents, `known_hosts` and passwords.
   Intent: [src/md/features/locations.md](src/md/features/locations.md).
-- **Shaders by Shokado, Direct3D 12 for Direct3D 11.** Shokado (a GPU compiler: SPIR-V, DXIL, AIR from one IR, on any
-  system) would end naga, the HLSL translation and the Windows-only DXBC step (`shaders.yml`). It writes no DXBC: the
-  Direct3D 11 backend goes to Direct3D 12 first. With shaders as SPIR-V and DXIL, wgpu is one way among others to reach
-  the GPU (SDL's GPU API takes both; so would a thin backend of our own). It waits for a stable Shokado (it is an
-  alpha) and a measured prototype of the renderer's shaders.
+- **Shaders by Shokado.** Shokado (a GPU compiler: SPIR-V, DXIL, AIR from one IR, on any system) would replace naga in
+  the offline compile of our own backends' shaders. It waits for a stable Shokado (it is an alpha) and a measured
+  prototype of the renderer's shaders.
 
 - **A whole-disk file index on Windows.** What Everything does: NTFS's master file table read once and its change
   journal followed, every file of every disk found in milliseconds. It needs a privileged reader, a service installed
