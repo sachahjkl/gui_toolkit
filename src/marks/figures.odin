@@ -82,7 +82,7 @@ figures :: proc(doc: ^Doc, s: ^Shape, out: ^[dynamic]Figure, allocator := contex
 		pts[0], pts[1] = s.a, s.b
 		stroke(out, pts, false, w, color, s.style.dash, allocator)
 	case .Arrow:
-		arrow(out, s.a, s.b, w, doc.scale, color, s.style.heads, s.style.dash, allocator)
+		arrow(out, s, w, doc.scale, color, allocator)
 	case .Pen:
 		if len(s.polygon) >= 3 { append(out, Figure{kind = .Fill, points = s.polygon, color = color, triangles = s.triangles}) }
 	case .Highlighter:
@@ -157,28 +157,31 @@ dash_points :: proc(out: ^[dynamic]Figure, pts: [][2]f32, closed: bool, pattern:
 	if on { emit(out, &piece, w, color, allocator) }
 }
 
-// An arrow's shaft from a to b and its heads: filled, growing with the width, shorter on a short arrow. The shaft ends
-// inside each head: its round end does not show past the head's back.
+// An arrow's shaft along its curve and its heads: filled, growing with the width, shorter on a short arrow, each along
+// the curve's tangent at its end. The shaft is cut back along the curve inside each head: its round end does not show
+// past the head's back.
 @(private)
-arrow :: proc(out: ^[dynamic]Figure, a, b: Vec, w, scale: f32, color: [4]f32, heads: Heads, dash: Dash, allocator := context.allocator) {
-	full := length(b - a)
+arrow :: proc(out: ^[dynamic]Figure, s: ^Shape, w, scale: f32, color: [4]f32, allocator := context.allocator) {
+	path := s.curve[:]
+	if len(path) < 2 { path = []Vec{s.a, s.b} }
+	first, last := path[0], path[len(path) - 1]
+	full := polyline_length(path)
 	if full < 0.5 {
 		pts := make([][2]f32, 2, allocator)
-		pts[0], pts[1] = a, b
+		pts[0], pts[1] = first, last
 		append(out, Figure{kind = .Stroke, points = pts, width = w, color = color})
 		return
 	}
-	dir := (b - a) / full
+	heads := s.style.heads
 	head := min(w * HEAD_WIDTHS + HEAD_EXTRA * scale, full)
 	at_end := heads == .End || heads == .Both
 	at_start := heads == .Start || heads == .Both
 	if at_end && at_start { head = min(head, full * 0.5) }
-	pts := make([][2]f32, 2, allocator)
-	pts[0] = at_start ? a + dir * (head * 0.5) : a
-	pts[1] = at_end ? b - dir * (head * 0.5) : b
-	stroke(out, pts, false, w, color, dash, allocator)
-	if at_end { append(out, Figure{kind = .Fill, points = head_points(b, dir, head, allocator), color = color}) }
-	if at_start { append(out, Figure{kind = .Fill, points = head_points(a, -dir, head, allocator), color = color}) }
+	shaft := polyline_trim(path, at_start ? head * 0.5 : 0, at_end ? head * 0.5 : 0, allocator)
+	if len(shaft) >= 2 { stroke(out, shaft, false, w, color, s.style.dash, allocator) }
+	start_dir, end_dir := arrow_tangents(s)
+	if at_end { append(out, Figure{kind = .Fill, points = head_points(last, end_dir, head, allocator), color = color}) }
+	if at_start { append(out, Figure{kind = .Fill, points = head_points(first, -start_dir, head, allocator), color = color}) }
 }
 
 // A head with its tip at tip, pointing along dir.

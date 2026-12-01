@@ -565,3 +565,61 @@ the_icons_are_drawn_in_lucide :: proc(t: ^testing.T) {
 		testing.expectf(t, b != nil && drawn_in(b, lucide), "%s: its icon in the Lucide face", n)
 	}
 }
+
+// The arrows drawn by the real renderer: one bent by its middle handle, one freehand (chosen in the bar). The bent one's
+// colour is on the curve at the handle, not on its chord. Leaves build/tests/.../curved-arrows.png.
+@(test)
+the_canvas_shows_curved_and_freehand_arrows :: proc(t: ^testing.T) {
+	app: App
+	defer ui.mark_editor_destroy(&app.editor)
+	size := [2]int{480, 300}
+	pic := white(size)
+	defer delete(pic)
+	styles: [marks.Tool]marks.Style
+	styles[.Arrow] = marks.STYLE_DEFAULT
+	styles[.Arrow].width = 6
+	testing.expect(t, ui.mark_editor_init(&app.editor, pic, size.x, size.y, {tool = .Arrow, styles = styles}))
+	s := session.start(t, {build = build, user = &app, no_renderer = false, size = WINDOW})
+	session.frames(s, SHOW_FRAMES)
+	m := &app.editor.model
+	session.drag(s, at(&app, {40, 260}), at(&app, {300, 260}))
+	session.drag(s, at(&app, {170, 260}), at(&app, {170, 150}))   // (its middle handle)
+	testing.expect_value(t, len(m.doc.shapes), 1)
+	if len(m.doc.shapes) != 1 { return }
+	testing.expect(t, m.doc.shapes[0].bend != {})
+	session.click(s, "mark_path_1")
+	testing.expect_value(t, m.styles[.Arrow].path, marks.Arrow_Path.Freehand)
+	// (a hand's wobbly stroke, a point a frame)
+	wobble :: proc(k: f32) -> [2]f32 { return {330 + 110 * k, 40 + 200 * k + 25 * math.sin(k * 3 * math.PI)} }
+	session.press(s, at(&app, wobble(0)))
+	for i in 1 ..= 80 {
+		p := at(&app, wobble(f32(i) / 80))
+		s.pointer = p
+		session.event(s, {kind = .Mouse_Move, pos = p})
+		session.frame(s)
+	}
+	session.release(s, at(&app, wobble(1)))
+	testing.expect_value(t, len(m.doc.shapes), 2)
+	if len(m.doc.shapes) != 2 { return }
+	testing.expect(t, marks.freehand(&m.doc.shapes[1]))
+	testing.expect(t, len(m.doc.shapes[1].points) < 40)
+	session.key(s, .Escape)   // (nothing selected: no handle over the curve)
+	session.frames(s, SHOW_FRAMES)
+	img := session.capture(s)
+	red :: proc(c: session.Color) -> bool { return c[0] > 180 && c[1] < 110 && c[2] < 110 }
+	bend := at(&app, {170, 150})
+	testing.expectf(t, red(session.pixel(img, int(bend.x), int(bend.y))), "the curve at its handle: %v", session.pixel(img, int(bend.x), int(bend.y)))
+	chord := at(&app, {170, 260})
+	c := session.pixel(img, int(chord.x), int(chord.y))
+	testing.expectf(t, c[0] > 240 && c[1] > 240, "the chord's middle stays the picture: %v", c)
+	// (8 pixels back from the tip along the end's tangent: inside the head)
+	back := [2]f32{110, -25 * 3 * math.PI + 200}
+	tip := at(&app, wobble(1) - back / math.sqrt(back.x * back.x + back.y * back.y) * 8)
+	testing.expectf(t, red(session.pixel(img, int(tip.x), int(tip.y))), "the freehand arrow's head: %v", session.pixel(img, int(tip.x), int(tip.y)))
+	// (the bent one selected again, its round handle on its middle, for the picture)
+	session.key(s, .V)
+	session.click_at(s, at(&app, {120, 166}))
+	session.frames(s, SHOW_FRAMES)
+	testing.expect_value(t, m.doc.selected, 0)
+	session.save_png(s, "curved-arrows.png")
+}

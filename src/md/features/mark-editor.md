@@ -62,7 +62,38 @@ The widget has two more machines of its own:
   The screen draws the triangles (`draw.triangle`: a long stroke passes the points that `gt:draw` takes in one fill);
   the flattening fills the polygon with the non-zero rule. The pen's look is the program's (`Options.pen`, a
   `tk_ink.Pen`); its width is the style's. cliche's pen was a polyline of constant width with an optional head: the
-  head is left out, the Arrow tool draws an arrow.
+  head is left out, the Arrow tool draws an arrow (a freehand one too, below).
+- **An arrow is a path with heads: straight, bent or freehand.** One kind (`Arrow`), one tool (A), one style (colour,
+  width, dash, heads). Its path is kept flattened in `Shape.curve` (picture pixels, owned), made again only when its
+  ends, its bend or its points change; a move shifts it. The figures, the box, the hit test and the flattening read
+  it: the hit test follows the curve, not its box. A head points along the path's tangent at its end, computed from
+  the curve's own control points (not from the last piece of the polyline); the shaft is cut back along the curve
+  under the head.
+- **A bend is a handle in the middle of the arrow.** A straight arrow selected alone has a third handle, round, on
+  its middle (`Handle.Bend`). Dragging it bends the arrow into the quadratic Bézier that passes through the handle at
+  its middle (`c = 2 h - (a + b) / 2`). Shift keeps the handle on the perpendicular of the chord: a symmetric arc. A
+  double click on it makes the arrow straight again. The bend (`Shape.bend`) is kept in the chord's frame (along,
+  across, in chord lengths): when an end moves, the curve turns and stretches with the chord instead of pulling
+  towards a fixed point. This is the gesture of Excalidraw, tldraw and Figma: an arrow is drawn in one drag as
+  before, and its curve is set, seen and changed later. Refused: a modifier while drawing. One drag gives two ends,
+  not a third point, and Shift (45°) and Alt (a window manager's move) are taken.
+- **A freehand arrow is a choice of the Arrow tool, not a tool.** The bar of the Arrow tool shows its path: Straight
+  or Freehand (`Style.path`, kept with the tool's style, so a program that saves the styles keeps it). A freehand
+  arrow keeps the pointer's points while it is drawn (one per window pixel moved, drawn as they come). At the release,
+  Ramer–Douglas–Peucker drops the points within `SIMPLIFY_PX` window pixels of the path, and a centripetal
+  Catmull–Rom spline through the points left, as cubic Béziers, gives its curve: smooth, without the hand's jitter,
+  and through the points kept. Its one handle is the scale's, as a pen's. Refused: a tool of its own, a twelfth
+  button and a second arrow style for a shape that is an arrow; a modifier held for the whole drag, unseen. The path
+  is the tool's: the bar shows it while the Arrow tool is chosen, with a selection too (an arrow just drawn is
+  selected), and a change of it goes to the next arrow, with no undo step. A drawn arrow is not turned from one path
+  to the other.
+- **The curves are flattened finer than a box's corners.** `CURVE_FINE` (0.02 picture pixels) keeps the polyline
+  within a third of a window pixel of the curve at the largest zoom: the screen and the file draw the same points, so
+  the curve is not made again at each zoom. The pieces of each Bézier come from Wang's bound (no recursion).
+- **gt:marks has no file of its own.** The marks live in the model (its undo steps copy the shapes) and leave it
+  flattened in the picture. The new fields are copied, compared and freed with the shape (`shape_clone`,
+  `shapes_equal`, `shape_free`): an undo step, a copy for the flattening and a duplicate keep them. A zero bend and
+  no points is a straight arrow, as before.
 - **The picture is shared, counted.** The pixels are copied once, at `mark_editor_init`, into a counted buffer. Each
   chore (a filter, the flattening) takes a count, and the last one out frees it. The editor never waits for a chore:
   destroyed during a flattening, it lets go of its count, and the chore's answer finds no editor.
@@ -99,6 +130,8 @@ The widget has two more machines of its own:
 - A shape drawn smaller than 4 window pixels was a click: it is dropped, and no undo step remains. A pen's dot stays:
   a dot is a mark.
 - A text emptied, or left blank, is no text: its end removes it.
+- The bend handle is after the ends in the handles' order: on a short arrow where they meet, an end wins.
+- A freehand arrow's box is its curve's: a Catmull–Rom spline may pass a little outside its points.
 - An undo snapshot holds the shapes and the crop, nothing else: an undo selects nothing.
 - `changes` counts every change that the screen must show (a gesture's move too); the undo stack counts the kept ones.
 - Pixelate's cells are on one grid for the whole picture: two boxes side by side make one mosaic.

@@ -99,6 +99,7 @@ The person can resize the dialog. The program's views memory keeps that size (`d
 |---|---|
 | V, R, E, A, L, P, H, T, B, G, C | Select, Rectangle, Ellipse, Arrow, Line, Pen, Highlighter, Text, Pixelate, Blur, Crop |
 | Shift while drawing | A square or a circle; a line at a multiple of 45° |
+| Drag an arrow's middle handle (round) | Bend the arrow: its curve passes through the handle. Shift: a symmetric arc. A double click on it: straight again |
 | Shift+click (Select) | A shape added to the selection, or taken from it |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Delete, Backspace | Delete the selection |
@@ -111,6 +112,11 @@ The person can resize the dialog. The program's views memory keeps that size (`d
 | Escape | Deselect; with nothing selected, Cancel |
 
 A double click on a text, or a click with the Text tool, types in it again. A right click on a shape opens its menu.
+
+The Arrow tool's bar has its path: Straight (press, drag, release; then bend it by its middle handle) or Freehand (the
+arrow follows the pointer; at the release its path is simplified and smoothed, and its head points along its end). The
+path is the tool's (`Style.path`): it changes the next arrow, never a drawn one. A freehand arrow has one handle, its
+scale, as the pen's ink.
 The keys act while the keyboard is in the editor (its canvas takes it at the first build).
 
 ## gt:marks without the widget
@@ -124,6 +130,9 @@ The keys act while the keyboard is in the editor (its canvas takes it at the fir
   places a child against its parent.
 - The operations: `undo`, `redo`, `delete_selection`, `delete_all`, `duplicate`, `nudge`, `order`, `select_all`,
   `deselect`, `style_set`, `tool_set`, `crop_set`, `crop_clear`. Each returns false when it changes nothing.
+- An arrow keeps its path flattened in `Shape.curve`. `Shape.bend` places its middle handle (`bend_point`, `bend_of`);
+  `Shape.points` holds a freehand arrow's points (`freehand(&shape)`). `arrow_tangents` gives its directions at its
+  ends; `simplify(points, tolerance)` is the Ramer–Douglas–Peucker pass a freehand arrow takes at its release.
 - `figures(&m.doc, &shape, &out, allocator)`: a shape as polylines to stroke and polygons to fill, in picture pixels.
   A text's letters and the boxes of Pixelate and Blur are the painter's.
 - `flatten_input_make(&m, rgba, size)`, then `flatten(&input)` on a worker: the picture with its marks, cropped. A

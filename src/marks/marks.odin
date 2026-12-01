@@ -47,14 +47,14 @@ Kind :: enum u8 {
 }
 
 // What a bar offers to change for a kind.
-Prop :: enum u8 { Color, Fill, Width, Dash, Radius, Heads, Text_Size, Bold, Text_Look, Pixel_Size, Blur_Radius }
+Prop :: enum u8 { Color, Fill, Width, Dash, Radius, Heads, Text_Size, Bold, Text_Look, Pixel_Size, Blur_Radius, Path }
 Props :: bit_set[Prop; u16]
 
 kind_props :: proc(k: Kind) -> Props {
 	switch k {
 	case .Rectangle:   return {.Color, .Fill, .Width, .Dash, .Radius}
 	case .Ellipse:     return {.Color, .Fill, .Width, .Dash}
-	case .Arrow:       return {.Color, .Width, .Dash, .Heads}
+	case .Arrow:       return {.Color, .Width, .Dash, .Heads, .Path}
 	case .Line:        return {.Color, .Width, .Dash}
 	case .Pen:         return {.Color, .Width}
 	case .Highlighter: return {.Color}
@@ -74,6 +74,9 @@ Dash :: enum u8 { Solid, Dashed, Dotted }
 // Where an arrow has its heads.
 Heads :: enum u8 { None, End, Start, Both }
 
+// How the Arrow tool draws: from the press to the release (then bent by its middle handle), or along the pointer's path.
+Arrow_Path :: enum u8 { Straight, Freehand }
+
 // The look of a shape. Lengths are logical pixels: on a picture taken at 200 %, a 4 px stroke is 8 of its pixels.
 Style :: struct {
 	color:       u32,   // 0xRRGGBB, sRGB
@@ -89,6 +92,7 @@ Style :: struct {
 	heads:       Heads,
 	pixel_size:  f32,   // Pixelate: a cell's side
 	blur_radius: f32,   // Blur
+	path:        Arrow_Path,   // Arrow: how the tool draws the next one
 }
 
 // The swatches offered when the program gives none: red first, which reads on any screenshot.
@@ -126,12 +130,20 @@ TEXT_OUTLINE :: 0.16   // a text's outline, in its text size (half of it shows: 
 TEXT_BOX_PAD :: 0.25   // the room around a text on a box, in its text size
 TEXT_BOX_ROUND :: 0.2  // a text's box's corners, in its text size
 SCALE_MIN    :: 0.02   // the least a drawing is scaled to, of its size
+SIMPLIFY_PX  :: 2      // how far a freehand arrow's curve may leave the pointer's path, window pixels
 
 Shape :: struct {
 	kind:      Kind,
 	// a box's two corners, or a line's two ends (a: where it starts). Text: its top left, then its bottom right as
-	// measured. Pen: its box, made from its samples
+	// measured. Pen: its box, made from its samples. Freehand arrow: its first and last points
 	a, b:      Vec,
+	// Arrow: where its middle handle is, from the middle of a-b, in the chord's frame (along, across) and in chord
+	// lengths; zero: straight
+	bend:      Vec,
+	points:    [dynamic]Vec,          // Arrow drawn freehand (owned): its points, simplified at the release; nil: from a to b
+	// Arrow: its path flattened (owned), made again when its ends, bend or points change (arrow_trace): the figures and
+	// the hit test read it with no work
+	curve:     [dynamic]Vec,
 	samples:   [dynamic]ink.Sample,   // Pen (owned): picture pixels
 	text:      string,                // Text (owned): its lines separated by "\n"
 	style:     Style,
@@ -181,18 +193,20 @@ View :: struct {
 }
 
 // Scale: one handle at the bottom right of a text or a drawing, that makes all of it larger or smaller.
-Handle :: enum u8 { None, Top_Left, Top, Top_Right, Right, Bottom_Right, Bottom, Bottom_Left, Left, Start, End, Scale }
+// Bend: the middle of an arrow, that bends it.
+Handle :: enum u8 { None, Top_Left, Top, Top_Right, Right, Bottom_Right, Bottom, Bottom_Left, Left, Start, End, Scale, Bend }
 Handles :: bit_set[Handle; u16]
 
 BOX_HANDLES :: Handles{.Top_Left, .Top, .Top_Right, .Right, .Bottom_Right, .Bottom, .Bottom_Left, .Left}
 LINE_HANDLES :: Handles{.Start, .End}
+ARROW_HANDLES :: Handles{.Start, .End, .Bend}
 
 // The interaction's states.
 Idle      :: struct {}
 Drawing   :: struct { index: int }                     // a new shape follows the pointer
 Moving    :: struct { last: Vec }                      // the shapes picked; picture pixels
-// the press and the shape as it was (for Scale, the whole shape as it was: the document kept when the gesture began).
-// index -1: the crop's box
+// the press and the shape as it was (for Scale, the whole shape as it was: the document kept when the gesture began;
+// for Bend, a: where the handle was). index -1: the crop's box
 Resizing  :: struct { index: int, handle: Handle, start, a, b: Vec }
 Panning   :: struct { last: Vec }                      // window pixels
 Cropping  :: struct { start: Vec }

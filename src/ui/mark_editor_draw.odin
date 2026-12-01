@@ -236,7 +236,9 @@ mark_draw_handles :: proc(dc: ^draw.Context, e: ^Mark_Editor, at: [marks.Handle]
 		if h not_in has { continue }
 		c := marks.to_window(v, at[h])
 		r := draw.Rect{c - half, c + half}
-		draw.rect(dc, r, {1, 1, 1, 1}, half * 0.4)
-		draw.rect(dc, r, e.accent, half * 0.4, k)
+		// (the bend is round: it bends, where the square ones move an end or a side)
+		round := h == .Bend ? half : half * 0.4
+		draw.rect(dc, r, {1, 1, 1, 1}, round)
+		draw.rect(dc, r, e.accent, round, k)
 	}
 }

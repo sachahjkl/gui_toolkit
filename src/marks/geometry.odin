@@ -145,6 +145,12 @@ shape_box :: proc(doc: ^Doc, s: ^Shape) -> Box {
 		return r
 	case .Text:
 		return box_pad(box_of(s.a, s.b), text_pad(doc, s))
+	case .Arrow:
+		// (its curve's: a bend or a spline passes outside its ends' box)
+		if len(s.curve) < 2 { break }
+		r := Box{s.curve[0], s.curve[0]}
+		for p in s.curve[1:] { r = {{min(r.min.x, p.x), min(r.min.y, p.y)}, {max(r.max.x, p.x), max(r.max.y, p.y)}} }
+		return r
 	}
 	return box_of(s.a, s.b)
 }
@@ -184,7 +190,11 @@ shape_hit :: proc(doc: ^Doc, s: ^Shape, p: Vec, tolerance: f32) -> bool {
 		d := length((p - c) / radii)
 		if filled { return d <= 1 + half / min(radii.x, radii.y) }
 		return abs(d - 1) * min(radii.x, radii.y) <= half
-	case .Arrow, .Line:
+	case .Arrow:
+		// (along its curve, not its box)
+		if len(s.curve) >= 2 { return polyline_distance(p, s.curve[:]) <= half }
+		return segment_distance(p, s.a, s.b) <= half
+	case .Line:
 		return segment_distance(p, s.a, s.b) <= half
 	case .Pen:
 		n := len(s.samples)
@@ -209,7 +219,15 @@ handles :: proc(doc: ^Doc, s: ^Shape) -> (at: [Handle]Vec, has: Handles) {
 	case .Rectangle, .Ellipse, .Highlighter, .Pixelate, .Blur:
 		at = box_handles(box_of(s.a, s.b))
 		has = BOX_HANDLES
-	case .Arrow, .Line:
+	case .Arrow:
+		if freehand(s) {
+			at[.Scale] = shape_box(doc, s).max
+			has = {.Scale}
+			break
+		}
+		at[.Start], at[.End], at[.Bend] = s.a, s.b, bend_point(s.a, s.b, s.bend)
+		has = ARROW_HANDLES
+	case .Line:
 		at[.Start], at[.End] = s.a, s.b
 		has = LINE_HANDLES
 	case .Text, .Pen:

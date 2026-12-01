@@ -2876,6 +2876,15 @@ fr Tirets
 en Dotted
 fr Pointillés
 
+en Path
+fr Chemin
+
+en Straight: drag its middle to bend it
+fr Droite : tirez son milieu pour la courber
+
+en Freehand
+fr À main levée
+
 en Heads
 fr Pointes
 
@@ -3010,9 +3019,6 @@ fr En dessous
 
 en Move to %s
 fr Déplacer vers %s
-
-en Path
-fr Chemin
 
 en The folders above
 fr Les dossiers au-dessus

@@ -5,6 +5,7 @@
 //   odin run tools/run_tests -- marks
 package tk_marks
 
+import "core:math"
 import "core:strings"
 import "core:testing"
 import ink "../ink"
@@ -705,4 +706,245 @@ flatten_crops_and_hides :: proc(t: ^testing.T) {
 	testing.expect(t, q[0] > 80 && q[0] < 175)
 	r := pixel(out, 48, 20, 15)   // (picture pixel 28, 23: neither, the checkerboard as it was)
 	testing.expect(t, r[0] == 0 || r[0] == 255)
+}
+
+////////////////////////////////
+// Curved and freehand arrows
+
+// The head of an arrow's figures (the first fill of three points) as its tip and its direction (from its back's middle
+// to its tip).
+@(private = "file")
+head_of :: proc(figs: []Figure) -> (tip, dir: Vec, ok: bool) {
+	for f in figs {
+		if f.kind != .Fill || len(f.points) != 3 { continue }
+		back := (f.points[1] + f.points[2]) * 0.5
+		return f.points[0], unit(f.points[0] - back), true
+	}
+	return
+}
+
+// A straight arrow selected alone has a middle handle; dragging it bends the arrow through it. The head turns with the
+// curve's tangent at its end; the hit test follows the curve, not the chord; an undo makes it straight again.
+@(test)
+a_bent_arrow_passes_its_handle :: proc(t: ^testing.T) {
+	m: Model
+	model_make(&m)
+	defer destroy(&m)
+	drag(&m, {100, 300}, {500, 300})
+	at, has := handles(&m.doc, &m.doc.shapes[0])
+	testing.expect(t, has == ARROW_HANDLES)
+	testing.expect(t, near(at[.Bend], {300, 300}))
+	drag(&m, {300, 300}, {300, 200})   // (the middle handle, up)
+	s := &m.doc.shapes[0]
+	testing.expect(t, near(s.bend, {0, -0.25}, 1e-4))
+	testing.expect_value(t, len(m.doc.history.undo), 2)   // (drawn, bent)
+	// (the curve passes the handle's point, and its ends)
+	testing.expect(t, polyline_distance({300, 200}, s.curve[:]) < 0.05)
+	testing.expect(t, s.curve[0] == Vec{100, 300} && s.curve[len(s.curve) - 1] == Vec{500, 300})
+	// (within CURVE_FINE of the true quadratic, whose control point is 2 h - (a + b) / 2 = (300, 100))
+	for k in 0 ..= 64 {
+		u := f32(k) / 64
+		q := Vec{100, 300} * ((1 - u) * (1 - u)) + Vec{300, 100} * (2 * u * (1 - u)) + Vec{500, 300} * (u * u)
+		testing.expect(t, polyline_distance(q, s.curve[:]) <= CURVE_FINE + 1e-3)
+	}
+	figs := make([dynamic]Figure, context.temp_allocator)
+	figures(&m.doc, s, &figs, context.temp_allocator)
+	tip, dir, ok := head_of(figs[:])
+	testing.expect(t, ok)
+	testing.expect(t, near(tip, {500, 300}))
+	testing.expect(t, near(dir, unit(Vec{200, 200}), 1e-3))   // (the end tangent: b - c)
+	// (the shaft follows the curve: it ends inside the head, under the tip)
+	shaft := figs[0]
+	testing.expect_value(t, shaft.kind, Figure_Kind.Stroke)
+	testing.expect(t, length(shaft.points[len(shaft.points) - 1] - tip) < f32(HEAD_WIDTHS + 1) * 4 + HEAD_EXTRA)
+	// (the curve's box holds the bend: the selection frame and the flattening reach it)
+	box := shape_box(&m.doc, s)
+	testing.expect(t, box.min.y < 201 && box.min.y > 199)
+	// (on the curve it is hit; on the chord, where a straight one was, not any more)
+	tol := f32(HIT_PX)
+	testing.expect_value(t, hit(&m.doc, {300, 203}, tol), 0)
+	testing.expect_value(t, hit(&m.doc, {300, 300}, tol), -1)
+	testing.expect_value(t, hit(&m.doc, {300, 250}, tol), -1)
+	// (an end moved: the bend turns with the chord, the handle stays on its middle)
+	drag(&m, {500, 300}, {500, 700})
+	s = &m.doc.shapes[0]
+	testing.expect(t, near(s.bend, {0, -0.25}, 1e-4))
+	at, _ = handles(&m.doc, s)
+	testing.expect(t, polyline_distance(at[.Bend], s.curve[:]) < 0.05)
+	testing.expect(t, undo(&m))
+	testing.expect(t, undo(&m))
+	testing.expect_value(t, m.doc.shapes[0].bend, Vec{})
+	testing.expect_value(t, len(m.doc.shapes[0].curve), 2)   // (straight: its two ends)
+	testing.expect(t, redo(&m))
+	testing.expect(t, near(m.doc.shapes[0].bend, {0, -0.25}, 1e-4))
+	testing.expect(t, polyline_distance({300, 200}, m.doc.shapes[0].curve[:]) < 0.05)
+}
+
+// Shift keeps the bend symmetric; a double click on the handle makes the arrow straight, one undo step.
+@(test)
+a_bend_is_symmetric_with_shift_and_undone_by_a_double_click :: proc(t: ^testing.T) {
+	m: Model
+	model_make(&m)
+	defer destroy(&m)
+	drag(&m, {100, 300}, {500, 300})
+	drag(&m, {300, 300}, {360, 220}, shift = true)
+	s := &m.doc.shapes[0]
+	testing.expect(t, near(s.bend, {0, -0.2}, 1e-4))
+	at, _ := handles(&m.doc, s)
+	step(&m, Press{at = at[.Bend], button = .Left})
+	step(&m, Release{at = at[.Bend], button = .Left})
+	testing.expect_value(t, len(m.doc.history.undo), 2)   // (a click on the handle changes nothing)
+	step(&m, Press{at = at[.Bend], button = .Left, double = true})
+	testing.expect(t, idle(&m))
+	testing.expect_value(t, m.doc.shapes[0].bend, Vec{})
+	testing.expect_value(t, len(m.doc.history.undo), 3)
+	testing.expect(t, undo(&m))
+	testing.expect(t, near(m.doc.shapes[0].bend, {0, -0.2}, 1e-4))
+}
+
+// A wavy stroke drawn freehand, a point a pixel: a curve through few of its points, within the tolerance of the
+// path, and a head at its end along the curve's last tangent.
+@(private = "file")
+wave :: proc(x: f32) -> Vec { return {x, 400 + 60 * math.sin(x / 50)} }
+
+@(private = "file")
+freehand_draw :: proc(m: ^Model, from, to: f32) -> int {
+	tool_set(m, .Arrow)
+	style := m.styles[.Arrow]
+	style.path = .Freehand
+	style_set(m, style)
+	step(m, Press{at = wave(from), button = .Left})
+	n := 1
+	for x := from + 1; x <= to; x += 1 {
+		step(m, Move{at = wave(x)})
+		n += 1
+	}
+	step(m, Release{at = wave(to), button = .Left})
+	return n
+}
+
+@(test)
+a_freehand_arrow_is_simplified_and_ends_with_a_head :: proc(t: ^testing.T) {
+	m: Model
+	model_make(&m)
+	defer destroy(&m)
+	raw := freehand_draw(&m, 100, 700)
+	testing.expect_value(t, len(m.doc.shapes), 1)
+	s := &m.doc.shapes[0]
+	testing.expect(t, freehand(s))
+	testing.expect(t, len(s.points) >= 4 && len(s.points) * 10 < raw)   // (few points kept)
+	testing.expect(t, s.points[0] == wave(100) && s.points[len(s.points) - 1] == wave(700))
+	// (the curve stays near the hand's path, and the path near the curve)
+	worst: f32
+	for x := f32(100); x <= 700; x += 1 { worst = max(worst, polyline_distance(wave(x), s.curve[:])) }
+	testing.expect(t, worst <= SIMPLIFY_PX * 1.5)
+	path := make([dynamic]Vec, context.temp_allocator)
+	for x := f32(100); x <= 700; x += 0.25 { append(&path, wave(x)) }
+	for p in s.curve { worst = max(worst, polyline_distance(p, path[:])) }
+	testing.expect(t, worst <= SIMPLIFY_PX * 1.5)
+	figs := make([dynamic]Figure, context.temp_allocator)
+	figures(&m.doc, s, &figs, context.temp_allocator)
+	tip, dir, ok := head_of(figs[:])
+	testing.expect(t, ok)
+	testing.expect(t, near(tip, wave(700)))
+	_, end := arrow_tangents(s)
+	testing.expect(t, near(dir, end, 1e-4))
+	// (the curve's own direction at its end: the head goes along it)
+	last := s.curve[len(s.curve) - 1] - s.curve[len(s.curve) - 2]
+	testing.expect(t, dot(unit(last), dir) > 0.999)
+	// (hit along the curve, not in its box; its one handle is the scale's)
+	tol := f32(HIT_PX)
+	testing.expect_value(t, hit(&m.doc, wave(250) + {0, 3}, tol), 0)
+	testing.expect_value(t, hit(&m.doc, wave(250) + {0, 40}, tol), -1)
+	_, has := handles(&m.doc, s)
+	testing.expect(t, has == {.Scale})
+	// (nudged with the selection: the points and the curve move; undone: back)
+	first := s.curve[5]
+	testing.expect(t, nudge(&m, {NUDGE_FAST, 0}))
+	testing.expect(t, near(m.doc.shapes[0].curve[5], first + {NUDGE_FAST, 0}))
+	testing.expect(t, near(m.doc.shapes[0].points[0], wave(100) + {NUDGE_FAST, 0}))
+	testing.expect(t, undo(&m))
+	testing.expect(t, near(m.doc.shapes[0].curve[5], first))
+	testing.expect(t, redo(&m))
+	testing.expect(t, near(m.doc.shapes[0].curve[5], first + {NUDGE_FAST, 0}))
+	// (the path is the Arrow tool's: shown while it is chosen, even over a selection; it changes the next arrow, not a
+	// drawn one, and leaves no undo step)
+	select(&m, 0)
+	style, props := style_shown(&m)
+	testing.expect(t, .Path in props && .Heads in props && style.path == .Freehand)
+	steps := len(m.doc.history.undo)
+	style.path = .Straight
+	testing.expect(t, style_set(&m, style))
+	testing.expect_value(t, m.styles[.Arrow].path, Arrow_Path.Straight)
+	testing.expect_value(t, m.doc.shapes[0].style.path, Arrow_Path.Freehand)
+	testing.expect_value(t, len(m.doc.history.undo), steps)
+	tool_set(&m, .Select)
+	select(&m, 0)
+	_, props = style_shown(&m)
+	testing.expect(t, .Path not_in props && .Heads in props)
+}
+
+// Ramer–Douglas–Peucker: a straight run is two points; a corner stays; every point within the tolerance.
+@(test)
+simplify_keeps_the_corners :: proc(t: ^testing.T) {
+	pts := make([dynamic]Vec, context.temp_allocator)
+	for i in 0 ..= 100 { append(&pts, Vec{f32(i), 0.3 * f32(i % 2)}) }
+	for i in 1 ..= 100 { append(&pts, Vec{100, f32(i)}) }
+	out := simplify(pts[:], 1, context.temp_allocator)
+	testing.expect_value(t, len(out), 3)
+	testing.expect(t, out[1] == Vec{100, 0} || out[1] == Vec{99, 0.3})
+	for p in pts { testing.expect(t, polyline_distance(p, out[:]) <= 1) }
+}
+
+// What keeps the shapes (an undo step, the copy the flattening takes, a duplicate) keeps the bend and the points.
+@(test)
+curved_and_freehand_arrows_are_kept_whole :: proc(t: ^testing.T) {
+	m: Model
+	model_make(&m)
+	defer destroy(&m)
+	drag(&m, {100, 100}, {500, 100})
+	drag(&m, {300, 100}, {300, 160})
+	freehand_draw(&m, 100, 400)
+	in_ := flatten_input_make(&m, nil, {1000, 800})
+	defer flatten_input_destroy(&in_)
+	testing.expect(t, shapes_equal(in_.shapes, m.doc.shapes[:]))
+	testing.expect(t, in_.shapes[0].bend != {} && len(in_.shapes[1].points) == len(m.doc.shapes[1].points))
+	testing.expect(t, raw_data(in_.shapes[1].points) != raw_data(m.doc.shapes[1].points))   // (a copy, not shared)
+	testing.expect_value(t, len(in_.shapes[0].curve), len(m.doc.shapes[0].curve))
+	// (all undone, all redone: the same shapes)
+	before := snapshot_take(&m.doc)
+	defer snapshot_free(&before)
+	for undo(&m) {}
+	testing.expect_value(t, len(m.doc.shapes), 0)
+	for redo(&m) {}
+	testing.expect(t, shapes_equal(before.shapes, m.doc.shapes[:]))
+	for s, i in m.doc.shapes { testing.expect_value(t, len(s.curve), len(before.shapes[i].curve)) }
+	// (a bent arrow differs from a straight one: the bend alone is an undo step)
+	testing.expect(t, select_all(&m))
+	testing.expect(t, duplicate(&m))
+	testing.expect_value(t, len(m.doc.shapes), 4)
+	testing.expect(t, near(m.doc.shapes[2].curve[3], m.doc.shapes[0].curve[3] + DUPLICATE_PX))
+	testing.expect(t, m.doc.shapes[3].points[0] == m.doc.shapes[1].points[0] + DUPLICATE_PX)
+}
+
+// A bent arrow flattened: its colour on the curve at the handle, the picture on the chord under it.
+@(test)
+flatten_paints_a_bent_arrow :: proc(t: ^testing.T) {
+	m: Model
+	init(&m, {200, 100})
+	defer destroy(&m)
+	m.view = {canvas = {{0, 0}, {200, 100}}, zoom = 1}
+	drag(&m, {20, 80}, {180, 80})
+	drag(&m, {100, 80}, {100, 30})
+	pic := picture_make(200, 100, {255, 255, 255})
+	defer delete(pic)
+	in_ := flatten_input_make(&m, pic, {200, 100})
+	defer flatten_input_destroy(&in_)
+	out, size := flatten(&in_)
+	defer delete(out)
+	testing.expect_value(t, size, [2]int{200, 100})
+	testing.expect_value(t, pixel(out, 200, 100, 30), [4]u8{0xE5, 0x39, 0x35, 255})   // (the handle's point)
+	testing.expect_value(t, pixel(out, 200, 100, 80), [4]u8{255, 255, 255, 255})      // (the chord's middle)
+	testing.expect_value(t, pixel(out, 200, 60, 80), [4]u8{255, 255, 255, 255})
+	testing.expect_value(t, pixel(out, 200, 173, 72), [4]u8{0xE5, 0x39, 0x35, 255})   // (the head, along the end tangent)
 }

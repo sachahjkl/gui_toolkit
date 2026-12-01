@@ -20,6 +20,9 @@ shape_clone :: proc(s: Shape) -> Shape {
 		copy(out.samples[:], s.samples[:])
 	}
 	out.text = strings.clone(s.text)
+	out.points, out.curve = nil, nil
+	if len(s.points) > 0 { append(&out.points, ..s.points[:]) }
+	if len(s.curve) > 0 { append(&out.curve, ..s.curve[:]) }
 	out.polygon = slice.clone(s.polygon)
 	out.triangles = slice.clone(s.triangles)
 	return out
@@ -31,7 +34,9 @@ shape_free :: proc(s: ^Shape) {
 	delete(s.text)
 	delete(s.polygon)
 	delete(s.triangles)
-	s.samples, s.text, s.polygon, s.triangles = nil, "", nil, nil
+	delete(s.points)
+	delete(s.curve)
+	s.samples, s.text, s.polygon, s.triangles, s.points, s.curve = nil, "", nil, nil, nil, nil
 }
 
 @(private)
@@ -42,15 +47,16 @@ shapes_equal :: proc(x, y: []Shape) -> bool {
 	if len(x) != len(y) { return false }
 	for i in 0 ..< len(x) {
 		p, q := x[i], y[i]
-		if p.kind != q.kind || p.a != q.a || p.b != q.b || p.style != q.style || p.text != q.text { return false }
-		if len(p.samples) != len(q.samples) { return false }
+		if p.kind != q.kind || p.a != q.a || p.b != q.b || p.bend != q.bend || p.style != q.style || p.text != q.text { return false }
+		if len(p.samples) != len(q.samples) || len(p.points) != len(q.points) { return false }
 		for k in 0 ..< len(p.samples) { if p.samples[k].at != q.samples[k].at { return false } }
+		for k in 0 ..< len(p.points) { if p.points[k] != q.points[k] { return false } }
 	}
 	return true
 }
 
 // A pen's ink made again from its samples and its width: the polygon the flattening fills, the triangles the screen
-// draws. A Text's box measured again from its text. Other kinds: nothing.
+// draws. A Text's box measured again from its text. An arrow's curve. Other kinds: nothing.
 @(private)
 shape_refresh :: proc(doc: ^Doc, s: ^Shape) {
 	#partial switch s.kind {
@@ -58,6 +64,8 @@ shape_refresh :: proc(doc: ^Doc, s: ^Shape) {
 		s.b = s.a + text_size_of(doc, s)
 	case .Pen:
 		pen_trace(doc, s)
+	case .Arrow:
+		arrow_trace(s)
 	}
 }
 
@@ -84,13 +92,21 @@ shape_translate :: proc(s: ^Shape, d: Vec) {
 	s.a += d
 	s.b += d
 	for &p in s.samples { p.at += d }
+	for &p in s.points { p += d }
+	for &p in s.curve { p += d }
 	for &p in s.polygon { p += d }
 	for &t in s.triangles { for &p in t { p += d } }
 }
 
-// The shape as it was (a, b) with handle moved by d. Shift keeps a line or an arrow straight or diagonal.
+// The shape as it was (a, b) with handle moved by d. Shift keeps a line or an arrow straight or diagonal, and a bend
+// symmetric. Bend: a is where the handle was.
 @(private)
 shape_resize :: proc(s: ^Shape, handle: Handle, a, b, d: Vec, shift: bool) {
+	if handle == .Bend {
+		s.bend = bend_of(s.a, s.b, a + d)
+		if shift { s.bend.x = 0 }
+		return
+	}
 	if handle == .Start || handle == .End {
 		s.a, s.b = a, b
 		if handle == .Start { s.a = shift ? snap_45(b, a + d) : a + d } else { s.b = shift ? snap_45(a, b + d) : b + d }
@@ -116,7 +132,7 @@ shape_resize :: proc(s: ^Shape, handle: Handle, a, b, d: Vec, shift: bool) {
 @(private)
 shape_scale :: proc(doc: ^Doc, s: ^Shape, was: ^Shape, d: Vec) {
 	box := shape_box(doc, was)
-	anchor := was.kind == .Pen ? box.min : was.a
+	anchor := was.kind == .Pen || was.kind == .Arrow ? box.min : was.a
 	diag := box.max - anchor
 	l2 := diag.x * diag.x + diag.y * diag.y
 	if l2 <= 0 { return }
@@ -130,6 +146,11 @@ shape_scale :: proc(doc: ^Doc, s: ^Shape, was: ^Shape, d: Vec) {
 		f = max(f, SCALE_MIN)
 		for p, i in was.samples { if i < len(s.samples) { s.samples[i].at = anchor + (p.at - anchor) * f } }
 		pen_trace(doc, s)
+	case .Arrow:
+		f = max(f, SCALE_MIN)
+		for p, i in was.points { if i < len(s.points) { s.points[i] = anchor + (p - anchor) * f } }
+		s.a, s.b = anchor + (was.a - anchor) * f, anchor + (was.b - anchor) * f
+		arrow_trace(s)
 	}
 }
 
@@ -452,7 +473,13 @@ style_shown :: proc(m: ^Model) -> (style: Style, props: Props) {
 		if m.doc.picked_count > 1 {
 			for k in m.doc.picked_kinds { props &= kind_props(k) }
 		}
-		return s.style, props
+		// (the path is the Arrow tool's, how it draws the next arrow: shown while it is chosen, never a drawn shape's)
+		style, props = s.style, props - {.Path}
+		if m.tool == .Arrow {
+			props += {.Path}
+			style.path = m.styles[.Arrow].path
+		}
+		return
 	}
 	if k, ok := tool_kind(m.tool); ok { return m.styles[m.tool], kind_props(k) }
 	return STYLE_DEFAULT, {}
@@ -494,7 +521,15 @@ run_field :: proc(a, b: Style) -> Run_Field {
 style_set :: proc(m: ^Model, style: Style) -> bool {
 	if !idle(m) { return false }
 	if s := selected_shape(m); s != nil {
-		if s.style == style { return false }
+		style := style
+		// (the path goes to the Arrow tool alone, with no undo step: a drawn arrow keeps its own)
+		path_changed := m.tool == .Arrow && style.path != m.styles[.Arrow].path
+		if path_changed {
+			m.styles[.Arrow].path = style.path
+			m.changes += 1
+		}
+		style.path = s.style.path
+		if s.style == style { return path_changed }
 		was := s.style
 		field := run_field(was, style)
 		run := field != .None && m.run_field == field && m.run_shape == m.doc.selected + 1 && m.run_undo == len(m.doc.history.undo) && !tk_undo.can_redo(&m.doc.history)
@@ -595,6 +630,13 @@ step_mode :: proc(m: ^Model, e: Event) -> bool {
 				return true
 			}
 			if sh.kind == .Pen { pen_trace(doc, sh) }
+			if freehand(sh) {
+				// (the hand's points become the few the curve goes through)
+				kept := simplify(sh.points[:], SIMPLIFY_PX / m.view.zoom)
+				delete(sh.points)
+				sh.points = kept
+				arrow_trace(sh)
+			}
 			change_end(doc)
 			m.mode = Idle{}
 			return true
@@ -740,6 +782,18 @@ idle_press :: proc(m: ^Model, v: Press) -> bool {
 	if h := handle_hit(doc, p, HANDLE_PX / m.view.zoom); h != .None {
 		sh := &doc.shapes[doc.selected]
 		change_begin(doc)
+		if h == .Bend {
+			if v.double {
+				// (a double click on the bend: straight again, one undo step)
+				sh.bend = {}
+				arrow_trace(sh)
+				change_end(doc)
+				return true
+			}
+			at, _ := handles(doc, sh)
+			m.mode = Resizing{index = doc.selected, handle = h, start = p, a = at[.Bend]}
+			return true
+		}
 		m.mode = Resizing{index = doc.selected, handle = h, start = p, a = sh.a, b = sh.b}
 		return true
 	}
@@ -776,9 +830,12 @@ idle_press :: proc(m: ^Model, v: Press) -> bool {
 	change_begin(doc)
 	sh := Shape{kind = kind, a = p, b = p, style = m.styles[m.tool]}
 	if kind == .Pen { append(&sh.samples, ink.Sample{at = p, time = v.time, pressure = v.pressure, tilt = v.tilt}) }
+	// (a freehand arrow is one point until the pointer moves: freehand() is false, its curve the point)
+	if kind == .Arrow && sh.style.path == .Freehand { append(&sh.points, p) }
 	append(&doc.shapes, sh)
 	i := len(doc.shapes) - 1
 	select_only(doc, i)
+	if kind == .Arrow { arrow_trace(&doc.shapes[i]) }
 	if kind == .Text {
 		shape_refresh(doc, &doc.shapes[i])
 		typing_start(m, i, fresh = true)
@@ -795,7 +852,19 @@ drawing_follow :: proc(m: ^Model, s: Drawing, p: Vec, shift: bool, time: f64, pr
 	#partial switch sh.kind {
 	case .Rectangle, .Ellipse, .Highlighter, .Pixelate, .Blur:
 		sh.b = shift ? square(sh.a, p) : p
-	case .Arrow, .Line:
+	case .Arrow:
+		if len(sh.points) > 0 {
+			// (the pointer's path as it comes, a point a window pixel apart: simplified at the release)
+			if length(p - sh.points[len(sh.points) - 1]) * m.view.zoom < 1 { return }
+			append(&sh.points, p)
+			sh.b = p
+			if len(sh.points) == 2 { clear(&sh.curve); append(&sh.curve, sh.points[0]) }
+			append(&sh.curve, p)
+			return
+		}
+		sh.b = shift ? snap_45(sh.a, p) : p
+		arrow_trace(sh)
+	case .Line:
 		sh.b = shift ? snap_45(sh.a, p) : p
 	case .Pen:
 		// (a sample only where the pointer went far enough: a held mouse adds none)
@@ -826,6 +895,7 @@ resizing_follow :: proc(m: ^Model, s: Resizing, p: Vec, shift: bool) {
 		return
 	}
 	shape_resize(sh, s.handle, s.a, s.b, p - s.start, shift)
+	if sh.kind == .Arrow { arrow_trace(sh) }
 }
 
 @(private)

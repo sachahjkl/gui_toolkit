@@ -632,7 +632,7 @@ mark_handle_cursor :: proc(h: marks.Handle) -> platform.Cursor {
 	case .Top_Right, .Bottom_Left:         return .Resize_NESW
 	case .Top, .Bottom:                    return .Resize_V
 	case .Left, .Right:                    return .Resize_H
-	case .Start, .End:                     return .Crosshair
+	case .Start, .End, .Bend:              return .Crosshair
 	case .None:
 	}
 	return .Arrow
@@ -745,6 +745,19 @@ mark_properties :: proc(e: ^Mark_Editor, side: f32) {
 			if toolbar_control("mark_dash", {label = i18n.tr("Line")}) {
 				i := int(style.dash)
 				if segmented("###mark_dash", {i18n.tr("Solid"), i18n.tr("Dashed"), i18n.tr("Dotted")}, &i) { style.dash = marks.Dash(i) }
+			}
+		}
+		if .Path in props {
+			if toolbar_control("mark_path", {label = i18n.tr("Path")}) {
+				next({width = children_sum(), height = children_sum()})
+				if row(cross = .Center, id = "###mark_paths") {
+					icons := [marks.Arrow_Path]string{.Straight = lucide.MOVE_UP_RIGHT, .Freehand = lucide.SPLINE}
+					tips := [marks.Arrow_Path]string{.Straight = i18n.tr("Straight: drag its middle to bend it"), .Freehand = i18n.tr("Freehand")}
+					for p in marks.Arrow_Path {
+						next({width = px(side), height = px(side)})
+						if button(fmt.tprintf("mark_path_%d", int(p)), icon = icons[p], o = {tip = tips[p], face = style.path == p ? .Toggled : .Ghost, icon_font = lucide_icons()}).clicked { style.path = p }
+					}
+				}
 			}
 		}
 		if .Heads in props {
