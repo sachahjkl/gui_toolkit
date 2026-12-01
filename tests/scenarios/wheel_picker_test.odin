@@ -224,3 +224,44 @@ a_duration_field_opens_its_drums :: proc(t: ^testing.T) { unwatched.run(t, proc(
 	session.wait_idle(s)
 	testing.expect(t, session.find(s, "drum1") == nil, "a press outside closes them")
 }) }
+
+// A field does not move nor change its size when its drums open or close: its box and every box in it are where they
+// were, to the pixel (an arrow that changed, an inset that followed the open state, moved the parts under the click).
+@(test)
+a_field_stays_put_when_its_drums_open :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	Fields :: struct { h, m, seconds, choice: int }
+	f := Fields{h = 7, m = 30, seconds = 90 * 60}
+	s := session.start(t, {size = WINDOW, user = &f, animations = true, build = proc(s: ^session.Session) {
+		f := (^Fields)(s.user)
+		parts := [2]ui.Field_Part{{hi = 23, format = "%02d", wrap = true}, {hi = 55, step = 5, format = "%02d", before = ":", wrap = true}}
+		values := [2]int{f.h, f.m}
+		if ui.parts_field("###alarm", parts[:], values[:]) { f.h, f.m = values[0], values[1] }
+		ui.duration_field("###delay", &f.seconds)
+		ui.dropdown("###choice", {"Small", "Medium", "Large"}, &f.choice)
+	}})
+	session.wait_idle(s)
+	Rects :: [dynamic]ui.Rect
+	rects_of :: proc(b: ^ui.Box, into: ^Rects) {
+		append(into, b.rect)
+		for c := b.first; c != nil; c = c.next { rects_of(c, into) }
+	}
+	for name in ([?]string{"alarm", "delay", "choice"}) {
+		closed := make(Rects, context.temp_allocator)
+		rects_of(session.get(s, name), &closed)
+		session.click(s, name)
+		session.wait_idle(s)
+		open := make(Rects, context.temp_allocator)
+		rects_of(session.get(s, name), &open)
+		testing.expectf(t, len(open) == len(closed), "%s: as many boxes open (%d) as closed (%d)", name, len(open), len(closed))
+		for i in 0 ..< min(len(open), len(closed)) {
+			testing.expectf(t, open[i] == closed[i], "%s: box %d at %v closed, %v open", name, i, closed[i], open[i])
+		}
+		session.key(s, .Escape)
+		session.wait_idle(s)
+		again := make(Rects, context.temp_allocator)
+		rects_of(session.get(s, name), &again)
+		for i in 0 ..< min(len(again), len(closed)) {
+			testing.expectf(t, again[i] == closed[i], "%s: box %d at %v before, %v closed again", name, i, closed[i], again[i])
+		}
+	}
+}) }

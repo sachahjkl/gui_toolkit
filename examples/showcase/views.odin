@@ -77,9 +77,21 @@ views_build :: proc(app: ^App, em: f32) {
 	#partial switch app.views_variant {
 	case .Span_Content, .Main, .Kept: o.bottom_span = .Content
 	}
+	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.views_dock(vs, VIEWS_SPACE, o) {
-		heading("Views", "One build procedure each, shown where the person puts it: docked in a panel, floating over the content, in a window of its own, or a dialog. Drag a tab or a header to move it.", em)
-		views_canvas(app, em)
+		// (the page's margin is the content's: the space itself is edge to edge, its panels flush with what holds them)
+		ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
+		if ui.row(id = "###views_page") {
+			ui.spacer(ui.px(em * 1.6))
+			ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+			if ui.column(id = "###views_content") {
+				ui.spacer(ui.px(em * 1.2))
+				heading("Views", "One build procedure each, shown where the person puts it: docked in a panel, floating over the content, in a window of its own, or a dialog. Drag a tab or a header to move it.", em)
+				views_canvas(app, em)
+				ui.spacer(ui.px(em * 1.2))
+			}
+			ui.spacer(ui.px(em * 1.6))
+		}
 	}
 	// (opened after their space in this build: they show docked from their first frame)
 	if !app.views_opened { views_scene_open(app) }

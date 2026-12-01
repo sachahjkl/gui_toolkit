@@ -149,3 +149,64 @@ color_picker :: proc(id: string, cp: ^Color_Pick, text := true) -> (changed: boo
 	}
 	return
 }
+
+// A colour to choose, one of a row (a tool's colours): a swatch of `c`, `side` wide (0: SWATCH_BUTTON_EM), corners of
+// `radius` (< 0: a disc). Its box holds a ring's room round the swatch, so the row does not move when the choice does.
+// `chosen`: a ring of the text's colour round it, a gap of the ground between them. True when it is clicked.
+swatch_button :: proc(id: string, c: Color, chosen: bool, side: f32 = 0, radius: f32 = -1) -> (clicked: bool) {
+	side := side > 0 ? side : math.round(font_size() * SWATCH_BUTTON_EM)
+	room := 2 * swatch_ring_room()
+	b := build_box({.Clickable, .Focusable}, id)
+	// (its size is its own: what `next` gave, a place, stays)
+	b.pref[.X], b.pref[.Y] = px(side + room), px(side + room)
+	b.cursor = .Hand
+	d := frame_new(Swatch_Button_Draw)
+	d^ = {fill = c, border = color("border"), ring = color("text"), chosen = chosen, radius = radius < 0 ? side * 0.5 : radius}
+	b.custom, b.custom_user = swatch_button_draw, d
+	sig := signal(b)
+	d.hot = b.hot_t
+	a11y_default(b, {role = .Radio_Button, toggled = chosen ? .True : .False, name = i18n.tr("Colour")})
+	return sig.clicked
+}
+
+// A swatch_button's side when the caller gives none, in ems.
+SWATCH_BUTTON_EM :: 1.3
+// Between the swatch and its ring, and the ring's width (logical pixels).
+@(private = "file") SWATCH_GAP_PX :: 2
+@(private = "file") SWATCH_RING_PX :: 2
+// The ring's share under the pointer, on a swatch not chosen: it says the click chooses it.
+@(private = "file") SWATCH_HOT_RING :: 0.35
+
+// The room a swatch_button keeps at each side for its ring, on whole pixels.
+@(private = "file")
+swatch_ring_room :: proc() -> f32 {
+	sc := scale()
+	return math.round(SWATCH_GAP_PX * sc) + math.round(SWATCH_RING_PX * sc)
+}
+
+@(private = "file")
+Swatch_Button_Draw :: struct {
+	fill, border, ring: Color,
+	chosen:             bool,
+	hot, radius:        f32,
+}
+
+@(private = "file")
+swatch_button_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Swatch_Button_Draw)(user)
+	sc := scale()
+	gap, ring := math.round(SWATCH_GAP_PX * sc), math.round(SWATCH_RING_PX * sc)
+	edge := max(1, math.round(sc))
+	room := gap + ring
+	sw := Rect{b.rect.min + room, b.rect.max - room}
+	prev := draw.set_circular_corners(dc, true)
+	defer draw.set_circular_corners(dc, prev)
+	// (the ring is a stroke round the swatch, its corners concentric with the swatch's: the gap inside it is the ground)
+	ring_c := d.ring
+	ring_c.a *= d.chosen ? 1 : SWATCH_HOT_RING * d.hot
+	if ring_c.a > 0 { draw.rect(dc, b.rect, ring_c, d.radius + room, ring) }
+	// (the edge is the whole shape, the colour inset in it by the edge's width: a colour of the full size under an
+	// edge drawn over it showed its own soft rim outside the edge's)
+	draw.rect(dc, sw, d.border, d.radius)
+	draw.rect(dc, {sw.min + edge, sw.max - edge}, d.fill, concentric_radius(d.radius, edge))
+}

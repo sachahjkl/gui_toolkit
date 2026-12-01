@@ -502,6 +502,11 @@ Every widget that edits a value of the caller's returns `changed: bool`, true in
 `color_picker(id, &cp, text = true)`: with `text` false, no format switch and no text field, for a caller whose own
 field holds the colour's text (the palette's run mode: the text said once).
 
+`swatch_button(id, c, chosen, side = 0, radius = -1)`: one colour of a row to choose from (a tool's colours), true when
+clicked. The swatch is `side` wide (0: 1.3 em), a disc unless `radius` is given; its box keeps room for a ring at each
+side. The chosen one has a ring of the text's colour outside it, the ground between them, so the row does not move when
+the choice does. Its edge is the whole shape and the colour is inset in it: no rim of the colour shows outside the edge.
+
 `checkbox(id, text, &value, wrap)` and `toggle(id, text, &value, wrap)`: with `wrap`, a label longer than the row goes
 on to the next lines, the row as tall as they are, the box or the switch on the first line.
 

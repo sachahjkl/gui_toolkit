@@ -71,13 +71,8 @@ editor_bar :: proc(app: ^App, id: string, overflow: ui.Toolbar_Overflow, align: 
 		}
 		if ui.toolbar_group("colours", {title = "Colours", separator = true}) {
 			if ui.toolbar_control("colour", {label = "Colour"}) {
-				side := math.round(em * 1.3)
 				for h, i in hues {
-					if i > 0 { ui.spacer(ui.px(math.round(em * 0.25))) }
-					ui.next({width = ui.px(side), height = ui.px(side), radius = side * 0.5, bg = draw.hsv(h, 0.7, 0.92), border = app.bar_colour == i ? nil : draw.Color{}})
-					sw := ui.build_box({.Clickable, .Draw_Background, .Draw_Border, .Fixed_Radius}, fmt.tprintf("###swatch%d", i))
-					sw.cursor = .Hand
-					if ui.signal(sw).clicked { app.bar_colour = i }
+					if ui.swatch_button(fmt.tprintf("###swatch%d", i), draw.hsv(h, 0.7, 0.92), app.bar_colour == i) { app.bar_colour = i }
 				}
 			}
 		}

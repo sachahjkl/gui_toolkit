@@ -713,7 +713,6 @@ mark_properties :: proc(e: ^Mark_Editor, side: f32) {
 				next({width = children_sum(), height = children_sum()})
 				if row(cross = .Center, id = "###mark_colors") {
 					for rgb, i in e.colors {
-						if i > 0 { spacer(px(math.round(side * MARK_SWATCH_GAP))) }
 						if mark_swatch(fmt.tprintf("###mark_color_%d", i), rgb, style.color == rgb, side) { style.color = rgb }
 					}
 				}
@@ -727,7 +726,6 @@ mark_properties :: proc(e: ^Mark_Editor, side: f32) {
 					next({width = px(math.round(side * 0.7)), height = px(math.round(side * 0.7))})
 					if button("mark_fill_none", icon = lucide.BAN, o = {tip = i18n.tr("No fill"), face = !filled ? .Toggled : .Ghost, icon_font = lucide_icons()}).clicked { style.fill_color = 0 }
 					for rgb, i in e.colors {
-						spacer(px(math.round(side * MARK_SWATCH_GAP)))
 						if mark_swatch(fmt.tprintf("###mark_fill_%d", i), rgb, filled && style.fill_color & 0xFFFFFF == rgb, side) { style.fill_color = marks.OPAQUE | rgb }
 					}
 				}
@@ -803,17 +801,10 @@ mark_choices :: proc(id: string, values: []f32, value: ^f32) {
 	if segmented(id, labels, &i) && i >= 0 { value^ = values[i] }
 }
 
-// Between two swatches, of the bar's side: discs that touch read as one strip.
-@(private = "file") MARK_SWATCH_GAP :: 0.15
-
-// A colour to choose: a disc of it, ringed when it is the one chosen.
+// A colour to choose: a disc of it, ringed when it is the one chosen (its ring's room keeps two discs apart).
 @(private = "file")
 mark_swatch :: proc(id: string, rgb: u32, chosen: bool, side: f32) -> bool {
-	d := math.round(side * 0.7)
-	c := draw.hex(rgb << 8 | 0xFF)
-	next({width = px(d), height = px(d), radius = d * 0.5, bg = c, border = chosen ? color("accent") : color("border")})
-	b := build_box({.Clickable, .Draw_Background, .Draw_Border, .Fixed_Radius, .Draw_Hot_Effects}, id)
-	return signal(b).clicked
+	return swatch_button(id, draw.hex(rgb << 8 | 0xFF), chosen, math.round(side * 0.7))
 }
 
 // The bar under the picture: undo, redo, delete, the zoom, then Cancel and Done at its end.

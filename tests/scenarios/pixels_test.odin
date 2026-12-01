@@ -2,6 +2,7 @@ package scenarios_test
 
 // What is drawn, by its pixels: boxes, borders, rounded corners, clips, order, text, hover and press, the theme, a palette's fade; fonts; partial redraw.
 
+import "core:math"
 import "core:testing"
 import "gt:draw"
 import "gt:font"
@@ -240,6 +241,50 @@ a_sliders_knob_has_no_white_fringe :: proc(t: ^testing.T) { unwatched.run(t, pro
 		l := lum(session.pixel(img, best_at, yy))
 		testing.expectf(t, l <= ring + 24, "no white fringe outside the ring: %v at %d above the white, the ring %v", l, y - yy, ring)
 	}
+}) }
+
+// A chosen swatch: a ring of the text's colour (far from the ground) outside it, the ground between them; and no pixel of its colour outside
+// its edge (a colour of the full size under an edge drawn over it showed its soft rim outside the edge's): all round
+// the swatch, its outermost pixel is the edge's colour over the ground, no redder than the ground.
+@(test)
+a_chosen_swatch_is_ringed_and_its_edge_is_clean :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	SIDE :: 24
+	s := session.start(t, {size = WINDOW, build = proc(s: ^session.Session) {
+		fixed_box("###ground", 0, 0, 320, 200, ui.color("background"))
+		ui.next({fixed_x = 40, fixed_y = 40})
+		ui.swatch_button("###sw", {1, 0, 0, 1}, true, SIDE)
+	}})
+	b := session.get(s, "sw")
+	img := session.capture(s)
+	c := (b.rect.min + b.rect.max) * 0.5
+	ground := session.pixel(img, 10, 10)
+	R := f32(SIDE) * 0.5
+	room := (b.rect.max.x - b.rect.min.x - SIDE) * 0.5
+	testing.expectf(t, room >= 3, "room for a ring round the swatch (%v px)", room)
+	// (straight up from the centre: the ring's middle, then the gap's middle)
+	ring := session.pixel(img, int(c.x), int(c.y - R - room + 1))
+	far :: proc(a, b: session.Color) -> int { return abs(int(a.r) - int(b.r)) + abs(int(a.g) - int(b.g)) + abs(int(a.b) - int(b.b)) }
+	testing.expectf(t, far(ring, ground) > 300, "a ring that stands out of the ground: %v, the ground %v", ring, ground)
+	gap := session.pixel(img, int(c.x), int(c.y - R - 1))
+	testing.expectf(t, session.near(gap, ground, 24), "the ground between the ring and the swatch: %v, the ground %v", gap, ground)
+	redness :: proc(p: session.Color) -> int { return int(p.r) - max(int(p.g), int(p.b)) }
+	// (from the gap's middle, or with no ring well outside the swatch, inwards along rays: the first pixel that is not the
+	// ground is the swatch's outer rim, the edge's colour over the ground; red there is the colour's own rim showing)
+	from := R + (room > 0 ? room * 0.5 - 0.5 : 8)
+	worst, worst_at := 0, [2]int{}
+	for k in 0 ..< 72 {
+		a := f32(k) / 72 * 2 * math.PI
+		dir := [2]f32{math.cos(a), math.sin(a)}
+		for d := from; d > R - 3; d -= 0.25 {
+			p := c + dir * d
+			x, y := int(math.floor(p.x)), int(math.floor(p.y))
+			q := session.pixel(img, x, y)
+			if session.near(q, ground, 6) { continue }   // (tight: an edge of a colour near the ground's starts faint)
+			if r := redness(q) - max(redness(ground), 0); r > worst { worst, worst_at = r, {x, y} }
+			break
+		}
+	}
+	testing.expectf(t, worst <= 16, "no red outside the swatch's edge: %d more than the ground at %v", worst, worst_at)
 }) }
 
 // A cascade: each character from the first face that has it (no system font in this: both faces are compiled in).

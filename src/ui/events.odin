@@ -223,6 +223,11 @@ hit_test_box :: proc(b: ^Box, p: Vec2, clip: Rect) -> Key {
 	if .Clip in b.flags {
 		child_clip = Rect{{max(clip.min.x, b.rect.min.x), max(clip.min.y, b.rect.min.y)}, {min(clip.max.x, b.rect.max.x), min(clip.max.y, b.rect.max.y)}}
 	}
+	// (a handle grabbed wider than it is drawn, a flush splitter's hairline, takes its band over its siblings: the pane
+	// built after it, its header clickable to the edge, took the press a pixel off the line)
+	for c := b.last; c != nil; c = c.prev {
+		if c.hit_outset > 0 && .Clickable in c.flags && .Disabled not_in c.flags && box_contains(c, p) && draw.rect_contains(child_clip, p) { return c.key }
+	}
 	for c := b.last; c != nil; c = c.prev {
 		if k := hit_test_box(c, p, child_clip); k != 0 { return k }
 	}

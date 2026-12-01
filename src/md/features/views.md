@@ -491,9 +491,14 @@ draws, except the header that a dialog always had. The rules:
    "+" of the shown view's kind (`new_tab`), right after the last tab (outside the strip: at its end when the tabs
    scroll), where the new tab appears; the shown view's moves (Float, Open in a window, Re-attach when
    not at home), small and weak, side by side, where the eye already is; the program's tools of the shown view
-   (`view_header_tools`); then, at the right end, Minimise, Maximise and Close of the stack, drawn as the window's
-   caption buttons (one builder, `caption_row`, for both). Refused: the moves at the far right (the eye is on the tabs;
-   the right end is the stack's own, as a window's is).
+   (`view_header_tools`); then, at the right end, the stack's own controls (`view_stack_controls`, the lone
+   panel's header has the same): Minimise, Maximise or Restore, the view's menu ("…") and Close, small and weak, as a
+   view's controls are. Refused: the moves at the far right (the eye is on the tabs; the right end is the stack's own).
+   **Why it changed.** The strip drew Minimise, Maximise and Close as the window's caption buttons (`caption_row`): a
+   docked strip in the window then wore a second set of the window's own buttons, as large, a few rows under them. The
+   user: the caption buttons are a window's own title bar's (a view in a window of its own keeps them, rule 2c); every
+   view in the window, docked or floating, has the small view controls. Refused: the caption buttons in a wide stack
+   and small icons in a narrow one (two looks for one act).
    - **"+"** calls `View_Options.new_tab(data)` with the shown view's data: the program opens a new instance
      (`view_open` with a new name), often later (ocn asks a server for a shell; it answers frames later). So the "+"
      leaves its stack waiting (`View_Kind.tab_place`, `tab_wanted`, `tab_until`): the next instance of that kind that
@@ -640,7 +645,7 @@ cut (today's `dialog_header` rule).
 | Internal | the internal window's title strip | icon, title, tools, Re-attach, Detach, Close |
 | External, the program's decorations | the header is the window's title bar (rule 2c) | icon, title, tools, Re-attach, Close view, then the window's minimise, maximise, close (close: re-attach) |
 | External, the system's decorations | a strip under the system's title bar | icon, title, tools, Re-attach, Close view |
-| Panel | none at rest (rule 1). With two views or more in its stack, `tabs_always`, or its zone minimised: the stack's strip (rule 2b) | tabs, "+", moves, tools, then Minimise, Maximise, Close of the stack; a lone panel: the same strip after a rest at its top edge, the body pushed down, until the pointer leaves the panel (rule 2) |
+| Panel | none at rest (rule 1). With two views or more in its stack, `tabs_always`, or its zone minimised: the stack's strip (rule 2b) | tabs, "+", moves, tools, then Minimise, Maximise, the menu "…", Close of the stack (small icons); a lone panel: the same strip after a rest at its top edge, the body pushed down, until the pointer leaves the panel (rule 2) |
 
 The attachment acts. Each is absent where it does nothing:
 
@@ -1453,6 +1458,12 @@ A view docked in a space can be dragged to another space or to the frame's edges
   `width_em` (left, right) or `height_em` (top, bottom), else `VIEW_ZONE_EM`.
 - The handle between a zone and the content is a `splitter`. The content keeps `DOCK_MIN_EM` at least. Its extent is
   written when the handle is let go (`Splitter_Result.finished`).
+- **Docked views meet edge to edge.** Every handle of a space (a zone's, a side zone's `side_handle`, the one between
+  two stacks) is `flush`: its box is its rule alone, one hairline wide, and it is grabbed over the panes' edges as
+  wide as a splitter is. Two zones, or a zone and the content, are one line apart and no more. **Why.** The handles
+  were 5 px wide, the rule in their middle: a band of the window's ground on each side of the line, between two
+  panels that read as framed apart. Refused: a narrower handle that is still a band (the gap shrinks, the two
+  grounds still show).
 - The stacks of a zone share its length: each stack but the last has a share (a fraction of the zone's length), the
   last takes the rest; a handle between two stacks moves the share of the one before it. The space's line keeps each
   zone's axis and shares: `v1 left=18.0 left.axis=y left.shares=0.400,0.350` (`views_space_format(View_Space_Memory)`).

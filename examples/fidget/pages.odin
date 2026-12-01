@@ -261,13 +261,8 @@ demo_toolbar :: proc(app: ^App, id: string, overflow: ui.Toolbar_Overflow) {
 		}
 		if ui.toolbar_group("style", {title = "Style", separator = true}) {
 			if ui.toolbar_control("colour", {label = "Colour"}) {
-				side := math.round(em * 1.4)
 				for h, i in bar_color_hues {
-					if i > 0 { ui.spacer(ui.px(math.round(em * 0.25))) }
-					ui.next({width = ui.px(side), height = ui.px(side), radius = side * 0.5, bg = draw.hsv(h, 0.65, 0.95), border = app.bar_color == i ? nil : draw.Color{}})
-					sw := ui.build_box({.Clickable, .Draw_Background, .Draw_Border, .Fixed_Radius}, fmt.tprintf("###swatch%d", i))
-					sw.cursor = .Hand
-					if ui.signal(sw).clicked { app.bar_color = i }
+					if ui.swatch_button(fmt.tprintf("###swatch%d", i), draw.hsv(h, 0.65, 0.95), app.bar_color == i, math.round(em * 1.4)) { app.bar_color = i }
 				}
 			}
 			if ui.toolbar_control("width", {label = "Width", labelled = true}) {

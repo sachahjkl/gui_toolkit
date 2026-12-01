@@ -107,8 +107,11 @@ parts_field :: proc(id: string, parts: []Field_Part, values: []int, o := Parts_F
 				if tags("weak") { label_part(p.before, fmt.tprintf("###before%d", i), st) }
 			}
 			on := sig.focused && i == m.active
-			next({width = px(widths[i]), height = pct(0.72), text_align = .Center, radius = em * 0.25, text_pad = 0})
-			if on { next({bg = color("selection"), fg = color("selection text")}) }
+			// (one `next`: a second one for the active part's colours replaced the first, and the part lost its size,
+			// so the parts moved when the field took the keyboard, as its drums opened)
+			mod := Style_Mod{width = px(widths[i]), height = pct(0.72), text_align = .Center, radius = em * 0.25, text_pad = 0}
+			if on { mod.bg, mod.fg = color("selection"), color("selection text") }
+			next(mod)
 			part_boxes[i] = build_box(on ? {.Draw_Text, .Draw_Background} : {.Draw_Text}, fmt.tprintf("%s###part%d", part_text(p, values[i]), i))
 			if p.unit != "" {
 				spacer(px(unit_gap))

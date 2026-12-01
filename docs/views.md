@@ -407,9 +407,10 @@ ui.view_register(&app.views, "files", files_view, {title = "Files", home = .Pane
   rising out of the strip's line as one shape with its panel, the others a faint outline, weak; the one shown brought into view when it changes), each a Tab stop, on a strip ([strip.md](strip.md)): too many for the
   stack, they scroll with arrows, never a bar; the "+" of the shown view's kind, right after the last tab (at the end of
   the tabs when they scroll), where the new tab appears; the shown view's moves (Float, Open in a window, Re-attach), small and weak; the program's tools of the
-  shown view (`view_header_tools`); then at the right end Minimise, Maximise and Close of the stack, drawn as a
-  window's caption buttons. In a stack too narrow for them (a side zone of a few ems) the moves go (the view's menu
-  and the palette have them) and the three buttons are small icons. Dense floating views (`View_Options.dense`) reserve
+  shown view (`view_header_tools`); then at the right end the stack's small controls, as a lone panel's header has
+  them: Minimise, Maximise or Restore, the view's menu ("…") and Close. Never the window's caption buttons: those are a
+  window's own title bar's. In a stack too narrow for the moves (a side zone of a few ems) they go (the view's menu and
+  the palette have them). Dense floating views (`View_Options.dense`) reserve
   a rigid drag handle grip (`VIEW_DRAG_GRIP_EM`) on the left of their header so tabs never consume the draggable area.
   - `View_Options.new_tab: proc(data: rawptr)`: the "+" calls it with the shown view's data; the program opens a new
     instance (`view_open` with a name of its own), at once or later (a shell a server makes). Each "+" leaves the

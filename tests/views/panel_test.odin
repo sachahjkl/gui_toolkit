@@ -1448,7 +1448,7 @@ the_strip_of_a_terminal :: proc(t: ^testing.T) {
 	testing.expect(t, second.rect.min.x >= first.rect.max.x, "the new tab right after the last one")
 	testing.expect(t, plus.rect.min.x >= second.rect.max.x, "the + after it")
 	testing.expect(t, detach.rect.min.x >= plus.rect.max.x, "the moves after the +")
-	testing.expectf(t, abs(close.rect.max.x - strip.rect.max.x) <= 1, "Close at the strip's right end: %v in %v", close.rect, strip.rect)
+	testing.expectf(t, abs(close.rect.max.x - strip.rect.max.x) <= r.em * 0.25 + 1, "Close at the strip's right end: %v in %v", close.rect, strip.rect)
 	// the palette offers it too, in the program's words
 	commands, acts := ui.views_commands(&r.views)
 	found := -1
@@ -1482,7 +1482,7 @@ the_strip_of_a_narrow_stack :: proc(t: ^testing.T) {
 		if b == nil { testing.expectf(t, false, "%s built", name); return }
 		natural[i] = b.rect.max.x - b.rect.min.x
 	}
-	for w in ([]int{900, 420, 300}) {
+	for w in ([]int{820, 420, 300}) {
 		session.resize(s, {w, 400})
 		session.wait_idle(s)
 		session.save_png(s, fmt.tprintf("narrow_%d.png", w))
@@ -1494,11 +1494,11 @@ the_strip_of_a_narrow_stack :: proc(t: ^testing.T) {
 		testing.expectf(t, chosen.rect.min.x >= view.rect.min.x - 0.5 && chosen.rect.max.x <= view.rect.max.x + 0.5, "at %d px the chosen tab in view: %v in %v", w, chosen.rect, view.rect)
 		right := session.find(s, "strip_right")
 		scrolls := right != nil && right.transparency < 1
-		if w == 900 {
-			testing.expect(t, !scrolls, "at 900 px the tabs fit, narrower: no arrow")
+		if w == 820 {
+			testing.expect(t, !scrolls, "at 820 px the tabs fit, narrower: no arrow")
 			for name, i in tabs {
 				b := built(s, name)
-				testing.expectf(t, b != nil && b.rect.max.x - b.rect.min.x < natural[i] - 1, "at 900 px %s gave way", name)
+				testing.expectf(t, b != nil && b.rect.max.x - b.rect.min.x < natural[i] - 1, "at 820 px %s gave way", name)
 			}
 		}
 		// (a tab cut by an arrow's band shows its words, or nothing of it shows)
@@ -1859,4 +1859,53 @@ a_bottom_strip_is_a_bar_not_a_button :: proc(t: ^testing.T) {
 	session.frames(s, 3)
 	_, _, maxed := ui.views_space_maximised(&r.views, "")
 	testing.expect(t, maxed, "a double click on the strip maximises its stack")
+}
+
+// A docked stack's strip wears the view's small controls (views.md, section 2.5, rule 2b): Minimise, Maximise, the
+// view's menu and Close, each a small icon, none of them the window's caption buttons (those are a window's own title
+// bar's). Its "…" opens the view's menu.
+@(test)
+a_docked_strip_has_the_view_s_controls_not_the_window_s :: proc(t: ^testing.T) {
+	r: Dock
+	defer dock_end(&r)
+	s := dock_start(t, &r, "term")
+	if wait_built(s, "view_panel_view_term") == nil { return }
+	session.frames(s, 2)
+	strip := built(s, "view_tabs")
+	if strip == nil { testing.expect(t, false, "the strip"); return }
+	caption_w, _ := ui.caption_button_size(s.state)
+	for name in ([?]string{"view_stack_min", "view_stack_max", "view_lone_menu", "view_stack_close"}) {
+		b := built(s, name)
+		if !testing.expectf(t, b != nil, "the strip's %s", name) { continue }
+		w, h := b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y
+		testing.expectf(t, w < caption_w * 0.75 && h < strip.rect.max.y - strip.rect.min.y, "%s a small icon, not a caption button: %v x %v (a caption button %v wide)", name, w, h, caption_w)
+		testing.expectf(t, b.rect.min.x >= strip.rect.min.x && b.rect.max.x <= strip.rect.max.x, "%s in the strip", name)
+	}
+	if !click_named(s, "view_lone_menu") { return }
+	session.frames(s, 2)
+	testing.expect(t, ui.menu_is_open("###view_menu_view_term"), "its … opens the view's menu")
+}
+
+// Docked views meet edge to edge: each zone flush with the space at its sides, a zone one hairline from the next (the
+// handle's rule, its box the line alone), no band of the ground between them.
+@(test)
+docked_views_meet_edge_to_edge :: proc(t: ^testing.T) {
+	r: Dock
+	defer dock_end(&r)
+	s := dock_start(t, &r, "side", "term")
+	if wait_built(s, "view_panel_view_side") == nil || wait_built(s, "view_panel_view_term") == nil { return }
+	session.frames(s, 2)
+	space, left, bottom := built(s, "views_space_"), built(s, "view_zone_Left"), built(s, "view_zone_Bottom")
+	if space == nil || left == nil || bottom == nil { testing.expect(t, false, "the space and its two zones"); return }
+	sr, lr, br := space.rect, left.rect, bottom.rect
+	near :: proc(a, b: f32) -> bool { return abs(a - b) <= 0.5 }
+	testing.expectf(t, near(lr.min.x, sr.min.x) && near(lr.min.y, sr.min.y), "the left zone at the space's corner: %v in %v", lr, sr)
+	testing.expectf(t, near(br.max.y, sr.max.y) && near(br.max.x, sr.max.x), "the bottom zone at the space's bottom right: %v in %v", br, sr)
+	// (the bottom zone runs under the left one, or beside it: either way one hairline apart, the handle's, no band)
+	line := max(math.round(s.state.scale), 1)
+	touch := near(br.min.y - lr.max.y, line) || (near(br.min.x - lr.max.x, line) && near(lr.max.y, sr.max.y))
+	testing.expectf(t, touch, "the two zones one line apart, no gap: %v and %v", lr, br)
+	handle := built(s, "view_handle_Left")
+	if !testing.expect(t, handle != nil, "the left zone's handle") { return }
+	testing.expectf(t, near(handle.rect.min.x, lr.max.x) && near(handle.rect.max.x - handle.rect.min.x, line), "the handle is the line between them: %v", handle.rect)
 }

@@ -41,6 +41,11 @@ scene_build :: proc(app: ^App, s: Scene, em: f32) {
 		editor_build(app, em)
 		return
 	}
+	// (the views' dock space too: its panels meet the sidebar, the bars and the window's edge, the page's margin inside it)
+	if s == .Views {
+		views_build(app, em)
+		return
+	}
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
 	if ui.row(id = "###page") {
 		ui.spacer(ui.px(em * 1.6))
@@ -54,7 +59,6 @@ scene_build :: proc(app: ^App, s: Scene, em: f32) {
 			case .Graph:    heading("A node graph and its inspector", "gt:flowgraph holds the workflow and runs it; ui.node_graph draws it in the theme's finish, ui.node_inspector edits a node from its kind's schema.", em); graph_build(app, em)
 			case .Themes:   themes_build(app, em)
 			case .Toolbar:  toolbar_build(app, em)
-			case .Views:    views_build(app, em)
 			case .Steppers: steppers_build(app, em)
 			case .Values:   values_build(app, em)
 			case .Wheels:   wheels_build(app, em)

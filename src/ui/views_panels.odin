@@ -17,7 +17,6 @@ import "../draw"
 import "core:strings"
 import i18n "../i18n"
 import lucide "../lucide"
-import "../platform"
 import store "../store"
 
 // A zone's extent when nothing else gives one (ems).
@@ -80,8 +79,8 @@ view_sides_fit :: proc(vs: ^Views, sp: ^View_Space, left, right: ^View_Record, c
 	width := sp.rect.max.x - sp.rect.min.x
 	if !content || width <= 0 { return }
 	has_left, has_right := left != nil, right != nil
-	// (a side zone's handle takes this much of the row, folded too: its rail's edge line)
-	handle := math.round(SPLITTER_THICKNESS_PX * max(gs().scale, 0.01))
+	// (a side zone's handle takes this much of the row, folded too: its rail's edge line, the handle's rule alone)
+	handle := splitter_line_width(gs().scale)
 	content_min, gap := DOCK_MIN_EM * em, SIDE_FOLD_GAP_EM * em
 	side :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, first: ^View_Record, room, width, handle, content_min, gap, em: f32) {
 		// (the zone's extent as its box will take it in this build: a zone that just opened has none remembered yet)
@@ -778,7 +777,7 @@ view_zone_handle :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, em: f32) {
 	}
 	if !across {
 		size := view_zone_px(sp, e, em, total * sc) / sc
-		res := splitter(id, .Y, &size, least, most, {after = after, total = max(total, 0), min_other = least, line_at = VIEW_HANDLE_LINE})
+		res := splitter(id, .Y, &size, least, most, {after = after, total = max(total, 0), min_other = least, line_at = VIEW_HANDLE_LINE, flush = true})
 		if res.box == nil { return }
 		sp.handle_key[e] = res.box.key
 		if res.changed { write(sp, e, size, total, sc, em) }
@@ -792,7 +791,7 @@ view_zone_handle :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, em: f32) {
 	size := (sp.shown[e] > 0 ? min(sp.shown[e], extent) : extent) / sc
 	room := sp.room[e] > 0 ? sp.room[e] / sc : total
 	h := side_handle(id, collapsed, &size, view_rail_px(sp, e, em) / sc, least, max(room - least, least),
-		{after = after, total = max(room, 0), min_other = least, line_at = VIEW_HANDLE_LINE})
+		{after = after, total = max(room, 0), min_other = least, line_at = VIEW_HANDLE_LINE, flush = true})
 	if h.box == nil { return }
 	sp.handle_key[e] = h.box.key
 	pull := press_data(View_Zone_Pull, h.box.key)
@@ -881,7 +880,7 @@ view_zone_fill :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, z: ^View_Zone_
 		// (the handle after it: its share of the zone, written when it is let go)
 		logical := size / sc
 		res := splitter(fmt.tprintf("###view_stack_handle_%v_%d", e, k), axis, &logical, least / sc, max((length - least) / sc, least / sc),
-			{total = length / sc, min_other = least / sc})
+			{total = length / sc, min_other = least / sc, flush = true})
 		if res.changed && length > 0 { sp.mem.shares[e][k] = clamp(logical * sc / length, 0.01, 0.99) }
 		if res.finished { view_space_remember(vs, sp) }
 	}
@@ -891,8 +890,8 @@ view_zone_fill :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, z: ^View_Zone_
 // The tab strip of a stack (section 2.5, rule 2b), left to right: a tab each (its title: a click shows it and restores
 // a zone minimised, a drag takes it out as an internal window, a right click opens its menu); the "+" of the shown
 // view's kind (new_tab), where its new tab will be; the shown view's moves, small and weak; the slot of its program's
-// tools (view_header_tools); at the right end, the stack's Minimise (top and bottom zones), Maximise and Close, drawn
-// as a window's caption buttons (caption_row). `minimise` false: the shown view places its zone's fold button.
+// tools (view_header_tools); at the right end, the stack's small controls (view_stack_controls): Minimise, Maximise,
+// the view's menu and Close. `minimise` false: the shown view places its zone's fold button.
 @(private = "file")
 view_stack_strip :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, maxed: bool, minimise := true) {
 	em := font_size()
@@ -999,17 +998,16 @@ view_stack_tab_input :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, 
 // stack's own buttons at the right end.
 @(private = "file")
 view_stack_strip_rest :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, maxed, minimised, minimise: bool) {
-	s := gs()
 	em := font_size()
 	labels := view_labels(vs)
-	// a stack too narrow for its moves and its window-sized buttons (a side zone of a few ems; the tabs never give way
-	// past their largest one, strip.md): no moves (the view's menu and the palette have them), and its Minimise,
-	// Maximise and Close as small icons, so they stay whole in it
-	button_w, _ := caption_button_size(s)
+	// a stack too narrow for its moves beside its tabs and its controls (a side zone of a few ems; the tabs never give
+	// way past their largest one, strip.md): no moves (the view's menu and the palette have them)
+	small := math.round(em * DENSE_FONT_SCALE)
+	controls_w := 4 * (math.round(small * VIEW_DETACH_EM) + small * 0.25) + small * 0.25
 	stack_w := sp.stacks[e][k].max.x - sp.stacks[e][k].min.x
 	moves_w := 3 * (math.round(em * VIEW_DETACH_EM) + em * 0.3) + em * 0.8
 	least_tabs := em * VIEW_STRIP_TABS_LEAST_EM
-	wide := stack_w <= 0 || stack_w >= 3 * button_w + moves_w + least_tabs
+	wide := stack_w <= 0 || stack_w >= controls_w + moves_w + least_tabs
 	spacer(px(em * 0.4))
 	if wide {
 		if view_header_icon("view_detach", lucide.PICTURE_IN_PICTURE_2, labels.floating, true) { view_float(vs, shown) }
@@ -1025,37 +1023,51 @@ view_stack_strip_rest :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int,
 	next({width = children_sum(0), height = pct(1), axis = .X, cross = .Center})
 	shown.strip_tools = build_box({}, "###view_strip_tools").key
 	spacer(fill())
-	// the stack's own, at the right end, as a window's: Minimise (a side zone's to its rail), Maximise, Close
-	buttons := bit_set[platform.Caption_Button]{.Minimize, .Maximize, .Close}
-	if e == .Center { buttons -= {.Minimize} }   // (the centre has nowhere to fold to)
-	if !minimise { buttons -= {.Minimize} }      // (said once: the view's fold button, view_fold_button)
-	names := [4]string{minimised ? labels.restore : labels.minimize, labels.maximize, labels.close_stack, labels.restore}
-	ids := [platform.Caption_Button]string{.Minimize = "###view_stack_min", .Maximize = "###view_stack_max", .Close = "###view_stack_close"}
-	clicked: platform.Caption_Button
-	ok: bool
-	if wide {
-		clicked, ok, _ = caption_row(ids, buttons, maxed, s.window == nil || s.window.active, names)
-	} else {
-		glyphs := [platform.Caption_Button]string{.Minimize = minimised ? lucide.PANEL_LEFT_OPEN : lucide.MINUS, .Maximize = maxed ? lucide.MINIMIZE_2 : lucide.MAXIMIZE_2, .Close = lucide.X}
-		for b in platform.Caption_Button {
-			if b not_in buttons { continue }
-			if view_stack_icon(ids[b], glyphs[b], names[b == .Maximize && maxed ? 3 : int(b)]).clicked { clicked, ok = b, true }
-		}
-		spacer(px(em * SPACE_1))
+	view_stack_controls(vs, sp, e, k, list, shown, maxed, minimised, minimise, maximise = true)
+}
+
+// The stack's own controls at the right end of its strip or of a lone panel's header (views.md, section 2.5, rule 2b),
+// small and weak, as a view's are: Minimise (Restore, its zone minimised; not at the centre, nor while maximised),
+// Maximise or Restore (`maximise`: a strip's), the view's menu ("…"), Close of the stack. A view in the window never
+// wears the window's caption buttons: those are a window's own title bar's (an external view's, view_header_end).
+@(private = "file")
+view_stack_controls :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, maxed, minimised, minimise: bool, maximise := false) {
+	s := gs()
+	em := font_size()
+	labels := view_labels(vs)
+	small := math.round(em * DENSE_FONT_SCALE)
+	holder := parent_box().key
+	push_style_copy()
+	top_style().font_size = small
+	if shown.kind.o.new_tab != nil && !maximise && view_lone_icon("view_new_tab", lucide.PLUS, view_new_tab_label(vs, shown.kind)) {
+		view_new_tab(vs, shown)
 	}
-	if !ok { return }
-	switch clicked {
-	case .Minimize:
-		view_zone_unmaximise(vs, sp, e)
-		view_stack_minimise(vs, sp, e, !minimised)
-	case .Maximize:
+	if minimise && e != .Center && !maxed {
+		fold := e == .Left ? lucide.PANEL_LEFT_OPEN : e == .Right ? lucide.PANEL_RIGHT_OPEN : e == .Top ? lucide.PANEL_TOP_OPEN : lucide.PANEL_BOTTOM_OPEN
+		if view_lone_icon("view_stack_min", minimised ? fold : lucide.MINUS, minimised ? labels.restore : labels.minimize) {
+			view_zone_unmaximise(vs, sp, e)
+			view_stack_minimise(vs, sp, e, !minimised)
+			s.anim_busy = true
+		}
+	}
+	if maximise && view_lone_icon("view_stack_max", maxed ? lucide.MINIMIZE_2 : lucide.MAXIMIZE_2, maxed ? labels.restore : labels.maximize) {
 		view_stack_maximise(vs, sp, e, k, !maxed)
-	case .Close:
+		s.anim_busy = true
+	}
+	menu_id := view_menu_id(shown)
+	if view_lone_icon("view_lone_menu", lucide.ELLIPSIS, i18n.tr("Panel menu")) {
+		if mb := box_from_key(key_from_string(holder, "###view_lone_menu")); mb != nil {
+			if menu_is_open(menu_id) { menu_close() } else { menu_open(menu_id, mb.rect, mb.key, align = .End) }
+		}
+	}
+	if view_lone_icon("view_stack_close", lucide.X, maximise ? labels.close_stack : labels.close) {
 		// (every view of the stack: the stack's button; one tab closes by Ctrl+W, its menu, the palette)
 		if maxed { view_stack_maximise(vs, sp, e, k, false) }
 		for r in list { view_apply(vs, r, {kind = .User_Close}) }
+		s.anim_busy = true
 	}
-	s.anim_busy = true
+	spacer(px(math.round(small * 0.25)))
+	pop(&s.style_stack)
 }
 
 // The user's Minimise (`on`) or Restore of a zone: a top or bottom zone shows its strips only, or its stacks again; a
@@ -1347,9 +1359,7 @@ view_lone_icon :: proc(id, glyph, label: string) -> (clicked: bool) {
 // stay inside the header at any width.
 @(private = "file")
 view_lone_header :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, maxed: bool, minimise := true) {
-	s := gs()
 	em := font_size()
-	labels := view_labels(vs)
 	title := view_title_shown(shown)
 	h := math.round(em * VIEW_LONE_HEADER_EM)
 	small_em := math.round(em * DENSE_FONT_SCALE)
@@ -1377,29 +1387,8 @@ view_lone_header :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list
 	// Optional program header tools
 	next({width = children_sum(0), height = pct(1), axis = .X, cross = .Center})
 	shown.strip_tools = build_box({}, "###view_strip_tools").key
-	// Right: reserved menu and Close controls at compact size (rigid: never shrunk or cropped)
-	push_style_copy()
-	top_style().font_size = small_em
-	if shown.kind.o.new_tab != nil && view_lone_icon("view_new_tab", lucide.PLUS, view_new_tab_label(vs, shown.kind)) {
-		view_new_tab(vs, shown)
-	}
-	if minimise && e != .Center && !maxed && view_lone_icon("view_stack_min", lucide.MINUS, labels.minimize) {
-		view_zone_unmaximise(vs, sp, e)
-		view_stack_minimise(vs, sp, e, true)
-	}
-	menu_id := view_menu_id(shown)
-	if view_lone_icon("view_lone_menu", lucide.ELLIPSIS, i18n.tr("Panel menu")) {
-		if mb := box_from_key(key_from_string(bar.key, "###view_lone_menu")); mb != nil {
-			if menu_is_open(menu_id) { menu_close() } else { menu_open(menu_id, mb.rect, mb.key, align = .End) }
-		}
-	}
-	if view_lone_icon("view_stack_close", lucide.X, labels.close) {
-		if maxed { view_stack_maximise(vs, sp, e, k, false) }
-		for r in list { view_apply(vs, r, {kind = .User_Close}) }
-		s.anim_busy = true
-	}
-	spacer(px(math.round(small_em * 0.25)))
-	pop(&s.style_stack)
+	// Right: its "+" and the stack's controls at compact size (rigid: never shrunk or cropped)
+	view_stack_controls(vs, sp, e, k, list, shown, maxed, false, minimise)
 }
 
 // Inside a build: `b`, the program's title box of the view, moves it: in a lone panel, a drag of it past DOCK_DRAG_EM
