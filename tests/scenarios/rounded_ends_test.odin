@@ -12,7 +12,7 @@ import "gt:ui"
 @(test)
 the_formulas_of_rounded_ends :: proc(t: ^testing.T) {
 	// a full pill of 20 px (radius 10): a quarter circle leaves r (1 - pi/4) of the width out, about 2.15 px
-	testing.expect(t, abs(ui.round_end_edge(10, 10) - 10 * (1 - math.PI / 4)) < 0.001)
+	testing.expect(t, abs(ui.round_end_edge(10, 10) - 10 * (1 - math.PI / 4)) < 0.001)   // (the test checks the constant against pi)
 	// a small corner takes almost nothing: r = 4 on a half height of 16
 	testing.expect(t, ui.round_end_edge(4, 16) < 0.25)
 	testing.expect_value(t, ui.round_end_edge(0, 16), f32(0))
