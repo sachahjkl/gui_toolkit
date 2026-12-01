@@ -17,6 +17,7 @@ import "core:strings"
 import "core:sync"
 import "../fsx"
 import i18n "../i18n"
+import location "../location"
 import lucide "../lucide"
 import "../platform"
 
@@ -44,6 +45,7 @@ local_files :: proc() -> File_Source {
 		trash       = local_trash,
 		restore     = local_restore,
 		watch       = local_watch,
+		resolve     = local_resolve,
 	}
 }
 
@@ -218,6 +220,7 @@ local_job_done :: proc(d: rawptr, _: u64) {
 	case j.reply.kind == .Read: file_reply_read(j.reply, j.bytes, j.size)
 	case j.reply.kind == .Make: file_reply_made(j.reply)
 	case j.reply.kind == .Rename: file_reply_renamed(j.reply)
+	case j.reply.kind == .Resolve: file_reply_resolved(j.reply, j.to)
 	}
 	local_job_free(j)
 }
@@ -279,6 +282,35 @@ local_list :: proc(src: ^File_Source, path: string, reply: File_Reply) {
 		}
 	}
 	task(reply.state, work, local_job_done, local_job(path, 0, reply), local_job_free)
+}
+
+// A share's or a file's URI typed (gt:location): its path, the share mounted first when it is not (Linux: gvfs, which
+// may ask for a password through the session's agent). On the chores: the mounts are read, a mount may take long.
+@(private = "file")
+local_resolve :: proc(src: ^File_Source, text: string, reply: File_Reply) {
+	work :: proc(d: rawptr) {
+		j := (^Local_Job)(d)
+		a := runtime.heap_allocator()
+		r, e := location.resolve(j.path, context.temp_allocator)
+		if e == .Not_Mounted {
+			ok, why := location.mount(r.uri, context.temp_allocator)
+			if !ok {
+				j.failed, j.message = true, fmt.aprintf(i18n.tr("%s could not be reached: %s"), r.uri, why, allocator = a)
+				return
+			}
+			r, e = location.resolve(j.path, context.temp_allocator)
+			if e == .Not_Mounted { e = .Unsupported }
+		}
+		switch e {
+		case .None:
+			j.to = strings.clone(r.path, a)
+		case .Unsupported, .Not_Mounted:
+			j.failed, j.message = true, fmt.aprintf(i18n.tr("%s: this system reaches no such place by a path."), j.path, allocator = a)
+		case .Not_A_Location:
+			j.failed, j.message = true, fmt.aprintf(i18n.tr("%s is not a place this program knows."), j.path, allocator = a)
+		}
+	}
+	task(reply.state, work, local_job_done, local_job(text, 0, reply), local_job_free)
 }
 
 ////////////////////////////////

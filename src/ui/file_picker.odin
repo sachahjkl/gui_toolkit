@@ -30,6 +30,7 @@ import "core:time"
 import "../ascii"
 import "../fsx"
 import i18n "../i18n"
+import location "../location"
 import lucide "../lucide"
 import "../platform"
 import remote "../remote"
@@ -761,6 +762,9 @@ file_picker_failed :: proc(fp: ^File_Picker, kind: File_Reply_Kind, ticket: u64,
 		_ = remote.answer(&fp.finding, ticket, refused ? .Refused : .Failed, message)
 	case .Rename, .Trash, .Restore:
 		file_picker_row_failed(fp, kind, ticket, message, refused)
+	case .Resolve:
+		// (the folder shown stays the one before; the list says why the place was not reached)
+		_ = remote.answer(&fp.listing, ticket, refused ? .Refused : .Failed, message)
 	case .Watch:       // (a follow that fails ends: the folder is read again on F5)
 	case .Thumbnail:   // (file_reply_failed gives it to the thumbnails)
 	}
@@ -1165,6 +1169,13 @@ file_picker_type_changed :: proc(fp: ^File_Picker) {
 file_picker_path_typed :: proc(fp: ^File_Picker, typed: string) {
 	text := strings.trim_space(typed)
 	if text == "" { return }
+	// (a share's or a file's URI: the source makes it a path, a mount on the way; the list says it reads meanwhile)
+	if location.is_uri(text) && fp.source.resolve != nil {
+		ticket := remote.begin(&fp.listing)
+		fp.listing_ms = clock_ms(fp.state)
+		fp.source.resolve(&fp.source, text, {state = fp.state, picker = fp.id, serial = fp.serial, ticket = ticket, kind = .Resolve})
+		return
+	}
 	if file_path_root(text, fp.sep) == 0 { text = fsx.path_join(fp.folder, text, fp.sep) }
 	ends := text[len(text) - 1] == fp.sep || text[len(text) - 1] == '/'
 	clean := file_path_clean(text, fp.sep)
@@ -1180,6 +1191,13 @@ file_picker_path_typed :: proc(fp: ^File_Picker, typed: string) {
 	delete(fp.pending, a)
 	fp.pending, fp.pending_act = strings.clone(name, a), true
 	file_picker_go(fp, strings.clone(parent, context.temp_allocator))
+}
+
+// The path a place typed stands for: gone to as typed (a folder entered, a file looked for in its folder).
+@(private)
+file_picker_resolved :: proc(fp: ^File_Picker, ticket: u64, path: string) {
+	if !remote.current(&fp.listing, ticket) { return }
+	file_picker_path_typed(fp, strings.clone(path, context.temp_allocator))
 }
 
 ////////////////////////////////

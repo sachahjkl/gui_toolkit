@@ -1196,6 +1196,35 @@ ctrl_l_and_a_path_typed :: proc(t: ^testing.T) {
 	testing.expect(t, session.find_text(s, "in.txt") != nil)
 }
 
+// A share's URI typed (sftp://, smb://...): the source makes it a path (File_Source.resolve: the computer's mounts the
+// share), the picker goes there as if it were typed; a place it cannot reach says why in the list.
+@(test)
+a_share_s_uri_typed_goes_to_its_folder :: proc(t: ^testing.T) {
+	app: App
+	defer app_destroy(&app)
+	app.fake.folders["/a"] = []ui.File_Entry{F("top.txt")}
+	app.fake.folders["/mnt/box"] = []ui.File_Entry{F("srv", .Folder)}   // (a path resolved is gone to as typed: its folder read, its last part entered)
+	app.fake.folders["/mnt/box/srv"] = []ui.File_Entry{F("on_the_server.txt")}
+	app.fake.at_once = true
+	s := start(t, &app)
+	// (after start: it gives the app its fake source)
+	app.source.resolve = proc(src: ^ui.File_Source, text: string, reply: ui.File_Reply) {
+		if text == "sftp://me@box/srv" { ui.file_reply_resolved(reply, "/mnt/box/srv") } else { ui.file_reply_failed(reply, "no such share") }
+	}
+	open(s, &app, .Open, {start_dir = "/a"})
+	session.key(s, .L, {.Ctrl})
+	session.type_text(s, "sftp://me@box/srv")
+	session.key(s, .Return)
+	testing.expect_value(t, counts(s).folder, "/mnt/box/srv")
+	testing.expect(t, session.find_text(s, "on_the_server.txt") != nil, "the share's entries")
+	session.key(s, .L, {.Ctrl})
+	session.type_text(s, "smb://nowhere/x")
+	session.key(s, .Return)
+	session.frames(s, 2)
+	testing.expect_value(t, counts(s).folder, "/mnt/box/srv")   // (the folder before stays)
+	testing.expect(t, session.find_text(s, "no such share") != nil, "why, in the list")
+}
+
 // Tab takes the folder's child and its separator: the bar reads that folder on its own (the list stays the folder
 // shown's); Enter on a path that ends with a separator enters it.
 @(test)

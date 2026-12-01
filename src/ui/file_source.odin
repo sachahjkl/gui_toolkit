@@ -35,7 +35,7 @@ File_Entry :: struct {
 }
 
 // What a reply answers.
-File_Reply_Kind :: enum u8 { List, Read, Make, Find, Thumbnail, Rename, Trash, Restore, Watch }
+File_Reply_Kind :: enum u8 { List, Read, Make, Find, Thumbnail, Rename, Trash, Restore, Watch, Resolve }
 
 // An entry a trash moved: where it was, and how the source names it in its trash (restore's argument: the computer's
 // source gives its path in the trash; "": it cannot come back).
@@ -96,6 +96,10 @@ File_Source :: struct {
 	// many times as they do. The next call for the same picker (reply.picker) ends the follow of the last folder; `path`
 	// "" ends it with none after it (the picker stopped). nil: no follow; the person reads the folder again (F5).
 	watch:       proc(src: ^File_Source, path: string, reply: File_Reply),
+	// The path that a place typed which is no path stands for: a share's URI (smb://, sftp://...), a file's URI
+	// (file_reply_resolved), mounting the share first when it must (it may take long, or wait for a password the
+	// system asks). nil: what is typed is a path of the source's.
+	resolve:     proc(src: ^File_Source, text: string, reply: File_Reply),
 }
 
 // The entries of the folder asked. They are copied: the source frees its own after the call.
@@ -103,6 +107,11 @@ file_reply_listed :: proc(reply: File_Reply, entries: []File_Entry) {
 	fp := file_reply_picker(reply)
 	if fp == nil || reply.kind != .List { return }
 	if reply.bar { file_picker_bar_listed(fp, reply.ticket, entries) } else { file_picker_listed(fp, reply.ticket, entries) }
+}
+
+// The path a place typed stands for (`path`, copied): the picker goes there as if it were typed.
+file_reply_resolved :: proc(reply: File_Reply, path: string) {
+	if fp := file_reply_picker(reply); fp != nil && reply.kind == .Resolve { file_picker_resolved(fp, reply.ticket, path) }
 }
 
 // The start of the file asked (`bytes`, copied) and its whole size (-1: not known).

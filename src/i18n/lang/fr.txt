@@ -347,6 +347,15 @@ fr Le fichier de licence n'a pas pu être lu.
 en The licence could not be saved.
 fr La licence n'a pas pu être enregistrée.
 
+en gio is not there: gvfs mounts the shares
+fr gio est absent : c'est gvfs qui monte les partages
+
+en gio mount failed
+fr gio mount a échoué
+
+en shares are not supported on this system yet
+fr les partages ne sont pas encore pris en charge sur ce système
+
 en this system has no text recognition (OCR) engine
 fr ce système n'a pas de moteur de reconnaissance de texte (OCR)
 
@@ -2240,6 +2249,15 @@ fr Un élément de ce nom existe déjà.
 
 en The folder could not be read: %s.
 fr Le dossier n'a pas pu être lu : %s.
+
+en %s could not be reached: %s
+fr %s n'a pas pu être atteint : %s
+
+en %s: this system reaches no such place by a path.
+fr %s : ce système n'atteint pas ce genre d'endroit par un chemin.
+
+en %s is not a place this program knows.
+fr %s n'est pas un endroit que ce programme connaît.
 
 en The file could not be read: %s.
 fr Le fichier n'a pas pu être lu : %s.

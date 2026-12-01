@@ -21,6 +21,7 @@ import "core:slice"
 import "core:strings"
 import "../fsx"
 import i18n "../i18n"
+import location "../location"
 import lucide "../lucide"
 
 // Children that come sooner than this show no "Reading…" row: a fast answer does not flash.
@@ -349,6 +350,8 @@ path_bar_enter :: proc(st: ^Path_Bar, path: string) {
 @(private = "file")
 path_bar_folder :: proc(st: ^Path_Bar, text, path: string, sep: u8) -> string {
 	if st.fresh { return file_path_trim(path, sep) }
+	// (a share's URI being typed has no folder to read here: its source reaches it once it is entered)
+	if location.is_uri(strings.trim_space(text)) { return "" }
 	folder, _ := path_bar_split(text, path, sep)
 	return folder
 }
@@ -431,7 +434,9 @@ path_bar_keys :: proc(st: ^Path_Bar, path: string, sep: u8, ev: ^Path_Bar_Events
 			p, branch := path_bar_row_go(st, st.rows[st.sel], sep)
 			ev.go, ev.branch = p, branch
 		} else if typed := strings.trim_space(text); typed != "" {
-			ev.go = file_path_root(typed, sep) > 0 ? strings.clone(typed, context.temp_allocator) : fsx.path_join(path, typed, sep)
+			// (a path from the root, or a place's URI, as typed: the program makes the URI a path; else from the folder shown)
+			whole := file_path_root(typed, sep) > 0 || location.is_uri(typed)
+			ev.go = whole ? strings.clone(typed, context.temp_allocator) : fsx.path_join(path, typed, sep)
 		}
 		path_bar_leave(st)
 	}

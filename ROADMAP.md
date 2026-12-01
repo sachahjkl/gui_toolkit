@@ -270,6 +270,16 @@
 
 ## Maybe
 
+- **Native SFTP and SMB sources.** A `File_Source` over an SFTP client and one over SMB, built into the native
+  library: `sftp://` on Windows too, and no gvfs on Linux. Today a share is mounted by the system and read as a path
+  (`gt:location`). It waits for a need the mounts do not meet; its cost is keys, agents, `known_hosts` and passwords.
+  Intent: [src/md/features/locations.md](src/md/features/locations.md).
+- **Shaders by Shokado, Direct3D 12 for Direct3D 11.** Shokado (a GPU compiler: SPIR-V, DXIL, AIR from one IR, on any
+  system) would end naga, the HLSL translation and the Windows-only DXBC step (`shaders.yml`). It writes no DXBC: the
+  Direct3D 11 backend goes to Direct3D 12 first. With shaders as SPIR-V and DXIL, wgpu is one way among others to reach
+  the GPU (SDL's GPU API takes both; so would a thin backend of our own). It waits for a stable Shokado (it is an
+  alpha) and a measured prototype of the renderer's shaders.
+
 - **A whole-disk file index on Windows.** What Everything does: NTFS's master file table read once and its change
   journal followed, every file of every disk found in milliseconds. It needs a privileged reader, a service installed
   with the program; it waits for a decision on whether the suite installs a service at all, and for `gt:filesearch` on

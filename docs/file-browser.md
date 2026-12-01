@@ -228,14 +228,22 @@ File_Source :: struct {
 	trash:       proc(src: ^File_Source, paths: []string, reply: File_Reply),        // nil: no Move to the trash
 	restore:     proc(src: ^File_Source, items: []File_Trashed, reply: File_Reply),  // nil: a trash without undo
 	watch:       proc(src: ^File_Source, path: string, reply: File_Reply),           // follows the folder shown (nil: F5 only)
+	resolve:     proc(src: ^File_Source, text: string, reply: File_Reply),           // a share's or a file's URI typed made a path (nil: what is typed is a path)
 }
 ```
 
 A call starts the work and returns at once: it never blocks the interface's thread. The source answers later (or in
 the call), on the interface's thread, through the reply: `file_reply_listed(reply, entries)`,
 `file_reply_read(reply, bytes, size)`, `file_reply_made(reply)`, `file_reply_found(reply, entries)`,
-`file_reply_renamed(reply)`, `file_reply_trashed(reply, items, message = "")`, `file_reply_restored(reply)`, or
+`file_reply_renamed(reply)`, `file_reply_trashed(reply, items, message = "")`, `file_reply_restored(reply)`,
+`file_reply_resolved(reply, path)`, or
 `file_reply_failed(reply, message, refused = false, missing = false)`.
+
+`resolve` takes a place typed in the path bar that is no path: `smb://nas/docs`, `sftp://me@host/`, `file:///a%20b`
+(`gt:location.is_uri`). The path bar sends it as typed; the source answers the path it stands for, and the picker goes
+there as if it were typed. The computer's source mounts the share first when it must (`gt:location`, on the chores:
+Linux's gvfs may ask for a password through the session's agent). A place not reached keeps the folder shown and says
+why in the list.
 
 `watch` follows the folder a picker shows: the picker calls it with each new folder, and with `""` when it stops
 (`reply.picker` says which picker). The source calls `file_reply_changed(reply)` each time the folder's entries change.
