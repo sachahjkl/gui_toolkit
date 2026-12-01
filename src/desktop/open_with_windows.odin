@@ -51,7 +51,22 @@ foreign import shell32_assoc "system:Shell32.lib"
 foreign shell32_assoc {
 	SHAssocEnumHandlers :: proc(extension: cstring16, filter: i32, out: ^^IEnumAssocHandlers) -> win.HRESULT ---
 	SHDefExtractIconW :: proc(file: cstring16, index: i32, flags: u32, large: ^win.HICON, small: ^win.HICON, sizes: u32) -> win.HRESULT ---
+	SHOpenWithDialog :: proc(parent: win.HWND, info: ^Open_As_Info) -> win.HRESULT ---
 }
+
+// OPENASINFO: the file, no class, and what the dialog may do (OAIF_*).
+@(private)
+Open_As_Info :: struct {
+	file:  cstring16,
+	class: cstring16,
+	flags: u32,
+}
+
+// The dialog offers "Always use this app" (ALLOW_REGISTRATION), keeps the choice for the extension when it is ticked
+// (REGISTER_EXT) and opens the file with the application chosen (EXEC).
+@(private = "file") OAIF_ALLOW_REGISTRATION :: 0x1
+@(private = "file") OAIF_REGISTER_EXT :: 0x2
+@(private = "file") OAIF_EXEC :: 0x4
 
 // The icon at the shell's location "file,index" (GetIconLocation's), drawn at `size`.
 @(private)
@@ -135,6 +150,21 @@ handlers_for_file_native :: proc(path: string, allocator: runtime.Allocator) -> 
 	})
 	return f.list[:]
 }
+
+@(private)
+open_with_dialog_native :: proc(path: string) -> bool {
+	c := com_enter()
+	defer com_leave(c)
+	info := Open_As_Info{file = wide(path), flags = OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_EXEC}
+	return SHOpenWithDialog(nil, &info) >= 0
+}
+
+// Windows chooses in its own dialog (open_with_dialog): no list of every application, no default written here.
+@(private)
+applications_native :: proc(allocator: runtime.Allocator) -> []Handler { return make([]Handler, 0, allocator) }
+
+@(private)
+set_default_handler_native :: proc(path, id: string) -> bool { return false }
 
 @(private)
 open_with_native :: proc(path: string, id: string) -> bool {

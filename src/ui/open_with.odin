@@ -7,15 +7,22 @@ package ui
 //	if menu_submenu(i18n.tr("Open with")) {
 //		if open_with_items(&ow, "ow") { open_with_run(&ow) }   // or open_with_chosen for a program's own run
 //	}
+//	if open_with_chooser(&ow) { open_with_run(&ow) }       // each frame, with the program's dialogs
 //	open_with_destroy(&ow)
 //
-// Its machine: Idle -> Reading (open_with_ask: a chore reads the handlers and each icon) -> Ready (the list; an empty
-// one says so). A new ask drops the answer of the last (its serial); an answer after open_with_destroy finds no
-// Open_With (the link). Nothing of it reads the system on the interface's thread: the icons are read with the list,
-// once per ask, not per frame.
+// Its machine: Idle -> Reading (open_with_ask: a chore reads the handlers and each icon) -> Ready (the list). A new ask
+// drops the answer of the last (its serial); an answer after open_with_destroy finds no Open_With (the link). Nothing of
+// it reads the system on the interface's thread: the icons are read with the list, once per ask, not per frame.
+//
+// The list always ends with "Choose an application…" (open_with_choose), so a file of a type no application declares
+// still has a way to open: Windows shows its own dialog (desktop.open_with_dialog), elsewhere the chooser
+// (open_with_chooser) lists every application (desktop.applications), read on a chore when it opens, with a search and
+// "Always use for this type" (desktop.set_default_handler).
 
 import "base:runtime"
 import "core:fmt"
+import "core:math"
+import "core:path/filepath"
 import "core:strings"
 import "core:sync"
 import base "../base"
@@ -26,6 +33,12 @@ import lucide "../lucide"
 // The size the applications' icons are read at, in pixels (drawn at about the font's size: room for a zoom).
 OPEN_WITH_ICON_PX :: 32
 
+// The chooser of every application: its width, the height of its list, in ems, and the most rows it builds (the search
+// narrows the rest: a frame never builds every application of the system).
+OPEN_WITH_CHOOSER_WIDTH_EM :: 30
+OPEN_WITH_CHOOSER_LIST_EM :: 18
+OPEN_WITH_CHOOSER_ROWS :: 60
+
 Open_With_State :: enum u8 { Idle, Reading, Ready }
 
 Open_With :: struct {
@@ -34,13 +47,31 @@ Open_With :: struct {
 	handlers_of: proc(path: string, allocator: runtime.Allocator) -> []desktop.Handler,
 	icon_of:     proc(h: desktop.Handler, size: int, allocator: runtime.Allocator) -> (desktop.File_Icon, bool),
 	open:        proc(path, id: string) -> bool,
+	// nil: desktop.applications, desktop.set_default_handler and, where desktop.OPEN_WITH_DIALOG, desktop.open_with_dialog.
+	// A test that gives `dialog` gets the system's dialog in place of the chooser.
+	applications_of: proc(allocator: runtime.Allocator) -> []desktop.Handler,
+	set_default:     proc(path, id: string) -> bool,
+	dialog:          proc(path: string) -> bool,
 
 	state:    Open_With_State,
 	path:     string,                 // the file asked (heap)
 	handlers: []desktop.Handler,      // Ready: the default first (heap)
 	pictures: []desktop.File_Icon,    // one per handler, empty when it has none (heap)
 	icons:    []Menu_Icon,            // ... their textures (borrow the pictures)
-	chosen:   int,                    // the handler the last open_with_items chose (-1: none)
+	pick:     desktop.Handler,        // the application chosen last, in the menu or the chooser (heap; id "": none)
+
+	// The chooser (open_with_chooser): open while `choosing`. Its machine: closed -> open, reading (apps_state .Reading)
+	// -> open, listed (.Ready) -> closed (a pick, Cancel, Escape).
+	choosing:   bool,
+	apps:       []desktop.Handler,    // every application, by name (heap)
+	apps_state: Open_With_State,
+	apps_serial: u64,                 // counts the chooser's reads: an older answer is dropped
+	search:     Line_Edit,
+	shown:      [dynamic]int,         // the indices of `apps` the search keeps: made when the text or the list changes
+	sel:        int,                  // the row of `shown` the keyboard is on
+	reveal:     bool,                 // the keyboard moved: the list scrolls to `sel`
+	always:     bool,                 // "Always use for this type"
+	focus_due:  bool,                 // the search takes the keyboard at the next build
 
 	owner:    ^State,                 // where the chores answer
 	serial:   u64,                    // counts the asks: an older answer is dropped
@@ -147,12 +178,14 @@ open_with_items :: proc(ow: ^Open_With, id_prefix := "ow") -> (chosen: bool) {
 	case .Idle: return
 	case .Reading:
 		_ = menu_item(fmt.tprintf("%s###%s_reading", i18n.tr("Reading…"), id_prefix), disabled = true)
-		return
 	case .Ready:
 	}
-	if len(ow.handlers) == 0 {
-		_ = menu_item(fmt.tprintf("%s###%s_none", i18n.tr("No application"), id_prefix), disabled = true)
-		return
+	defer {
+		// (always there: a type no application declares still opens with one the person picks)
+		if len(ow.handlers) > 0 || ow.state == .Reading { menu_separator() }
+		if menu_item(fmt.tprintf("%s###%s_choose", i18n.tr("Choose an application…"), id_prefix), icon = lucide.APP_WINDOW, icon_font = lucide_icons()).clicked {
+			open_with_choose(ow)
+		}
 	}
 	for h, i in ow.handlers {
 		name := text_shown(h.name)
@@ -166,17 +199,32 @@ open_with_items :: proc(ow: ^Open_With, id_prefix := "ow") -> (chosen: bool) {
 			sig = menu_item(text, icon = lucide.APP_WINDOW, icon_font = lucide_icons())
 		}
 		if sig.clicked {
-			ow.chosen = i
+			open_with_pick(ow, h)
 			chosen = true
 		}
 	}
 	return
 }
 
-// The handler the last open_with_items chose (ok false: none, or the list was read again since).
+// The application chosen last, in the menu (open_with_items) or the chooser (open_with_chooser); ok false: none, or the
+// list was asked again since.
 open_with_chosen :: proc(ow: ^Open_With) -> (h: desktop.Handler, ok: bool) {
-	if ow.state != .Ready || ow.chosen < 0 || ow.chosen >= len(ow.handlers) { return }
-	return ow.handlers[ow.chosen], true
+	if ow.pick.id == "" { return }
+	return ow.pick, true
+}
+
+@(private = "file")
+open_with_pick :: proc(ow: ^Open_With, h: desktop.Handler) {
+	heap := runtime.heap_allocator()
+	open_with_handler_free(&ow.pick)
+	ow.pick = {id = strings.clone(h.id, heap), name = strings.clone(h.name, heap), icon = strings.clone(h.icon, heap), default = h.default}
+}
+
+@(private = "file")
+open_with_handler_free :: proc(h: ^desktop.Handler) {
+	heap := runtime.heap_allocator()
+	delete(h.id, heap); delete(h.name, heap); delete(h.icon, heap)
+	h^ = {}
 }
 
 // Opens the file with the handler chosen (open_with_chosen), on a chore. `path` "": the file asked. When the
@@ -216,17 +264,246 @@ open_with_clear :: proc(ow: ^Open_With) {
 	open_with_lists_free(ow.handlers, ow.pictures)
 	delete(ow.path, heap)
 	ow.icons, ow.handlers, ow.pictures, ow.path = nil, nil, nil, ""
-	ow.state, ow.chosen = .Idle, -1
+	open_with_handler_free(&ow.pick)
+	ow.state = .Idle
 	ow.serial += 1
 }
 
 // Frees what `ow` holds; a reading or a run on its way answers nothing. The hooks stay.
 open_with_destroy :: proc(ow: ^Open_With) {
 	open_with_clear(ow)
+	open_with_apps_clear(ow)
+	ow.choosing = false
+	line_edit_destroy(&ow.search)
+	delete(ow.shown)
+	ow.shown = nil
 	if ow.link != nil {
 		ow.link.ow = nil
 		open_with_link_release(ow.link)
 		ow.link = nil
 	}
 	ow.owner = nil
+}
+
+
+////////////////////////////////
+// The chooser of every application
+
+@(private = "file")
+Open_With_Apps :: struct {
+	link:            ^Open_With_Link,
+	serial:          u64,
+	applications_of: proc(allocator: runtime.Allocator) -> []desktop.Handler,
+	apps:            []desktop.Handler,   // (heap)
+}
+
+@(private = "file")
+Open_With_Default :: struct {
+	path, id, name: string,   // (heap)
+	set_default:    proc(path, id: string) -> bool,
+	ok:             bool,
+}
+
+@(private = "file")
+Open_With_Dialog :: struct {
+	path:   string,   // (heap)
+	dialog: proc(path: string) -> bool,
+}
+
+// Lets the person choose any application for the file asked (open_with_ask's): Windows' own dialog, which opens the file
+// itself; elsewhere the chooser (open_with_chooser), whose list is read on a chore now. open_with_items calls it for its
+// last item; a program calls it for a command of its own.
+open_with_choose :: proc(ow: ^Open_With) {
+	if ow.owner == nil || ow.path == "" { return }
+	heap := runtime.heap_allocator()
+	if ow.dialog != nil || desktop.OPEN_WITH_DIALOG {
+		d := new(Open_With_Dialog, heap)
+		d^ = {path = strings.clone(ow.path, heap), dialog = ow.dialog}
+		work :: proc(p: rawptr) {
+			d := (^Open_With_Dialog)(p)
+			// (closed without a choice is no failure: nothing to say)
+			_ = d.dialog != nil ? d.dialog(d.path) : desktop.open_with_dialog(d.path)
+		}
+		done :: proc(p: rawptr, _: u64) { open_with_dialog_free((^Open_With_Dialog)(p)) }
+		lost :: proc(p: rawptr) { open_with_dialog_free((^Open_With_Dialog)(p)) }
+		task(ow.owner, work, done, d, lost)
+		return
+	}
+	open_with_apps_clear(ow)
+	line_edit_clear(&ow.search)
+	ow.choosing, ow.focus_due, ow.always, ow.sel = true, true, false, 0
+	ow.apps_state = .Reading
+	ow.apps_serial += 1
+	if ow.link == nil {
+		ow.link = new(Open_With_Link, heap)
+		ow.link^ = {ow = ow, refs = 1}
+	}
+	sync.atomic_add(&ow.link.refs, 1)
+	j := new(Open_With_Apps, heap)
+	j^ = {link = ow.link, serial = ow.apps_serial, applications_of = ow.applications_of}
+	work :: proc(p: rawptr) {
+		j := (^Open_With_Apps)(p)
+		heap := runtime.heap_allocator()
+		j.apps = j.applications_of != nil ? j.applications_of(heap) : desktop.applications(heap)
+	}
+	done :: proc(p: rawptr, _: u64) {
+		j := (^Open_With_Apps)(p)
+		ow := j.link.ow
+		if ow != nil && ow.apps_serial == j.serial && ow.apps_state == .Reading {
+			ow.apps, j.apps = j.apps, nil
+			ow.apps_state = .Ready
+			open_with_filter(ow)
+		}
+		open_with_apps_free(j)
+	}
+	lost :: proc(p: rawptr) { open_with_apps_free((^Open_With_Apps)(p)) }
+	task(ow.owner, work, done, j, lost)
+}
+
+@(private = "file")
+open_with_dialog_free :: proc(d: ^Open_With_Dialog) {
+	heap := runtime.heap_allocator()
+	delete(d.path, heap)
+	free(d, heap)
+}
+
+@(private = "file")
+open_with_apps_free :: proc(j: ^Open_With_Apps) {
+	heap := runtime.heap_allocator()
+	if j.apps != nil { desktop.handlers_destroy(j.apps, heap) }
+	open_with_link_release(j.link)
+	free(j, heap)
+}
+
+@(private = "file")
+open_with_apps_clear :: proc(ow: ^Open_With) {
+	if ow.apps != nil { desktop.handlers_destroy(ow.apps, runtime.heap_allocator()) }
+	ow.apps = nil
+	ow.apps_state = .Idle
+	ow.apps_serial += 1
+	clear(&ow.shown)
+}
+
+// The applications the search keeps, in their order: when the text or the list changes, never per frame.
+@(private = "file")
+open_with_filter :: proc(ow: ^Open_With) {
+	if ow.shown.allocator.procedure == nil { ow.shown.allocator = runtime.heap_allocator() }
+	clear(&ow.shown)
+	needle := strings.trim_space(line_edit_string(&ow.search))
+	for h, i in ow.apps {
+		if needle != "" {
+			if _, ok := fuzzy_find(needle, h.name); !ok { continue }
+		}
+		append(&ow.shown, i)
+	}
+	ow.sel, ow.reveal = 0, true
+}
+
+// The chooser of every application while it is open (open_with_choose): a search, the applications, "Always use for
+// this type", Cancel and Open. True when one was chosen in this build: open_with_chosen gives it, and open_with_run opens
+// the file with it (or the program's own run). Build it each frame, where the program builds its dialogs.
+open_with_chooser :: proc(ow: ^Open_With) -> (chosen: bool) {
+	if !ow.choosing { return }
+	em := font_size()
+	pick := -1
+	if modal("open_with_chooser", &ow.choosing, {width_em = OPEN_WITH_CHOOSER_WIDTH_EM}) {
+		n := len(ow.shown)
+		if dialog_body("owc_body") {
+			next({width = fill(), height = text_size(), font_size = math.round(em * 1.15), text_pad = 0})
+			label(fmt.tprintf("%s###owc_title", text_shown(fmt.tprintf(i18n.tr("Open %s with"), filepath.base(ow.path)))))
+			space(SPACE_3)
+			key := key_from_string(parent_box().key, "###owc_search")
+			if focus_key() == key && n > 0 {
+				if key_press(.Down) { ow.sel, ow.reveal = (ow.sel + 1) % min(n, OPEN_WITH_CHOOSER_ROWS), true }
+				if key_press(.Up) { ow.sel, ow.reveal = (ow.sel + min(n, OPEN_WITH_CHOOSER_ROWS) - 1) % min(n, OPEN_WITH_CHOOSER_ROWS), true }
+			}
+			next({width = fill()})
+			res := line_edit("###owc_search", &ow.search, {placeholder = i18n.tr("Search applications"), placeholder_focused = true, clearable = true})
+			if ow.focus_due {
+				set_focus(key)
+				ow.focus_due = false
+			}
+			if res.changed {
+				open_with_filter(ow)
+				n = len(ow.shown)
+			}
+			if res.committed && n > 0 { pick = ow.shown[clamp(ow.sel, 0, n - 1)] }
+			space(SPACE_3)
+			row_h := dense(em * CHOICE_ROW_ONE_EM)
+			view_h := math.round(em * OPEN_WITH_CHOOSER_LIST_EM)
+			next({width = fill(), height = px(view_h)})
+			if scroll_y("###owc_list") {
+				lb := parent_box()
+				a11y_default(lb, {role = .List_Box, name = i18n.tr("Applications")})
+				if ow.reveal && n > 0 {
+					top := f32(ow.sel) * row_h
+					lb.view_target.y = view_reveal_offset(lb.view_target.y, top, top + row_h, view_h)
+				}
+				ow.reveal = false
+				status := ""
+				switch {
+				case ow.apps_state != .Ready: status = i18n.tr("Reading…")
+				case len(ow.apps) == 0:       status = i18n.tr("No application")
+				case n == 0:                  status = i18n.tr("Nothing matches")
+				}
+				if status != "" {
+					if tags("weak") {
+						next({width = fill(), height = px(row_h), text_pad = em * 0.9})
+						label(fmt.tprintf("%s###owc_status", status))
+					}
+				}
+				rows := ow.shown[:min(n, OPEN_WITH_CHOOSER_ROWS)]
+				for a, i in rows {
+					h := ow.apps[a]
+					a11y({role = .List_Box_Option, name = h.name, selected = i == ow.sel, position = i + 1, set_size = n})
+					if choice_row(fmt.tprintf("owc_%d", i), i, &ow.sel, text_shown(h.name), "", lucide.APP_WINDOW, lucide_icons(), beside = true) { pick = a }
+				}
+				if n > len(rows) {
+					if tags("weak") {
+						next({width = fill(), height = px(row_h), font_size = em * 0.9, text_pad = em * 0.9})
+						label(fmt.tprintf("%s###owc_more", text_shown(fmt.tprintf(i18n.tr("%d more: type to narrow them"), n - len(rows)))))
+					}
+				}
+			}
+			// (Windows keeps the choice in its own dialog: the box is where the toolkit writes it)
+			if ow.set_default != nil || !desktop.OPEN_WITH_DIALOG {
+				space(SPACE_3)
+				_ = checkbox("###owc_always", i18n.tr("Always use for this type"), &ow.always)
+			}
+		}
+		if dialog_buttons("owc_buttons") {
+			if button("###owc_cancel", i18n.tr("Cancel")).clicked { ow.choosing = false }
+			if button("###owc_open", i18n.tr("Open"), "", {intent = .Primary, disabled = n == 0}).clicked && n > 0 {
+				pick = ow.shown[clamp(ow.sel, 0, n - 1)]
+			}
+		}
+	}
+	if pick < 0 || pick >= len(ow.apps) { return }
+	h := ow.apps[pick]
+	open_with_pick(ow, h)
+	ow.choosing = false
+	if ow.always && ow.owner != nil {
+		heap := runtime.heap_allocator()
+		d := new(Open_With_Default, heap)
+		d^ = {path = strings.clone(ow.path, heap), id = strings.clone(h.id, heap), name = strings.clone(h.name, heap), set_default = ow.set_default}
+		work :: proc(p: rawptr) {
+			d := (^Open_With_Default)(p)
+			d.ok = d.set_default != nil ? d.set_default(d.path, d.id) : desktop.set_default_handler(d.path, d.id)
+		}
+		done :: proc(p: rawptr, _: u64) {
+			d := (^Open_With_Default)(p)
+			if !d.ok { toast_add(.Bad, nil, nil, fmt.tprintf(i18n.tr("%s could not be kept for this type."), d.name)) }
+			open_with_default_free(d)
+		}
+		lost :: proc(p: rawptr) { open_with_default_free((^Open_With_Default)(p)) }
+		task(ow.owner, work, done, d, lost)
+	}
+	return true
+}
+
+@(private = "file")
+open_with_default_free :: proc(d: ^Open_With_Default) {
+	heap := runtime.heap_allocator()
+	delete(d.path, heap); delete(d.id, heap); delete(d.name, heap)
+	free(d, heap)
 }

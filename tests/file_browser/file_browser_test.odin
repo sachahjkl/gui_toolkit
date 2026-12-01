@@ -619,6 +619,58 @@ open_with_lists_the_handlers_and_runs_the_one_chosen :: proc(t: ^testing.T) {
 	testing.expect(t, !os.exists(fmt.tprintf("%s.editor.desktop.opened", file)), "not with the other")
 }
 
+// A file no application declares: "Open with" still has "Choose an application…", whose chooser lists every application;
+// the search narrows them, and "Always use for this type" with Open opens the file and keeps the application for its type.
+@(test)
+open_with_chooses_any_application :: proc(t: ^testing.T) {
+	root := fmt.tprintf("%s/gui_toolkit_file_open_any_%d", fsx.temp_dir(context.temp_allocator), os.get_pid())
+	fsx.remove_tree(root)
+	fsx.make_dirs(root)
+	defer fsx.remove_tree(root)
+	file := fmt.tprintf("%s%snotes.zzz", root, ODIN_OS == .Windows ? "\\" : "/")
+	testing.expect(t, os.write_entire_file(file, transmute([]byte)string("x")) == nil)
+	app: App
+	defer app_destroy(&app)
+	app.local = true
+	s := start(t, &app)
+	open(s, &app, .Open, {start_dir = root})
+	session.wait_text(s, "notes.zzz", BOUND)
+	ow := &ui.file_dialog_picker(s.state).open_with
+	ow.handlers_of = proc(path: string, allocator: runtime.Allocator) -> []desktop.Handler { return make([]desktop.Handler, 0, allocator) }
+	ow.applications_of = proc(allocator: runtime.Allocator) -> []desktop.Handler {
+		out := make([]desktop.Handler, 3, allocator)
+		out[0] = {id = strings.clone("editor.desktop", allocator), name = strings.clone("Editor", allocator)}
+		out[1] = {id = strings.clone("hex.desktop", allocator), name = strings.clone("Hex Viewer", allocator)}
+		out[2] = {id = strings.clone("paint.desktop", allocator), name = strings.clone("Paint", allocator)}
+		return out
+	}
+	ow.open = proc(path, id: string) -> bool {
+		return os.write_entire_file(fmt.tprintf("%s.%s.opened", path, id), transmute([]byte)string("x")) == nil
+	}
+	ow.set_default = proc(path, id: string) -> bool {
+		return os.write_entire_file(fmt.tprintf("%s.%s.kept", path, id), transmute([]byte)string("x")) == nil
+	}
+	session.click_text(s, "notes.zzz", .Right)
+	if !testing.expect(t, menu_row(s, "fb_row_open_with") != nil, "the submenu's row") { return }
+	session.click_at(s, session.center(menu_row(s, "fb_row_open_with")))
+	session.wait_until(s, proc(s: ^session.Session) -> bool { return menu_row(s, "fb_ow_choose") != nil }, "Choose an application…, with no application", BOUND)
+	testing.expect(t, session.find_text(s, "No application") == nil, "no empty line")
+	session.click_at(s, session.center(menu_row(s, "fb_ow_choose")))
+	session.wait_text(s, "Hex Viewer", BOUND)
+	testing.expect(t, session.find_text(s, "Editor") != nil && session.find_text(s, "Paint") != nil, "every application")
+	session.type_text(s, "hex")
+	session.frames(s, 2)
+	testing.expect(t, session.find_text(s, "Paint") == nil, "the search narrows the list")
+	session.click(s, "owc_always")
+	// (by its id: the file dialog has an Open of its own)
+	session.click(s, "owc_open")
+	Opened :: struct { path: string }
+	session.wait_until(s, Opened{file}, proc(s: ^session.Session, o: Opened) -> bool {
+		return os.exists(fmt.tprintf("%s.hex.desktop.opened", o.path)) && os.exists(fmt.tprintf("%s.hex.desktop.kept", o.path))
+	}, "opened with the application chosen, and kept for its type", BOUND)
+	testing.expect(t, !ow.choosing, "the chooser closed")
+}
+
 ////////////////////////////////
 // Search in subfolders
 

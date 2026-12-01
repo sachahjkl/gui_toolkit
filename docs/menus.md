@@ -78,7 +78,8 @@ row in its id (`fmt.tprintf("row_menu_%d", row.id)`).
 ## Open with
 
 `ui.Open_With` lists the applications that open a file, with their icons, inside a program's submenu, and opens the file
-with the one chosen:
+with the one chosen. Its last item, always there, is "Choose an application…": a file of a type no application
+declares still opens.
 
 ```odin
 ow: ui.Open_With                                   // one per menu that offers it; zero is ready
@@ -86,19 +87,23 @@ ui.open_with_ask(&ow, s, path)                      // when the menu opens: a ch
 if ui.menu_submenu(i18n.tr("Open with")) {
 	if ui.open_with_items(&ow, "ow") { ui.open_with_run(&ow) }
 }
+if ui.open_with_chooser(&ow) { ui.open_with_run(&ow) }   // each frame, with the program's dialogs
 ui.open_with_destroy(&ow)
 ```
 
 | Procedure | What it does |
 |---|---|
 | `open_with_ask(ow, s, path)` | reads the handlers of the file at `path` (`desktop.handlers_for_file`) and each one's icon (`desktop.handler_icon`, `OPEN_WITH_ICON_PX`) on a chore; the answer comes to `s`. What was read before goes |
-| `open_with_items(ow, id_prefix = "ow") -> (chosen: bool)` | the items, in the block of a `menu_submenu`: "Reading…" while they are read, "No application" when there is none, else each application with its icon (the default first, "Name (default)"). True in the build where one is clicked. The items are named `<id_prefix>_<index>` |
-| `open_with_chosen(ow) -> (h: desktop.Handler, ok: bool)` | the handler clicked last: a program that prepares the file first runs `desktop.open_with` itself, on its worker |
+| `open_with_items(ow, id_prefix = "ow") -> (chosen: bool)` | the items, in the block of a `menu_submenu`: "Reading…" while they are read, each application with its icon (the default first, "Name (default)"), then "Choose an application…" (`open_with_choose`). True in the build where an application is clicked. The items are named `<id_prefix>_<index>`, the last `<id_prefix>_choose` |
+| `open_with_choose(ow)` | lets the person choose any application for the file asked: on Windows the system's dialog (`desktop.open_with_dialog`), which opens the file itself; elsewhere the chooser, whose list (`desktop.applications`) is read on a chore now |
+| `open_with_chooser(ow) -> (chosen: bool)` | the chooser while it is open: "Open <name> with", a search (it narrows the list when its text changes, at most `OPEN_WITH_CHOOSER_ROWS` rows built), the applications, "Always use for this type" (`desktop.set_default_handler`, on a chore; a toast when it fails), Cancel and Open. True in the build where one is chosen. Build it each frame. Its parts are named `owc_search`, `owc_<row>`, `owc_always`, `owc_open` |
+| `open_with_chosen(ow) -> (h: desktop.Handler, ok: bool)` | the application chosen last, in the menu or the chooser: a program that prepares the file first runs `desktop.open_with` itself, on its worker |
 | `open_with_run(ow, path = "")` | opens the file (`path` "": the one asked) with the handler chosen, on a chore; a toast says when it does not start |
 | `open_with_destroy(ow)` | frees the list, its icons and their textures; an answer on its way is dropped |
 
-`Open_With.state` is `.Idle`, `.Reading` or `.Ready`. The hooks `handlers_of`, `icon_of` and `open` replace the
-system's calls (nil: the desktop's); a test gives a fixed list. They run on a chore.
+`Open_With.state` is `.Idle`, `.Reading` or `.Ready`. The hooks `handlers_of`, `icon_of`, `open`, `applications_of`,
+`set_default` and `dialog` replace the system's calls (nil: the desktop's); a test gives a fixed list. They run on a
+chore. A `dialog` hook takes the place of the chooser, as Windows' dialog does.
 
 ## Its width
 

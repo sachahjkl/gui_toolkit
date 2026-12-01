@@ -306,6 +306,8 @@ file_tree_after :: proc(t: ^File_Tree) {
 		if len(t.menu_paths) == 1 && !file_tree_is_folder(t, t.menu_paths[0]) { open_with_ask(&t.open_with, s, t.menu_paths[0]) }
 	}
 	file_tree_menu(t)
+	// ("Choose an application…" of the menu: its chooser, built while it is open)
+	if open_with_chooser(&t.open_with) { open_with_run(&t.open_with) }
 	// a rename's Enter: the entry renamed on the chores, a name this system refuses said at once
 	if name, ok := t.renamed.?; ok && t.rename_path != "" {
 		name = strings.trim_space(name)

@@ -140,6 +140,8 @@ file_picker_row_menu :: proc(fp: ^File_Picker, ev: Table_Events, act: ^File_Acti
 		}
 		shell_menu_items(&fp.shell, "fb_shell", separator = shown || separated)
 	}
+	// ("Choose an application…" of the menu: its chooser, built while it is open)
+	if open_with_chooser(&fp.open_with) { picked_with = true }
 	// (after the menu's block: an act runs once the menu is done)
 	if picked_with {
 		open_with_run(&fp.open_with)

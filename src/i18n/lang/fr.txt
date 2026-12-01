@@ -2903,11 +2903,32 @@ fr Aucun raccourci
 en The default
 fr Par défaut
 
-en No application
-fr Aucune application
+en Choose an application…
+fr Choisir une application…
 
 en %s did not start.
 fr %s n’a pas démarré.
+
+en Open %s with
+fr Ouvrir %s avec
+
+en Search applications
+fr Rechercher une application
+
+en Applications
+fr Applications
+
+en No application
+fr Aucune application
+
+en %d more: type to narrow them
+fr %d de plus : tapez pour les réduire
+
+en Always use for this type
+fr Toujours utiliser pour ce type
+
+en %s could not be kept for this type.
+fr %s n'a pas pu être retenu pour ce type.
 
 en Commands
 fr Commandes
@@ -2971,9 +2992,6 @@ fr Les dossiers au-dessus
 
 en Type a path
 fr Taper un chemin
-
-en %d more: type to narrow them
-fr %d de plus : tapez pour les réduire
 
 en Saturation and value
 fr Saturation et valeur

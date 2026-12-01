@@ -1,7 +1,8 @@
 package tk_desktop
 
 // The edit of a mimeapps.list (the MIME Applications specification) that the File_Manager and Default_Documents parts
-// of Linux make: the default application of one type, in [Default Applications]. Pure text, so the tests run it on every system; the
+// of Linux make, and the chooser of "Open with" (set_default_handler): the default application of one type, in
+// [Default Applications], and its added associations. Pure text, so the tests run it on every system; the
 // backend reads and writes the file (integration_linux.odin). open_with_linux.odin reads the same files for a whole
 // database; this edits one line and keeps every other byte of the person's file.
 
@@ -37,21 +38,27 @@ mimeapps_defaults :: proc(text, mime: string) -> []string {
 // empty goes). The ids the line had stay after it, so removal gives the person's former default back. Every other line
 // is kept as it was. In `allocator`.
 mimeapps_with_default :: proc(text, mime, id: string, on: bool, allocator := context.temp_allocator) -> string {
+	return mimeapps_with_id(text, "[Default Applications]", mime, id, on, allocator)
+}
+
+// `text` with `id` first in the line of `mime` of the group `group` ("[Added Associations]"), or taken out of it: as
+// mimeapps_with_default, for any group.
+mimeapps_with_id :: proc(text, group, mime, id: string, on: bool, allocator := context.temp_allocator) -> string {
 	out := make([dynamic]string, context.temp_allocator)
-	group := ""
+	section := ""
 	placed := false
-	header := -1   // the index in `out` of the [Default Applications] header
+	header := -1   // the index in `out` of the group's header
 	rest := text
 	for line in strings.split_lines_iterator(&rest) {
 		l := strings.trim_space(line)
 		if l != "" && l[0] == '[' {
-			group = l
+			section = l
 			append(&out, line)
-			if l == "[Default Applications]" && header < 0 { header = len(out) - 1 }
+			if l == group && header < 0 { header = len(out) - 1 }
 			continue
 		}
 		eq := strings.index_byte(l, '=')
-		if group != "[Default Applications]" || l == "" || l[0] == '#' || eq < 0 || strings.trim_space(l[:eq]) != mime {
+		if section != group || l == "" || l[0] == '#' || eq < 0 || strings.trim_space(l[:eq]) != mime {
 			append(&out, line)
 			continue
 		}
@@ -66,7 +73,7 @@ mimeapps_with_default :: proc(text, mime, id: string, on: bool, allocator := con
 			inject_at(&out, header + 1, ids_line(mime, {id}))
 		} else {
 			if len(out) > 0 && strings.trim_space(out[len(out) - 1]) != "" { append(&out, "") }
-			append(&out, "[Default Applications]", ids_line(mime, {id}))
+			append(&out, group, ids_line(mime, {id}))
 		}
 	}
 	sb := strings.builder_make(allocator)

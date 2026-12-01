@@ -37,3 +37,13 @@ mimeapps_default_line :: proc(t: ^testing.T) {
 	// another group's line of the type is not the default
 	testing.expect_value(t, mimeapps_default("[Added Associations]\ninode/directory=sample.desktop;\n", MIME), "")
 }
+
+// Another group's line, as the chooser of "Open with" writes it: [Added Associations] gets the id first, its other ids
+// after it, and [Default Applications] is left as it was.
+@(test)
+mimeapps_added_line :: proc(t: ^testing.T) {
+	person := "[Default Applications]\ntext/plain=gedit.desktop\n[Added Associations]\ntext/plain=pad.desktop;\n"
+	text := mimeapps_with_id(person, "[Added Associations]", "text/plain", "viewer.desktop", true)
+	testing.expect_value(t, text, "[Default Applications]\ntext/plain=gedit.desktop\n[Added Associations]\ntext/plain=viewer.desktop;pad.desktop;\n")
+	testing.expect_value(t, mimeapps_default(text, "text/plain"), "gedit.desktop")
+}
