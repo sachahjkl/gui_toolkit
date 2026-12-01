@@ -18,9 +18,6 @@ Caret_Motion :: enum u8 {
 	Trail,    // its front reaches the place first, its back follows: it stretches along the way, then shrinks to a bar
 }
 
-// The words of each motion (the standard preference's choices).
-@(rodata) CARET_MOTION_WORDS := [Caret_Motion]string{.Jump = "None", .Glide = "Glide", .Spring = "Spring", .Trail = "Trail"}
-
 // The longest a caret's motion is (Feel.caret_ms beyond it: this): a caret slower than this lags the typing.
 CARET_MS_MAX :: 400
 // Trail: the front's share of the time; the back takes all of it.
