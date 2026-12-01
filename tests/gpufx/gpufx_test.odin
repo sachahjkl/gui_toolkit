@@ -24,7 +24,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = current_space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = current_space) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	render.set_filter_precision(&f.r, current_format)
 	return true
@@ -87,7 +87,7 @@ each_config :: proc(t: ^testing.T, body: proc(t: ^testing.T, f: ^Fx)) {
 		for format in render.Target_Format {
 			current_space, current_format = space, format
 			f: Fx
-			if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+			if !open(&f) { testing.fail_now(t, "no software device") }
 			body(t, &f)
 			close(&f)
 		}
@@ -473,7 +473,7 @@ masks_apply_over_reduced_blurs :: proc(t: ^testing.T) {
 gpu_profile_counts_steps :: proc(t: ^testing.T) {
 	current_space, current_format = .Srgb, .Unorm8
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	render.set_gpu_profile(&f.r, true)
 	draw.set_layer_cache(&f.dc, 0)
@@ -504,7 +504,7 @@ gpu_timing_measures_the_frames :: proc(t: ^testing.T) {
 	TIMED_FRAMES :: 8   // more than the ring of queries read back late
 	current_space, current_format = .Srgb, .Unorm8
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	body :: proc(dc: ^draw.Context) { draw.rect(dc, {{10, 10}, {150, 150}}, draw.WHITE) }
 	if !render.GPU_TIMING {
@@ -519,7 +519,7 @@ gpu_timing_measures_the_frames :: proc(t: ^testing.T) {
 	next := render.gpu_next_frame(&f.r)
 	testing.expectf(t, next > first && next <= first + TIMED_FRAMES, "timed submits %v .. %v", first, next)
 	ms, index, ok := render.gpu_result(&f.r)
-	if render.USE_WGPU && !ok { return }   // (no timestamp queries on this adapter)
+	if !ok && !render.gpu_timestamps_supported(&f.r) { return }   // (no timestamp queries on this adapter)
 	if !testing.expect(t, ok, "a frame measured") { return }
 	testing.expectf(t, index >= first && index < next, "the frame measured %v is one of %v .. %v", index, first, next)
 	testing.expectf(t, ms > 0 && ms == render.gpu_ms(&f.r), "its time %v ms", ms)
@@ -532,7 +532,7 @@ a_glyph_is_stroked_along_its_outlines :: proc(t: ^testing.T) {
 	f: Fx
 	font.init(&f.fonts)
 	defer font.destroy(&f.fonts)
-	if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	img := frame(&f, proc(dc: ^draw.Context) {
 		id, _ := font.load_embedded(dc.fonts, font.FALLBACK_UI_DATA)
@@ -552,7 +552,7 @@ a_glyph_is_stroked_along_its_outlines :: proc(t: ^testing.T) {
 a_line_is_smooth_at_any_angle :: proc(t: ^testing.T) {
 	current_space, current_format = .Srgb, .Unorm8
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	img := frame(&f, proc(dc: ^draw.Context) { draw.line(dc, {20, 30}, {140, 110}, 4, {1, 1, 1, 1}) })
 	testing.expectf(t, cov(img, 80, 70) > 0.95, "on its axis: %v", cov(img, 80, 70))
@@ -578,7 +578,7 @@ a_line_is_smooth_at_any_angle :: proc(t: ^testing.T) {
 paths_fill_and_stroke_curves :: proc(t: ^testing.T) {
 	current_space, current_format = .Srgb, .Unorm8
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	img := frame(&f, proc(dc: ^draw.Context) { draw.bezier(dc, {20, 120}, {50, 10}, {110, 150}, {140, 40}, 4, {1, 1, 1, 1}) })
 	for k in 1 ..< 8 {
@@ -619,7 +619,7 @@ paths_fill_and_stroke_curves :: proc(t: ^testing.T) {
 path_fill_overlaps_have_no_seams :: proc(t: ^testing.T) {
 	current_space, current_format = .Srgb, .Unorm8
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 
 	// two squares wound the same way, the second over the first's lower right quarter
@@ -812,7 +812,7 @@ dual_kawase_matches_gaussian_and_is_continuous_across_the_switch :: proc(t: ^tes
 blur_limit_change_invalidates_layer_cache :: proc(t: ^testing.T) {
 	current_space, current_format = .Linear, .Half
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no device (WARP, lavapipe)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	scene_filters, scene_blend, scene_key, scene_shift, scene_cache = []draw.Filter{draw.filter_blur(10)}, .Normal, 1, {}, true
 	defer scene_filters = nil

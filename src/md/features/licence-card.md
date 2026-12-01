@@ -190,7 +190,7 @@ readers make need the rings' corners).
   seconds and its pixels are not a GPU's: the foil pictures are not taken there, and the motion tests draw the card flat
   (its motion does not depend on the foil). The pictures are compared on Linux only: the references are its text,
   and Windows draws its letters with DirectWrite (other pixels at every letter's edge). Windows still builds them and
-  checks the card settles. WebGPU over WARP runs none of the card's tests: its motion alone takes five minutes there.
+  checks the card settles.
 - **The card at rest asks for no frame**: after the sweep and an ease, `hosts_due` says nothing is due.
 - **The tilt follows the pointer and comes back**: the pointer on a corner, the card's turn towards it; gone, zero.
 - **Turn over**: a drag of half a turn shows the back (its plane drawn, the front's culled); Escape brings it back.

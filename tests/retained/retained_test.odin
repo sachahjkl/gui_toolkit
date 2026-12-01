@@ -21,7 +21,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx, space: render.Blend_Space) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = space) { return false }
 	font.init(&f.fonts)
 	draw.init(&f.dc, &f.r, &f.fonts)
 	ok: bool
@@ -136,7 +136,7 @@ record :: proc(f: ^Fx, pic: ^draw.Picture) {
 @(test)
 current_clip_is_not_empty_while_recording :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device, or no font") }
 	defer close(&f)
 	pic: draw.Picture
 	defer draw.picture_destroy(&pic)
@@ -156,7 +156,7 @@ current_clip_is_not_empty_while_recording :: proc(t: ^testing.T) {
 replay_is_identical_to_direct_drawing :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+		if !open(&f, space) { testing.fail_now(t, "no software device, or no font") }
 		defer close(&f)
 		pic: draw.Picture
 		defer draw.picture_destroy(&pic)
@@ -194,7 +194,7 @@ replay_is_identical_to_direct_drawing :: proc(t: ^testing.T) {
 @(test)
 text_scale_makes_a_picture_stale :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device, or no font") }
 	defer close(&f)
 	pic: draw.Picture
 	defer draw.picture_destroy(&pic)
@@ -226,7 +226,7 @@ text_scale_makes_a_picture_stale :: proc(t: ^testing.T) {
 page_reuse_makes_only_its_pictures_stale :: proc(t: ^testing.T) {
 	f := new(Fx)
 	defer free(f)
-	if !render.init_offscreen(&f.r, SIZE, warp = true) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !render.init_offscreen(&f.r, SIZE, software = true) { testing.fail_now(t, "no software device") }
 	st := font.DEFAULT_SETTINGS
 	st.page_size, st.max_gray_pages = 256, 2
 	st.text_renderer = .Atlas   // gray atlas pages are what this test reuses, whatever the build's default renderer
@@ -302,7 +302,7 @@ page_reuse_makes_only_its_pictures_stale :: proc(t: ^testing.T) {
 slots_move_content_without_recording :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+		if !open(&f, space) { testing.fail_now(t, "no software device, or no font") }
 		defer close(&f)
 		Cards :: struct { f: ^Fx, angle: [4]f32 }
 		cards :: proc(c: ^Cards, slots: ^[4]u32) {
@@ -359,7 +359,7 @@ slots_move_content_without_recording :: proc(t: ^testing.T) {
 text_in_moved_slots_replays_as_drawn :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+		if !open(&f, space) { testing.fail_now(t, "no software device, or no font") }
 		defer close(&f)
 		Page :: struct { f: ^Fx, at: [3]draw.Affine }
 		page :: proc(p: ^Page, slots: ^[3]u32) {
@@ -468,7 +468,7 @@ text_in_moved_slots_replays_as_drawn :: proc(t: ^testing.T) {
 @(test)
 order_and_partial_recording :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device, or no font") }
 	defer close(&f)
 	a, b: draw.Picture
 	defer { draw.picture_destroy(&a); draw.picture_destroy(&b) }
@@ -518,7 +518,7 @@ order_and_partial_recording :: proc(t: ^testing.T) {
 @(test)
 budget_evicts_unused_pictures :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device, or no font") }
 	defer close(&f)
 	pics: [4]draw.Picture
 	defer for &p in pics { draw.picture_destroy(&p) }
@@ -579,7 +579,7 @@ rgb_at :: proc(img: []u8, x, y: int) -> [3]u8 { o := (y * N + x) * 4; return {im
 @(test)
 a_picture_replays_in_another_context :: proc(t: ^testing.T) {
 	a, b: Fx
-	if !open(&a, .Srgb) || !open(&b, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+	if !open(&a, .Srgb) || !open(&b, .Srgb) { testing.fail_now(t, "no software device, or no font") }
 	defer { close(&a); close(&b) }
 	pic, other: draw.Picture
 	defer { draw.picture_destroy(&pic); draw.picture_destroy(&other) }
@@ -600,7 +600,7 @@ a_picture_replays_in_another_context :: proc(t: ^testing.T) {
 @(test)
 a_destroyed_context_lets_go_of_its_pictures :: proc(t: ^testing.T) {
 	a, b: Fx
-	if !open(&a, .Srgb) || !open(&b, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+	if !open(&a, .Srgb) || !open(&b, .Srgb) { testing.fail_now(t, "no software device, or no font") }
 	defer close(&b)
 	pic, other: draw.Picture
 	defer { draw.picture_destroy(&pic); draw.picture_destroy(&other) }
@@ -618,7 +618,7 @@ a_destroyed_context_lets_go_of_its_pictures :: proc(t: ^testing.T) {
 device_loss_recovers :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+		if !open(&f, space) { testing.fail_now(t, "no software device, or no font") }
 		defer close(&f)
 		pic: draw.Picture
 		defer draw.picture_destroy(&pic)

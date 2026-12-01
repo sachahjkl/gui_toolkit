@@ -7,7 +7,6 @@ import cli "../cli"
 //
 //   - gui_toolkit (MIT) and its attributions (NOTICE.md), the fonts it embeds (Roboto, Paper Mono), Lucide's icons;
 //   - Odin's core library (the compiler's root, `odin root`);
-//   - wgpu-native (MIT or Apache-2.0), linked statically (its release archive has no licence: the texts are kept here);
 //   - the works the program states (Project.works): a library it links or a font it embeds, with its licence's text;
 //   - the Rust crates of the toolkit's native libraries the program links (native_crates of Project.features) and of its
 //     own (Project.crates): those a library's build links (not its build scripts' crates, not a procedural macro, not a
@@ -31,8 +30,6 @@ NOTICES_FILE :: "THIRD-PARTY-NOTICES"
 // What a crate's licence files are named, in upper case.
 @(rodata) NOTICE_FILE_PREFIXES := [?]string{"LICENSE", "LICENCE", "COPYING", "NOTICE", "PATENTS"}
 
-@(private = "file") WGPU_MIT    :: #load("licences/wgpu-native-LICENSE.MIT", string)
-@(private = "file") WGPU_APACHE :: #load("licences/wgpu-native-LICENSE.APACHE", string)
 @(private = "file") NOTICE_RULE :: "================================================================================"
 
 // A work the executable holds and its licence's texts.
@@ -87,7 +84,7 @@ TOOLKIT_CRATE_LICENCES := [?]struct{ crate: string, files: []string }{
 // The `notices` command of a project's tool: `notices` writes THIRD-PARTY-NOTICES, `notices --check` fails when it is not
 // what it would write (`p` copied).
 notices_command :: proc(p: Project) -> Command {
-	return {name = "notices", usage = "[--check]: " + NOTICES_FILE + ", the licences of the toolkit, its fonts and icons, Odin's core library, wgpu-native, the program's works and the native libraries' crates", run_with = notices_run, user = new_clone(p)}
+	return {name = "notices", usage = "[--check]: " + NOTICES_FILE + ", the licences of the toolkit, its fonts and icons, Odin's core library, the program's works and the native libraries' crates", run_with = notices_run, user = new_clone(p)}
 }
 
 @(private = "file")
@@ -123,7 +120,6 @@ third_party_notices :: proc(p: Project, out: string, check_only := false) -> (wh
 	odin_text, oerr := os.read_entire_file(odin_licence, context.temp_allocator)
 	if code != 0 || oerr != nil { return fmt.tprintf("Odin's licence cannot be read (%s)", odin_licence) }
 	append(&works, Notice_Work{"Odin's core library", "BSD-3-Clause", slice.clone([]string{string(odin_text)}, context.temp_allocator)})
-	append(&works, Notice_Work{"wgpu-native (wgpu, naga)", "MIT OR Apache-2.0", slice.clone([]string{WGPU_MIT, WGPU_APACHE}, context.temp_allocator)})
 	given := make(map[string]string, 8, context.temp_allocator)   // a crate's name: the licence text the program gives it
 	for c in TOOLKIT_CRATE_LICENCES {
 		texts := make([dynamic]string, context.temp_allocator)

@@ -23,9 +23,7 @@ held for a few nanoseconds per glyph, and won where a whole run of glyphs or a w
 
 | Lock | Guards | Taken by | Rate | Held for |
 |---|---|---|---|---|
-| `Wgpu_State.pipe_lock` (`src/render/wgpu_core.odin`) | a renderer's pipelines | its render thread, its pre-warming thread | per draw batch (a scan of a few entries) | a scan; a pipeline compile on a miss (startup) |
-| `g_compile_lock` (`src/render/wgpu_core.odin`) | the shader compiler (DXC crashes when devices compile at once) | render and pre-warming threads of every renderer | per pipeline made: startup, a new format, an app shader | a compile: milliseconds to seconds |
-| `readback_lock` (`src/render/readback.odin`) | the readback table | render threads, the map callback | per readback | a map change; buffer release |
+| `readback_lock` (`src/render/readback.odin`) | the readback table | render threads | per readback | a map change |
 | `preload.lock` (`src/render/device_preload.odin`) | the device made early | the starting thread, renderers' init | a few times per process | a thread join (the device creation) |
 | `Server.lock` (`src/devtools/devtools.odin`) | the inbox and the connections | the accept and connection threads, the interface thread | twice per frame while devtools runs, per message | an append, a swap, a join of an ended thread |
 | `Conn.write` (`src/devtools/server.odin`) | a connection's socket writes | the interface thread, the connection's thread, picture encoders | per message sent | a socket send (a screencast frame: a large one) |

@@ -32,7 +32,7 @@ spirv_matches_wgsl :: proc(t: ^testing.T) {
 	}
 }
 
-// The embedded blobs are what the embedded HLSL compiles to (FXC, on the Direct3D 11 backend: the WebGPU backend has no such compiler to call).
+// The embedded blobs are what the embedded HLSL compiles to (FXC, on the Direct3D 11 backend: Vulkan's SPIR-V is spirv_matches_wgsl's).
 @(test)
 blobs_match_sources :: proc(t: ^testing.T) {
 	when render.USE_D3D11 {

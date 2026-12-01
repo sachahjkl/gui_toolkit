@@ -398,7 +398,7 @@ returned, then `check` read freed lists and crashed).
   linker flag (`linker_flag`), then `extra`. `pkg` `""`: the program's. `release`: the command of a release build.
 - `linker_flag(p, target, verb, release)` is the one `-extra-linker-flags` of a command for `target` (`""`: none). Odin
   keeps only the last such flag, so every source goes in this one: on Linux `LINUX_LINK` (the native text backend and
-  wgpu-native carry the same Rust standard library; `LINUX_LINK_FLAG` is its flag alone) and, in a release with
+  a program's own Rust library carry the same Rust standard library; `LINUX_LINK_FLAG` is its flag alone) and, in a release with
   `link.strip`, `-s`; on Windows `WINDOWS_STATIC_VCRUNTIME` with `link.static_vcruntime` and `WINDOWS_FORCE_MULTIPLE` with `link.force_multiple`. `check` gets none.
 - `windows_flags(p, linked)` is what `build_windows` made, for a Windows odin command: the console launcher
   (`-define:GT_CONSOLE_LAUNCHER=<file>` and `GT_CONSOLE_LAUNCHER_MARK`: gt:desktop embeds it and writes it with the PATH
@@ -601,7 +601,6 @@ own code at `out` (`NOTICES_FILE`, `THIRD-PARTY-NOTICES`), or with `check_only` 
 
 - gui_toolkit (MIT) and its attributions (`NOTICE.md`), Roboto, Paper Mono and Lucide's icons, from the toolkit's checkout;
 - Odin's core library (`<odin root>/LICENSE`, BSD-3-Clause);
-- wgpu-native (MIT or Apache-2.0), whose texts the toolbox keeps (`src/toolbox/licences`: its release archive has none);
 - the program's works (`p.works`), in their order;
 - the Rust crates of the project's features (`native_crates(p.features)`) and of its own libraries (`p.crates`): `cargo
   metadata` of each (`--locked`, for `NOTICES_TARGETS`: Linux and Windows together), the crates the library links

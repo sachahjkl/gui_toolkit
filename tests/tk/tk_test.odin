@@ -33,7 +33,7 @@ the_command_line :: proc(t: ^testing.T) {
 		if !found { return "no such command" }
 		return toolbox.args_check(c, args[1:])
 	}
-	testing.expect_value(t, line({"fetch_wgpu", "-dest:build/x", "-no-dxc"}), "")
+	testing.expect_value(t, line({"fetch_emoji", "-dest:build/x", "-unicode"}), "")
 	testing.expect_value(t, line({"ppm_diff", "a.ppm", "b.ppm", "-tolerance:5"}), "")
 	testing.expect_value(t, line({"crash_symbolize", "crash-20261113-170300-1.txt", "build/x-5F00000012345.map"}), "")
 	testing.expect(t, line({"crash_symbolize", "crash-20261113-170300-1.txt"}) != "", "a report and its symbols")

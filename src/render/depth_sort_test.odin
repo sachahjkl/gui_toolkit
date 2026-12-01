@@ -69,7 +69,7 @@ depth_pass_matches_painters_order_pixel_for_pixel :: proc(t: ^testing.T) {
 	W :: 128
 	H :: 128
 	r: Renderer
-	if !init_offscreen(&r, {W, H}, warp = true) { return }
+	if !init_offscreen(&r, {W, H}, software = true) { return }
 	defer destroy(&r)
 	set_depth_pass(&r, true)
 
@@ -134,7 +134,7 @@ depth_pass_handles_empty_batches_between_draws :: proc(t: ^testing.T) {
 	W :: 64
 	H :: 64
 	r: Renderer
-	if !init_offscreen(&r, {W, H}, warp = true) { return }
+	if !init_offscreen(&r, {W, H}, software = true) { return }
 	defer destroy(&r)
 	set_depth_pass(&r, true)
 

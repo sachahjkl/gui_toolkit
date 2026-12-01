@@ -1,6 +1,6 @@
 // Pixel tests of planes (layers drawn through a 4x4 matrix: CSS 3D transforms) on an offscreen renderer (WARP, the software
 // rasterizer: no GPU or window needed), in both blend spaces.   odin test tests/planes -collection:gt=src -vet
-// (The same tests run on the WebGPU backend: odin run tools/run_tests -- -backend:wgpu planes.)
+// (Linux runs them on Vulkan: odin run tools/run_tests -- planes.)
 package planes_test
 
 import "core:math"
@@ -19,7 +19,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx, space: render.Blend_Space) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = space) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true
 }
@@ -83,7 +83,7 @@ two_halves :: proc(dc: ^draw.Context, m: draw.Mat4, o: draw.Plane_Draw = {}) {
 flat_plane_equals_plain_rect :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		plane := frame(&f, proc(dc: ^draw.Context) {
 			m := draw.mat4_from_affine(draw.affine_translate({10, 20}))
@@ -107,7 +107,7 @@ flat_plane_equals_plain_rect :: proc(t: ^testing.T) {
 perspective_is_correct :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		m := turned({48, 48}, {30, 30}, 90, 50)
 		@(static) mm: draw.Mat4
@@ -140,7 +140,7 @@ perspective_is_correct :: proc(t: ^testing.T) {
 @(test)
 backface_culling :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	@(static) mm: draw.Mat4
 	mm = turned({48, 48}, {30, 30}, 0, 180)
@@ -160,7 +160,7 @@ backface_culling :: proc(t: ^testing.T) {
 @(test)
 plane_crossing_the_eye_is_clipped :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	// a strongly turned plane close to the eye: its far corners get w < 0
 	@(static) mm: draw.Mat4
@@ -180,7 +180,7 @@ plane_crossing_the_eye_is_clipped :: proc(t: ^testing.T) {
 @(test)
 kept_plane_is_not_drawn_again :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	@(static) mm: draw.Mat4
 	@(static) drawn: int
@@ -221,7 +221,7 @@ kept_plane_is_not_drawn_again :: proc(t: ^testing.T) {
 @(test)
 nested_plane_drawn_after_its_parent :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	img := frame(&f, proc(dc: ^draw.Context) {
 		m := draw.mat4_from_affine(draw.affine_translate({10, 10}))
@@ -241,7 +241,7 @@ nested_plane_drawn_after_its_parent :: proc(t: ^testing.T) {
 @(test)
 kept_plane_follows_global_settings :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	frame_drawn :: proc(f: ^Fx) -> bool {
 		draw.begin_frame(&f.dc, {f32(SIZE.x), f32(SIZE.y)})
@@ -283,7 +283,7 @@ crossing_planes_are_split :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		for persp in ([2]f32{0, 220}) {
 			f: Fx
-			if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+			if !open(&f, space) { testing.fail_now(t, "no software device") }
 			defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 			m_a = turned({48, 48}, {30, 30}, persp, 45)
 			m_b = turned({48, 48}, {30, 30}, persp, -45)
@@ -330,7 +330,7 @@ tilted :: proc(c: [2]f32, hs: [2]f32, axis_deg, tilt_deg: f32) -> draw.Mat4 {
 @(test)
 three_planes_in_a_star :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	star = {tilted({48, 48}, {30, 30}, 0, 35), tilted({48, 48}, {30, 30}, 60, 35), tilted({48, 48}, {30, 30}, 120, 35)}
 	img := frame(&f, proc(dc: ^draw.Context) {
@@ -378,7 +378,7 @@ three_planes_in_a_star :: proc(t: ^testing.T) {
 @(test)
 plane_is_not_recorded_in_a_picture :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	pic: draw.Picture
 	defer draw.picture_destroy(&pic)
@@ -410,7 +410,7 @@ plane_is_not_recorded_in_a_picture :: proc(t: ^testing.T) {
 @(test)
 many_cuts_bound_one_piece :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	ring[8] = draw.mat4_from_affine(draw.affine_translate({0, 0}))   // last: the splitters are looked for among the first eight
 	ring_size[8] = {96, 96}
@@ -473,7 +473,7 @@ stripes :: proc(dc: ^draw.Context) {
 blend_on_a_flat_plane_equals_blend_on_a_layer :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		plane := frame(&f, proc(dc: ^draw.Context) {
 			stripes(dc)
@@ -503,7 +503,7 @@ blend_on_a_flat_plane_equals_blend_on_a_layer :: proc(t: ^testing.T) {
 @(test)
 blend_on_a_turned_plane :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	@(static) mm: draw.Mat4
 	mm = turned({48, 48}, {30, 30}, 200, 45)
@@ -525,7 +525,7 @@ blend_on_a_turned_plane :: proc(t: ^testing.T) {
 backdrop_filter_on_a_turned_plane :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		@(static) mm: draw.Mat4
 		mm = turned({48, 48}, {30, 30}, 400, 35)
@@ -574,7 +574,7 @@ minified_stripes :: proc(f: ^Fx, mips: bool) -> []u8 {
 @(test)
 minified_plane_is_filtered_by_its_mips :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	with := minified_stripes(&f, true)
 	without := minified_stripes(&f, false)

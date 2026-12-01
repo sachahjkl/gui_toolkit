@@ -20,7 +20,7 @@ given on the CPU, rasterises each frame on the CPU and gives the pixels to the w
 - **A stage of the renderer, not a second renderer.** `render.init_window(..., cpu_first = true)` returns at once in the
   CPU stage when the device made early (`preload_device`) is still being made. The texture handles, the retained heaps
   and the draw context are the renderer's from the start. At the end of the stage, each texture gets its GPU object in
-  the same slot and its pixels are uploaded, as the recovery after a lost device remakes them (`wgpu_recover`). A draw
+  the same slot and its pixels are uploaded, as the recovery after a lost device remakes them (`vk_recover`). A draw
   context, a picture and a program keep their handles. Refused: a throwaway CPU renderer and draw context for the first
   frame. The program's textures, the atlas pages and the pictures made during the first frame would belong to the wrong
   renderer.
@@ -109,7 +109,7 @@ given on the CPU, rasterises each frame on the CPU and gives the pixels to the w
   it is wrong.
 - **Windows (Direct3D 11): refused and removed.** Direct3D 11 shaders are already precompiled (`.dxbc`), so startup
   does not pay shader compilation; creating a separate WARP device and DirectComposition swap chain just to push one
-  CPU frame loads WARP's DLL for an unmeasured and doubtful gain on hardware GPUs. The CPU stage stays Linux/WebGPU only.
+  CPU frame loads WARP's DLL for an unmeasured and doubtful gain on hardware GPUs. The CPU stage stays Linux's (Vulkan).
 
 - On X11, the loop's wait drained what XCB had read before it polled the socket, and an event handled there (the
   window's `MapNotify`) ended no wait: a window with nothing else to say slept before its first frame. The CPU stage

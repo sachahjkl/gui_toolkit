@@ -2,7 +2,7 @@ package render
 
 import vk "vendor:vulkan"
 
-// Vulkan backend: GPU time of frame_submit (gpu_ms) and of each of its steps (set_gpu_profile), as wgpu_profile.odin does it.
+// Vulkan backend: GPU time of frame_submit (gpu_ms) and of each of its steps (set_gpu_profile).
 // A timestamp query pool of GPU_QUERY_FRAMES slots: a timed submit resets its slot and writes the submit's start, one timestamp
 // after each step, and the end, in the frame's command buffer. A slot is read GPU_QUERY_FRAMES timed submits later without the
 // wait flag (vkGetQueryPoolResults): the CPU never waits; a slot whose results are not there yet is read at the next look, and

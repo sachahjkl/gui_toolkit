@@ -89,7 +89,7 @@ build_native_default :: proc(root: string) -> string {
 
 // Builds native/gt with `features` into build/native/gt_native.lib (Windows) or build/native/libgt_native.a (elsewhere), unless
 // its stamp says it is up to date (`force`: always). On Linux the symbol is not renamed: the programs link with
-// --allow-multiple-definition (wgpu-native brings its own standard library too).
+// --allow-multiple-definition.
 build_native_lib :: proc(root: string, features: []string, force: bool) -> string {
 	crates := make([dynamic]string, context.temp_allocator)
 	for c in NATIVE_CRATES { append(&crates, join({root, c})) }

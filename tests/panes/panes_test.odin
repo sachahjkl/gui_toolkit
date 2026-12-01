@@ -43,7 +43,7 @@ Fx :: struct {
 setup :: proc(t: ^testing.T, drawing := false) -> ^Fx {
 	f := new(Fx)
 	f.drawing = drawing
-	if drawing && !testing.expect(t, render.init_offscreen(&f.r, SIZE, warp = true), "WARP") { free(f); return nil }
+	if drawing && !testing.expect(t, render.init_offscreen(&f.r, SIZE, software = true), "a software device") { free(f); return nil }
 	font.init(&f.fonts)
 	f.ui_font, _ = font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)
 	if drawing { draw.init(&f.dc, &f.r, &f.fonts) }

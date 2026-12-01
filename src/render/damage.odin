@@ -11,7 +11,7 @@ import "vendor:directx/d3d11"
 // caret, a hovered button, a progress bar, a <video> in a corner, a local CSS animation), repainting and presenting
 // the whole window wastes GPU power and bandwidth. Damage lets the application tell the renderer which rectangles
 // changed; the renderer then rasterizes only the elements that touch them (per-batch scissor), into a target kept across
-// frames that is copied whole to the swap chain and presented (damage_d3d.odin, damage_wgpu.odin).
+// frames that is copied whole to the swap chain and presented (damage_d3d.odin; Vulkan keeps the frame's image, vk_frame.odin).
 //
 // The flow, set before frame_submit:
 //   * damage_begin(r)                 clears the region built for this frame (once a frame)
@@ -59,7 +59,7 @@ Damage_State :: struct {
 	verify:      bool,            // set_damage_verify / render.damage.verify: render full too and compare
 	clear:       [4]f32,          // the frame's clear colour, in the target's values (frame_begin kept it)
 	have_clear:  bool,            // frame_begin deferred the clear to frame_submit (a possible partial frame)
-	skip_present: bool,           // a region of nothing, on top of a good target, or a frame lost (wgpu_frame_lost): frame_end does not present
+	skip_present: bool,           // a region of nothing, on top of a good target, or a frame lost (a submit refused): frame_end does not present
 	side:         bool,           // this submit draws on the side (verify): the window does not get it
 	// counters (damage_stats): reset by damage_begin
 	rects_in:    int,             // rectangles the app added this frame (before fusion)
@@ -69,7 +69,7 @@ Damage_State :: struct {
 	frame_clear:  [4]f32,         // what frame_begin was given (damage_environment)
 	environment:  u64,            // damage_environment of the last frame with a region: another one damages the whole frame
 	have_environment: bool,
-	// Direct3D 11 (damage_d3d.odin; WebGPU keeps its own in Wgpu_State). One window's, so it goes with the state in surface_use.
+	// Direct3D 11 (damage_d3d.odin; Vulkan keeps its own in Vk_Window). One window's, so it goes with the state in surface_use.
 	target:       ^d3d11.ITexture2D,          // the kept target: what the next region starts from
 	target_rtv:   ^d3d11.IRenderTargetView,
 	target_size:  [2]int,
@@ -231,7 +231,7 @@ overlap_area :: proc(a, b: Damage_Rect) -> int {
 }
 
 ////////////////////////////////
-// Frame hooks (called by frame.odin / wgpu_frame.odin / present.odin)
+// Frame hooks (called by frame.odin / vk_frame.odin / present.odin)
 
 // A frame that copies its own target while it is drawn (a backdrop, a blend mode) reads pixels the region does not redraw, and they
 // are the last frame's finished ones, not what lies under the copy at this point: only a whole frame is exact.
@@ -315,13 +315,7 @@ damage_side_frame :: proc(r: ^Renderer, f: Frame_Data) -> []u8 {
 	d := &r.damage
 	skip, in_effect := d.skip_present, d.have_region
 	defer d.skip_present, d.have_region = skip, in_effect
-	when USE_WGPU {
-		wgpu_damage_side_swap(r)
-		defer wgpu_damage_side_swap(r)
-		r.wg.damage_ready = false
-		if !wgpu_damage_ensure_target(r) { return nil }
-		r.wg.clear_pending = true
-	} else when USE_VULKAN {
+	when USE_VULKAN {
 		vk_damage_side_swap(r)
 		defer vk_damage_side_swap(r)
 		if r.vk.frame.image == 0 { return nil }
@@ -341,13 +335,13 @@ damage_side_frame :: proc(r: ^Renderer, f: Frame_Data) -> []u8 {
 
 @(private)
 damage_backend_submit :: proc(r: ^Renderer, f: Frame_Data) {
-	when USE_WGPU { wgpu_frame_submit(r, f) } else when USE_VULKAN { vk_frame_submit(r, f) } else { d3d_frame_submit(r, f) }
+	when USE_VULKAN { vk_frame_submit(r, f) } else { d3d_frame_submit(r, f) }
 }
 
 // What the kept target holds, tightly packed, in the frame's format (frame_texel_bytes a texel). nil: nothing.
 @(private)
 damage_read_target :: proc(r: ^Renderer) -> []u8 {
-	when USE_WGPU { return wgpu_read_texture(r, r.wg.damage_target) } else when USE_VULKAN { return vk_read_target_raw(r) } else { return d3d_read_texture(r, r.damage.target) }
+	when USE_VULKAN { return vk_read_target_raw(r) } else { return d3d_read_texture(r, r.damage.target) }
 }
 
 // render.damage.verify: the partial frame just drawn against the frame drawn whole.
@@ -373,14 +367,14 @@ damage_check_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	defer delete(full)
 	sync.atomic_add(&damage_check_frames, 1)
 	ready: bool
-	when USE_WGPU { ready = r.wg.damage_ready } else when USE_VULKAN { ready = r.vk.frame_ready } else { ready = d.target_ready }
+	when USE_VULKAN { ready = r.vk.frame_ready } else { ready = d.target_ready }
 	damage_begin(r)
 	if ready && full != nil {
 		last := damage_read_target(r)
 		defer delete(last)
 		if last != nil { damage_check_mark(r, full, last) }
 	}
-	when USE_WGPU { r.wg.clear_pending = true } else when USE_VULKAN { r.vk.clear_pending = true } else { d.have_clear = true }
+	when USE_VULKAN { r.vk.clear_pending = true } else { d.have_clear = true }
 	damage_backend_submit(r, f)
 	if d.have_region { sync.atomic_add(&damage_check_partial, 1) }
 	if full == nil { return }

@@ -8,13 +8,13 @@
 <a href="https://gt.sacha.house/"><img src="https://img.shields.io/badge/site-gt.sacha.house-56b6c2" alt="site"></a></p>
 
 A native GUI toolkit in [Odin](https://odin-lang.org). You describe the interface in code on every frame; it keeps the state between
-frames and draws with its own renderer: Direct3D 11 on Windows, Vulkan on Linux (through WebGPU).
+frames and draws with its own renderer: Direct3D 11 on Windows, Vulkan on Linux.
 The design (box tree, keyed persistence, size-kind layout, signals, tag-based themes) follows the UI layers of the
 [RAD Debugger](https://github.com/EpicGamesExt/raddebugger); this project is the toolkit and the apps built on it, not a port of the debugger.
 
 ![examples/showcase: a node graph of a workflow and the inspector of its selected node](docs/screenshots/showcase_graph.webp)
 
-On Windows it needs nothing beyond Odin's `core:` and `vendor:` packages and the system (Direct3D 11, DirectWrite). On Linux, wgpu-native and a small Rust library for text are linked into the program. Programs are one file (icon font and fallback text fonts compiled in): the widget gallery is
+On Windows it needs nothing beyond Odin's `core:` and `vendor:` packages and the system (Direct3D 11, DirectWrite). On Linux, a small Rust library for text is linked into the program, and the system's Vulkan driver draws. Programs are one file (icon font and fallback text fonts compiled in): the widget gallery is
 2.4 MB, the todo example 2 MB. They idle at 0 % CPU, and a frame of the gallery takes under 1 ms of CPU (`fidget --bench=300`).
 
     odin run tools/tk -- build showcase     # a scene per feature, every theme and finish  ->  build/showcase(.exe)
@@ -28,11 +28,11 @@ On Windows it needs nothing beyond Odin's `core:` and `vendor:` packages and the
     odin run tools/tk -- build todo -debug
 
 `build.bat` and `./build.sh` are shortcuts for `tk build`. Every other step is a command of `tools/tk` too: `ci`, `desktop_tests`,
-`release`, `fetch_wgpu`, `cdp`, `screenshots`, `site_build`, `doc_check`... (the head of `tools/tk/main.odin`). On Linux, `nix develop` gives what they need (`flake.nix`).
+`release`, `cdp`, `screenshots`, `site_build`, `doc_check`... (the head of `tools/tk/main.odin`). On Linux, `nix develop` gives what they need (`flake.nix`).
 
 Needs the Odin compiler (`dev-2026-11a`, pinned) and, on Windows 10+, MSVC (Visual Studio or its Build Tools). **Linux**
-(X11 and Wayland, Vulkan through wgpu-native, text by the native backend: Fontations, HarfRust, ICU4X, fonts from
-fontconfig): `odin run tools/tk -- fetch_wgpu` puts wgpu-native beside Odin, `tk ci` checks every package and tool, builds the
+(X11 and Wayland, Vulkan, text by the native backend: Fontations, HarfRust, ICU4X, fonts from
+fontconfig): `tk ci` checks every package and tool, builds the
 examples and runs the windowless tests; [Tower](https://github.com/sachahjkl/tower) ships a Linux build.
 **New project? Start with [docs/getting-started.md](docs/getting-started.md)**: the toolkit as a submodule, a window in a
 few lines (`examples/hello`), the backends and options, the tests, the versions, and the pitfalls.
@@ -94,7 +94,7 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | Package | Role |
 |---|---|
 | `platform` | The window on Win32, X11 and Wayland: DPI, events, clipboard, cursors, OS animation preference. Live-resize safe (`poll_events` is re-entrancy guarded). |
-| `render` | Direct3D 11 on Windows, WebGPU on Linux (`docs/webgpu.md`; `-define:TOOLKIT_RENDER=wgpu` tries it on Windows too; the shaders are written once, in WGSL). One instanced-quad pipeline draws rounded rects / borders / shadows (SDF, circular or squircle corners), glyphs, RGBA images (mipmapped, premultiplied), gradients and analytic shadows, with an optional 2D affine transform and rounded clip per instance; retained instances replayed from persistent GPU heaps. Colors are given linear; a blend space chosen per renderer (and per layer) says where they mix: linear light, or sRGB values as web browsers do. Optional translucent window (DirectComposition: fp16 scRGB, or 8-bit sRGB). A separate 2D canvas engine (D3D11) replays recorded canvas drawing on the GPU: [docs/canvas.md](docs/canvas.md). |
+| `render` | Direct3D 11 on Windows, Vulkan on Linux (`docs/rendering.md`; the shaders are written once, in WGSL, and translated when the toolkit is built). One instanced-quad pipeline draws rounded rects / borders / shadows (SDF, circular or squircle corners), glyphs, RGBA images (mipmapped, premultiplied), gradients and analytic shadows, with an optional 2D affine transform and rounded clip per instance; retained instances replayed from persistent GPU heaps. Colors are given linear; a blend space chosen per renderer (and per layer) says where they mix: linear light, or sRGB values as web browsers do. Optional translucent window (DirectComposition: fp16 scRGB, or 8-bit sRGB). A separate 2D canvas engine (D3D11) replays recorded canvas drawing on the GPU: [docs/canvas.md](docs/canvas.md). |
 | `font` | Text on DirectWrite on Windows, on a native backend (Fontations, HarfRust, ICU4X) on Linux: system / file / memory faces, cascades with per-character fallback (`unicode-range`, then the system fallback), shaping (OpenType features, ligatures, kerning, complex scripts) with a thread-safe word cache, bidi (UAX #9), line breaks (UAX #14), carets through clusters, grayscale glyph bitmaps at subpixel positions and color glyphs (emoji) in atlas pages, or (`Settings.text_renderer = .Slug`) glyphs drawn on the GPU from their outline curves with the [Slug](https://github.com/EricLengyel/Slug) algorithm (no bitmaps: sharp under any scale, rotation or skew). Embedded fonts: Roboto as a fallback, Paper Mono as the default monospace face with its OpenType features. See [docs/text.md](docs/text.md). |
 | `draw` | Rect / glyph run / image primitives; clips (scissor, rounded, ellipse, polygon; transformed), alpha and 2D affine transform stacks, layers with filters (blur, color matrices, drop shadow), blend modes and backdrops, gradients, box shadows, retained pictures (text included: shaped runs, color glyphs) over the renderer. See [docs/draw.md](docs/draw.md). |
 | `ui` | The toolkit: boxes, keys, layout, signals, theme, animation, widgets, popups, zoom. |

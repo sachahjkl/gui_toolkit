@@ -1,9 +1,8 @@
 package host_test
 
-// What the host does with a real window of the system and the Direct3D renderer's own window handle.
+// What the host does with a real window of the system and the window the renderer holds.
 
 import "core:testing"
-import win "core:sys/windows"
 import host "gt:host"
 import "gt:platform"
 import "gt:render"
@@ -39,6 +38,13 @@ the_wait_is_the_soonest_of_all :: proc(t: ^testing.T) {
 	testing.expect_value(t, a.settle, 0)
 }
 
+// The window the renderer holds now: Direct3D 11 keeps its HWND, Vulkan the neutral handles it made its surface from; both go
+// with the window state that surface_use exchanges.
+@(private = "file")
+held_window :: proc(r: ^render.Renderer) -> rawptr {
+	return r.hwnd != nil ? rawptr(r.hwnd) : r.surface_handles.hwnd
+}
+
 // The first window (a real one) closes while a second is open: the renderer draws on the second's window as its own
 // (first-window.md), and its frame is the second's, read back; the second's close then ends what is shared.
 @(test)
@@ -58,7 +64,7 @@ the_first_window_closes_and_the_renderer_stays :: proc(t: ^testing.T) {
 	host.host_close(a)
 	testing.expect(t, sh.main == b, "the second window is the first now")
 	testing.expect(t, b.paced, "and it is paced")
-	testing.expect_value(t, sh.r.hwnd, win.HWND(b.win.hwnd))
+	testing.expect_value(t, held_window(&sh.r), rawptr(b.win.hwnd))
 	testing.expect(t, render.capture_request(&sh.r), "a capture of its next frame")
 	pixels: []u8
 	status := render.Capture_Status.Pending
@@ -91,15 +97,15 @@ a_second_window_reads_its_input_with_the_renderer_given_back :: proc(t: ^testing
 	b_clock := p.clock + B_CLOCK_AHEAD_MS   // (its own clock: which interface is current shows in ui.now_ms)
 	ui.set_clock(&b.state, &b_clock)
 	testing.expect(t, !b.paced, "only the first window is paced")
-	main_hwnd := sh.r.hwnd
+	main_hwnd := held_window(&sh.r)
 	b.paced = true   // (so that the pacing, done on its surface, is seen too)
 	b.dragging = proc(h: ^host.Host) -> bool {
-		note(h, h.shared.r.hwnd == win.HWND(h.win.hwnd) ? "paced on its surface" : "paced elsewhere")
+		note(h, held_window(&h.shared.r) == rawptr(h.win.hwnd) ? "paced on its surface" : "paced elsewhere")
 		return false
 	}
-	b.before_input = proc(h: ^host.Host) { (^Probe)(h.user).hwnd_in_poll = rawptr(h.shared.r.hwnd) }
+	b.before_input = proc(h: ^host.Host) { (^Probe)(h.user).hwnd_in_poll = held_window(&h.shared.r) }
 	b.input = proc(h: ^host.Host, e: []platform.Event) -> []platform.Event {
-		note(h, h.shared.r.hwnd == win.HWND(h.win.hwnd) ? "built on its surface" : "built elsewhere")
+		note(h, held_window(&h.shared.r) == rawptr(h.win.hwnd) ? "built on its surface" : "built elsewhere")
 		return e
 	}
 	step(b)
@@ -108,8 +114,8 @@ a_second_window_reads_its_input_with_the_renderer_given_back :: proc(t: ^testing
 		testing.expect_value(t, p.seen[0], "paced on its surface")
 		testing.expect_value(t, p.seen[1], "built on its surface")
 	}
-	testing.expect_value(t, p.hwnd_in_poll, rawptr(main_hwnd))
-	testing.expect_value(t, sh.r.hwnd, main_hwnd)   // (and after the frame)
+	testing.expect_value(t, p.hwnd_in_poll, main_hwnd)
+	testing.expect_value(t, held_window(&sh.r), main_hwnd)   // (and after the frame)
 	testing.expect_value(t, b.shown, b.win.size)
 	testing.expect_value(t, ui.now_ms(), p.clock)   // (between frames, the first window's interface is the current one)
 }

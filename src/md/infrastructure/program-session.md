@@ -40,7 +40,7 @@ connection (`cdp.connect_wait`) and the waits that let a tool drop its sleeps.
   manifest alone, and the implicit layers are off: NVIDIA's (`VK_LAYER_NV_optimus`) loads its driver into every Vulkan
   program. With no lavapipe on the machine the start fails and says so. Refused: falling back to the machine's driver
   (a test would then take the GPU without a word); `forceFallbackAdapter` in the renderer (a program's choice, not its
-  tool's, and wgpu still loads every driver to enumerate them).
+  tool's, and the loader still loads every driver to enumerate the devices).
 - **Linux only through sway.** The session's file has no system suffix: `sway_start` already says why it does not run
   elsewhere, and the session returns that.
 

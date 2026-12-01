@@ -95,8 +95,3 @@ the [windows](https://github.com/microsoft/windows-rs) crates 0.62 (MIT or Apach
 Apache-2.0), `foldhash` (Zlib), and the build-time crates `syn`, `quote`, `proc-macro2`, `static_assertions` (MIT or
 Apache-2.0) and `unicode-ident` ((MIT or Apache-2.0) and Unicode-3.0). Exact versions and SHA-256 in
 `native/a11y/Cargo.lock`.
-
-## WebGPU backend (optional, `-define:TOOLKIT_RENDER=wgpu`)
-
-- [wgpu-native](https://github.com/gfx-rs/wgpu-native) (wgpu and naga), MIT or Apache-2.0, linked through Odin's `vendor:wgpu`; `wgpu_native.dll` ships with programs built with `WGPU_SHARED=true`.
-- [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) (`dxcompiler.dll`, `dxil.dll`), LLVM Release License (University of Illinois/NCSA), optional, next to the program.

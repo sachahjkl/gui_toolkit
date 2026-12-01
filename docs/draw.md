@@ -501,7 +501,7 @@ frames draw nothing and recovery is tried again. A texture the new device refuse
 ## Offscreen rendering (tests, export)
 
 ```odin
-render.init_offscreen(&r, {64, 64}, warp = true)   // no window; WARP = software rasterizer, deterministic
+render.init_offscreen(&r, {64, 64}, software = true)   // no window; a software device (WARP, lavapipe): deterministic
 // ... draw.begin_frame / render.frame_begin / draw / draw.end_frame / render.frame_end as usual
 pixels := render.read_pixels(&r)                    // RGBA8, sRGB, top-down
 render.destroy(&r)                                  // releases every GPU object
@@ -619,7 +619,7 @@ The widget gallery (`fidget --bench=400`, pages 0 and 2) measures the same as 0.
 (0, 0)..(w, h) of it, is never shown, and is not cut by the window (an element off the screen or under others paints
 whole). `offscreen_end` returns a `render.Readback_Id`; after the frame, `render.readback_poll(r, id)` gives the
 pixels (straight RGBA8, sRGB values, alpha kept) once the GPU copied them (`Pending` until then, `Ready` once,
-`Failed` after a lost device; the same on both backends: a staging texture under Direct3D 11, a mapped buffer under wgpu); `render.readback_release` drops one no longer wanted. Uses:
+`Failed` after a lost device; the same on both backends: a staging texture under Direct3D 11, a host buffer under Vulkan); `render.readback_release` drops one no longer wanted. Uses:
 drag images, captures of one element, `toBlob`-like exports. With automatic damage (below), what is drawn into it damages
 nothing: a drag image keeps the frames of the drag partial.
 
@@ -644,7 +644,7 @@ draw.end_frame(dc)
 The region is the union of the boxes, with near ones merged so it stays bounded. The renderer draws only the batches
 that touch it into a kept target, which is then copied whole to the window: fewer pixels shaded, the same present. The
 first frame of a region, a frame after one without a region and a frame that reads itself (a backdrop, a blend mode into the
-frame) are drawn whole. See docs/webgpu.md "Partial redraw". A box must be grown by the reach of any effect that paints past it (`damage_padded`),
+frame) are drawn whole. See docs/rendering.md "Partial redraw". A box must be grown by the reach of any effect that paints past it (`damage_padded`),
 or the region will clip the fringe. Correctness is checked by `draw.set_damage_verify(dc, true)` (or
 `TOOLKIT_DAMAGE_VERIFY=1`): every frame with a region is rendered in full too and the first differing pixel is reported;
 `render.damage_verify_differences` counts the frames that differed.
@@ -687,7 +687,7 @@ These frames are damaged whole (`draw.Damage_Auto_Stats.whole`, a `draw.Damage_W
 font settings or another device, `draw.damage_whole(dc)`, a frame that copies a target (a backdrop, a blend mode), a plane
 (drawn through a homography: where it shows is not known), and parts drawn in another order (a box raised above another).
 The renderer damages the whole frame itself when the clear colour, the blend space, the text or corner settings change
-(docs/webgpu.md "Partial redraw"). An offscreen target (`offscreen_begin`) is never shown: what is drawn into it is not in
+(docs/rendering.md "Partial redraw"). An offscreen target (`offscreen_begin`) is never shown: what is drawn into it is not in
 any digest, and its readback is not a copy of the window.
 
 A custom draw needs nothing: what it draws is in the digest. A span whose pixels change while no instance does (a texture

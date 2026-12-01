@@ -18,7 +18,7 @@ import "core:time"
 @(private = "file") trace_from: i64
 @(private = "file") trace_last: i64
 
-// Whether the trace is on (TOOLKIT_RENDER_TRACE or TOOLKIT_WGPU_TRACE in the environment, read once).
+// Whether the trace is on (TOOLKIT_RENDER_TRACE in the environment, read once).
 trace_on :: proc() -> bool { return render_trace() }
 
 // A trigger: the clock starts.

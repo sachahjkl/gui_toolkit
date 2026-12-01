@@ -10,7 +10,7 @@ package render
 //   if render.upload_step(r, &u) { show(u.texture) }       // done: every row written, the mips to come before its draw
 //
 // The texture must not be drawn before upload_step says done: its rows past u.row are undefined (Direct3D) or zero
-// (WebGPU). `pixels` stay the caller's, unchanged, until then.
+// (Vulkan). `pixels` stay the caller's, unchanged, until then.
 
 import "core:time"
 

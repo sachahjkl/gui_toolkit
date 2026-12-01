@@ -8,14 +8,14 @@ import "core:time"
 import base "../../src/base"
 import toolbox "../../src/toolbox"
 
-// desktop_tests [x11|randr|wayland] [-backend:vulkan]: the Linux backends against real servers, on a virtual desktop nobody sees (tests/linux_desktop):
+// desktop_tests [x11|randr|wayland]: the Linux backends against real servers, on a virtual desktop nobody sees (tests/linux_desktop):
 // under Xvfb with a window manager (x11), under Xorg's dummy driver with two monitors of 60 and 144 Hz (randr), then under a
 // headless Wayland compositor (wayland). Never on a person's desktop: DISPLAY and WAYLAND_DISPLAY are the command's own, and so are
 // XDG_RUNTIME_DIR, the session bus (none) and xdg-open (tests/linux_desktop/xdg_open). Needs Xvfb, openbox, xdotool, xclip, xprop,
 // xwininfo, xrandr, Xorg with its dummy driver, sway, wl-clipboard, wtype, and the libraries of the Linux backend.
 // XORG: how to start Xorg (default Xorg); XORG_MODULES: more module folders for it. GUI_TEST_NAMES: only these tests.
-// -backend:vulkan: the renderer of the tests is our Vulkan backend, under its validation layer (a message fails the test that made
-// it), on lavapipe where TOOLKIT_TEST_LAVAPIPE names it (nix develop does).
+// The renderer of the tests runs under Vulkan's validation layer (a message fails the test that made it), on lavapipe where
+// TOOLKIT_TEST_LAVAPIPE names it (nix develop does).
 //
 // Every program started here (a server, the test program) runs in a process group of its own (setsid), and is stopped with
 // all of that group: a server may be a wrapper (NixOS's sway is dbus-run-session, which starts sway and a session bus
@@ -136,8 +136,6 @@ SWAY_CONF :: "focus_on_window_activation focus\ndefault_border none\n"
 run_desktop_tests :: proc(args: []string) -> string {
 	only := len(toolbox.plain_args(args)) > 0 ? toolbox.plain_args(args)[0] : ""
 	if only != "" && only != "x11" && only != "randr" && only != "wayland" { return "x11, randr or wayland" }
-	backend := toolbox.flag_value(args, "backend")
-	if backend != "" && backend != "vulkan" && backend != "wgpu" { return "-backend: vulkan or wgpu" }
 	toolbox.guard_groups()
 	d := Desk{root = toolkit_root()}
 	d.out = fmt.tprintf("%s/gt_desktop_%d", os.get_env("TMPDIR", context.temp_allocator) != "" ? os.get_env("TMPDIR", context.temp_allocator) : "/tmp", os.get_pid())
@@ -151,12 +149,10 @@ run_desktop_tests :: proc(args: []string) -> string {
 	env_set(&d, "PATH", fmt.tprintf("%s:%s", bin, os.get_env("PATH", context.temp_allocator)))
 	env_unset(&d, "DBUS_SESSION_BUS_ADDRESS")   // (no session bus of a person: open_url must come to the xdg-open here)
 	env_set(&d, "XDG_RUNTIME_DIR", run_dir)
-	if backend == "vulkan" {
-		env_set(&d, "TOOLKIT_VULKAN_VALIDATION", "1")
-		if lvp := os.get_env("TOOLKIT_TEST_LAVAPIPE", context.temp_allocator); lvp != "" {
-			env_set(&d, "VK_DRIVER_FILES", lvp)
-			env_set(&d, "VK_ICD_FILENAMES", lvp)
-		}
+	env_set(&d, "TOOLKIT_VULKAN_VALIDATION", "1")
+	if lvp := os.get_env("TOOLKIT_TEST_LAVAPIPE", context.temp_allocator); lvp != "" {
+		env_set(&d, "VK_DRIVER_FILES", lvp)
+		env_set(&d, "VK_ICD_FILENAMES", lvp)
 	}
 	sway: toolbox.Sway
 	defer toolbox.sway_stop(&sway)   // (deferred before stop_all: it runs after it, the programs in the session stopped first)
@@ -171,7 +167,6 @@ run_desktop_tests :: proc(args: []string) -> string {
 	test_cmd := make([dynamic]string, context.temp_allocator)
 	append(&test_cmd, "odin", "build", tests, "-build-mode:test", "-vet", gt_collection(d.root), "-define:ODIN_TEST_THREADS=1", "-debug", fmt.tprintf("-out:%s", join({d.out, "desktop_test"})))
 	append(&test_cmd, toolbox.LINUX_LINK_FLAG)
-	if backend != "" { append(&test_cmd, fmt.tprintf("-define:TOOLKIT_RENDER=%s", backend)) }
 	if names := os.get_env("GUI_TEST_NAMES", context.temp_allocator); names != "" { append(&test_cmd, fmt.tprintf("-define:ODIN_TEST_NAMES=%s", names)) }
 	if !toolbox.run(test_cmd[:]) { return "building tests/linux_desktop failed" }
 

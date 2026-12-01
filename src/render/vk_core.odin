@@ -37,13 +37,23 @@ import vk "vendor:vulkan"
 @(private) VK_TABLES_BINDINGS :: 13           // group 0 of rect.wgsl
 @(private) VK_TEXTURE_BINDINGS :: 5           // group 1 of rect.wgsl and slug.wgsl
 @(private) VK_EMPTY_TABLE_BYTES :: 16         // what an empty table binds (a storage buffer has a size)
-@(private) VK_FENCE_WAIT_NS :: 10_000_000_000 // a fence the GPU does not signal in this time: the device is taken as lost
+@(private) VK_FENCE_WAIT_NS :: 10_000_000_000 // a fence a GPU does not signal in this time: the device is taken as lost
+// A software device's (lavapipe): the CPU draws, shared with whatever else the machine runs; a frame took past 10 s on a loaded
+// Windows machine with a few test processes side by side, and nothing was lost.
+@(private) VK_FENCE_WAIT_SOFTWARE_NS :: 120_000_000_000
 @(private) VK_ADAPTER_NAME_BYTES :: 256
 @(private) VK_SAID_BYTES :: 1024
 @(private) VK_VALIDATION_LAYER :: "VK_LAYER_KHRONOS_validation"
 @(private) VK_MAX_SWAP_IMAGES :: 8
 @(private) VK_ACQUIRE_SEMAPHORES :: VK_MAX_SWAP_IMAGES + 1
 @(private) VK_ACQUIRE_TIMEOUT_NS :: 1_000_000_000   // an acquire longer than this: no image now (a hidden window), the frame is skipped
+@(private) VK_MAX_TEXTURE_SIZE_DEFAULT :: 8192        // until the device has said its limit
+@(private) SAMPLER_LOD_MAX_CLAMP :: 32
+@(private) ARENA_SPARE_ENTRIES :: 4                  // entries of the constants arena beyond one per batch and replay
+@(private) NS_PER_MS :: 1e6
+
+@(private)
+align_up :: proc(n, a: int) -> int { return (n + a - 1) / a * a }
 
 // A buffer and its memory, and the device they are of (a read-back's buffer goes without its renderer). Host-visible ones are
 // mapped for good.
@@ -108,6 +118,8 @@ Vk_State :: struct {
 	timestamp_period: f32,       // nanoseconds per tick
 	pf:            Vk_Prof,
 	pcache:        Vk_Cache,     // the pipeline cache (vk_pipeline_cache.odin)
+	prewarm:       ^Vk_Prewarm,  // the thread making a window's depth pass's pipelines (vk_prewarm.odin)
+	prewarm_failed: bool,        // ... which the device refused: not asked again
 	video:         Vk_Video,
 	adapter_name:  [VK_ADAPTER_NAME_BYTES]u8,
 	adapter_name_len: int,
@@ -145,7 +157,7 @@ Vk_State :: struct {
 	presents:      u64,          // presents of the device: a retired swap chain without present fences goes this many later
 }
 
-// What is one window's: Vk_State has the one drawn to, a Surface one set aside (vk_window.odin), exchanged whole as Wgpu_Window is.
+// What is one window's: Vk_State has the one drawn to, a Surface one set aside (vk_window.odin), exchanged whole by surface_use.
 // Every window draws into its own frame image, kept from frame to frame (partial redraw draws a region into it in place); frame_end
 // draws it into the image the swap chain gives, and presents that. An offscreen renderer has the frame image alone.
 Vk_Window :: struct {
@@ -199,7 +211,9 @@ Vk_Process :: struct {
 	surfaces:   bool,   // VK_KHR_surface is on: windows can be drawn into
 	wayland:    bool,   // VK_KHR_wayland_surface is on
 	xcb:        bool,   // VK_KHR_xcb_surface is on
+	win32:      bool,   // VK_KHR_win32_surface is on
 	surface_maintenance: bool,   // VK_*_surface_maintenance1 is on: a device may present with fences (swapchain maintenance 1)
+	maintenance_khr: bool,       // ... the KHR one (else the EXT one): the device's swapchain maintenance 1 is of the same kind
 	why:        [INIT_DETAIL_BYTES]u8,   // no instance: why
 	why_len:    int,
 }
@@ -287,17 +301,19 @@ vk_open_instance :: proc() {
 			extensions[n_extensions] = vk.KHR_SURFACE_EXTENSION_NAME
 			n_extensions += 1
 			p.surfaces = true
-			for name in ([?]cstring{vk.KHR_WAYLAND_SURFACE_EXTENSION_NAME, vk.KHR_XCB_SURFACE_EXTENSION_NAME}) {
+			for name in ([?]cstring{vk.KHR_WAYLAND_SURFACE_EXTENSION_NAME, vk.KHR_XCB_SURFACE_EXTENSION_NAME, vk.KHR_WIN32_SURFACE_EXTENSION_NAME}) {
 				if offered(props, name) { extensions[n_extensions] = name; n_extensions += 1 }
 			}
 			p.wayland = offered(props, vk.KHR_WAYLAND_SURFACE_EXTENSION_NAME)
 			p.xcb = offered(props, vk.KHR_XCB_SURFACE_EXTENSION_NAME)
+			p.win32 = offered(props, vk.KHR_WIN32_SURFACE_EXTENSION_NAME)
 			// (what swapchain maintenance 1 asks of the instance: a present that says when its semaphores are free)
 			maintenance: cstring = offered(props, vk.KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME) ? vk.KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME : (offered(props, vk.EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME) ? vk.EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME : nil)
 			if maintenance != nil && offered(props, vk.KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) {
 				extensions[n_extensions], extensions[n_extensions + 1] = vk.KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME, maintenance
 				n_extensions += 2
 				p.surface_maintenance = true
+				p.maintenance_khr = maintenance == vk.KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME
 			}
 		}
 	}
@@ -359,27 +375,45 @@ vk_open_instance :: proc() {
 // Device
 
 @(private)
-vk_init_offscreen :: proc(r: ^Renderer, size: [2]int, warp := false, space := Blend_Space.Linear) -> bool {
+vk_init_offscreen :: proc(r: ^Renderer, size: [2]int, software := false, space := Blend_Space.Linear) -> bool {
 	defer vk_validation_flush()
 	r.size = size
 	r.space = space
-	r.warp = warp
+	r.software = software
 	if !vk_process_open() { return init_fail(r, .No_Driver, string(vk_process.why[:vk_process.why_len])) }
 	if vk_process.asked && !vk_process.validation {
 		log.errorf("render: TOOLKIT_VULKAN_VALIDATION asks for %s, which the Vulkan loader does not find (VK_LAYER_PATH)", VK_VALIDATION_LAYER)
 	}
-	if !take_preloaded_device(r, warp) { vk_create_device(r, warp) or_return }
+	if !take_preloaded_device(r, software) { vk_create_device(r, software) or_return }
 	vk_frame_formats(r, r.half_float_offscreen)
 	if !vk_create_offscreen(r) { return init_fail(r, .Failed, "the offscreen image cannot be made") }
 	if !vk_init_pipeline(r) { return init_fail(r, .Failed, "the shaders cannot be made") }
 	return true
 }
 
-// How much a physical device is wanted: a GPU first (discrete, integrated, virtual), the CPU's last; with `warp`, the
+// Whether Vulkan can draw on this machine, without making a device: the loader and an instance (the process's, kept), and a
+// device with what the renderer needs; `software`: a software one (lavapipe). For the choice of a backend when a program
+// starts (Windows: Direct3D 12 first, Vulkan where it lacks what the shaders need), and for a report.
+vulkan_can_draw :: proc(software := false) -> bool {
+	if !vk_process_open() { return false }
+	count: u32
+	vk.EnumeratePhysicalDevices(vk_process.instance, &count, nil)
+	devices := make([]vk.PhysicalDevice, count, context.temp_allocator)
+	vk.EnumeratePhysicalDevices(vk_process.instance, &count, raw_data(devices))
+	for pd in devices {
+		props: vk.PhysicalDeviceProperties
+		vk.GetPhysicalDeviceProperties(pd, &props)
+		if vk_device_rank(props.deviceType, software) == 0 { continue }
+		if _, fits := vk_device_fits(pd); fits { return true }
+	}
+	return false
+}
+
+// How much a physical device is wanted: a GPU first (discrete, integrated, virtual), the CPU's last; with `software`, the
 // CPU's alone (lavapipe, as WARP is Direct3D's).
 @(private)
-vk_device_rank :: proc(t: vk.PhysicalDeviceType, warp: bool) -> int {
-	if warp { return t == .CPU ? 1 : 0 }
+vk_device_rank :: proc(t: vk.PhysicalDeviceType, software: bool) -> int {
+	if software { return t == .CPU ? 1 : 0 }
 	#partial switch t {
 	case .DISCRETE_GPU: return 5
 	case .INTEGRATED_GPU: return 4
@@ -415,7 +449,7 @@ vk_device_fits :: proc(pd: vk.PhysicalDevice) -> (family: u32, ok: bool) {
 }
 
 @(private)
-vk_create_device :: proc(r: ^Renderer, warp: bool) -> bool {
+vk_create_device :: proc(r: ^Renderer, software: bool) -> bool {
 	v := &r.vk
 	instance := vk_process.instance
 	count: u32
@@ -427,14 +461,14 @@ vk_create_device :: proc(r: ^Renderer, warp: bool) -> bool {
 	for pd, i in devices {
 		props: vk.PhysicalDeviceProperties
 		vk.GetPhysicalDeviceProperties(pd, &props)
-		rank := vk_device_rank(props.deviceType, warp)
+		rank := vk_device_rank(props.deviceType, software)
 		if rank <= best_rank { continue }
 		fam, fits := vk_device_fits(pd)
 		if !fits { continue }
 		best, best_rank, family = i, rank, fam
 	}
 	if best < 0 {
-		return init_fail(r, .No_Driver, warp ? "no Vulkan 1.3 software device (lavapipe) with push descriptors" : "no Vulkan 1.3 device with push descriptors, dynamic rendering and synchronization2")
+		return init_fail(r, .No_Driver, software ? "no Vulkan 1.3 software device (lavapipe) with push descriptors" : "no Vulkan 1.3 device with push descriptors, dynamic rendering and synchronization2")
 	}
 	v.physical, v.family = devices[best], family
 	props: vk.PhysicalDeviceProperties
@@ -450,7 +484,7 @@ vk_create_device :: proc(r: ^Renderer, warp: bool) -> bool {
 	}
 	v.adapter_name_len = copy(v.adapter_name[:], string(cstring(&props.deviceName[0])))
 	v.cpu_adapter = props.deviceType == .CPU
-	r.warp = v.cpu_adapter
+	r.software = v.cpu_adapter
 	if render_trace() { fmt.eprintfln("render: vulkan: device %s (%v, driver %x)", string(cstring(&props.deviceName[0])), props.deviceType, props.driverVersion) }
 	v.max_tex = int(props.limits.maxImageDimension2D)
 	v.max_storage = int(props.limits.maxStorageBufferRange)
@@ -472,6 +506,7 @@ vk_create_device :: proc(r: ^Renderer, warp: bool) -> bool {
 	n_exts: u32 = 1
 	m1 := vk.PhysicalDeviceSwapchainMaintenance1FeaturesKHR{sType = .PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR}
 	maintenance: cstring
+	maintenance_khr, maintenance_ext: bool
 	// (the windows' extensions, when the instance has surfaces and the device offers them: an offscreen renderer needs neither)
 	if vk_process.surfaces {
 		n: u32
@@ -482,9 +517,13 @@ vk_create_device :: proc(r: ^Renderer, warp: bool) -> bool {
 			name := string(cstring(&e.extensionName[0]))
 			if name == vk.KHR_SWAPCHAIN_EXTENSION_NAME { v.can_swapchain = true }
 			if name == vk.KHR_INCREMENTAL_PRESENT_EXTENSION_NAME { v.can_incremental = true }
-			if name == vk.KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME { maintenance = vk.KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME }
-			if name == vk.EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME && maintenance == nil { maintenance = vk.EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME }
+			if name == vk.KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME { maintenance_khr = true }
+			if name == vk.EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME { maintenance_ext = true }
 		}
+		// (the KHR swapchain maintenance needs the KHR surface maintenance on the instance, the EXT one the EXT one: a loader older
+		// than the KHR extensions offers the EXT ones alone)
+		if vk_process.maintenance_khr && maintenance_khr { maintenance = vk.KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME }
+		if !vk_process.maintenance_khr && maintenance_ext { maintenance = vk.EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME }
 		if v.can_swapchain { exts[n_exts] = vk.KHR_SWAPCHAIN_EXTENSION_NAME; n_exts += 1 } else { v.can_incremental = false }
 		if v.can_incremental { exts[n_exts] = vk.KHR_INCREMENTAL_PRESENT_EXTENSION_NAME; n_exts += 1 }
 		// (a fence per present: when it signals, the present's semaphores and image are free again. Without it nothing says when
@@ -672,7 +711,7 @@ vk_image_make :: proc(r: ^Renderer, size: [2]int, levels: int, format: vk.Format
 	}
 	dep := vk.DependencyInfo{sType = .DEPENDENCY_INFO, imageMemoryBarrierCount = 1, pImageMemoryBarriers = &barrier}
 	vk.CmdPipelineBarrier2(cmd, &dep)
-	// (zeroed as wgpu's textures are: what is never written reads transparent)
+	// (zeroed: what is never written reads transparent)
 	if !depth {
 		zero: vk.ClearColorValue
 		vk.CmdClearColorImage(cmd, t.image, .GENERAL, &zero, 1, &range)
@@ -862,6 +901,10 @@ vk_serial_wait :: proc(r: ^Renderer, serial: u64) {
 	for i in 0 ..< VK_FRAMES { if v.slots[i].pending && v.slots[i].serial <= serial { vk_slot_wait(r, i) } }
 }
 
+// How long a fence is waited for before the device is taken as lost.
+@(private)
+vk_fence_wait_ns :: proc(v: ^Vk_State) -> u64 { return v.cpu_adapter ? VK_FENCE_WAIT_SOFTWARE_NS : VK_FENCE_WAIT_NS }
+
 // Waits for a slot's submit, if it has one.
 @(private)
 vk_slot_wait :: proc(r: ^Renderer, i: int) {
@@ -870,7 +913,7 @@ vk_slot_wait :: proc(r: ^Renderer, i: int) {
 	if !s.pending { return }
 	// (waited for even when the renderer says it is lost: a loss simulated, or said by another call, leaves the GPU running
 	// what was submitted. Only the fence, or the driver saying the device is gone, says it is done)
-	res := vk.WaitForFences(v.device, 1, &s.fence, true, VK_FENCE_WAIT_NS)
+	res := vk.WaitForFences(v.device, 1, &s.fence, true, vk_fence_wait_ns(v))
 	if res == .TIMEOUT {
 		vk_lost(r, "vkWaitForFences", res)
 		return   // (still pending: what it holds is never freed early)
@@ -995,7 +1038,7 @@ vk_target_objects :: proc(r: ^Renderer, td: ^Texture_Data) -> bool {
 }
 
 @(private)
-vk_max_texture_size :: proc(r: ^Renderer) -> int { return r.vk.max_tex > 0 ? r.vk.max_tex : WGPU_MAX_TEXTURE_SIZE_DEFAULT }
+vk_max_texture_size :: proc(r: ^Renderer) -> int { return r.vk.max_tex > 0 ? r.vk.max_tex : VK_MAX_TEXTURE_SIZE_DEFAULT }
 
 @(private)
 vk_create_texture_r8 :: proc(r: ^Renderer, size: int) -> Texture {
@@ -1234,8 +1277,10 @@ vk_make_shaders :: proc(r: ^Renderer) -> bool {
 	textures := [VK_TEXTURE_BINDINGS]vk.DescriptorSetLayoutBinding{
 		b(0, .SAMPLED_IMAGE, F), b(1, .SAMPLED_IMAGE, F), b(2, .SAMPLED_IMAGE, F), b(3, .SAMPLED_IMAGE, F), b(4, .SAMPLED_IMAGE, F),
 	}
-	fx := [4]vk.DescriptorSetLayoutBinding{b(0, .UNIFORM_BUFFER, F), b(1, .SAMPLED_IMAGE, F), b(2, .SAMPLED_IMAGE, F), b(3, .SAMPLER, F, &v.s_img)}
-	mip := [2]vk.DescriptorSetLayoutBinding{b(0, .SAMPLED_IMAGE, F), b(1, .SAMPLER, F, &v.s_img)}
+	// (the push sets' sampler is pushed with their images, not immutable: Mesa 26.2's lavapipe on Windows sampled nothing through
+	// an immutable sampler of a push set, and every mip level and reduced filter came out empty)
+	fx := [4]vk.DescriptorSetLayoutBinding{b(0, .UNIFORM_BUFFER, F), b(1, .SAMPLED_IMAGE, F), b(2, .SAMPLED_IMAGE, F), b(3, .SAMPLER, F)}
+	mip := [2]vk.DescriptorSetLayoutBinding{b(0, .SAMPLED_IMAGE, F), b(1, .SAMPLER, F)}
 	layout :: proc(v: ^Vk_State, bindings: []vk.DescriptorSetLayoutBinding, push: bool) -> vk.DescriptorSetLayout {
 		info := vk.DescriptorSetLayoutCreateInfo{
 			sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, flags = push ? {.PUSH_DESCRIPTOR_KHR} : {},
@@ -1288,6 +1333,14 @@ vk_blend_premultiplied :: proc() -> vk.PipelineColorBlendAttachmentState {
 @(private)
 vk_pipeline_create :: proc(r: ^Renderer, layout: vk.PipelineLayout, module: vk.ShaderModule, vs, ps: cstring, format: vk.Format, instanced: bool, blend: vk.PipelineColorBlendAttachmentState, depth := Depth_Mode.None) -> vk.Pipeline {
 	v := &r.vk
+	vk_cache_made(v)
+	return vk_pipeline_make(v.device, v.pcache.cache, layout, module, vs, ps, format, instanced, blend, depth)
+}
+
+// vk_pipeline_create with the device's objects given: what the pre-warming thread calls (vk_prewarm.odin), which holds copies of
+// them and never the renderer's state.
+@(private)
+vk_pipeline_make :: proc(device: vk.Device, cache: vk.PipelineCache, layout: vk.PipelineLayout, module: vk.ShaderModule, vs, ps: cstring, format: vk.Format, instanced: bool, blend: vk.PipelineColorBlendAttachmentState, depth: Depth_Mode) -> vk.Pipeline {
 	stages := [2]vk.PipelineShaderStageCreateInfo{
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.VERTEX}, module = module, pName = vs},
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = module, pName = ps},
@@ -1326,8 +1379,7 @@ vk_pipeline_create :: proc(r: ^Renderer, layout: vk.PipelineLayout, module: vk.S
 		pColorBlendState = &blending, pDynamicState = &dyn, layout = layout,
 	}
 	pipe: vk.Pipeline
-	vk_cache_made(v)
-	if res := vk.CreateGraphicsPipelines(v.device, v.pcache.cache, 1, &info, nil, &pipe); res != .SUCCESS {
+	if res := vk.CreateGraphicsPipelines(device, cache, 1, &info, nil, &pipe); res != .SUCCESS {
 		fmt.eprintfln("render: vulkan: a pipeline (%s, %s) was refused: %v", vs, ps, res)
 		return 0
 	}
@@ -1340,22 +1392,29 @@ vk_pipe_find :: proc(list: []Vk_Pipe, key: Vk_Pipe) -> vk.Pipeline {
 	return 0
 }
 
+// What an instanced-quad pipeline is made of: its key in the lists, its module and entry points, its blending.
+@(private)
+vk_instance_spec :: proc(v: ^Vk_State, format: vk.Format, replace, slug, want_dual: bool, depth: Depth_Mode) -> (key: Vk_Pipe, module: vk.ShaderModule, vs, ps: cstring, blend: vk.PipelineColorBlendAttachmentState) {
+	dual := want_dual && !replace && v.can_dual && (slug || depth != .Opaque)
+	key = Vk_Pipe{format = format, replace = replace, depth = depth, dual = dual}
+	blend = vk_blend_premultiplied()
+	if dual { blend.srcColorBlendFactor, blend.dstColorBlendFactor = .SRC1_COLOR, .ONE_MINUS_SRC1_COLOR }
+	if replace || depth == .Opaque { blend.blendEnable = false }
+	module = v.modules[slug ? (dual ? .Slug_Dual : .Slug) : (dual ? .Rect_Dual : .Rect)]
+	vs = slug ? "vs_slug" : "vs_main"
+	ps = dual ? (slug ? "ps_slug_dual" : "ps_main_dual") : (slug ? "ps_slug" : "ps_main")
+	return
+}
+
 // The instanced-quad pipeline (rect.wgsl; `slug`: slug.wgsl) for a target of `format`; `replace`: no blending (FLAG_BLEND
 // composites write their result); `want_dual`: blended per colour stripe, when the device takes it.
 @(private)
 vk_instance_pipeline :: proc(r: ^Renderer, format: vk.Format, replace, slug, want_dual: bool, depth := Depth_Mode.None) -> vk.Pipeline {
 	v := &r.vk
 	if slug && r.slug.failed { return 0 }
-	dual := want_dual && !replace && v.can_dual && (slug || depth != .Opaque)
+	key, module, vs, ps, blend := vk_instance_spec(v, format, replace, slug, want_dual, depth)
 	list := slug ? &v.slug_pipes : &v.pipes
-	key := Vk_Pipe{format = format, replace = replace, depth = depth, dual = dual}
 	if p := vk_pipe_find(list[:], key); p != 0 { return p }
-	blend := vk_blend_premultiplied()
-	if dual { blend.srcColorBlendFactor, blend.dstColorBlendFactor = .SRC1_COLOR, .ONE_MINUS_SRC1_COLOR }
-	if replace || depth == .Opaque { blend.blendEnable = false }
-	module := v.modules[slug ? (dual ? .Slug_Dual : .Slug) : (dual ? .Rect_Dual : .Rect)]
-	vs: cstring = slug ? "vs_slug" : "vs_main"
-	ps: cstring = dual ? (slug ? "ps_slug_dual" : "ps_main_dual") : (slug ? "ps_slug" : "ps_main")
 	key.pipe = vk_pipeline_create(r, v.pl_main, module, vs, ps, format, true, blend, depth)
 	if key.pipe == 0 {
 		if slug { r.slug.failed = true }
@@ -1365,14 +1424,19 @@ vk_instance_pipeline :: proc(r: ^Renderer, format: vk.Format, replace, slug, wan
 	return key.pipe
 }
 
-// The pipelines of a window's depth pass in `format` (as wgpu's, WGPU_WINDOW_DEPTH): `make` false only looks, and a frame uses
+@(private)
+Vk_Depth_Want :: struct { slug, dual: bool, depth: Depth_Mode }
+
+// The pipelines of a window's depth pass (made last by the device made early).
+@(private)
+VK_DEPTH_WANTS :: [5]Vk_Depth_Want{{false, false, .Opaque}, {false, false, .Translucent}, {true, false, .Translucent}, {true, true, .Translucent}, {false, true, .Translucent}}
+
+// The pipelines of a window's depth pass in `format`: `make` false only looks, and a frame uses
 // the pass once they are all there; true makes those missing (the thread of the device made early, after the first frame's).
 @(private)
 vk_depth_pipelines :: proc(r: ^Renderer, format: vk.Format, make: bool) -> bool {
 	v := &r.vk
-	Want :: struct { slug, dual: bool, depth: Depth_Mode }
-	wants := [?]Want{{false, false, .Opaque}, {false, false, .Translucent}, {true, false, .Translucent}, {true, true, .Translucent}, {false, true, .Translucent}}
-	for w in wants {
+	for w in VK_DEPTH_WANTS {
 		if w.dual && !v.can_dual { continue }
 		if w.slug && r.slug.failed { return false }
 		list := w.slug ? v.slug_pipes[:] : v.pipes[:]
@@ -1477,6 +1541,7 @@ vk_set_max_frame_latency :: proc(r: ^Renderer, n: int) -> bool { return false }
 @(private)
 vk_release_device :: proc(v: ^Vk_State, textures: []Texture_Data) -> (window: Vk_Window, backings: [dynamic]^Vk_Window) {
 	if v.device != nil {
+		vk_prewarm_drop(v)   // (first: its thread uses the device)
 		vk.DeviceWaitIdle(v.device)
 		for &td in textures { vk_texture_free(v, &td.vk) }
 		vk_window_release_device_objects(v, &v.window)
@@ -1510,7 +1575,7 @@ vk_release_device :: proc(v: ^Vk_State, textures: []Texture_Data) -> (window: Vk
 	return
 }
 
-// A new device for a lost one (as wgpu_recover): the new one first, and the old one stays when there is none. Texture handles
+// A new device for a lost one: the new one first, and the old one stays when there is none. Texture handles
 // stay, their contents zeroed (device_generation changes); pooled targets go; the retained heaps are emptied.
 @(private)
 vk_recover :: proc(r: ^Renderer) -> bool {
@@ -1519,7 +1584,7 @@ vk_recover :: proc(r: ^Renderer) -> bool {
 	old := r.vk
 	failure := r.failure
 	r.vk = {inst_page = old.inst_page}
-	made := !fault_hit(.Create_Device) && vk_create_device(r, r.warp)
+	made := !fault_hit(.Create_Device) && vk_create_device(r, r.software)
 	r.failure = failure   // (a recovery says why through `lost`, not through init's failure)
 	if !made {
 		_, empty := vk_release_device(&r.vk, nil)

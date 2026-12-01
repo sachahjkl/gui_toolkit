@@ -6,7 +6,7 @@
 builds an interface, the failure hooks, and on Linux the native text library. A bare `odin test tests/<name>
 -collection:gt=src` (the tests import the toolkit as `gt:`) has none of these, so a test that draws text or drives the ui package's state fails there for no fault of its own: use `run_tests`.
 A new package is a line of the list in
-`tools/run_tests/main.odin`, with its group for the WebGPU backend.
+`tools/run_tests/main.odin`.
 
 ## A test never reaches the person (Linux)
 
@@ -85,7 +85,7 @@ The rules:
 - **Partial redraw**: `session.damage_verify(s)` turns partial redraw on and draws each partial frame whole on the side;
   `session.damage_settle(s, frames)` runs frames until 12 in a row redraw nothing (the largest region on the way),
   `session.damage_px(s)` gives the last frame's region; `session.damage_expect_exact(t, s, what)` fails when a partial
-  frame differed from the whole one or the last frame is not opaque (`session.expect_opaque`). On WebGPU's WARP the
+  frame differed from the whole one or the last frame is not opaque (`session.expect_opaque`). On a software device the
   verify draws each frame twice: keep a package of such scenes small (`tests/partial_redraw`,
   `tests/partial_redraw_layers`, each a process of its own under the CI's 420 s; when one grows past it, its scenes
   split into two steps of `tools/run_tests` by `ODIN_TEST_NAMES`, as `partial_redraw_buttons`).

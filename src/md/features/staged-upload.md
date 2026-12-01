@@ -34,11 +34,9 @@ mips. Measured on the software device (lavapipe, `-o:speed`), a 7000 x 7000 pict
   renderer's texture table is the interface's thread's, so the worker would hand back the `ID3D11Texture2D` and its
   view to be registered. Deferred contexts were refused: drivers often emulate them (a copy anyway), and
   `UpdateSubresource` on one has a documented driver workaround.
-- **WebGPU (wgpu-native, Vulkan).** The device and the queue are thread-safe: `wgpuQueueWriteTexture` from a worker
-  copies into wgpu's staging memory at once and the copy runs before the next submit. The texture would be made on
-  the interface's thread (its slot in the table) and its `wgpu.Texture` handle, with a reference added, given to the
-  worker with the premultiplication. On wgpu's GL fallback the call is accepted but the GL context's thread does the
-  work.
+- **Vulkan.** A worker may fill a host-visible buffer with the premultiplied pixels; the copy into the image is a command
+  of the frame's command buffer, recorded on the interface's thread before the next submit. The image would be made on
+  the interface's thread (its slot in the table).
 - **Why spread first.** It needs nothing of either backend's threading, keeps the renderer's tables on one thread, and
   bounds every frame now. Moving the copy and the premultiplication to the decode worker is the next step
   (ROADMAP, "A picture's upload off the interface's thread"): it removes the 2 ms a frame too.

@@ -8,7 +8,7 @@ import "vendor:directx/d3d11"
 // is drawn in pieces (Frame_Data.slug_runs, Replay.slug_runs), switching pipelines. Their data lives in two textures a
 // draw context fills (font.slug_sync_page): one row per glyph page. This file holds the shared type and the
 // frame_has_slug helper; the Direct3D side (slug_pipeline_*, the draw split, the glyph textures) is in slug_d3d.odin,
-// the wgpu side in wgpu_frame.odin.
+// the Vulkan side in vk_frame.odin.
 
 SLUG_TEXTURE_WIDTH :: 4096   // both textures; font.SLUG_TEXTURE_WIDTH
 

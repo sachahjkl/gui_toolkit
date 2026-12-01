@@ -121,8 +121,7 @@ plus `JIT_MARGIN_NS`. A frame later than its start goes at once. The first frame
 frames shown at once, a screen that does not pace the frames (`Frame_Slots.strict`) and a frame every n-th refresh are
 not timed so; nor is a frame whose timing or cost is not known yet (8 frames measured). The decision says it
 (`Frame_Decision.just_in_time`); the wait is the slot's (`wait_until_ns`), which a key or a button ends. `render.pace_frame`
-feeds it from `render.vblank_grid` and the renderer's lead (Wayland's and X11's answers, DXGI's statistics, the WebGPU
-backend's model on Windows). Design: [src/md/infrastructure/vblank.md](../src/md/infrastructure/vblank.md).
+feeds it from `render.vblank_grid` and the renderer's lead (Wayland's and X11's answers, DXGI's statistics). Design: [src/md/infrastructure/vblank.md](../src/md/infrastructure/vblank.md).
 
 - `cadence_inner_frame(c, resized, presented)`: a frame made inside another one's work or a loop of the system (an
   interface-only frame): no slot of its own, only a new size changes its state; returns whether it is shown at once.

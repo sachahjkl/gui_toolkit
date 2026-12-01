@@ -81,7 +81,7 @@ dirty_instance_upload_skips_unchanged_and_updates_single_rect_on_gpu :: proc(t: 
 	H :: 64
 	N :: 128
 	r: Renderer
-	if !init_offscreen(&r, {W, H}, warp = true) { return }
+	if !init_offscreen(&r, {W, H}, software = true) { return }
 	defer destroy(&r)
 
 	insts := make([]Rect_Inst, N)

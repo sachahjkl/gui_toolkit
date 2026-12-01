@@ -1,8 +1,8 @@
-// Pixel tests of application shaders (draw.app_shader) on an offscreen renderer (WARP, the software rasterizer: no GPU or window
-// needed), in both blend spaces.   odin test tests/appshaders -collection:gt=src -vet
-// The shader is test.wgsl; its Direct3D 11 pixel shader (shaders/test.dxbc, shaders/test.sha256) is written by
+// Pixel tests of application shaders (draw.app_shader) on an offscreen renderer (a software device, WARP or lavapipe: no GPU or
+// window needed), in both blend spaces.   odin run tools/run_tests -- appshaders
+// The shader is test.wgsl; its SPIR-V and Direct3D 11 pixel shader (shaders/test.spv, shaders/test.dxbc, shaders/test.sha256) are
+// written by
 //   odin run tools/shaders -- app test tests/appshaders/test.wgsl tests/appshaders/shaders
-// (The same tests run on the WebGPU backend: odin run tools/run_tests -- -backend:wgpu appshaders.)
 package appshaders_test
 
 import "core:math"
@@ -28,7 +28,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx, space: render.Blend_Space) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = space) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	f.space = space
 	f.shader = render.create_app_shader(&f.r, {name = "test", wgsl = TEST_WGSL, dxbc = TEST_DXBC, spirv = TEST_SPIRV, hash = TEST_HASH})
@@ -84,7 +84,7 @@ BOX :: draw.Rect{{8, 8}, {40, 40}}
 solid_color_is_converted_to_the_blend_space :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+		if !open(&f, space) { testing.fail_now(t, "no software device, or the app shader was refused") }
 		defer close(&f)
 		begin(&f)
 		ok := draw.app_shader(&f.dc, f.shader, BOX, {{0, 0, 0, 0}, {0.2, 0.5, 0.05, 1}})
@@ -101,7 +101,7 @@ solid_color_is_converted_to_the_blend_space :: proc(t: ^testing.T) {
 uv_covers_the_rectangle :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+		if !open(&f, space) { testing.fail_now(t, "no software device, or the app shader was refused") }
 		defer close(&f)
 		begin(&f)
 		draw.app_shader(&f.dc, f.shader, BOX, {{1, 0, 0, 0}, {0, 0, 0.5, 1}})
@@ -118,7 +118,7 @@ uv_covers_the_rectangle :: proc(t: ^testing.T) {
 data_texture_is_read_raw :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+		if !open(&f, space) { testing.fail_now(t, "no software device, or the app shader was refused") }
 		defer close(&f)
 		tex := render.create_texture_data(&f.r, 2, 2, .RGBA8, mips = false)
 		testing.expect(t, tex != 0)
@@ -137,7 +137,7 @@ data_texture_is_read_raw :: proc(t: ^testing.T) {
 @(test)
 two_textures_and_empty_slots :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device, or the app shader was refused") }
 	defer close(&f)
 	a := render.create_texture_data(&f.r, 1, 1, .RGBA8, mips = false)
 	b := render.create_texture_data(&f.r, 1, 1, .RGBA8, mips = false)
@@ -166,7 +166,7 @@ blend_modes_mix_with_what_lies_under :: proc(t: ^testing.T) {
 		}
 		for mode in render.App_Blend {
 			f: Fx
-			if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+			if !open(&f, space) { testing.fail_now(t, "no software device, or the app shader was refused") }
 			defer close(&f)
 			begin(&f)
 			base := draw.Color{0.25, 0.25, 0.25, 1}
@@ -187,7 +187,7 @@ blend_modes_mix_with_what_lies_under :: proc(t: ^testing.T) {
 alpha_stack_and_tint_fade_the_result :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+		if !open(&f, space) { testing.fail_now(t, "no software device, or the app shader was refused") }
 		defer close(&f)
 		begin(&f)
 		draw.push_alpha(&f.dc, 0.5)
@@ -205,7 +205,7 @@ alpha_stack_and_tint_fade_the_result :: proc(t: ^testing.T) {
 corners_and_clips_apply :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+		if !open(&f, space) { testing.fail_now(t, "no software device, or the app shader was refused") }
 		defer close(&f)
 		begin(&f)
 		draw.app_shader(&f.dc, f.shader, {{4, 4}, {36, 36}}, {{0, 0, 0, 0}, {0, 0, 0, 1}}, nil, .Normal, {16, 16, 16, 16})
@@ -224,7 +224,7 @@ corners_and_clips_apply :: proc(t: ^testing.T) {
 @(test)
 rotated_rect_gets_its_local_size_and_scale :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device, or the app shader was refused") }
 	defer close(&f)
 	begin(&f)
 	m := draw.affine_mul(draw.affine_translate({32, 32}), draw.affine_mul(draw.affine_rotate(0.25), draw.affine_scale({1.5, 1.5})))
@@ -243,7 +243,7 @@ rotated_rect_gets_its_local_size_and_scale :: proc(t: ^testing.T) {
 @(test)
 scaled_rect_gets_its_local_size_and_scale :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device, or the app shader was refused") }
 	defer close(&f)
 	begin(&f)
 	draw.push_transform(&f.dc, draw.affine_mul(draw.affine_translate({4, 6}), draw.affine_scale({1.5, 1.5})))
@@ -259,7 +259,7 @@ scaled_rect_gets_its_local_size_and_scale :: proc(t: ^testing.T) {
 inside_a_layer_and_a_plane :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+		if !open(&f, space) { testing.fail_now(t, "no software device, or the app shader was refused") }
 		defer close(&f)
 		begin(&f)
 		draw.push_layer(&f.dc, {{0, 0}, {64, 64}}, 0.5)
@@ -278,7 +278,7 @@ inside_a_layer_and_a_plane :: proc(t: ^testing.T) {
 @(test)
 several_draws_keep_their_own_parameters :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device, or the app shader was refused") }
 	defer close(&f)
 	begin(&f)
 	for k in 0 ..< 8 {
@@ -297,7 +297,7 @@ several_draws_keep_their_own_parameters :: proc(t: ^testing.T) {
 @(test)
 refusals :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device, or the app shader was refused") }
 	defer close(&f)
 	begin(&f)
 	testing.expect(t, !draw.app_shader(&f.dc, 0, BOX, {{0, 0, 0, 0}}), "shader 0")
@@ -328,10 +328,10 @@ refusals :: proc(t: ^testing.T) {
 @(test)
 shader_that_cannot_be_remade_keeps_its_handle :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device, or the app shader was refused") }
 	defer close(&f)
 	testing.expect(t, render.app_shader_ready(&f.r, f.shader), "ready when made")
-	f.r.apps[int(f.shader)].wgsl = "fn broken("   // the module of WebGPU and the pixel shader of Direct3D 11 cannot be made again
+	f.r.apps[int(f.shader)].wgsl = "fn broken("   // its hash no longer matches: neither the SPIR-V nor the DXBC is made again
 	f.r.apps[int(f.shader)].dxbc = nil
 	render.simulate_device_loss(&f.r)
 	begin(&f)
@@ -344,36 +344,10 @@ shader_that_cannot_be_remade_keeps_its_handle :: proc(t: ^testing.T) {
 	render.destroy_app_shader(&f.r, other)
 }
 
-// WebGPU: a module that passes naga but whose pipeline the device refuses (a binding the pipeline layout does not have) no longer
-// makes the encoder of every frame invalid.
-@(test)
-refused_pipeline_gives_the_shader_up :: proc(t: ^testing.T) {
-	when render.RENDER_BACKEND == "wgpu" {
-		f: Fx
-		if !open(&f, .Linear) { testing.fail_now(t, "no device (WARP) or the app shader was refused") }
-		defer close(&f)
-		bad := render.create_app_shader(&f.r, {name = "bad pipeline", wgsl = `
-@group(2) @binding(7) var bogus: texture_2d<f32>;
-fn app_shade(a: AppIn) -> vec4<f32> { return textureLoad(bogus, vec2<i32>(0, 0), 0); }
-`})
-		testing.expect(t, bad != 0, "the module is accepted")
-		begin(&f)
-		draw.rect(&f.dc, {{0, 0}, {64, 64}}, draw.Color{1, 0, 0, 1})
-		draw.app_shader(&f.dc, bad, BOX, {{0, 0, 0, 0}})
-		img := finish(&f)
-		testing.expectf(t, near(px(img, 50, 50), {255, 0, 0}), "the rest of the frame is drawn: %v", px(img, 50, 50))
-		testing.expect(t, !render.app_shader_ready(&f.r, bad), "the shader is given up")
-		begin(&f)
-		testing.expect(t, !draw.app_shader(&f.dc, bad, BOX, {{0, 0, 0, 0}}), "draw.app_shader says it did not draw")
-		finish(&f)
-		render.destroy_app_shader(&f.r, bad)
-	}
-}
-
 @(test)
 shader_and_texture_survive_a_device_loss :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device, or the app shader was refused") }
 	defer close(&f)
 	tex := render.create_texture_data(&f.r, 1, 1, .RGBA8, mips = false)
 	texel := [4]u8{255, 128, 0, 255}
@@ -391,7 +365,7 @@ shader_and_texture_survive_a_device_loss :: proc(t: ^testing.T) {
 @(test)
 mipmapped_data_texture_averages :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP) or the app shader was refused") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device, or the app shader was refused") }
 	defer close(&f)
 	tex := render.create_texture_data(&f.r, 8, 8, .RGBA8, mips = true)
 	texels: [8 * 8 * 4]u8

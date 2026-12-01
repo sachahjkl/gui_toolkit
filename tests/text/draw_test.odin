@@ -20,7 +20,7 @@ Dfx :: struct {
 
 @(private = "file")
 open :: proc(t: ^testing.T, f: ^Dfx, space := render.Blend_Space.Srgb) -> bool {
-	if !render.init_offscreen(&f.r, DSIZE, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, DSIZE, software = true, space = space) { return false }
 	font.init(&f.fonts)
 	ok: bool
 	f.ui, ok = font.load_system(&f.fonts, "Segoe UI")

@@ -82,10 +82,10 @@ the_flags_of_a_line_are_read :: proc(t: ^testing.T) {
 // another shell passes whole stays as it is.
 @(test)
 a_flag_split_at_its_colon_is_joined :: proc(t: ^testing.T) {
-	got := args_joined({"-backend:", "wgpu", "-group:", "ci1", "text", "-list", "-define:A=b"}, context.temp_allocator)
-	testing.expect(t, slice.equal(got, []string{"-backend:wgpu", "-group:ci1", "text", "-list", "-define:A=b"}), fmt.tprint(got))
-	last := args_joined({"text", "-group:"}, context.temp_allocator)   // (nothing after it: left as it is)
-	testing.expect(t, slice.equal(last, []string{"text", "-group:"}), fmt.tprint(last))
+	got := args_joined({"-check:", "windows_amd64", "-jobs:", "4", "text", "-list", "-define:A=b"}, context.temp_allocator)
+	testing.expect(t, slice.equal(got, []string{"-check:windows_amd64", "-jobs:4", "text", "-list", "-define:A=b"}), fmt.tprint(got))
+	last := args_joined({"text", "-jobs:"}, context.temp_allocator)   // (nothing after it: left as it is)
+	testing.expect(t, slice.equal(last, []string{"text", "-jobs:"}), fmt.tprint(last))
 }
 
 // A tool finds its project's root from any folder below it by its mark; outside a project it finds none.

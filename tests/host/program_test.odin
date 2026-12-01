@@ -169,7 +169,7 @@ a_window_settles_after_a_change :: proc(t: ^testing.T) {
 	h := new(host.Host)
 	defer free(h)
 	if !host.host_open(h, &sh, {title = "host test", size = SIZE, headless = true}, probe_build, nil) {
-		testing.fail_now(t, "no renderer (WARP)")
+		testing.fail_now(t, "no software renderer")
 	}
 	defer host.host_close(h)
 	testing.expect_value(t, h.after_input, host.AFTER_INPUT)

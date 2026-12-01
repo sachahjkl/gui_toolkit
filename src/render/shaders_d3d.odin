@@ -5,7 +5,7 @@ package render
 @(require) import "vendor:directx/d3d11"
 
 // Direct3D compilation of the embedded HLSL (shaders.odin has the WGSL sources and the tables). Built only for the
-// Direct3D backend (`USE_D3D11`): the wgpu backend compiles the WGSL as it is (wgpu_module).
+// Direct3D backend (`USE_D3D11`): the Vulkan backend takes SPIR-V written ahead of time (shaders.odin).
 when USE_D3D11 {
 
 // Compiles HLSL text (tools/shaders for the HLSL it just wrote, tests/shaders). The bytes are a copy in `allocator`.

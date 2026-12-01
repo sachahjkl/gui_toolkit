@@ -397,7 +397,7 @@ emoji_fallback_in_a_cascade :: proc(t: ^testing.T) {
 	for g in after.glyphs { testing.expect_value(t, g.face, text) }
 }
 
-// Emoji through the draw layer on an offscreen renderer (WARP; both render backends: -define:TOOLKIT_RENDER=wgpu): the built-in
+// Emoji through the draw layer on an offscreen renderer (WARP; Vulkan with -define:TOOLKIT_RENDER=vulkan): the built-in
 // emoji font takes the emoji of a line of text, they are drawn in color next to the text face's own glyphs, at two scales.
 @(test)
 emoji_drawn_through_the_draw_layer :: proc(t: ^testing.T) {
@@ -405,7 +405,7 @@ emoji_drawn_through_the_draw_layer :: proc(t: ^testing.T) {
 	if !ok { fmt.println("skipped: build/emoji/NotoColorEmoji-COLRv1.ttf is missing"); return }
 	size := [2]int{700, 193}   // room for the 1.75 scale
 	r: render.Renderer
-	if !render.init_offscreen(&r, size, warp = true, space = .Srgb) { testing.fail_now(t, "no offscreen renderer") }
+	if !render.init_offscreen(&r, size, software = true, space = .Srgb) { testing.fail_now(t, "no offscreen renderer") }
 	defer render.destroy(&r)
 	s: font.State
 	st := font.DEFAULT_SETTINGS

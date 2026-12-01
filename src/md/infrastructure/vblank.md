@@ -1,7 +1,7 @@
 # When a picture reaches the screen: the vblank timing
 
 The pacer and the frame statistics need two facts from the screen: the time of a recent vblank and the period between
-two. Windows reads them from the compositor (`DwmGetCompositionTimingInfo`, `wgpu_latency_windows.odin`; DXGI's frame
+two. Windows reads them from the compositor (`DwmGetCompositionTimingInfo`, `display_win32.odin`; DXGI's frame
 statistics on Direct3D 11, `present_collect`). Linux read none: `measured_refresh_hz` was 0, `vblank_grid` said unknown,
 and a frame after a rest took the output's announced rate as its dt.
 
@@ -14,11 +14,11 @@ When a frame on time and a frame on the grid conflict, the frame on time wins.
 - **A late frame is shown as soon as it is ready.** It is never held a whole period to land on the grid: a frame held
   shows input one refresh older than it needs to. `frame_slot_wait` already does not catch up a late slot
   (`frame_slots.odin`: "a frame later than a whole gap does not try to catch up"); the Wayland window presents in a
-  mailbox, which the compositor shows at its next repaint with no barrier (`wgpu_pick_present_mode`).
+  mailbox, which the compositor shows at its next repaint with no barrier (`vk_pick_present_mode`).
 - The vblank timing feeds that start. It never delays a frame by itself.
 
-Before the start just in time, Windows' frame waited for its latency object, which the WebGPU backend arms to the vblank
-that shows the previous frame (`wgpu_present_done`). The frame then started at the beginning of its period, and its
+Before the start just in time, Windows' frame waited for its latency object, which the WebGPU backend armed to the vblank
+that showed the previous frame. The frame then started at the beginning of its period, and its
 input waited there a whole period minus the build.
 
 ## The start just in time
@@ -41,9 +41,7 @@ drag) to the deadline of the refresh after the previous picture's:
     later, and a change of the compositor is followed. The price is one picture a refresh late every few seconds. The
     person's priority accepts it: latency over frame-perfect sync.
   - a picture two refreshes late or more is a hiccup or a queue, not a deadline: no sample.
-  Direct3D 11 learns it the same way from DXGI's frame statistics (`present_collect`). Windows' WebGPU backend has no
-  answer per picture: its lead is the model it already presents with (the GPU margin plus the lag it learns from its
-  acquires).
+  Direct3D 11 learns it the same way from DXGI's frame statistics (`present_collect`).
 - **The cost** is the time from a frame's start (its waits done, its input about to be read) to its present
   (`Frame_Cost`): the 90th percentile of the last 32 frames, not the mean. Half the frames of a mean are slower than
   it, and each of those misses its refresh.
@@ -80,7 +78,7 @@ Refused:
 refresh counter of the output, `refresh`: the period in ns, 0 when unknown or variable) or `discarded` (a later commit
 replaced it before any repaint, or the surface was not shown).
 
-- **The renderer asks one feedback just before each present** (`platform.vblank_ask` in `wgpu_frame_end`), which
+- **The renderer asks one feedback just before each present** (`platform.vblank_ask` in `vk_frame_end`), which
   commits the surface. That gives exactly one feedback per commit, for any program's loop, even while the word of the
   last picture is still pending (a window whose presents do not wait). Refused: asking it with the frame word
   (`frame_shown_ask`, [frame-loop.md](frame-loop.md)). The host gives that word up while its picture is on its way (its
@@ -89,7 +87,7 @@ replaced it before any repaint, or the surface was not shown).
 - **The answer is kept in the window, as numbers** (`platform.Vblank_Timing`: the last vblank, its counter, the period,
   the lead, the counts of shown and discarded pictures). The time of each present is kept with its feedback, for the
   lead. The renderer reads them at its next present
-  (`platform.vblank_timing`, `wgpu_compositor_timing`) and fills the fields Windows fills (`period_ns`, `sync_tick`,
+  (`platform.vblank_timing`, `compositor_timing` in `vk_present.odin`) and fills the fields Windows fills (`period_ns`, `sync_tick`,
   `sync_count`, `displayed`, `missed`).
 - **The answer ends no wait.** It changes nothing on screen and asks for no repaint: `wl_wait` returns only on what
   `wait_is_over` sees. A window at rest gets one answer for its last picture, then nothing.
@@ -117,8 +115,8 @@ replaced it before any repaint, or the surface was not shown).
   a covered window, an output it does not repaint). Only the compositor's answer says when a picture was shown.
 - **The `wl_surface.frame` time as the vblank.** Its `time` is in ms, on an unspecified base, and a compositor sends it
   when it repaints, not when the picture is on the screen.
-- **Reading the timing in the renderer from Vulkan** (`VK_GOOGLE_display_timing`, `VK_KHR_present_wait`): wgpu-native
-  exposes neither, and Mesa builds them on this same protocol.
+- **Reading the timing in the renderer from Vulkan** (`VK_GOOGLE_display_timing`, `VK_KHR_present_wait`): Mesa builds
+  them on this same protocol, and not every driver has them.
 - **Counting a discarded picture as a missed refresh.** See above.
 
 ## X11: the Present extension

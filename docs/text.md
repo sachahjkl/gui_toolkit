@@ -276,7 +276,7 @@ The path, from the font to the screen:
    `frame_submit` draws a batch in pieces, switching between the two pipelines in order. The vertex shader grows each
    glyph's box by half a pixel on screen whatever the transform (the reference's dynamic dilation); the pixel shader is
    the reference's, then the same text correction as the atlas path (`render.Text_Rendering`), the clip shapes and the
-   color. `slug.wgsl` is read after `rect.wgsl` (one module: the shared helpers are written once); WebGPU compiles it as it is, Direct3D 11 uses the HLSL naga writes from it.
+   color. `slug.wgsl` is read after `rect.wgsl` (one module: the shared helpers are written once); Vulkan uses the SPIR-V and Direct3D 11 the HLSL naga writes from it.
 
 `-define:FONT_TEXT_RENDERER=slug` makes Slug the default of a build (the pixel tests of the other packages run with
 it: all pass except the ones that count atlas pages or compare 8-bit atlas coverage). `odin run tools/textcompare --
@@ -307,8 +307,8 @@ setting `appearance.text.subpixel` is `auto` by default ([settings.md](settings.
 - **Blending**: three coverages need a blend factor per channel, which is dual-source blending: the shader writes the colour and
   what to blend it by. Anything but such text writes its alpha on all three channels, the same blend as by the alpha to the bit
   (tested), so on Direct3D 11 the whole frame's target uses it (`rect_dual.wgsl`, around `ps_main` made a function by
-  `module_source`) and no batch is split. On WebGPU both the Slug pipeline (`slug_dual.wgsl`) and non-image rect batches
-  (`rect_dual.wgsl`, for `KIND_GLYPH` with `FLAG_LCD`) use it when the device has the `dual-source-blending` feature
+  `module_source`) and no batch is split. On Vulkan both the Slug pipeline (`slug_dual.wgsl`) and non-image rect batches
+  (`rect_dual.wgsl`, for `KIND_GLYPH` with `FLAG_LCD`) use it when the device has `dualSrcBlend`
   (`text_subpixel_supported`); image and layer batches keep `rect.wgsl`'s `ps_main` entry point.
 - **Elsewhere**: a layer has one alpha per pixel, so the frame's own target is the only one blended per channel. There the usual
   shader averages the three coverages: the same glyphs and pictures are right in a layer, in grey. Text that does not run along the
@@ -387,7 +387,7 @@ A match may span the runs of one rich paragraph, never two boxes.
 ## Limits
 
 - Text per colour stripe (below) only in the frame's own target, and only for the renderer's own text: Direct3D 11 with the atlas,
-  WebGPU with Slug. The other two pairs stay grayscale.
+  Vulkan with both (where the device blends that way). The other two pairs stay grayscale.
 - Color glyphs: on Windows 11 22H2 and later every format (COLR v0 and v1, bitmaps, SVG); from Windows 10 1607 no COLR v1
   paint trees (their v0 layers, else the outline). Text-color layers take the text's color. Off Windows: COLR v0 and v1 through the interpreter, CBDT from its PNG images (`src/font/cbdt.odin`); no sbix or SVG.
 - No kerning or ligature across a space (words are shaped apart, as Blink does with its word cache).

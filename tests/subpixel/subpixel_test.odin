@@ -6,7 +6,7 @@ import "gt:font"
 import "gt:render"
 
 // Text with a coverage per colour stripe, on an offscreen renderer (WARP on Windows, the GPU elsewhere), with the renderer's own text:
-// the atlas on Direct3D 11, Slug on WebGPU. Black text has no colour of its own, so what has one is what the stripes did.
+// the atlas on Direct3D 11, the atlas or Slug on Vulkan (by the device's blending). Black text has no colour of its own, so what has one is what the stripes did.
 
 SIZE :: [2]int{240, 90}
 TINT :: 12   // red and blue further apart than this: a pixel the stripes coloured (grey text has none at all)
@@ -19,7 +19,7 @@ Fx :: struct {
 }
 
 open :: proc(f: ^Fx, stripes: font.Subpixel_Text) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true) { return false }
 	st := font.DEFAULT_SETTINGS
 	st.text_renderer = render.USE_D3D11 ? .Atlas : .Slug
 	st.subpixel_text = stripes

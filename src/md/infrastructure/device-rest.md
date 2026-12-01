@@ -50,7 +50,7 @@ So the rest is the CPU stage again, entered from a running renderer.
   them aborts the process. The end of the stage, and a Surface refreshed after a new device, make no surface for a
   hidden window; `surface_remake` makes it when the window shows. (Before, only the stage of a start knew it, as
   `cpu.hidden`, which this replaces.)
-- **Linux on wgpu only.** The CPU stage exists there only (`CPU_FIRST`). On Windows `rest` answers false and the host
+- **Linux only.** The CPU stage exists there only (`CPU_FIRST`). On Windows `rest` answers false and the host
   never rests. The measured cost is a Linux driver's; Direct3D 11 has no such report. ROADMAP.md, Later.
 
 ## The host rests by itself

@@ -1,5 +1,5 @@
 // Partial redraw (draw.damage_begin) on an offscreen renderer (WARP): a frame of a region only changes the region, and what it
-// shows there is what a whole frame would show. Both backends: -define:TOOLKIT_RENDER=wgpu.
+// shows there is what a whole frame would show. Both backends (Linux: Vulkan).
 package layers_test
 
 import "core:testing"
@@ -25,7 +25,7 @@ Dfx :: struct {
 
 @(private = "file")
 dopen :: proc(f: ^Dfx, space := render.Blend_Space.Linear, partial := true) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = space) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	render.set_partial_redraw(&f.r, partial)
 	return true
@@ -79,7 +79,7 @@ at :: proc(img: []u8, p: [2]int) -> [4]u8 {
 a_region_changes_only_what_it_marks :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Dfx
-		if !dopen(&f, space) { testing.fail_now(t, "no device (WARP)") }
+		if !dopen(&f, space) { testing.fail_now(t, "no software device") }
 		defer dclose(&f)
 		img := dframe(&f, BOX, all_red)
 		testing.expect_value(t, at(img, OUTSIDE), [4]u8{255, 0, 0, 255})
@@ -99,7 +99,7 @@ a_region_changes_only_what_it_marks :: proc(t: ^testing.T) {
 @(test)
 a_region_does_not_care_which_begin_comes_first :: proc(t: ^testing.T) {
 	f: Dfx
-	if !dopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) { testing.fail_now(t, "no software device") }
 	defer dclose(&f)
 	dframe(&f, BOX, all_red)
 	draw.begin_frame(&f.dc, {f32(SIZE.x), f32(SIZE.y)})
@@ -118,7 +118,7 @@ a_region_does_not_care_which_begin_comes_first :: proc(t: ^testing.T) {
 @(test)
 a_frame_without_a_region_is_a_whole_frame :: proc(t: ^testing.T) {
 	on, off: Dfx
-	if !dopen(&on) || !dopen(&off, partial = false) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&on) || !dopen(&off, partial = false) { testing.fail_now(t, "no software device") }
 	defer { dclose(&on); dclose(&off) }
 	a := dframe(&on, nil, box_half)
 	b := dframe(&off, nil, box_half)
@@ -135,7 +135,7 @@ a_frame_without_a_region_is_a_whole_frame :: proc(t: ^testing.T) {
 @(test)
 a_region_after_a_whole_frame_starts_from_it :: proc(t: ^testing.T) {
 	f: Dfx
-	if !dopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) { testing.fail_now(t, "no software device") }
 	defer dclose(&f)
 	dframe(&f, BOX, all_red)
 	dframe(&f, nil, all_blue)
@@ -155,7 +155,7 @@ a_region_after_a_whole_frame_starts_from_it :: proc(t: ^testing.T) {
 a_region_is_cleared_first :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Dfx
-		if !dopen(&f, space) { testing.fail_now(t, "no device (WARP)") }
+		if !dopen(&f, space) { testing.fail_now(t, "no software device") }
 		defer dclose(&f)
 		dframe(&f, BOX, box_black)
 		img := dframe(&f, BOX, far_away)
@@ -174,7 +174,7 @@ a_region_shows_what_a_whole_frame_shows :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		for clear in CLEARS {
 			f, whole: Dfx
-			if !dopen(&f, space) || !dopen(&whole, space, false) { testing.fail_now(t, "no device (WARP)") }
+			if !dopen(&f, space) || !dopen(&whole, space, false) { testing.fail_now(t, "no software device") }
 			defer { dclose(&f); dclose(&whole) }
 			dframe(&f, BOX, box_half, clear)
 			dframe(&f, BOX, box_half, clear)
@@ -189,7 +189,7 @@ a_region_shows_what_a_whole_frame_shows :: proc(t: ^testing.T) {
 @(test)
 a_region_of_nothing_changes_nothing :: proc(t: ^testing.T) {
 	f: Dfx
-	if !dopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) { testing.fail_now(t, "no software device") }
 	defer dclose(&f)
 	dframe(&f, BOX, all_red)
 	img := dframe(&f, No_Marks{}, all_green)
@@ -201,7 +201,7 @@ a_region_of_nothing_changes_nothing :: proc(t: ^testing.T) {
 @(test)
 a_scroll_moves_what_it_says :: proc(t: ^testing.T) {
 	f, whole: Dfx
-	if !dopen(&f) || !dopen(&whole, partial = false) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) || !dopen(&whole, partial = false) { testing.fail_now(t, "no software device") }
 	defer { dclose(&f); dclose(&whole) }
 	stripe_at_8 :: proc(dc: ^draw.Context) { draw.rect(dc, {{0, 8}, {64, 16}}, RED) }
 	stripe_at_16 :: proc(dc: ^draw.Context) { draw.rect(dc, {{0, 16}, {64, 24}}, RED) }
@@ -222,7 +222,7 @@ a_scroll_moves_what_it_says :: proc(t: ^testing.T) {
 @(test)
 verify_finds_a_missing_rectangle :: proc(t: ^testing.T) {
 	f: Dfx
-	if !dopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) { testing.fail_now(t, "no software device") }
 	defer dclose(&f)
 	render.set_damage_verify(&f.r, true)
 	dframe(&f, BOX, box_black)
@@ -237,7 +237,7 @@ verify_finds_a_missing_rectangle :: proc(t: ^testing.T) {
 @(test)
 a_region_survives_a_device_loss :: proc(t: ^testing.T) {
 	f: Dfx
-	if !dopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) { testing.fail_now(t, "no software device") }
 	defer dclose(&f)
 	render.set_damage_verify(&f.r, true)
 	dframe(&f, BOX, box_black)
@@ -254,7 +254,7 @@ a_region_survives_a_device_loss :: proc(t: ^testing.T) {
 @(test)
 a_region_after_a_resize_is_whole :: proc(t: ^testing.T) {
 	f: Dfx
-	if !dopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) { testing.fail_now(t, "no software device") }
 	defer dclose(&f)
 	dframe(&f, BOX, all_red)
 	testing.expect(t, render.resize_offscreen(&f.r, {SIZE.x, SIZE.y + 8}))
@@ -273,7 +273,7 @@ a_region_after_a_resize_is_whole :: proc(t: ^testing.T) {
 @(test)
 a_batch_across_two_rectangles_stays_in_them :: proc(t: ^testing.T) {
 	f, whole: Dfx
-	if !dopen(&f) || !dopen(&whole, partial = false) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) || !dopen(&whole, partial = false) { testing.fail_now(t, "no software device") }
 	defer { dclose(&f); dclose(&whole) }
 	half_all :: proc(dc: ^draw.Context) { draw.rect(dc, WHOLE, {1, 0, 0, 0.5}) }
 	dframe(&f, BOX, half_all)
@@ -296,7 +296,7 @@ a_batch_across_two_rectangles_stays_in_them :: proc(t: ^testing.T) {
 @(test)
 a_region_full_of_rectangles_draws_each_pixel_once :: proc(t: ^testing.T) {
 	f, whole: Dfx
-	if !dopen(&f) || !dopen(&whole, partial = false) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) || !dopen(&whole, partial = false) { testing.fail_now(t, "no software device") }
 	defer { dclose(&f); dclose(&whole) }
 	half_all :: proc(dc: ^draw.Context) { draw.rect(dc, WHOLE, {1, 0, 0, 0.5}) }
 	dframe(&f, BOX, half_all)
@@ -321,7 +321,7 @@ a_region_full_of_rectangles_draws_each_pixel_once :: proc(t: ^testing.T) {
 @(test)
 a_frame_that_reads_itself_is_drawn_whole :: proc(t: ^testing.T) {
 	f, whole: Dfx
-	if !dopen(&f) || !dopen(&whole, partial = false) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) || !dopen(&whole, partial = false) { testing.fail_now(t, "no software device") }
 	defer { dclose(&f); dclose(&whole) }
 	scene :: proc(dc: ^draw.Context) {
 		draw.rect(dc, WHOLE, {0, 0, 1, 1})
@@ -341,7 +341,7 @@ a_frame_that_reads_itself_is_drawn_whole :: proc(t: ^testing.T) {
 @(test)
 a_context_can_be_made_again_in_place :: proc(t: ^testing.T) {
 	f: Dfx
-	if !dopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !dopen(&f) { testing.fail_now(t, "no software device") }
 	defer dclose(&f)
 	dframe(&f, nil, all_red)
 	draw.destroy(&f.dc)

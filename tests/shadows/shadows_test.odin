@@ -21,7 +21,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = .Srgb) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = .Srgb) { return false }
 	font.init(&f.fonts)
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true
@@ -119,7 +119,7 @@ Case :: struct { s: Shape, sigma: f32, hole: Shape, inset: bool }
 @(test)
 outer_shadows_match_the_convolution :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	cases := []Case{
 		{s = {{{28, 28}, {68, 68}}, {}}, sigma = 4},                         // square corners: erf both ways
@@ -152,7 +152,7 @@ outer_shadows_match_the_convolution :: proc(t: ^testing.T) {
 @(test)
 holes_and_inset :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	// outer with the box clipped out: nothing inside the hole
 	c := Case{s = {{{30, 30}, {70, 70}}, {10, 10, 10, 10}}, sigma = 5, hole = {{{26, 26}, {66, 66}}, {10, 10, 10, 10}}}
@@ -186,7 +186,7 @@ holes_and_inset :: proc(t: ^testing.T) {
 @(test)
 shadows_follow_transforms :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	c := Case{s = {{{28, 28}, {68, 68}}, {12, 12, 12, 12}}, sigma = 4}
 	plain := shoot(&f, proc(dc: ^draw.Context, data: rawptr) {

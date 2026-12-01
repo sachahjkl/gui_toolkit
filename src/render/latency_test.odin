@@ -66,20 +66,20 @@ latency_probe_records_only_when_on :: proc(t: ^testing.T) {
 
 // Projected vblank time respects the learned compositor lead (Wayland/X11) and sync interval, matching platform.jit_start.
 @(test)
-wgpu_present_shown_projects_with_compositor_lead :: proc(t: ^testing.T) {
+present_shown_projects_with_compositor_lead :: proc(t: ^testing.T) {
 	P60 :: 16_666_667.0
 	sync: i64 = 1_000_000_000
 	now := sync + 2_000_000   // 2 ms after last vblank
 	// Small GPU margin (Windows DWM): lands on next vblank (+1 period).
-	s1, a1 := wgpu_present_shown_ns(sync, now, P60, PRESENT_GPU_MARGIN_NS, 1)
+	s1, a1 := present_shown_ns(sync, now, P60, PRESENT_GPU_MARGIN_NS, 1)
 	testing.expect_value(t, a1, u64(1))
 	testing.expect_value(t, s1, sync + i64(P60))
 	// Full-period compositor lead (Sway composes a period ahead): lands two refreshes after sync (+2 periods).
-	s2, a2 := wgpu_present_shown_ns(sync, now, P60, P60, 1)
+	s2, a2 := present_shown_ns(sync, now, P60, P60, 1)
 	testing.expect_value(t, a2, u64(2))
 	testing.expect_value(t, s2, sync + i64(2 * P60))
 	// Sync interval 2 adds one extra refresh.
-	s3, a3 := wgpu_present_shown_ns(sync, now, P60, PRESENT_GPU_MARGIN_NS, 2)
+	s3, a3 := present_shown_ns(sync, now, P60, PRESENT_GPU_MARGIN_NS, 2)
 	testing.expect_value(t, a3, u64(2))
 	testing.expect_value(t, s3, sync + i64(2 * P60))
 }
@@ -88,7 +88,7 @@ wgpu_present_shown_projects_with_compositor_lead :: proc(t: ^testing.T) {
 @(test)
 skipped_frame_clears_input_timestamps :: proc(t: ^testing.T) {
 	r: Renderer
-	if !init_offscreen(&r, {64, 64}, warp = true) {
+	if !init_offscreen(&r, {64, 64}, software = true) {
 		testing.expect(t, false, "offscreen renderer starts")
 		return
 	}

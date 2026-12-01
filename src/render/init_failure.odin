@@ -23,17 +23,9 @@ Init_Failure :: struct {
 	detail_len: int,
 }
 
-// The graphics API the renderer draws with, as a person knows it: the one asked for first (OpenGL only when
-// TOOLKIT_WGPU_BACKEND=gl forces it; as a fallback it is not what a person is told to install).
+// The graphics API the renderer draws with, as a person knows it.
 graphics_api :: proc() -> string {
-	when USE_WGPU {
-		if wgpu_gl_forced() { return "OpenGL" }
-		return WGPU_BACKEND == "vulkan" ? "Vulkan" : "Direct3D 12"
-	} else when USE_VULKAN {
-		return "Vulkan"
-	} else {
-		return "Direct3D 11"
-	}
+	when USE_VULKAN { return "Vulkan" } else { return "Direct3D 11" }
 }
 
 // Why the last init of `r` failed. `detail` points into `r`.
@@ -52,7 +44,6 @@ init_failure_sentence :: proc(error: Init_Error, detail: string, allocator := co
 	api := graphics_api()
 	why := detail != "" ? fmt.tprintf(": %s", detail) : ""
 	hint := INSTALL_HINT
-	when USE_WGPU { if wgpu_gl_forced() { hint = INSTALL_HINT_GL } }
 	switch error {
 	case .None:
 		return ""
@@ -66,12 +57,10 @@ init_failure_sentence :: proc(error: Init_Error, detail: string, allocator := co
 	return ""
 }
 
-// (GL forced by TOOLKIT_WGPU_BACKEND=gl: the person asked for it, and may not have meant to)
-@(private)
-INSTALL_HINT_GL :: "Install your system's EGL and OpenGL driver (the package libegl-mesa0 on Debian and Ubuntu), or unset TOOLKIT_WGPU_BACKEND."
-
 // (what a person does about it differs by system: a package to install on Linux, an update on Windows)
 @(private)
+// (Linux: Mesa's package has lavapipe, the software device, as well as the drivers of the graphics cards: a machine with no
+// Vulkan for its card draws through it)
 INSTALL_HINT :: "Install your system's Vulkan driver (the package mesa-vulkan-drivers on Debian and Ubuntu)." when ODIN_OS == .Linux else
 	"Update the graphics driver (Windows Update, or the site of the graphics card's maker)." when ODIN_OS == .Windows else
 	"Install a graphics driver."

@@ -39,7 +39,7 @@ probe_build :: proc(h: ^host.Host, size: host.Vec2) {
 @(private)
 open_main :: proc(t: ^testing.T, sh: ^host.Shared, h: ^host.Host, p: ^Probe) -> bool {
 	if !host.host_open(h, sh, {title = "host test", size = SIZE, headless = true}, probe_build, p) {
-		testing.fail_now(t, "no renderer (WARP)")
+		testing.fail_now(t, "no software renderer")
 	}
 	ui.set_clock(&h.state, &p.clock)
 	return true
@@ -105,7 +105,7 @@ an_adopted_window_has_its_frames :: proc(t: ^testing.T) {
 	sh: host.Shared
 	w := platform.open_window_offscreen("adopted", SIZE)
 	if !testing.expect(t, w != nil) { return }
-	if !testing.expect(t, render.init_offscreen(&sh.r, w.size, warp = true), "no renderer (WARP)") { platform.destroy_window(w); return }
+	if !testing.expect(t, render.init_offscreen(&sh.r, w.size, software = true), "no software renderer") { platform.destroy_window(w); return }
 	font.init(&sh.fonts)   // (what is shared, made by the application: its fonts, its drawing, its theme)
 	sh.font, _, _ = font.load_system_or_embedded(&sh.fonts, "", font.FALLBACK_UI_DATA)
 	draw.init(&sh.dc, &sh.r, &sh.fonts)

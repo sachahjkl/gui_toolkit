@@ -8,7 +8,7 @@ package render
 
 // Direct3D 11 frame submission (d3d_frame_submit) and the bind / target / op / pass helpers it uses. Built only for the
 // Direct3D backend (`USE_D3D11`, Windows); the shared filter data (Pass_Constants, blur_taps, the precision setters)
-// lives in filter.odin and the wgpu frame submission in wgpu_frame.odin.
+// lives in filter.odin and the Vulkan frame submission in vk_frame.odin.
 when USE_D3D11 {
 
 // Draws one frame: every batch in the order it was recorded (draw calls into the frame or a layer, clears, copies,

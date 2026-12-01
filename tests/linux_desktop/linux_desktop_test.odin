@@ -464,78 +464,6 @@ the_first_window_closes_and_the_renderer_stays :: proc(t: ^testing.T) {
 	testing.expect(t, sh.main == nil, "the last close ends what is shared")
 }
 
-@(private = "file") GL_CHILD_ENV :: "GT_DESKTOP_GL_CHILD"
-@(private = "file") GL_CHILD_LIMIT :: 60 * time.Second
-@(private = "file") GL_EXIT_DREW :: 3
-@(private = "file") GL_EXIT_NO_WINDOW :: 1
-
-// The child of a_window_draws_with_opengl_es: a host's window on wgpu's GL backend (TOOLKIT_WGPU_BACKEND=gl, read once
-// for the process: hence a process of its own), its red frame presented and read back.
-@(init, private = "file")
-gl_child :: proc "contextless" () {
-	context = runtime.default_context()
-	if _, is_child := os.lookup_env(GL_CHILD_ENV, context.temp_allocator); !is_child { return }
-	sh: host.Shared
-	h: host.Host
-	if !host.host_open(&h, &sh, {title = "opengl es", size = {320, 200}}, proc(h: ^host.Host, size: host.Vec2) {}) {
-		fmt.printfln("open_error: %s", host.open_error(&h))
-		os.exit(GL_EXIT_NO_WINDOW)
-	}
-	fmt.printfln("api: %s", render.adapter_info(&sh.r).api)
-	h.background = {1, 0, 0, 1}
-	host.host_show(&h)
-	_ = render.capture_request(&sh.r)
-	pixels: []u8
-	status := render.Capture_Status.Pending
-	// (a bounded wait for the copy: frames, then polls, never a fixed delay)
-	for i := 0; i < 200 && status == .Pending; i += 1 {
-		h.settle = max(h.settle, 1)
-		host.host_frame(&h)
-		pump_for(h.win, 10)
-		pixels, _, status = render.capture_poll(&sh.r)
-	}
-	red := len(pixels) >= 4 && pixels[0] > 200 && pixels[1] < 50 && pixels[2] < 50
-	fmt.printfln("capture: %v, %s, presents %d", status, red ? "red" : "not red", sh.r.present.presents)
-	host.host_close(&h)
-	os.exit(GL_EXIT_DREW)
-}
-
-// TOOLKIT_WGPU_BACKEND=gl on this desktop's server (X11: EGL on the XCB connection; Wayland: on the wl_display): the
-// window opens on OpenGL and presents its frame, which a capture reads back from the target it was composed into.
-// Where the system has no EGL, the log says the test drew nothing.
-@(test)
-a_window_draws_with_opengl_es :: proc(t: ^testing.T) {
-	if desktop() == "" { return }
-	r, w, perr := os.pipe()
-	if !testing.expect(t, perr == nil, "a pipe") { return }
-	env := make([dynamic]string, context.temp_allocator)
-	if all, err := os.environ(context.temp_allocator); err == nil { append(&env, ..all) }
-	append(&env, GL_CHILD_ENV + "=1", "TOOLKIT_WGPU_BACKEND=gl")
-	// (Mesa's EGL vendor alone, where the dev shell names it: NVIDIA's, glvnd's first choice on a machine with that card,
-	// gives wgpu a GLSL 330 context, which it refuses; a machine without Vulkan has Mesa's)
-	if mesa := os.get_env("TOOLKIT_TEST_MESA_EGL", context.temp_allocator); mesa != "" {
-		append(&env, fmt.tprintf("__EGL_VENDOR_LIBRARY_FILENAMES=%s", mesa))
-	}
-	// (what the child writes, a few lines, fits in the pipe's buffer: it is read once the child has ended)
-	p, err := os.process_start({command = {os.args[0]}, env = env[:], stdout = w, stderr = w})
-	os.close(w)
-	if !testing.expect(t, err == nil, "the child starts") { os.close(r); return }
-	state, werr := os.process_wait(p, GL_CHILD_LIMIT)
-	if werr != nil { _ = os.process_kill(p) }
-	data, _ := os.read_entire_file(r, context.temp_allocator)
-	os.close(r)
-	out := string(data)
-	// (a GL adapter that exists and is refused, "OpenGL has ...", is a failure: only no EGL at all is a skip)
-	if werr == nil && state.exited && state.exit_code == GL_EXIT_NO_WINDOW && strings.contains(out, "no graphics device") && !strings.contains(out, "OpenGL has") {
-		log.warnf("SKIPPED (%s): no OpenGL on this system (EGL), the GL window was not drawn:\n%s", desktop(), out)
-		return
-	}
-	testing.expectf(t, werr == nil && state.exited && state.exit_code == GL_EXIT_DREW, "%s: the child draws (exit %d): %v\n%s", desktop(), GL_EXIT_DREW, state, out)
-	testing.expectf(t, strings.contains(out, "api: OpenGL"), "%s: on OpenGL:\n%s", desktop(), out)
-	testing.expectf(t, strings.contains(out, "capture: Ready, red"), "%s: its red frame is presented and read back:\n%s", desktop(), out)
-	testing.expectf(t, !strings.contains(out, "presents 0"), "%s: a frame was presented:\n%s", desktop(), out)
-}
-
 // A host's window with its renderer, hidden and shown again between frames, several times: no frame waits for a screen
 // the window left (Vulkan's FIFO on Wayland, its barriers), the compositor sees a toplevel each time, and frames come
 // again at once.
@@ -3197,5 +3125,48 @@ a_window_resized_at_every_frame_loses_nothing :: proc(t: ^testing.T) {
 		testing.expect(t, os.exists(done), "the server's resizes ended")
 		testing.expect(t, !render.device_lost(&r), "no device lost while the server resized the window")
 		sh("rm -f ", done)
+	}
+}
+
+// A window draws with the depth pass once its pipelines are made, on a thread, never waited for: with a device made at init
+// (none made early here), and again after a device loss. Vulkan (its pre-warming thread, vk_prewarm.odin).
+@(test)
+a_window_gets_its_depth_pass_after_a_loss :: proc(t: ^testing.T) {
+	if desktop() == "" { return }
+	when render.RENDER_BACKEND != "vulkan" { return } else {
+		w := open("depth pass")
+		if !testing.expect(t, w != nil, "a window") { return }
+		defer platform.destroy_window(w)
+		r: render.Renderer
+		if !testing.expect(t, render.init_window(&r, w, w.size), "the renderer starts") { return }
+		defer render.destroy(&r)
+		// a small rectangle under an opaque one that covers it: the depth plan has an occluded instance to skip
+		frame :: proc(r: ^render.Renderer) {
+			render.wait_for_frame(r)
+			render.frame_begin(r, {1, 1, 1, 1})
+			size := [2]f32{f32(r.size.x), f32(r.size.y)}
+			red, blue := [4]f32{1, 0, 0, 1}, [4]f32{0, 0, 1, 1}
+			insts := []render.Rect_Inst{
+				{dst = {10, 10, 40, 40}, colors = {red, red, red, red}, soft = 1, use_tex = render.KIND_SHAPE, tex_size = 1},
+				{dst = {0, 0, size.x, size.y}, colors = {blue, blue, blue, blue}, soft = 1, use_tex = render.KIND_SHAPE, tex_size = 1, flags = render.FLAG_PLAIN},
+			}
+			batches := []render.Batch{{clip = {0, 0, size.x, size.y}, first = 0, count = 2}}
+			render.frame_submit(r, {insts = insts, batches = batches, xforms = []render.Xform_Data{{}}, clips = []render.Clip_Data{{}}})
+			render.frame_end(r)
+		}
+		until_depth :: proc(r: ^render.Renderer, w: ^platform.Window) -> bool {
+			end := time.tick_add(time.tick_now(), 20 * time.Second)
+			for time.tick_diff(time.tick_now(), end) > 0 {
+				for _ in platform.poll_events(w, false) {}
+				frame(r)
+				if r.depth.active { return true }
+			}
+			return false
+		}
+		testing.expect(t, until_depth(&r, w), "the depth pass comes after the first frames")
+		render.simulate_device_loss(&r)
+		frame(&r)
+		testing.expect(t, !render.device_lost(&r), "the device recovered")
+		testing.expect(t, until_depth(&r, w), "the depth pass comes again after the loss")
 	}
 }

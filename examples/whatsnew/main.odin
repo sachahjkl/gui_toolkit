@@ -18,7 +18,7 @@ import "gt:render"
 import "gt:ui"
 import "gt:ascii"
 
-Page :: enum { Pacing, Lazy, Warning, Emboss, Rich, Merge, Wheel, Find, Smooth, Box_At, Webgpu, Tests }
+Page :: enum { Pacing, Lazy, Warning, Emboss, Rich, Merge, Wheel, Find, Smooth, Box_At, Vulkan, Tests }
 
 PAGE_NAMES := [Page]string{
 	.Pacing  = "Frame pacing",
@@ -31,7 +31,7 @@ PAGE_NAMES := [Page]string{
 	.Find    = "Find in page",
 	.Smooth  = "Smooth scrolling",
 	.Box_At  = "box_at",
-	.Webgpu  = "WebGPU first frame",
+	.Vulkan  = "Vulkan on Linux",
 	.Tests   = "Test guard",
 }
 
@@ -140,7 +140,7 @@ build :: proc(app: ^App) {
 				case .Find:    page_find(app, em)
 				case .Smooth:  page_smooth(app, em)
 				case .Box_At:  page_box_at(app, em)
-				case .Webgpu:  page_webgpu(app, em)
+				case .Vulkan:  page_vulkan(app, em)
 				case .Tests:   page_tests(app, em)
 				}
 				gap(em)
@@ -394,13 +394,13 @@ page_box_at :: proc(app: ^App, em: f32) {
 	}
 }
 
-page_webgpu :: proc(app: ^App, em: f32) {
-	heading("WebGPU: the first frame", em)
-	para("On Direct3D 12 without DXC next to the program, wgpu compiles the shaders with FXC: seconds for the first frame's pipelines, during which the window stayed white. The renderer now presents the theme's background first, then compiles; when the first frame took over a second with FXC, it says on stderr to put dxcompiler.dll and dxil.dll next to the program (tools/fetch_wgpu.ps1).")
+page_vulkan :: proc(app: ^App, em: f32) {
+	heading("Vulkan: Linux's own renderer", em)
+	para("Linux draws with the toolkit's own Vulkan 1.3 backend: the pipelines compiled once are kept on disk for the next start, a frame of a region names its rectangles to the compositor, and every test runs under the validation layer. wgpu-native is gone: nothing to fetch or ship beside the program.")
 	gap(em)
-	para("Try it: odin build examples/whatsnew -collection:gt=src -define:TOOLKIT_RENDER=wgpu -out:build/whatsnew_wgpu.exe", true)
+	para("A machine with no driver for its graphics card draws with lavapipe, Mesa's software Vulkan, from the package the no-graphics message names.")
 	gap(em)
-	para("docs/font-backend.md also explains now how a program with a Rust crate of its own builds the toolkit's text backend into it (one Rust standard library per program), and why the prebuilt wgpu-native cannot join it on Windows.")
+	para("A program's Diagnostics page names the device that draws, and says when it is a software one.")
 }
 
 page_tests :: proc(app: ^App, em: f32) {
@@ -488,7 +488,7 @@ open :: proc(args: []string, headless_default := false) -> ^App {
 	// clipped by the window, never stretched over the new one (an ordinary swap chain stretches it). As opencode native.
 	app.win = headless ? platform.open_window_offscreen(title, WINDOW_SIZE) : platform.open_window(title, WINDOW_SIZE, transparent = true)
 	if app.win == nil { fmt.eprintln("whatsnew: no window"); return nil }
-	if !(headless ? render.init_offscreen(&app.r, app.win.size, warp = true) : render.init_window(&app.r, app.win, app.win.size, transparent = true)) { fmt.eprintln("whatsnew: no renderer"); return nil }
+	if !(headless ? render.init_offscreen(&app.r, app.win.size, software = true) : render.init_window(&app.r, app.win, app.win.size, transparent = true)) { fmt.eprintln("whatsnew: no renderer"); return nil }
 	if !headless { render.set_fixed_surface(&app.r, platform.monitor_size(app.win)) }
 	ok: bool
 	app.font, ok, _ = font.load_system_or_embedded(&app.fonts, platform.system_font_path("segoeui.ttf"), font.FALLBACK_UI_DATA)

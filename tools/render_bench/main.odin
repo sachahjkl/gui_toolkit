@@ -235,7 +235,7 @@ run_showcase :: proc(sc: Bench_Scene, scale, frames: int, use_gpu: bool) -> (row
 run_synthetic :: proc(sc: Bench_Scene, scale, frames: int, use_gpu: bool) -> (row: Row, info: render.Adapter_Info, ok: bool) {
 	size := [2]int{LOGICAL_SIZE.x * scale, LOGICAL_SIZE.y * scale}
 	r: render.Renderer
-	if !render.init_offscreen(&r, size, warp = !use_gpu) { return {}, {}, false }
+	if !render.init_offscreen(&r, size, software = !use_gpu) { return {}, {}, false }
 	defer render.destroy(&r)
 	raw_info := render.adapter_info(&r)
 	info = {name = strings.clone(raw_info.name), api = strings.clone(raw_info.api), software = raw_info.software}

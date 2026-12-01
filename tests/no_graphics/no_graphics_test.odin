@@ -3,8 +3,7 @@
 // and ends with its own exit code; it does not abort, and gt:crash records no crash. The program is this test program
 // itself, started again with GT_NO_GRAPHICS_CHILD set, in a headless sway session (a real Wayland window) whose Vulkan
 // loader is pointed at a driver list that does not exist: the state of a machine without Vulkan, whatever this one has.
-// Without Vulkan the window draws with OpenGL (the GL fallback); with libglvnd's EGL pointed at no vendor as well, it
-// has no device at all.
+// A machine with Vulkan but no driver for its card draws with lavapipe, Mesa's software device, which the same package installs.
 //   odin run tools/run_tests -- no_graphics
 package no_graphics_test
 
@@ -26,8 +25,6 @@ DIR_ENV :: "GT_NO_GRAPHICS_DIR"
 CHILD_LIMIT :: 60 * time.Second
 // (the loader's two names for its driver list: VK_DRIVER_FILES now, VK_ICD_FILENAMES before 1.3.207)
 NO_DRIVER :: "/nonexistent/no_graphics_test/icd.json"
-// (libglvnd's EGL then finds no vendor library: wgpu's GL backend has no display, the state of a machine without OpenGL)
-NO_EGL :: "/nonexistent/no_graphics_test/egl_vendor.d"
 EXIT_NO_WINDOW :: 1
 EXIT_OPENED :: 3
 
@@ -45,9 +42,9 @@ child :: proc "contextless" () {
 	h: host.Host
 	opened := host.host_open(&h, &sh, {title = "no graphics", size = {320, 200}}, proc(h: ^host.Host, size: host.Vec2) {})
 	if opened {
-		// what draws, and a frame of its own read back (on GL the surface cannot be copied from: the capture reads the
-		// target the frame was composed into)
-		fmt.printfln("api: %s", render.adapter_info(&sh.r).api)
+		// what draws, and a frame of its own read back
+		a := render.adapter_info(&sh.r)
+		fmt.printfln("api: %s, software: %v", a.api, a.software)
 		h.background = {1, 0, 0, 1}
 		host.host_show(&h)
 		_ = render.capture_request(&sh.r)
@@ -74,22 +71,24 @@ child :: proc "contextless" () {
 ////////////////////////////////
 // The test
 
-// No Vulkan and no OpenGL (the GL fallback finds no EGL vendor either): the sentence names Vulkan, the driver to install.
+// No Vulkan driver: the sentence names Vulkan, the driver to install.
 @(test)
 no_driver_ends_with_a_sentence_not_a_crash :: proc(t: ^testing.T) {
-	env := [?]string{
-		"VK_DRIVER_FILES=" + NO_DRIVER, "VK_ICD_FILENAMES=" + NO_DRIVER, "VK_ADD_DRIVER_FILES=",
-		"__EGL_VENDOR_LIBRARY_FILENAMES=" + NO_EGL + "/none.json", "__EGL_VENDOR_LIBRARY_DIRS=" + NO_EGL,
-	}
+	env := [?]string{"VK_DRIVER_FILES=" + NO_DRIVER, "VK_ICD_FILENAMES=" + NO_DRIVER, "VK_ADD_DRIVER_FILES="}
 	state, out, ok := run_child(t, "none", env[:])
 	if !ok { return }
-	// exited, with the program's code: not killed by SIGABRT (wgpu-native's panic at wgpuInstanceCreateSurface)
+	// exited, with the program's code: not killed by a signal
 	testing.expectf(t, state.exited && state.exit_code == EXIT_NO_WINDOW, "the child exits with %d: %v\n%s", EXIT_NO_WINDOW, state, out)
 	testing.expectf(t, !strings.contains(out, "panicked"), "no panic:\n%s", out)
 	// the sentence, on standard error (as "<program>: ...") and from open_error, with the driver's words and what to do
-	sentence := "no graphics device this program can draw with (Vulkan): vulkan drivers/libraries could not be loaded. Install your system's Vulkan driver"
-	testing.expectf(t, strings.contains(out, fmt.tprintf("open_error: %s", sentence)), "open_error says why:\n%s", out)
-	testing.expectf(t, strings.count(out, sentence) == 2, "standard error says it once too:\n%s", out)
+	start := "no graphics device this program can draw with (Vulkan): "
+	hint := "Install your system's Vulkan driver"
+	opened_error := ""
+	for line in strings.split_lines(out, context.temp_allocator) {
+		if strings.has_prefix(line, "open_error: ") { opened_error = line[len("open_error: "):] }
+	}
+	testing.expectf(t, strings.has_prefix(opened_error, start) && strings.contains(opened_error, hint), "open_error says why:\n%s", out)
+	testing.expectf(t, opened_error != "" && strings.count(out, opened_error) == 2, "standard error says it once too:\n%s", out)
 }
 
 // The other side of the order the fix changed (the adapter before the surface): with its driver, the same program opens
@@ -99,51 +98,22 @@ a_driver_opens_the_window :: proc(t: ^testing.T) {
 	state, out, ok := run_child(t, "with", nil)
 	if !ok { return }
 	testing.expectf(t, state.exited && state.exit_code == EXIT_OPENED, "the child opens its window (exit %d): %v\n%s", EXIT_OPENED, state, out)
-	// (never GL when Vulkan works)
-	testing.expectf(t, !strings.contains(out, "api: OpenGL"), "Vulkan draws:\n%s", out)
+	testing.expectf(t, strings.contains(out, "api: Vulkan"), "Vulkan draws:\n%s", out)
+	testing.expectf(t, strings.contains(out, "capture: Ready, red"), "its red frame is presented and read back:\n%s", out)
 }
 
-// No Vulkan driver, OpenGL there (Mesa's EGL): the window opens on wgpu's GL backend, says so once on standard
-// error, and draws a frame that a capture reads back. Where the system has no EGL, the log says the test drew nothing.
+// No driver for a graphics card, lavapipe there (Mesa's software Vulkan, in the package a person is told to install): the window
+// opens on it, says it is a software device, and draws a frame that a capture reads back. Where the dev shell names no lavapipe
+// (TOOLKIT_TEST_LAVAPIPE), the log says the test drew nothing.
 @(test)
-no_vulkan_draws_with_opengl_es :: proc(t: ^testing.T) {
-	env := [?]string{"VK_DRIVER_FILES=" + NO_DRIVER, "VK_ICD_FILENAMES=" + NO_DRIVER, "VK_ADD_DRIVER_FILES=", mesa_egl()}
-	state, out, ok := run_child(t, "gl", env[:])
+lavapipe_is_the_software_path :: proc(t: ^testing.T) {
+	lvp := os.get_env("TOOLKIT_TEST_LAVAPIPE", context.temp_allocator)
+	if lvp == "" { log.warn("SKIPPED: no lavapipe named (TOOLKIT_TEST_LAVAPIPE): the software device was not tried"); return }
+	env := [?]string{fmt.tprintf("VK_DRIVER_FILES=%s", lvp), fmt.tprintf("VK_ICD_FILENAMES=%s", lvp), "VK_ADD_DRIVER_FILES="}
+	state, out, ok := run_child(t, "software", env[:])
 	if !ok { return }
-	expect_gl_frame(t, state, out)
-	testing.expectf(t, strings.contains(out, "drawing with OpenGL"), "standard error says what draws:\n%s", out)
-}
-
-// TOOLKIT_WGPU_BACKEND=gl: OpenGL though Vulkan is there.
-@(test)
-forced_gl_draws_with_opengl_es :: proc(t: ^testing.T) {
-	env := [?]string{"TOOLKIT_WGPU_BACKEND=gl", mesa_egl()}
-	state, out, ok := run_child(t, "forced", env[:])
-	if !ok { return }
-	expect_gl_frame(t, state, out)
-}
-
-// Mesa's EGL vendor alone for a GL child, where the dev shell names it (TOOLKIT_TEST_MESA_EGL, flake.nix): the fallback
-// a machine without Vulkan takes runs on Mesa. (NVIDIA's EGL, glvnd's first choice on a machine with that card, gives wgpu
-// a GLSL 330 context, which it refuses.) Without it, a variable nobody reads, and glvnd picks as it does.
-@(private = "file")
-mesa_egl :: proc() -> string {
-	mesa := os.get_env("TOOLKIT_TEST_MESA_EGL", context.temp_allocator)
-	if mesa == "" { return "GT_NO_MESA_EGL=1" }
-	return fmt.tprintf("__EGL_VENDOR_LIBRARY_FILENAMES=%s", mesa)
-}
-
-// The child opened its window on OpenGL and captured its red frame; or the system has no EGL (logged, not a pass).
-@(private = "file")
-expect_gl_frame :: proc(t: ^testing.T, state: os.Process_State, out: string) {
-	// (a GL adapter that exists and is refused, "OpenGL has ...", is a failure: only no EGL at all is a skip)
-	if state.exited && state.exit_code == EXIT_NO_WINDOW && strings.contains(out, "no graphics device") && !strings.contains(out, "OpenGL has") {
-		log.warnf("SKIPPED: no OpenGL on this system (EGL), the GL window was not drawn:\n%s", out)
-		return
-	}
 	testing.expectf(t, state.exited && state.exit_code == EXIT_OPENED, "the child opens its window (exit %d): %v\n%s", EXIT_OPENED, state, out)
-	testing.expectf(t, strings.contains(out, "api: OpenGL"), "on OpenGL:\n%s", out)
-	testing.expectf(t, !strings.contains(out, "panicked"), "no panic:\n%s", out)
+	testing.expectf(t, strings.contains(out, "api: Vulkan, software: true"), "lavapipe draws, a software device:\n%s", out)
 	testing.expectf(t, strings.contains(out, "capture: Ready, red"), "its red frame is presented and read back:\n%s", out)
 }
 

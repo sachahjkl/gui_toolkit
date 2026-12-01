@@ -334,19 +334,13 @@ done, user)` does that on the chores and calls `done(user, result)` at a later b
 
 ## Rendering on Linux
 
-`render` chooses **wgpu** (Vulkan) on Linux; there is no Direct3D. The surface comes from the window's native handles
-through wgpu's platform surface descriptors:
+`render` draws with **Vulkan** on Linux; there is no Direct3D. The surface comes from the window's native handles:
 
-- Wayland: `wgpu.SurfaceSourceWaylandSurface{ display = wl_display, surface = wl_surface }`.
-- X11 (XCB): `wgpu.SurfaceSourceXCBWindow{ connection = xcb_connection, window = xcb_window }`.
+- Wayland: `VK_KHR_wayland_surface` on the `wl_display` and `wl_surface`.
+- X11 (XCB): `VK_KHR_xcb_surface` on the XCB connection and window.
 
-When Vulkan has no adapter (no driver: an old graphics card, some virtual machines), the renderer draws with OpenGL
-through wgpu's GL backend, whose EGL display is made for the window's `wl_display`, or on X11 for an Xlib connection of
-its own (wgpu's EGL code takes no XCB connection; libX11 is loaded on this path only, and the window is drawn through
-it by its id: `platform.xlib_display_open()` gives that connection and its default screen, or why not;
-`platform.xlib_display_close(display)` ends it). `TOOLKIT_WGPU_BACKEND=gl` in the environment forces it. An offscreen renderer uses EGL
-surfaceless. See [rendering.md](rendering.md) and
-[src/md/infrastructure/no-graphics.md](../src/md/infrastructure/no-graphics.md).
+A machine with no driver for its graphics card (an old card, some virtual machines) draws with lavapipe, Mesa's software
+Vulkan. See [rendering.md](rendering.md) and [src/md/infrastructure/no-graphics.md](../src/md/infrastructure/no-graphics.md).
 
 Before its device, the renderer shows its first frame drawn on the CPU (render's CPU stage, [rendering.md](rendering.md)):
 `platform.show_pixels(w, bgra, size, opaque)` puts premultiplied B, G, R, A pixels on the window until the renderer
@@ -359,8 +353,8 @@ presented (on Wayland the buffer stays attached until then). On Windows a window
 one has none (the renderer shows its CPU frames through DirectComposition itself).
 
 The platform package exposes these handles for the renderer through `native_surface_handles(w)`; `render.init` takes a neutral handle instead of a `win.HWND` so the same call opens the renderer on
-every system. The present mode (`Vsync`: wgpu's Fifo; `Tearing`: its Immediate, where the surface offers it), resize, DPI and capture (`src/render/capture.odin`) are the
-same code as the Windows wgpu path (`wgpu_surface.odin`), which the Linux surface slots into.
+every system. The present mode (`Vsync`: FIFO, a mailbox on Wayland; `Tearing`: IMMEDIATE, where the surface offers it), resize, DPI
+and capture (`src/render/capture.odin`) are the Vulkan backend's (`vk_window.odin`), whatever the window's system.
 
 ## Linux desktop services
 

@@ -58,14 +58,14 @@ video_quarters :: proc(p: Video_Picture) -> int { return int(math.round(p.rotati
 
 // An RGBA texture to convert pictures into, of the visible size (video_target_size). 0: the device refused it.
 create_video_target :: proc(r: ^Renderer, w, h: int) -> Texture {
-	when USE_WGPU { return wgpu_create_video_target(r, w, h) } else when USE_VULKAN { return vk_create_video_target(r, w, h) } else { return d3d_create_video_target(r, w, h) }
+	when USE_VULKAN { return vk_create_video_target(r, w, h) } else { return d3d_create_video_target(r, w, h) }
 }
 
 // Converts `p` into `dst` (a video target of video_target_size(p)). false: the picture could not be used (it stays as it
 // was).
 video_convert :: proc(r: ^Renderer, dst: Texture, p: Video_Picture) -> bool {
 	texture_written(r, dst)
-	when USE_WGPU { return wgpu_video_convert(r, dst, p) } else when USE_VULKAN { return vk_video_convert(r, dst, p) } else { return d3d_video_convert(r, dst, p) }
+	when USE_VULKAN { return vk_video_convert(r, dst, p) } else { return d3d_video_convert(r, dst, p) }
 }
 
 // The YUV to RGB matrix, offsets and scales of a picture (shared by both backends).
@@ -167,7 +167,7 @@ Video_Pipeline :: struct {
 
 @(private) MAX_VIDEO_VIEWS :: 40
 
-// The Direct3D 11 video conversion below builds on Windows only; the wgpu counterpart is wgpu_video.odin. The types
+// The Direct3D 11 video conversion below builds on Windows only; the Vulkan counterpart is vk_video.odin. The types
 // and the public dispatchers above are shared.
 when USE_D3D11 {
 

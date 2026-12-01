@@ -35,7 +35,7 @@ Rx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Rx) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true) { return false }
 	font.init(&f.fonts)
 	ok, ok2: bool
 	f.ui_font, ok = font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)
@@ -287,7 +287,7 @@ rich_cache_key_is_what_the_layout_depends_on :: proc(t: ^testing.T) {
 	defer sync.mutex_unlock(&lock)
 	f := new(Rx)
 	defer free(f)
-	if !testing.expect(t, open(f), "WARP and fonts") { return }
+	if !testing.expect(t, open(f), "a software device and fonts") { return }
 	defer close(f)
 	runs := []ui.Rich_Run{{text = "bold", style = {bold = true}}}
 	c := ctx(f)

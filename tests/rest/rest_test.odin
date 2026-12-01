@@ -1,6 +1,6 @@
 // The device at rest (src/md/infrastructure/device-rest.md): a renderer lets its device go and draws the same picture when
 // a window shows again; the host rests a Shared whose windows are all hidden after its delay. Linux: the rest is the CPU
-// stage's, Linux's on wgpu (lavapipe here).
+// stage's, on Vulkan (lavapipe here).
 //   odin run tools/run_tests -- rest
 package rest_test
 
@@ -63,8 +63,7 @@ scene_start :: proc(t: ^testing.T, sc: ^Scene) -> (s: ^session.Session, before: 
 	}
 	began := time.tick_now()
 	s = session.start(t, {build = scene_build, user = sc, size = SIZE})
-	device, _, pipes, count := render.wgpu_costs(s.renderer)
-	fmt.printfln("rest: a start's first frame took %.1f ms: the device %.1f ms, %d pipelines %.1f ms", time.duration_milliseconds(time.tick_since(began)), device, count, pipes)
+	fmt.printfln("rest: a start's first frame took %.1f ms", time.duration_milliseconds(time.tick_since(began)))
 	ui.set_logo(s.state, {LOGO_PNG})
 	sc.menu.state = s.state
 	sc.menu.serial = 1
@@ -100,9 +99,7 @@ a_rest_keeps_every_picture :: proc(t: ^testing.T) {
 	began := time.tick_now()
 	session.frame(s)
 	took := time.tick_since(began)
-	device, _, pipes, count := render.wgpu_costs(s.renderer)
-	fmt.printfln("rest: wake took %.1f ms (render.wake, then the frame that ended the rest): the device %.1f ms, %d pipelines %.1f ms",
-		time.duration_milliseconds(took), device, count, pipes)
+	fmt.printfln("rest: wake took %.1f ms (render.wake, then the frame that ended the rest)", time.duration_milliseconds(took))
 	began = time.tick_now()
 	session.frame(s)
 	fmt.printfln("rest: the next frame took %.1f ms", time.duration_milliseconds(time.tick_since(began)))

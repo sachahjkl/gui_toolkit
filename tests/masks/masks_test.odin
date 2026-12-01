@@ -21,7 +21,7 @@ current_space: render.Blend_Space
 
 @(private = "file")
 open :: proc(f: ^Fx) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = current_space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = current_space) { return false }
 	font.init(&f.fonts)
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true

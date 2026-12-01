@@ -18,7 +18,7 @@ package no_graphics_test
 @(require) import "gt:platform"
 @(require) import "gt:render"
 
-when render.RENDER_FAULTS && !render.USE_WGPU {
+when render.RENDER_FAULTS && render.USE_D3D11 {
 
 WINDOWS_CHILD_ENV :: "GT_NO_GRAPHICS_WINDOWS_CHILD"
 BOX_TITLE :: "no graphics box"
@@ -145,4 +145,33 @@ find_box :: proc(pid: win.DWORD, limit: time.Duration) -> win.HWND {
 	return nil
 }
 
-}   // when render.RENDER_FAULTS && !render.USE_WGPU
+}   // when render.RENDER_FAULTS && render.USE_D3D11
+
+when render.USE_VULKAN {
+
+// Windows' Vulkan, with its driver (lavapipe on the test machine): a host's window opens on it, says so, and draws a frame that a
+// capture reads back. (No driver at all cannot be made here: an elevated process's loader reads the drivers of the machine only.)
+@(test)
+a_vulkan_driver_opens_the_window :: proc(t: ^testing.T) {
+	sh: host.Shared
+	h: host.Host
+	if !testing.expect(t, host.host_open(&h, &sh, {title = "vulkan window", size = {320, 200}}, proc(h: ^host.Host, size: host.Vec2) {}), "the window opens") { return }
+	defer host.host_close(&h)
+	testing.expect_value(t, render.adapter_info(&sh.r).api, "Vulkan")
+	testing.expect(t, render.vulkan_can_draw(), "a Vulkan device draws here")
+	h.background = {1, 0, 0, 1}
+	testing.expect(t, render.capture_request(&sh.r), "a capture")
+	status := render.Capture_Status.Pending
+	pixels: []u8
+	// (a bounded wait for the copy: frames, then polls, never a fixed delay)
+	for i := 0; i < 200 && status == .Pending; i += 1 {
+		h.settle = max(h.settle, 1)
+		host.host_frame(&h)
+		_ = platform.poll_events(h.win, true, 10)
+		pixels, _, status = render.capture_poll(&sh.r, context.temp_allocator)
+	}
+	testing.expect_value(t, status, render.Capture_Status.Ready)
+	if len(pixels) >= 4 { testing.expectf(t, pixels[0] > 200 && pixels[1] < 50 && pixels[2] < 50, "its red clear: %v", pixels[:4]) }
+}
+
+}   // when render.USE_VULKAN

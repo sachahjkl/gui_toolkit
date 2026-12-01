@@ -1,7 +1,7 @@
 # Window alpha
 
 A window opened `transparent` gives its frames to a compositor that reads their alpha: DirectComposition on Windows
-(every `host` window), a see-through surface on WebGPU (an overlay, a DirectComposition panel). That is what lets a
+(every `host` window), a see-through surface on Vulkan (an overlay). That is what lets a
 translucent theme show the desktop's backdrop through its page. It also means any pixel of alpha < 1 is a hole: the
 desktop or the window behind shows there.
 
@@ -17,8 +17,8 @@ An opaque frame's alpha carries nothing. Every blend that draws into the frame k
 (`ONE, INV_SRC_ALPHA` for alpha, in every pipeline). So an opaque frame is presented with its alpha ignored:
 
 - Direct3D 11: the composition swap chain is made with `DXGI_ALPHA_MODE_IGNORE` (`composition_alpha_mode`).
-- WebGPU: the surface is configured `.Opaque` when it offers it (`wgpu_window_alpha`). A window composited opaque anyway
-  (every non-overlay window on X11 and Wayland) stays so.
+- Vulkan: the swap chain is made with `OPAQUE` composite alpha when the surface offers it (`vk_surface_alpha`). A window
+  composited opaque anyway (every non-overlay window on X11 and Wayland) stays so.
 
 A translucent frame keeps `PREMULTIPLIED`. With this, no stray alpha (a pass that writes less than 1, a value a driver
 gets wrong, a region not written) can make a hole in an opaque theme's window, whatever its cause. Holes were reported on
@@ -48,9 +48,8 @@ surface refreshed) takes the last mode.
   goes. So no frame without content is shown. A frame that would skip its present (a partial frame of an empty region)
   presents anyway: the kept target of partial redraw is not the chain's, and it was copied whole into the new chain. The
   waitable object and the present statistics are the new chain's; the frame latency asked is kept.
-- WebGPU: the surface is reconfigured with the new alpha mode, before the frame's texture is taken, as for a new present
-  mode. The surface's format does not follow the alpha mode (`wgpu_frame_formats` asks the translucent one), so the
-  pipelines and the kept target stay as they are. The modes the surface offers are asked only at a change.
+- Vulkan: the swap chain is made again with the new alpha mode before the next acquire, as for a new present mode. The
+  frame image keeps its format, so the pipelines and the frame image stay as they are.
 
 A frame that flips between opaque and translucent at every frame would make a chain at every frame. No theme does: a
 cross-fade sets the clear once, at the switch.

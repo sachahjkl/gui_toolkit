@@ -3,7 +3,7 @@ package render
 // Reading a frame back without the screen: `capture_request` marks the next frame, `frame_end` copies that frame's
 // render target (or a part of it) into a staging texture just before it presents, and `capture_poll` maps the copy once
 // the GPU is done with it. The frame is what the renderer drew, so it works with the window covered, minimized to the
-// taskbar's size, moved off the screen, or hidden (Direct3D 11; on WebGPU a hidden window's surface may give no frame, and the
+// taskbar's size, moved off the screen, or hidden (Direct3D 11; on Vulkan a hidden window's swap chain may give no frame, and the
 // capture says Failed), and does not depend on the monitor's scale. Nothing here costs
 // anything until a capture is asked for (the copy is one GPU command in that one frame; the map never waits).
 
@@ -13,9 +13,7 @@ import win "core:sys/windows"
 import "vendor:directx/d3d11"
 import "vendor:directx/dxgi"
 import vk "vendor:vulkan"
-import "vendor:wgpu"
 
-_ :: runtime   // (the WebGPU backend only)
 _ :: win       // (the Direct3D 11 backend only)
 _ :: d3d11
 _ :: dxgi
@@ -24,7 +22,7 @@ Capture_Status :: enum u8 {
 	None,      // nothing requested
 	Pending,   // asked, or copied and not yet readable: poll again (after the next frame, or a few ms)
 	Ready,     // `pixels` is the picture
-	Failed,    // the device was lost, the rectangle is empty, or there was no frame to copy (WebGPU: a hidden window's surface gives none)
+	Failed,    // the device was lost, the rectangle is empty, or there was no frame to copy (Vulkan: a hidden window's swap chain gives none)
 }
 
 Capture_State :: struct {
@@ -36,13 +34,6 @@ Capture_State :: struct {
 	staging:   ^d3d11.ITexture2D,
 	staging_size: [2]int,
 	format:    dxgi.FORMAT,
-	// WebGPU: the frame target is copied into a mappable buffer (rows of `wrow` bytes, a multiple of 256), mapped
-	// asynchronously by capture_poll. `wmap` tracks the async map (nil: not asked yet); `wformat` says how the buffer's
-	// texels read back.
-	wbuf:      wgpu.Buffer,
-	wrow:      int,
-	wformat:   wgpu.TextureFormat,
-	wmap:      ^Capture_Map,
 	// Vulkan: the frame is copied into a host buffer (rows of `vrow` bytes, packed), readable once the GPU ran serial `vserial`
 	vbuf:      Vk_Buffer,
 	vrow:      int,
@@ -50,25 +41,11 @@ Capture_State :: struct {
 	vformat:   vk.Format,
 }
 
-// What the map's callback writes. The heap's, not the state's: a Capture_State moves (surface_use), and a map cancelled still
-// calls back when the buffer goes: it must not write on the next capture. `abandoned`: the callback frees it.
-@(private)
-Capture_Map :: struct {
-	state:     Capture_Map_State,
-	abandoned: bool,
-}
-
-@(private)
-Capture_Map_State :: enum u8 { Asked, Mapped, Failed }
-
 // Asks for a copy of the next frame (`rect`: x, y, w, h in the frame's pixels; zeros: the whole frame). False: a capture
 // is already waiting to be taken. Both backends read their frame back.
 capture_request :: proc(r: ^Renderer, rect := [4]int{}) -> bool {
 	if r.capture.requested || r.capture.pending { return false }
-	when USE_WGPU {
-		capture_free_wgpu(&r.capture)   // a buffer the last capture left (it was read, or cancelled)
-		r.capture = {requested = true, rect = rect}
-	} else when USE_VULKAN {
+	when USE_VULKAN {
 		vk_garbage_buffer(r, &r.capture.vbuf)   // (the last capture's copy may still be on its way: it goes after its frame)
 		r.capture = {requested = true, rect = rect}
 	} else {
@@ -79,7 +56,6 @@ capture_request :: proc(r: ^Renderer, rect := [4]int{}) -> bool {
 
 // Forgets a capture asked for (not yet copied, or copied and not yet read): the next capture_request is free to start.
 capture_cancel :: proc(r: ^Renderer) {
-	when USE_WGPU { capture_free_wgpu(&r.capture) }
 	when USE_VULKAN { vk_garbage_buffer(r, &r.capture.vbuf) }   // (its copy may still be on its way)
 	r.capture.requested, r.capture.pending, r.capture.failed = false, false, false
 }
@@ -120,77 +96,6 @@ capture_copy :: proc(r: ^Renderer) {
 }
 
 
-// WebGPU: copy the frame target (or a part of it) into a mappable buffer. Called by frame_end, before the present
-// consumes the surface texture; the copy is one more command on the queue after the frame's own. `src` is the frame
-// texture (surface or offscreen), `format` its storage format, `space` what its texels hold.
-@(private)
-capture_copy_wgpu :: proc(r: ^Renderer, src: wgpu.Texture, format: wgpu.TextureFormat, _: Blend_Space) {
-	c := &r.capture
-	c.requested = false
-	fw, fh := r.size.x, r.size.y
-	x, y, w, h := c.rect[0], c.rect[1], c.rect[2], c.rect[3]
-	if w <= 0 || h <= 0 { x, y, w, h = 0, 0, fw, fh }
-	x0, y0 := clamp(x, 0, fw), clamp(y, 0, fh)
-	x1, y1 := clamp(x + w, 0, fw), clamp(y + h, 0, fh)
-	bpp := 0
-	#partial switch format {
-	case .RGBA8Unorm, .BGRA8Unorm, .RGBA8UnormSrgb, .BGRA8UnormSrgb: bpp = 4
-	case .RGBA16Float: bpp = TEXEL_BYTES_FP16
-	}
-	if src == nil || r.lost || x1 <= x0 || y1 <= y0 || bpp == 0 { c.failed = true; return }
-	c.got = {x0, y0, x1 - x0, y1 - y0}
-	gw, gh := c.got[2], c.got[3]
-	row := align_up(gw * bpp, COPY_ROW_ALIGN_BYTES)
-	g := &r.wg
-	capture_free_wgpu(c)
-	c.wbuf = wgpu.DeviceCreateBuffer(g.device, &{label = "capture readback", usage = {.CopyDst, .MapRead}, size = u64(row * gh)})
-	if c.wbuf == nil { c.failed = true; return }
-	enc := wgpu.DeviceCreateCommandEncoder(g.device)
-	wgpu.CommandEncoderCopyTextureToBuffer(enc,
-		&{texture = src, mipLevel = 0, origin = {u32(x0), u32(y0), 0}, aspect = .All},
-		&{buffer = c.wbuf, layout = {offset = 0, bytesPerRow = u32(row), rowsPerImage = u32(gh)}},
-		&{u32(gw), u32(gh), 1})
-	cb := wgpu.CommandEncoderFinish(enc)
-	submitted := wgpu_submit(r, cb)
-	wgpu.CommandBufferRelease(cb)
-	wgpu.CommandEncoderRelease(enc)
-	if !submitted { c.failed = true; return }
-	c.wformat, c.wrow = format, row
-	c.pending = true
-}
-
-@(private)
-capture_free_wgpu :: proc(c: ^Capture_State) {
-	mapped := c.wmap != nil && c.wmap.state == .Mapped
-	if c.wmap != nil {
-		if c.wmap.state == .Asked { c.wmap.abandoned = true } else { free(c.wmap, runtime.heap_allocator()) }
-		c.wmap = nil
-	}
-	if c.wbuf != nil {
-		if mapped { wgpu.BufferUnmap(c.wbuf) }
-		wgpu.BufferRelease(c.wbuf)
-		c.wbuf = nil
-	}
-}
-
-@(private)
-capture_on_map :: proc "c" (status: wgpu.MapAsyncStatus, message: wgpu.StringView, u1, u2: rawptr) {
-	context = runtime.default_context()
-	m := (^Capture_Map)(u1)
-	if m.abandoned { free(m, runtime.heap_allocator()); return }
-	m.state = status == .Success ? .Mapped : .Failed
-}
-
-// Fault Capture_Map_Late: the map held back (the callback that comes after its capture was cancelled).
-@(private, thread_local) capture_map_held: ^Capture_Map
-
-fault_capture_map_answer :: proc() {
-	if capture_map_held == nil { return }
-	m := capture_map_held
-	capture_map_held = nil
-	capture_on_map(.Aborted, {}, m, nil)
-}
-
 // The picture of a capture: RGBA8, straight rows, sRGB values, alpha forced to 255 (a window is opaque; a translucent
 // one keeps what the compositor would show over black). Pending until the GPU has finished the copy: this never waits.
 // The pixels are the caller's (allocated with `allocator`); `size` is the rectangle the copy holds.
@@ -218,41 +123,7 @@ capture_poll_raw :: proc(r: ^Renderer, allocator := context.allocator) -> (raw: 
 	if c.failed { c.failed = false; return {}, .Failed }
 	if c.requested { return {}, .Pending }
 	if !c.pending { return {}, .None }
-	when USE_WGPU {
-		if c.wbuf == nil { c.pending = false; return {}, .Failed }
-		if c.wmap == nil {
-			c.wmap = new(Capture_Map, runtime.heap_allocator())
-			if fault_hit(.Capture_Map) {
-				capture_on_map(.Error, {}, c.wmap, nil)
-			} else if fault_hit(.Capture_Map_Late) {
-				capture_map_held = c.wmap
-			} else {
-				wgpu.BufferMapAsync(c.wbuf, {.Read}, 0, uint(c.wrow * c.got[3]), {mode = .AllowProcessEvents, callback = capture_on_map, userdata1 = c.wmap})
-			}
-		}
-		if c.wmap.state == .Asked { wgpu_poll(r, false, events = true) }
-		switch c.wmap.state {
-		case .Asked: return {}, .Pending
-		case .Failed: c.pending = false; capture_free_wgpu(c); return {}, .Failed
-		case .Mapped:
-		}
-		size := [2]int{c.got[2], c.got[3]}
-		src := wgpu.BufferGetConstMappedRange(c.wbuf, 0, uint(c.wrow * size.y))
-		if src == nil { c.pending = false; capture_free_wgpu(c); return {}, .Failed }
-		// The frame target stores sRGB-encoded bytes whatever the blend space (surface_format is BGRA8Unorm: in the sRGB
-		// space the shader writes sRGB values, in the linear space the sRGB view encodes them on store), so an 8-bit
-		// format is copied straight as the Direct3D path does. Only the fp16 target (a translucent window in linear light)
-		// holds scRGB halves to encode.
-		format := Capture_Raw_Format.BGRA8
-		#partial switch c.wformat {
-		case .RGBA16Float: format = .Half
-		case .RGBA8Unorm, .RGBA8UnormSrgb: format = .RGBA8
-		}
-		raw = capture_raw_rows(raw_data(src), c.wrow, size, format, allocator)
-		c.pending = false
-		capture_free_wgpu(c)
-		return raw, .Ready
-	} else when USE_VULKAN {
+	when USE_VULKAN {
 		if c.vbuf.buffer == 0 || r.lost { c.pending = false; vk_buffer_free(&c.vbuf); return {}, .Failed }
 		if !vk_serial_done(r, c.vserial) {
 			if r.lost { c.pending = false; vk_buffer_free(&c.vbuf); return {}, .Failed }
@@ -335,9 +206,7 @@ srgb_byte :: proc(v: f32) -> u8 {
 // device), and a copy that was waiting to be read is lost (capture_poll says Failed). A request not yet served stays.
 @(private)
 capture_release_device_objects :: proc(c: ^Capture_State) {
-	when USE_WGPU {
-		capture_free_wgpu(c)
-	} else when USE_VULKAN {
+	when USE_VULKAN {
 		vk_buffer_free(&c.vbuf)
 	} else {
 		if c.staging != nil { c.staging->Release(); c.staging = nil }
@@ -348,9 +217,7 @@ capture_release_device_objects :: proc(c: ^Capture_State) {
 
 @(private)
 capture_destroy :: proc(r: ^Renderer) {
-	when USE_WGPU {
-		capture_free_wgpu(&r.capture)
-	} else when USE_VULKAN {
+	when USE_VULKAN {
 		vk_buffer_free(&r.capture.vbuf)
 	} else {
 		if r.capture.staging != nil { r.capture.staging->Release() }

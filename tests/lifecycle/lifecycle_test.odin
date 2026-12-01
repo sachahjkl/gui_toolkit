@@ -1,5 +1,5 @@
-// Tests of the renderer's life cycle: teardown, device loss and recovery, captures, on an offscreen renderer (WARP; every render
-// backend: -define:TOOLKIT_RENDER=wgpu or vulkan). Those of a window draw on one where the system gives one (test_window: on Linux a
+// Tests of the renderer's life cycle: teardown, device loss and recovery, captures, on an offscreen renderer (a software device; Windows'
+// Vulkan backend: -define:TOOLKIT_RENDER=vulkan). Those of a window draw on one where the system gives one (test_window: on Linux a
 // test desktop's).   odin test tests/lifecycle -collection:gt=src -vet
 package lifecycle_test
 
@@ -23,7 +23,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true
 }
@@ -74,7 +74,7 @@ chain_on_device :: proc(f: ^Fx) -> bool {
 a_second_window_survives_a_device_loss :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	a, ok_a := render.surface_create(&f.r, make_window(), SIZE)
 	b, ok_b := render.surface_create(&f.r, make_window(), SIZE)
@@ -108,7 +108,7 @@ a_second_window_survives_a_device_loss :: proc(t: ^testing.T) {
 a_second_window_follows_the_blend_space :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	a, ok_a := render.surface_create(&f.r, make_window(), SIZE)
 	testing.expect(t, ok_a, "a surface")
@@ -130,7 +130,7 @@ a_second_window_follows_the_blend_space :: proc(t: ^testing.T) {
 a_capture_belongs_to_its_window :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	a, ok_a := render.surface_create(&f.r, make_window(), SIZE)
 	testing.expect(t, ok_a, "a surface")
@@ -167,7 +167,7 @@ a_capture_belongs_to_its_window :: proc(t: ^testing.T) {
 capture_copy_does_not_outlive_the_device :: proc(t: ^testing.T) {
 	when render.RENDER_BACKEND != "d3d11" { return }   // captures: Direct3D 11 only
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	p, ok := paint(&f, draw.Color{0, 1, 0, 1})
 	testing.expectf(t, ok && near(p, {0, 255, 0}), "a capture: %v", p)
@@ -187,7 +187,7 @@ capture_copy_does_not_outlive_the_device :: proc(t: ^testing.T) {
 @(test)
 r8_upload_ignores_bad_arguments :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	tex := render.create_texture_r8(&f.r, 16)
 	testing.expect(t, tex != 0, "an R8 texture")
@@ -218,7 +218,7 @@ destroy_does_not_read_the_freed_texture_table :: proc(t: ^testing.T) {
 	p := Poison{context.allocator}
 	context.allocator = mem.Allocator{poison_proc, &p}
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	tex := render.create_texture_rgba(&f.r, 16, 16)
 	testing.expect(t, tex != 0)
 	data := render.create_texture_data(&f.r, 8, 8)
@@ -308,7 +308,7 @@ a_region_works_on_a_window :: proc(t: ^testing.T) {
 	testing.expectf(t, !near(outside, {255, 0, 0}), "a stale frame outside the region: %v", outside)
 	testing.expectf(t, near(inside, {0, 255, 0}), "inside the new one: %v", inside)
 	// the region starts from the clear color. (Outside it, what the last frame left: a frame after one without a region is
-	// drawn whole where nothing kept that one, Direct3D 11's and wgpu's swap chains; Vulkan's frame image keeps it)
+	// drawn whole where nothing kept that one, Direct3D 11's swap chain; Vulkan's frame image keeps it)
 	_, before, _ := win_frame(&f, BOX, RED)
 	inside, outside, ok = win_frame(&f, BOX, nil)
 	testing.expect(t, ok)
@@ -377,7 +377,7 @@ the_gpu_profile_keeps_the_clear_color :: proc(t: ^testing.T) {
 @(test)
 a_cancelled_capture_leaves_the_next_alone :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	one_frame :: proc(f: ^Fx) {
 		draw.begin_frame(&f.dc, {f32(SIZE.x), f32(SIZE.y)})

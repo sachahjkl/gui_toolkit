@@ -236,8 +236,13 @@ vk_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	partial := region && v.frame_ready && !damage_frame_reads_itself(f)
 	r.damage.have_region = partial
 	r.damage.skip_present = damage_skips_present(r, partial)
-	// (a window's depth pass, as wgpu's: once its pipelines are made, by the device made early's thread; a frame never waits for them)
-	depth := r.depth_asked || (WGPU_WINDOW_DEPTH && v.surface != 0 && vk_depth_pipelines(r, v.view_format, false))
+	// (a window's depth pass: once its pipelines are made, by the device made early's thread or vk_prewarm; a frame never waits for them)
+	window_depth := v.surface != 0
+	if window_depth {
+		vk_prewarm_poll(r)
+		if !vk_depth_pipelines(r, v.view_format, false) { vk_prewarm_depth(r, v.view_format) }   // (a device made here, or after a loss)
+	}
+	depth := r.depth_asked || (window_depth && vk_depth_pipelines(r, v.view_format, false))
 	frame := depth && vk_ensure_depth(r, r.size) ? depth_plan_build(&r.depth, f) : f
 	if !depth { r.depth.active = false }
 	r.stats.opaque_insts = r.depth.opaque_count
@@ -367,6 +372,12 @@ vk_tex_view :: proc(r: ^Renderer, t: Texture, dummy: vk.ImageView) -> vk.ImageVi
 @(private)
 vk_image_write :: proc(binding: u32, info: ^vk.DescriptorImageInfo) -> vk.WriteDescriptorSet {
 	return {sType = .WRITE_DESCRIPTOR_SET, dstBinding = binding, descriptorCount = 1, descriptorType = .SAMPLED_IMAGE, pImageInfo = info}
+}
+
+// The write of a push set's sampler (`info.sampler`).
+@(private)
+vk_sampler_write :: proc(binding: u32, info: ^vk.DescriptorImageInfo) -> vk.WriteDescriptorSet {
+	return {sType = .WRITE_DESCRIPTOR_SET, dstBinding = binding, descriptorCount = 1, descriptorType = .SAMPLER, pImageInfo = info}
 }
 
 when USE_VULKAN {
@@ -506,8 +517,9 @@ vk_fill_mips :: proc(r: ^Renderer, s: ^Vk_Submit, td: ^Texture_Data) {
 		vk.CmdBeginRendering(s.cmd, &info)
 		vk.CmdBindPipeline(s.cmd, .GRAPHICS, pipe)
 		image := vk.DescriptorImageInfo{imageView = src, imageLayout = .GENERAL}
-		write := vk_image_write(0, &image)
-		vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_mip, 0, 1, &write)
+		samp := vk.DescriptorImageInfo{sampler = v.s_img}
+		writes := [2]vk.WriteDescriptorSet{vk_image_write(0, &image), vk_sampler_write(1, &samp)}
+		vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_mip, 0, len(writes), raw_data(writes[:]))
 		viewport := vk.Viewport{width = f32(w), height = f32(h), maxDepth = 1}
 		scissor := vk.Rect2D{extent = {u32(w), u32(h)}}
 		vk.CmdSetViewport(s.cmd, 0, 1, &viewport)
@@ -574,7 +586,7 @@ vk_run_op :: proc(r: ^Renderer, s: ^Vk_Submit, op: ^Op) {
 }
 
 // A filter pass writes its region and a ring of one transparent texel past its right and bottom edges, and reads its
-// sources no further than that ring: the destination is not cleared (as wgpu_run_pass).
+// sources no further than that ring: the destination is not cleared.
 @(private)
 vk_run_pass :: proc(r: ^Renderer, s: ^Vk_Submit, p: ^Pass) {
 	v := &r.vk
@@ -596,10 +608,12 @@ vk_run_pass :: proc(r: ^Renderer, s: ^Vk_Submit, p: ^Pass) {
 		{imageView = vk_tex_view(r, p.src.tex, v.dummy_rgba.view), imageLayout = .GENERAL},
 		{imageView = vk_tex_view(r, p.src2.tex, v.dummy_rgba.view), imageLayout = .GENERAL},
 	}
-	writes := [3]vk.WriteDescriptorSet{
+	samp := vk.DescriptorImageInfo{sampler = v.s_img}
+	writes := [4]vk.WriteDescriptorSet{
 		{sType = .WRITE_DESCRIPTOR_SET, dstBinding = 0, descriptorCount = 1, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &constants},
 		vk_image_write(1, &images[0]),
 		vk_image_write(2, &images[1]),
+		vk_sampler_write(3, &samp),
 	}
 	vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_fx, 0, len(writes), raw_data(writes[:]))
 	viewport := vk.Viewport{width = f32(w), height = f32(h), maxDepth = 1}
@@ -672,7 +686,7 @@ vk_readback_copy :: proc(r: ^Renderer, id: u32, image: vk.Image, format: vk.Form
 @(private)
 vk_read_frame_raw :: proc(r: ^Renderer, allocator := context.allocator) -> []u8 {
 	defer vk_validation_flush()
-	if r.vk.surface != 0 { return nil }   // (nil: not offscreen, as on wgpu)
+	if r.vk.surface != 0 { return nil }   // (nil: not offscreen)
 	return vk_read_target_raw(r, allocator)
 }
 
@@ -684,9 +698,10 @@ vk_read_target_raw :: proc(r: ^Renderer, allocator := context.allocator) -> []u8
 	bpp := frame_texel_bytes(r)
 	buf, ok := vk_copy_to_host(r, v.frame.image, {0, 0, i32(r.size.x), i32(r.size.y)}, bpp)
 	if !ok { return nil }
-	defer vk_buffer_free(&buf)
 	vk_flush(r, wait = true)
-	if r.lost { return nil }
+	// (a loss said while the copy may still run: the buffer goes with the device's garbage, after it)
+	if r.lost { vk_garbage_buffer(r, &buf); return nil }
+	defer vk_buffer_free(&buf)
 	n := r.size.x * r.size.y * bpp
 	out := make([]u8, n, allocator)
 	runtime.mem_copy_non_overlapping(raw_data(out), buf.mapped, n)

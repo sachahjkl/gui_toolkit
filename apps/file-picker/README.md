@@ -16,9 +16,9 @@ Each release of gui_toolkit has it, on [its releases page](https://github.com/sa
 
 On Linux the program opens these system libraries when it starts. Every desktop distribution has them.
 
-- The display: `libwayland-client.so.0` and `libxkbcommon.so.0` (Wayland), or `libX11.so.6`, `libX11-xcb.so.1`
-  and `libxcb.so.1` (X11).
-- The drawing: `libvulkan.so.1` and a Vulkan driver; without one, `libEGL.so.1` and an OpenGL driver.
+- The display: `libwayland-client.so.0` and `libxkbcommon.so.0` (Wayland), or `libxcb.so.1` (X11).
+- The drawing: `libvulkan.so.1` and a Vulkan driver. Mesa's Vulkan drivers include lavapipe, a software device, for a
+  machine that has no driver for its graphics card.
 - The fonts: `libfontconfig.so.1` (linked: the program does not start without it) and `libfreetype.so.6`.
 - `libgcc_s.so.1` and glibc (linked).
 

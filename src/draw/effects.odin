@@ -346,7 +346,7 @@ pop_layer :: proc(c: ^Context) {
 			colors = {{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}}, soft = 1, use_tex = render.KIND_IMAGE, tex_size = 1,
 			flags = render.FLAG_SCREEN | (im.space == .Srgb ? render.FLAG_TEX_SRGB : 0), clip = shape,
 		}
-		image_batch(c, im.tex, false)
+		image_batch(c, im.tex)
 		append(&c.insts, inst)
 		return
 	}
@@ -443,7 +443,7 @@ composite :: proc(c: ^Context, f: Filtered, alpha: f32, blend: Blend_Mode, kept:
 	}
 	// the composite: the layer's pixels at their screen place (no transform: the content already went through it), cut
 	// by the clip shapes around the layer
-	image_batch(c, img.tex, false)
+	image_batch(c, img.tex)
 	append(&c.insts, inst)
 	if !kept { render.release_target(c.renderer, img.tex) }
 }

@@ -232,7 +232,6 @@ check_steps :: proc(o: Build_Options, system: runtime.Odin_OS_Type) -> Check_Ste
 	if len(o.checks) > 0 { steps += {.Checks} }
 	if o.catalogues.folder != "" { steps += {.Catalogues} }
 	if o.notices { steps += {.Notices} }
-	// (another system's check runs on an Odin root of links, odin_check: Windows makes none without privileges)
 	systems := project_systems(o.project)
 	if system != .Windows {
 		if .Windows in systems { steps += {.Check_Windows} }

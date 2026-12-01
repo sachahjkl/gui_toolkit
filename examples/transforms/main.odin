@@ -380,7 +380,7 @@ main :: proc() {
 	fixed := app.bench_n == 0 && !headless
 	if headless {
 		app.win = platform.open_window_offscreen("gui_toolkit transforms", {1280, 820}, user = app)
-		if !render.init_offscreen(&app.r, app.win.size, warp = true, space = app.space) { fmt.eprintln("renderer init failed"); return }
+		if !render.init_offscreen(&app.r, app.win.size, software = true, space = app.space) { fmt.eprintln("renderer init failed"); return }
 	} else {
 		app.win = platform.open_window("gui_toolkit transforms", {1280, 820}, app, transparent = fixed)
 		if !render.init_window(&app.r, app.win, app.win.size, transparent = fixed, space = app.space) { fmt.eprintln("renderer init failed"); return }

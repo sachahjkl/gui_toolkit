@@ -6,7 +6,7 @@ writes.
 
 ## What a program states
 
-The toolkit knows its own works (its licence, fonts, icons, Odin's core library, wgpu-native) and its native libraries
+The toolkit knows its own works (its licence, fonts, icons, Odin's core library) and its native libraries
 (`native_crates(features)`). A program states the rest in its `Project`:
 
 - `crates`: the Cargo manifests of its own Rust libraries (opencode native's `native/ocn_native/Cargo.toml`).

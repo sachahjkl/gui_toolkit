@@ -79,7 +79,7 @@ Present_State :: struct {
 	input:         time.Tick,              // set_frame_input for the next present
 	read:          time.Tick,              // set_frame_read for the next present
 	drawn:         time.Tick,              // frame_end's start (the frame being presented)
-	call:          time.Tick,              // the wgpu backend's Present call (d3d11 keeps it in present_frame)
+	call:          time.Tick,              // the Vulkan backend's present call (d3d11 keeps it in present_frame)
 	last_id:       u32,                    // the swap chain's last present number
 	probe:         Latency_Probe,          // latency.odin
 	continuous:    bool,                   // set_frame_continuous for the next present
@@ -205,7 +205,7 @@ present_damage_for :: proc(r: ^Renderer, allow_tearing: bool) -> Present_Damage 
 }
 
 // What one Present is asked for: `sync` refreshes to wait (0: at once), `allow_tearing` the tearing flag (DXGI allows it
-// only with sync 0, on a swap chain made for it), `mode` the mode the frame is presented in (wgpu: Immediate or Fifo).
+// only with sync 0, on a swap chain made for it), `mode` the mode the frame is presented in (Vulkan: IMMEDIATE, MAILBOX or FIFO).
 Present_Call :: struct {
 	sync:          u32,
 	allow_tearing: bool,

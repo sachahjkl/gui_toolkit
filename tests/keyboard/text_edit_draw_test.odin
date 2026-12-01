@@ -31,7 +31,7 @@ lock: sync.Mutex
 @(private = "file")
 frame :: proc(f: ^Dfx, events: []platform.Event) -> []u8 {
 	// the build's clock is the test's (16 ms a frame from 16 ms): the caret, solid for 500 ms after a move, is drawn in
-	// every frame whatever the time a frame takes (a slow WebGPU frame on a CI runner had blinked it off)
+	// every frame whatever the time a frame takes (a slow frame on a CI runner had blinked it off)
 	f.clock_ms += 16
 	ui.begin_build(&f.s, {
 		window_size = {f32(SIZE.x), f32(SIZE.y)}, events = events, dt = 1.0 / 60, animations = false, dpi_scale = 1,
@@ -57,7 +57,7 @@ caret_rect_is_where_the_caret_is_drawn :: proc(t: ^testing.T) {
 	defer sync.mutex_unlock(&lock)
 	f := new(Dfx)
 	defer free(f)
-	if !render.init_offscreen(&f.r, SIZE, warp = true) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !render.init_offscreen(&f.r, SIZE, software = true) { testing.fail_now(t, "no software device") }
 	font.init(&f.fonts)
 	ok: bool
 	f.ui_font, ok = font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)

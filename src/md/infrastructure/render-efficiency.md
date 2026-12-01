@@ -3,6 +3,8 @@
 The renderer (`src/render`, `src/draw`) already draws every shape from one quad with its distance computed per pixel
 (`rect.wgsl`, `rect.hlsl`), text from its outlines (Slug), only what changed (`draw/damage.odin`), and keeps filter
 results across frames (`draw/layer_cache.odin`). This file plans the next seven steps and records what each one found.
+The files and measurements it names for "WebGPU" are those of the wgpu backend, which the Vulkan backend replaced
+([gpu-backends.md](gpu-backends.md)).
 
 Refused: a compute pass that sorts shapes into screen tiles (Vello, Pathfinder). Real interface scenes have no
 polygon to speak of; a second rendering path for every backend costs more than it could save.

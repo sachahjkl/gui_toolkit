@@ -126,9 +126,15 @@ can_hide_windows :: proc() -> bool { return true }
 
 // Open a window. `size` is in logical pixels (96 dpi): it is scaled by the DPI of the monitor the window lands on
 // and clamped to the monitor work area (CW_USEDEFAULT can pick a non-primary monitor with another DPI).
-// `transparent`: no GDI redirection surface, for a renderer that presents with alpha (render.init `transparent`).
+// `transparent`: no GDI redirection surface, for a renderer that presents with alpha (render.init `transparent`). A Vulkan
+// build keeps it (GDI_PRESENTS): its windows are opaque.
 // `integrated_title`: the app draws the title bar (set_integrated_title); `size` is then the whole window's inside.
 // Returns nil when the system could not make the window.
+// Whether the renderer presents into the window's own surface rather than through DirectComposition: Vulkan does (its swap
+// chain is the window's; lavapipe's draws with GDI), so a window it draws keeps its GDI surface, and is opaque. The renderer
+// is chosen when the program is compiled (render.RENDER_BACKEND, the same define).
+GDI_PRESENTS :: #config(TOOLKIT_RENDER, "d3d11") == "vulkan"
+
 open_window :: proc(title: string, size: [2]int, user: rawptr = nil, on_frame: proc(user: rawptr) = nil, transparent := false, integrated_title := false) -> ^Window {
 	instance := window_class_register()
 
@@ -144,8 +150,8 @@ open_window :: proc(title: string, size: [2]int, user: rawptr = nil, on_frame: p
 	at_x, at_y := i32(win.CW_USEDEFAULT), i32(win.CW_USEDEFAULT)
 	if start := start_monitor_work_area(); start.right > start.left { at_x, at_y = start.left + WINDOW_START_OFFSET_PX, start.top + WINDOW_START_OFFSET_PX }
 	wtitle := win.utf8_to_wstring(title_shown(title), context.temp_allocator)
-	w.no_redirection = transparent
-	w.hwnd = win.CreateWindowExW(transparent ? win.WS_EX_NOREDIRECTIONBITMAP : 0, win.L(WINDOW_CLASS_NAME), wtitle, win.WS_OVERLAPPEDWINDOW,
+	w.no_redirection = transparent && !GDI_PRESENTS
+	w.hwnd = win.CreateWindowExW(w.no_redirection ? win.WS_EX_NOREDIRECTIONBITMAP : 0, win.L(WINDOW_CLASS_NAME), wtitle, win.WS_OVERLAPPEDWINDOW,
 		at_x, at_y, WINDOW_FIRST_WIDTH_PX, WINDOW_FIRST_HEIGHT_PX, nil, nil, instance, w)
 	if w.hwnd == nil {   // out of resources (USER handles, memory): no window
 		free(w)

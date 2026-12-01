@@ -4,7 +4,7 @@ package render
 // The Direct3D 11 backend: device, swap chain, DirectComposition for translucent windows, the instanced-quad pipeline,
 // textures, pooled targets, GPU timing, presentation teardown. It was split out of render.odin (which keeps the shared
 // types and the backend-agnostic procedures) so that the package builds on systems without Direct3D, where only the
-// wgpu backend is compiled. Everything here is reached through api.odin's `when USE_D3D11` dispatch, so it is never
+// Vulkan backend is compiled. Everything here is reached through api.odin's `when USE_D3D11` dispatch, so it is never
 // referenced on Linux; it names Win32, DXGI and DirectComposition freely.
 
 @(require) import "core:fmt"
@@ -19,7 +19,7 @@ package render
 
 // This whole file is the Direct3D 11 backend: it builds only when the renderer uses it (`USE_D3D11`), which on Windows
 // is the default and never the case on another system. `#+build windows` keeps it off non-Windows targets; `when
-// USE_D3D11` keeps it off a Windows build that chose another backend (-define:TOOLKIT_RENDER=wgpu or vulkan).
+// USE_D3D11` keeps it off a Windows build that chose another backend (-define:TOOLKIT_RENDER=vulkan).
 when USE_D3D11 {
 
 // `transparent`: the window shows through wherever the frame has alpha < 1 (open the window with `transparent` too).
@@ -33,9 +33,9 @@ d3d_init :: proc(r: ^Renderer, surface: platform.Surface_Handles, size: [2]int, 
 	r.space = space
 	// (device_preload.odin) No hardware device (no driver, a remote session without one): WARP, the system's software
 	// rasterizer, draws the window, slowly but whole, as the offscreen renderer does (no-graphics.md).
-	if !take_preloaded_device(r, warp = false) && !create_device(r, .HARDWARE) {
+	if !take_preloaded_device(r, software = false) && !create_device(r, .HARDWARE) {
 		if !create_device(r, .WARP) { return init_fail(r, .No_Driver, "Direct3D 11 gives no device, not even WARP") }
-		r.warp = true
+		r.software = true
 	}
 	if !create_swapchain(r) { return init_fail(r, .No_Window, "the window's swap chain cannot be made") }
 	if !init_pipeline(r) { return init_fail(r, .Failed, "the shaders cannot be made") }
@@ -240,14 +240,14 @@ d3d_destroy :: proc(r: ^Renderer) {
 }
 
 // A renderer without a window: frames are drawn into an offscreen B8G8R8A8 (sRGB) image of `size` that
-// `read_pixels` returns. For tests and image export. `warp`: the software rasterizer (deterministic, no GPU needed).
-d3d_init_offscreen :: proc(r: ^Renderer, size: [2]int, warp := false, space := Blend_Space.Linear) -> bool {
+// `read_pixels` returns. For tests and image export. `software`: the software rasterizer (deterministic, no GPU needed).
+d3d_init_offscreen :: proc(r: ^Renderer, size: [2]int, software := false, space := Blend_Space.Linear) -> bool {
 	r.size = size
 	r.space = space
-	r.warp = warp
-	if !take_preloaded_device(r, warp) && !create_device(r, warp ? .WARP : .HARDWARE) {
-		if warp || !create_device(r, .WARP) { return init_fail(r, .No_Driver, "Direct3D 11 gives no device, not even WARP") }
-		r.warp = true
+	r.software = software
+	if !take_preloaded_device(r, software) && !create_device(r, software ? .WARP : .HARDWARE) {
+		if software || !create_device(r, .WARP) { return init_fail(r, .No_Driver, "Direct3D 11 gives no device, not even WARP") }
+		r.software = true
 	}
 	if !create_offscreen_target(r) { return init_fail(r, .Failed, "the offscreen image cannot be made") }
 	if !init_pipeline(r) { return init_fail(r, .Failed, "the shaders cannot be made") }
@@ -418,7 +418,7 @@ create_device :: proc(r: ^Renderer, driver: d3d11.DRIVER_TYPE) -> bool {
 // are what DXGI documents for it, whatever its name in the user's language.
 @(private)
 d3d_adapter_info :: proc(r: ^Renderer) -> Adapter_Info {
-	info := Adapter_Info{api = "Direct3D 11", software = r.warp}
+	info := Adapter_Info{api = "Direct3D 11", software = r.software}
 	if r.device == nil { return info }
 	dev: ^dxgi.IDevice
 	if win.FAILED(r.device->QueryInterface(dxgi.IDevice_UUID, (^rawptr)(&dev))) || dev == nil { return info }
@@ -476,7 +476,7 @@ init_pipeline :: proc(r: ^Renderer) -> bool {
 	r.device->CreateDepthStencilState(&{DepthEnable = true, DepthWriteMask = .ZERO, DepthFunc = .LESS}, &r.ds_translucent)
 	d3d_app_blend_states(r)
 	d3d_app_empty_texture(r)
-	// filter passes and reduced layers: the shader makes the transparent border itself (sample_border: the same code runs on WebGPU)
+	// filter passes and reduced layers: the shader makes the transparent border itself (sample_border: the same code runs on Vulkan)
 	r.device->CreateSamplerState(&{Filter = .MIN_MAG_MIP_LINEAR, AddressU = .CLAMP, AddressV = .CLAMP, AddressW = .CLAMP}, &r.sampler_border)
 	fx_vs_code, fx_vs_blob := shader_code(.Filter_VS) or_return
 	defer shader_code_done(fx_vs_blob)

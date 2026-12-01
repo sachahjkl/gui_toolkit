@@ -313,7 +313,7 @@ async_color_glyphs :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T)
 @(test)
 kept_layer_waits_for_a_replayed_pending_glyph :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
 	r: render.Renderer
-	if !render.init_offscreen(&r, DSIZE, warp = true, space = .Srgb) { testing.fail_now(t, "no offscreen renderer") }
+	if !render.init_offscreen(&r, DSIZE, software = true, space = .Srgb) { testing.fail_now(t, "no offscreen renderer") }
 	defer render.destroy(&r)
 	f := new(Fx)
 	defer free(f)
@@ -400,7 +400,7 @@ sync_load :: proc(p: ^int) -> int { return intrinsics.atomic_load(p) }
 @(test)
 async_glyphs_in_pictures :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
 	r: render.Renderer
-	if !render.init_offscreen(&r, DSIZE, warp = true, space = .Srgb) { testing.fail_now(t, "no offscreen renderer") }
+	if !render.init_offscreen(&r, DSIZE, software = true, space = .Srgb) { testing.fail_now(t, "no offscreen renderer") }
 	defer render.destroy(&r)
 	f := new(Fx)
 	defer free(f)
@@ -450,7 +450,7 @@ async_glyphs_in_pictures :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^test
 @(test)
 kept_plane_waits_for_async_glyphs :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
 	r: render.Renderer
-	if !render.init_offscreen(&r, DSIZE, warp = true, space = .Srgb) { testing.fail_now(t, "no offscreen renderer") }
+	if !render.init_offscreen(&r, DSIZE, software = true, space = .Srgb) { testing.fail_now(t, "no offscreen renderer") }
 	defer render.destroy(&r)
 	f := new(Fx)
 	defer free(f)
@@ -494,7 +494,7 @@ DSIZE :: [2]int{320, 80}
 @(test)
 color_glyphs_drawn :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
 	r: render.Renderer
-	if !render.init_offscreen(&r, DSIZE, warp = true, space = .Srgb) { testing.fail_now(t, "no offscreen renderer") }
+	if !render.init_offscreen(&r, DSIZE, software = true, space = .Srgb) { testing.fail_now(t, "no offscreen renderer") }
 	defer render.destroy(&r)
 	f := new(Fx)
 	defer free(f)

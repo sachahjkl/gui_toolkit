@@ -347,21 +347,17 @@ close_batch :: proc(c: ^Context) {
 }
 
 // The batch an image instance of `tex` joins. t1 holds one image per batch: a different image starts a new batch (glyphs
-// and shapes do not care). On a renderer whose batches keep one address mode for their images (wgpu's GL backend:
-// render.image_wrap_splits_batches), a repeated image after a clamped one of the same texture, or the reverse, starts one
-// too: there t1's single sampler is the batch's.
+// and shapes do not care; the shader picks repeat or clamp per instance).
 @(private)
-image_batch :: proc(c: ^Context, tex: render.Texture, wrap: bool) -> ^render.Batch {
+image_batch :: proc(c: ^Context, tex: render.Texture) -> ^render.Batch {
 	b := &c.batches[len(c.batches) - 1]
-	by_wrap := render.image_wrap_splits_batches(c.renderer)
-	if b.image != tex || (by_wrap && b.image_wrap != wrap) || c.batch_has_lcd {
+	if b.image != tex || c.batch_has_lcd {
 		if (b.image != 0 || c.batch_has_lcd) && len(c.insts) > b.first {
 			close_batch(c)
 			start_batch(c)
 			b = &c.batches[len(c.batches) - 1]
 		}
 		b.image = tex
-		if by_wrap { b.image_wrap = wrap }
 	}
 	return b
 }
@@ -792,7 +788,7 @@ image_inst :: proc(c: ^Context, tex: render.Texture, dst: Rect, src: [4]f32, tin
 		inst.radii = radii
 		inst.xform = gpu_xform(c, xf)
 	}
-	image_batch(c, tex, flags & render.FLAG_TILE != 0)   // (after the cull: a picture not drawn starts no batch)
+	image_batch(c, tex)   // (after the cull: a picture not drawn starts no batch)
 	append(&c.insts, inst)
 }
 

@@ -48,7 +48,7 @@ profile_add_keeps_the_slowest_longest_first :: proc(t: ^testing.T) {
 @(test)
 frame_stats_and_gpu_profile_on_offscreen_frames :: proc(t: ^testing.T) {
 	r: Renderer
-	if !init_offscreen(&r, {64, 64}, warp = true) { return }
+	if !init_offscreen(&r, {64, 64}, software = true) { return }
 	defer destroy(&r)
 	set_gpu_profile(&r, true)
 	insts := [2]Rect_Inst{
@@ -83,13 +83,13 @@ frame_stats_and_gpu_profile_on_offscreen_frames :: proc(t: ^testing.T) {
 }
 
 @(test)
-wgpu_profile_skips_cleanly_without_timestamp_feature :: proc(t: ^testing.T) {
-	when USE_WGPU {
+profile_skips_cleanly_without_timestamp_feature :: proc(t: ^testing.T) {
+	when USE_VULKAN {
 		r: Renderer
-		if !init_offscreen(&r, {32, 32}, warp = true) { return }
+		if !init_offscreen(&r, {32, 32}, software = true) { return }
 		defer destroy(&r)
-		// Simulate an adapter lacking TimestampQuery: profiling must not issue invalid commands or drop the frame.
-		r.wg.can_timestamp = false
+		// Simulate a queue without timestamps: profiling must not issue invalid commands or drop the frame.
+		r.vk.can_timestamp = false
 		set_gpu_profile(&r, true)
 		insts := [1]Rect_Inst{{dst = {0, 0, 32, 32}, colors = {{0, 0, 1, 1}, {0, 0, 1, 1}, {0, 0, 1, 1}, {0, 0, 1, 1}}, soft = 1, use_tex = KIND_SHAPE, tex_size = 1}}
 		batches := [1]Batch{{clip = {0, 0, 32, 32}, first = 0, count = 1}}

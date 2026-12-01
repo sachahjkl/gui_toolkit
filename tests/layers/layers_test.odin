@@ -23,7 +23,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx, space: render.Blend_Space) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = space) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true
 }
@@ -61,7 +61,7 @@ BLUE :: draw.Color{0, 0, 1, 1}
 group_opacity_hides_overlaps :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		two :: proc(dc: ^draw.Context) {
 			draw.rect(dc, {{8, 8}, {40, 40}}, RED)
@@ -106,7 +106,7 @@ group_opacity_hides_overlaps :: proc(t: ^testing.T) {
 layers_nest_and_follow_transforms_and_clips :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		ref := frame(&f, proc(dc: ^draw.Context) {
 			draw.push_transform(dc, draw.affine_around(draw.affine_rotate(0.08), {32, 32}))
@@ -147,7 +147,7 @@ layers_nest_and_follow_transforms_and_clips :: proc(t: ^testing.T) {
 circular_corners_override_the_squircle :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		disc :: proc(dc: ^draw.Context) {
 			draw.rect(dc, {{0, 0}, {64, 64}}, RED, 32)
@@ -178,7 +178,7 @@ circular_corners_override_the_squircle :: proc(t: ^testing.T) {
 empty_layer_falls_back :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		img := frame(&f, proc(dc: ^draw.Context) {
 			draw.push_layer(dc, {{100, 100}, {120, 120}}, 0.5)   // outside the frame: no target, plain alpha
@@ -196,7 +196,7 @@ empty_layer_falls_back :: proc(t: ^testing.T) {
 offscreen_draw_and_read_back :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		@(static) id: render.Readback_Id
 		img := frame(&f, proc(dc: ^draw.Context) {
@@ -234,7 +234,7 @@ offscreen_draw_and_read_back :: proc(t: ^testing.T) {
 @(test)
 a_blend_composite_after_a_filter_pass_replaces :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	WHOLE :: draw.Rect{{0, 0}, {f32(SIZE.x), f32(SIZE.y)}}
 	draw.begin_frame(&f.dc, {f32(SIZE.x), f32(SIZE.y)})
@@ -257,7 +257,7 @@ a_blend_composite_after_a_filter_pass_replaces :: proc(t: ^testing.T) {
 @(test)
 kept_targets_count_as_the_pool_counts_them :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	draw.begin_frame(&f.dc, {f32(SIZE.x), f32(SIZE.y)})
 	render.frame_begin(&f.r, {1, 1, 1, 1})
@@ -276,7 +276,7 @@ kept_targets_count_as_the_pool_counts_them :: proc(t: ^testing.T) {
 @(test)
 a_context_leaves_no_texture_behind :: proc(t: ^testing.T) {
 	r: render.Renderer
-	if !render.init_offscreen(&r, SIZE, warp = true) { testing.fail_now(t, "no device (WARP)") }
+	if !render.init_offscreen(&r, SIZE, software = true) { testing.fail_now(t, "no software device") }
 	defer render.destroy(&r)
 	fonts: font.State
 	before := render.texture_memory(&r).count
@@ -291,7 +291,7 @@ a_context_leaves_no_texture_behind :: proc(t: ^testing.T) {
 @(test)
 an_offscreen_target_left_open_ends_with_the_frame :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	frame(&f, proc(dc: ^draw.Context) {
 		if !draw.offscreen_begin(dc, {8, 8}) { return }
@@ -305,7 +305,7 @@ an_offscreen_target_left_open_ends_with_the_frame :: proc(t: ^testing.T) {
 @(test)
 a_plane_left_open_in_a_picture_ends_with_it :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	frame(&f, proc(dc: ^draw.Context) {
 		@(static) pic: draw.Picture
@@ -322,7 +322,7 @@ a_plane_left_open_in_a_picture_ends_with_it :: proc(t: ^testing.T) {
 @(test)
 a_device_loss_leaves_the_readbacks_of_another_renderer :: proc(t: ^testing.T) {
 	a, b: Fx
-	if !open(&a, .Linear) || !open(&b, .Linear) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&a, .Linear) || !open(&b, .Linear) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&a.dc); render.destroy(&a.r); draw.destroy(&b.dc); render.destroy(&b.r) }
 	@(static) id: render.Readback_Id
 	frame(&a, proc(dc: ^draw.Context) {
@@ -369,7 +369,7 @@ the_readback_table_is_not_its_first_writers :: proc(t: ^testing.T) {
 @(test)
 a_second_end_frame_submits_nothing :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	draw.begin_frame(&f.dc, {f32(SIZE.x), f32(SIZE.y)})
 	render.frame_begin(&f.r, {1, 1, 1, 1})
@@ -385,7 +385,7 @@ a_second_end_frame_submits_nothing :: proc(t: ^testing.T) {
 @(test)
 pops_stop_at_the_root :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	img := frame(&f, proc(dc: ^draw.Context) {
 		draw.pop_clip(dc)
@@ -403,7 +403,7 @@ pops_stop_at_the_root :: proc(t: ^testing.T) {
 @(test)
 a_layer_owns_its_stacks :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	img := frame(&f, proc(dc: ^draw.Context) {
 		draw.push_clip(dc, {{0, 0}, {32, 64}})
@@ -430,7 +430,7 @@ a_layer_owns_its_stacks :: proc(t: ^testing.T) {
 @(test)
 a_layer_left_open_in_a_plane_ends_with_it :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	img := frame(&f, proc(dc: ^draw.Context) {
 		_ = draw.push_plane(dc, {{0, 0}, {64, 64}}, 1)
@@ -447,7 +447,7 @@ a_layer_left_open_in_a_plane_ends_with_it :: proc(t: ^testing.T) {
 @(test)
 a_layer_and_a_plane_left_open_end_with_the_frame :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	_ = frame(&f, proc(dc: ^draw.Context) {
 		_ = draw.push_plane(dc, {{0, 0}, {64, 64}}, 1)
@@ -466,7 +466,7 @@ a_layer_and_a_plane_left_open_end_with_the_frame :: proc(t: ^testing.T) {
 @(test)
 a_plane_left_open_in_a_layer_ends_with_it :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	img := frame(&f, proc(dc: ^draw.Context) {
 		draw.push_layer(dc, {{0, 0}, {64, 64}}, 1)
@@ -484,7 +484,7 @@ a_plane_left_open_in_a_layer_ends_with_it :: proc(t: ^testing.T) {
 @(test)
 a_recording_cannot_close_the_frames_plane :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	img := frame(&f, proc(dc: ^draw.Context) {
 		@(static) pic: draw.Picture
@@ -503,7 +503,7 @@ a_recording_cannot_close_the_frames_plane :: proc(t: ^testing.T) {
 @(test)
 a_plane_of_a_recording_has_no_frame :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	@(static) ok: bool
 	_ = frame(&f, proc(dc: ^draw.Context) {
@@ -522,7 +522,7 @@ a_plane_of_a_recording_has_no_frame :: proc(t: ^testing.T) {
 @(test)
 a_context_destroyed_while_recording_leaves_nothing :: proc(t: ^testing.T) {
 	r: render.Renderer
-	if !render.init_offscreen(&r, SIZE, warp = true) { testing.fail_now(t, "no device (WARP)") }
+	if !render.init_offscreen(&r, SIZE, software = true) { testing.fail_now(t, "no software device") }
 	defer render.destroy(&r)
 	fonts: font.State
 	track: mem.Tracking_Allocator
@@ -549,7 +549,7 @@ a_context_destroyed_while_recording_leaves_nothing :: proc(t: ^testing.T) {
 @(test)
 a_layer_left_open_in_an_offscreen_target_ends_with_it :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	@(static) id: render.Readback_Id
 	id = 0
@@ -568,7 +568,7 @@ a_layer_left_open_in_an_offscreen_target_ends_with_it :: proc(t: ^testing.T) {
 @(test)
 rows_outside_the_clip_make_no_instance :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 	@(static) insts: int
 	img := frame(&f, proc(dc: ^draw.Context) {

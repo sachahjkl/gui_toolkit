@@ -4,7 +4,6 @@ package render
 @(require) import "core:mem"
 import win "core:sys/windows"
 import "vendor:directx/d3d11"
-import "vendor:wgpu"
 
 // Retained data: the instances and tables of pictures (draw.Picture) live in five GPU heaps that persist from frame
 // to frame. A picture owns a range of each; it is written once when recorded (or again when re-recorded), its
@@ -32,7 +31,6 @@ Slot_Data :: struct {
 #assert(size_of(Slot_Data) == 64)
 
 Heap :: struct {
-	wbuf: wgpu.Buffer,                   // TOOLKIT_RENDER=wgpu: the buffer (vertex or storage)
 	vbuf: Vk_Buffer,                     // TOOLKIT_RENDER=vulkan: the buffer (vertex or storage), device-local
 	buf:  ^d3d11.IBuffer,
 	view: ^d3d11.IShaderResourceView,   // structured heaps
@@ -112,7 +110,7 @@ insert_free :: proc(h: ^Heap, offset, n: int) {
 }
 
 // The Direct3D heap, recovery and replay procedures below build on Windows only (they call the Direct3D device helpers
-// in render_d3d.odin); the wgpu counterparts are in wgpu_core.odin. The heap bookkeeping above (heap_alloc, heap_free,
+// in render_d3d.odin); the Vulkan counterparts are in vk_core.odin. The heap bookkeeping above (heap_alloc, heap_free,
 // insert_free) and the device-loss helpers further down are backend independent.
 when USE_D3D11 {
 
@@ -203,7 +201,6 @@ is_device_loss :: proc(hr: win.HRESULT) -> bool {
 // The device was lost (driver update, GPU reset, adapter removed): frame_begin recovers on its own; call it yourself
 // to know when it is done.
 device_lost :: proc(r: ^Renderer) -> bool {
-	when USE_WGPU { wgpu_lost_poll(r) }
 	return r.lost
 }
 
@@ -216,7 +213,7 @@ d3d_recover :: proc(r: ^Renderer) -> bool {
 	// the new device first: if there is none, the old (removed) one stays, its calls are harmless no-ops
 	old_device, old_ctx := r.device, r.ctx
 	r.device, r.ctx = nil, nil
-	driver: d3d11.DRIVER_TYPE = r.warp ? .WARP : .HARDWARE
+	driver: d3d11.DRIVER_TYPE = r.software ? .WARP : .HARDWARE
 	if fault_hit(.Create_Device) || !create_device(r, driver) {
 		r.device, r.ctx = old_device, old_ctx
 		return false

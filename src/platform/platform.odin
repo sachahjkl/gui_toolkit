@@ -308,8 +308,8 @@ window_on_destroy :: proc(w: ^Window, fn: proc(w: ^Window, user: rawptr), user: 
 }
 
 // The native handles a renderer needs to make a surface for a window, neutral across systems. The renderer reads the
-// kind and the handles that go with it and builds the right wgpu surface descriptor (SurfaceSourceWindowsHWND,
-// SurfaceSourceWaylandSurface, SurfaceSourceXCBWindow). `native_surface_handles(w)` fills it; an offscreen window has
+// kind and the handles that go with it and makes the right surface (a swap chain for an HWND, VK_KHR_wayland_surface,
+// VK_KHR_xcb_surface). `native_surface_handles(w)` fills it; an offscreen window has
 // no surface (kind = .None), and the renderer uses render.init_offscreen instead.
 Surface_Backend :: enum u8 { None, Windows, Wayland, X11 }
 

@@ -5,7 +5,7 @@ import "core:time"
 import win "core:sys/windows"
 import "../platform"
 
-// No Direct3D here: the renderer is wgpu over Vulkan.
+// No Direct3D here: the renderer is Vulkan.
 SYSTEM_DIRECT3D :: false
 
 // No QueryPerformanceCounter here: no tick.

@@ -65,8 +65,7 @@ against the same leak: one input answer left the chain one frame deeper for good
 - **A reset of the count when the queue is empty**, read from the frame statistics. The object's count cannot be read
   without taking it, and a handle from DXGI cannot be released back.
 
-## The WebGPU backend
+## The Vulkan backend
 
-wgpu-native exposes no latency object. The backend's own is a waitable timer that the backend arms after each
-present (`wgpu_present.odin`). A timer is signaled or not; it holds no count, and no surplus can build up. It uses
-`slot_taken` with the same meaning, and never has a debt.
+Vulkan has no latency object: the present mode paces the frames, and `wait_frame_slot` returns at once (`vk_present.odin`).
+It uses `slot_taken` with the same meaning, and never has a debt.

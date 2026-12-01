@@ -27,7 +27,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx, size := SIZE, space := render.Blend_Space.Srgb, settings := font.DEFAULT_SETTINGS) -> bool {
-	if !render.init_offscreen(&f.r, size, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, size, software = true, space = space) { return false }
 	st := settings
 	st.text_renderer = .Slug
 	font.init(&f.fonts, st)
@@ -140,7 +140,7 @@ cached_atlas_matches_slug_lcd_and_options :: proc(t: ^testing.T) {
 		img_cached := frame(a, sample_lines, false)
 		glyphs, slugs := count_kinds(&a.dc)
 		if !atlas_draws(&a.r, c.stripes) {
-			// (no atlas per colour stripe on this backend, render.WGPU_RECT_DUAL: the text stays Slug)
+			// (no atlas per colour stripe on this device: the text stays Slug)
 			testing.expectf(t, glyphs == 0 && slugs > 80, "%s: expected Slug only, got %d / %d", c.name, glyphs, slugs)
 			continue
 		}
@@ -451,7 +451,7 @@ text_marks_say_the_drawn_size :: proc(t: ^testing.T) {
 		// the font's bitmaps (DirectWrite)
 		b := new(Fx)
 		defer free(b)
-		if !render.init_offscreen(&b.r, SIZE, warp = true) { testing.fail_now(t, "no offscreen renderer") }
+		if !render.init_offscreen(&b.r, SIZE, software = true) { testing.fail_now(t, "no offscreen renderer") }
 		st := font.DEFAULT_SETTINGS
 		st.text_renderer = .Atlas
 		font.init(&b.fonts, st)

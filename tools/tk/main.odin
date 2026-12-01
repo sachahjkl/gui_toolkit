@@ -10,10 +10,6 @@
 //                                             pinned by SHA-256 (NAGA_LOCK_SHA256), rebuilt when build/naga/wgsl2hlsl.sources differs
 //   fetch_emoji [-dest:dir] [-unicode]        Noto Color Emoji COLR v1 (pinned by commit and SHA-256, its SVG table dropped) and OFL.txt
 //                                             -> build/emoji; -unicode: also Unicode 18.0's emoji-test.txt and emoji-data.txt
-//   fetch_wgpu [-dest:dir] [-no-dxc] [-odin:exe]
-//                                             Windows: checks the wgpu-native Odin ships (downloads it when it is not as pinned), copies
-//                                             wgpu_native.dll and puts DXC's dxcompiler.dll + dxil.dll in -dest (default build/; -no-dxc: not DXC).
-//                                             Linux: puts the static wgpu-native in Odin's vendor/wgpu/lib/wgpu-linux-x86_64-release.
 //                                             -odin: the compiler whose vendor folder it is (default: odin on the PATH)
 //   gen_lucide                                src/lucide/lucide.odin from lucide.ttf: a constant per icon, named after its glyph
 //   gen_emoji_data [-data:file]               font/emoji_data.odin from Unicode's emoji-data.txt (default build/emoji/emoji-data.txt)
@@ -52,8 +48,8 @@
 //                                             freestanding_wasm32), the examples, the tests (tools/run_tests); every step runs, then the
 //                                             failures are said
 //   desktop_tests [x11|randr|wayland]       Linux: the backends against real servers on a virtual desktop nobody sees (Xvfb and
-//                                             openbox, Xorg's dummy driver with two monitors, headless sway): tests/linux_desktop;
-//                                             -backend:vulkan: on our Vulkan backend, under its validation layer
+//                                             openbox, Xorg's dummy driver with two monitors, headless sway): tests/linux_desktop,
+//                                             under Vulkan's validation layer
 //   site_build <site> <out>                   the site as published: site_changelog, the plugin API's explorer (<out>/plugins/api/ from
 //                                             plugin-api/api.json, which must be there and valid), the skills' catalog (<out>/skills/),
 //                                             site_meta, site_docs into <out>, its
@@ -98,7 +94,6 @@ COMMANDS := []toolbox.Command {
 	{name = "build_native", usage = "[-features:text,mermaid,a11y,webp,pdf,filesearch] [-force]: the native library (native/gt) with the parts asked (none named: all of this system's) -> build/native, unless its stamp says it is up to date", checked = true, flags = {"features:", "force"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build_native(args)) }},
 	{name = "build_naga", usage = ": the WGSL to HLSL translator (tools/wgsl2hlsl) -> build/naga/wgsl2hlsl.exe, its Cargo.lock pinned", checked = true, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build_naga(args)) }},
 	{name = "fetch_emoji", usage = "[-dest:dir] [-unicode]: Noto Color Emoji COLR v1 and OFL.txt -> build/emoji; -unicode: Unicode's emoji files too", checked = true, flags = {"dest:", "unicode"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_fetch_emoji(args)) }},
-	{name = "fetch_wgpu", usage = "[-dest:dir] [-no-dxc] [-odin:exe]: wgpu-native as pinned (Windows: its DLL and DXC's; Linux: Odin's vendor library)", checked = true, flags = {"dest:", "no-dxc", "odin:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_fetch_wgpu(args)) }},
 	{name = "gen_emoji_data", usage = "[-data:file]: font/emoji_data.odin from Unicode's emoji-data.txt", checked = true, flags = {"data:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_gen_emoji_data(args)) }},
 	{name = "make_icon", usage = "-png:file -out:file: a multi-size .ico (PNG, 16 to 256 px) from the 512 px logo", checked = true, flags = {"png:", "out:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_make_icon(args)) }},
 	{name = "make_logo", usage = "[-out:file]: draws the logo, 512 px (default .project/image.png)", checked = true, flags = {"out:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_make_logo(args)) }},
@@ -128,7 +123,7 @@ COMMANDS := []toolbox.Command {
 	{name = "timeline_test", usage = "[-exe:file] [-out:dir] [-port:n] (0: a free one): the timelines of src/cdp against examples/whatsnew --headless", checked = true, flags = {"exe:", "out:", "port:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_timeline_test(args)) }},
 	{name = "doc_check", usage = "[--root folder] [--extra folder]...: the files, flags and names the documentation cites exist", run = proc(args: []string) -> cli.Exit { return toolbox.done(run_doc_check(args)) }},
 	{name = "ci", usage = ": what the CI checks on this system: odin check of every package, the examples, the tests", checked = true, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_ci(args)) }},
-	{name = "desktop_tests", usage = "[x11|randr|wayland] [-backend:vulkan]: Linux: the backends against real servers on a virtual desktop nobody sees", checked = true, positionals = -1, flags = {"backend:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_desktop_tests(args)) }},
+	{name = "desktop_tests", usage = "[x11|randr|wayland]: Linux: the backends against real servers on a virtual desktop nobody sees", checked = true, positionals = -1, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_desktop_tests(args)) }},
 	{name = "render_bench", usage = "[-only:a,b] [-scale:1|2|both] [-frames:N] [-gpu]: headless render timings, instance counts and upload bytes on showcase and synthetic scenes at 1x and 2x", run = proc(args: []string) -> cli.Exit { return toolbox.done(run_render_bench(args)) }},
 }
 
@@ -187,10 +182,6 @@ run_build_naga :: proc(args: []string) -> string { return build_naga(toolkit_roo
 
 run_fetch_emoji :: proc(args: []string) -> string {
 	return fetch_emoji({dest = toolbox.flag_value(args, "dest", join({toolkit_root(), EMOJI_DEST})), unicode = toolbox.has_flag(args, "unicode")})
-}
-
-run_fetch_wgpu :: proc(args: []string) -> string {
-	return fetch_wgpu({dest = toolbox.flag_value(args, "dest", join({toolkit_root(), "build"})), no_dxc = toolbox.has_flag(args, "no-dxc"), odin = toolbox.flag_value(args, "odin", "odin")})
 }
 
 run_gen_emoji_data :: proc(args: []string) -> string {

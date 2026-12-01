@@ -20,7 +20,7 @@ pixel_color :: proc(i: int) -> [3]u8 {
 @(test)
 a_frame_of_more_instances_than_one_buffer_holds_draws_them_all :: proc(t: ^testing.T) {
 	r: Renderer
-	if !testing.expect(t, init_offscreen(&r, PAGES_TEST_SIZE, warp = true, space = .Srgb), "init_offscreen") { return }
+	if !testing.expect(t, init_offscreen(&r, PAGES_TEST_SIZE, software = true, space = .Srgb), "init_offscreen") { return }
 	defer destroy(&r)
 	set_instance_page(&r, PAGES_TEST_PAGE)
 
@@ -56,9 +56,7 @@ a_frame_of_more_instances_than_one_buffer_holds_draws_them_all :: proc(t: ^testi
 		}
 		testing.expectf(t, wrong == 0, "%d pixels are not their rectangle's colour, the first at %d", wrong, first_wrong)
 	}
-	when USE_WGPU {
-		testing.expect_value(t, len(r.wg.inst), 6)
-	} else when USE_VULKAN {
+	when USE_VULKAN {
 		// (one ring holds the frame's instances: a page is a draw's reach, 2 draws for the first batch, 5 for the second)
 		testing.expect_value(t, r.stats.draw_calls, 7)
 	} else {
@@ -75,7 +73,7 @@ page_run_cuts_a_draw_where_its_pages_end :: proc(t: ^testing.T) {
 	testing.expect_value(t, [3]int{p, at, n}, [3]int{5, 0, 12})
 	testing.expect_value(t, pages_for(512, 100), 6)
 	testing.expect_value(t, pages_for(0, 100), 0)
-	// the device's largest buffer of WebGPU's defaults (256 MiB): the frame that ended plume held 2.87 million instances
+	// a device's largest buffer of 256 MiB (WebGPU's default, where it ended): the frame that ended plume held 2.87 million instances
 	testing.expect_value(t, elements_within(256 << 20, size_of(Rect_Inst)), 1_864_135)
 	testing.expect_value(t, pages_for(413_634_096 / size_of(Rect_Inst), elements_within(256 << 20, size_of(Rect_Inst))), 2)
 }

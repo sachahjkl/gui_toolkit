@@ -9,11 +9,9 @@ RENDER_FAULTS :: #config(TOOLKIT_RENDER_FAULTS, false)
 Fault :: enum {
 	Create_Buffer,    // Direct3D 11: the instance buffer and the frame's tables refused
 	Map,              // Direct3D 11: a dynamic buffer of the frame not mapped
-	Capture_Map,      // WebGPU: capture_poll's map answers Failed
-	Capture_Map_Late, // WebGPU: capture_poll's map is held back until fault_capture_map_answer
 	Create_Device,    // recover: no device can be had
 	Create_Swapchain, // Direct3D 11: a window's swap chain refused
-	Acquire,          // WebGPU: the surface has no texture to give (a hidden window)
+	Acquire,          // Vulkan: the swap chain has no image to give (a hidden window)
 	Recreate_Texture, // recover: a texture cannot be made again
 	Damage_Clear,     // the texture that clears a region refused
 	Resize_Buffers,   // Direct3D 11: ResizeBuffers says the device is gone

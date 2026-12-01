@@ -1,6 +1,6 @@
 // What the system does not fail on demand, forced (render/faults.odin):
 //   odin test tests/lifecycle -collection:gt=src -vet -define:TOOLKIT_RENDER_FAULTS=true
-//   odin test tests/lifecycle -collection:gt=src -vet -define:TOOLKIT_RENDER_FAULTS=true -define:TOOLKIT_RENDER=wgpu
+//   odin test tests/lifecycle -collection:gt=src -vet -define:TOOLKIT_RENDER_FAULTS=true
 package lifecycle_test
 
 @(require) import "core:testing"
@@ -22,7 +22,7 @@ Ffx :: struct {
 
 @(private = "file")
 fopen :: proc(f: ^Ffx) -> bool {
-	if !render.init_offscreen(&f.r, FSIZE, warp = true) { return false }
+	if !render.init_offscreen(&f.r, FSIZE, software = true) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true
 }
@@ -70,7 +70,7 @@ each_call_fails :: proc(t: ^testing.T, kind: render.Fault, least: int) {
 	calls := 0
 	for skip in 0 ..< 32 {
 		f: Ffx
-		if !fopen(&f) { testing.fail_now(t, "no device (WARP)") }
+		if !fopen(&f) { testing.fail_now(t, "no software device") }
 		defer fclose(&f)
 		render.fault_arm(kind, skip)
 		rich_frame(&f)
@@ -90,64 +90,5 @@ a_buffer_refused_ends_the_frame :: proc(t: ^testing.T) { each_call_fails(t, .Cre
 a_buffer_not_mapped_ends_the_frame :: proc(t: ^testing.T) { each_call_fails(t, .Map, 6) }
 
 }   // when render.USE_D3D11
-
-when render.USE_WGPU {
-
-@(private = "file")
-fplain_frame :: proc(f: ^Ffx) {
-	render.frame_begin(&f.r, {1, 0, 0, 1})
-	draw.begin_frame(&f.dc, {f32(FSIZE.x), f32(FSIZE.y)})
-	draw.end_frame(&f.dc)
-	render.frame_end(&f.r)
-}
-
-@(private = "file")
-capture_result :: proc(f: ^Ffx) -> render.Capture_Status {
-	for _ in 0 ..< 400 {
-		_, _, status := render.capture_poll(&f.r, context.temp_allocator)
-		if status != .Pending { return status }
-		time.sleep(5 * time.Millisecond)
-	}
-	return .Pending
-}
-
-// The map of a capture fails: the capture says so, and the next one is good.
-@(test)
-a_capture_map_that_fails_says_so :: proc(t: ^testing.T) {
-	f: Ffx
-	if !fopen(&f) { testing.fail_now(t, "no device (WARP)") }
-	defer fclose(&f)
-	render.fault_arm(.Capture_Map)
-	render.capture_request(&f.r)
-	fplain_frame(&f)
-	testing.expect_value(t, capture_result(&f), render.Capture_Status.Failed)
-	testing.expect_value(t, render.fault_fired(.Capture_Map), 1)
-	render.capture_request(&f.r)
-	fplain_frame(&f)
-	testing.expect_value(t, capture_result(&f), render.Capture_Status.Ready)
-}
-
-// The callback of a map cancelled comes while the next capture is on its way: it says nothing about that one.
-@(test)
-a_late_callback_leaves_the_next_capture :: proc(t: ^testing.T) {
-	f: Ffx
-	if !fopen(&f) { testing.fail_now(t, "no device (WARP)") }
-	defer fclose(&f)
-	render.fault_arm(.Capture_Map_Late)
-	render.capture_request(&f.r)
-	fplain_frame(&f)
-	_, _, first := render.capture_poll(&f.r, context.temp_allocator)
-	testing.expect_value(t, first, render.Capture_Status.Pending)
-	testing.expect_value(t, render.fault_fired(.Capture_Map_Late), 1)
-	render.capture_cancel(&f.r)
-	render.capture_request(&f.r)
-	fplain_frame(&f)
-	_, _, second := render.capture_poll(&f.r, context.temp_allocator)   // (an offscreen frame waits for the device: it may be ready at once)
-	render.fault_capture_map_answer()
-	if second == .Pending { second = capture_result(&f) }
-	testing.expect_value(t, second, render.Capture_Status.Ready)
-}
-
-}   // when render.USE_WGPU
 
 }   // when render.RENDER_FAULTS

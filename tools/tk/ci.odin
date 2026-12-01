@@ -141,10 +141,9 @@ build_program :: proc(root, folder, name: string, debug: bool, devtools: bool, e
 }
 
 // ci: what the CI checks on this system, every step run whatever an earlier one said, then the failures. odin check -vet of every
-// package and of every tool under tools/ (Linux: for Linux, with the native text backend, and for Windows), the render package on
-// the Vulkan backend, gt:js's packages
-// for freestanding_wasm32, doc_check, the CI's examples built, and the tests of tools/run_tests (its list
-// says which run here; Linux's pixels: Vulkan's software rasterizer).
+// package and of every tool under tools/ (Linux: for Linux, with the native text backend, and for Windows), Windows' render,
+// platform and host packages on the Vulkan backend, gt:js's packages for freestanding_wasm32, doc_check, the CI's examples built, and the tests of
+// tools/run_tests (its list says which run here; Linux's pixels: lavapipe, Mesa's software Vulkan, under the validation layer).
 run_ci :: proc(args: []string) -> string {
 	root := toolkit_root()
 	failed := make([dynamic]string, context.temp_allocator)
@@ -163,22 +162,20 @@ run_ci :: proc(args: []string) -> string {
 			append(&failed, fmt.tprintf("check %s", p))
 		}
 	}
-	// (the Vulkan backend, which no default build compiles: its files and its branches in the shared ones)
-	{
-		cmd := make([dynamic]string, context.temp_allocator)
-		append(&cmd, "odin", "check", join({root, "src", "render"}), "-no-entry-point", "-vet", "-define:TOOLKIT_RENDER=vulkan")
-		if toolbox.run(cmd[:]) {
-			fmt.println("check ok   render (vulkan)")
+	// (Windows' Vulkan backend, which its default build does not compile: its files, its branches in the shared ones, and the
+	// platform's windows that keep their GDI surface for it; checked for Windows from every system)
+	for p in ([?]string{"render", "platform", "host"}) {
+		if toolbox.odin_check(join({root, "src", p}), "windows_amd64", {"-no-entry-point", "-define:TOOLKIT_RENDER=vulkan"}) {
+			fmt.printfln("check ok   %s (windows, vulkan)", p)
 		} else {
-			fmt.println("check FAIL render (vulkan)")
-			append(&failed, "check render (vulkan)")
+			fmt.printfln("check FAIL %s (windows, vulkan)", p)
+			append(&failed, fmt.tprintf("check %s (windows, vulkan)", p))
 		}
 	}
 	when ODIN_OS != .Windows {
 		// (the Windows code, which only a Windows job compiled before: every package checked for it from here)
-		scratch := join({root, toolbox.CHECK_ROOT_DEFAULT})
 		for p in packages {
-			if toolbox.odin_check(join({root, "src", p}), "windows_amd64", {"-no-entry-point"}, scratch) {
+			if toolbox.odin_check(join({root, "src", p}), "windows_amd64", {"-no-entry-point"}) {
 				fmt.printfln("check ok   %s (windows)", p)
 			} else {
 				fmt.printfln("check FAIL %s (windows)", p)
@@ -189,7 +186,7 @@ run_ci :: proc(args: []string) -> string {
 	// (Wren builds gt:js into its engine's image for wasm32: without this a change to config, fsx, i18n or base, which
 	// gt:js imports, breaks Wren's image and no check of the toolkit sees it)
 	for p in JS_WASM_PACKAGES {
-		if toolbox.odin_check(join({root, "src", p}), "freestanding_wasm32", {"-no-entry-point"}, join({root, toolbox.CHECK_ROOT_DEFAULT})) {
+		if toolbox.odin_check(join({root, "src", p}), "freestanding_wasm32", {"-no-entry-point"}) {
 			fmt.printfln("check ok   %s (wasm32)", p)
 		} else {
 			fmt.printfln("check FAIL %s (wasm32)", p)
@@ -210,7 +207,7 @@ run_ci :: proc(args: []string) -> string {
 			}
 		}
 		when ODIN_OS != .Windows {
-			if toolbox.odin_check(path, "windows_amd64", tool_check_flags(t.name, root), join({root, toolbox.CHECK_ROOT_DEFAULT})) {
+			if toolbox.odin_check(path, "windows_amd64", tool_check_flags(t.name, root)) {
 				fmt.printfln("check ok   tools/%s (windows)", t.name)
 			} else {
 				fmt.printfln("check FAIL tools/%s (windows)", t.name)
@@ -246,7 +243,7 @@ run_ci :: proc(args: []string) -> string {
 		if why := build_app(root, a, false); why != "" { append(&failed, why) }
 		// (the other systems' build of a shipped program, checked from here: run_tests -check reads no apps/)
 		other := "linux_amd64" when ODIN_OS == .Windows else "windows_amd64"
-		if toolbox.odin_check(join({root, "apps", a}), other, {gt_collection(root)}, join({root, toolbox.CHECK_ROOT_DEFAULT})) {
+		if toolbox.odin_check(join({root, "apps", a}), other, {gt_collection(root)}) {
 			fmt.printfln("check ok   apps/%s (%s)", a, other)
 		} else {
 			fmt.printfln("check FAIL apps/%s (%s)", a, other)

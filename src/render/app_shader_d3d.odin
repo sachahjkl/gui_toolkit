@@ -9,7 +9,7 @@ package render
 
 // Direct3D 11 side of application shaders (app_shader.odin has the shared types and the create / destroy bookkeeping):
 // compiling the HLSL naga wrote, the pixel shaders, the per-mode blend states, the draw and the empty texture. Built
-// only for the Direct3D backend (`USE_D3D11`); the wgpu side is wgpu_app.odin.
+// only for the Direct3D backend (`USE_D3D11`); the Vulkan side is vk_app.odin.
 when USE_D3D11 {
 
 // Compiles the pixel shader of an application module from the HLSL naga wrote for it (tools/shaders). The bytes are in `allocator`.

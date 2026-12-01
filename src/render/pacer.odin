@@ -67,7 +67,7 @@ pace_frame :: proc(p: ^Pacer, r: ^Renderer, w: ^platform.Window, idled := false,
 		at_once, latency = d.present_at_once, d.latency
 		if d.just_in_time { p.just_in_time += 1 }
 		if d.just_in_time_late { p.just_in_time_late += 1 }
-		// wait_frame_slot pumps and timestamps input during the latency wait on Windows, and avoids acquiring a wgpu
+		// wait_frame_slot pumps and timestamps input during the latency wait on Windows, and avoids acquiring a
 		// swap chain image before wait_slot sleeps for the JIT window on Linux.
 		if d.wait_swap_chain && !p.slot_held { p.slot_held = wait_frame_slot(r, w) }
 		// No frame before its slot: on a screen that does not hold the app back, a 1 kHz mouse made 430 frames a second. After

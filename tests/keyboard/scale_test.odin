@@ -55,7 +55,7 @@ sizes_follow_the_scale :: proc(t: ^testing.T) {
 	defer sync.mutex_unlock(&lock)
 	f := new(Sx)
 	defer free(f)
-	if !testing.expect(t, render.init_offscreen(&f.r, SIZE, warp = true), "WARP") { return }
+	if !testing.expect(t, render.init_offscreen(&f.r, SIZE, software = true), "a software device") { return }
 	font.init(&f.fonts)
 	f.ui_font, _ = font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)
 	draw.init(&f.dc, &f.r, &f.fonts)

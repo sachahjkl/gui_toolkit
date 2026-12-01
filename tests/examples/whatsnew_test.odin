@@ -62,7 +62,7 @@ import "gt:ui"
 PAGES := [][2]string{
 	{"pacing", "1  Frame pacing"}, {"lazy", "2  Lazy column"}, {"warning", "3  Layout warnings"}, {"emboss", "4  Emboss"},
 	{"rich", "5  Rich text"}, {"merge", "6  next_merge"}, {"wheel", "7  Wheel"}, {"find", "8  Find"},
-	{"smooth", "9  Smooth"}, {"box_at", "10  box_at"}, {"webgpu", "11  WebGPU"}, {"tests", "12  Test guard"},
+	{"smooth", "9  Smooth"}, {"box_at", "10  box_at"}, {"vulkan", "11  Vulkan"}, {"tests", "12  Test guard"},
 }
 
 // The application and its server.

@@ -154,7 +154,7 @@ f64_flag :: proc(args: []string, name: string, default: f64) -> (x: f64, why: st
 }
 
 // The line as it was typed. PowerShell 7 passes `-name:value` to a program as two arguments, `-name:` and `value`, once a
-// `--` came before it on the line (`odin run tools/run_tests -- -backend:wgpu`; odin passes on what it gets): each `-name:`
+// `--` came before it on the line (`odin run tools/run_tests -- -check:windows_amd64`; odin passes on what it gets): each `-name:`
 // followed by a value is joined back into `-name:value` (allocated when joined).
 args_joined :: proc(given: []string, allocator := context.allocator) -> []string {
 	out := make([dynamic]string, 0, len(given), allocator)

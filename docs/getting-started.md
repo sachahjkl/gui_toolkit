@@ -8,7 +8,7 @@ PowerShell 5.1).
 
 | What | Version | Needed for |
 |---|---|---|
-| Windows 10 or 11 x64, or Linux x64 | | Windows: Win32, Direct3D 11 by default. Linux: X11 or Wayland, WebGPU over Vulkan, or OpenGL without a Vulkan driver (`tools/tk fetch_wgpu`), Rust for the text library (the native text backend, `FONT_BACKEND`'s default off Windows). No macOS backend. |
+| Windows 10 or 11 x64, or Linux x64 | | Windows: Win32, Direct3D 11 by default. Linux: X11 or Wayland, Vulkan 1.3 (a GPU's driver, or Mesa's lavapipe without one), Rust for the text library (the native text backend, `FONT_BACKEND`'s default off Windows). No macOS renderer. |
 | [Odin](https://github.com/odin-lang/Odin/releases/tag/dev-2026-11) | **`dev-2026-11`** (`odin version` says `dev-2026-11-nightly:9a69916`) | everything. The CI pins this archive by SHA-256 (`.github/actions/setup-odin/action.yml`); another nightly may not build the toolkit |
 | MSVC: Visual Studio 2022 or its Build Tools, workload "Desktop development with C++" (MSVC x64 and a Windows 10/11 SDK) | | Odin links with `link.exe` and finds it by itself (no developer prompt needed); `rc.exe` for an exe icon (`-resource:`) |
 | PowerShell 5.1 or 7 | | the scripts of `tools\` |
@@ -185,8 +185,8 @@ render.set_fixed_surface(&r, platform.monitor_size(win))
 It stays opaque as long as the frame is (`render.frame_begin` with an alpha of 1): such a frame is presented with its
 alpha ignored, so the desktop never shows through it. A clear of alpha < 1 (a translucent theme's background) makes the
 window translucent again, at that frame; the renderer remakes its swap chain by itself. Colours in the linear blend space are
-then held in 16-bit floats, twice the memory of the ordinary swap chain, for buffers of the screen's size. WebGPU has no fixed
-surface (`set_fixed_surface` returns false), so the recipe does not help there ([webgpu.md](webgpu.md)).
+then held in 16-bit floats, twice the memory of the ordinary swap chain, for buffers of the screen's size. Vulkan has no fixed
+surface (`set_fixed_surface` returns false): its swap chain is made again at each size.
 `tools/resize_probe` checks a program from outside: it resizes the window and reads where a column of fixed width ends.
 
 The widgets are calls in `build` (`ui.label`, `ui.button(...).clicked`, `ui.line_edit`, `if ui.row() { ... }`):
@@ -244,26 +244,23 @@ above.
 
 | Define | Values | What it needs |
 |---|---|---|
-| `TOOLKIT_RENDER` | `d3d11` (default), `wgpu`, `vulkan` (offscreen only so far: [rendering.md](rendering.md)) | wgpu: `odin run libs/gui_toolkit/tools/tk -- fetch_wgpu "-dest:build"` once (checks the `wgpu_native` library Odin ships, puts DXC's `dxcompiler.dll` + `dxil.dll` next to the exe; without them shaders compile with FXC, about 2.5 s more at start). Ship the DLLs of `build\` with the exe |
+| `TOOLKIT_RENDER` | `d3d11` (Windows' default), `vulkan` (every other system's; on Windows its windows are opaque: [rendering.md](rendering.md)) | a Vulkan 1.3 driver at run time |
 | `FONT_BACKEND` | `dwrite` (the default, Windows only), `native` (required on Linux: without it no text is shaped) | native: `odin run libs/gui_toolkit/tools/tk -- build_native -features:text` (cargo, about 45 s the first time) -> `libs\gui_toolkit\build\native\gt_native.lib` |
 | `A11Y_ACCESSKIT` | `false` (default), `true` | `odin run libs/gui_toolkit/tools/tk -- build_native -features:a11y` (cargo, about 20 s) -> `libs\gui_toolkit\build\native\gt_native.lib` |
 | `FONT_TEXT_RENDERER` | `atlas` (default on Windows), `slug` (default elsewhere, the only one there) | nothing (Slug: glyphs drawn from their outlines on the GPU; also per `font.State` at run time) |
-| `TOOLKIT_WGPU_DX12_COMPILER` | `auto` (default), `dxc`, `fxc` | |
 | `TOOLKIT_DEVTOOLS` | `true` in a `-debug` build and a test, else `false` | `true`: the CDP endpoint of `devtools.start_from_env` in a release build ([devtools.md](devtools.md)) |
 | `LUCIDE_SUBSET` | `""` (default: the whole Lucide font), an absolute path | the program's icons only, made by `toolbox.lucide_subset` ([lucide.md](lucide.md)) |
 | `FONT_EMBED_FALLBACK` | `true` (default), `false` | `false`: no Roboto or Paper Mono compiled in; only for a program that loads its fonts itself |
 
 What each costs in the executable: [builds.md](builds.md). A program's tool declares them once in `toolbox.Project.features`.
 
-The three commands of `tools/tk` are independent (any order; each does nothing when its output is current: a `STAMP` file next to it).
+The commands of `tools/tk` are independent (any order; each does nothing when its output is current: a `STAMP` file next to it).
 They write into the toolkit's own `build\` folder, where its packages link them from (`foreign import
 "../build/native/gt_native.lib"`). `fetch_emoji` (the color emoji font of `tests/colr`) and `build_naga` (the WGSL
 to HLSL translator, for whoever edits the shaders) are for the toolkit's own work, not for an application.
 
-- **Render backend.** On Windows, Direct3D 11 is the default and the complete one. wgpu (WebGPU: Direct3D 12 on Windows, Vulkan on Linux, where it is
-  the only one) has the same interface and passes the same pixel tests, but no GPU canvas engine, no fixed surface and no frame
-  latency setting: [webgpu.md](webgpu.md). Choose Direct3D 11 unless
-  you need WebGPU itself.
+- **Render backend.** On Windows, Direct3D 11 is the default and the complete one. Vulkan, Linux's only one, has the same
+  interface and passes the same pixel tests, but no GPU canvas engine and no fixed surface: [rendering.md](rendering.md).
 - **Text backend.** DirectWrite is the default on Windows: system fonts, shaping, fallback. `native` (Fontations,
   HarfRust, ICU4X in Rust) needs no DirectWrite: it is the backend on Linux, and an option on Windows:
   [font-backend.md](font-backend.md), [text.md](text.md).
@@ -280,12 +277,10 @@ In the toolkit's folder (the CI runs the same: `.github/workflows/ci.yml`):
 odin test tests/flate -collection:gt=src -vet                                         # one package
 odin test tests/keyboard -collection:gt=src -vet -define:ODIN_TEST_THREADS=1           # packages that build interfaces: one test at a time
 odin run tools/run_tests                                           # every package, on a desktop of its own (needs the native libraries)
-odin run tools/run_tests -- -backend:wgpu              # the pixel tests on WebGPU (after tools/tk fetch_wgpu)
-odin run tools/run_tests -- -backend:vulkan            # the same on the Vulkan backend, lavapipe and its validation layer (nix develop)
 ```
 
-Pixel tests draw on an offscreen renderer on WARP (`render.init_offscreen(&r, size, warp = true)`: software, the same
-pixels on every machine, no window). Timing assertions only run with `GUI_PERF=1` and never in CI (`base.perf_skip`).
+Pixel tests draw on an offscreen renderer on a software device (`render.init_offscreen(&r, size, software = true)`: WARP on
+Windows, lavapipe on Linux under Vulkan's validation layer; the same pixels on every machine, no window). Timing assertions only run with `GUI_PERF=1` and never in CI (`base.perf_skip`).
 A test of your own interface uses `src/testkit/session` ([testing.md](testing.md)): an application with no window, input through the
 event path, real pixels, barriers on a state, and a clock of its own, so that the caret blink, double clicks and delays do not depend on how
 fast the machine runs.
@@ -357,8 +352,6 @@ known; a new one gets `?` until it is classified, or moved into its struct.
 - **`expect_assert` in tests**: on Windows the test runner's handling of an assertion races the system's end of the
   process; a test program can end without a word. Catch an expected assertion on a thread of your own
   (`tests/ui_robust/nested_build_test.odin`).
-- **wgpu at start-up**: without DXC's DLLs next to the exe, every shader compiles with FXC (seconds). `tools/tk
-  fetch_wgpu "-dest:<exe folder>"` puts them there.
 - **Rust libraries out of date**: after updating the submodule, run `tools/tk build_native` again (they
   rebuild only when the sources changed); an old `gt_native.lib` with new Odin code fails at link or at run time.
 - **Console output of a `-subsystem:windows` exe is lost**: redirect it, or build without the flag while developing.

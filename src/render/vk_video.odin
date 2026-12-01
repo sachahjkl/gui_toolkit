@@ -3,7 +3,7 @@ package render
 import "core:fmt"
 import vk "vendor:vulkan"
 
-// Video pictures on the Vulkan backend, as wgpu_video.odin does them: the planes come from memory (I420 / NV12, and P010 /
+// Video pictures on the Vulkan backend: the planes come from memory (I420 / NV12, and P010 /
 // I420_10 when the device samples 16-bit normalized formats), each an image kept between pictures, written through the open
 // slot's ring; video.wgsl (its SPIR-V beside the others) draws the picture into level 0 of the target in the open command
 // buffer, and the target's mips are drawn before it is next sampled. A decoder's texture (gpu_texture) is refused: no import.
@@ -42,7 +42,8 @@ vk_video_init :: proc(r: ^Renderer) -> bool {
 		{binding = 1, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
 		{binding = 2, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
 		{binding = 3, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
-		{binding = 4, descriptorType = .SAMPLER, descriptorCount = 1, stageFlags = F, pImmutableSamplers = &v.s_img},   // (bilinear, clamped: it upsamples the chroma)
+		// (bilinear, clamped: it upsamples the chroma. Pushed with the planes, not immutable: vk_make_shaders says why)
+		{binding = 4, descriptorType = .SAMPLER, descriptorCount = 1, stageFlags = F},
 	}
 	info := vk.DescriptorSetLayoutCreateInfo{sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, flags = {.PUSH_DESCRIPTOR_KHR}, bindingCount = len(bindings), pBindings = raw_data(bindings[:])}
 	if vk.CreateDescriptorSetLayout(v.device, &info, nil, &vv.dsl) == .SUCCESS {
@@ -185,9 +186,11 @@ vk_video_convert :: proc(r: ^Renderer, dst: Texture, p: Video_Picture) -> bool {
 	vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
 	constants := vk.DescriptorBufferInfo{buffer = buffer, offset = vk.DeviceSize(offset), range = size_of(Video_Constants)}
 	images := [3]vk.DescriptorImageInfo{{imageView = views[0], imageLayout = .GENERAL}, {imageView = views[1], imageLayout = .GENERAL}, {imageView = views[2], imageLayout = .GENERAL}}
-	writes := [4]vk.WriteDescriptorSet{
+	samp := vk.DescriptorImageInfo{sampler = v.s_img}
+	writes := [5]vk.WriteDescriptorSet{
 		{sType = .WRITE_DESCRIPTOR_SET, dstBinding = 0, descriptorCount = 1, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &constants},
 		vk_image_write(1, &images[0]), vk_image_write(2, &images[1]), vk_image_write(3, &images[2]),
+		vk_sampler_write(4, &samp),
 	}
 	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vv.layout, 0, len(writes), raw_data(writes[:]))
 	viewport := vk.Viewport{width = f32(extent.width), height = f32(extent.height), maxDepth = 1}

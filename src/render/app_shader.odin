@@ -5,14 +5,13 @@ import "core:encoding/hex"
 import "core:strings"
 import "vendor:directx/d3d11"
 import vk "vendor:vulkan"
-import "vendor:wgpu"
 
 // Application shaders: a fragment function the application writes in WGSL, drawn over a rounded rectangle by draw.app_shader (see
 // docs/shaders.md). The module is rect.wgsl + app.wgsl + the application's WGSL: the vertex stage, the transforms, the clips and the
-// corner shapes are the renderer's own, the application only supplies `fn app_shade(a: AppIn) -> vec4<f32>`. WebGPU compiles the
-// module as it is. Direct3D 11 needs the pixel shader as DXBC, produced offline from the same WGSL by naga and the HLSL compiler
-// (`odin run tools/shaders -- app <name> <file.wgsl> <dir>`: <dir>/<name>.dxbc and <dir>/<name>.sha256); the toolkit checks the SHA-256
-// of the module against the one the blob was built from, so a blob that is stale (the application's WGSL or the toolkit's rect.wgsl
+// corner shapes are the renderer's own, the application only supplies `fn app_shade(a: AppIn) -> vec4<f32>`. Both backends take
+// the module compiled when the program is built, from the same WGSL: Vulkan as SPIR-V written by naga, Direct3D 11 as DXBC written by
+// naga and the HLSL compiler (`odin run tools/shaders -- app <name> <file.wgsl> <dir>`); the toolkit checks the SHA-256 of the module
+// against the one the blob was built from, so a blob that is stale (the application's WGSL or the toolkit's rect.wgsl
 // changed) is refused with a message instead of drawing garbage. The vertex shader of the D3D11 pipeline is the renderer's.
 
 WGSL_APP :: #load("app.wgsl", string)
@@ -57,13 +56,6 @@ App_Draw :: struct {
 }
 
 @(private)
-App_Pipe :: struct {
-	format: wgpu.TextureFormat,
-	blend:  App_Blend,
-	pipe:   wgpu.RenderPipeline,
-}
-
-@(private)
 App_Shader_Data :: struct {
 	name:   string,   // cloned
 	wgsl:   string,
@@ -71,14 +63,12 @@ App_Shader_Data :: struct {
 	spirv:  []u8,
 	hash:   string,
 	ps:     ^d3d11.IPixelShader,
-	module: wgpu.ShaderModule,
-	pipes:  [dynamic]App_Pipe,
 	vk_module: vk.ShaderModule,
 	vk_pipes:  [dynamic]Vk_App_Pipe,
 	live:   bool,
 }
 
-// The WGSL of an application module as naga and WebGPU read it.
+// The WGSL of an application module as naga reads it.
 app_module_source :: proc(app_wgsl: string, allocator := context.allocator) -> string {
 	b := make([dynamic]u8, allocator)
 	for s in ([]string{WGSL_RECT, WGSL_APP, app_wgsl}) {
@@ -95,14 +85,13 @@ app_module_hash :: proc(app_wgsl: string, allocator := context.allocator) -> str
 	return string(hex.encode(digest, allocator))
 }
 
-// Registers an application shader. 0 when it cannot be had: the source does not compile (WebGPU: the message names the error), or
-// on Direct3D 11 the blob is missing, was built from other sources, or is refused by the device. Callers fall back to a drawing
+// Registers an application shader. 0 when it cannot be had: the blob is missing, was built from other sources, or is refused by the device. Callers fall back to a drawing
 // of their own then (draw.app_shader draws nothing for shader 0 and says so).
 create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
 	d := App_Shader_Data{name = strings.clone(desc.name), wgsl = desc.wgsl, dxbc = desc.dxbc, spirv = desc.spirv, hash = desc.hash}
 	ok: bool
-	// (the CPU stage has no device: its end makes it, wgpu_app_shaders_recreate)
-	when USE_WGPU { ok = cpu_stage_active(r) || wgpu_app_shader_make(r, &d) } else when USE_VULKAN { ok = cpu_stage_active(r) || vk_app_shader_make(r, &d) } else { ok = cpu_stage_active(r) || d3d_app_shader_make(r, &d, desc.hash) }
+	// (the CPU stage has no device: its end makes it)
+	when USE_VULKAN { ok = cpu_stage_active(r) || vk_app_shader_make(r, &d) } else { ok = cpu_stage_active(r) || d3d_app_shader_make(r, &d, desc.hash) }
 	if !ok {
 		delete(d.name)
 		return 0
@@ -119,22 +108,21 @@ create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
 	return App_Shader(len(r.apps) - 1)
 }
 
-// Can the shader be drawn now? false for 0 and for a destroyed shader, and for one the device could not remake after a loss (or, on
-// WebGPU, whose pipeline the device refused): such a handle stays reserved, and draws nothing, until destroy_app_shader; the caller
+// Can the shader be drawn now? false for 0 and for a destroyed shader, and for one the device could not remake after a loss (or whose
+// pipeline the device refused): such a handle stays reserved, and draws nothing, until destroy_app_shader; the caller
 // draws its fallback (draw.app_shader says false).
 app_shader_ready :: proc(r: ^Renderer, s: App_Shader) -> bool {
 	d := app_shader_get(r, s)
 	if d == nil { return false }
-	when USE_WGPU { return d.module != nil } else when USE_VULKAN { return d.vk_module != 0 } else { return d.ps != nil }
+	when USE_VULKAN { return d.vk_module != 0 } else { return d.ps != nil }
 }
 
 // Releases a shader of create_app_shader. The handle may be reused by a later one.
 destroy_app_shader :: proc(r: ^Renderer, s: App_Shader) {
 	if int(s) <= 0 || int(s) >= len(r.apps) || !r.apps[int(s)].live { return }
 	d := &r.apps[int(s)]
-	when USE_WGPU { wgpu_app_shader_release(r, d) } else when USE_VULKAN { vk_app_shader_release(r, d) } else { d3d_app_shader_release(d) }
+	when USE_VULKAN { vk_app_shader_release(r, d) } else { d3d_app_shader_release(d) }
 	delete(d.name)
-	delete(d.pipes)
 	d^ = {}
 }
 

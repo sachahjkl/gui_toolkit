@@ -1,14 +1,10 @@
 name: CI
 
-# Four kinds of jobs, all in parallel (a push to master gives its verdict in about 6 minutes, 12 at most):
+# Three kinds of jobs, all in parallel (a push to master gives its verdict in about 6 minutes, 12 at most):
 #   build      CHANGELOG fragments, the examples, the shaders (HLSL from WGSL, DXBC)
 #   tests      every test package (tools/run_tests: D3D11 on WARP), native text, UI Automation, on a desktop of its own
-#   linux      odin check of every package for Linux, the examples built, the tests (tk ci), the
-#              backends on a virtual desktop (tk desktop_tests)
-#   wgpu       the WebGPU backend on WARP, one test at a time: every package on a push to master or a manual run, split in
-#              eleven groups of under 4 minutes (tools/run_tests -backend:wgpu -group:ci1..ci11, a longer package in shards);
-#              a pull request runs the 'sample'
-#              group only (Slug text, video, filters and blends, layers), its full run comes with the merge into master.
+#   linux      odin check of every package for Linux and Windows, the examples built, the tests (tk ci: Vulkan on lavapipe,
+#              under the validation layer), the backends on a virtual desktop (tk desktop_tests)
 on:
   push:
     branches: [master]
@@ -156,8 +152,8 @@ jobs:
           path: build/session
           if-no-files-found: ignore
 
-  # Linux: odin check -vet of every package, the examples built (native text, Vulkan through wgpu-native), the tests that
-  # need no window (tk ci), the backends on a virtual desktop (tk desktop_tests). In the flake's development shell (nix
+  # Linux: odin check -vet of every package, the examples built (native text, Vulkan), the tests that need no window (tk ci:
+  # Vulkan on lavapipe, under the validation layer), the backends on a virtual desktop (tk desktop_tests). In the flake's development shell (nix
   # develop), as on a developer's machine: Odin, Rust, Mesa, Xorg, sway and the rest from the NixOS cache, no distribution's
   # package mirror in the way (Ubuntu's DNS failed for hours). On the runner itself: Xorg starts through sudo, sway will not
   # start as root.
@@ -211,78 +207,6 @@ jobs:
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            odin run tools/tk -vet -out:build/tk -- fetch_wgpu
-            odin run tools/tk -out:build/tk -- ci
+            odin run tools/tk -vet -out:build/tk -- ci
             XORG="sudo $(command -v Xorg)" timeout 480 odin run tools/tk -out:build/tk -- desktop_tests
           '
-
-  wgpu:
-    name: WebGPU (${{ matrix.group }})
-    runs-on: windows-2025
-    timeout-minutes: 22
-    strategy:
-      fail-fast: false
-      matrix:
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '["sample"]' || '["ci1", "ci2", "ci3", "ci4", "ci5", "ci6", "ci7", "ci8", "ci9", "ci10", "ci11"]') }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-odin
-
-      # DXC next to the test programs: wgpu compiles the shaders with it in 0.3 s instead of FXC's 2.8 s (a third of the
-      # time of a package on WARP); FXC, the fallback when the DLLs are missing, is still run on two packages (ci5)
-      - name: Cache DXC
-        uses: actions/cache@v6
-        with:
-          path: |
-            build/dxcompiler.dll
-            build/dxil.dll
-            build/dxc.version
-          key: dxc-${{ hashFiles('tools/tk/**') }}
-
-      - name: wgpu-native and DXC (tools/tk fetch_wgpu)
-        shell: pwsh
-        timeout-minutes: 4
-        run: |
-          New-Item -ItemType Directory -Force build | Out-Null
-          odin build tools/tk -vet -out:build/tk.exe
-          if ($LASTEXITCODE) { exit 1 }
-          ./build/tk.exe fetch_wgpu
-          if ($LASTEXITCODE) { exit 1 }
-
-      - name: Emoji font (for tests/colr)
-        if: matrix.group == 'ci1'
-        shell: pwsh
-        timeout-minutes: 3
-        run: |
-          ./build/tk.exe fetch_emoji -unicode
-          if ($LASTEXITCODE) { exit 1 }
-
-      - name: Build examples/smoke with the WebGPU backend
-        if: matrix.group == 'ci1' || matrix.group == 'sample'
-        shell: pwsh
-        timeout-minutes: 4
-        run: |
-          odin build examples/smoke -vet -collection:gt=src -define:TOOLKIT_RENDER=wgpu -out:build/smoke_wgpu.exe -subsystem:windows
-          if ($LASTEXITCODE) { exit 1 }
-
-      # (the same group takes twice as long from one run to the next on these shared runners: ci4 336 s then 660 s, ci2 264 s
-      # then 522 s. The bounds leave that room; a package that hangs still ends at its 600 s)
-      - name: Tests, WebGPU backend (wgpu-native over Direct3D 12 on WARP, one test at a time)
-        shell: pwsh
-        timeout-minutes: 16
-        run: New-Item -ItemType Directory -Force build | Out-Null; odin build tools/run_tests -vet -out:build/run_tests.exe; if ($LASTEXITCODE) { exit 1 }; ./build/run_tests.exe -backend:wgpu -group:${{ matrix.group }} -timeout:600
-
-      - name: Tests, WebGPU backend with FXC (no DXC)
-        if: matrix.group == 'ci5'
-        shell: pwsh
-        timeout-minutes: 4
-        run: New-Item -ItemType Directory -Force build | Out-Null; odin build tools/run_tests -vet -out:build/run_tests.exe; if ($LASTEXITCODE) { exit 1 }; ./build/run_tests.exe -backend:wgpu -define:TOOLKIT_WGPU_DX12_COMPILER=fxc -timeout:180 text shaders
-
-      - name: Logs of the WebGPU tests
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: wgpu-logs-${{ matrix.group }}
-          path: build/test_logs
-          retention-days: 7

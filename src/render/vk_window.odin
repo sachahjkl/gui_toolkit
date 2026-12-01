@@ -131,9 +131,9 @@ vk_rest_end :: proc(r: ^Renderer) -> bool {
 	when !CPU_FIRST { return true } else {
 		defer vk_validation_flush()
 		backings, inst_page := r.vk.backings, r.vk.inst_page
-		if !take_preloaded_device(r, r.warp) {
+		if !take_preloaded_device(r, r.software) {
 			r.vk = {}
-			if !vk_process_open() || !vk_create_device(r, r.warp) {
+			if !vk_process_open() || !vk_create_device(r, r.software) {
 				_, empty := vk_release_device(&r.vk, nil)
 				delete(empty)
 				r.vk = {inst_page = inst_page, backings = backings}
@@ -188,7 +188,7 @@ vk_init :: proc(r: ^Renderer, surface: platform.Surface_Handles, size: [2]int, t
 // The device made early (device_preload.odin), when it can present to this window: else it goes, and the caller makes one.
 @(private)
 vk_take_preloaded_device :: proc(r: ^Renderer, h: platform.Surface_Handles) -> bool {
-	if !take_preloaded_device(r, warp = false) { return false }
+	if !take_preloaded_device(r, software = false) { return false }
 	surface := vk_surface_from_handles(h)
 	fits := surface != 0 && r.vk.can_swapchain && vk_presents_to(&r.vk, surface)
 	if surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, surface, nil) }
@@ -220,6 +220,16 @@ vk_window_open :: proc(r: ^Renderer, h: platform.Surface_Handles) -> string {
 	v.stale = true
 	if !vk_swapchain_make(r) && v.swapchain == 0 && r.size.x > 0 && r.size.y > 0 { return "the swap chain cannot be made" }
 	return ""
+}
+
+// Whether the frame is stored in half floats: a transparent window blended in linear light, which its compositor takes with its
+// alpha (premultiplied), on a surface that offers them. A surface composited opaque (X11 and Wayland: the alpha mode is Opaque
+// there) is 8 bits a channel, as an opaque window's: in half floats a compositor that has no format without alpha for them
+// reads the alpha all the same, and what is drawn past [0, 1] (a highlight, a halo) showed as bars of white, or of the desktop
+// behind the window, where 8 bits clamp it.
+@(private)
+frame_wants_fp16 :: proc(transparent: bool, space: Blend_Space, premultiplied, surface_has_fp16: bool) -> bool {
+	return transparent && space == .Linear && premultiplied && surface_has_fp16
 }
 
 // The alpha mode of the swap chain: a see-through window's (an overlay) composites its alpha, premultiplied first; every other
@@ -270,7 +280,7 @@ vk_window_formats :: proc(r: ^Renderer) -> string {
 	premultiplied := alpha == {.PRE_MULTIPLIED}
 	// (the window shows through only where its compositor takes its alpha: is_transparent says so)
 	r.transparent = r.transparent_asked && alpha != {.OPAQUE}
-	fp16 := wgpu_wants_fp16(r.transparent, r.space, premultiplied, has_half)
+	fp16 := frame_wants_fp16(r.transparent, r.space, premultiplied, has_half)
 	vk_frame_formats(r, fp16)
 	if fp16 {
 		v.swap_format, v.swap_color = half.format, half.colorSpace
@@ -282,8 +292,8 @@ vk_window_formats :: proc(r: ^Renderer) -> string {
 	return fmt.tprintf("the surface offers no %v", v.view_format)
 }
 
-// The present mode the preferences ask for (as wgpu_pick_present_mode): no wait, a mailbox or tearing when offered; vsync, FIFO;
-// on Wayland a mailbox, which the window paces on the compositor's word (platform.frame_shown_pending), as wgpu does.
+// The present mode the preferences ask for: no wait, a mailbox or tearing when offered; vsync, FIFO;
+// on Wayland a mailbox, which the window paces on the compositor's word (platform.frame_shown_pending).
 @(private)
 vk_pick_present_mode :: proc(r: ^Renderer) -> vk.PresentModeKHR {
 	if r.present.no_wait {
@@ -402,7 +412,7 @@ vk_retired_collect :: proc(v: ^Vk_State, all := false) {
 		}
 		if !free { continue }
 		if all {
-			for f, k in ret.fences { if ret.used[k] { fv := f; vk.WaitForFences(v.device, 1, &fv, true, VK_FENCE_WAIT_NS) } }
+			for f, k in ret.fences { if ret.used[k] { fv := f; vk.WaitForFences(v.device, 1, &fv, true, vk_fence_wait_ns(v)) } }
 		}
 		for s in ret.sems { if s != 0 { vk.DestroySemaphore(v.device, s, nil) } }
 		for f in ret.fences { if f != 0 { vk.DestroyFence(v.device, f, nil) } }
@@ -486,8 +496,9 @@ vk_draw_to_swap :: proc(r: ^Renderer) {
 		vk.CmdBeginRendering(cmd, &info)
 		vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
 		src := vk.DescriptorImageInfo{imageView = v.frame.view, imageLayout = .GENERAL}
-		write := vk_image_write(0, &src)
-		vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, v.pl_mip, 0, 1, &write)
+		samp := vk.DescriptorImageInfo{sampler = v.s_img}
+		writes := [2]vk.WriteDescriptorSet{vk_image_write(0, &src), vk_sampler_write(1, &samp)}
+		vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, v.pl_mip, 0, len(writes), raw_data(writes[:]))
 		viewport := vk.Viewport{width = f32(extent.width), height = f32(extent.height), maxDepth = 1}
 		scissor := vk.Rect2D{extent = extent}
 		vk.CmdSetViewport(cmd, 0, 1, &viewport)
@@ -516,7 +527,7 @@ vk_present_fence :: proc(v: ^Vk_State, image: u32) -> vk.Fence {
 		info := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO}
 		if vk.CreateFence(v.device, &info, nil, f) != .SUCCESS { return 0 }
 	} else if v.fence_used[image] {
-		vk.WaitForFences(v.device, 1, f, true, VK_FENCE_WAIT_NS)
+		vk.WaitForFences(v.device, 1, f, true, vk_fence_wait_ns(v))
 		vk.ResetFences(v.device, 1, f)
 	}
 	v.fence_used[image] = true

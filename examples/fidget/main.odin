@@ -196,7 +196,7 @@ open :: proc(o: Open_Options) -> ^App {
 	app.integrated = slice.contains(o.args, "--integrated")
 	if o.headless {
 		app.win = platform.open_window_offscreen("gui_toolkit fidget", WINDOW_SIZE)
-		if !render.init_offscreen(&app.r, app.win.size, warp = true) { fmt.eprintln("renderer init failed"); return nil }
+		if !render.init_offscreen(&app.r, app.win.size, software = true) { fmt.eprintln("renderer init failed"); return nil }
 	} else {
 		app.win = platform.open_window("gui_toolkit fidget", WINDOW_SIZE, transparent = true, integrated_title = app.integrated)
 		// (the first frame on the CPU while the device asked for above comes: docs/rendering.md)

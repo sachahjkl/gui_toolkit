@@ -23,7 +23,7 @@
 //     frame draws the steps of the others first, by the same way (host_steps).
 //   * Every window has a composition surface whose buffers keep the size of the monitor, shown 1:1 and clipped by the window:
 //     nothing is ever stretched, and on_frame draws from inside the system's loop for as long as the border is held.
-//     (Direct3D. On WebGPU the surface follows the window: only a step drawn at once keeps the compositor from stretching
+//     (Direct3D. On Vulkan the swap chain follows the window: only a step drawn at once keeps the compositor from stretching
 //     the last picture.)
 //   * Only the first window is paced. All of them are drawn on one thread: each waiting for its own slot and its own screen,
 //     the waits would add up. The others go out as soon as they are drawn, in the rhythm of the first (`paced`).
@@ -200,7 +200,7 @@ host_open :: proc(h: ^Host, sh: ^Shared, o: Open_Options, build: proc(h: ^Host, 
 	if first {
 		// (the graphics device and its first pipelines on a thread of their own while the window opens and the font
 		// loads: the longest steps of a start, side by side. A program may have asked for it earlier: it is not asked again)
-		if render.device_preload_state() == .Not_Started { render.preload_device(warp = o.headless && !o.headless_gpu) }
+		if render.device_preload_state() == .Not_Started { render.preload_device(software = o.headless && !o.headless_gpu) }
 		font.init(&sh.fonts)
 		// (the system's light or dark, read once before any frame: a frame then reads the kept value and waits on nothing)
 		_ = platform.dark_mode_preferred()
@@ -267,7 +267,7 @@ shared_open :: proc(sh: ^Shared, w: ^platform.Window, headless, gpu, under_child
 	base.start_mark("host: interface font")
 	if headless {
 		// (the graphics card asked: init_offscreen takes the software one itself when there is none)
-		if !render.init_offscreen(&sh.r, w.size, warp = !gpu) { return .No_Renderer }
+		if !render.init_offscreen(&sh.r, w.size, software = !gpu) { return .No_Renderer }
 	} else {
 		// (the first frame on the CPU while the device comes: src/md/infrastructure/cpu-first-frames.md)
 		if !render.init_window(&sh.r, w, w.size, transparent = true, cpu_first = true, under_children = under_children) { return .No_Renderer }

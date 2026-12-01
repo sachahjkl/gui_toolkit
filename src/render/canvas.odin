@@ -119,7 +119,7 @@ canvas_texture_create :: proc(r: ^Renderer, w, h: int, target: bool, mips := tru
 	when !USE_D3D11 { return 0 } else { return d3d_canvas_texture_create(r, w, h, target, mips) }
 }
 
-// Everything below is the Direct3D 11 implementation (the wgpu backend has no 2D canvas yet: the public procedures
+// Everything below is the Direct3D 11 implementation (the Vulkan backend has no 2D canvas yet: the public procedures
 // above answer "not supported"). It is built on Windows only, behind `when USE_D3D11`.
 when USE_D3D11 {
 

@@ -24,7 +24,7 @@ Fx :: struct {
 @(private = "file")
 open :: proc(f: ^Fx, space: render.Blend_Space, size: [2]int) -> bool {
 	f.size = size
-	if !render.init_offscreen(&f.r, size, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, size, software = true, space = space) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true
 }
@@ -118,7 +118,7 @@ expect_quad :: proc(t: ^testing.T, f: ^Fx, img: []u8, what: string, tol := 3) {
 planes_in_memory_both_spaces :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space, {W, H}) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space, {W, H}) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		// I420 BT.709 limited range
 		y, _, u, v := make_planes(W, H, 0.2126, 0.0722, false, false)
@@ -139,14 +139,14 @@ planes_in_memory_both_spaces :: proc(t: ^testing.T) {
 @(test)
 crop_and_rotation :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb, {W, H}) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb, {W, H}) { testing.fail_now(t, "no software device") }
 	// a surface with 16 extra rows (green), the picture cropped out of it
 	y, uv, _, _ := make_planes(W, H, 0.2126, 0.0722, false, true, 16)
 	p := render.Video_Picture{format = .NV12, size = {W, H + 16}, crop_size = {W, H}, coeffs = .BT709, planes = {y, uv, nil}, strides = {W, W, 0}}
 	expect_quad(t, &f, convert_and_draw(&f, p), "cropped")
 	close(&f)
 	// rotated by a quarter turn clockwise: 32 x 64; the top left corner of the result is the bottom left of the picture (blue)
-	if !open(&f, .Srgb, {H, W}) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb, {H, W}) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	p.rotation = 0.25
 	img := convert_and_draw(&f, p)
@@ -156,14 +156,14 @@ crop_and_rotation :: proc(t: ^testing.T) {
 	testing.expectf(t, near(px(&f, img, H / 4, W * 3 / 4), 255, 255, 255), "90: bottom left is white: %v", px(&f, img, H / 4, W * 3 / 4))
 }
 
-// A decoder's NV12 texture of the renderer's Direct3D 11 device, sampled where it is. The WebGPU and Vulkan backends have no
+// A decoder's NV12 texture of the renderer's Direct3D 11 device, sampled where it is. The Vulkan backend has no
 // Direct3D 11 device and import no such texture: there, video_convert refuses a picture that names one (and leaves the target
 // as it was), and the same planes handed over in memory still convert.
 @(test)
 nv12_texture_of_the_device :: proc(t: ^testing.T) {
-	when render.USE_WGPU || render.USE_VULKAN {
+	when render.USE_VULKAN {
 		f: Fx
-		if !open(&f, .Srgb, {W, H}) { testing.fail_now(t, "no device (WARP)") }
+		if !open(&f, .Srgb, {W, H}) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		y, uv, _, _ := make_planes(W, H, 0.2126, 0.0722, false, true)
 		mem := render.Video_Picture{format = .NV12, size = {W, H}, crop_size = {W, H}, coeffs = .BT709, planes = {y, uv, nil}, strides = {W, W, 0}}
@@ -177,7 +177,7 @@ nv12_texture_of_the_device :: proc(t: ^testing.T) {
 	} else {
 		for space in render.Blend_Space {
 			f: Fx
-			if !open(&f, space, {W, H}) { testing.fail_now(t, "no D3D11 device (WARP)") }
+			if !open(&f, space, {W, H}) { testing.fail_now(t, "no software device") }
 			defer close(&f)
 			y, uv, _, _ := make_planes(W, H, 0.2126, 0.0722, false, true)
 			// one NV12 texture holding both planes (Y rows, then the UV rows)

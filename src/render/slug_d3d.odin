@@ -6,7 +6,7 @@ package render
 
 // The Direct3D 11 side of Slug text (slug.odin has the shared type and frame_has_slug): the pipeline, binding the glyph
 // data textures, switching shaders and splitting a batch into Slug and non-Slug runs, and the glyph textures. Built
-// only for the Direct3D backend (`USE_D3D11`); the wgpu Slug pipeline is in wgpu_frame.odin.
+// only for the Direct3D backend (`USE_D3D11`); the Vulkan Slug pipeline is vk_instance_pipeline's (vk_core.odin).
 when USE_D3D11 {
 
 // The Slug pipeline exists when the first frame that draws Slug text needs it, not at start-up: creating the shaders

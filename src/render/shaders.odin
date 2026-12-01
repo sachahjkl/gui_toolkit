@@ -5,9 +5,9 @@ import "core:encoding/hex"
 import "core:fmt"
 import "core:strings"
 
-// The shaders are written once, in WGSL (render/*.wgsl): the WebGPU backend compiles them as they are (wgpu / naga), the Direct3D 11
-// backend uses the HLSL that naga writes from them (render/shaders/*.hlsl, generated: tools/wgsl2hlsl, naga pinned exactly and by
-// Cargo.lock) compiled ahead of time to DXBC (render/shaders/*.dxbc) and embedded: compiling the shaders when the renderer starts took
+// The shaders are written once, in WGSL (render/*.wgsl), and translated when the toolkit is built by naga (tools/wgsl2hlsl, pinned
+// exactly and by Cargo.lock): the Vulkan backend uses the SPIR-V it writes (render/shaders/*.spv), the Direct3D 11 backend the HLSL
+// it writes (render/shaders/*.hlsl) compiled ahead of time to DXBC (render/shaders/*.dxbc). Both are embedded: compiling the shaders when the renderer starts took
 // about 280 ms of every launch. `odin run tools/shaders` writes the HLSL and the blobs from the WGSL; tests/shaders fails when a
 // WGSL source changed and the HLSL (its header names the SHA-256 of the sources it came from) or a blob was not written again.
 // -define:RENDER_COMPILE_SHADERS=true compiles the generated HLSL at start-up instead (while experimenting with the compiler flags).
@@ -18,11 +18,11 @@ WGSL_RECT :: #load("rect.wgsl", string)
 WGSL_FILTER :: #load("filter.wgsl", string)
 WGSL_SLUG :: #load("slug.wgsl", string)
 WGSL_VIDEO :: #load("video.wgsl", string)
-WGSL_MIP :: #load("mip.wgsl", string)   // WebGPU only: Direct3D 11 has GenerateMips
+WGSL_MIP :: #load("mip.wgsl", string)   // Vulkan only: Direct3D 11 has GenerateMips
 WGSL_CANVAS :: #load("canvas.wgsl", string)
 WGSL_DUAL_ENABLE :: #load("dual_enable.wgsl", string)
 WGSL_RECT_DUAL :: #load("rect_dual.wgsl", string)
-WGSL_SLUG_DUAL :: #load("slug_dual.wgsl", string)   // WebGPU only: on Direct3D 11 the text of the atlas has its own (rect_dual.wgsl)
+WGSL_SLUG_DUAL :: #load("slug_dual.wgsl", string)   // Vulkan only: on Direct3D 11 the text of the atlas has its own (rect_dual.wgsl)
 
 // The Direct3D 11 slots of the resources of the WGSL (group.binding = register): what naga is told when it writes the HLSL, and what
 // the backend binds (bind_main, run_pass, slug_bind_inputs). Samplers: s0 atlas (bilinear), s1 images (trilinear), s2 tiled images.
@@ -140,7 +140,7 @@ SHADERS := [Shader_Id]Shader_Desc{
 }
 
 // The SPIR-V of the Vulkan backend (vk_*.odin): each module's entry points in one file, render/shaders/<file>, written by
-// tools/shaders with naga (the same pinned translator) from the WGSL wgpu compiles for the same pipelines. Beside each, <file>.sha256
+// tools/shaders with naga (the same pinned translator) from the WGSL of the same pipelines. Beside each, <file>.sha256
 // names the SHA-256 of the WGSL it was written from (spirv_hash): tests/shaders fails when a source changed and the SPIR-V was not
 // written again. No shader compiler runs in a program.
 Spirv_Module :: enum u8 { Rect, Rect_Dual, Slug, Slug_Dual, Filter, Mip, Video }
@@ -184,4 +184,4 @@ spirv_hash :: proc(m: Spirv_Module, allocator := context.allocator) -> string {
 
 // The Direct3D compilation of these shaders (compile_hlsl, shader_compile, shader_code, shader_code_done) lives in
 // shaders_d3d.odin: it names d3d11.IBlob and is built on Windows only. The WGSL sources and the module / shader tables
-// above are shared (the wgpu backend, tools/shaders and tests/shaders read them).
+// above are shared (the Vulkan backend, tools/shaders and tests/shaders read them).

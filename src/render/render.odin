@@ -1,8 +1,8 @@
 // Package render: a 2D GPU painter. One instanced-quad pipeline (rect.wgsl) draws everything, through one of two
-// backends chosen at build time: Direct3D 11 (render_d3d.odin, frame.odin, Windows only) or WebGPU (wgpu_*.odin, every
+// backends chosen at build time: Direct3D 11 (render_d3d.odin, frame.odin, Windows only) or Vulkan (vk_*.odin, every other
 // system). This file holds the shared types (Rect_Inst, the frame description, the Renderer and Texture_Data structs)
 // and the backend-agnostic procedures (texture bookkeeping, pooled targets, the sRGB conversions, the GPU-timing and
-// presentation accessors). The backend-specific work is dispatched from api.odin by `when USE_WGPU`, `USE_VULKAN` or `USE_D3D11`.
+// presentation accessors). The backend-specific work is dispatched from api.odin by `when USE_VULKAN` or `USE_D3D11`.
 //
 // The Renderer and Texture_Data structs name Direct3D and DXGI types in some of their fields. Those types and the
 // Win32 types alongside them still compile on every system (the vendor bindings check everywhere; only linking to
@@ -18,7 +18,6 @@ import "core:time"
 import win "core:sys/windows"
 import "vendor:directx/d3d11"
 import "vendor:directx/dxgi"
-import "vendor:wgpu"
 import "../platform"
 
 // LOW_LATENCY (default on): at most one frame in flight + a waitable swap chain. The app waits for the GPU *before*
@@ -205,7 +204,6 @@ Batch :: struct {
 	first: int,
 	count: int,
 	image: Texture,       // RGBA texture of the batch's KIND_IMAGE instances (t1), 0 = none
-	image_wrap: bool,     // its images repeat (FLAG_TILE), where image_wrap_splits_batches: t1's one sampler repeats, else clamps
 	target: int,          // 0 = the frame; k > 0 = layers[k - 1] (offscreen, see Layer)
 	backdrop: Texture,    // FLAG_BLEND composites: what the target held under them (t5); the batch does not blend
 	op:    int,           // > 0: not a draw call: Frame_Data.ops[op - 1]
@@ -360,27 +358,15 @@ Frame_Data :: struct {
 }
 
 // Whether text can have a coverage per colour stripe here: the renderer's blending, for `slug` or atlas text. Direct3D 11 blends the
-// atlas (the Windows default); WebGPU blends both Slug and the coverage atlas when the device has dual-source blending.
+// atlas (the Windows default); Vulkan blends both Slug and the coverage atlas when the device has dual-source blending.
 text_subpixel_supported :: proc(r: ^Renderer, slug: bool) -> bool {
 	// (the CPU stage blends each channel by itself: cpu_raster.odin)
-	when USE_WGPU {
-		return (r.wg.can_dual && (slug || WGPU_RECT_DUAL)) || cpu_stage_active(r)
-	} else when USE_VULKAN {
-		return r.vk.can_dual
+	when USE_VULKAN {
+		return r.vk.can_dual || cpu_stage_active(r)
 	} else {
 		return !slug
 	}
 }
-
-// Whether WebGPU draws the instanced quads per colour stripe (rect_dual.wgsl). Measured on Direct3D 12 through wgpu-native
-// (WARP): its atlas text has no ink and its shapes blend apart from ps_main's; there the small text stays Slug (slug_dual).
-WGPU_RECT_DUAL :: ODIN_OS != .Windows
-
-// Whether a window's pre-warming thread makes the depth pass's pipelines, and its frames use it once they are made. Not
-// on Direct3D 12 through wgpu-native: FXC took seconds per pipeline on a CI runner and held the device the while, so
-// every capture and poll of the window waited (a test 1 s became 11 s). Windows draws with Direct3D 11 by default,
-// whose depth pass stays; an offscreen renderer still asks for it (set_depth_pass).
-WGPU_WINDOW_DEPTH :: ODIN_OS != .Windows
 
 // Failed: a device recovered could not make it again. It holds nothing and draws nothing; its owner still has the handle, so the slot
 // waits for destroy_texture.
@@ -405,10 +391,6 @@ Texture_Data :: struct {
 	unfilled: bool,       // RGBA: nothing was ever written (D3D leaves DEFAULT textures undefined): zeroed before the first draw, unless an update covering the whole texture comes first
 	space: Blend_Space,   // RGBA: how texels are stored (see create_texture_rgba)
 	unorm: bool,          // Target: 8 bits per channel (else fp16)
-	wtex:  wgpu.Texture,       // TOOLKIT_RENDER=wgpu: the texture,
-	wview: wgpu.TextureView,   // its view for sampling (every mip level; a snapshot: in the frame's blend space),
-	wrtv:  wgpu.TextureView,   // and for rendering into (Target only)
-	wformat: wgpu.TextureFormat,
 	vk:    Vk_Texture,         // TOOLKIT_RENDER=vulkan: the image and its views
 	mip_count: int,
 	canvas: u8,           // RGBA, canvas.odin: 0 not a canvas texture, else a CANVAS_TEX_* (see canvas_texture_objects)
@@ -417,8 +399,8 @@ Texture_Data :: struct {
 
 // All that is one window's: a Renderer has the one it draws to, a Surface one set aside, and surface_use exchanges the
 // two whole (`exchange`). A field that belongs to a window goes here and needs no list of its own; what all the windows
-// of a renderer share (the device, what is made on it, settings) stays in Renderer. On WebGPU the part made of wgpu
-// objects is Wgpu_Window, which moves with this.
+// of a renderer share (the device, what is made on it, settings) stays in Renderer. On Vulkan the part made of Vulkan
+// objects is Vk_Window, which moves with this.
 // Several kilobytes (Present_State's ring of 256 frames): moved through pointers, never by value (see surface_create).
 Window_Target :: struct {
 	swapchain:   ^dxgi.ISwapChain1,
@@ -436,7 +418,7 @@ Window_Target :: struct {
 	fixed_surface: bool,                  // set_fixed_surface: the buffers keep one size while the window resizes
 	surface_max: [2]int,                  // that size
 	hwnd:        win.HWND,
-	surface_handles: platform.Surface_Handles,   // the neutral native handles init was given (wgpu backend; the surface is made from them)
+	surface_handles: platform.Surface_Handles,   // the neutral native handles init was given (Vulkan; the surface is made from them)
 	transparent: bool,                    // presented through DirectComposition with premultiplied alpha
 	transparent_asked: bool,              // what init or surface_init was told: a window remade tries again what failed once
 	// the window's frames are opaque (frame_begin's clear, window_alpha.odin): a translucent window is then composed with its
@@ -547,9 +529,8 @@ Renderer :: struct {
 	                                      // without Present blocking; latency stays bounded by the latency object.
 	resize_slack: int,                    // set_resize_slack: 0 = DEFAULT_RESIZE_SLACK, < 0 = buffers of the exact size
 	corner_smoothing: f32,                // 0 = circular corners, 1 = full squircle (see set_corner_smoothing)
-	warp:        bool,                   // the device is WARP (software)
+	software:    bool,                   // the device is a software one (Direct3D 11: WARP; Vulkan: lavapipe)
 	half_float_offscreen: bool,          // init_offscreen's `half_float`: the offscreen frame in half floats, as a translucent window's
-	wg:          Wgpu_State,             // the wgpu backend (wgpu_*.odin); zero on the other backends
 	vk:          Vk_State,               // the Vulkan backend (vk_*.odin); zero on the other backends
 	cpu:         Cpu_Stage,              // the CPU stage and the CPU copies its rasteriser reads (cpu_stage.odin)
 	failure:     Init_Failure,           // why the last init failed (init_failure.odin)
@@ -606,7 +587,7 @@ srgb_decode :: proc(x: f32) -> f32 {
 }
 
 ////////////////////////////////
-// Resize bookkeeping (shared). The swap-chain / surface work itself is per backend (d3d_resize, wgpu_resize).
+// Resize bookkeeping (shared). The swap-chain / surface work itself is per backend (d3d_resize, vk_resize).
 
 DEFAULT_RESIZE_SLACK :: 256
 
@@ -777,7 +758,7 @@ Texture_Memory :: struct { glyphs, images, targets, count: int, slug: int }
 
 texture_memory :: proc(r: ^Renderer) -> (m: Texture_Memory) {
 	for td, i in r.textures {
-		if i == 0 || (td.tex == nil && td.wtex == nil && td.vk.image == 0) { continue }
+		if i == 0 || (td.tex == nil && td.vk.image == 0) { continue }
 		m.count += 1
 		switch td.kind {
 		case .None, .Failed:
@@ -908,12 +889,7 @@ acquire_pooled :: proc(r: ^Renderer, w, h: int, snapshot: bool, unorm := false, 
 	aw := min((w + TARGET_STEP - 1) / TARGET_STEP * TARGET_STEP, limit)
 	ah := min((h + TARGET_STEP - 1) / TARGET_STEP * TARGET_STEP, limit)
 	td := Texture_Data{w = aw, h = ah, size = max(aw, ah), kind = snapshot ? .Snapshot : .Target, unorm = unorm && !snapshot, mips = mips}
-	when USE_WGPU {
-		if !wgpu_target_objects(r, &td) { return 0 }
-		t := add_texture(r, td)
-		append(&r.targets, Pooled_Target{tex = t, w = aw, h = ah, snapshot = snapshot, unorm = td.unorm, mips = mips, used = true})
-		return t
-	} else when USE_VULKAN {
+	when USE_VULKAN {
 		if !vk_target_objects(r, &td) { return 0 }
 		t := add_texture(r, td)
 		append(&r.targets, Pooled_Target{tex = t, w = aw, h = ah, snapshot = snapshot, unorm = td.unorm, mips = mips, used = true})
@@ -1014,7 +990,7 @@ gpu_result :: proc(r: ^Renderer) -> (ms: f32, frame: int, ok: bool) {
 // True when the active device supports GPU timestamp queries.
 gpu_timestamps_supported :: proc(r: ^Renderer) -> bool {
 	if r == nil { return false }
-	when USE_WGPU { return r.wg.can_timestamp } else when USE_VULKAN { return r.vk.can_timestamp } else { return r.device != nil }
+	when USE_VULKAN { return r.vk.can_timestamp } else { return r.device != nil }
 }
 
 // Counts and upload traffic of the last frame_submit.
@@ -1042,8 +1018,8 @@ frame_stats :: proc(r: ^Renderer) -> Frame_Stats { return r.stats }
 // larger one is refused where the video memory is small, and its size no longer fits ByteWidth past 4 GB.
 @(private) D3D11_BUFFER_BYTES_MAX :: 128 << 20
 
-// A frame's instances go to the GPU in pages: one buffer holds at most what the device allows (wgpu-native ends the process
-// at the submit of a frame whose instance buffer passed it). The elements of `stride` bytes a buffer of `limit` bytes holds.
+// A frame's instances go to the GPU in pages: one buffer holds at most what the device allows (a buffer past it is refused, or
+// read past its end). The elements of `stride` bytes a buffer of `limit` bytes holds.
 @(private)
 elements_within :: proc(limit, stride: int) -> int { return max(limit / stride, 1) }
 
@@ -1085,7 +1061,7 @@ shrink_due :: proc(room, used: int, low: ^int) -> bool {
 @(private) CORNER_N_SMOOTHING :: 0.6
 @(private) CORNER_BOOST_SMOOTHING :: 0.25
 
-// The constant buffer of rect.wgsl (register b0), per target. Shared: both backends fill it (frame.odin, wgpu_frame.odin).
+// The constant buffer of rect.wgsl (register b0), per target. Shared: both backends fill it (frame.odin, vk_frame.odin).
 @(private)
 Globals :: struct #packed {
 	viewport_size: [2]f32,

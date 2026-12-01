@@ -6,7 +6,6 @@ package render
 import "core:os"
 import "core:sync"
 @(require) import "core:time"
-@(require) import "vendor:wgpu"
 @(require) import base "../base"
 import "../platform"
 
@@ -28,9 +27,9 @@ import "../platform"
 // The most frames of a stage: the first, and those at a size the window was given since (a tiling compositor's tile).
 CPU_STAGE_FRAMES_MAX :: 3
 
-// Off (-define:TOOLKIT_CPU_FIRST=false): no stage, no copies, no rasteriser in the program. Linux on wgpu and Vulkan (the
-// platform shows the pixels on Wayland and X11). Direct3D 11 ships precompiled .dxbc shaders and skips this stage.
-CPU_FIRST :: #config(TOOLKIT_CPU_FIRST, true) && (USE_WGPU || USE_VULKAN) && ODIN_OS == .Linux
+// Off (-define:TOOLKIT_CPU_FIRST=false): no stage, no copies, no rasteriser in the program. Linux on Vulkan (the platform
+// shows the pixels on Wayland and X11). Direct3D 11 ships precompiled .dxbc shaders and skips this stage.
+CPU_FIRST :: #config(TOOLKIT_CPU_FIRST, true) && USE_VULKAN && ODIN_OS == .Linux
 
 // What the renderer keeps on the CPU while a CPU rasteriser can read it.
 Cpu_Stage :: struct {
@@ -113,23 +112,17 @@ cpu_stage_begin :: proc(r: ^Renderer, w: ^platform.Window, surface: platform.Sur
 		r.under_children = under_children
 		if !platform.can_show_pixels(w) { return false }
 		// (a device is coming: its adapter is known in milliseconds. None: init fails now, with the no-graphics sentence
-		// of a failed host_open. GL: the window makes its own device there, and its first frame would wait for its
-		// pipelines at the start anyway, wgpu_gl_pipelines)
+		// of a failed host_open)
 		if preload_adapter_wait() != .Vulkan { return false }
 		// (what adapter_info says during the stage: the adapter that will draw)
-		when USE_VULKAN {
-			r.vk.adapter_name_len = copy(r.vk.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
-			r.vk.cpu_adapter = preload.adapter_software
-		} else {
-			r.wg.adapter_name_len = copy(r.wg.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
-			r.wg.backend_type, r.wg.cpu_adapter = preload.adapter_backend, preload.adapter_software
-		}
+		r.vk.adapter_name_len = copy(r.vk.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+		r.vk.cpu_adapter = preload.adapter_software
 		r.cpu = {active = true, window = w, init = {surface = surface, transparent = transparent, space = space}}
 		r.surface_handles = surface
 		r.size = size
 		r.transparent, r.transparent_asked = transparent, transparent
 		r.space = space
-		// (what wgpu_init_pipeline sets on a renderer's first slot: it keeps them, the slot being there)
+		// (what an init sets on a renderer's first slot: it keeps them, the slot being there)
 		append(&r.textures, Texture_Data{})
 		r.corner_smoothing = 1
 		r.blur_sigma_limit = DEFAULT_BLUR_SIGMA_LIMIT
@@ -150,56 +143,7 @@ cpu_stage_end :: proc(r: ^Renderer) -> bool {
 		if r.hidden { return false }   // (not failed: it ends once the window is back, surface_remake)
 		in_ := r.cpu.init
 		size := r.size
-		when USE_VULKAN { return vk_cpu_stage_end(r, in_, size) }
-		if !wgpu_init(r, in_.surface, size, in_.transparent, in_.space) {
-			if r.failure.error == .None { r.failure.error = .Failed }
-			wgpu_prewarm_stop(&r.wg)
-			wgpu_release_objects(r)
-			wgpu_release_device(r)
-			r.cpu.failed = true
-			fmt.eprintln("render: the graphics device did not come: the frames stay on the CPU")
-			return false
-		}
-		cpu_stage_upload(r)
-		cpu_stage_ended(r)
-		return true
-	}
-}
-
-// What the stage held, moved to the device just made: each texture's objects in its slot, with its CPU copy when it has one
-// (one written during a rest without one comes back empty: its owner uploads it again, device_generation), the heaps, the
-// application shaders. A target or a snapshot (of a rest: a stage of a start has none) goes: its owner asks for another.
-@(private)
-cpu_stage_upload :: proc(r: ^Renderer) {
-	when CPU_FIRST {
-		g := &r.wg
-		for i in 1 ..< len(r.textures) {
-			td := &r.textures[i]
-			#partial switch td.kind {
-			case .R8, .RGBA, .Slug_Curves, .Slug_Bands, .Data:
-				if !wgpu_texture_objects(r, td) { fmt.eprintln("render: texture", i, "could not be made"); td^ = {kind = .Failed}; continue }
-				if i < len(r.cpu.texels) && r.cpu.texels[i] != nil {
-					bpp := cpu_texel_bytes(td)
-					wgpu.QueueWriteTexture(g.queue, &{texture = td.wtex, mipLevel = 0, origin = {}, aspect = .All},
-						raw_data(r.cpu.texels[i]), uint(len(r.cpu.texels[i])),
-						&{offset = 0, bytesPerRow = u32(td.w * bpp), rowsPerImage = u32(td.h)}, &{u32(td.w), u32(td.h), 1})
-				}
-			case .None, .Failed:
-			case:
-				td^ = {}
-				append(&r.free_textures, Texture(i))
-			}
-		}
-		for kind in Heap_Kind {
-			h := &r.heaps[kind]
-			if h.cap == 0 { continue }
-			stride := HEAP_STRIDE[kind]
-			h.wbuf = wgpu.DeviceCreateBuffer(g.device, &{label = "retained heap", usage = wgpu_heap_usage(kind), size = u64(h.cap * stride)})
-			if h.wbuf == nil { continue }
-			data := r.cpu.heaps[kind]
-			if len(data) > 0 { wgpu.QueueWriteBuffer(g.queue, h.wbuf, 0, raw_data(data), uint(len(data))) }
-		}
-		wgpu_app_shaders_recreate(r)
+		return vk_cpu_stage_end(r, in_, size)
 	}
 }
 

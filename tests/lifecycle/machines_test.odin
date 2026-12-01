@@ -1,12 +1,11 @@
 // What the renderer's states allow, on every backend: a device lost and not had back, a window set aside, a frame that did not run.
 //   odin test tests/lifecycle -collection:gt=src -vet
-//   odin test tests/lifecycle -collection:gt=src -vet -define:TOOLKIT_RENDER=wgpu (or vulkan)
+//   odin test tests/lifecycle -collection:gt=src -vet (Linux: Vulkan; Windows: Direct3D 11, or -define:TOOLKIT_RENDER=vulkan)
 // With what the system does not fail on demand (render/faults.odin): -define:TOOLKIT_RENDER_FAULTS=true
 package lifecycle_test
 
 import "core:testing"
 import "core:time"
-import "vendor:wgpu"
 import "gt:draw"
 import "gt:platform"
 import "gt:render"
@@ -19,15 +18,15 @@ import "gt:render"
 @(private = "file") MBLUE :: draw.Color{0, 0, 1, 1}
 // How many frames a device gone may take to be noticed: the frame that finds out, the one that recovers, and some.
 @(private = "file") LOSS_FRAMES_MAX :: 8
-// Polls of a capture or a read-back, a few milliseconds apart.
-@(private = "file") POLLS_MAX :: 400
+// Polls of a capture or a read-back, a few milliseconds apart: 20 s at most (a software device on a loaded machine took past 2 s).
+@(private = "file") POLLS_MAX :: 4000
 @(private = "file") POLL_MS :: 5
 // More failures than a test can ask for: disarmed by hand.
 @(private = "file") FAULT_ALWAYS :: 1 << 20
 
 @(private = "file")
 mopen :: proc(f: ^Fx) -> bool {
-	if !render.init_offscreen(&f.r, MSIZE, warp = true) { return false }
+	if !render.init_offscreen(&f.r, MSIZE, software = true) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true
 }
@@ -88,7 +87,7 @@ mclose_to :: proc(got, want: [3]int) -> bool {
 a_surface_destroyed_in_use_gives_the_renderer_back :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
@@ -103,7 +102,7 @@ a_surface_destroyed_in_use_gives_the_renderer_back :: proc(t: ^testing.T) {
 @(test)
 a_read_back_of_a_frame_that_did_not_run_says_so :: proc(t: ^testing.T) {
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	render.frame_begin(&f.r, {0, 0, 0, 1})
 	draw.begin_frame(&f.dc, {f32(MSIZE.x), f32(MSIZE.y)})
@@ -121,10 +120,10 @@ a_read_back_of_a_frame_that_did_not_run_says_so :: proc(t: ^testing.T) {
 @(test)
 read_backs_end_with_their_renderer :: proc(t: ^testing.T) {
 	a, b: Fx
-	if !mopen(&a) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&a) { testing.fail_now(t, "no software device") }
 	id := render.readback_new(&a.r)
 	mclose(&a)
-	if !mopen(&b) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&b) { testing.fail_now(t, "no software device") }
 	defer mclose(&b)
 	_, _, status := render.readback_poll(&b.r, id, context.temp_allocator)
 	testing.expect_value(t, status, render.Capture_Status.Failed)
@@ -134,9 +133,9 @@ read_backs_end_with_their_renderer :: proc(t: ^testing.T) {
 @(test)
 a_read_back_is_of_its_renderer :: proc(t: ^testing.T) {
 	a, b: Fx
-	if !mopen(&a) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&a) { testing.fail_now(t, "no software device") }
 	defer mclose(&a)
-	if !mopen(&b) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&b) { testing.fail_now(t, "no software device") }
 	defer mclose(&b)
 	render.frame_begin(&a.r, {0, 0, 0, 1})
 	draw.begin_frame(&a.dc, {f32(MSIZE.x), f32(MSIZE.y)})
@@ -156,30 +155,11 @@ a_read_back_is_of_its_renderer :: proc(t: ^testing.T) {
 	testing.expect(t, false, "no read-back")
 }
 
-// wgpu-native reports a device gone with the reason Destroyed, whatever the cause: it is noticed, offscreen too, where no acquire can say so.
-@(test)
-a_device_gone_is_noticed :: proc(t: ^testing.T) {
-	when !render.USE_WGPU { return }
-	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
-	defer mclose(&f)
-	mframe(&f, MRED)
-	generation := f.r.device_generation
-	wgpu.DeviceDestroy(f.r.wg.device)
-	for _ in 0 ..< LOSS_FRAMES_MAX {
-		mframe(&f, MBLUE)
-		if f.r.device_generation != generation { break }
-	}
-	testing.expect(t, f.r.device_generation != generation, "the device was made again")
-	mframe(&f, MBLUE)
-	testing.expectf(t, mclose_to(mcenter(render.read_pixels(&f.r, context.temp_allocator), MSIZE), {0, 0, 255}), "and draws")
-}
-
 // The device the renderer releases itself says nothing: no loss comes out of a recovery or a release.
 @(test)
 a_recovery_is_not_a_loss :: proc(t: ^testing.T) {
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	mframe(&f, MRED)
 	render.simulate_device_loss(&f.r)
@@ -196,12 +176,12 @@ a_clear_stays_with_its_window :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
 	when render.USE_D3D11 { return }   // (Direct3D 11: have_clear is in Damage_State, which goes with the window)
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
 	defer render.surface_destroy(&f.r, &s)
-	pending :: proc(r: ^render.Renderer) -> bool { when render.USE_VULKAN { return r.vk.clear_pending } else { return r.wg.clear_pending } }
+	pending :: proc(r: ^render.Renderer) -> bool { when render.USE_VULKAN { return r.vk.clear_pending } else { return false } }
 	render.frame_begin(&f.r, {1, 0, 0, 1})
 	render.surface_use(&f.r, &s)
 	testing.expect(t, !pending(&f.r), "the other window has no clear of its own to do")
@@ -214,7 +194,7 @@ a_clear_stays_with_its_window :: proc(t: ^testing.T) {
 @(test)
 no_present_is_no_first_present :: proc(t: ^testing.T) {
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	mframe(&f, MRED)
 	testing.expect(t, !f.r.first_present_noted, "noted with nothing presented")
@@ -224,7 +204,7 @@ no_present_is_no_first_present :: proc(t: ^testing.T) {
 @(test)
 gpu_times_start_over_with_the_device :: proc(t: ^testing.T) {
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	LATE_FRAME :: 1000
 	f.r.gpu_last_frame = LATE_FRAME
@@ -237,9 +217,9 @@ gpu_times_start_over_with_the_device :: proc(t: ^testing.T) {
 @(test)
 a_fixed_surface_survives_a_device_loss :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
-	when !render.USE_D3D11 { return }   // (Direct3D 11's: wgpu and Vulkan make their swap chains at the window's size)
+	when !render.USE_D3D11 { return }   // (Direct3D 11's: Vulkan makes its swap chains at the window's size)
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	FIXED :: [2]int{300, 200}
 	s: render.Surface
@@ -263,7 +243,7 @@ when render.RENDER_FAULTS {
 a_translucent_window_comes_back :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE, transparent = true), "a surface")
@@ -284,7 +264,7 @@ a_translucent_window_comes_back :: proc(t: ^testing.T) {
 @(test)
 a_region_not_cleared_is_not_kept :: proc(t: ^testing.T) {
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	render.set_partial_redraw(&f.r, true)
 	mframe(&f, MRED, MWHOLE)
@@ -302,7 +282,7 @@ a_resize_can_find_the_device_gone :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
 	when !render.USE_D3D11 { return }
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
@@ -321,7 +301,7 @@ a_resize_without_a_chain_is_kept :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
 	when !render.USE_D3D11 { return }
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
@@ -341,11 +321,10 @@ a_resize_without_a_chain_is_kept :: proc(t: ^testing.T) {
 @(test)
 frames_go_on_without_a_device :: proc(t: ^testing.T) {
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	mframe(&f, MRED)
 	render.fault_arm(.Create_Device, 0, FAULT_ALWAYS)
-	when render.USE_WGPU { wgpu.DeviceDestroy(f.r.wg.device) }   // (really gone: what is called on it must answer nothing)
 	render.simulate_device_loss(&f.r)
 	generation := f.r.device_generation
 	for _ in 0 ..< 3 {
@@ -380,7 +359,7 @@ a_window_not_remade_is_tried_again :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
 	when !render.USE_D3D11 { return }   // (the swap chain's fault: a surface does not fail on demand)
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
@@ -400,7 +379,7 @@ a_frame_with_no_texture_keeps_its_damage :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
 	when render.USE_D3D11 { return }
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
@@ -416,32 +395,12 @@ a_frame_with_no_texture_keeps_its_damage :: proc(t: ^testing.T) {
 	testing.expectf(t, mclose_to(got, {0, 255, 0}), "the rectangle of the frame skipped is drawn: %v", got)
 }
 
-// A capture asked of a frame the surface had no texture for ends: it does not stay Pending for good.
-@(test)
-a_capture_of_no_frame_says_so :: proc(t: ^testing.T) {
-	if !has_test_windows() { return }   // (a window: test_window)
-	when !render.USE_WGPU { return }   // (Vulkan draws every frame into the window's frame image: a capture of it has its frame)
-	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
-	defer mclose(&f)
-	s: render.Surface
-	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
-	render.surface_use(&f.r, &s)
-	defer { render.surface_use(&f.r, &s); render.surface_destroy(&f.r, &s) }
-	render.fault_arm(.Acquire, 0, FAULT_ALWAYS)
-	render.capture_request(&f.r)
-	mframe(&f, MRED)
-	render.fault_arm(.Acquire, 0, 0)
-	_, _, status := render.capture_poll(&f.r, context.temp_allocator)
-	testing.expect_value(t, status, render.Capture_Status.Failed)
-}
-
 // A whole frame that stopped halfway leaves nothing a region can start from.
 @(test)
 an_aborted_frame_is_not_kept :: proc(t: ^testing.T) {
 	when !render.USE_D3D11 { return }   // (the fault of a buffer not mapped)
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	render.set_partial_redraw(&f.r, true)
 	render.fault_arm(.Map, 0, FAULT_ALWAYS)
@@ -457,7 +416,7 @@ an_aborted_frame_is_not_kept :: proc(t: ^testing.T) {
 @(test)
 a_texture_not_remade_is_safe :: proc(t: ^testing.T) {
 	f: Fx
-	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
+	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	tex := render.create_texture_rgba(&f.r, 16, 16)   // never written, with its mips to make
 	testing.expect(t, tex != 0, "a texture")

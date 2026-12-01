@@ -5,20 +5,6 @@ import "core:testing"
 
 // Why an init failed, as data: no device, no window (no-graphics.md). tests/no_graphics runs the real failure.
 
-// What wgpu-native 29 answers on a machine whose Vulkan loader finds no driver (VK_DRIVER_FILES pointing at nothing).
-@(private = "file")
-NO_VULKAN :: "Validation Error\n\nCaused by:\n  No suitable graphics adapter found; noop not requested, vulkan drivers/libraries could not be loaded, metal not requested, dx12 not requested, gl not requested, webgpu not requested\n"
-
-@(test)
-failure_reason_is_the_clause_of_the_backend :: proc(t: ^testing.T) {
-	testing.expect_value(t, wgpu_failure_reason(NO_VULKAN, "vulkan"), "vulkan drivers/libraries could not be loaded")
-	testing.expect_value(t, wgpu_failure_reason(NO_VULKAN, "dx12"), "dx12 not requested")
-	// (a backend wgpu does not name: the cause, whole)
-	testing.expect(t, strings.has_prefix(wgpu_failure_reason(NO_VULKAN, "vk"), "No suitable graphics adapter found;"))
-	testing.expect_value(t, wgpu_failure_reason("  Device lost \n", "vulkan"), "Device lost")
-	testing.expect_value(t, wgpu_failure_reason("", "vulkan"), "")
-}
-
 @(test)
 failure_text_says_what_is_missing_and_what_to_do :: proc(t: ^testing.T) {
 	r := new(Renderer)

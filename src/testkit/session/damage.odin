@@ -29,7 +29,7 @@ damage_px :: proc(s: ^Session) -> (px: int, active: bool) {
 }
 
 // Frames until nothing moves (DAMAGE_QUIET_FRAMES in a row redraw nothing), `frames` at most; the largest region on the
-// way. (A fixed count ran every scene its whole bound: on WebGPU's WARP, where the verify draws each frame twice, a
+// way. (A fixed count ran every scene its whole bound: on a software device, where the verify draws each frame twice, a
 // package of such scenes passed its time.)
 damage_settle :: proc(s: ^Session, frames := DAMAGE_SETTLE_FRAMES) -> (most: int) {
 	quiet := 0

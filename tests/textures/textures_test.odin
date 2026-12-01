@@ -18,7 +18,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx, space: render.Blend_Space) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = space) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true
 }
@@ -51,7 +51,7 @@ show :: proc(f: ^Fx, tex: render.Texture, size: [2]int) -> []u8 {
 unfilled_texture_is_transparent :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		tex := render.create_texture_rgba(&f.r, 16, 16)
 		testing.expect(t, tex != 0)
@@ -66,7 +66,7 @@ unfilled_texture_is_transparent :: proc(t: ^testing.T) {
 opaque_upload_with_stride :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		W, H, STRIDE :: 8, 8, 40
 		src := make([]u8, STRIDE * H, context.temp_allocator)
@@ -95,7 +95,7 @@ opaque_upload_with_stride :: proc(t: ^testing.T) {
 translucent_upload_is_premultiplied :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		src := make([]u8, 4 * 4 * 4, context.temp_allocator)
 		for i := 0; i < len(src); i += 4 { src[i], src[i + 1], src[i + 2], src[i + 3] = 10, 20, 30, 255 }
@@ -117,7 +117,7 @@ translucent_upload_is_premultiplied :: proc(t: ^testing.T) {
 partial_update_zeroes_the_rest :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		tex := render.create_texture_rgba(&f.r, 16, 16)
 		block: [4 * 4 * 4]u8
@@ -136,7 +136,7 @@ partial_update_zeroes_the_rest :: proc(t: ^testing.T) {
 mips_follow_an_opaque_upload :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer { draw.destroy(&f.dc); render.destroy(&f.r) }
 		src := make([]u8, 32 * 32 * 4, context.temp_allocator)
 		for i := 0; i < len(src); i += 4 { src[i], src[i + 1], src[i + 2], src[i + 3] = 0, 0, 255, 255 }

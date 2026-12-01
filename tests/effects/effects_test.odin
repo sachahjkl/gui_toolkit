@@ -23,7 +23,7 @@ current_space: render.Blend_Space
 
 @(private = "file")
 open :: proc(f: ^Fx) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = current_space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = current_space) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true
 }
@@ -85,7 +85,7 @@ color_filters_match_the_spec :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		current_space = space
 		f: Fx
-		if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		Case :: struct { name: string, filters: []draw.Filter }
 		cases := []Case{
@@ -159,7 +159,7 @@ a_table_maps_each_channel :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		current_space = space
 		f: Fx
-		if !open(&f) { testing.fail_now(t, "no device (WARP, lavapipe)") }
+		if !open(&f) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		// red inverted, green levels, blue a quarter more light, alpha as it is
 		table: [render.LUT_SIZE][4]u8
@@ -216,7 +216,7 @@ blur_conserves_energy_and_is_symmetric :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		current_space = space
 		f: Fx
-		if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		sigmas := []f32{1.5, 4, 14}   // 14: computed on a reduced image (above the sigma limit)
 		for s in sigmas {
@@ -262,7 +262,7 @@ drop_shadow_is_the_blurred_alpha_under_the_content :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		current_space = space
 		f: Fx
-		if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		current_filters = {draw.filter_drop_shadow({20, 10}, 0, draw.Color{0, 0, 1, 1})}
 		img := frame(&f, proc(dc: ^draw.Context) {
@@ -351,7 +351,7 @@ blend_modes_match_the_spec :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		current_space = space
 		f: Fx
-		if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		b := [3]f32{f32(BACK.r), f32(BACK.g), f32(BACK.b)} / 255
 		s := [3]f32{f32(SRC.r), f32(SRC.g), f32(SRC.b)} / 255
@@ -395,7 +395,7 @@ clip_shapes_are_antialiased :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		current_space = space
 		f: Fx
-		if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		img := frame(&f, proc(dc: ^draw.Context) {
 			draw.push_clip_ellipse(dc, {64, 64}, {50, 25})
@@ -445,7 +445,7 @@ backdrops_filter_what_is_behind :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		current_space = space
 		f: Fx
-		if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		scene :: proc(dc: ^draw.Context) {
 			draw.rect(dc, {{0, 0}, {64, 128}}, draw.Color{1, 0, 0, 1})
@@ -498,7 +498,7 @@ targets_are_reused_and_nothing_leaks :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		current_space = space
 		f: Fx
-		if !open(&f) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		body :: proc(dc: ^draw.Context) {
 			fl := []draw.Filter{draw.filter_blur(10), draw.filter_drop_shadow({4, 4}, 3, {0, 0, 0, 0.6}), draw.filter_sepia(1)}

@@ -9,11 +9,10 @@ import "../platform"
 // A second window drawn by the same renderer (same device, textures, fonts and pipelines): a Surface is a swap chain of its
 // own with the state that goes with it. `surface_use` exchanges it with the renderer's own, so that the calls that follow
 // (resize, frame_begin, frame_submit, frame_end) work on the other window; call it again to go back, or let surface_scope do both.
-// Both backends: WebGPU's objects of a window are a Wgpu_Window, on the heap (wgpu_surface.odin).
+// Both backends: Vulkan's objects of a window are a Vk_Window, on the heap (vk_window.odin).
 
 Surface :: struct {
 	using target: Window_Target,
-	wgpu_backing: ^Wgpu_Window,   // WebGPU: allocated by surface_init
 	vk_backing:   ^Vk_Window,     // Vulkan: allocated by surface_init
 	valid:        bool,
 	held:         bool,           // surface_use gave it to the renderer: what it keeps now is the window the renderer had
@@ -27,8 +26,8 @@ exchange :: proc(r: ^Renderer, s: ^Surface) {
 
 // The window the renderer holds now was set aside while the device was recreated (recover: only the window in use is remade, with
 // everything else on the device) or the blend space changed: its swap chain and views belong to the old device, or to the old space.
-// A window that cannot be remade is a device lost: the next frame_begin makes everything again, this window with it. Direct3D 11 (WebGPU:
-// wgpu_surface_refresh).
+// A window that cannot be remade is a device lost: the next frame_begin makes everything again, this window with it. Direct3D 11 (Vulkan:
+// vk_window_refresh).
 @(private)
 surface_refresh :: proc(r: ^Renderer) {
 	when USE_D3D11 {
@@ -75,7 +74,7 @@ surface_refresh :: proc(r: ^Renderer) {
 // renderer's own window: the buffers keep that size (the monitor's, say) while the window is resized, shown 1:1 and clipped by the
 // client area, so nothing is ever stretched. Where DirectComposition is missing the surface is an opaque HWND chain, as render.init's.
 // `under_children`: a composition surface goes above the window's child windows, and one moved into the window from elsewhere (a web
-// view) would be hidden behind it: this puts it below them. Direct3D (fixed_size neither has a meaning on WebGPU).
+// view) would be hidden behind it: this puts it below them. Direct3D (fixed_size neither has a meaning on Vulkan).
 // `surface_init` makes it in the Surface `s` points to, where the program keeps it. Prefer it to `surface_create`.
 surface_init :: proc(r: ^Renderer, s: ^Surface, handles: platform.Surface_Handles, size: [2]int, transparent := false, fixed_size := [2]int{}, under_children := false, composition_only := false) -> (ok: bool) {
 	when !USE_D3D11 {
@@ -83,16 +82,9 @@ surface_init :: proc(r: ^Renderer, s: ^Surface, handles: platform.Surface_Handle
 	}
 	// (a second window or an overlay surface needs the device: the CPU stage of the first one ends here)
 	if !cpu_stage_end(r) { s^ = {}; return false }
-	when USE_WGPU {
-		// a second window on WebGPU: its own wgpu surface (and the latency / present state that go with it), swapped with the
-		// renderer's by surface_use, exactly as the Direct3D path swaps its swap chain. fixed_size is Direct3D's composition
-		// trick (buffers kept one size while the window resizes); wgpu reconfigures on resize, so it is ignored here.
-		s^ = {}
-		ok = wgpu_surface_init(r, s, handles, size, transparent)
-		s.valid = ok
-		return
-	} else when USE_VULKAN {
-		// (as WebGPU: its own surface and swap chain, swapped with the renderer's by surface_use; fixed_size is ignored)
+	when USE_VULKAN {
+		// (its own surface and swap chain, swapped with the renderer's by surface_use, as the Direct3D path swaps its swap
+		// chain; fixed_size is Direct3D's composition trick, and a swap chain is made again at each size here: ignored)
 		s^ = {}
 		ok = vk_surface_init(r, s, handles, size, transparent)
 		s.valid = ok
@@ -127,12 +119,6 @@ surface_create :: proc(r: ^Renderer, handles: platform.Surface_Handles, size: [2
 // Releases the surface. The one in use gives the renderer back its window first.
 surface_destroy :: proc(r: ^Renderer, s: ^Surface) {
 	if s.valid && s.held { surface_use(r, s) }
-	when USE_WGPU {
-		if !s.valid { return }
-		wgpu_surface_destroy(r, s)
-		s^ = {}
-		return
-	}
 	when USE_VULKAN {
 		if !s.valid { return }
 		vk_surface_destroy(r, s)
@@ -171,7 +157,7 @@ surface_adopt :: proc(r: ^Renderer, s: ^Surface) -> bool {
 surface_use :: proc(r: ^Renderer, s: ^Surface) {
 	if !s.valid { return }
 	s.held = !s.held
-	when USE_WGPU { wgpu_surface_use(r, s) } else when USE_VULKAN { vk_surface_use(r, s) } else {
+	when USE_VULKAN { vk_surface_use(r, s) } else {
 		exchange(r, s)
 		surface_refresh(r)
 	}
@@ -187,7 +173,6 @@ surface_drop :: proc(r: ^Renderer) {
 		// must not make one on those handles; it waits for surface_remake's)
 		if r.cpu.active { r.surface_handles, r.cpu.init.surface = {}, {}; return }
 	}
-	when USE_WGPU { wgpu_surface_drop(r) }
 	when USE_VULKAN { vk_surface_drop(r) }
 }
 
@@ -199,7 +184,6 @@ surface_remake :: proc(r: ^Renderer, handles: platform.Surface_Handles) {
 		// (no device yet, or at rest: the stage's end makes the surface on these handles, or the window's refresh after it)
 		if r.cpu.active { r.surface_handles, r.cpu.init.surface = handles, handles; return }
 	}
-	when USE_WGPU { wgpu_surface_make_again(r, handles) }
 	when USE_VULKAN { vk_surface_make_again(r, handles) }
 }
 

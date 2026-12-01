@@ -1,7 +1,7 @@
 // Partial redraw under what covers a change (ui.set_partial_redraw, draw.damage_auto): a dialog, an internal window, a
 // table's masked layer, framed panels. Each partial frame is the whole frame to the byte, and no pixel is left less than
 // opaque, in both frame formats (8 bits and half floats). A process of its own: with tests/partial_redraw's scenes, one
-// package passed 420 s on WebGPU's WARP, where the verify draws each frame twice.
+// package passed 420 s on WARP (through WebGPU), where the verify draws each frame twice.
 //   odin test tests/partial_redraw_layers -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
 package partial_redraw_layers_test
 
@@ -191,7 +191,7 @@ an_unseen_dialog_redraws_nothing :: proc(t: ^testing.T) {
 // An internal window (a view floated in the window: its frame, its shadow, its plate) over lines of text that change
 // each step (a shell's output under it, opencode native's Statistics over a conversation): the text never shows through
 // the window. Each partial frame is the whole frame to the bit, in both frame formats, in opencode native's finish
-// (machined, its glow) and a flat one (every finish made the package pass 420 s on WebGPU's WARP).
+// (machined, its glow) and a flat one (every finish made the package pass 420 s on WARP).
 @(private = "file") FLOAT_STEPS :: 3
 
 @(private = "file")
@@ -439,8 +439,8 @@ quiet_build :: proc(s: ^session.Session) {
 	}
 }
 
-// One test per finish and format: all five finishes in one test passed session.TEST_LIMIT (5 minutes) on WebGPU's WARP
-// once page held the buttons and panels, and separate tests let run_tests shard them across runners.
+// One test per finish and format: all five finishes in one test passed session.TEST_LIMIT (5 minutes) on WARP
+// once page held the buttons and panels.
 #assert(len(ui.Finish) == 5)
 
 @(test) quiet_buttons_flat :: proc(t: ^testing.T) { quiet_scene(t, false, .Flat) }
@@ -455,8 +455,8 @@ quiet_build :: proc(s: ^session.Session) {
 @(test) quiet_buttons_half_machined :: proc(t: ^testing.T) { quiet_scene(t, true, .Machined) }
 @(test) quiet_buttons_half_edged :: proc(t: ^testing.T) { quiet_scene(t, true, .Edged) }
 
-// A scale of Windows' displays: the buttons' edges and their shadows fall between pixels. (1, 1.25 and 1.5 all passed
-// on WebGPU; one scale keeps the package within WARP's time.)
+// A scale of Windows' displays: the buttons' edges and their shadows fall between pixels. (1, 1.25 and 1.5 all passed;
+// one scale keeps the package within WARP's time.)
 @(private = "file") QUIET_SCALE :: 1.25
 
 @(private = "file")

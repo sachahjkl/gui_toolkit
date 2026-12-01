@@ -4,7 +4,7 @@ import "core:math"
 
 // Shared filter-pass data: the blur-radius limit, the precision of intermediate images, the filter pass's constant
 // buffer layout, and the gaussian tap computation. Both backends fill Pass_Constants and call blur_taps; the Direct3D
-// frame submission that runs the passes is in frame.odin (Windows only), the wgpu one in wgpu_frame.odin.
+// frame submission that runs the passes is in frame.odin (Windows only), the Vulkan one in vk_frame.odin.
 
 // A gaussian reaches about this many standard deviations.
 GAUSSIAN_REACH_SIGMAS :: 3

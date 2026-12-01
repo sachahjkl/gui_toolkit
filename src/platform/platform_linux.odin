@@ -387,7 +387,7 @@ is_window_visible :: proc(w: ^Window) -> bool {
 	return !w.closed && w.show != .Hidden && w.show != .Minimized
 }
 
-// The native handles a renderer makes a wgpu surface from (neutral; see Surface_Handles). An offscreen window has none.
+// The native handles a renderer makes a Vulkan surface from (neutral; see Surface_Handles). An offscreen window has none.
 native_surface_handles :: proc(w: ^Window) -> Surface_Handles {
 	if w == nil || w.offscreen { return {} }
 	switch w.backend {

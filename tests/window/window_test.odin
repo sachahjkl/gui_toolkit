@@ -274,7 +274,8 @@ a_real_window_shows_its_frames :: proc(t: ^testing.T) {
 	if !testing.expect(t, render.init_window(r, w, w.size, transparent = true), "a renderer on the window") { return }
 	defer render.destroy(r)
 	testing.expect(t, !render.is_offscreen(r), "a swap chain")
-	testing.expect(t, render.is_transparent(r), "a composition one")
+	// (Vulkan's windows are opaque: they keep their GDI surface, platform.GDI_PRESENTS)
+	testing.expect(t, render.is_transparent(r) == !platform.GDI_PRESENTS, "a composition one where the renderer composes")
 	testing.expect_value(t, render.backend_name(), render.RENDER_BACKEND)
 	testing.expect(t, render.renderer_id(r) != 0, "an id")
 	render.set_fixed_surface(r, platform.monitor_size(w))

@@ -1,6 +1,6 @@
 # gui_toolkit
 
-A native, immediate-mode GUI toolkit in Odin: Win32 and Direct3D 11 on Windows, X11 or Wayland and WebGPU over Vulkan on
+A native, immediate-mode GUI toolkit in Odin: Win32 and Direct3D 11 on Windows, X11 or Wayland and Vulkan on
 Linux. The library's packages are in `src/` (a program's collection points there: `-collection:gt=<toolkit>/src`); the
 examples, tests, tools and docs are beside it. The examples and the tests import the packages as a program does
 (`import "gt:ui"`, never `"../../src/ui"`); `run_tests` and `tk ci` pass them the collection. Eleven programs use it as their
@@ -23,7 +23,7 @@ Every step is a command of `tools/tk` (the head of `tools/tk/main.odin` lists th
 - `odin run tools/tk -- ci` runs what the CI checks on this system: `odin check` of every package and every tool, the examples, the tests.
 - `odin run tools/run_tests -- <name>` runs one test package. `odin run tools/tk -- desktop_tests` runs the Linux backends on a
   virtual desktop.
-- Linux: `nix develop` first (`flake.nix`: the pinned Odin with wgpu-native, Rust, the servers of the virtual desktops).
+- Linux: `nix develop` first (`flake.nix`: the pinned Odin, Rust, Mesa's lavapipe and the validation layer, the servers of the virtual desktops).
 
 ## Changelog
 

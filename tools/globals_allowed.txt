@@ -301,8 +301,6 @@ platform/linux_lib.odin xkb process  # a library of the system, loaded once (syn
 platform/linux_lib.odin xkb_once process  # a library of the system, loaded once (sync.Once), then only read
 platform/linux_lib.odin xcb process  # a library of the system, loaded once (sync.Once), then only read
 platform/linux_lib.odin xcb_once process  # a library of the system, loaded once (sync.Once), then only read
-platform/linux_lib.odin xlib process  # a library of the system, loaded once (sync.Once), then only read
-platform/linux_lib.odin xlib_once process  # a library of the system, loaded once (sync.Once), then only read
 platform/notify.odin notify_app const  # what the program is to the notification system, set once at start before the first notification
 platform/notify_windows.odin notify_test_hook process  # a test's hook, set before the calls it answers and cleared after (not locked)
 platform/notify_windows.odin toasts process  # the notification thread and its jobs: every WinRT call of the notifications (locked: Toast_Thread.mutex; started once, sync.Once)
@@ -473,11 +471,9 @@ render/api.odin renderer_ids process  # the renderers' ids, unique in the proces
 render/api.odin render_trace.state process  # a switch of the environment, read once (atomic)
 render/trace.odin trace_from process  # the last trigger of the program's trace (atomic: a worker's note reads it)
 render/trace.odin trace_last process  # the last step of that trace (atomic)
-render/capture.odin capture_map_held thread  # the capture mapped by this thread
 render/capture.odin srgb_table_bytes const  # a table, made once (srgb_table_once)
 render/capture.odin srgb_table_once process  # the once of a table
 render/damage.odin damage_verify_env.state process  # a switch of the environment, read once (atomic)
-render/wgpu_gl_linux.odin wgpu_gl_forced.state process  # a switch of the environment, read once (atomic)
 render/cpu_stage.odin cpu_first_wanted.state process  # a switch of the environment, read once (atomic)
 render/cpu_stage.odin cpu_encode_table.table const  # a table, made once (cpu_encode_table.once)
 render/cpu_stage.odin cpu_encode_table.once process  # the once of a table
@@ -501,10 +497,6 @@ render/shaders.odin SHADERS const  # a table
 render/shaders.odin SPIRV_MODULES const  # a table
 render/vk_core.odin vk_process process  # the Vulkan loader and instance, one per process, made once (vk_process.once), then only read
 render/vk_core.odin vk_said thread  # the validation messages of this thread's Vulkan calls, said by its next flush
-render/wgpu_core.odin g_compile_lock process  # the compiles of the process: the toolkit's side by side, an application's alone; one at a time on Direct3D 12 (DXC crashes when devices compile at once)
-render/wgpu_dcomp.odin panel_vtable const  # a COM vtable (passed by address)
-render/wgpu_dcomp.odin IID_ISwapChainPanelNative const  # a COM interface id (passed by address)
-render/wgpu_dcomp.odin IID_IUnknown_ const  # a COM interface id (passed by address)
 site/command.odin IMAGES_KEEP_DEFAULT const  # the PNGs most sites keep, a table (images_default's slice)
 site/command.odin IMAGES_WIDTHS_DEFAULT const  # the narrower copies most sites want, a table (images_default's slice)
 testkit/crashsite/crashsite_linux.odin replaced test  # the signal handlers replaced, read by the crash handler

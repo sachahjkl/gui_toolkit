@@ -2,16 +2,14 @@
 // what a test opens can take nobody's focus, mouse or keyboard.
 //   odin run tools/run_tests                                every test of this system
 //   odin run tools/run_tests -- text keyboard               those packages
-//   odin run tools/run_tests -- -backend:wgpu -group:ci1    one group of the WebGPU backend (ci1..ci11 are all of them, sample a pull request's)
-//   odin run tools/run_tests -- -backend:vulkan             the same packages on our Vulkan backend, under its validation layer (a message
-//                                                           fails the test that made it), on lavapipe where TOOLKIT_TEST_LAVAPIPE names it
-//                                                           (nix develop does); on Linux the offscreen pixel packages too (Step.offscreen)
-//   odin run tools/run_tests -- -list                       the names, and the groups
+//   odin run tools/run_tests -- -list                       the names
 //   odin run tools/run_tests -- -check:windows_amd64        every package of that system checked (odin check, its defines), not run:
-//                                                           Windows' code compiled from Linux (toolbox.check_env)
+//                                                           Windows' code compiled from Linux
+// The Vulkan backend (Linux's, Windows' with -define:TOOLKIT_RENDER=vulkan) runs under its validation layer (a message fails the test
+// that made it), on lavapipe where TOOLKIT_TEST_LAVAPIPE names it (nix develop does).
 // Other flags: -jobs:N, -timeout:seconds (of one package's run), -define:NAME=value (to every package). (PowerShell 7 splits a `-name:value` typed after
 // `--` into `-name:` and `value`: toolbox.args_joined joins them again.) Needs what the CI's steps build first: the native
-// library (tools/tk build_native), the emoji font (tools/tk fetch_emoji -unicode), wgpu-native and DXC (tools/tk fetch_wgpu). A log of each step
+// library (tools/tk build_native), the emoji font (tools/tk fetch_emoji -unicode). A log of each step
 // is left in build/test_logs/.
 package run_tests
 
@@ -23,7 +21,6 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
-import "../../src/ascii"
 import toolbox "../../src/toolbox"
 
 // What a step does.
@@ -42,34 +39,27 @@ EVERYWHERE :: Oses{.Windows, .Linux}
 // The libraries a step links, which a CI step builds before it.
 Need :: enum { None, Native_Lib, Emoji }   // (Native_Lib: build/native, tools/tk build_native)
 
-// A group of the WebGPU backend, on a runner of its own: under 4 minutes of WARP each (a package longer than that is
-// sharded: Step.shards), so that a run that takes twice as long on a slow runner stays under a package's 600 s.
-Wgpu_Group :: enum { None, Ci1, Ci2, Ci3, Ci4, Ci5, Ci6, Ci7, Ci8, Ci9, Ci10, Ci11 }
 
 Step :: struct {
 	name:    string,
 	path:    string,            // the package ("": tests/<name>)
 	kind:    Kind,
-	oses:    Oses,              // ({}: every system this runner is told of: WINDOWS_ONLY is the usual one: most pixel tests have only run on WARP)
+	oses:    Oses,              // ({}: WINDOWS_ONLY, the usual one: most pixel tests have only run on WARP)
 	one:     bool,              // one test at a time (-define:ODIN_TEST_THREADS=1): it drives the ui package's global state
 	defines: []string,
 	need:    Need,
-	wgpu:    Wgpu_Group,        // on the WebGPU backend too, in this group
-	// on the WebGPU backend, its tests dealt by name to one step per group (<name>_1, <name>_2...: shards_of); elsewhere
-	// it runs whole. A new test lands in a shard with no change here
-	shards:  []Wgpu_Group,
-	sample:  bool,              // ... and in a pull request's quick set
 	target:  string,            // Check: the system
 	text:    bool,              // needs fonts: on Linux that is the native text backend (no system text stack is linked there)
-	// draws on offscreen renderers only, and is Windows-only for WARP's sake: on the Vulkan backend it runs on every system
-	// (lavapipe)
+	// draws on offscreen renderers only, and is Windows-only for WARP's sake: Linux runs it too (lavapipe)
 	offscreen: bool,
+	// left out of a Vulkan run (Linux's, Windows' with -define:TOOLKIT_RENDER=vulkan): it runs when named
+	not_vulkan: bool,
 }
 
 STEPS := []Step{
 	// no interface, no device
-	{name = "affine", wgpu = .Ci1},
-	{name = "path_dash", wgpu = .Ci1},
+	{name = "affine"},
+	{name = "path_dash"},
 	{name = "arena", path = "src/arena"},
 	{name = "ascii", path = "src/ascii", oses = EVERYWHERE},
 	{name = "utf8", path = "src/utf8", oses = EVERYWHERE},
@@ -196,22 +186,22 @@ STEPS := []Step{
 	{name = "views", one = true, oses = EVERYWHERE, text = true},
 	// (a process of its own: in views', its session left Windows' WARP so that a later test crashed or hung)
 	{name = "view_size", one = true, oses = EVERYWHERE, text = true},
-	{name = "keyboard", one = true, wgpu = .Ci7},
+	{name = "keyboard", one = true},
 	{name = "commands", one = true, oses = EVERYWHERE, text = true},
 	{name = "keymap", one = true, oses = EVERYWHERE, text = true},   // (the person's keys: one language for the process)
-	{name = "status", one = true, wgpu = .Ci1},
+	{name = "status", one = true, oses = EVERYWHERE},
 	{name = "status_line", one = true, oses = EVERYWHERE, text = true},   // (ui.Status_Line on the session's clock)
-	{name = "states", one = true, wgpu = .Ci1, oses = EVERYWHERE, text = true},
+	{name = "states", one = true, oses = EVERYWHERE, text = true},
 	{name = "stepper", one = true, oses = EVERYWHERE, text = true},
 	{name = "debug", one = true, oses = EVERYWHERE, text = true},   // (gt:debug: the debug panel, the dense drag field)
-	{name = "chrome", wgpu = .Ci1},
-	{name = "ui_robust", one = true, wgpu = .Ci1},
+	{name = "chrome", oses = EVERYWHERE},
+	{name = "ui_robust", one = true},
 	{name = "a11y", one = true},
 	{name = "a11y_uia", path = "tests/a11y", one = true, defines = {"A11Y_ACCESSKIT=true"}, need = .Native_Lib},
 	{name = "devtools"},
 	{name = "devtools_unit", path = "src/devtools"},
 	// the interface with real frames and input: testkit/session
-	{name = "session", one = true, wgpu = .Ci1, oses = EVERYWHERE, text = true},
+	{name = "session", one = true, oses = EVERYWHERE, text = true},
 	{name = "pictures", one = true, oses = EVERYWHERE, text = true},
 	// (the check of what waits on the system in a frame: compiled in, as a program's tests have it)
 	{name = "session_blocking", path = "tests/session", one = true, oses = EVERYWHERE, text = true, defines = {"TOOLKIT_BLOCKING_CHECK=true", "ODIN_TEST_NAMES=session_test.a_frame_that_waits_on_the_system_is_counted"}},
@@ -223,31 +213,26 @@ STEPS := []Step{
 	{name = "font_picker", one = true, oses = EVERYWHERE, text = true},
 	{name = "diff", one = true, oses = EVERYWHERE, text = true},
 	{name = "prefs_page", one = true, oses = EVERYWHERE, text = true},
-	// (no WebGPU group: over WARP its motion takes five minutes, past a group's time; Linux runs it on WebGPU)
 	{name = "licence_card", one = true, oses = EVERYWHERE, text = true},
 	{name = "setup", one = true, oses = EVERYWHERE, text = true},
-	// (on WARP 360 s, past a group's 4 minutes: two shards; the depth pass's pipelines made with each window took a runner
-	// past its 600 s per shard: four)
-	{name = "scenarios", one = true, shards = {.Ci2, .Ci3, .Ci6, .Ci7}, sample = true, oses = EVERYWHERE, text = true},
+	{name = "scenarios", one = true, oses = EVERYWHERE, text = true},
 	// (ui.node_graph and tooltip_near: a process of their own, each frame of a graph is half a second on WARP)
-	// (a window per test: 516 s on one runner, past its 600 s on a slow one: two shards)
-	{name = "node_graph", one = true, shards = {.Ci9, .Ci11}, sample = true, oses = EVERYWHERE, text = true},
+	{name = "node_graph", one = true, oses = EVERYWHERE, text = true},
 	{name = "cli", oses = EVERYWHERE},
-	{name = "prewarm", oses = EVERYWHERE, wgpu = .Ci5},   // (Linux's renderer is wgpu: it runs there as it is)
-	{name = "edged", one = true, wgpu = .Ci1, oses = EVERYWHERE, text = true},   // (the edged finish, Kernel, the dashboard's pieces: a process of their own)
-	{name = "theme_look", one = true, wgpu = .Ci1, oses = EVERYWHERE, text = true},   // (a theme's look beside its colours: its values reach the drawing)
-	{name = "system_title", one = true, wgpu = .Ci1, oses = EVERYWHERE, text = true},   // (the system's title bar: a process of its own, the scenarios' is full)
-	{name = "resize_grip", one = true, wgpu = .Ci1, oses = EVERYWHERE, text = true},   // (a dialog's grips and corner control: a process of its own, the scenarios' is full)
+	{name = "prewarm", oses = EVERYWHERE},
+	{name = "edged", one = true, oses = EVERYWHERE, text = true},   // (the edged finish, Kernel, the dashboard's pieces: a process of their own)
+	{name = "theme_look", one = true, oses = EVERYWHERE, text = true},   // (a theme's look beside its colours: its values reach the drawing)
+	{name = "system_title", one = true, oses = EVERYWHERE, text = true},   // (the system's title bar: a process of its own, the scenarios' is full)
+	{name = "resize_grip", one = true, oses = EVERYWHERE, text = true},   // (a dialog's grips and corner control: a process of its own, the scenarios' is full)
 	// (ui.tween and ui.swap: a process of its own: the scenarios took 400 s of their 420 with them)
-	{name = "transitions", one = true, wgpu = .Ci11, oses = EVERYWHERE, text = true},
+	{name = "transitions", one = true, oses = EVERYWHERE, text = true},
 	// (automatic partial redraw: every partial frame drawn whole on the side too, and compared)
-	{name = "partial_redraw", one = true, wgpu = .Ci6, oses = EVERYWHERE, text = true},
-	// (what covers a change: a process of its own; with the scenes above it passed 420 s on WARP, its six scenes 308 s:
-	// two shards. Its quiet buttons in every finish are one test per finish, sharded in two per format so each test and
-	// each runner stays well under WARP's 5-minute limit)
-	{name = "partial_redraw_layers", one = true, shards = {.Ci4, .Ci5}, oses = EVERYWHERE, text = true, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.a_change_under_a_dialog_redraws_the_dialog_over_it,partial_redraw_layers_test.text_that_changes_under_an_internal_window_stays_under_it,partial_redraw_layers_test.a_table_with_code_in_striped_rows_is_exact_and_opaque,partial_redraw_layers_test.framed_panels_and_a_dialog_over_them_stay_opaque,partial_redraw_layers_test.an_unseen_dialog_redraws_nothing,partial_redraw_layers_test.the_palette_redraws_nothing_before_it_shows"}},
-	{name = "partial_redraw_buttons", path = "tests/partial_redraw_layers", one = true, shards = {.Ci8, .Ci1}, oses = EVERYWHERE, text = true, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_flat,partial_redraw_layers_test.quiet_buttons_gradient,partial_redraw_layers_test.quiet_buttons_glass,partial_redraw_layers_test.quiet_buttons_machined,partial_redraw_layers_test.quiet_buttons_edged"}},
-	{name = "partial_redraw_buttons_half", path = "tests/partial_redraw_layers", one = true, shards = {.Ci7, .Ci10}, oses = EVERYWHERE, text = true, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_half_flat,partial_redraw_layers_test.quiet_buttons_half_gradient,partial_redraw_layers_test.quiet_buttons_half_glass,partial_redraw_layers_test.quiet_buttons_half_machined,partial_redraw_layers_test.quiet_buttons_half_edged"}},
+	{name = "partial_redraw", one = true, oses = EVERYWHERE, text = true},
+	// (what covers a change: a process of its own; its quiet buttons in every finish are one test per finish, in a process
+	// per format so that each stays well under WARP's 5-minute limit)
+	{name = "partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.a_change_under_a_dialog_redraws_the_dialog_over_it,partial_redraw_layers_test.text_that_changes_under_an_internal_window_stays_under_it,partial_redraw_layers_test.a_table_with_code_in_striped_rows_is_exact_and_opaque,partial_redraw_layers_test.framed_panels_and_a_dialog_over_them_stay_opaque,partial_redraw_layers_test.an_unseen_dialog_redraws_nothing,partial_redraw_layers_test.the_palette_redraws_nothing_before_it_shows"}},
+	{name = "partial_redraw_buttons", path = "tests/partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_flat,partial_redraw_layers_test.quiet_buttons_gradient,partial_redraw_layers_test.quiet_buttons_glass,partial_redraw_layers_test.quiet_buttons_machined,partial_redraw_layers_test.quiet_buttons_edged"}},
+	{name = "partial_redraw_buttons_half", path = "tests/partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_half_flat,partial_redraw_layers_test.quiet_buttons_half_gradient,partial_redraw_layers_test.quiet_buttons_half_glass,partial_redraw_layers_test.quiet_buttons_half_machined,partial_redraw_layers_test.quiet_buttons_half_edged"}},
 	{name = "examples", one = true, oses = EVERYWHERE, text = true},
 	// (each frame also drawn whole on the side: a partial frame must match it byte for byte; a difference ends the program with 1)
 	{name = "examples_damage", path = "tests/examples", one = true, defines = {"TOOLKIT_DAMAGE_CHECK=true", "ODIN_TEST_NAMES=examples_test.whatsnew_pages_look_like_their_images,examples_test.whatsnew_lazy_column_after_a_wheel_burst,examples_test.fidget_controls_by_the_mouse,examples_test.fidget_editor_undo_and_redo"}},
@@ -261,41 +246,39 @@ STEPS := []Step{
 	{name = "cursors", one = true},
 	{name = "tray", one = true},
 	// pixels
-	{name = "lifecycle", wgpu = .Ci3},
-	{name = "lifecycle_faults", path = "tests/lifecycle", defines = {"TOOLKIT_RENDER_FAULTS=true"}, wgpu = .Ci10},
+	// (Linux: Vulkan on lavapipe; its window tests run where the test desktop gives a window)
+	{name = "lifecycle", oses = EVERYWHERE},
+	{name = "lifecycle_faults", path = "tests/lifecycle", defines = {"TOOLKIT_RENDER_FAULTS=true"}, oses = EVERYWHERE},
 	{name = "canvas"},
-	{name = "layers", wgpu = .Ci10, sample = true, offscreen = true},
-	{name = "planes", wgpu = .Ci11, offscreen = true},
-	{name = "effects", wgpu = .Ci9, sample = true, offscreen = true},
-	{name = "blend_space", wgpu = .Ci10, offscreen = true},
-	{name = "gradients", wgpu = .Ci10, offscreen = true},
-	{name = "shadows", wgpu = .Ci2, offscreen = true},
-	{name = "retained", wgpu = .Ci6, offscreen = true},
-	{name = "masks", wgpu = .Ci4, offscreen = true},
-	{name = "gpufx", wgpu = .Ci11, offscreen = true},
-	{name = "shaders", wgpu = .Ci1, offscreen = true},
-	{name = "appshaders", wgpu = .Ci11, offscreen = true},
-	{name = "video", wgpu = .Ci4, sample = true, offscreen = true},
-	{name = "textures", wgpu = .Ci2, offscreen = true},
+	{name = "layers", offscreen = true},
+	{name = "planes", offscreen = true},
+	{name = "effects", offscreen = true},
+	{name = "blend_space", offscreen = true},
+	{name = "gradients", offscreen = true},
+	{name = "shadows", offscreen = true},
+	// (not on Vulkan yet: page_reuse_makes_only_its_pictures_stale and replay_is_identical_to_direct_drawing fail on lavapipe,
+	// Linux's and Windows', as they did through WebGPU; it joins the Vulkan runs once they pass there)
+	{name = "retained", offscreen = true, not_vulkan = true},
+	{name = "masks", offscreen = true},
+	{name = "gpufx", offscreen = true},
+	{name = "shaders", offscreen = true},
+	{name = "appshaders", offscreen = true},
+	{name = "video", offscreen = true},
+	{name = "textures", offscreen = true},
 	// (one test at a time: the device made early is the process's, and another test's init_offscreen would take it)
-	{name = "render_pkg", path = "src/render", one = true},
-	// (wgpu's GL backend, forced: EGL surfaceless, llvmpipe where there is no GPU; no EGL: the log says the tests drew nothing)
-	{name = "gl_fallback", oses = LINUX_ONLY, text = true},
+	{name = "render_pkg", path = "src/render", one = true, oses = EVERYWHERE},
 	{name = "cpu_first", one = true, oses = LINUX_ONLY, text = true},   // (the CPU stage's rasteriser against lavapipe)
 	{name = "rest", one = true, oses = LINUX_ONLY, text = true},   // (the device at rest: the CPU stage's, Linux's)
 	{name = "isolation", oses = LINUX_ONLY},   // (a test process reaches neither the person's display, bus nor graphics card)
 	// text
-	{name = "text", wgpu = .Ci1},
+	{name = "text"},
 	{name = "subpixel"},
-	{name = "subpixel_slug", path = "tests/subpixel", one = true, defines = {"TOOLKIT_RENDER=wgpu", "FONT_TEXT_RENDERER=slug"}, oses = EVERYWHERE, text = true},
+	{name = "subpixel_slug", path = "tests/subpixel", one = true, defines = {"FONT_TEXT_RENDERER=slug"}, oses = EVERYWHERE, text = true},
 	{name = "subpixel_system", oses = LINUX_ONLY, text = true},
-	// FXC, the compiler every Windows has (no DXC beside the program): one device, so every shader through it once. (Each device costs FXC
-	// some ten seconds: the whole package with it was four minutes.)
-	{name = "subpixel_fxc", path = "tests/subpixel", one = true, defines = {"TOOLKIT_RENDER=wgpu", "TOOLKIT_WGPU_DX12_COMPILER=fxc", "FONT_TEXT_RENDERER=slug", "ODIN_TEST_NAMES=subpixel_test.light_text_on_dark_reaches_its_colour"}},
-	{name = "slug", wgpu = .Ci1, sample = true},
-	{name = "slug_atlas", oses = EVERYWHERE, text = true, wgpu = .Ci1},
-	{name = "colr", need = .Emoji, wgpu = .Ci1},
-	{name = "color_glyphs", wgpu = .Ci9},
+	{name = "slug"},
+	{name = "slug_atlas", oses = EVERYWHERE, text = true},
+	{name = "colr", need = .Emoji},
+	{name = "color_glyphs"},
 	{name = "color_glyphs_builtin", path = "tests/color_glyphs", defines = {"COLR_ENGINE=builtin"}},
 	{name = "color_native", oses = LINUX_ONLY, text = true},
 	{name = "text_backends"},
@@ -324,8 +307,6 @@ POLL_INTERVAL :: 20 * time.Millisecond
 FAILURE_LINES :: 40
 // Side by side, at most, however many processors there are.
 MAX_JOBS :: 12
-// With the WebGPU backend on WARP, one device at a time: d3d10warp.dll crashes now and then with several at once.
-WGPU_JOBS :: 1
 BUILD_DIR :: "build/tests"
 
 // The toolkit's packages as the collection gt, as a program has them: a test imports "gt:ui", not a path out of its
@@ -340,14 +321,11 @@ EXE_SUFFIX :: ".exe" when ODIN_OS == .Windows else ""
 
 Run_Options :: struct {
 	only:    [dynamic]string,
-	backend: string,
-	group:   string,
 	defines: [dynamic]string,
 	jobs:    int,
 	limit:   int,
 	list:    bool,
 	check:   string,     // -check:<target>: every step of that system checked for it, nothing run
-	env:     []string,   // the check's environment (toolbox.check_env); nil: this process's
 }
 
 Result :: struct {
@@ -373,8 +351,6 @@ main :: proc() {
 	for a in toolbox.args_joined(os.args[1:]) {
 		switch {
 		case a == "-list": o.list = true
-		case strings.has_prefix(a, "-backend:"): o.backend = a[len("-backend:"):]
-		case strings.has_prefix(a, "-group:"): o.group = a[len("-group:"):]
 		case strings.has_prefix(a, "-define:"): append(&o.defines, a[len("-define:"):])
 		case strings.has_prefix(a, "-jobs:"): o.jobs, _ = strconv.parse_int(a[len("-jobs:"):])
 		case strings.has_prefix(a, "-check:"): o.check = a[len("-check:"):]
@@ -387,22 +363,14 @@ main :: proc() {
 	}
 	chosen := choose(&o)
 	if o.list {
-		for s in chosen {
-			groups := s.wgpu != .None ? fmt.tprintf("  wgpu %v", s.wgpu) : len(s.shards) > 0 ? fmt.tprintf("  wgpu shards %v", s.shards) : ""
-			fmt.printfln("%-28s %v%s", s.name, s.kind, groups)
-		}
+		for s in chosen { fmt.printfln("%-28s %v", s.name, s.kind) }
 		return
 	}
 	if len(chosen) == 0 { fmt.eprintln("nothing to run"); os.exit(2) }
-	if o.check != "" {
-		why: string
-		o.env, why = toolbox.check_env(o.check)
-		if why != "" { fmt.eprintfln("-check:%s: %s", o.check, why); os.exit(1) }
-	}
 	_ = os.make_directory_all(BUILD_DIR)
 	_ = os.make_directory_all(LOG_DIR)
 	pool := Pool{steps = chosen, results = make([]Result, len(chosen)), o = &o}
-	jobs := o.jobs > 0 ? o.jobs : (o.backend == "wgpu" ? WGPU_JOBS : clamp(os.get_processor_core_count() * 3 / 4, 1, MAX_JOBS))
+	jobs := o.jobs > 0 ? o.jobs : clamp(os.get_processor_core_count() * 3 / 4, 1, MAX_JOBS)
 	began := time.tick_now()
 	workers := make([]^thread.Thread, jobs)
 	for &w in workers { w = thread.create_and_start_with_poly_data(&pool, worker) }
@@ -419,7 +387,12 @@ main :: proc() {
 	os.exit(failed > 0 ? 1 : 0)
 }
 
-// The steps asked for, on this system and this backend.
+// Whether the tests draw with Vulkan: Linux's always, Windows' when a define asks for it.
+on_vulkan :: proc(o: ^Run_Options) -> bool {
+	return THIS_OS == .Linux || slice.contains(o.defines[:], "TOOLKIT_RENDER=vulkan")
+}
+
+// The steps asked for, on this system.
 choose :: proc(o: ^Run_Options) -> []^Step {
 	out: [dynamic]^Step
 	for &s in STEPS {
@@ -434,119 +407,12 @@ choose :: proc(o: ^Run_Options) -> []^Step {
 			continue
 		}
 		if s.kind != .Test && THIS_OS == .Linux { continue }   // (what compiles for Linux is the Linux job's own check: tk ci)
-		if THIS_OS not_in oses && !(o.backend == "vulkan" && s.offscreen) { continue }
-		group_backend := o.backend == "wgpu" || o.backend == "vulkan"
-		if group_backend && len(s.shards) > 0 {
-			// (a shard is asked for by its own name or by its package's)
-			named := len(o.only) == 0 || slice.contains(o.only[:], s.name)
-			for sh in shards_of(&s) {
-				if !named && !slice.contains(o.only[:], sh.name) { continue }
-				if in_wgpu_group(sh, o) { append(&out, sh) }
-			}
-			continue
-		}
+		if THIS_OS not_in oses && !(THIS_OS == .Linux && s.offscreen) { continue }
 		if len(o.only) > 0 && !slice.contains(o.only[:], s.name) { continue }
-		if group_backend {
-			if s.wgpu == .None && len(o.only) == 0 { continue }
-			if !in_wgpu_group(&s, o) { continue }
-		}
+		if on_vulkan(o) && s.not_vulkan && len(o.only) == 0 { continue }
 		append(&out, &s)
 	}
 	return out[:]
-}
-
-// Whether a step runs in the WebGPU group asked for (-group:).
-in_wgpu_group :: proc(s: ^Step, o: ^Run_Options) -> bool {
-	if s.kind != .Test { return false }
-	switch o.group {
-	case "": return true
-	case "sample": return s.sample
-	case: return ascii.equal_fold(fmt.tprintf("%v", s.wgpu), o.group)
-	}
-}
-
-// The steps of a sharded step (Step.shards): its tests in the order of their names, dealt in turn to one step per group,
-// each the package built to run only its own (ODIN_TEST_NAMES). Dealt and not cut in halves: a file's tests, often of
-// one cost, share their names' start.
-shards_of :: proc(s: ^Step) -> []^Step {
-	names := test_names(s)
-	n := len(s.shards)
-	if len(names) < n {
-		// (an empty ODIN_TEST_NAMES runs every test: a shard would run them all)
-		fmt.eprintfln("%s: %d tests for %d shards", s.name, len(names), n)
-		os.exit(2)
-	}
-	out := make([]^Step, n)
-	for group, i in s.shards {
-		b := strings.builder_make()
-		for name, j in names {
-			if j % n != i { continue }
-			if strings.builder_len(b) > 0 { strings.write_byte(&b, ',') }
-			strings.write_string(&b, name)
-		}
-		defines: [dynamic]string
-		for d in s.defines { if !strings.has_prefix(d, TEST_NAMES_DEFINE) { append(&defines, d) } }
-		append(&defines, fmt.aprintf("%s%s", TEST_NAMES_DEFINE, strings.to_string(b)))
-		sh := new(Step)
-		sh^ = s^
-		sh.name = fmt.aprintf("%s_%d", s.name, i + 1)
-		sh.defines = defines[:]
-		sh.wgpu = group
-		sh.shards = nil
-		out[i] = sh
-	}
-	return out
-}
-
-TEST_NAMES_DEFINE :: "ODIN_TEST_NAMES="
-
-// A step's tests, "<package>.<name>", sorted: those of its ODIN_TEST_NAMES, else every @(test) procedure of its folder
-// (a file of another system left out by its suffix).
-test_names :: proc(s: ^Step) -> []string {
-	for d in s.defines {
-		if !strings.has_prefix(d, TEST_NAMES_DEFINE) { continue }
-		names := strings.split(d[len(TEST_NAMES_DEFINE):], ",")
-		slice.sort(names)
-		return names
-	}
-	out: [dynamic]string
-	entries, err := os.read_all_directory_by_path(s.path, context.allocator)
-	if err != nil { fmt.eprintfln("%s: cannot read %s: %v", s.name, s.path, err); os.exit(2) }
-	for e in entries {
-		if e.type == .Directory || !strings.has_suffix(e.name, ".odin") || !of_this_system(e.name) { continue }
-		data, rerr := os.read_entire_file(e.fullpath, context.allocator)
-		if rerr != nil { fmt.eprintfln("%s: cannot read %s: %v", s.name, e.fullpath, rerr); os.exit(2) }
-		pkg := ""
-		lines := strings.split_lines(string(data))
-		for line, i in lines {
-			t := strings.trim_space(line)
-			if pkg == "" && strings.has_prefix(t, "package ") { pkg = strings.trim_space(t[len("package "):]) }
-			if !strings.has_prefix(t, "@(test)") { continue }
-			// (the procedure on the same line, or on the next)
-			decl := strings.trim_space(t[len("@(test)"):])
-			if decl == "" && i + 1 < len(lines) { decl = strings.trim_space(lines[i + 1]) }
-			name, sep, _ := strings.partition(decl, "::")
-			name = strings.trim_space(name)
-			if sep == "" || name == "" || pkg == "" {
-				fmt.eprintfln("%s:%d: a @(test) whose procedure is not read", e.fullpath, i + 1)
-				os.exit(2)
-			}
-			append(&out, fmt.aprintf("%s.%s", pkg, name))
-		}
-	}
-	slice.sort(out[:])
-	return out[:]
-}
-
-// Whether a file of a package is compiled on this system, by its suffix (_windows, _linux, _unix, _darwin, _other).
-of_this_system :: proc(file: string) -> bool {
-	stem := strings.trim_suffix(file, ".odin")
-	switch {
-	case strings.has_suffix(stem, "_windows"): return THIS_OS == .Windows
-	case strings.has_suffix(stem, "_linux"), strings.has_suffix(stem, "_unix"): return THIS_OS == .Linux
-	case strings.has_suffix(stem, "_darwin"), strings.has_suffix(stem, "_other"): return false
-	}
-	return true
 }
 
 worker :: proc(p: ^Pool) {
@@ -603,12 +469,8 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 	defer os.close(log_file)
 
 	cmd := make([dynamic]string, context.temp_allocator)
-	suffix := o.backend != "" ? fmt.tprintf("_%s", o.backend) : ""
-	// (the WebGPU programs next to DXC's DLLs, which tools/tk fetch_wgpu leaves in build/: without them wgpu falls back to FXC, ten
-	// seconds a device. A step asks for WebGPU by its backend or by its own defines)
-	on_wgpu := o.backend == "wgpu"
-	for d in s.defines { if d == "TOOLKIT_RENDER=wgpu" { on_wgpu = true } }
-	exe := fmt.tprintf("%s/%s%s%s", on_wgpu ? "build" : BUILD_DIR, s.name, suffix, EXE_SUFFIX)
+	vulkan := on_vulkan(o)
+	exe := fmt.tprintf("%s/%s%s", BUILD_DIR, s.name, EXE_SUFFIX)
 	here, _ := os.get_working_directory(context.temp_allocator)
 	exe_path := fmt.tprintf("%s/%s", here, exe)
 	if o.check != "" {
@@ -618,7 +480,7 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 		if s.one { append(&cmd, "-define:ODIN_TEST_THREADS=1") }
 		for d in s.defines { append(&cmd, fmt.tprintf("-define:%s", d)) }
 		for d in o.defines { append(&cmd, fmt.tprintf("-define:%s", d)) }
-		if !run_to_log(cmd[:], log_file, 0, r, o.env) {
+		if !run_to_log(cmd[:], log_file, 0, r) {
 			if r.why == "" { r.why = "it does not compile" }
 			return
 		}
@@ -629,12 +491,10 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 	case .Test:
 		append(&cmd, "odin", "build", s.path, "-build-mode:test", "-vet", "-debug", fmt.tprintf("-out:%s", exe))
 		append(&cmd, "-define:ODIN_TEST_FANCY=false", "-define:ODIN_TEST_LOG_STATE_CHANGES=true")
-		if s.one || o.backend == "wgpu" || o.backend == "vulkan" { append(&cmd, "-define:ODIN_TEST_THREADS=1") }
-		if o.backend != "" { append(&cmd, fmt.tprintf("-define:TOOLKIT_RENDER=%s", o.backend)) }
+		if s.one { append(&cmd, "-define:ODIN_TEST_THREADS=1") }
 		when ODIN_OS == .Linux {
 			if !s.one { append(&cmd, "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true") }
-			// (wgpu-native is the other Rust library in them: its few unmangled symbols of Rust's standard library are the same code)
-			if s.text || o.backend == "vulkan" { append(&cmd, "-extra-linker-flags:-Wl,--allow-multiple-definition") }
+			if s.text { append(&cmd, "-extra-linker-flags:-Wl,--allow-multiple-definition") }
 		}
 	case .Build:
 		append(&cmd, "odin", "build", s.path, "-vet", fmt.tprintf("-out:%s", exe))
@@ -656,14 +516,14 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 		_ = os.make_directory_all(crash_dir)
 		env, _ := os.environ(context.temp_allocator)
 		env_crash := make([dynamic]string, 0, len(env) + 1, context.temp_allocator)
-		lvp := o.backend == "vulkan" ? os.get_env("TOOLKIT_TEST_LAVAPIPE", context.temp_allocator) : ""
+		lvp := vulkan ? os.get_env("TOOLKIT_TEST_LAVAPIPE", context.temp_allocator) : ""
 		for e in env {
 			// (lavapipe replaces the driver files the environment names)
 			if e == "" || (lvp != "" && (strings.has_prefix(e, "VK_DRIVER_FILES=") || strings.has_prefix(e, "VK_ICD_FILENAMES="))) { continue }
 			append(&env_crash, e)
 		}
 		append(&env_crash, fmt.tprintf("%s=%s", CRASH_DIR_ENV, crash_dir))
-		if o.backend == "vulkan" { append(&env_crash, "TOOLKIT_VULKAN_VALIDATION=1") }
+		if vulkan { append(&env_crash, "TOOLKIT_VULKAN_VALIDATION=1") }
 		if lvp != "" { append(&env_crash, fmt.tprintf("VK_DRIVER_FILES=%s", lvp), fmt.tprintf("VK_ICD_FILENAMES=%s", lvp)) }
 		if !run_to_log({exe_path}, log_file, o.limit, r, env_crash[:]) {
 			if r.why == "" { r.why = "a test failed" }

@@ -169,7 +169,7 @@ glyph_missing :: proc(c: ^Context, img: font.Glyph_Image, ready: u64) {
 }
 
 // The current batch samples `tex` as its coverage texture (t0); a different one starts a new batch.
-// LCD glyphs also separate from batches that bind an image or layer composite so WebGPU keeps layers off rect_dual.
+// LCD glyphs also separate from batches that bind an image or layer composite, so that layers stay off rect_dual.
 @(private)
 use_glyph_tex :: proc(c: ^Context, tex: render.Texture, lcd := false) {
 	b := &c.batches[len(c.batches) - 1]

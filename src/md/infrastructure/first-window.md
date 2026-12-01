@@ -34,8 +34,8 @@ renderer) never hands over: its renderer has no window to give.
 ## Refused
 
 - **A renderer with no window of its own,** every window on a `Surface`. It removes the special case at its root, but
-  it changes how every renderer starts (Direct3D 11 without a swap chain at `init`, WebGPU without a surface to choose
-  its adapter with, which `no-graphics.md` relies on), for a case one program meets. The hand-over reaches the same
+  it changes how every renderer starts (Direct3D 11 without a swap chain at `init`, Vulkan without a surface to
+  check its device against), for a case one program meets. The hand-over reaches the same
   result with the exchange that already exists.
 - **A hidden first window kept alive** by the program. It is a window the program must manage and the system lists,
   for a limit of the toolkit.

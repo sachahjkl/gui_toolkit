@@ -10,8 +10,8 @@ import "core:os"
 import "core:strings"
 import "../platform"
 
-// What a program of the toolkit links on Linux: the native text backend and wgpu-native both carry Rust's standard
-// library, whose few unmangled symbols are the same code.
+// What a program of the toolkit links on Linux: the native text backend and a program's own Rust library (Project.crates) both
+// carry Rust's standard library, whose few unmangled symbols are the same code.
 LINUX_LINK      :: "-Wl,--allow-multiple-definition"
 LINUX_LINK_FLAG :: "-extra-linker-flags:" + LINUX_LINK
 // Windows: the C runtime linked in, as Odin links its own (Link.static_vcruntime).
@@ -190,7 +190,7 @@ odin_command :: proc(p: Project, verb: string, pkg := "", extra: []string = nil,
 
 // The one -extra-linker-flags of an odin command of the program built for `target` ("": none). Odin keeps only the
 // last such flag, so every source of a linker flag goes in this one: on Linux LINUX_LINK (the native text backend and
-// wgpu-native carry the same Rust standard library) and, in a release with Link.strip, -s; on Windows the static C
+// a program's own Rust library carry the same Rust standard library) and, in a release with Link.strip, -s; on Windows the static C
 // runtime with Link.static_vcruntime, /FORCE:MULTIPLE with Link.force_multiple. check links nothing: none.
 linker_flag :: proc(p: Project, target: runtime.Odin_OS_Type, verb: string, release: bool) -> string {
 	if verb == "check" { return "" }
@@ -327,8 +327,7 @@ native_parts :: proc(p: Project, target: runtime.Odin_OS_Type) -> []string {
 	return parts[:]
 }
 
-// `odin check` of the program for Windows, from any system (odin_check: from Linux, on an Odin root whose wgpu needs
-// no Windows library).
+// `odin check` of the program for Windows, from any system.
 check_windows :: proc(p: Project) -> bool { return check_other(p, "windows_amd64") }
 
 // `odin check` of the program for macOS (arm64), from any system.

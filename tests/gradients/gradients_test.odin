@@ -21,7 +21,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx, space: render.Blend_Space) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = space) { return false }
 	font.init(&f.fonts)
 	draw.init(&f.dc, &f.r, &f.fonts)
 	return true
@@ -68,7 +68,7 @@ across :: proc(stops: []draw.Gradient_Stop, space := draw.Gradient_Space.Srgb, r
 @(test)
 linear_stops_and_midpoints :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	stops := []draw.Gradient_Stop{{color = c8(255, 0, 0), pos = 0}, {color = c8(0, 0, 255), pos = 1}}
 	img := shoot(&f, across(stops))
@@ -95,7 +95,7 @@ linear_stops_and_midpoints :: proc(t: ^testing.T) {
 @(test)
 hard_stops_hints_and_extensions :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	hard := shoot(&f, across({{color = c8(255, 0, 0), pos = 0.3}, {color = c8(0, 0, 255), pos = 0.3}}))
 	testing.expectf(t, near(px(hard, 58, 20), RED, 0), "before the hard stop: red %v", px(hard, 58, 20))
@@ -117,7 +117,7 @@ hard_stops_hints_and_extensions :: proc(t: ^testing.T) {
 @(test)
 repeating_radial_conic :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	// a period of 50 px (t 0..0.25)
 	rep := shoot(&f, across({{color = c8(255, 0, 0), pos = 0}, {color = c8(0, 0, 255), pos = 0.25}}, repeating = true))
@@ -161,7 +161,7 @@ repeating_radial_conic :: proc(t: ^testing.T) {
 @(test)
 color_spaces :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	stops := []draw.Gradient_Stop{{color = c8(255, 0, 0), pos = 0}, {color = c8(0, 0, 255), pos = 1}}
 	// reference: oklab midpoint of red and blue (CSS Color 4 sample code), to sRGB bytes
@@ -215,7 +215,7 @@ oklab_mid :: proc(a, b: [3]f64, t: f64) -> [3]int {
 @(test)
 tiles_corners_dither :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	stops := []draw.Gradient_Stop{{color = c8(255, 0, 0), pos = 0}, {color = c8(0, 0, 255), pos = 1}}
 	// a 20 x 40 tile repeated along x, a gap of 5 between tiles (background-repeat: space)
@@ -252,7 +252,7 @@ tiles_corners_dither :: proc(t: ^testing.T) {
 @(test)
 linear_blend_space_and_transform :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	stops := []draw.Gradient_Stop{{color = c8(255, 0, 0), pos = 0}, {color = c8(0, 0, 255), pos = 1}}
 	img := shoot(&f, across(stops))

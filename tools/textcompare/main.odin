@@ -1,6 +1,6 @@
 // Atlas text against Slug text, side by side: renders the same scenes with both renderers on an offscreen target and
 // writes PNGs (atlas | Slug | difference) plus numbers (pixel difference, CPU time per frame, GPU time, memory).
-//   odin run tools/textcompare -- -out <dir> [-dpr 1.75] [-space srgb|linear] [-warp] [-frames 300] [-scene name]
+//   odin run tools/textcompare -- -out <dir> [-dpr 1.75] [-space srgb|linear] [-software] [-frames 300] [-scene name]
 package main
 
 import "core:fmt"
@@ -111,8 +111,8 @@ Rig :: struct {
 	ui, mono: font.Font_Id,
 }
 
-rig_open :: proc(g: ^Rig, size: [2]int, space: render.Blend_Space, warp: bool, slug: bool) -> bool {
-	if !render.init_offscreen(&g.r, size, warp, space) { return false }
+rig_open :: proc(g: ^Rig, size: [2]int, space: render.Blend_Space, software: bool, slug: bool) -> bool {
+	if !render.init_offscreen(&g.r, size, software, space) { return false }
 	st := font.DEFAULT_SETTINGS
 	st.text_renderer = slug ? .Slug : .Atlas
 	font.init(&g.fonts, st)
@@ -141,7 +141,7 @@ render_scene :: proc(g: ^Rig, s: Scene, dpr: f32) -> []u8 {
 main :: proc() {
 	out, space_name, only := ".", "srgb", ""
 	dpr: f32 = 1
-	warp, sweep_only := false, false
+	software, sweep_only := false, false
 	frames := 300
 	args := os.args[1:]
 	for i := 0; i < len(args); i += 1 {
@@ -151,17 +151,17 @@ main :: proc() {
 		case "-space": i += 1; space_name = args[i]
 		case "-scene": i += 1; only = args[i]
 		case "-frames": i += 1; frames, _ = strconv.parse_int(args[i])
-		case "-warp": warp = true
+		case "-software": software = true
 		case "-sweep": sweep_only = true
 		}
 	}
 	if sweep_only {
-		sweep(out, dpr, space_name == "linear" ? render.Blend_Space.Linear : .Srgb, warp, frames)
+		sweep(out, dpr, space_name == "linear" ? render.Blend_Space.Linear : .Srgb, software, frames)
 		return
 	}
 	space := space_name == "linear" ? render.Blend_Space.Linear : .Srgb
 	_ = os.make_directory(out)
-	fmt.printfln("dpr %.2f, space %s, %s", dpr, space_name, warp ? "WARP" : "GPU")
+	fmt.printfln("dpr %.2f, space %s, %s", dpr, space_name, software ? "software" : "GPU")
 	for s in SCENES {
 		if only != "" && s.name != only { continue }
 		size := [2]int{int(f32(s.size.x) * dpr + 0.5), int(f32(s.size.y) * dpr + 0.5)}
@@ -170,7 +170,7 @@ main :: proc() {
 		mem: [2]int
 		for mode in 0 ..< 2 {
 			g := new(Rig)
-			if !rig_open(g, size, space, warp, mode == 1) { fmt.eprintln("cannot open the renderer or the fonts"); os.exit(1) }
+			if !rig_open(g, size, space, software, mode == 1) { fmt.eprintln("cannot open the renderer or the fonts"); os.exit(1) }
 			render.set_gpu_timing(&g.r, true)
 			// first paint: shaping, glyph bitmaps or curves, upload, the first draw (the fonts are loaded already)
 			tf := time.tick_now()
@@ -218,13 +218,13 @@ main :: proc() {
 
 // A pinch or Ctrl+wheel zoom: every frame is the page text at a new scale (1x to 3x and back). The atlas rasterizes every
 // glyph again at each new size; Slug has nothing to make.
-sweep :: proc(out: string, dpr: f32, space: render.Blend_Space, warp: bool, frames: int) {
+sweep :: proc(out: string, dpr: f32, space: render.Blend_Space, software: bool, frames: int) {
 	s := SCENES[0]
 	size := [2]int{int(f32(s.size.x) * dpr * 3), int(f32(s.size.y) * dpr * 3)}
 	res: [2][2]f64   // [mode] {mean CPU ms, worst CPU ms}
 	for mode in 0 ..< 2 {
 		g := new(Rig)
-		if !rig_open(g, size, space, warp, mode == 1) { fmt.eprintln("cannot open the renderer or the fonts"); os.exit(1) }
+		if !rig_open(g, size, space, software, mode == 1) { fmt.eprintln("cannot open the renderer or the fonts"); os.exit(1) }
 		for i in 0 ..< 4 { _ = render_zoom(g, s, dpr, 1 + 0.01 * f32(i)) }   // warm up (the first glyphs, the pipelines)
 		sum, worst: f64
 		for i in 0 ..< frames {

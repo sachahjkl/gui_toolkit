@@ -48,7 +48,7 @@ split_rounded_rect_matches_unsplit_pixel_for_pixel :: proc(t: ^testing.T) {
 	W :: 320
 	H :: 260
 	r: render.Renderer
-	if !render.init_offscreen(&r, {W, H}, warp = true) { return }
+	if !render.init_offscreen(&r, {W, H}, software = true) { return }
 	defer render.destroy(&r)
 
 	fonts: font.State
@@ -117,7 +117,7 @@ split_rounded_rect_in_offset_layer_matches_direct :: proc(t: ^testing.T) {
 	W :: 320
 	H :: 260
 	r: render.Renderer
-	if !render.init_offscreen(&r, {W, H}, warp = true) { return }
+	if !render.init_offscreen(&r, {W, H}, software = true) { return }
 	defer render.destroy(&r)
 
 	fonts: font.State

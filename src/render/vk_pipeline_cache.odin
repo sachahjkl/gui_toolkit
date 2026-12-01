@@ -75,8 +75,8 @@ vk_cache_open :: proc(v: ^Vk_State, props: ^vk.PhysicalDeviceProperties, dir: st
 
 // A pipeline was made with the cache.
 @(private)
-vk_cache_made :: proc(v: ^Vk_State) {
-	v.pcache.made += 1
+vk_cache_made :: proc(v: ^Vk_State, n := 1) {
+	v.pcache.made += n
 	v.pcache.quiet = 0
 }
 
@@ -95,7 +95,10 @@ vk_cache_write :: proc(v: ^Vk_State) {
 	if c.cache == 0 || c.path == "" { c.saved = c.made; return }
 	vk_cache_join(v)
 	n: int
-	if vk.GetPipelineCacheData(v.device, c.cache, &n, nil) != .SUCCESS || n == 0 { return }
+	if res := vk.GetPipelineCacheData(v.device, c.cache, &n, nil); res != .SUCCESS || n == 0 {
+		if render_trace() { fmt.eprintfln("render: vulkan: the driver gives no pipeline cache (%v, %d bytes)", res, n) }
+		return
+	}
 	c.blob = make([]u8, n, runtime.heap_allocator())
 	if vk.GetPipelineCacheData(v.device, c.cache, &n, raw_data(c.blob)) != .SUCCESS {
 		delete(c.blob, runtime.heap_allocator())
@@ -107,8 +110,14 @@ vk_cache_write :: proc(v: ^Vk_State) {
 	c.writer = thread.create_and_start_with_poly_data2(c.path, c.blob, proc(path: string, blob: []u8) {
 		_ = os.make_directory_all(filepath.dir(path))
 		tmp := fmt.tprintf("%s.%d.tmp", path, os.get_pid())
-		if os.write_entire_file(tmp, blob) != nil { return }
-		if os.rename(tmp, path) != nil { _ = os.remove(tmp) }
+		if err := os.write_entire_file(tmp, blob); err != nil {
+			if render_trace() { fmt.eprintfln("render: vulkan: pipeline cache %s not written: %v", tmp, err) }
+			return
+		}
+		if err := os.rename(tmp, path); err != nil {
+			if render_trace() { fmt.eprintfln("render: vulkan: pipeline cache %s not renamed: %v", path, err) }
+			_ = os.remove(tmp)
+		}
 	})
 }
 

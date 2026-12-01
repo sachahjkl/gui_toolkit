@@ -32,7 +32,7 @@ an_offscreen_owner_s_view_has_an_offscreen_window :: proc(t: ^testing.T) {
 	a := new(Aside)
 	if !host.host_open(&a.h, &a.sh, {title = "host views", size = SIZE, headless = true}, aside_build, a) {
 		free(a)
-		testing.fail_now(t, "no renderer (WARP)")
+		testing.fail_now(t, "no software renderer")
 	}
 	// (the app ends after the session: its cleanup first, as a program's test does)
 	testing.cleanup(t, proc(p: rawptr) {

@@ -21,7 +21,7 @@ Fx :: struct {
 
 @(private = "file")
 open :: proc(f: ^Fx, space: render.Blend_Space) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = space) { return false }
 	font.init(&f.fonts)
 	ok: bool
 	f.ui, ok = font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)
@@ -72,7 +72,7 @@ BLUE :: draw.Color{0, 0, 1, 1}
 translucent_colors_blend_in_their_space :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		// rgba(0, 0, 0, .5) over white: 128 in every browser, 188 in linear light
 		img := frame(&f, proc(dc: ^draw.Context) { draw.rect(dc, {{0, 0}, {64, 64}}, {0, 0, 0, 0.5}) })
@@ -98,7 +98,7 @@ translucent_colors_blend_in_their_space :: proc(t: ^testing.T) {
 antialiased_edges_mix_in_their_space :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		img := frame(&f, proc(dc: ^draw.Context) {
 			draw.rect(dc, {{10.5, 4}, {40, 60}}, {0, 0, 0, 1})                        // edge through pixel 10
@@ -126,7 +126,7 @@ func_cov :: proc(space: render.Blend_Space, v: int) -> f32 {
 gradients_interpolate_where_asked :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		@(static) interp: draw.Interpolation
 		for mode in draw.Interpolation {
@@ -159,7 +159,7 @@ gradients_interpolate_where_asked :: proc(t: ^testing.T) {
 opacity_layers_and_layers_of_the_other_space :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		// opacity: .5 of a white box over black (one layer)
 		img := frame(&f, proc(dc: ^draw.Context) {
@@ -204,7 +204,7 @@ opacity_layers_and_layers_of_the_other_space :: proc(t: ^testing.T) {
 textures_are_premultiplied_and_filtered_in_their_space :: proc(t: ^testing.T) {
 	for space in render.Blend_Space {
 		f: Fx
-		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP)") }
+		if !open(&f, space) { testing.fail_now(t, "no software device") }
 		defer close(&f)
 		// a PNG pixel rgba(255, 0, 0, 128) over white: Chromium gives (255, 127, 127)
 		tex = render.create_texture_rgba(&f.r, 2, 2, mips = false)
@@ -243,7 +243,7 @@ textures_are_premultiplied_and_filtered_in_their_space :: proc(t: ^testing.T) {
 @(test)
 set_blend_space_switches_and_keeps_textures :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	tex = render.create_texture_rgba(&f.r, 1, 1, mips = false)
 	pix := [4]u8{255, 0, 0, 128}
@@ -294,7 +294,7 @@ text_frame :: proc(f: ^Fx, color: draw.Color, bg: [4]f32) -> []u8 {
 @(test)
 text_correction_is_the_same_in_both_spaces :: proc(t: ^testing.T) {
 	lf, sf: Fx
-	if !open(&lf, .Linear) || !open(&sf, .Srgb) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&lf, .Linear) || !open(&sf, .Srgb) { testing.fail_now(t, "no software device") }
 	defer { close(&lf); close(&sf) }
 	black, white := draw.Color{0, 0, 0, 1}, draw.Color{1, 1, 1, 1}
 	on_white, on_black := [4]f32{1, 1, 1, 1}, [4]f32{0, 0, 0, 1}
@@ -362,7 +362,7 @@ text_correction_is_the_same_in_both_spaces :: proc(t: ^testing.T) {
 @(test)
 alpha_like_linear_matches_the_linear_look :: proc(t: ^testing.T) {
 	f: Fx
-	if !open(&f, .Linear) { testing.fail_now(t, "no D3D11 device (WARP)") }
+	if !open(&f, .Linear) { testing.fail_now(t, "no software device") }
 	defer close(&f)
 	@(static) a: f32
 	@(static) bg: draw.Color

@@ -16,7 +16,7 @@ render.canvas_read(&r, tex, 0, 0, 800, 600, px)                       // premult
 
 `canvas_texture_create(r, w, h, target, mips = true)`: RGBA8 holding **premultiplied, sRGB-encoded** values whatever the renderer's blend space (`texture_space` says `Srgb`). `target = true`: a canvas drawn into by `canvas_submit`; else a source that `canvas_upload(r, t, x, y, w, h, pixels, stride)` fills (an `ImageBitmap`, a decoded image). With `mips` the chain is rebuilt before the next draw that samples the texture after it changed (`canvas_texture_changed` when level 0 was written another way). 0 comes back when the size is out of range or the device refuses. `canvas_set_opaque(r, t, true)`: no alpha channel (`alpha: false`), draws leave alpha at 1. `destroy_texture` frees a canvas and its clip masks. After a device loss the textures are recreated empty (same handle; `device_generation` changes); masks, layers and pooled textures are dropped.
 
-`canvas_supported(r)`: false on the WebGPU backend (the functions then return false or 0 and the caller draws in software) and once the pipeline failed to build.
+`canvas_supported(r)`: false on the Vulkan backend (the functions then return false or 0 and the caller draws in software) and once the pipeline failed to build.
 
 ## Recording and replay
 
@@ -29,7 +29,7 @@ A `Canvas_List` holds what one flush draws, in order (`canvas_types.odin` descri
 
 Coverage is analytic for rectangles (exact box filter when axis-aligned), rounded rectangles and ellipses; polygons take 16 N-rook samples on their boundary pixels only, with the fill rule applied per sample, so the overlapping pieces of a stroke never count twice. The 11 Porter-Duff operators are blend states of the batch; the 15 blend modes read a copy of the backdrop. Large blurs run on an image reduced by 2, 4, 8 (`CANVAS_BLUR_DIRECT_SIGMA`).
 
-`canvas_submit(r, target, list)` returns false when the pipeline is unavailable (WebGPU backend, device lost, shaders that failed to build), when `target` is not a canvas made with `target = true`, or when the GPU buffers could not be made; the owner then draws its recording in software.
+`canvas_submit(r, target, list)` returns false when the pipeline is unavailable (Vulkan backend, device lost, shaders that failed to build), when `target` is not a canvas made with `target = true`, or when the GPU buffers could not be made; the owner then draws its recording in software.
 
 ## Reading back
 

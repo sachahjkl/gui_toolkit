@@ -18,7 +18,7 @@ Fx :: struct {
 }
 
 open :: proc(t: ^testing.T, f: ^Fx, renderer: font.Text_Renderer, space := render.Blend_Space.Srgb, pages := 0) -> bool {
-	if !render.init_offscreen(&f.r, SIZE, warp = true, space = space) { return false }
+	if !render.init_offscreen(&f.r, SIZE, software = true, space = space) { return false }
 	st := font.DEFAULT_SETTINGS
 	st.text_renderer = renderer
 	if pages > 0 { st.slug_pages = pages }
@@ -88,7 +88,7 @@ slug_looks_like_the_atlas :: proc(t: ^testing.T) {
 }
 
 // When the device refuses the Slug shaders its text is not drawn: it used to come out as one solid rounded rect per glyph.
-// Both backends: r.slug.failed is what a refusal leaves (Direct3D 11: slug_pipeline_ensure; WebGPU: wgpu_instance_pipeline).
+// Both backends: r.slug.failed is what a refusal leaves (Direct3D 11: slug_pipeline_ensure; Vulkan: vk_instance_pipeline).
 @(test)
 slug_refused_by_the_device_draws_no_blocks :: proc(t: ^testing.T) {
 	f := new(Fx)

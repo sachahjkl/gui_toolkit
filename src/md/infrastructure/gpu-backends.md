@@ -1,26 +1,26 @@
 # GPU backends of our own: Vulkan and Direct3D 12
 
-The renderer reaches the GPU through two backends today: Direct3D 11 (Windows' default) and WebGPU through wgpu-native
-(Linux; Windows as an option). Both are replaced by backends of our own, on Vulkan and on Direct3D 12, written in Odin
-against the APIs directly. wgpu-native, naga at run time, Direct3D 11, the HLSL translation and the Windows-only DXBC
-step (`shaders.yml`) go once both pass the whole CI.
+The renderer reaches the GPU through backends of our own, written in Odin against the APIs directly. Vulkan is the
+renderer on Linux, the only one there (step 5 for Linux, below). Windows draws with Direct3D 11 until Direct3D 12 passes
+the whole CI; then Direct3D 11, the HLSL translation and the Windows-only DXBC step (`shaders.yml`) go. WebGPU through
+wgpu-native was the renderer of Linux before Vulkan, and is gone.
 
 ## Why
 
 - **The renderer is ours down to the GPU.** A 2D renderer with a dozen pipelines, one target change per pass and a few
-  kinds of resources needs a small, fixed part of what wgpu offers. The rest is a dependency we pin, download, and
-  debug through (the `discard` compiled by DXC on WARP; the depth pipelines that held the device).
-- **What wgpu-native does not give**: a pipeline cache (`VkPipelineCache`, `ID3D12PipelineLibrary`): our start's cost
+  kinds of resources needed a small, fixed part of what wgpu offered. The rest was a dependency we pinned, downloaded, and
+  debugged through (the `discard` compiled by DXC on WARP; the depth pipelines that held the device).
+- **What wgpu-native did not give**: a pipeline cache (`VkPipelineCache`, `ID3D12PipelineLibrary`): our start's cost
   is compiling pipelines; incremental present on Wayland (`VK_KHR_incremental_present`): the partial redraw stops at
-  the swap chain today; the choice of the shader compiler: DXIL compiled offline, never FXC or DXC at run time.
+  the swap chain there; the choice of the shader compiler: DXIL compiled offline, never FXC or DXC at run time.
 
-## The boundary (unchanged)
+## The boundary
 
 `frame_walk.odin` decides the order of a frame: batches, target changes, the partial redraw's cut, scissors, Slug's
 split. A backend gives the `walk_*` procedures and those `api.odin` calls (device, textures, surfaces, present,
 capture, read-back, video, application shaders, GPU times). `RENDER_BACKEND` (`TOOLKIT_RENDER`) chooses one when the
-program is compiled: `"vulkan"` and `"d3d12"` join `"wgpu"` and `"d3d11"`, then replace them. The `when USE_WGPU`
-branches outside the backend files become a switch on the backend.
+program is compiled: `"d3d11"` (Windows' default) or `"vulkan"` (every other system's, and Windows' when asked); `"d3d12"`
+joins them, then replaces `"d3d11"`. Outside the backend files a branch is `when USE_VULKAN` or `when USE_D3D11`.
 
 ## Decisions
 
@@ -42,28 +42,31 @@ branches outside the backend files become a switch on the backend.
   today). Present modes as the preferences ask (vsync, tearing); a swap chain out of date is made again.
 - **Device loss** is the same machine as today (`Renderer.lost`, recover, the `lifecycle` tests): `VK_ERROR_DEVICE_LOST`
   and `DXGI_ERROR_DEVICE_REMOVED` lead to it.
-- **No GL fallback.** wgpu's GL backend served a Linux with no Vulkan driver; Mesa ships lavapipe everywhere it ships
-  GL, and the CPU stage (`cpu_raster.odin`) draws when there is no device at all.
+- **No GL fallback.** wgpu's GL backend served a Linux with no Vulkan driver. Mesa ships lavapipe, its software Vulkan,
+  in the same package as its drivers of graphics cards (`mesa-vulkan-drivers`), and everywhere it ships GL:
+  `vk_device_rank` takes it when there is no GPU. A GL path would be a second renderer to test for the machines that
+  have neither; the no-graphics sentence asks for that package (no-graphics.md).
 - **Validation is a test's failure.** Tests run with `VK_LAYER_KHRONOS_validation` (lavapipe) and the Direct3D 12 debug
   layer (WARP); a message of either fails the test that made it.
 
 ## The steps
 
 1. **Vulkan, beside wgpu** (`TOOLKIT_RENDER=vulkan`): device, offscreen target, the frame's walk, textures, read-back.
-   The pixel suites run on it in the Linux job; a parity test draws the same frames with wgpu and Vulkan.
+   The pixel suites ran on it in the Linux job beside wgpu's.
 2. **Vulkan windows**: swap chain, present modes, partial redraw with incremental present, latency, a second window.
    Test programs for house-desktop: the examples and two programs built with it.
 3. **The rest of the backend's surface**: video planes, application shaders, GPU times, the pipeline cache, the
    device at rest (render.rest, device-rest.md: wgpu only until then, REST_SUPPORTED).
 4. **Direct3D 12**, the same steps, on WARP in CI and the Windows VM.
 5. **Vulkan and Direct3D 12 become the defaults**; wgpu-native, Direct3D 11, naga at run time and `shaders.yml` go.
+   Linux's half is done: Vulkan is its only renderer, and wgpu-native is gone from every system.
 
 ## Step 1 as built
 
 `vk_core.odin` and `vk_frame.odin`, offscreen renderers only. Where it differs from the decisions above, or decides what they
 leave open:
 
-- **Every image is in the GENERAL layout** from its creation (zeroed then, as wgpu's textures are). No layout is tracked; a
+- **Every image is in the GENERAL layout** from its creation (zeroed then: what is never written reads transparent). No layout is tracked; a
   command that follows another waits for it by one global barrier (`vk_barrier`). Desktop drivers pay little for GENERAL;
   a swap chain image (step 2) has its own PRESENT transitions.
 - **Textures are pushed per batch**, not indexed: the WGSL binds named textures (`atlas`, `image`, `backdrop`, Slug's two),
@@ -90,7 +93,7 @@ leave open:
   and a frame of a region rasterizes the region alone. The pass costs the GPU a read of the frame each present; buffer age
   (drawing the union of the regions an image missed) would spare it, at the price of a region per image of the swap chain.
 - **The frame goes into the swap chain image by a draw, never by a transfer**: a full-screen triangle that loads each texel
-  (`mip.wgsl`'s `ps_copy`, which wgpu uses for the same reason), into a render target view of the image. The swap chain has the
+  (`mip.wgsl`'s `ps_copy`, which wgpu used for the same reason), into a render target view of the image. The swap chain has the
   frame's own format, so the texel loaded is the texel stored, and its images are render targets only.
 - **A resize never releases a window's size-dependent image**: the frame image, its side image (damage verify) and the depth
   image are allocated larger than the window (`vk_frame_allocation`, one rule for all three) and drawn in their top-left part,
@@ -124,7 +127,7 @@ leave open:
   them). A swap chain is never made again while one of its images is acquired: that image is presented first.
 - **Every command buffer starts with the global barrier**: on one queue, submission order orders the start of commands, not
   their memory, so a submit's first command waits for what the earlier ones wrote and read (synchronization validation).
-- **Present modes** as wgpu picks them: FIFO for vsync (a mailbox on Wayland, which the window paces on the compositor's word),
+- **Present modes**: FIFO for vsync (a mailbox on Wayland, which the window paces on the compositor's word),
   IMMEDIATE or MAILBOX for no wait. A change of mode, of size, of a see-through window's alpha, or a swap chain out of date or
   suboptimal makes the swap chain again before the next acquire.
 - **A second window** is a `Vk_Window` on the heap, exchanged whole by `surface_use`; the device lists them, so a recovery and a
@@ -132,8 +135,8 @@ leave open:
 - **The device made early** (`preload_device`) makes, on its thread, the shaders and the first frame's two pipelines: a window's
   frame format is the frame image's, known before the window.
 - **The CPU first-frame stage** is kept: its end makes the window, then gives the textures and heaps their GPU objects.
-- **No latency object**: as wgpu on Linux, `wait_frame_slot` returns at once; the frame statistics come from the compositor's
-  answers (`present_done_estimate`, shared with wgpu).
+- **No latency object**: `wait_frame_slot` returns at once; the frame statistics come from the compositor's answers
+  (`present_done_estimate`, `vk_present.odin`).
 
 ## Step 3 as built
 
@@ -143,17 +146,17 @@ leave open:
   the submit's start, one after each step (a target's draws, a clear, a copy, a filter pass), the end. A slot is reset in the
   command buffer that writes it, and read `GPU_QUERY_FRAMES` timed submits later with `vkGetQueryPoolResults` without the wait
   flag: the CPU never waits, a slot not ready is read later. Supported when the queue family's `timestampValidBits` is not 0;
-  ticks become milliseconds by `timestampPeriod`. The steps and the profile are `gpu_profile.odin`'s, as on wgpu.
+  ticks become milliseconds by `timestampPeriod`. The steps and the profile are `gpu_profile.odin`'s, shared with Direct3D 11.
 - **Video planes**: the planes come from memory (I420, NV12, and P010 / I420_10 when the device samples 16-bit normalized
   formats), each an image of its own kept between pictures (made again when its size or format changes, the old one through the
   garbage list), written through the frame's ring, then `video.wgsl` (its SPIR-V beside the others) draws the picture into the
   target's level 0 in the open command buffer; the target's mips are drawn before it is next sampled. A decoder's texture
-  (`gpu_texture`) is refused, as on wgpu.
+  (`gpu_texture`) is refused: no Direct3D 11 device to share it with.
 - **Application shaders**: SPIR-V written ahead of time by the same naga path (`odin run tools/shaders -- app <name> <file.wgsl>
   <dir>` writes `<name>.spv` beside `<name>.dxbc` and `<name>.sha256` on every system), given as `App_Shader_Desc.spirv`, refused
   when the SHA-256 of the module's source differs. The pipeline layout is the frame's two sets plus group 2 (the parameters' table
   and four textures), a descriptor set of the slot's pool for each draw: group 1 is already the one push descriptor set a
-  layout may have. One pipeline per target format and blend mode, as on wgpu.
+  layout may have. One pipeline per target format and blend mode.
 - **The pipeline cache**: one `VkPipelineCache` per device, loaded when the device is made (on the thread that makes it: the
   device made early's at a start), given to every pipeline. The file is `<cache>/gui_toolkit/vulkan/<uuid>-<vendor>-<device>-
   <driver>-<shaders>.bin` in the user's cache folder (`XDG_CACHE_HOME`): the toolkit's pipelines are the same in every program,
@@ -166,12 +169,70 @@ leave open:
   no cache at all (NVIDIA's own disk cache off), 0.29 to 0.31 s with ours (1.26 MB); the first GPU picture 2.60 to 2.64 s, then
   0.31 to 0.33 s. NVIDIA's disk cache, on by default, gives the same 0.29 s from the second start: ours is what a driver without
   one gets, and the first start after a driver update. lavapipe keeps nothing in it (a 32-byte header).
-- **The device at rest**: `REST_SUPPORTED` is `CPU_FIRST` on both backends. `rest` waits for the device, releases every window's
+- **The device at rest**: `REST_SUPPORTED` is `CPU_FIRST` (Linux). `rest` waits for the device, releases every window's
   swap chain and surface (a hidden Wayland window's surface is gone already), the heaps, the read-backs, then the device; the
   instance stays (the process's: it holds no driver thread). The end of the rest is the end of the CPU stage on a device made
   early or made then, without a window when the renderer's own is hidden.
-- **The window's depth pass**: as on wgpu (`WGPU_WINDOW_DEPTH`), a window draws with the depth pass on Linux once the depth
-  pipelines are made, asked or not.
+- **The window's depth pass**: a window draws with the depth pass once its pipelines are made, asked or not. The device made
+  early makes them after the first frame's. A device with none (a recovery, a wake, a window opened with no device made early)
+  gets them from a pre-warming thread (`vk_prewarm.odin`): `vk_frame_submit` starts it when a window wants the depth pass and
+  its pipelines are missing; the thread makes them with copies of the device's objects (`vk_pipeline_make`), and a later frame
+  takes them. A frame never waits for it; a device that refuses them is not asked again (`prewarm_failed`).
+
+## Step 5 for Linux as built
+
+Vulkan is Linux's only renderer, and wgpu-native is gone from every system.
+
+- **Removed**: the `wgpu_*.odin` backend and `damage_wgpu.odin`, `USE_WGPU` and every branch on it, `TOOLKIT_WGPU_BACKEND`,
+  `TOOLKIT_WGPU_TRACE`, `TOOLKIT_WGPU_DX12_COMPILER`, the GL fallback and its Xlib connection (`linux_lib.odin`), `tk fetch_wgpu`
+  and DXC's download, wgpu-native in the flake's Odin, the WebGPU CI jobs (eleven groups on Windows' WARP), `run_tests`'s
+  `-backend`, `-group` and shards, `tests/gl_fallback`, wgpu-native's licence in THIRD-PARTY-NOTICES, `docs/webgpu.md`.
+  `toolbox.odin_check` needs no Odin root of its own for another system's check: no package needs another system's library.
+- **naga runs when the toolkit is built only** (`tools/shaders`): SPIR-V for Vulkan, HLSL then DXBC for Direct3D 11. No
+  program compiles a shader. `shaders.yml` stays: Direct3D 11's DXBC needs D3DCompile, which only Windows has.
+- **The software device is named for what it is**: `init_offscreen(software = true)`, `preload_device(software = true)`,
+  `Renderer.software` (WARP on Direct3D 11, lavapipe on Vulkan), where the option was named for WARP.
+- **Tests**: every Linux test runs on Vulkan under the validation layer, on lavapipe (`TOOLKIT_TEST_LAVAPIPE`); the offscreen pixel
+  packages, Windows-only before for WARP's sake, run on Linux too (`Step.offscreen`). `retained` stays out of Linux's run: two of
+  its tests fail on lavapipe as they did on wgpu (`Step.not_vulkan`). `tk desktop_tests` runs the windows of every Linux
+  backend on Vulkan. `tests/no_graphics` checks the sentence of a machine without Vulkan and a window drawn by lavapipe.
+- **macOS** has no renderer that draws: it compiles the Vulkan backend (`-target:darwin_arm64` checks), with no Metal surface.
+  A window there needs MoltenVK (ROADMAP).
+- **Windows** draws with the Vulkan backend too (`-define:TOOLKIT_RENDER=vulkan`): below.
+
+## Windows' Vulkan as built
+
+Vulkan is Windows' fallback where Direct3D 12 lacks what the shaders need (Shader Model 6.9, which the DXIL of the next shaders
+requires). The Direct3D 12 work defines the procedure that picks the backend when a program starts; the Vulkan side is ready for it.
+
+- **The surface** (`vk_surface_windows.odin`): `VK_KHR_win32_surface` from the HWND and the module of `Surface_Handles`; the instance
+  asks for the extension where the loader offers it (`vk_process.win32`). The rest of the window path is Linux's: the frame image of
+  the window's own, kept across frames and never released by a shrink (`vk_frame_allocation`), drawn into the swap chain's image; a
+  swap chain made again at a new size, a new present mode or when it is out of date. Present modes: FIFO for vsync, MAILBOX or
+  IMMEDIATE when a frame does not wait (Wayland's mailbox paced by the compositor is Wayland's alone).
+- **A Vulkan build's windows keep their GDI surface** (`platform.GDI_PRESENTS`): a window opened `transparent` has no redirection
+  surface on Direct3D, which presents through DirectComposition; Vulkan presents into the window's own surface, and lavapipe's
+  WSI draws there with GDI. Its windows are opaque: a translucent theme draws its page opaque. `GDI_PRESENTS` follows
+  `TOOLKIT_RENDER` when the program is compiled; when the backend is chosen at start, the choice must come before the first window
+  opens, and the platform reads it there.
+- **The choice at start**: `render.vulkan_can_draw(software)` opens the loader and the process's instance, and says whether a device
+  has what the renderer needs, without making one.
+- **Swapchain maintenance 1 of one kind**: the device's `VK_KHR_swapchain_maintenance1` needs the instance's
+  `VK_KHR_surface_maintenance1`, the EXT one the EXT one. A loader older than the KHR extensions (LunarG's 1.4.309) offers the EXT
+  ones alone; the validation layer said so on Windows, where the device had taken the KHR one.
+- **A push set's sampler is pushed, never immutable** (the mips', the filters', the video's): Mesa 26.2's lavapipe on Windows
+  sampled nothing through an immutable sampler of a push descriptor set, so every mip level and every filter run on a reduced
+  image came out empty (`tests/planes`, `tests/effects`). Linux's 26.1 did not show it; the rule holds for both.
+- **A software device's fence is waited for 120 s before the device is taken as lost** (a GPU's: 10 s): lavapipe is the CPU,
+  and with three test processes on four cores a frame passed 10 s. A copy whose fence was not seen keeps its buffer until the
+  device's garbage goes (`vk_read_target_raw`): the validation layer saw it destroyed under a running command.
+- **Not done**: no latency object and no compositor timing on Windows' Vulkan (`wait_frame_slot` returns at once; the frame
+  statistics stay off until DWM's timing fills them); no translucent window (DirectComposition over Vulkan needs an interop that
+  Vulkan's WSI does not offer).
+- **Tested on the Windows machine without a GPU**: Mesa's lavapipe for Windows (pal1000/mesa-dist-win 26.2.6, MSVC build) and LunarG's
+  Vulkan loader 1.4.309, in one folder, the driver and Khronos' validation layer registered under `HKLM\SOFTWARE\Khronos\Vulkan` (an
+  elevated process's loader ignores `VK_DRIVER_FILES` and `VK_LAYER_PATH`). `odin run tools/run_tests -- -define:TOOLKIT_RENDER=vulkan`
+  runs the Windows list on it, under validation.
 
 ## Refused
 

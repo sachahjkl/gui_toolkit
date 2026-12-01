@@ -2,9 +2,10 @@
 
 ## Now
 
-- **Our own GPU backends.** Vulkan, then Direct3D 12, written against the APIs in place of wgpu-native and
-  Direct3D 11: a pipeline cache on disk for a faster start, incremental present on Wayland, no shader compiler at run
-  time. Intent: [src/md/infrastructure/gpu-backends.md](src/md/infrastructure/gpu-backends.md).
+- **Our own GPU backends on Windows.** Direct3D 12 in place of Direct3D 11, and Vulkan where Direct3D 12 lacks what the
+  shaders need, chosen when a program starts: a pipeline cache for a faster start, no shader compiler at run time. Linux
+  draws with Vulkan alone, and Windows' Vulkan windows draw already (opaque, with no frame statistics yet). Intent:
+  [src/md/infrastructure/gpu-backends.md](src/md/infrastructure/gpu-backends.md).
 - **Wren on the toolkit's licence card.** Wren shows `ui.licence_card` and the shop's thank-you page, as every other
   program does since this toolkit version, and drops its `about_card*.odin` and its card shaders: one card. Intent:
   [src/md/features/licence-card.md](src/md/features/licence-card.md).
@@ -50,8 +51,8 @@
   a terminal (`gemini`, `claude`, `codex` before their ACP mode works) is logged in inside Tower. The child runs as a
   `process.tree_start` tree, so it ends with the program.
 - **A picture's upload off the interface's thread.** A large picture's premultiplication and copy run on the decode's
-  worker: Direct3D 11 makes the texture with its pixels there (a free-threaded device), wgpu writes it from there
-  (`QueueWriteTexture`); the interface's thread only registers it. The staged upload's 2 ms a frame goes too. Intent:
+  worker: Direct3D 11 makes the texture with its pixels there (a free-threaded device), Vulkan copies them from a
+  buffer that worker fills; the interface's thread only registers it. The staged upload's 2 ms a frame goes too. Intent:
   [src/md/features/staged-upload.md](src/md/features/staged-upload.md).
 - **The update of an install for everyone.** The updater downloads and checks as now; "Restart to update" then starts
   the installed program elevated (`--system update <file>`), which checks the signature again with its own key and
@@ -122,7 +123,9 @@
   `-check:darwin_arm64`), and every portable file names the system's facts, not the system (`SYSTEM_DIRECT3D`,
   `font.SYSTEM_RASTERIZER`); papier, classeur, inspecteur and cliche check theirs for macOS. What is left: opencode
   native and Wren check theirs. (The native library's links stay beside their `foreign` blocks, in
-  `font/backend_native.odin` and `mermaid.odin`: a `foreign import` is its file's.)
+  `font/backend_native.odin` and `mermaid.odin`: a `foreign import` is its file's.) A window there draws with the
+  Vulkan backend over MoltenVK, once it has a Metal surface (`VK_EXT_metal_surface`); until then macOS compiles and
+  draws nothing.
 - **Colours by intent in Tower.** Its 85 `HEX_*` constants become the theme's intents and hues, so a theme
   changes them all, as cliche's graph colours do since its 0.8.
 - **No test that crashes by chance on Linux.** Two CI runs stopped on an illegal instruction (an assertion or a bounds
@@ -296,5 +299,3 @@
   program. The way open: decode with the system (Media Foundation on Windows, VA-API on Linux) into
   `render/video.odin`'s frames. It waits for a very light player, a library or a design, on Windows and Linux, that
   adds almost nothing to a program's size.
-- **A reduced wgpu-native, only if it comes ready-made.** Studied and declined: WGSL and Vulkan only save about 1 MB for
-  a harder build. Revisit only if gfx-rs publishes a reduced build.

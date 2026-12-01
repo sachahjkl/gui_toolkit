@@ -71,14 +71,13 @@ jobs:
             build/native
           key: native-linux-nix-${{ hashFiles('native/**', 'flake.lock') }}
 
-      # (in the flake's shell, as the CI's Linux job: the pinned Odin with wgpu-native, Rust for the native library, patchelf)
+      # (in the flake's shell, as the CI's Linux job: the pinned Odin, Rust for the native library, patchelf)
       - name: gt-file-picker (tk file_picker_package)
         run: |
           nix develop --command sh -c '
             set -e
             mkdir -p build
             odin build tools/tk -vet -out:build/tk
-            build/tk fetch_wgpu
             build/tk file_picker_package -out:build/release
           '
 

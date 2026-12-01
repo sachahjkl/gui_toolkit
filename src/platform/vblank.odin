@@ -2,7 +2,7 @@ package platform
 
 // What the compositor said of a window's pictures: when the last one shown reached the screen, the period of the
 // screen, how many were shown and how many were never shown. Wayland fills it from wp_presentation's answers, one per
-// picture (window_wl_linux.odin); the renderer reads it at its next present (render's wgpu_compositor_timing) as Windows
+// picture (window_wl_linux.odin); the renderer reads it at its next present (render's compositor_timing) as Windows
 // reads the compositor's timing. src/md/infrastructure/vblank.md says why.
 //
 //   v, ok := vblank_timing(native_surface_handles(w))

@@ -90,7 +90,7 @@ present_damage_plan_enforces_flip_model_rules :: proc(t: ^testing.T) {
 @(test)
 headless_partial_frames_deliver_damage_rects_to_present :: proc(t: ^testing.T) {
 	r: Renderer
-	if !init_offscreen(&r, {320, 240}, warp = true) {
+	if !init_offscreen(&r, {320, 240}, software = true) {
 		testing.expect(t, false, "offscreen renderer starts")
 		return
 	}

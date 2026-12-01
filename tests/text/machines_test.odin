@@ -59,7 +59,7 @@ a_cascade_id_leaves_nothing_in_its_slot :: proc(t: ^testing.T) { unwatched.run(t
 an_idle_context_holds_no_atlas_page :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
 	r := new(render.Renderer)
 	defer free(r)
-	if !render.init_offscreen(r, SMALL_FRAME, warp = true) { testing.fail_now(t, "no offscreen renderer") }
+	if !render.init_offscreen(r, SMALL_FRAME, software = true) { testing.fail_now(t, "no offscreen renderer") }
 	defer render.destroy(r)
 	st := font.DEFAULT_SETTINGS
 	st.page_size = SMALL_PAGE

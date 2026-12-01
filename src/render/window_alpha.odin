@@ -1,7 +1,6 @@
 package render
 
 import "vendor:directx/dxgi"
-import "vendor:wgpu"
 
 // Whether a window's compositor reads the alpha of its frames (src/md/infrastructure/window-alpha.md). A window opened
 // translucent reads it, so that a translucent theme shows the desktop's backdrop through its page. A frame whose ground
@@ -15,12 +14,3 @@ frame_opaque :: proc(clear: [4]f32) -> bool { return clear.a >= 1 }
 
 // The alpha mode of a DirectComposition swap chain whose frames are `opaque` or not.
 composition_alpha_mode :: proc(opaque: bool) -> dxgi.ALPHA_MODE { return opaque ? .IGNORE : .PREMULTIPLIED }
-
-// The alpha mode of a wgpu surface: `translucent` is the one a translucent frame takes (wgpu_surface_alpha_translucent:
-// .Opaque when the window is composited opaque anyway), `offered` the surface's modes. An opaque frame takes .Opaque
-// when the surface offers it; else (or the modes not known) the translucent one, as before.
-wgpu_window_alpha :: proc(opaque: bool, translucent: wgpu.CompositeAlphaMode, offered: []wgpu.CompositeAlphaMode) -> wgpu.CompositeAlphaMode {
-	if !opaque || translucent == .Opaque { return translucent }
-	for m in offered { if m == .Opaque { return .Opaque } }
-	return translucent
-}

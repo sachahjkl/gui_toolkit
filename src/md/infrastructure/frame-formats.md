@@ -4,8 +4,8 @@ A frame is stored in one of two formats:
 
 - **8 bits a channel** (B8G8R8A8): an opaque window, an offscreen renderer, a translucent window that blends in sRGB.
 - **Half floats** (R16G16B16A16_FLOAT): a translucent window that blends in linear light. On Direct3D 11 that is every
-  DirectComposition window in the linear space (`render_d3d.odin`, `composition_format`). On WebGPU it is a surface the
-  compositor takes with its alpha, premultiplied, when the surface offers half floats (`wgpu_wants_fp16`).
+  DirectComposition window in the linear space (`render_d3d.odin`, `composition_format`). On Vulkan it is a surface the
+  compositor takes with its alpha, premultiplied, when the surface offers half floats (`frame_wants_fp16`).
 
 ## Why half floats
 

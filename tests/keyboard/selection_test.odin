@@ -98,7 +98,7 @@ selection_across_boxes :: proc(t: ^testing.T) {
 	defer sync.mutex_unlock(&lock)
 	f := new(Sx)
 	defer free(f)
-	if !testing.expect(t, render.init_offscreen(&f.r, SIZE, warp = true), "WARP") { free(f); return }
+	if !testing.expect(t, render.init_offscreen(&f.r, SIZE, software = true), "a software device") { free(f); return }
 	font.init(&f.fonts)
 	f.ui_font, _ = font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)
 	draw.init(&f.dc, &f.r, &f.fonts)
@@ -189,7 +189,7 @@ selection_in_a_dialog :: proc(t: ^testing.T) {
 	defer sync.mutex_unlock(&lock)
 	f := new(Sx)
 	defer free(f)
-	if !testing.expect(t, render.init_offscreen(&f.r, SIZE, warp = true), "WARP") { free(f); return }
+	if !testing.expect(t, render.init_offscreen(&f.r, SIZE, software = true), "a software device") { free(f); return }
 	font.init(&f.fonts)
 	f.ui_font, _ = font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)
 	draw.init(&f.dc, &f.r, &f.fonts)
