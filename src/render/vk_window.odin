@@ -23,6 +23,17 @@ import "../platform"
 //   * A second window (surface_init) is a Vk_Window on the heap (Surface.vk_backing), exchanged whole by surface_use. The
 //     device keeps a list of them: its swap chains and frame images go with it (recover, destroy).
 
+// A swap chain made again, and what was its: they go once no submit and no present uses them any more (vk_retired_collect).
+@(private)
+Vk_Retired :: struct {
+	swapchain: vk.SwapchainKHR,
+	sems:      [VK_MAX_SWAP_IMAGES + VK_ACQUIRE_SEMAPHORES]vk.Semaphore,
+	fences:    [VK_MAX_SWAP_IMAGES]vk.Fence,
+	used:      [VK_MAX_SWAP_IMAGES]bool,   // its fence was given to a present
+	serial:    u64,                        // the last submit that waited for or signalled its semaphores
+	presents:  u64,                        // the device's presents when it was retired
+}
+
 // Exchanges what is one window's between the renderer and `s` (surface_use).
 @(private)
 vk_surface_exchange :: proc(r: ^Renderer, s: ^Surface) {
@@ -217,9 +228,9 @@ vk_swapchain_make :: proc(r: ^Renderer) -> bool {
 	if caps.maxImageCount > 0 { count = min(count, caps.maxImageCount) }
 	count = min(count, VK_MAX_SWAP_IMAGES)
 	alpha := vk_surface_alpha(r, caps.supportedCompositeAlpha)
+	// (an image acquired is presented first: a retired swap chain must hold no image of ours, nor its semaphore's pending signal)
+	if v.acquired { return v.swapchain != 0 }
 	old := v.swapchain
-	// (the old swap chain's images and semaphores may be in use: everything submitted runs first, then they go)
-	if old != 0 { vk.DeviceWaitIdle(v.device) }
 	info := vk.SwapchainCreateInfoKHR{
 		sType = .SWAPCHAIN_CREATE_INFO_KHR, surface = v.surface, minImageCount = count,
 		imageFormat = v.swap_format, imageColorSpace = v.swap_color, imageExtent = extent, imageArrayLayers = 1,
@@ -228,7 +239,8 @@ vk_swapchain_make :: proc(r: ^Renderer) -> bool {
 	}
 	swapchain: vk.SwapchainKHR
 	res := vk.CreateSwapchainKHR(v.device, &info, nil, &swapchain)
-	vk_swapchain_release(v.device, &v.window)
+	// (no wait for the device: the old swap chain, its semaphores and its present fences go once nothing uses them, vk_retired_collect)
+	vk_swapchain_retire(v, &v.window)
 	if res != .SUCCESS {
 		fmt.eprintfln("render: vulkan: vkCreateSwapchainKHR: %v", res)
 		if res == .ERROR_DEVICE_LOST { vk_lost(r, "vkCreateSwapchainKHR", res) }
@@ -247,14 +259,78 @@ vk_swapchain_make :: proc(r: ^Renderer) -> bool {
 	v.swap_extent = {int(extent.width), int(extent.height)}
 	v.present_mode, v.alpha = mode, alpha
 	v.stale = false
+	if render_trace() { fmt.eprintfln("render: vulkan: swap chain %dx%d, %v, %d images (the old one %s), present fences %v", extent.width, extent.height, mode, n, old != 0 ? "retired" : "none", v.can_present_fence) }
 	present_reset_surface(r, &v.latency)
 	r.buffer_size, r.source_size = r.size, r.size
 	return true
 }
 
-// The swap chain of a window and its semaphores (the device idle, or about to be: what they were used for has run).
+// A swap chain made again (or let go): it, its semaphores and its present fences go on the device's retired list, and the window has
+// none. vkDeviceWaitIdle would not do: an idle queue says nothing of the presentation engine, which may still wait for a present's
+// semaphores (NVIDIA's Wayland WSI does, and loses the device when one is destroyed under it). A present fence says when it is done.
+@(private)
+vk_swapchain_retire :: proc(v: ^Vk_State, w: ^Vk_Window) {
+	if w.swapchain != 0 {
+		ret := Vk_Retired{swapchain = w.swapchain, serial = w.swap_serial, presents = v.presents, fences = w.present_fences, used = w.fence_used}
+		n := 0
+		for s in w.present_sems { if s != 0 { ret.sems[n] = s; n += 1 } }
+		for s in w.acquire_sems { if s != 0 { ret.sems[n] = s; n += 1 } }
+		append(&v.retired, ret)
+	} else {
+		// (no swap chain, a window's first: nothing of it was used by a present)
+		for s in w.present_sems { if s != 0 { vk.DestroySemaphore(v.device, s, nil) } }
+		for s in w.acquire_sems { if s != 0 { vk.DestroySemaphore(v.device, s, nil) } }
+		for f in w.present_fences { if f != 0 { vk.DestroyFence(v.device, f, nil) } }
+	}
+	w.swapchain = 0
+	w.present_sems, w.acquire_sems, w.present_fences, w.fence_used = {}, {}, {}, {}
+	w.image_count, w.acquired = 0, false
+	w.stale = true
+}
+
+// Presents of the device after which a retired swap chain without present fences goes (no maintenance 1: nothing says when its
+// last present is done; every image of a swap chain has been presented and given back again by then), and after which one whose
+// fence never signals goes all the same (a present the engine refused may signal none).
+@(private) VK_RETIRED_PRESENTS :: 2 * VK_MAX_SWAP_IMAGES
+@(private) VK_RETIRED_PRESENTS_MAX :: 240
+
+// Frees the retired swap chains nothing uses any more: their last submit has run, and their presents are done (their fences have
+// signalled, or without fences enough presents came since). `all`: every one (the device idle, about to go: its fences waited for).
+@(private)
+vk_retired_collect :: proc(v: ^Vk_State, all := false) {
+	for i := len(v.retired) - 1; i >= 0; i -= 1 {
+		ret := &v.retired[i]
+		fenced := false
+		for u in ret.used { if u { fenced = true } }
+		free := all
+		if !free && ret.serial <= v.done {
+			since := v.presents - ret.presents
+			if fenced {
+				free = true
+				for f, k in ret.fences { if ret.used[k] && vk.GetFenceStatus(v.device, f) != .SUCCESS { free = false } }
+				free ||= since >= VK_RETIRED_PRESENTS_MAX
+			} else {
+				free = since >= VK_RETIRED_PRESENTS
+			}
+		}
+		if !free { continue }
+		if all {
+			for f, k in ret.fences { if ret.used[k] { fv := f; vk.WaitForFences(v.device, 1, &fv, true, VK_FENCE_WAIT_NS) } }
+		}
+		for s in ret.sems { if s != 0 { vk.DestroySemaphore(v.device, s, nil) } }
+		for f in ret.fences { if f != 0 { vk.DestroyFence(v.device, f, nil) } }
+		vk.DestroySwapchainKHR(v.device, ret.swapchain, nil)
+		unordered_remove(&v.retired, i)
+	}
+}
+
+// The swap chain of a window and its semaphores, at once (the device idle: what they were used for has run; their present fences
+// are waited for first).
 @(private)
 vk_swapchain_release :: proc(device: vk.Device, w: ^Vk_Window) {
+	for f, k in w.present_fences { if f != 0 && w.fence_used[k] { fv := f; vk.WaitForFences(device, 1, &fv, true, VK_FENCE_WAIT_NS) } }
+	for &f in w.present_fences { if f != 0 { vk.DestroyFence(device, f, nil); f = 0 } }
+	w.fence_used = {}
 	for &s in w.present_sems { if s != 0 { vk.DestroySemaphore(device, s, nil); s = 0 } }
 	for &s in w.acquire_sems { if s != 0 { vk.DestroySemaphore(device, s, nil); s = 0 } }
 	if w.swapchain != 0 { vk.DestroySwapchainKHR(device, w.swapchain, nil); w.swapchain = 0 }
@@ -326,6 +402,23 @@ vk_copy_to_swap :: proc(r: ^Renderer) {
 	v.dirty = true
 }
 
+// The fence the present of `image` signals (swapchain maintenance 1), its last one waited for first: an image given back by the
+// swap chain has had its last present done, so the wait is at once. 0: presents carry no fence on this device.
+@(private)
+vk_present_fence :: proc(v: ^Vk_State, image: u32) -> vk.Fence {
+	if !v.can_present_fence { return 0 }
+	f := &v.present_fences[image]
+	if f^ == 0 {
+		info := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO}
+		if vk.CreateFence(v.device, &info, nil, f) != .SUCCESS { return 0 }
+	} else if v.fence_used[image] {
+		vk.WaitForFences(v.device, 1, f, true, VK_FENCE_WAIT_NS)
+		vk.ResetFences(v.device, 1, f)
+	}
+	v.fence_used[image] = true
+	return f^
+}
+
 // The rectangles of a present (VK_KHR_incremental_present), clamped to the swap chain's images: what changed since the
 // window's last present. n 0: the whole image.
 @(private)
@@ -354,13 +447,18 @@ vk_present :: proc(r: ^Renderer, damage: Present_Damage) -> vk.Result {
 	rects: [MAX_DAMAGE_RECTS]vk.RectLayerKHR
 	region: vk.PresentRegionKHR
 	regions := vk.PresentRegionsKHR{sType = .PRESENT_REGIONS_KHR, swapchainCount = 1, pRegions = &region}
+	v.presented_rects = 0
 	if v.can_incremental {
 		if n := vk_present_rects(damage, v.swap_extent, rects[:]); n > 0 {
 			region = {rectangleCount = u32(n), pRectangles = raw_data(rects[:])}
 			info.pNext = &regions
+			v.presented_rects = n
 		}
 	}
-	v.presented_rects = len(rects) > 0 && info.pNext != nil ? int(region.rectangleCount) : 0
+	fence := vk_present_fence(v, image)
+	fences := vk.SwapchainPresentFenceInfoKHR{sType = .SWAPCHAIN_PRESENT_FENCE_INFO_KHR, pNext = info.pNext, swapchainCount = 1, pFences = &fence}
+	if fence != 0 { info.pNext = &fences }
+	v.presents += 1
 	return vk.QueuePresentKHR(v.queue, &info)
 }
 

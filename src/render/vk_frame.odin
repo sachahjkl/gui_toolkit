@@ -142,6 +142,7 @@ vk_frame_end :: proc(r: ^Renderer, vsync := true) {
 	vk_copy_to_swap(r)
 	k := v.acquire_sem
 	v.acquire_serial[k] = v.serial
+	v.swap_serial = v.serial
 	vk_submit(r, v.acquire_sems[k], v.present_sems[v.image])
 	// (asked before the present, which commits the surface: the answer is this picture's)
 	platform.vblank_ask(r.surface_handles)

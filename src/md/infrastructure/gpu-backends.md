@@ -93,6 +93,14 @@ leave open:
   frame does not present (a region of nothing) stays acquired for the next one.
 - **Semaphores**: an acquire signals one of a ring, reused once the submit that waited for it has run; the submit signals the
   image's own, which its present waits for.
+- **A swap chain made again is retired, never destroyed at once**: made with `oldSwapchain`, then the old one, its semaphores
+  and its present fences wait on the device's retired list until the last submit that used them has run and their presents
+  are done. A present carries a fence (swapchain maintenance 1, where offered) that says so; without one, a retired swap chain
+  goes `2 × VK_MAX_SWAP_IMAGES` presents later. `vkDeviceWaitIdle` is no answer: an idle queue says nothing of the presentation
+  engine, which may still wait for a present's semaphores (NVIDIA's Wayland WSI does, and lost the device when a resize destroyed
+  them). A swap chain is never made again while one of its images is acquired: that image is presented first.
+- **Every command buffer starts with the global barrier**: on one queue, submission order orders the start of commands, not
+  their memory, so a submit's first command waits for what the earlier ones wrote and read (synchronization validation).
 - **Present modes** as wgpu picks them: FIFO for vsync (a mailbox on Wayland, which the window paces on the compositor's word),
   IMMEDIATE or MAILBOX for no wait. A change of mode, of size, of a see-through window's alpha, or a swap chain out of date or
   suboptimal makes the swap chain again before the next acquire.

@@ -20,8 +20,9 @@ present names the region to the compositor where the device has `VK_KHR_incremen
 `present_rects_sent`). Video planes, application shaders, canvas drawing and GPU times are refused (step 3). It needs a Vulkan 1.3
 device with `VK_KHR_push_descriptor`, dynamic rendering and synchronization2 (and `VK_KHR_swapchain` for a window);
 `warp = true` asks for a software device (lavapipe). Its shaders are SPIR-V that `tools/shaders` writes from the WGSL with naga
-(`render/shaders/*.spv`). `TOOLKIT_VULKAN_VALIDATION=1` turns on `VK_LAYER_KHRONOS_validation`; each message it says is logged as
-an error on the thread whose call made it, which fails a test.
+(`render/shaders/*.spv`). `TOOLKIT_VULKAN_VALIDATION=1` turns on `VK_LAYER_KHRONOS_validation` with its synchronization checks
+(`=gpu` adds GPU-assisted validation); each message it says is logged as an error on the thread whose call made it, which fails a
+test.
 
 ## The neutral public API
 

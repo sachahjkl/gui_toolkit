@@ -3136,3 +3136,66 @@ a_region_is_presented_alone :: proc(t: ^testing.T) {
 		testing.expect_value(t, render.present_rects_sent(&r), 0)
 	}
 }
+
+// A window resized at every frame, fast and many times in a row, with frames of a region of nothing (the image stays acquired) and
+// frames of a region between: the swap chain is made again under frames still on the GPU. Nothing the GPU may still use goes
+// before it is done (NVIDIA's driver loses the device over a swap chain, an image or a semaphore destroyed under it; lavapipe
+// goes on, and the validation layer's synchronization checks say it): any message of the layer fails the test. First the
+// renderer resizes itself, then the display server resizes the window while frames are drawn, as a person dragging its edge.
+@(test)
+a_window_resized_at_every_frame_loses_nothing :: proc(t: ^testing.T) {
+	if desktop() == "" { return }
+	when render.RENDER_BACKEND == "d3d11" { return } else {
+		TITLE :: "resized fast"
+		w := open(TITLE)
+		if !testing.expect(t, w != nil, "a window") { return }
+		defer platform.destroy_window(w)
+		r: render.Renderer
+		if !testing.expect(t, render.init_window(&r, w, w.size), "the renderer starts") { return }
+		defer render.destroy(&r)
+		render.set_partial_redraw(&r, true)
+		frame :: proc(r: ^render.Renderer, i: int) {
+			render.wait_for_frame(r)
+			color := [4]f32{f32(i % 3) / 2, f32(i % 5) / 4, 1, 1}
+			render.frame_begin(r, {1, 1, 1, 1})
+			// a frame whole, a region of nothing (presents nothing: its image stays acquired), a region
+			switch i % 3 {
+			case 1: render.damage_begin(r)
+			case 2: render.damage_begin(r); render.damage_add(r, {4, 4, 40, 30})
+			}
+			size := [2]f32{f32(r.size.x), f32(r.size.y)}
+			insts := []render.Rect_Inst{{dst = {0, 0, size.x, size.y}, colors = {color, color, color, color}, soft = 1, use_tex = render.KIND_SHAPE, tex_size = 1}}
+			batches := []render.Batch{{clip = {0, 0, size.x, size.y}, first = 0, count = 1}}
+			xforms := []render.Xform_Data{{}}
+			clips := []render.Clip_Data{{}}
+			render.frame_submit(r, {insts = insts, batches = batches, xforms = xforms, clips = clips})
+			render.frame_end(r)
+		}
+		// the renderer resizes itself at every frame (on Wayland the swap chain follows the renderer's size)
+		for i in 0 ..< 90 {
+			render.resize(&r, {200 + (i * 37) % 160, 150 + (i * 23) % 120})
+			frame(&r, i)
+			for _ in platform.poll_events(w, false) {}
+		}
+		testing.expect(t, !render.device_lost(&r), "no device lost while the renderer resized itself")
+		// the server resizes the window, as fast as it goes, while frames are drawn
+		done := "/tmp/gt_resized_fast.done"
+		sh("rm -f ", done)
+		if wayland() {
+			sh("swaymsg -q '[title=\"^", TITLE, "$\"]' floating enable")
+			sh("(for i in $(seq 60); do swaymsg -q '[title=\"^", TITLE, "$\"]' resize set $((200 + i * 7 % 150)) $((150 + i * 11 % 100)); done; touch ", done, ") &")
+		} else {
+			sh("(for i in $(seq 60); do xdotool windowsize ", window_id(w), " $((200 + i * 7 % 150)) $((150 + i * 11 % 100)); done; touch ", done, ") &")
+		}
+		end := time.tick_add(time.tick_now(), 30 * time.Second)
+		for i := 0; time.tick_diff(time.tick_now(), end) > 0; i += 1 {
+			for _ in platform.poll_events(w, false) {}
+			if w.size != r.size && w.size.x > 0 && w.size.y > 0 { render.resize(&r, w.size) }
+			frame(&r, i)
+			if os.exists(done) && i > 60 { break }
+		}
+		testing.expect(t, os.exists(done), "the server's resizes ended")
+		testing.expect(t, !render.device_lost(&r), "no device lost while the server resized the window")
+		sh("rm -f ", done)
+	}
+}
