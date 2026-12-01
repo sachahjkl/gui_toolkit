@@ -48,7 +48,7 @@ Color_Pick :: struct {
 	field:  Line_Edit,
 	edit:   Color_Edit,
 	model:  Color_Model,         // the pro look's sliders
-	parts:  [3]f32,              // the model's components in their own numbers (0..255, degrees, percents, oklch's L and C)
+	parts:  [3]f32,              // the model's components in their own numbers (0..255, a hue's 0..360 as its text writes it, percents, oklch's L and C)
 	recent: [COLOR_RECENT_MOST]Srgba,   // the newest first (color_pick_keep)
 	recent_count: int,
 }
