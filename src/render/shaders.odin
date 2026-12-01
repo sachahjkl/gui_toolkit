@@ -139,6 +139,47 @@ SHADERS := [Shader_Id]Shader_Desc{
 	.Rect_Dual_PS = {.Rect_Dual, "rect_dual.hlsl", "ps_main_dual", "ps_5_0", "rect_dual_ps.dxbc", #load("shaders/rect_dual_ps.dxbc")},
 }
 
+// The SPIR-V of the Vulkan backend (vk_*.odin): each module's entry points in one file, render/shaders/<file>, written by
+// tools/shaders with naga (the same pinned translator) from the WGSL wgpu compiles for the same pipelines. Beside each, <file>.sha256
+// names the SHA-256 of the WGSL it was written from (spirv_hash): tests/shaders fails when a source changed and the SPIR-V was not
+// written again. No shader compiler runs in a program.
+Spirv_Module :: enum u8 { Rect, Rect_Dual, Slug, Slug_Dual, Filter, Mip }
+
+Spirv_Desc :: struct {
+	file:   string,   // render/shaders/<file>
+	spirv:  []u8,     // what is embedded
+	source: string,   // the SHA-256 (hex) of the WGSL it was written from
+}
+
+SPIRV_MODULES := [Spirv_Module]Spirv_Desc{
+	.Rect      = {"rect.spv", #load("shaders/rect.spv"), #load("shaders/rect.spv.sha256", string)},
+	.Rect_Dual = {"rect_dual.spv", #load("shaders/rect_dual.spv"), #load("shaders/rect_dual.spv.sha256", string)},
+	.Slug      = {"slug.spv", #load("shaders/slug.spv"), #load("shaders/slug.spv.sha256", string)},
+	.Slug_Dual = {"slug_dual.spv", #load("shaders/slug_dual.spv"), #load("shaders/slug_dual.spv.sha256", string)},
+	.Filter    = {"filter.spv", #load("shaders/filter.spv"), #load("shaders/filter.spv.sha256", string)},
+	.Mip       = {"mip.spv", #load("shaders/mip.spv"), #load("shaders/mip.spv.sha256", string)},
+}
+
+// The WGSL naga reads for a SPIR-V module: the files of the module, each followed by a newline.
+spirv_source :: proc(m: Spirv_Module, allocator := context.allocator) -> string {
+	switch m {
+	case .Rect:      return module_source(.Rect, allocator)
+	case .Rect_Dual: return module_source(.Rect_Dual, allocator)
+	case .Slug:      return module_source(.Slug, allocator)
+	case .Filter:    return module_source(.Filter, allocator)
+	case .Slug_Dual: return strings.concatenate({WGSL_DUAL_ENABLE, "\n", WGSL_RECT, "\n", WGSL_SLUG, "\n", WGSL_SLUG_DUAL, "\n"}, allocator)
+	case .Mip:       return strings.concatenate({WGSL_MIP, "\n"}, allocator)
+	}
+	return ""
+}
+
+// The SHA-256 of a SPIR-V module's WGSL, in hex.
+spirv_hash :: proc(m: Spirv_Module, allocator := context.allocator) -> string {
+	src := spirv_source(m, context.temp_allocator)
+	digest := hash.hash_string(.SHA256, src, context.temp_allocator)
+	return string(hex.encode(digest, allocator))
+}
+
 // The Direct3D compilation of these shaders (compile_hlsl, shader_compile, shader_code, shader_code_done) lives in
 // shaders_d3d.odin: it names d3d11.IBlob and is built on Windows only. The WGSL sources and the module / shader tables
 // above are shared (the wgpu backend, tools/shaders and tests/shaders read them).

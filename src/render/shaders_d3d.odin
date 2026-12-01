@@ -5,8 +5,8 @@ package render
 @(require) import "vendor:directx/d3d11"
 
 // Direct3D compilation of the embedded HLSL (shaders.odin has the WGSL sources and the tables). Built only for the
-// Direct3D backend (`!USE_WGPU`): the wgpu backend compiles the WGSL as it is (wgpu_module).
-when !USE_WGPU {
+// Direct3D backend (`USE_D3D11`): the wgpu backend compiles the WGSL as it is (wgpu_module).
+when USE_D3D11 {
 
 // Compiles HLSL text (tools/shaders for the HLSL it just wrote, tests/shaders). The bytes are a copy in `allocator`.
 compile_hlsl :: proc(source: string, id: Shader_Id, allocator := context.allocator) -> (code: []u8, ok: bool) {
@@ -43,4 +43,4 @@ shader_code_done :: proc(blob: ^d3d11.IBlob) {
 	if blob != nil { blob->Release() }
 }
 
-}   // when !USE_WGPU
+}   // when USE_D3D11

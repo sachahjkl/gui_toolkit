@@ -1,6 +1,7 @@
 // The renderer's shaders are written once, in WGSL (render/*.wgsl). This writes what the Direct3D 11 backend embeds:
 //   1. the HLSL of each module (render/shaders/*.hlsl), by naga (tools/wgsl2hlsl, built by tools/tk build_naga);
-//   2. the DXBC of each entry point (render/shaders/*.dxbc), by D3DCompile.
+//   2. the DXBC of each entry point (render/shaders/*.dxbc), by D3DCompile;
+//   3. the SPIR-V of the Vulkan backend (render/shaders/*.spv, spirv.odin), by naga: the same on every system.
 //   odin run tools/shaders            write what differs from the sources
 //   odin run tools/shaders -- -check  only compare (exit code 1 when something is stale)
 // Run it after editing a .wgsl file; tests/shaders fails until then (it checks the SHA-256 of the sources named by the header of each
@@ -15,8 +16,6 @@ import "core:slice"
 import "core:strings"
 import "core:time"
 import "../../src/render"
-
-NAGA_EXE :: "build/naga/wgsl2hlsl.exe"
 
 main :: proc() {
 	// odin run tools/shaders -- app <name> <file.wgsl> <dir> [-check]: the Direct3D 11 pixel shader of an application shader
@@ -92,6 +91,7 @@ main :: proc() {
 		}
 		fmt.printfln("%s written (%d bytes, compiled in %.1f ms)", d.file, len(code), ms)
 	}
+	stale += write_spirv(root, exe, check)
 	if check && stale > 0 { os.exit(1) }
 	if !check && stale > 0 { fmt.println("(the written files are embedded when the toolkit is built again: run this once more to see them up to date)") }
 }

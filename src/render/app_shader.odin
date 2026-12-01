@@ -96,7 +96,7 @@ create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
 	d := App_Shader_Data{name = strings.clone(desc.name), wgsl = desc.wgsl, dxbc = desc.dxbc}
 	ok: bool
 	// (the CPU stage has no device: its end makes it, wgpu_app_shaders_recreate)
-	when USE_WGPU { ok = cpu_stage_active(r) || wgpu_app_shader_make(r, &d) } else { ok = cpu_stage_active(r) || d3d_app_shader_make(r, &d, desc.hash) }
+	when USE_WGPU { ok = cpu_stage_active(r) || wgpu_app_shader_make(r, &d) } else when USE_VULKAN { ok = cpu_stage_active(r) || vk_app_shader_make(r, &d) } else { ok = cpu_stage_active(r) || d3d_app_shader_make(r, &d, desc.hash) }
 	if !ok {
 		delete(d.name)
 		return 0
@@ -119,14 +119,14 @@ create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
 app_shader_ready :: proc(r: ^Renderer, s: App_Shader) -> bool {
 	d := app_shader_get(r, s)
 	if d == nil { return false }
-	when USE_WGPU { return d.module != nil } else { return d.ps != nil }
+	when USE_WGPU { return d.module != nil } else when USE_VULKAN { return false } else { return d.ps != nil }
 }
 
 // Releases a shader of create_app_shader. The handle may be reused by a later one.
 destroy_app_shader :: proc(r: ^Renderer, s: App_Shader) {
 	if int(s) <= 0 || int(s) >= len(r.apps) || !r.apps[int(s)].live { return }
 	d := &r.apps[int(s)]
-	when USE_WGPU { wgpu_app_shader_release(r, d) } else { d3d_app_shader_release(d) }
+	when USE_WGPU { wgpu_app_shader_release(r, d) } else when USE_VULKAN { vk_app_shader_release(r, d) } else { d3d_app_shader_release(d) }
 	delete(d.name)
 	delete(d.pipes)
 	d^ = {}

@@ -6,8 +6,8 @@ package render
 
 // The Direct3D 11 side of Slug text (slug.odin has the shared type and frame_has_slug): the pipeline, binding the glyph
 // data textures, switching shaders and splitting a batch into Slug and non-Slug runs, and the glyph textures. Built
-// only for the Direct3D backend (`!USE_WGPU`); the wgpu Slug pipeline is in wgpu_frame.odin.
-when !USE_WGPU {
+// only for the Direct3D backend (`USE_D3D11`); the wgpu Slug pipeline is in wgpu_frame.odin.
+when USE_D3D11 {
 
 // The Slug pipeline exists when the first frame that draws Slug text needs it, not at start-up: creating the shaders
 // costs the device's compiler several milliseconds that a renderer that never draws Slug text should not pay.
@@ -99,4 +99,4 @@ slug_select :: proc(r: ^Renderer, on: bool) {
 	r.ctx->PSSetShader(on ? r.slug.ps : r.ps, nil, 0)
 }
 
-}   // when !USE_WGPU
+}   // when USE_D3D11

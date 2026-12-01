@@ -559,15 +559,7 @@ walk_drawn :: proc(r: ^Renderer, s: ^Submit, f: Frame_Data, b: Batch, bi: int, r
 
 @(private)
 wgpu_write_replay :: proc(g: ^Wgpu_State, rp: ^Replay, retained: bool) -> u32 {
-	c := Replay_Constants{m0 = {1, 0, 0, 1}, m1 = {0, 0, 1, 0}, i0 = {1, 0, 0, 1}}
-	if rp != nil {
-		c.m0 = {rp.m[0], rp.m[1], rp.m[2], rp.m[3]}
-		c.m1 = {rp.m[4], rp.m[5], rp.alpha, 0}
-		c.i0 = {rp.inv[0], rp.inv[1], rp.inv[2], rp.inv[3]}
-		c.i1 = {rp.inv[4], rp.inv[5], 0, 0}
-		c.base = {rp.slots, rp.clips, rp.points, rp.grads}
-		c.misc = {retained ? 1 : 0, rp.outer, 0, 0}
-	}
+	c := replay_constants(rp, retained)
 	return arena_write(g, &c, size_of(c))
 }
 

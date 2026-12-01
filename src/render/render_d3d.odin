@@ -4,7 +4,7 @@ package render
 // The Direct3D 11 backend: device, swap chain, DirectComposition for translucent windows, the instanced-quad pipeline,
 // textures, pooled targets, GPU timing, presentation teardown. It was split out of render.odin (which keeps the shared
 // types and the backend-agnostic procedures) so that the package builds on systems without Direct3D, where only the
-// wgpu backend is compiled. Everything here is reached through api.odin's `when !USE_WGPU` dispatch, so it is never
+// wgpu backend is compiled. Everything here is reached through api.odin's `when USE_D3D11` dispatch, so it is never
 // referenced on Linux; it names Win32, DXGI and DirectComposition freely.
 
 @(require) import "core:fmt"
@@ -17,10 +17,10 @@ package render
 @(require) import "vendor:directx/dxgi"
 @(require) import "../platform"
 
-// This whole file is the Direct3D 11 backend: it builds only when the renderer uses it (`!USE_WGPU`), which on Windows
+// This whole file is the Direct3D 11 backend: it builds only when the renderer uses it (`USE_D3D11`), which on Windows
 // is the default and never the case on another system. `#+build windows` keeps it off non-Windows targets; `when
-// !USE_WGPU` keeps it off a Windows build that chose the wgpu backend (-define:TOOLKIT_RENDER=wgpu).
-when !USE_WGPU {
+// USE_D3D11` keeps it off a Windows build that chose another backend (-define:TOOLKIT_RENDER=wgpu or vulkan).
+when USE_D3D11 {
 
 // `transparent`: the window shows through wherever the frame has alpha < 1 (open the window with `transparent` too).
 // Clear to {0, 0, 0, 0} and draw translucent colours; the output is premultiplied, which is what blending onto a
@@ -1055,6 +1055,6 @@ async_release_main :: proc "system" (p: rawptr) -> win.DWORD {
 	return 0
 }
 
-}   // when !USE_WGPU
+}   // when USE_D3D11
 
 

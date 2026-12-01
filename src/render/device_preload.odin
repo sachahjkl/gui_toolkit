@@ -141,6 +141,8 @@ take_preloaded_device :: proc(r: ^Renderer, warp: bool) -> bool {
 		when USE_WGPU {
 			r.wg = preload.held.wg
 			r.wg.t_device = time.duration_milliseconds(time.tick_since(waited))   // (what this init paid for it)
+		} else when USE_VULKAN {
+			took = false   // (never made on this backend: make_preloaded_device)
 		} else {
 			r.device, r.ctx = preload.held.device, preload.held.ctx
 		}
@@ -192,10 +194,12 @@ make_preloaded_device :: proc() {
 			format, make := early_pipeline_format(preload.transparent, preload.space, .Unknown, COMPILES_SERIAL)
 			wgpu_preload_shaders(&preload.held, format, make)
 		}
+	} else when USE_VULKAN {
+		ok = false   // (the Vulkan backend makes no device early yet: a window's init makes its own, step 2 of its intent)
 	} else {
 		ok = create_device(&preload.held, preload.warp ? .WARP : .HARDWARE)
 	}
-	when !USE_WGPU {
+	when USE_D3D11 {
 		base.start_mark("render: device made early")
 		preload_adapter_say(ok ? .Vulkan : .None)
 	}
@@ -240,6 +244,7 @@ discard_held :: proc() {
 		delete(g.pipes); delete(g.fx_pipes); delete(g.mip_pipes); delete(g.slug_pipes)
 		wgpu_release_device(&preload.held)
 		if g.shared != nil { free(g.shared) }
+	} else when USE_VULKAN {
 	} else {
 		if preload.held.ctx != nil { preload.held.ctx->Release() }
 		if preload.held.device != nil { preload.held.device->Release() }

@@ -6,7 +6,7 @@ package render
 @(require) import "vendor:directx/d3d11"
 @(require) import "vendor:directx/dxgi"
 
-when !USE_WGPU {
+when USE_D3D11 {
 
 // Partial redraw on the Direct3D 11 backend. See damage.odin for the region.
 //
@@ -162,4 +162,4 @@ d3d_damage_finish_clear :: proc(r: ^Renderer) {
 	if r.rtv != nil { r.ctx->ClearRenderTargetView(r.rtv, &d.clear) }
 }
 
-}   // when !USE_WGPU
+}   // when USE_D3D11

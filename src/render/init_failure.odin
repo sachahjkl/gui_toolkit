@@ -29,6 +29,8 @@ graphics_api :: proc() -> string {
 	when USE_WGPU {
 		if wgpu_gl_forced() { return "OpenGL" }
 		return WGPU_BACKEND == "vulkan" ? "Vulkan" : "Direct3D 12"
+	} else when USE_VULKAN {
+		return "Vulkan"
 	} else {
 		return "Direct3D 11"
 	}

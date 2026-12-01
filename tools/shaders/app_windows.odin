@@ -7,22 +7,6 @@ import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 import "../../src/render"
-import tk "../tk"
-
-// The toolkit's root and the translator (built on first use).
-toolchain :: proc() -> (root, exe: string) {
-	joined, _ := filepath.join({filepath.dir(#file), "..", ".."}, context.temp_allocator)
-	root, _ = filepath.abs(joined, context.temp_allocator)
-	exe, _ = filepath.join({root, "build", "naga", "wgsl2hlsl.exe"}, context.temp_allocator)
-	if !os.exists(exe) {
-		fmt.println("building naga (tools/tk build_naga)...")
-		if why := tk.build_naga(root); why != "" {
-			fmt.eprintfln("shaders: building naga failed: %s", why)
-			os.exit(1)
-		}
-	}
-	return
-}
 
 // app <name> <file.wgsl> <dir> [-check]: writes <dir>/<name>.dxbc (the pixel shader ps_app of rect.wgsl + app.wgsl + <file.wgsl>,
 // by naga and D3DCompile) and <dir>/<name>.sha256 (the SHA-256 of that module's source, which render.create_app_shader compares

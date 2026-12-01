@@ -321,6 +321,11 @@ damage_side_frame :: proc(r: ^Renderer, f: Frame_Data) -> []u8 {
 		r.wg.damage_ready = false
 		if !wgpu_damage_ensure_target(r) { return nil }
 		r.wg.clear_pending = true
+	} else when USE_VULKAN {
+		vk_damage_side_swap(r)
+		defer vk_damage_side_swap(r)
+		if r.vk.frame.image == 0 { return nil }
+		r.vk.frame_ready, r.vk.clear_pending = false, true
 	} else {
 		d3d_damage_side_swap(r)
 		defer d3d_damage_side_swap(r)
@@ -336,13 +341,13 @@ damage_side_frame :: proc(r: ^Renderer, f: Frame_Data) -> []u8 {
 
 @(private)
 damage_backend_submit :: proc(r: ^Renderer, f: Frame_Data) {
-	when USE_WGPU { wgpu_frame_submit(r, f) } else { d3d_frame_submit(r, f) }
+	when USE_WGPU { wgpu_frame_submit(r, f) } else when USE_VULKAN { vk_frame_submit(r, f) } else { d3d_frame_submit(r, f) }
 }
 
 // What the kept target holds, tightly packed, in the frame's format (frame_texel_bytes a texel). nil: nothing.
 @(private)
 damage_read_target :: proc(r: ^Renderer) -> []u8 {
-	when USE_WGPU { return wgpu_read_texture(r, r.wg.damage_target) } else { return d3d_read_texture(r, r.damage.target) }
+	when USE_WGPU { return wgpu_read_texture(r, r.wg.damage_target) } else when USE_VULKAN { return vk_read_frame_raw(r) } else { return d3d_read_texture(r, r.damage.target) }
 }
 
 // render.damage.verify: the partial frame just drawn against the frame drawn whole.
@@ -368,14 +373,14 @@ damage_check_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	defer delete(full)
 	sync.atomic_add(&damage_check_frames, 1)
 	ready: bool
-	when USE_WGPU { ready = r.wg.damage_ready } else { ready = d.target_ready }
+	when USE_WGPU { ready = r.wg.damage_ready } else when USE_VULKAN { ready = r.vk.frame_ready } else { ready = d.target_ready }
 	damage_begin(r)
 	if ready && full != nil {
 		last := damage_read_target(r)
 		defer delete(last)
 		if last != nil { damage_check_mark(r, full, last) }
 	}
-	when USE_WGPU { r.wg.clear_pending = true } else { d.have_clear = true }
+	when USE_WGPU { r.wg.clear_pending = true } else when USE_VULKAN { r.vk.clear_pending = true } else { d.have_clear = true }
 	damage_backend_submit(r, f)
 	if d.have_region { sync.atomic_add(&damage_check_partial, 1) }
 	if full == nil { return }

@@ -33,6 +33,7 @@ Slot_Data :: struct {
 
 Heap :: struct {
 	wbuf: wgpu.Buffer,                   // TOOLKIT_RENDER=wgpu: the buffer (vertex or storage)
+	vbuf: Vk_Buffer,                     // TOOLKIT_RENDER=vulkan: the buffer (vertex or storage), device-local
 	buf:  ^d3d11.IBuffer,
 	view: ^d3d11.IShaderResourceView,   // structured heaps
 	cap:  int,                           // elements
@@ -54,6 +55,21 @@ Replay_Constants :: struct #packed {
 	misc: [4]u32,    // retained, outer clip, 0, 0
 }
 #assert(size_of(Replay_Constants) == 96)
+
+// The constants of a replay (nil: the immediate instances), as every backend writes them.
+@(private)
+replay_constants :: proc(rp: ^Replay, retained: bool) -> Replay_Constants {
+	c := Replay_Constants{m0 = {1, 0, 0, 1}, m1 = {0, 0, 1, 0}, i0 = {1, 0, 0, 1}}
+	if rp != nil {
+		c.m0 = {rp.m[0], rp.m[1], rp.m[2], rp.m[3]}
+		c.m1 = {rp.m[4], rp.m[5], rp.alpha, 0}
+		c.i0 = {rp.inv[0], rp.inv[1], rp.inv[2], rp.inv[3]}
+		c.i1 = {rp.inv[4], rp.inv[5], 0, 0}
+		c.base = {rp.slots, rp.clips, rp.points, rp.grads}
+		c.misc = {retained ? 1 : 0, rp.outer, 0, 0}
+	}
+	return c
+}
 
 // Allocates `n` elements of heap `kind`; the offset (elements) of the range. Grows the heap when no free range fits.
 heap_alloc :: proc(r: ^Renderer, kind: Heap_Kind, n: int) -> (offset: int, ok: bool) {
@@ -98,7 +114,7 @@ insert_free :: proc(h: ^Heap, offset, n: int) {
 // The Direct3D heap, recovery and replay procedures below build on Windows only (they call the Direct3D device helpers
 // in render_d3d.odin); the wgpu counterparts are in wgpu_core.odin. The heap bookkeeping above (heap_alloc, heap_free,
 // insert_free) and the device-loss helpers further down are backend independent.
-when !USE_WGPU {
+when USE_D3D11 {
 
 // Writes `n` elements at `offset` (elements) of heap `kind`.
 d3d_heap_write :: proc(r: ^Renderer, kind: Heap_Kind, offset: int, data: rawptr, n: int) {
@@ -148,7 +164,7 @@ d3d_heap_grow :: proc(r: ^Renderer, kind: Heap_Kind, need: int) -> bool {
 	return true
 }
 
-}   // when !USE_WGPU
+}   // when USE_D3D11
 
 // Bytes allocated in the heaps (what pictures hold), and their total capacity.
 heap_bytes :: proc(r: ^Renderer) -> (used, capacity: int) {
@@ -159,7 +175,7 @@ heap_bytes :: proc(r: ^Renderer) -> (used, capacity: int) {
 	return
 }
 
-when !USE_WGPU {
+when USE_D3D11 {
 @(private)
 d3d_heaps_destroy :: proc(r: ^Renderer) {
 	for &h in r.heaps {
@@ -169,7 +185,7 @@ d3d_heaps_destroy :: proc(r: ^Renderer) {
 		h = {}
 	}
 }
-}   // when !USE_WGPU
+}   // when USE_D3D11
 
 ////////////////////////////////
 // Device loss
@@ -195,7 +211,7 @@ device_lost :: proc(r: ^Renderer) -> bool {
 // their contents are gone: `device_generation` changes, owners upload their images again (draw.begin_frame resets
 // the glyph atlas). Pooled targets are dropped; the retained heaps are emptied (pictures upload again). Returns false
 // when no device can be had yet (try again later; until then frames draw nothing).
-when !USE_WGPU {
+when USE_D3D11 {
 d3d_recover :: proc(r: ^Renderer) -> bool {
 	// the new device first: if there is none, the old (removed) one stays, its calls are harmless no-ops
 	old_device, old_ctx := r.device, r.ctx
@@ -235,13 +251,13 @@ d3d_recover :: proc(r: ^Renderer) -> bool {
 	r.lost = !ok
 	return ok
 }
-}   // when !USE_WGPU
+}   // when USE_D3D11
 
 // For tests: behaves as if the device had just been lost (the next frame_begin recovers).
 simulate_device_loss :: proc(r: ^Renderer) { r.lost = true }
 
 // Every object made on the device (not the device and context): what destroy releases, minus the CPU state.
-when !USE_WGPU {
+when USE_D3D11 {
 @(private)
 release_device_objects :: proc(r: ^Renderer) {
 	rel :: proc(p: ^$T) { if p^ != nil { p^->Release(); p^ = nil } }
@@ -294,4 +310,4 @@ write_replay :: proc(r: ^Renderer, rp: ^Replay, retained: bool) {
 	mem.copy(mapped.pData, &c, size_of(c))
 	r.ctx->Unmap(r.replay_cb, 0)
 }
-}   // when !USE_WGPU
+}   // when USE_D3D11

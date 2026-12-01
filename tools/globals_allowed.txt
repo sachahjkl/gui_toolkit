@@ -498,6 +498,9 @@ render/render.odin srgb_tables_once process  # the once of a table
 render/retained.odin HEAP_STRIDE const  # a table
 render/shaders.odin MODULES const  # a table
 render/shaders.odin SHADERS const  # a table
+render/shaders.odin SPIRV_MODULES const  # a table
+render/vk_core.odin vk_process process  # the Vulkan loader and instance, one per process, made once (vk_process.once), then only read
+render/vk_core.odin vk_said thread  # the validation messages of this thread's Vulkan calls, said by its next flush
 render/wgpu_core.odin g_compile_lock process  # the compiles of the process: the toolkit's side by side, an application's alone; one at a time on Direct3D 12 (DXC crashes when devices compile at once)
 render/wgpu_dcomp.odin panel_vtable const  # a COM vtable (passed by address)
 render/wgpu_dcomp.odin IID_ISwapChainPanelNative const  # a COM interface id (passed by address)

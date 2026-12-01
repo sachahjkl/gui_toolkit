@@ -21,7 +21,7 @@ Fx :: struct {
 open :: proc(f: ^Fx, stripes: font.Subpixel_Text) -> bool {
 	if !render.init_offscreen(&f.r, SIZE, warp = true) { return false }
 	st := font.DEFAULT_SETTINGS
-	st.text_renderer = render.USE_WGPU ? .Slug : .Atlas
+	st.text_renderer = render.USE_D3D11 ? .Atlas : .Slug
 	st.subpixel_text = stripes
 	st.slug_stripe_weight = 0   // (the stripes themselves: same weight as grey; stripe_text_is_a_touch_bolder has the weight)
 	font.init(&f.fonts, st)
@@ -71,7 +71,7 @@ paragraph :: proc(f: ^Fx) {
 pair :: proc(t: ^testing.T, stripes: font.Subpixel_Text = .Rgb) -> (a, b: ^Fx) {
 	a, b = new(Fx), new(Fx)
 	if !open(a, stripes) || !open(b, .Off) { testing.fail_now(t, "no offscreen renderer or no face") }
-	if !render.text_subpixel_supported(&a.r, render.USE_WGPU) { testing.fail_now(t, "this device blends no text per channel") }
+	if !render.text_subpixel_supported(&a.r, !render.USE_D3D11) { testing.fail_now(t, "this device blends no text per channel") }
 	return
 }
 

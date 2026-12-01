@@ -562,6 +562,8 @@ wgpu_surface_fits :: proc(g: ^Wgpu_State) -> bool {
 adapter_description :: proc(r: ^Renderer) -> string {
 	when USE_WGPU {
 		return fmt.tprintf("%s (%s)", string(r.wg.adapter_name[:r.wg.adapter_name_len]), wgpu_api_name(r.wg.backend_type))
+	} else when USE_VULKAN {
+		return fmt.tprintf("%s (Vulkan)", vk_adapter_name(r))
 	} else {
 		return "Direct3D 11"
 	}
@@ -591,6 +593,8 @@ wgpu_api_name :: proc(t: wgpu.BackendType) -> string {
 adapter_info :: proc(r: ^Renderer) -> Adapter_Info {
 	when USE_WGPU {
 		return {name = strings.clone(string(r.wg.adapter_name[:r.wg.adapter_name_len]), context.temp_allocator), api = wgpu_api_name(r.wg.backend_type), software = r.wg.cpu_adapter}
+	} else when USE_VULKAN {
+		return {name = strings.clone(vk_adapter_name(r), context.temp_allocator), api = "Vulkan", software = r.vk.cpu_adapter}
 	} else {
 		return d3d_adapter_info(r)
 	}

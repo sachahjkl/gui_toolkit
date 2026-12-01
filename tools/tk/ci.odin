@@ -141,7 +141,8 @@ build_program :: proc(root, folder, name: string, debug: bool, devtools: bool, e
 }
 
 // ci: what the CI checks on this system, every step run whatever an earlier one said, then the failures. odin check -vet of every
-// package and of every tool under tools/ (Linux: for Linux, with the native text backend, and for Windows), gt:js's packages
+// package and of every tool under tools/ (Linux: for Linux, with the native text backend, and for Windows), the render package on
+// the Vulkan backend, gt:js's packages
 // for freestanding_wasm32, doc_check, the CI's examples built, and the tests of tools/run_tests (its list
 // says which run here; Linux's pixels: Vulkan's software rasterizer).
 run_ci :: proc(args: []string) -> string {
@@ -160,6 +161,17 @@ run_ci :: proc(args: []string) -> string {
 		} else {
 			fmt.printfln("check FAIL %s", p)
 			append(&failed, fmt.tprintf("check %s", p))
+		}
+	}
+	// (the Vulkan backend, which no default build compiles: its files and its branches in the shared ones)
+	{
+		cmd := make([dynamic]string, context.temp_allocator)
+		append(&cmd, "odin", "check", join({root, "src", "render"}), "-no-entry-point", "-vet", "-define:TOOLKIT_RENDER=vulkan")
+		if toolbox.run(cmd[:]) {
+			fmt.println("check ok   render (vulkan)")
+		} else {
+			fmt.println("check FAIL render (vulkan)")
+			append(&failed, "check render (vulkan)")
 		}
 	}
 	when ODIN_OS != .Windows {

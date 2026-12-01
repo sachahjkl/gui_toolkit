@@ -284,7 +284,7 @@ present_frame :: proc(r: ^Renderer, vsync: bool) -> win.HRESULT {
 	plan := present_damage_for(r, pc.allow_tearing)
 	// If d3d_damage_show only copied dirty rects to the back buffer, a full present (e.g. tearing) needs the whole frame first.
 	if !plan.partial && r.damage.copied_partial {
-		when !USE_WGPU { d3d_damage_show_full(r, r.frame_tex) }
+		when USE_D3D11 { d3d_damage_show_full(r, r.frame_tex) }
 		r.damage.copied_partial = false
 	}
 	rects: [MAX_DAMAGE_RECTS]dxgi.RECT
@@ -303,7 +303,7 @@ present_frame :: proc(r: ^Renderer, vsync: bool) -> win.HRESULT {
 	hr := r.swapchain->Present1(sync, flags, &params)
 	if plan.partial && hr == dxgi.ERROR_INVALID_CALL {
 		// Defensive fallback if a driver or Wine rejects dirty rects: copy full target and retry full-frame Present1.
-		when !USE_WGPU {
+		when USE_D3D11 {
 			if r.damage.copied_partial { d3d_damage_show_full(r, r.frame_tex); r.damage.copied_partial = false }
 		}
 		p.presented_full = false

@@ -11,6 +11,7 @@ import "core:sync"
 import win "core:sys/windows"
 import "vendor:directx/d3d11"
 import "vendor:directx/dxgi"
+import vk "vendor:vulkan"
 import "vendor:wgpu"
 
 Readback_Id :: distinct u32
@@ -31,6 +32,11 @@ Readback_Slot :: struct {
 	wbuf:    wgpu.Buffer,
 	wrow:    int,
 	wformat: wgpu.TextureFormat,
+	// Vulkan: the host buffer the target is copied into (rows of vrow bytes), readable once the GPU ran serial vserial
+	vbuf:    Vk_Buffer,
+	vrow:    int,
+	vserial: u64,
+	vformat: vk.Format,
 }
 
 @(private)
@@ -67,7 +73,7 @@ readback_new :: proc(r: ^Renderer) -> Readback_Id {
 // Run by the frame's steps (frame.odin run_op): `src` (a target's texture), the box x0 y0 x1 y1 of it, its space.
 @(private)
 readback_copy :: proc(r: ^Renderer, id: u32, src: ^d3d11.ITexture2D, box: [4]i32, space: Blend_Space) {
-	when !USE_WGPU {
+	when USE_D3D11 {
 		s := readback_slot(id)
 		if s == nil || s.phase != .Asked { return }   // (the frame's steps run again, for verify)
 		w, h := int(box[2] - box[0]), int(box[3] - box[1])
@@ -151,6 +157,22 @@ readback_poll :: proc(r: ^Renderer, id: Readback_Id, allocator := context.alloca
 		straight_srgb_rows(raw_data(pixels), raw_data(src), s.wrow, size, layout, s.space)
 		readback_release(r, id)
 		return pixels, size, .Ready
+	} else when USE_VULKAN {
+		if s.vbuf.buffer == 0 || r.lost { readback_release(r, id); return nil, {}, .Failed }
+		if !vk_serial_done(r, s.vserial) {
+			if r.lost { readback_release(r, id); return nil, {}, .Failed }
+			return nil, {}, .Pending
+		}
+		size = s.size
+		pixels = make([]u8, size.x * size.y * 4, allocator)
+		layout := Texel_Layout.RGBA8
+		#partial switch s.vformat {
+		case .R16G16B16A16_SFLOAT: layout = .Half
+		case .B8G8R8A8_UNORM, .B8G8R8A8_SRGB: layout = .BGRA8
+		}
+		straight_srgb_rows(raw_data(pixels), s.vbuf.mapped, s.vrow, size, layout, s.space)
+		readback_release(r, id)
+		return pixels, size, .Ready
 	} else {
 		mapped: d3d11.MAPPED_SUBRESOURCE
 		hr := r.ctx->Map(s.staging, 0, .READ, {.DO_NOT_WAIT}, &mapped)
@@ -207,6 +229,8 @@ readback_free_objects :: proc(s: ^Readback_Slot) {
 			wgpu.BufferRelease(s.wbuf)
 			s.wbuf = nil
 		}
+	} else when USE_VULKAN {
+		vk_buffer_free(&s.vbuf)
 	} else {
 		if s.staging != nil { s.staging->Release(); s.staging = nil }
 	}
@@ -220,7 +244,7 @@ readback_device_lost :: proc(r: ^Renderer) {
 	for _, s in readback_slots {
 		if s.renderer != r.id { continue }
 		append(&gone, s^)
-		when USE_WGPU { s.wbuf = nil } else { s.staging = nil }
+		when USE_WGPU { s.wbuf = nil } else when USE_VULKAN { s.vbuf = {} } else { s.staging = nil }
 		s.phase = .Failed
 	}
 	sync.mutex_unlock(&readback_lock)

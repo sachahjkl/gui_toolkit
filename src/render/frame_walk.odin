@@ -2,11 +2,13 @@ package render
 
 // The steps of a frame in the order they were recorded, the same on both backends: which batches are skipped, when the target
 // changes, how partial redraw cuts a batch, its scissor, and how a batch with Slug text is split between the two pipelines. What
-// each step does on the GPU is the backend's: the walk_* procedures of frame.odin (Direct3D 11) and wgpu_frame.odin (WebGPU),
+// each step does on the GPU is the backend's: the walk_* procedures of frame.odin (Direct3D 11), wgpu_frame.odin (WebGPU) and vk_frame.odin (Vulkan),
 // chosen when the program is compiled like those of api.odin. Their Frame_Submit holds what is bound.
 
 when USE_WGPU {
 	@(private) Frame_Submit :: Submit
+} else when USE_VULKAN {
+	@(private) Frame_Submit :: Vk_Submit
 } else {
 	@(private) Frame_Submit :: D3d_Submit
 }

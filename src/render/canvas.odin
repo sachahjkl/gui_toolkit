@@ -116,12 +116,12 @@ Canvas_Pipeline :: struct {
 // canvas_upload fills. `mips`: a full mip chain, rebuilt before the next draw that samples it after it changed. 0 when the
 // size is out of range or the device refuses it.
 canvas_texture_create :: proc(r: ^Renderer, w, h: int, target: bool, mips := true) -> Texture {
-	when USE_WGPU { return 0 } else { return d3d_canvas_texture_create(r, w, h, target, mips) }
+	when !USE_D3D11 { return 0 } else { return d3d_canvas_texture_create(r, w, h, target, mips) }
 }
 
 // Everything below is the Direct3D 11 implementation (the wgpu backend has no 2D canvas yet: the public procedures
-// above answer "not supported"). It is built on Windows only, behind `when !USE_WGPU`.
-when !USE_WGPU {
+// above answer "not supported"). It is built on Windows only, behind `when USE_D3D11`.
+when USE_D3D11 {
 
 d3d_canvas_texture_create :: proc(r: ^Renderer, w, h: int, target, mips: bool) -> Texture {
 	if r.device == nil || r.lost { return 0 }
@@ -161,17 +161,17 @@ canvas_texture_objects :: proc(r: ^Renderer, td: ^Texture_Data) -> bool {
 	return true
 }
 
-}   // when !USE_WGPU
+}   // when USE_D3D11
 
 
 // Replaces a w x h block at (x, y) of a canvas texture with premultiplied sRGB-encoded RGBA8 `pixels` (rows of `stride` bytes,
 // 0: w * 4).
 canvas_upload :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u8, stride := 0) -> bool {
 	texture_written(r, t)
-	when USE_WGPU { return false } else { return d3d_canvas_upload(r, t, x, y, w, h, pixels, stride) }
+	when !USE_D3D11 { return false } else { return d3d_canvas_upload(r, t, x, y, w, h, pixels, stride) }
 }
 
-when !USE_WGPU {
+when USE_D3D11 {
 d3d_canvas_upload :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u8, stride: int) -> bool {
 	if int(t) <= 0 || int(t) >= len(r.textures) || r.lost { return false }
 	td := &r.textures[int(t)]
@@ -185,23 +185,23 @@ d3d_canvas_upload :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u
 	r.canvas.stats.upload_bytes += w * h * 4
 	return true
 }
-}   // when !USE_WGPU
+}   // when USE_D3D11
 
 // Is the canvas renderer available on this backend (and has it not failed)?
 canvas_supported :: proc(r: ^Renderer) -> bool {
-	when USE_WGPU { return false } else { return r.device != nil && !r.lost && !r.canvas.failed }
+	when !USE_D3D11 { return false } else { return r.device != nil && !r.lost && !r.canvas.failed }
 }
 
 // Declares that a canvas texture has no alpha channel (getContext("2d", { alpha: false })): draws leave alpha alone.
 canvas_set_opaque :: proc(r: ^Renderer, t: Texture, opaque: bool) {
-	when !USE_WGPU {
+	when USE_D3D11 {
 		if int(t) <= 0 || int(t) >= len(r.textures) { return }
 		s := canvas_state(r, t)
 		s.opaque = opaque
 	}
 }
 
-when !USE_WGPU {
+when USE_D3D11 {
 @(private)
 canvas_state :: proc(r: ^Renderer, t: Texture) -> ^Canvas_State {
 	cp := &r.canvas
@@ -423,7 +423,7 @@ pool_recycle :: proc(r: ^Renderer) {
 		}
 	}
 }
-}   // when !USE_WGPU
+}   // when USE_D3D11
 
 canvas_stats :: proc(r: ^Renderer) -> Canvas_Stats { return r.canvas.stats }
 canvas_stats_reset :: proc(r: ^Renderer) { r.canvas.stats = {} }
@@ -434,12 +434,12 @@ canvas_stats_reset :: proc(r: ^Renderer) { r.canvas.stats = {} }
 // Replays `list` into the canvas texture `target`. false: nothing was drawn (not a canvas, or the device is lost).
 canvas_submit :: proc(r: ^Renderer, target: Texture, list: ^Canvas_List) -> bool {
 	texture_written(r, target)
-	when USE_WGPU { return false } else { return d3d_canvas_submit(r, target, list) }
+	when !USE_D3D11 { return false } else { return d3d_canvas_submit(r, target, list) }
 }
 
 // The Direct3D 11 canvas execution (Canvas_Exec, d3d_canvas_submit and its exec_* helpers, the staging read) is built
-// on Windows only. The public read / clear / mask procedures that follow it keep their own `when USE_WGPU` guards.
-when !USE_WGPU {
+// on Windows only. The public read / clear / mask procedures that follow it keep their own `when !USE_D3D11` guards.
+when USE_D3D11 {
 
 @(private)
 Canvas_Exec :: struct {
@@ -907,12 +907,12 @@ exec_blur :: proc(x: ^Canvas_Exec, src, dst: Texture, sigma: f32) {
 	for l in 1 ..= levels { pool_release(r, chain[l]) }
 }
 
-}   // when !USE_WGPU
+}   // when USE_D3D11
 
 // The whole canvas to one premultiplied color (a new canvas that is opaque black, reset()).
 canvas_clear :: proc(r: ^Renderer, t: Texture, color: [4]f32) {
 	texture_written(r, t)
-	when USE_WGPU { return } else {
+	when !USE_D3D11 { return } else {
 		if int(t) <= 0 || int(t) >= len(r.textures) || r.lost { return }
 		td := &r.textures[int(t)]
 		if td.canvas != CANVAS_TEX_TARGET || td.rtv == nil { return }
@@ -928,7 +928,7 @@ canvas_clear :: proc(r: ^Renderer, t: Texture, color: [4]f32) {
 // The coverage (0..255, canvas size, rows packed) of clip mask `id` of a canvas, from the last submit that made it and not yet
 // freed. false: there is no such mask.
 canvas_read_mask :: proc(r: ^Renderer, t: Texture, id: i32, out: []u8) -> bool {
-	when USE_WGPU { return false } else {
+	when !USE_D3D11 { return false } else {
 		if int(t) <= 0 || int(t) >= len(r.textures) || r.lost { return false }
 		s, ok := r.canvas.states[t]
 		if !ok { return false }
@@ -957,10 +957,10 @@ canvas_read_mask :: proc(r: ^Renderer, t: Texture, id: i32, out: []u8) -> bool {
 // what lies outside the texture reads as transparent. Waits for the GPU (a staging copy): the caller reads as late and as
 // rarely as it can. false: the device is lost or the texture is not a canvas.
 canvas_read :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, out: []u8) -> bool {
-	when USE_WGPU { return false } else { return d3d_canvas_read(r, t, x, y, w, h, out) }
+	when !USE_D3D11 { return false } else { return d3d_canvas_read(r, t, x, y, w, h, out) }
 }
 
-when !USE_WGPU {
+when USE_D3D11 {
 @(private)
 canvas_staging :: proc(r: ^Renderer, w, h: int) -> ^d3d11.ITexture2D {
 	cp := &r.canvas
@@ -999,7 +999,7 @@ d3d_canvas_read :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, out: []u8) ->
 	r.canvas.stats.read_bytes += (x1 - x0) * (y1 - y0) * 4
 	return true
 }
-}   // when !USE_WGPU
+}   // when USE_D3D11
 
 // An asynchronous read-back (toBlob and the like): canvas_read_begin copies the block into a staging texture of its own and
 // returns at once; canvas_read_ready says whether the GPU is done; canvas_read_finish copies the pixels out and frees it.
@@ -1011,7 +1011,7 @@ Canvas_Read :: struct {
 }
 
 canvas_read_begin :: proc(r: ^Renderer, t: Texture, x, y, w, h: int) -> (rd: Canvas_Read, ok: bool) {
-	when USE_WGPU { return {}, false } else {
+	when !USE_D3D11 { return {}, false } else {
 		if int(t) <= 0 || int(t) >= len(r.textures) || r.lost || w <= 0 || h <= 0 { return }
 		td := &r.textures[int(t)]
 		if td.canvas == 0 || td.canvas == CANVAS_TEX_MASK { return }
@@ -1029,7 +1029,7 @@ canvas_read_begin :: proc(r: ^Renderer, t: Texture, x, y, w, h: int) -> (rd: Can
 }
 
 canvas_read_ready :: proc(r: ^Renderer, rd: Canvas_Read) -> bool {
-	when USE_WGPU { return true } else {
+	when !USE_D3D11 { return true } else {
 		if rd.query == nil || r.lost || rd.generation != r.device_generation { return true }   // (canvas_read_finish says it failed)
 		done: win.BOOL
 		hr := r.ctx->GetData((^d3d11.IAsynchronous)(rd.query), &done, size_of(win.BOOL), u32(d3d11.ASYNC_GETDATA_FLAG.DONOTFLUSH))
@@ -1038,7 +1038,7 @@ canvas_read_ready :: proc(r: ^Renderer, rd: Canvas_Read) -> bool {
 }
 
 canvas_read_finish :: proc(r: ^Renderer, rd: ^Canvas_Read, out: []u8) -> bool {
-	when USE_WGPU { return false } else {
+	when !USE_D3D11 { return false } else {
 		defer {
 			if rd.query != nil { rd.query->Release() }
 			if rd.tex != nil { rd.tex->Release() }

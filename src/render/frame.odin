@@ -7,9 +7,9 @@ package render
 @(require) import "vendor:directx/d3d11"
 
 // Direct3D 11 frame submission (d3d_frame_submit) and the bind / target / op / pass helpers it uses. Built only for the
-// Direct3D backend (`!USE_WGPU`, Windows); the shared filter data (Pass_Constants, blur_taps, the precision setters)
+// Direct3D backend (`USE_D3D11`, Windows); the shared filter data (Pass_Constants, blur_taps, the precision setters)
 // lives in filter.odin and the wgpu frame submission in wgpu_frame.odin.
-when !USE_WGPU {
+when USE_D3D11 {
 
 // Draws one frame: every batch in the order it was recorded (draw calls into the frame or a layer, clears, copies,
 // filter passes). Pooled targets are handed back to the pool afterwards.
@@ -506,4 +506,4 @@ run_pass :: proc(r: ^Renderer, p: ^Pass) {
 	}
 }
 
-}   // when !USE_WGPU
+}   // when USE_D3D11

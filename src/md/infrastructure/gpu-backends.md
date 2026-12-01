@@ -57,6 +57,29 @@ branches outside the backend files become a switch on the backend.
 4. **Direct3D 12**, the same steps, on WARP in CI and the Windows VM.
 5. **Vulkan and Direct3D 12 become the defaults**; wgpu-native, Direct3D 11, naga at run time and `shaders.yml` go.
 
+## Step 1 as built
+
+`vk_core.odin` and `vk_frame.odin`, offscreen renderers only. Where it differs from the decisions above, or decides what they
+leave open:
+
+- **Every image is in the GENERAL layout** from its creation (zeroed then, as wgpu's textures are). No layout is tracked; a
+  command that follows another waits for it by one global barrier (`vk_barrier`). Desktop drivers pay little for GENERAL;
+  a swap chain image (step 2) has its own PRESENT transitions.
+- **Textures are pushed per batch**, not indexed: the WGSL binds named textures (`atlas`, `image`, `backdrop`, Slug's two),
+  so group 1 is a push descriptor set of five sampled images. The indexed table needs `binding_array` in the WGSL (or
+  Shokado); until then descriptor indexing is not asked of the device.
+- **One allocation per image and per heap**, device-local; the rings are the only blocks. The blocks of the decision above
+  come when an application's count of textures nears `maxMemoryAllocationCount`.
+- **The frame's tables live in its ring**, bound where they are written: no buffer of tables is kept, and every instance is
+  written each frame (no dirty-range diff, which only paid off for a device-local copy).
+- **Commands go into one open command buffer** per frame slot from the first upload; `frame_end` submits it. A read-back
+  submits what is open and waits; a poll submits it and never waits.
+- **Partial redraw** draws into the offscreen image in place (it keeps the last frame), cut to the region and cleared there by
+  `vkCmdClearAttachments`: no kept target and no copy, what a swap chain with incremental present will do too.
+- **Validation**: `TOOLKIT_VULKAN_VALIDATION=1` turns the layer on (message limit off). The layer speaks on the thread whose
+  call made the message; the backend says the messages as `log` errors in that thread's context when its call returns, which
+  fails the test running there.
+
 ## Refused
 
 - **SDL's GPU API.** It would take the same SPIR-V and DXIL, but it wants an `SDL_Window` over our own windows, and it

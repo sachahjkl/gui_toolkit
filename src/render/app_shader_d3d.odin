@@ -9,8 +9,8 @@ package render
 
 // Direct3D 11 side of application shaders (app_shader.odin has the shared types and the create / destroy bookkeeping):
 // compiling the HLSL naga wrote, the pixel shaders, the per-mode blend states, the draw and the empty texture. Built
-// only for the Direct3D backend (`!USE_WGPU`); the wgpu side is wgpu_app.odin.
-when !USE_WGPU {
+// only for the Direct3D backend (`USE_D3D11`); the wgpu side is wgpu_app.odin.
+when USE_D3D11 {
 
 // Compiles the pixel shader of an application module from the HLSL naga wrote for it (tools/shaders). The bytes are in `allocator`.
 compile_app_hlsl :: proc(hlsl: string, allocator := context.allocator) -> (code: []u8, ok: bool) {
@@ -135,4 +135,4 @@ d3d_app_objects_release :: proc(r: ^Renderer) {
 	for &d in r.apps { d3d_app_shader_release(&d) }
 }
 
-}   // when !USE_WGPU
+}   // when USE_D3D11

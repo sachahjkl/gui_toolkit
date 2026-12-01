@@ -34,12 +34,12 @@ RUST_STAMP :: "STAMP"
 BUILD_STEPS_SOURCE :: #file
 BYTES_PER_MB :: 1024 * 1024
 
-// SHA-256 of tools/wgsl2hlsl/Cargo.lock (naga 29.0.4 and its dependencies): the HLSL the toolkit embeds comes from the translator
-// that was reviewed. Update it with the lock file when naga is moved on purpose.
-NAGA_LOCK_SHA256 :: "04ee5ed81addbb30903d1b79ce3b1080d810f2a8465ed37fe7842fc3eb8a06ad"
+// SHA-256 of tools/wgsl2hlsl/Cargo.lock (naga 29.0.4 with its HLSL and SPIR-V writers, and their dependencies): the shaders the
+// toolkit embeds come from the translator that was reviewed. Update it with the lock file when naga is moved on purpose.
+NAGA_LOCK_SHA256 :: "ceecf80765df380ff1c538bd1efd058be033a1e5dda784221609a63f2e90c988"
 NAGA_CRATE :: "tools/wgsl2hlsl"
 NAGA_OUT :: "build/naga"
-NAGA_EXE :: "wgsl2hlsl.exe"
+NAGA_EXE :: "wgsl2hlsl.exe" when ODIN_OS == .Windows else "wgsl2hlsl"
 // The SHA-256 of the translator's sources, beside it.
 NAGA_STAMP :: "wgsl2hlsl.sources"
 NAGA_SOURCES := [?]string{"Cargo.toml", "Cargo.lock", "src/main.rs"}
@@ -168,7 +168,7 @@ naga_sources :: proc(crate: string) -> (stamp: string, ok: bool) {
 	return strings.join(sums[:], ",", context.temp_allocator), true
 }
 
-// Builds tools/wgsl2hlsl into build/naga/wgsl2hlsl.exe when its sources changed; its Cargo.lock must be the pinned one.
+// Builds tools/wgsl2hlsl into build/naga/wgsl2hlsl(.exe) when its sources changed; its Cargo.lock must be the pinned one.
 build_naga :: proc(root: string) -> string {
 	crate, out := join({root, NAGA_CRATE}), join({root, NAGA_OUT})
 	exe, stamp_file := join({out, NAGA_EXE}), join({out, NAGA_STAMP})

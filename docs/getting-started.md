@@ -244,7 +244,7 @@ above.
 
 | Define | Values | What it needs |
 |---|---|---|
-| `TOOLKIT_RENDER` | `d3d11` (default), `wgpu` | wgpu: `odin run libs/gui_toolkit/tools/tk -- fetch_wgpu "-dest:build"` once (checks the `wgpu_native` library Odin ships, puts DXC's `dxcompiler.dll` + `dxil.dll` next to the exe; without them shaders compile with FXC, about 2.5 s more at start). Ship the DLLs of `build\` with the exe |
+| `TOOLKIT_RENDER` | `d3d11` (default), `wgpu`, `vulkan` (offscreen only so far: [rendering.md](rendering.md)) | wgpu: `odin run libs/gui_toolkit/tools/tk -- fetch_wgpu "-dest:build"` once (checks the `wgpu_native` library Odin ships, puts DXC's `dxcompiler.dll` + `dxil.dll` next to the exe; without them shaders compile with FXC, about 2.5 s more at start). Ship the DLLs of `build\` with the exe |
 | `FONT_BACKEND` | `dwrite` (the default, Windows only), `native` (required on Linux: without it no text is shaped) | native: `odin run libs/gui_toolkit/tools/tk -- build_native -features:text` (cargo, about 45 s the first time) -> `libs\gui_toolkit\build\native\gt_native.lib` |
 | `A11Y_ACCESSKIT` | `false` (default), `true` | `odin run libs/gui_toolkit/tools/tk -- build_native -features:a11y` (cargo, about 20 s) -> `libs\gui_toolkit\build\native\gt_native.lib` |
 | `FONT_TEXT_RENDERER` | `atlas` (default on Windows), `slug` (default elsewhere, the only one there) | nothing (Slug: glyphs drawn from their outlines on the GPU; also per `font.State` at run time) |
@@ -281,6 +281,7 @@ odin test tests/flate -collection:gt=src -vet                                   
 odin test tests/keyboard -collection:gt=src -vet -define:ODIN_TEST_THREADS=1           # packages that build interfaces: one test at a time
 odin run tools/run_tests                                           # every package, on a desktop of its own (needs the native libraries)
 odin run tools/run_tests -- -backend:wgpu              # the pixel tests on WebGPU (after tools/tk fetch_wgpu)
+odin run tools/run_tests -- -backend:vulkan            # the same on the Vulkan backend, lavapipe and its validation layer (nix develop)
 ```
 
 Pixel tests draw on an offscreen renderer on WARP (`render.init_offscreen(&r, size, warp = true)`: software, the same

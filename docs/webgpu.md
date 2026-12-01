@@ -46,6 +46,7 @@ render/*.wgsl --tools/wgsl2hlsl (naga 29.0.4)--> src/render/shaders/*.hlsl --D3D
 * A module is the WGSL files concatenated: `rect`, `filter`, and `slug` (= `rect.wgsl` + `slug.wgsl`, the text shaders reuse rect's transforms, clips and text correction). `src/render/shaders.odin` lists the modules and the Direct3D 11 slot of every resource (`RECT_BINDINGS`...: group.binding = register), which is what naga is told and what the backend binds.
 * What the translation needed on the D3D11 side: the instance layout uses naga's `LOC0..LOC8` semantics, the tables (transforms, clips, points, gradients, retained heaps) are raw buffers read as `ByteAddressBuffer`, filter passes use a plain clamp sampler (the shader adds the transparent border), and naga's sampler heaps (Direct3D 12) become plain `SamplerState`s (a few lines of text processing in the translator).
 * Cost: none at run time (same DXBC pipeline); the naga HLSL is a little bigger (pixel shader 110 KB, was 100 KB) and measures the same on the GPU (see the CHANGELOG).
+* The Vulkan backend embeds SPIR-V from the same translator (`wgsl2hlsl --spirv`): `tools/shaders` writes `src/render/shaders/*.spv` and, beside each, `<file>.sha256` (the SHA-256 of its WGSL, which `tests/shaders` compares), on every system; off Windows it writes only these. A WGSL group is a descriptor set, a binding its binding; reads past a table give zeros, as under wgpu.
 
 ## Dependencies
 

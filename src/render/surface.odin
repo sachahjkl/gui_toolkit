@@ -30,7 +30,7 @@ exchange :: proc(r: ^Renderer, s: ^Surface) {
 // wgpu_surface_refresh).
 @(private)
 surface_refresh :: proc(r: ^Renderer) {
-	when !USE_WGPU {
+	when USE_D3D11 {
 	if r.swap_gen != r.device_generation {
 		rel :: proc(p: ^$T) { if p^ != nil { p^->Release(); p^ = nil } }
 		old_device: ^d3d11.IDevice   // the device they were made on: they keep it alive
@@ -90,6 +90,9 @@ surface_init :: proc(r: ^Renderer, s: ^Surface, handles: platform.Surface_Handle
 		ok = wgpu_surface_init(r, s, handles, size, transparent)
 		s.valid = ok
 		return
+	} else when USE_VULKAN {
+		s^ = {}   // (no windows on this backend yet: step 2 of its intent)
+		return false
 	} else {
 		s^ = {}
 		s.hwnd, s.size = win.HWND(handles.hwnd), size
@@ -126,7 +129,7 @@ surface_destroy :: proc(r: ^Renderer, s: ^Surface) {
 		s^ = {}
 		return
 	}
-	when !USE_WGPU {
+	when USE_D3D11 {
 		if !s.valid { return }
 		exchange(r, s)
 		r.ctx->OMSetRenderTargets(0, nil, nil)
@@ -158,7 +161,7 @@ surface_adopt :: proc(r: ^Renderer, s: ^Surface) -> bool {
 surface_use :: proc(r: ^Renderer, s: ^Surface) {
 	if !s.valid { return }
 	s.held = !s.held
-	when USE_WGPU { wgpu_surface_use(r, s) } else {
+	when USE_WGPU { wgpu_surface_use(r, s) } else when USE_VULKAN {} else {
 		exchange(r, s)
 		surface_refresh(r)
 	}

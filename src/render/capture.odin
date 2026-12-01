@@ -12,6 +12,7 @@ import "core:sync"
 import win "core:sys/windows"
 import "vendor:directx/d3d11"
 import "vendor:directx/dxgi"
+import vk "vendor:vulkan"
 import "vendor:wgpu"
 
 _ :: runtime   // (the WebGPU backend only)
@@ -42,6 +43,11 @@ Capture_State :: struct {
 	wrow:      int,
 	wformat:   wgpu.TextureFormat,
 	wmap:      ^Capture_Map,
+	// Vulkan: the frame is copied into a host buffer (rows of `vrow` bytes, packed), readable once the GPU ran serial `vserial`
+	vbuf:      Vk_Buffer,
+	vrow:      int,
+	vserial:   u64,
+	vformat:   vk.Format,
 }
 
 // What the map's callback writes. The heap's, not the state's: a Capture_State moves (surface_use), and a map cancelled still
@@ -62,6 +68,9 @@ capture_request :: proc(r: ^Renderer, rect := [4]int{}) -> bool {
 	when USE_WGPU {
 		capture_free_wgpu(&r.capture)   // a buffer the last capture left (it was read, or cancelled)
 		r.capture = {requested = true, rect = rect}
+	} else when USE_VULKAN {
+		vk_buffer_free(&r.capture.vbuf)
+		r.capture = {requested = true, rect = rect}
 	} else {
 		r.capture = {requested = true, rect = rect, staging = r.capture.staging, staging_size = r.capture.staging_size, format = r.capture.format}
 	}
@@ -71,6 +80,7 @@ capture_request :: proc(r: ^Renderer, rect := [4]int{}) -> bool {
 // Forgets a capture asked for (not yet copied, or copied and not yet read): the next capture_request is free to start.
 capture_cancel :: proc(r: ^Renderer) {
 	when USE_WGPU { capture_free_wgpu(&r.capture) }
+	when USE_VULKAN { vk_buffer_free(&r.capture.vbuf) }
 	r.capture.requested, r.capture.pending, r.capture.failed = false, false, false
 }
 
@@ -242,6 +252,17 @@ capture_poll_raw :: proc(r: ^Renderer, allocator := context.allocator) -> (raw: 
 		c.pending = false
 		capture_free_wgpu(c)
 		return raw, .Ready
+	} else when USE_VULKAN {
+		if c.vbuf.buffer == 0 || r.lost { c.pending = false; vk_buffer_free(&c.vbuf); return {}, .Failed }
+		if !vk_serial_done(r, c.vserial) {
+			if r.lost { c.pending = false; vk_buffer_free(&c.vbuf); return {}, .Failed }
+			return {}, .Pending
+		}
+		format := c.vformat == .R16G16B16A16_SFLOAT ? Capture_Raw_Format.Half : Capture_Raw_Format.BGRA8
+		raw = capture_raw_rows(c.vbuf.mapped, c.vrow, {c.got[2], c.got[3]}, format, allocator)
+		c.pending = false
+		vk_buffer_free(&c.vbuf)
+		return raw, .Ready
 	} else {
 		mapped: d3d11.MAPPED_SUBRESOURCE
 		hr := r.ctx->Map(c.staging, 0, .READ, {.DO_NOT_WAIT}, &mapped)
@@ -316,6 +337,8 @@ srgb_byte :: proc(v: f32) -> u8 {
 capture_release_device_objects :: proc(c: ^Capture_State) {
 	when USE_WGPU {
 		capture_free_wgpu(c)
+	} else when USE_VULKAN {
+		vk_buffer_free(&c.vbuf)
 	} else {
 		if c.staging != nil { c.staging->Release(); c.staging = nil }
 		c.staging_size, c.format = {}, .UNKNOWN
@@ -327,6 +350,8 @@ capture_release_device_objects :: proc(c: ^Capture_State) {
 capture_destroy :: proc(r: ^Renderer) {
 	when USE_WGPU {
 		capture_free_wgpu(&r.capture)
+	} else when USE_VULKAN {
+		vk_buffer_free(&r.capture.vbuf)
 	} else {
 		if r.capture.staging != nil { r.capture.staging->Release() }
 	}

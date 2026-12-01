@@ -138,6 +138,10 @@
           # (Mesa's EGL vendor alone: the GL tests run on it, the driver a machine without Vulkan has. On NVIDIA's, glvnd's first
           # choice here, wgpu's GL backend gets GLSL 330 and refuses it: tests/gl_fallback, tests/no_graphics, tests/linux_desktop)
           export TOOLKIT_TEST_MESA_EGL=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
+          # (the Vulkan backend's tests: lavapipe, Mesa's Vulkan on the CPU, and the validation layer they run under,
+          # TOOLKIT_VULKAN_VALIDATION=1; run_tests -backend:vulkan sets both)
+          export TOOLKIT_TEST_LAVAPIPE=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
+          export VK_ADD_LAYER_PATH=${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d
           export XORG_MODULES=${pkgs.xf86-video-dummy}/lib/xorg/modules,${pkgs.xorg-server}/lib/xorg/modules
         '';
     };

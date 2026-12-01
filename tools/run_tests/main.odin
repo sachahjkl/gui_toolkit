@@ -3,6 +3,9 @@
 //   odin run tools/run_tests                                every test of this system
 //   odin run tools/run_tests -- text keyboard               those packages
 //   odin run tools/run_tests -- -backend:wgpu -group:ci1    one group of the WebGPU backend (ci1..ci11 are all of them, sample a pull request's)
+//   odin run tools/run_tests -- -backend:vulkan             the same packages on our Vulkan backend, under its validation layer (a message
+//                                                           fails the test that made it), on lavapipe where TOOLKIT_TEST_LAVAPIPE names it
+//                                                           (nix develop does); on Linux the offscreen pixel packages too (Step.offscreen)
 //   odin run tools/run_tests -- -list                       the names, and the groups
 //   odin run tools/run_tests -- -check:windows_amd64        every package of that system checked (odin check, its defines), not run:
 //                                                           Windows' code compiled from Linux (toolbox.check_env)
@@ -58,6 +61,9 @@ Step :: struct {
 	sample:  bool,              // ... and in a pull request's quick set
 	target:  string,            // Check: the system
 	text:    bool,              // needs fonts: on Linux that is the native text backend (no system text stack is linked there)
+	// draws on offscreen renderers only, and is Windows-only for WARP's sake: on the Vulkan backend it runs on every system
+	// (lavapipe)
+	offscreen: bool,
 }
 
 STEPS := []Step{
@@ -258,19 +264,19 @@ STEPS := []Step{
 	{name = "lifecycle", wgpu = .Ci3},
 	{name = "lifecycle_faults", path = "tests/lifecycle", defines = {"TOOLKIT_RENDER_FAULTS=true"}, wgpu = .Ci10},
 	{name = "canvas"},
-	{name = "layers", wgpu = .Ci10, sample = true},
-	{name = "planes", wgpu = .Ci11},
-	{name = "effects", wgpu = .Ci9, sample = true},
-	{name = "blend_space", wgpu = .Ci10},
-	{name = "gradients", wgpu = .Ci10},
-	{name = "shadows", wgpu = .Ci2},
-	{name = "retained", wgpu = .Ci6},
-	{name = "masks", wgpu = .Ci4},
-	{name = "gpufx", wgpu = .Ci11},
-	{name = "shaders", wgpu = .Ci1},
+	{name = "layers", wgpu = .Ci10, sample = true, offscreen = true},
+	{name = "planes", wgpu = .Ci11, offscreen = true},
+	{name = "effects", wgpu = .Ci9, sample = true, offscreen = true},
+	{name = "blend_space", wgpu = .Ci10, offscreen = true},
+	{name = "gradients", wgpu = .Ci10, offscreen = true},
+	{name = "shadows", wgpu = .Ci2, offscreen = true},
+	{name = "retained", wgpu = .Ci6, offscreen = true},
+	{name = "masks", wgpu = .Ci4, offscreen = true},
+	{name = "gpufx", wgpu = .Ci11, offscreen = true},
+	{name = "shaders", wgpu = .Ci1, offscreen = true},
 	{name = "appshaders", wgpu = .Ci11},
 	{name = "video", wgpu = .Ci4, sample = true},
-	{name = "textures", wgpu = .Ci2},
+	{name = "textures", wgpu = .Ci2, offscreen = true},
 	// (one test at a time: the device made early is the process's, and another test's init_offscreen would take it)
 	{name = "render_pkg", path = "src/render", one = true},
 	// (wgpu's GL backend, forced: EGL surfaceless, llvmpipe where there is no GPU; no EGL: the log says the tests drew nothing)
@@ -428,8 +434,9 @@ choose :: proc(o: ^Run_Options) -> []^Step {
 			continue
 		}
 		if s.kind != .Test && THIS_OS == .Linux { continue }   // (what compiles for Linux is the Linux job's own check: tk ci)
-		if THIS_OS not_in oses { continue }
-		if o.backend == "wgpu" && len(s.shards) > 0 {
+		if THIS_OS not_in oses && !(o.backend == "vulkan" && s.offscreen) { continue }
+		group_backend := o.backend == "wgpu" || o.backend == "vulkan"
+		if group_backend && len(s.shards) > 0 {
 			// (a shard is asked for by its own name or by its package's)
 			named := len(o.only) == 0 || slice.contains(o.only[:], s.name)
 			for sh in shards_of(&s) {
@@ -439,7 +446,7 @@ choose :: proc(o: ^Run_Options) -> []^Step {
 			continue
 		}
 		if len(o.only) > 0 && !slice.contains(o.only[:], s.name) { continue }
-		if o.backend == "wgpu" {
+		if group_backend {
 			if s.wgpu == .None && len(o.only) == 0 { continue }
 			if !in_wgpu_group(&s, o) { continue }
 		}
@@ -622,12 +629,12 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 	case .Test:
 		append(&cmd, "odin", "build", s.path, "-build-mode:test", "-vet", "-debug", fmt.tprintf("-out:%s", exe))
 		append(&cmd, "-define:ODIN_TEST_FANCY=false", "-define:ODIN_TEST_LOG_STATE_CHANGES=true")
-		if s.one || o.backend == "wgpu" { append(&cmd, "-define:ODIN_TEST_THREADS=1") }
+		if s.one || o.backend == "wgpu" || o.backend == "vulkan" { append(&cmd, "-define:ODIN_TEST_THREADS=1") }
 		if o.backend != "" { append(&cmd, fmt.tprintf("-define:TOOLKIT_RENDER=%s", o.backend)) }
 		when ODIN_OS == .Linux {
 			if !s.one { append(&cmd, "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true") }
 			// (wgpu-native is the other Rust library in them: its few unmangled symbols of Rust's standard library are the same code)
-			if s.text { append(&cmd, "-extra-linker-flags:-Wl,--allow-multiple-definition") }
+			if s.text || o.backend == "vulkan" { append(&cmd, "-extra-linker-flags:-Wl,--allow-multiple-definition") }
 		}
 	case .Build:
 		append(&cmd, "odin", "build", s.path, "-vet", fmt.tprintf("-out:%s", exe))
@@ -649,8 +656,15 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 		_ = os.make_directory_all(crash_dir)
 		env, _ := os.environ(context.temp_allocator)
 		env_crash := make([dynamic]string, 0, len(env) + 1, context.temp_allocator)
-		for e in env { if e != "" { append(&env_crash, e) } }
+		lvp := o.backend == "vulkan" ? os.get_env("TOOLKIT_TEST_LAVAPIPE", context.temp_allocator) : ""
+		for e in env {
+			// (lavapipe replaces the driver files the environment names)
+			if e == "" || (lvp != "" && (strings.has_prefix(e, "VK_DRIVER_FILES=") || strings.has_prefix(e, "VK_ICD_FILENAMES="))) { continue }
+			append(&env_crash, e)
+		}
 		append(&env_crash, fmt.tprintf("%s=%s", CRASH_DIR_ENV, crash_dir))
+		if o.backend == "vulkan" { append(&env_crash, "TOOLKIT_VULKAN_VALIDATION=1") }
+		if lvp != "" { append(&env_crash, fmt.tprintf("VK_DRIVER_FILES=%s", lvp), fmt.tprintf("VK_ICD_FILENAMES=%s", lvp)) }
 		if !run_to_log({exe_path}, log_file, o.limit, r, env_crash[:]) {
 			if r.why == "" { r.why = "a test failed" }
 			reports_to_log(crash_dir, log_file)

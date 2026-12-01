@@ -2,12 +2,12 @@
 // backends chosen at build time: Direct3D 11 (render_d3d.odin, frame.odin, Windows only) or WebGPU (wgpu_*.odin, every
 // system). This file holds the shared types (Rect_Inst, the frame description, the Renderer and Texture_Data structs)
 // and the backend-agnostic procedures (texture bookkeeping, pooled targets, the sRGB conversions, the GPU-timing and
-// presentation accessors). The backend-specific work is dispatched from api.odin by `when USE_WGPU`.
+// presentation accessors). The backend-specific work is dispatched from api.odin by `when USE_WGPU`, `USE_VULKAN` or `USE_D3D11`.
 //
 // The Renderer and Texture_Data structs name Direct3D and DXGI types in some of their fields. Those types and the
 // Win32 types alongside them still compile on every system (the vendor bindings check everywhere; only linking to
 // d3d11.dll is Windows-only), so the structs are shared as they are; the code that calls into Direct3D lives behind
-// `when !USE_WGPU` / in the Windows-only files and is never built elsewhere.
+// `when USE_D3D11` / in the Windows-only files and is never built elsewhere.
 package render
 
 import "core:math"
@@ -363,7 +363,13 @@ Frame_Data :: struct {
 // atlas (the Windows default); WebGPU blends both Slug and the coverage atlas when the device has dual-source blending.
 text_subpixel_supported :: proc(r: ^Renderer, slug: bool) -> bool {
 	// (the CPU stage blends each channel by itself: cpu_raster.odin)
-	when USE_WGPU { return (r.wg.can_dual && (slug || WGPU_RECT_DUAL)) || cpu_stage_active(r) } else { return !slug }
+	when USE_WGPU {
+		return (r.wg.can_dual && (slug || WGPU_RECT_DUAL)) || cpu_stage_active(r)
+	} else when USE_VULKAN {
+		return r.vk.can_dual
+	} else {
+		return !slug
+	}
 }
 
 // Whether WebGPU draws the instanced quads per colour stripe (rect_dual.wgsl). Measured on Direct3D 12 through wgpu-native
@@ -403,6 +409,7 @@ Texture_Data :: struct {
 	wview: wgpu.TextureView,   // its view for sampling (every mip level; a snapshot: in the frame's blend space),
 	wrtv:  wgpu.TextureView,   // and for rendering into (Target only)
 	wformat: wgpu.TextureFormat,
+	vk:    Vk_Texture,         // TOOLKIT_RENDER=vulkan: the image and its views
 	mip_count: int,
 	canvas: u8,           // RGBA, canvas.odin: 0 not a canvas texture, else a CANVAS_TEX_* (see canvas_texture_objects)
 	version: u64,         // texture_version: a stamp of the renderer's, new at creation and at each write of its texels
@@ -542,7 +549,8 @@ Renderer :: struct {
 	corner_smoothing: f32,                // 0 = circular corners, 1 = full squircle (see set_corner_smoothing)
 	warp:        bool,                   // the device is WARP (software)
 	half_float_offscreen: bool,          // init_offscreen's `half_float`: the offscreen frame in half floats, as a translucent window's
-	wg:          Wgpu_State,             // the wgpu backend (wgpu_*.odin); zero on the Direct3D backend
+	wg:          Wgpu_State,             // the wgpu backend (wgpu_*.odin); zero on the other backends
+	vk:          Vk_State,               // the Vulkan backend (vk_*.odin); zero on the other backends
 	cpu:         Cpu_Stage,              // the CPU stage and the CPU copies its rasteriser reads (cpu_stage.odin)
 	failure:     Init_Failure,           // why the last init failed (init_failure.odin)
 	first_present_noted: bool,           // (the program's first, whichever window: a trace of its start)
@@ -769,7 +777,7 @@ Texture_Memory :: struct { glyphs, images, targets, count: int, slug: int }
 
 texture_memory :: proc(r: ^Renderer) -> (m: Texture_Memory) {
 	for td, i in r.textures {
-		if i == 0 || (td.tex == nil && td.wtex == nil) { continue }
+		if i == 0 || (td.tex == nil && td.wtex == nil && td.vk.image == 0) { continue }
 		m.count += 1
 		switch td.kind {
 		case .None, .Failed:
@@ -826,7 +834,7 @@ acquire_target_mips :: proc(r: ^Renderer, w, h: int) -> Texture { return acquire
 
 // Can the device build the mip levels of fp16 render targets (acquire_target_mips)?
 target_mips_supported :: proc(r: ^Renderer) -> bool {
-	when USE_WGPU { return true } else {
+	when !USE_D3D11 { return true } else {
 		support: u32
 		r.device->CheckFormatSupport(.R16G16B16A16_FLOAT, &support)
 		return support & u32(d3d11.FORMAT_SUPPORT.MIP_AUTOGEN) != 0
@@ -880,7 +888,7 @@ acquire_pooled :: proc(r: ^Renderer, w, h: int, snapshot: bool, unorm := false, 
 	if cpu_stage_active(r) { return 0 }
 	if w <= 0 || h <= 0 || w > max_texture_size(r) || h > max_texture_size(r) { return 0 }
 	if mips && (snapshot || unorm || (w <= 1 && h <= 1)) { return 0 }
-	when !USE_WGPU {
+	when USE_D3D11 {
 		if mips {
 			support: u32
 			r.device->CheckFormatSupport(.R16G16B16A16_FLOAT, &support)
@@ -902,6 +910,11 @@ acquire_pooled :: proc(r: ^Renderer, w, h: int, snapshot: bool, unorm := false, 
 	td := Texture_Data{w = aw, h = ah, size = max(aw, ah), kind = snapshot ? .Snapshot : .Target, unorm = unorm && !snapshot, mips = mips}
 	when USE_WGPU {
 		if !wgpu_target_objects(r, &td) { return 0 }
+		t := add_texture(r, td)
+		append(&r.targets, Pooled_Target{tex = t, w = aw, h = ah, snapshot = snapshot, unorm = td.unorm, mips = mips, used = true})
+		return t
+	} else when USE_VULKAN {
+		if !vk_target_objects(r, &td) { return 0 }
 		t := add_texture(r, td)
 		append(&r.targets, Pooled_Target{tex = t, w = aw, h = ah, snapshot = snapshot, unorm = td.unorm, mips = mips, used = true})
 		return t
@@ -1001,7 +1014,7 @@ gpu_result :: proc(r: ^Renderer) -> (ms: f32, frame: int, ok: bool) {
 // True when the active device supports GPU timestamp queries.
 gpu_timestamps_supported :: proc(r: ^Renderer) -> bool {
 	if r == nil { return false }
-	when USE_WGPU { return r.wg.can_timestamp } else { return r.device != nil }
+	when USE_WGPU { return r.wg.can_timestamp } else when USE_VULKAN { return false } else { return r.device != nil }
 }
 
 // Counts and upload traffic of the last frame_submit.
