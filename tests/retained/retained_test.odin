@@ -350,6 +350,120 @@ slots_move_content_without_recording :: proc(t: ^testing.T) {
 	}
 }
 
+// A page as a program's compositor records it: small text on the page and in slots that only move it (a column, a scrolled
+// box), over a large rounded card (drawn in strips) and opaque shapes that overlap; replayed on the frame, in a filtered
+// group and under a mask (offscreen layers, composited). Small text on the pixel grid draws from the coverage atlas: in a
+// slot that moves it too, or the replay differs from direct drawing by a fraction of a pixel. As the slots move by whole
+// pixels nothing is recorded; a slot turned, then moved back, makes the picture stale each time.
+@(test)
+text_in_moved_slots_replays_as_drawn :: proc(t: ^testing.T) {
+	for space in render.Blend_Space {
+		f: Fx
+		if !open(&f, space) { testing.fail_now(t, "no D3D11 device (WARP) or font") }
+		defer close(&f)
+		Page :: struct { f: ^Fx, at: [3]draw.Affine }
+		page :: proc(p: ^Page, slots: ^[3]u32) {
+			dc := &p.f.dc
+			draw.rect(dc, {{0, 0}, {N, N}}, draw.hex(0xf4f6fbff))
+			draw.rect(dc, {{6, 6}, {122, 96}}, draw.hex(0x4dabf7ff), 12)
+			draw.rect(dc, {{20, 60}, {70, 124}}, draw.hex(0xffd43bff))
+			draw.rect(dc, {{50, 80}, {112, 126}}, draw.hex(0x2f9e44ff))
+			draw.text(dc, p.f.ui, 13, {8.3, 20.2}, draw.hex(0x1d2433ff), "Plain words")
+			for i in 0 ..< 3 {
+				draw.push_transform(dc, p.at[i])
+				if slots != nil { slots[i] = draw.current_slot(dc) }
+				draw.text(dc, p.f.ui, 11 + f32(i), {2.6, 12.2}, draw.hex(0x1d2433ff), "moved words")
+				draw.pop_transform(dc)
+			}
+		}
+		Group :: enum { None, Filtered, Masked }
+		shot :: proc(f: ^Fx, p: ^Page, pic: ^draw.Picture, m: draw.Affine, group := Group.None) -> (img: []u8, res: draw.Replay_Result) {
+			dc := &f.dc
+			draw.begin_frame(dc, {N, N})
+			render.frame_begin(&f.r, {1, 1, 1, 1})
+			all := draw.Rect{{0, 0}, {N, N}}
+			switch group {
+			case .None:
+			case .Filtered: draw.push_effects(dc, all, draw.Layer_Effects{alpha = 0.9, filters = []draw.Filter{draw.filter_drop_shadow({2, 3}, 2, draw.hex(0x00000080))}})
+			case .Masked: draw.push_mask(dc, all)
+			}
+			if pic == nil {
+				draw.push_transform(dc, m)
+				page(p, nil)
+				draw.pop_transform(dc)
+			} else {
+				res = draw.replay(dc, pic, m)
+			}
+			switch group {
+			case .None:
+			case .Filtered: draw.pop_layer(dc)
+			case .Masked:
+				draw.mask_layer(dc, .Alpha, .Add)
+				draw.rect(dc, {{8, 8}, {120, 120}}, draw.hex(0x000000ff), 30)
+				draw.pop_mask(dc)
+			}
+			draw.end_frame(dc)
+			render.frame_end(&f.r)
+			return render.read_pixels(&f.r, context.temp_allocator), res
+		}
+		p := Page{f = &f, at = {draw.affine_translate({10.4, 30}), draw.affine_translate({40, 56.7}), draw.affine_translate({3, 100})}}
+		pic: draw.Picture
+		defer draw.picture_destroy(&pic)
+		slots: [3]u32
+		record :: proc(p: ^Page, pic: ^draw.Picture, slots: ^[3]u32) {
+			draw.picture_begin(&p.f.dc, pic)
+			page(p, slots)
+			draw.picture_end(&p.f.dc)
+		}
+		_, _ = shot(&f, &p, nil, draw.AFFINE_IDENTITY)   // (the glyphs cached, as a program's earlier frames leave them)
+		record(&p, &pic, &slots)
+		same :: proc(t: ^testing.T, f: ^Fx, p: ^Page, pic: ^draw.Picture, m: draw.Affine, what: string, space: render.Blend_Space, loc := #caller_location) -> (res: draw.Replay_Result) {
+			for group in Group {
+				a, _ := shot(f, p, nil, m, group)
+				b: []u8
+				b, res = shot(f, p, pic, m, group)
+				worst, count := diff(a, b)
+				// (1: a large rounded card is drawn in strips directly, whole in a picture)
+				testing.expectf(t, res != .Drawn || worst <= 1, "%v, %s, %v: the replay differs from direct drawing (%d bytes, worst %d)", space, what, group, count, worst, loc = loc)
+				if res != .Drawn { return }
+			}
+			return
+		}
+		testing.expect(t, same(t, &f, &p, &pic, draw.AFFINE_IDENTITY, "recorded", space) == .Drawn)
+		testing.expect(t, same(t, &f, &p, &pic, draw.affine_translate({7, -5}), "replayed elsewhere", space) == .Drawn)
+		version := pic.version
+		// the slots move by whole pixels: a scrolled box, a column
+		p.at[0], p.at[1] = draw.affine_translate({12.4, 27}), draw.affine_translate({36, 61.7})
+		draw.picture_set_slot(&pic, slots[0], p.at[0])
+		draw.picture_set_slot(&pic, slots[1], p.at[1])
+		testing.expect(t, same(t, &f, &p, &pic, draw.AFFINE_IDENTITY, "slots moved", space) == .Drawn)
+		testing.expectf(t, pic.version == version, "%v: moving a slot records nothing", space)
+		// a slot turned: its text leaves the grid, and is drawn from its outline as direct drawing draws it
+		p.at[2] = draw.affine_around(draw.affine_rotate(0.05), {40, 106})
+		draw.picture_set_slot(&pic, slots[2], p.at[2])
+		// (only Slug text takes another path off the grid: bitmap text (Windows' default) is the same bitmap there)
+		slug := f.fonts.settings.text_renderer == .Slug
+		testing.expectf(t, draw.picture_stale(&f.dc, &pic, draw.AFFINE_IDENTITY) == slug, "%v: a slot whose Slug text leaves the grid makes the picture stale", space)
+		record(&p, &pic, &slots)
+		a, _ := shot(&f, &p, nil, draw.AFFINE_IDENTITY)
+		b, res := shot(&f, &p, &pic, draw.AFFINE_IDENTITY)
+		worst, count := diff(a, b)
+		testing.expectf(t, res == .Drawn && worst <= 2 && count < len(a) / 200, "%v, turned: the replay differs (%d bytes, worst %d)", space, count, worst)
+		version = pic.version
+		p.at[2] = draw.affine_around(draw.affine_rotate(0.09), {40, 106})
+		draw.picture_set_slot(&pic, slots[2], p.at[2])
+		testing.expectf(t, !draw.picture_stale(&f.dc, &pic, draw.AFFINE_IDENTITY), "%v: turned further, the picture holds", space)
+		// back on the grid: recorded again, its text from the atlas again
+		p.at[2] = draw.affine_translate({5, 98})
+		draw.picture_set_slot(&pic, slots[2], p.at[2])
+		testing.expectf(t, draw.picture_stale(&f.dc, &pic, draw.AFFINE_IDENTITY) == slug, "%v: a slot whose Slug text comes back to the grid makes the picture stale", space)
+		record(&p, &pic, &slots)
+		testing.expect(t, same(t, &f, &p, &pic, draw.AFFINE_IDENTITY, "back on the grid", space) == .Drawn)
+		// a replay off the grid: the recording's guess cannot hold, the picture is not recorded at every frame
+		testing.expect(t, !draw.picture_stale(&f.dc, &pic, draw.affine_around(draw.affine_rotate(0.02), {64, 64})), "under a turned replay the picture holds")
+	}
+}
+
 // Two pictures in z order with direct drawing between them; one of them recorded again: only it uploads.
 @(test)
 order_and_partial_recording :: proc(t: ^testing.T) {

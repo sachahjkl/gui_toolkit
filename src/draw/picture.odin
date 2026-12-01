@@ -27,6 +27,16 @@ Picture_Slot :: struct {
 	bounds:      Rect,     // its instances (slot units)
 	has_bounds:  bool,
 	glyph_scale: f32,      // > 0: text drawn in it was rasterized for this screen scale
+	grid:        Slot_Grid,
+}
+
+// Whether small Slug text drawn in a slot was on the pixel grid when recorded: there it draws from the coverage atlas,
+// elsewhere from its outlines, as direct drawing does (draw.glyph_run). A slot that leaves the grid, or comes back to it,
+// makes the picture stale: recorded again, its text takes the path direct drawing takes under the new matrix.
+Slot_Grid :: enum u8 {
+	None,   // no small Slug text in it
+	On,
+	Off,
 }
 
 Picture :: struct {
@@ -234,6 +244,13 @@ picture_note_text :: proc(c: ^Context, slot: u32, sf: f32) {
 	c.rec.slots[slot].glyph_scale = sf
 }
 
+// Small Slug text recorded in `slot`, on the pixel grid or not (Slot_Grid).
+@(private)
+picture_note_grid :: proc(c: ^Context, slot: u32, on: bool) {
+	c.rec.text = true
+	c.rec.slots[slot].grid = on ? .On : .Off
+}
+
 // A glyph bitmap recorded: the picture depends on its page (as it was then).
 @(private)
 picture_note_page :: proc(pic: ^Picture, img: font.Glyph_Image) {
@@ -290,7 +307,11 @@ picture_stale :: proc(c: ^Context, pic: ^Picture, m: Affine) -> bool {
 	l := affine_mul(top_transform(c), m)
 	ls := affine_scale_factor(l)
 	class :: proc(sf: f32) -> f32 { return abs(sf - 1) <= TEXT_RASTER_TOLERANCE ? 1 : sf }
+	// (only under a replay that keeps the grid, as a recording supposes: under another one a slot's text could never
+	// match and the picture would be recorded again at every frame)
+	replay_on_grid := on_pixel_grid(l)
 	for sl in pic.slots {
+		if replay_on_grid && sl.grid != .None && sl.grid != (on_pixel_grid(affine_mul(l, sl.eff)) ? .On : .Off) { return true }
 		if sl.glyph_scale <= 0 { continue }
 		now := class(ls * affine_scale_factor(sl.eff))
 		was := class(sl.glyph_scale)

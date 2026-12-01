@@ -354,5 +354,16 @@ Every step delivers a measured GPU, bandwidth or latency win on real hardware an
   then took seconds and its captures came black (`lifecycle` 43 s to 162 s, failing); FXC, which the VM used, hid it.
   An opaque pipeline has no blending either: it would have written that colour. Both are `discard` again; neither is
   in the opaque pass. The VM now has DXC (`tk fetch_wgpu`), as the CI.
+- **The glyph cache took another path in a picture.** Step 4 chose the cache by `xf.simple`, and a picture's slot is never
+  simple: text in a slot that only moved it (Wren's columns, scrolled boxes, sticky boxes) was drawn from its outline at an
+  exact pen, the same text drawn directly from the cache at a pen on the quarter-pixel grid. Wren's compositor tests (a
+  page recorded in pictures against the page drawn directly, lavapipe) went from 0-1 to 6 406 bytes, worst 58 of 255,
+  and worst 102 once scrolled; `tests/retained` saw 112. Now the cache is chosen by "on the pixel grid" (a unit-scale
+  translation of the screen or of the picture's space), and a slot remembers whether its small text was on the grid
+  (`Slot_Grid`): leaving the grid or coming back to it makes the picture stale. Wren's tests went to 0 bytes. Refused:
+  snapping the outline's pen to the cache's grid and quantizing its coverage to 8 bits in `slug.wgsl` (worst 1, but some
+  single pixels where a ray meets a curve's end still differed by 16, and every backend's shaders changed); the cache in
+  every slot (a slot turned later would show a turned bitmap where direct drawing draws the outline). The rim strips stay
+  a direct-drawing path: their parent rect is in screen units, which a replay does not move (1 of 255 on an edge row).
 - **SSH has no desktop.** The Windows VM runs a window's tests only in the console session of its user: a scheduled task
   (`schtasks /IT`) runs them there; over SSH every window test crashes, on the last green commit too.

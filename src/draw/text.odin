@@ -14,6 +14,17 @@ TEXT_RASTER_TOLERANCE :: 0.1
 // Largest size text is rasterized at when scaled (font.raster_size_limit may cap it further).
 @(private) TEXT_RASTER_SIZE_MAX :: 4096
 
+// A translation whose scale is off 1 by at most this keeps text on the pixel grid: glyphs land as they were rasterized.
+@(private) PIXEL_GRID_SCALE_TOLERANCE :: 1e-4
+
+// A translation at unit scale: what it moves stays on the grid of the pixels (by whole pixels, or by the same fraction
+// for every glyph).
+@(private)
+on_pixel_grid :: proc(m: Affine) -> bool {
+	t :: PIXEL_GRID_SCALE_TOLERANCE
+	return abs(m.a - 1) <= t && abs(m.d - 1) <= t && abs(m.b) <= t && abs(m.c) <= t
+}
+
 // glyph_run_stroke: outlines are read within this part of an em, a curve is this many lines.
 @(private) STROKE_TOLERANCE_EM :: 1.0 / 1024
 @(private) STROKE_CURVE_LINES :: 6
@@ -215,9 +226,15 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 	lcd := stripes != .Off && render.text_subpixel_supported(c.renderer, slug)
 	lcd_bitmaps := lcd && !slug && baked && !capped
 	lcd_side: f32 = !lcd || !slug || !xf.simple ? 0 : (stripes == .Bgr ? -1 : 1)
-	// Small static screen-aligned unscaled text in Slug mode draws from cached Gray coverage pages (KIND_GLYPH)
-	// rasterized with the exact Slug formula; large, zoomed, rotated, skewed, or animated-scale text stays Slug.
-	use_slug_atlas := slug && !c.renderer.slug.failed && xf.simple && abs(sc - 1) <= 1e-4 && size <= font.SLUG_ATLAS_MAX_PPEM && (c.rec == nil || k == 1) && (!lcd || render.text_subpixel_supported(c.renderer, false))
+	// Small static text on the pixel grid in Slug mode draws from cached Gray coverage pages (KIND_GLYPH) rasterized with
+	// the exact Slug formula; large, zoomed, rotated, skewed, or animated-scale text stays Slug. On the grid: a translation
+	// at unit scale of the screen, or of a picture's space at its own scale. A picture's slot that only moves its text (a
+	// column, a scrolled box) is on the grid too: its text takes the path direct drawing takes, and the picture goes stale
+	// when the slot leaves the grid or comes back to it (picture_stale), so that both stay the same.
+	on_grid := on_pixel_grid(xf.m) && (c.rec == nil || c.raster_scale == 1)
+	small := slug && size <= font.SLUG_ATLAS_MAX_PPEM && k == 1
+	if c.rec != nil && small { picture_note_grid(c, xf.gpu, on_grid) }
+	use_slug_atlas := small && on_grid && !c.renderer.slug.failed && (!lcd || render.text_subpixel_supported(c.renderer, false))
 	// the text color as color glyphs with text-color layers are drawn in it (sRGB; the alpha is the image's tint)
 	enc :: #force_inline proc(v: f32) -> u8 { return u8(clamp(render.linear_to_srgb(clamp(v, 0, 1)) * 255 + 0.5, 0, 255)) }
 	fg := [3]u8{enc(color.r), enc(color.g), enc(color.b)}
@@ -255,8 +272,11 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 			imgs = make([]font.Glyph_Image, n, context.temp_allocator)
 			font.glyph_images(c.fonts, raster, reqs, imgs, fg)
 		}
+		// The pens are on the grid of the pixels (the screen's, or the picture's space): a slot's own units are that less
+		// its translation, which the replay adds back.
+		home := xf.simple ? Vec2{} : o
 		for g, i in glyphs {
-			lx, ly := pos.x + g.x, pos.y + g.y
+			ly := pos.y + g.y
 			switch items[i].kind {
 			case .Blank:
 				continue
@@ -272,13 +292,21 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 				if c.rec != nil { picture_note_page(c.rec, img) }
 				use_glyph_tex(c, tex, img.lcd)
 				append(&c.insts, render.Rect_Inst{
-					dst = dst, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
+					dst = dst - {home.x, home.y, home.x, home.y}, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
 					tex_size = page_size, xform = gpu, clip = shape, flags = img.lcd ? render.FLAG_LCD : 0,
 				})
 			case .Fallback:
+				// (the frame's sample budget is spent: drawn from its outline this time, at the pen the atlas glyph has, so
+				// that a picture recorded now draws what direct drawing draws once the glyph is cached)
 				sg := items[i].slug
 				if c.rec != nil { picture_note_slug(c.rec, sg) }
-				slug_inst(c, sg, lx * sc + o.x, math.round(ly * sc + o.y), size * sc, col, 0, shape, size * sc, lcd_side)
+				ix, sub := font.subpixel(c.fonts, pos.x + o.x + g.x)
+				pen := ix + f32(sub) / f32(c.fonts.settings.subpixel_steps)
+				if xf.simple {
+					slug_inst(c, sg, pen, math.round(ly * sc + o.y), size * sc, col, 0, shape, size * sc, lcd_side)
+				} else {
+					slug_inst(c, sg, pen - o.x, math.round(ly + o.y) - o.y, size, col, gpu, shape, size)
+				}
 			case .Atlas:
 				if c.rec != nil && !noted { picture_note_text(c, xf.gpu, sf); noted = true }
 				img := imgs[i]
@@ -297,7 +325,7 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 				}
 				use_glyph_tex(c, tex, img.lcd)
 				append(&c.insts, render.Rect_Inst{
-					dst = dst, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
+					dst = dst - {home.x, home.y, home.x, home.y}, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
 					tex_size = page_size, xform = gpu, clip = shape, flags = img.lcd ? render.FLAG_LCD : 0,
 				})
 			}
