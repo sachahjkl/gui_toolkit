@@ -38,7 +38,7 @@ not the window takes them. `ui.zoom_key_action(key, mods)` says what a key press
 
 | | |
 |---|---|
-| `Zoom_Zone{memory, key, zoom, min, max, serial}` | the program's, kept between builds. `memory`: where its zooms are remembered (nil: its own). `zoom`: its own zoom with no memory or no key, 0 the default. `min`, `max`: its own bounds (0: the memory's, else `ZOOM_MIN` and `ZOOM_MAX`). `serial` moves at each change made through it |
+| `Zoom_Zone{memory, key, zoom, min, max, serial}` | the program's, kept between builds. `memory`: where its zooms are remembered (nil: its own). `zoom`: its own zoom with no memory or no key, 0 the default. `min`, `max`: its own bounds (0: the memory's, else `ZOOM_ZONE_MIN` and `ZOOM_ZONE_MAX`, 0.25 to 8). `serial` moves at each change made through it |
 | `zoom_zone(&z, key = "") -> f32` | marks the next box built as the zone, showing `key`, and gives its zoom. For this build; `z` stays valid until the next `begin_build` |
 | `zoom_zone_value(&z) -> f32` | its zoom now: the key's in the memory, else the memory's default; or its own |
 | `zoom_zone_set(&z, zoom)`, `zoom_zone_by(&z, factor)` | a zoom given by the program (a menu's Zoom in: `zoom_zone_by(&z, ui.feel(s).zoom_step)`), within the bounds. A zoom within 0.005 of the default is the default: the key is forgotten |

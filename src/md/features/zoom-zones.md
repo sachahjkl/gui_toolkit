@@ -26,7 +26,8 @@ One rule, for every program:
   parents. If nothing is drawn there, the deepest box under the pointer (last siblings first) is the start.
 - If no zone is found, the window's zoom takes the key or the wheel, as before zones existed.
 - In, out: the zoom is multiplied or divided by the Feel's `zoom_step`, then clamped to the bounds (the zone's, else the
-  memory's, else `ZOOM_MIN` and `ZOOM_MAX`). A zone change makes the build that follows a whole one (`pointer_only` off).
+  memory's, else `ZOOM_ZONE_MIN` and `ZOOM_ZONE_MAX`, 0.25 to 8: a zone scales its content, not the interface,
+  whose 0.5 to 3 stopped an editor's text at 42 px). A zone change makes the build that follows a whole one (`pointer_only` off).
 - A box with `.Ctrl_Wheel` (a node graph, a preview) under the pointer keeps Ctrl+wheel, in a zone or not.
 - `Build_Params.disable_zoom` gives every zoom key and Ctrl+wheel to the program: the window's and every zone's.
 

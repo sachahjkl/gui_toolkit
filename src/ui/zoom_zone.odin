@@ -12,12 +12,17 @@ import store "../store"
 // then be forgotten (it follows the default again).
 @(private = "file") ZOOM_ZONE_SNAP :: 0.005
 
+// A zone's bounds when neither it nor its memory gives any. A zone scales its content (an editor's text, a shell's
+// cells), not the interface: the window's ZOOM_MIN and ZOOM_MAX (0.5 to 3) stopped an editor's 14 px at 42 px.
+ZOOM_ZONE_MIN :: 0.25
+ZOOM_ZONE_MAX :: 8
+
 // The zooms of the things some zones show, by key (a session's id, a shell's): kept by the program for the run, and
 // between runs when it gives a Store (zoom_memory_load). Several zones can share one: the same key in two of them is one zoom.
 Zoom_Memory :: struct {
 	kept:    store.Kept,   // the zooms by key; a key at the default is not kept
 	default: f32,          // what a key never zoomed (or reset) follows: the program sets it (a preference's value); 0: 1
-	min:     f32,          // the zooms' bounds; 0: the window's (ZOOM_MIN, ZOOM_MAX)
+	min:     f32,          // the zooms' bounds; 0: ZOOM_ZONE_MIN, ZOOM_ZONE_MAX
 	max:     f32,
 	serial:  u64,          // moves at each change of a zoom in it
 }
@@ -128,8 +133,8 @@ zoom_default :: proc(z: ^Zoom_Zone) -> f32 {
 @(private = "file")
 zoom_bounds :: proc(z: ^Zoom_Zone) -> (lo, hi: f32) {
 	m := z.memory
-	lo = z.min > 0 ? z.min : (m != nil && m.min > 0 ? m.min : ZOOM_MIN)
-	hi = z.max > 0 ? z.max : (m != nil && m.max > 0 ? m.max : ZOOM_MAX)
+	lo = z.min > 0 ? z.min : (m != nil && m.min > 0 ? m.min : ZOOM_ZONE_MIN)
+	hi = z.max > 0 ? z.max : (m != nil && m.max > 0 ? m.max : ZOOM_ZONE_MAX)
 	return
 }
 

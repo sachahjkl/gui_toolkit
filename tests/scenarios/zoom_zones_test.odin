@@ -279,6 +279,20 @@ a_memory_writes_its_store :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^tes
 	testing.expect(t, !ok, "a thing gone: its line goes")
 }) }
 
+// A zone with no bounds of its own goes past the window's ZOOM_MAX, up to ZOOM_ZONE_MAX: an editor's text is not
+// stopped at three times its size.
+@(test)
+a_zone_without_bounds_zooms_past_the_window_s :: proc(t: ^testing.T) {
+	z: ui.Zoom_Zone
+	defer ui.zoom_zone_destroy(&z)
+	ui.zoom_zone_set(&z, 6)
+	testing.expect_value(t, ui.zoom_zone_value(&z), f32(6))
+	ui.zoom_zone_set(&z, 100)
+	testing.expect_value(t, ui.zoom_zone_value(&z), f32(ui.ZOOM_ZONE_MAX))
+	ui.zoom_zone_set(&z, 0.01)
+	testing.expect_value(t, ui.zoom_zone_value(&z), f32(ui.ZOOM_ZONE_MIN))
+}
+
 // A key press read for a zoom: every chord of the standard tables, nothing with Alt or without Ctrl.
 @(test)
 zoom_key_action_reads_the_standard_tables :: proc(t: ^testing.T) {
