@@ -518,6 +518,24 @@ gaussian profile, the antialiased coverage of ellipse and polygon clips, backdro
 filtering, mips, a texture of the other space), layers of either space, `set_blend_space` and the text correction.
 The first two run in both spaces.
 
+**The size of drawn text.** The instances do not say it: an atlas glyph's quad is its bitmap's, only a Slug glyph's
+holds its em. A test sets `Context.text_marks` to a list; each run that `glyph_run` (and so `text`, `text_ex`) draws in
+the frame appends a `Text_Mark`, whatever its glyphs are drawn from (Slug, the coverage atlas, the font's bitmaps,
+DirectWrite's on Windows):
+
+```odin
+Text_Mark :: struct { pos: Vec2, size: f32, glyphs: int }   // pen on the baseline (target pixels), pixels per em, glyphs
+
+marks: [dynamic]draw.Text_Mark
+dc.text_marks = &marks                                        // nil (the default): off, no cost but a test per run
+// ... draw a frame
+for m in marks { if draw.rect_contains(view, m.pos) { biggest = max(biggest, m.size) } }
+clear(&marks)                                                 // the program clears it: marks add up across frames
+```
+
+Nothing is marked while a picture is recorded (its space is not the target's); a replay marks nothing either.
+`tests/slug_atlas` checks 14 px text from the atlas and from Slug, and under a scale of 2 (28 px).
+
 ![examples/effects](screenshots/effects.png)
 
 ## Images

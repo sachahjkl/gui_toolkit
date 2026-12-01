@@ -395,3 +395,77 @@ measure_text_heavy_scene_before_and_after :: proc(t: ^testing.T) {
 		testing.expect_value(t, steady_atlas_bytes, 0)
 	}
 }
+
+
+// Text marks (draw.Text_Mark) say a run's size on the target whatever its glyphs are drawn from: 14 px from the coverage
+// atlas, from Slug outlines (the frame's budget spent), from the font's bitmaps (DirectWrite on Windows), and 14 px under a
+// scale of 2 at 28 px; nothing is marked while a picture is recorded, nor with the list off.
+@(test)
+text_marks_say_the_drawn_size :: proc(t: ^testing.T) {
+	marked :: proc(f: ^Fx) {
+		draw.text(&f.dc, f.ui, 14, {10, 30}, BLACK, "Marked")
+		draw.push_transform(&f.dc, draw.affine_mul(draw.affine_translate({20, 50}), draw.affine_scale({2, 2})))
+		draw.text(&f.dc, f.ui, 14, {0, 10}, BLACK, "Big")
+		draw.pop_transform(&f.dc)
+	}
+	check :: proc(t: ^testing.T, marks: []draw.Text_Mark, what: string) {
+		if !testing.expectf(t, len(marks) == 2, "%s: two runs marked, got %d", what, len(marks)) { return }
+		testing.expectf(t, marks[0].size == 14 && marks[0].pos == {10, 30} && marks[0].glyphs == 6, "%s: the 14 px run: %v", what, marks[0])
+		testing.expectf(t, abs(marks[1].size - 28) < 1e-3 && marks[1].pos == {20, 70} && marks[1].glyphs == 3, "%s: the run under a scale of 2: %v", what, marks[1])
+	}
+	f := new(Fx)
+	defer free(f)
+	if !open(f) { testing.fail_now(t, "no offscreen renderer") }
+	defer close(f)
+	marks: [dynamic]draw.Text_Mark
+	defer delete(marks)
+	f.dc.text_marks = &marks
+	_ = frame(f, marked)   // (the atlas filled)
+	clear(&marks)
+	_ = frame(f, marked)
+	glyphs, _ := count_kinds(&f.dc)
+	testing.expectf(t, glyphs > 0, "atlas: the small run is drawn from the coverage atlas (%d glyphs)", glyphs)
+	check(t, marks[:], "atlas")
+	clear(&marks)
+	_ = frame(f, marked, force_slug = true)
+	_, slugs := count_kinds(&f.dc)
+	testing.expectf(t, slugs > 0, "Slug: drawn from the outlines (%d)", slugs)
+	check(t, marks[:], "Slug")
+	// a picture records in its own space: no mark
+	clear(&marks)
+	pic: draw.Picture
+	defer draw.picture_destroy(&pic)
+	draw.begin_frame(&f.dc, {f32(f.r.size.x), f32(f.r.size.y)})
+	render.frame_begin(&f.r, {1, 1, 1, 1})
+	draw.picture_begin(&f.dc, &pic)
+	marked(f)
+	draw.picture_end(&f.dc)
+	draw.end_frame(&f.dc)
+	render.frame_end(&f.r)
+	testing.expectf(t, len(marks) == 0, "nothing marked while recording (%d)", len(marks))
+	// off
+	f.dc.text_marks = nil
+	_ = frame(f, marked)
+	testing.expect_value(t, len(marks), 0)
+	when ODIN_OS == .Windows {
+		// the font's bitmaps (DirectWrite)
+		b := new(Fx)
+		defer free(b)
+		if !render.init_offscreen(&b.r, SIZE, warp = true) { testing.fail_now(t, "no offscreen renderer") }
+		st := font.DEFAULT_SETTINGS
+		st.text_renderer = .Atlas
+		font.init(&b.fonts, st)
+		ok: bool
+		b.ui, ok = font.load_embedded(&b.fonts, font.FALLBACK_UI_DATA)
+		draw.init(&b.dc, &b.r, &b.fonts)
+		defer close(b)
+		testing.expect(t, ok, "the embedded face")
+		bm: [dynamic]draw.Text_Mark
+		defer delete(bm)
+		b.dc.text_marks = &bm
+		_ = frame(b, marked)
+		bg, bs := count_kinds(&b.dc)
+		testing.expectf(t, bg > 0 && bs == 0, "bitmaps: %d glyphs, %d Slug", bg, bs)
+		check(t, bm[:], "bitmaps")
+	}
+}

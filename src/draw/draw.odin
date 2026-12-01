@@ -186,6 +186,7 @@ Context :: struct {
 	device_generation: u64,                    // render.Renderer.device_generation seen last
 	layer_cache: Layer_Cache,                  // filter results kept across frames (layer_cache.odin)
 	glyphs_pending: u64,                       // color glyphs met that were still being drawn (text.odin glyph_missing)
+	text_marks: ^[dynamic]Text_Mark,           // nil: off. A test's list of the text runs drawn (text.odin Text_Mark)
 	in_frame: bool,                            // between begin_frame and end_frame
 	floor:    Stack_Levels,                    // what the pops stop at: the root, or what the innermost layer or plane opened with
 	// automatic damage (damage_auto.odin): this frame's

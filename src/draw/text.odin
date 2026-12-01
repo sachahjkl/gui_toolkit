@@ -25,6 +25,17 @@ on_pixel_grid :: proc(m: Affine) -> bool {
 	return abs(m.a - 1) <= t && abs(m.d - 1) <= t && abs(m.b) <= t && abs(m.c) <= t
 }
 
+// One run of text drawn on the target, for a test to read what was drawn whatever the glyphs were drawn from (Slug
+// outlines, the coverage atlas, bitmaps of the font's rasterizer, DirectWrite's on Windows): the instances do not say
+// the text's size (an atlas glyph's quad is its bitmap's). Set Context.text_marks to a list to have them: glyph_run (and
+// so text, text_ex) appends one mark per run it draws in the frame, nothing while a picture is recorded (its space is
+// not the target's). The program clears the list when it wants.
+Text_Mark :: struct {
+	pos:    Vec2,   // the pen at the start of the run on the baseline, in the target's pixels
+	size:   f32,    // the text's size on the target: pixels per em (the run's size times the transform's scale)
+	glyphs: int,    // glyphs in the run
+}
+
 // glyph_run_stroke: outlines are read within this part of an em, a curve is this many lines.
 @(private) STROKE_TOLERANCE_EM :: 1.0 / 1024
 @(private) STROKE_CURVE_LINES :: 6
@@ -203,6 +214,9 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 	col := color
 	col.a *= alpha
 	if col.a <= 0 { return }
+	if c.text_marks != nil && c.rec == nil {
+		append(c.text_marks, Text_Mark{pos = affine_apply(xf.m, pos), size = size * affine_scale_factor(xf.m), glyphs = len(glyphs)})
+	}
 	sf := affine_scale_factor(xf.m) * c.raster_scale   // while recording: the scale the picture is expected at
 	// k: raster size / layout size. Scaled text gets bitmaps at its screen size: sharp, not a blurred or aliased
 	// stretch of the 1x bitmap.
