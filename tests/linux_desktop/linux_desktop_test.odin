@@ -594,6 +594,34 @@ a_host_hides_and_comes_back :: proc(t: ^testing.T) {
 	}
 }
 
+// A window hidden before its first picture, while its device is still being made (the CPU stage), then shown: the stage
+// ends on the surface of the window shown again. On Wayland the hide destroyed the first surface, and the end of the
+// stage configured a swap chain on it: a crash in the Vulkan driver (papier's overlay, hidden at its start).
+@(test)
+a_window_hidden_before_its_device_comes :: proc(t: ^testing.T) {
+	if desktop() == "" { return }
+	context.allocator = runtime.heap_allocator()   // (the connection's state outlives a test)
+	title :: "hidden before its device"
+	builds := 0
+	sh: host.Shared
+	h := new(host.Host)
+	defer free(h)
+	if !host.host_open(h, &sh, {title = title, size = {320, 200}}, host_build, &builds) {
+		testing.expect(t, false, "the renderer starts (Vulkan: lavapipe on the virtual desktop)")
+		return
+	}
+	defer host.host_close(h)
+	host.host_show(h)
+	staged := render.cpu_stage_active(&sh.r)
+	host.host_hide(h)
+	pump_for(h.win, 100)
+	host.host_show(h)
+	for i := 0; i < 50 && (builds == 0 || render.cpu_stage_active(&sh.r)); i += 1 { h.settle = max(h.settle, 1); host.host_frame(h); pump_for(h.win, 20) }
+	testing.expect(t, !render.cpu_stage_active(&sh.r), "the stage ended, on the GPU")
+	testing.expect(t, on_screen(h.win, title), "on the screen")
+	if !staged { log.infof("%s: the device was there at the start: no CPU stage to end", desktop()) }
+}
+
 @(private = "file")
 Moving :: struct { value: f32, builds: int }
 

@@ -51,6 +51,7 @@ Cpu_Stage :: struct {
 	bgra:    [dynamic]u8,       // the frame encoded for the window (B, G, R, A, premultiplied)
 	clear:   [4]f32,            // frame_begin's
 	init:    Cpu_Stage_Init,    // what init_window was asked, for the end of the stage
+	hidden:  bool,              // its window was hidden (surface_drop) and not shown again: no surface to end the stage on
 }
 
 @(private)
@@ -139,6 +140,7 @@ cpu_stage_end :: proc(r: ^Renderer) -> bool {
 	when !CPU_FIRST { return true } else {
 		if !r.cpu.active { return true }
 		if r.cpu.failed { return false }
+		if r.cpu.hidden { return false }   // (not failed: it ends once the window is back, surface_remake)
 		in_ := r.cpu.init
 		size := r.size
 		if !wgpu_init(r, in_.surface, size, in_.transparent, in_.space) {

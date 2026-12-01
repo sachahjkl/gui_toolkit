@@ -168,12 +168,21 @@ surface_use :: proc(r: ^Renderer, s: ^Surface) {
 // window's native surface does (Wayland destroys it). No frame is drawn until surface_remake. Direct3D's swap chain
 // survives a hide: nothing to do.
 surface_drop :: proc(r: ^Renderer) {
+	when CPU_FIRST {
+		// (a window hidden before its device came: Wayland destroys its surface, so the stage's end must not make one on
+		// those handles; it waits for surface_remake's)
+		if r.cpu.active { r.cpu.hidden = true; r.surface_handles, r.cpu.init.surface = {}, {}; return }
+	}
 	when USE_WGPU { wgpu_surface_drop(r) }
 }
 
 // The window of the current surface came back on the screen (platform.show_window after a hide): a surface on its native
 // handles now (new ones on Wayland), configured at the next frame. Direct3D: nothing to do.
 surface_remake :: proc(r: ^Renderer, handles: platform.Surface_Handles) {
+	when CPU_FIRST {
+		// (no device yet: the stage's end makes the surface, on these handles)
+		if r.cpu.active { r.cpu.hidden = false; r.surface_handles, r.cpu.init.surface = handles, handles; return }
+	}
 	when USE_WGPU { wgpu_surface_make_again(r, handles) }
 }
 
