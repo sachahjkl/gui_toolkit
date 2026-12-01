@@ -29,6 +29,8 @@ Row_Joins :: struct { above, below: bool }
 @(private = "file") ROW_PLATE_TOP_WHITE :: 0.06
 @(private = "file") ROW_PLATE_BOTTOM_BLACK :: 0.08
 @(private = "file") ROW_PLATE_RIM_ALPHA :: 0.12
+// The least share of a face's width the straight part of its lit line takes for it to be drawn (row_rim_reads).
+@(private = "file") ROW_RIM_LEAST_SHARE :: 0.5
 @(private = "file") ROW_PLATE_EDGE_ALPHA :: 0.45
 @(private = "file") ROW_EDGED_RIM_ALPHA :: 0.16
 @(private = "file") ROW_EDGED_SHADE_ALPHA :: 0.30
@@ -183,7 +185,7 @@ row_face_paint :: proc(dc: ^draw.Context, r: Rect, radii: [4]f32, c: Color, k, s
 		rim := relief_shine(ROW_PLATE_RIM_ALPHA * k * (1 - sunk))
 		rim.a *= c.a
 		inset := max(p, max(radii[0], radii[2]) * 0.8)
-		draw.rect(dc, {{r.min.x + inset, r.min.y + p}, {r.max.x - inset, r.min.y + 2 * p}}, rim)
+		if row_rim_reads(r, inset) { draw.rect(dc, {{r.min.x + inset, r.min.y + p}, {r.max.x - inset, r.min.y + 2 * p}}, rim) }
 		if k >= 1 {
 			e := relief_shade(ROW_PLATE_EDGE_ALPHA)
 			e.a *= c.a
@@ -201,9 +203,20 @@ row_face_paint :: proc(dc: ^draw.Context, r: Rect, radii: [4]f32, c: Color, k, s
 		hi.a *= c.a
 		lo.a *= c.a
 		inset := max(p, radii[0] * 0.6)
-		draw.rect(dc, {{r.min.x + inset, r.min.y}, {r.max.x - inset, r.min.y + p}}, hi)
-		if lo.a > 0 { draw.rect(dc, {{r.min.x + inset, r.max.y - p}, {r.max.x - inset, r.max.y}}, lo) }
+		if row_rim_reads(r, inset) {
+			draw.rect(dc, {{r.min.x + inset, r.min.y}, {r.max.x - inset, r.min.y + p}}, hi)
+			if lo.a > 0 { draw.rect(dc, {{r.min.x + inset, r.max.y - p}, {r.max.x - inset, r.max.y}}, lo) }
+		}
 	}
+}
+
+// Whether a plate's lit line off its corners reads as its top: its straight part at least ROW_RIM_LEAST_SHARE of the
+// face's width. On a square, very round face (a rail's icon) the corners left a short dash in its middle, detached, that
+// read as a stray mark even with no pointer over it.
+@(private = "file")
+row_rim_reads :: proc(r: Rect, inset: f32) -> bool {
+	w := r.max.x - r.min.x
+	return w > 0 && (w - 2 * inset) >= ROW_RIM_LEAST_SHARE * w
 }
 
 // The accent's bar of a navigation's selected row: short, rounded, just inside the face's leading edge (on the edge,

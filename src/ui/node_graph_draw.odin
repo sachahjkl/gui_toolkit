@@ -555,10 +555,13 @@ node_graph_node_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	machined_plate(dc, r, radius, c.panel, relief_darken(c.panel, 0.06), 6 * min(d.k / d.sc, 1))
 
 	// the header: the node's accent over the panel, its icon, title and subtitle, the state's mark at its right
-	header := Rect{r.min, {r.max.x, r.min.y + g.header * k}}
+	// (inside the plate's edge, its corners concentric: on the plate's whole rect it hid the plate's edge along its top
+	// and sides, which came back a pixel in under it, out of line with the header)
+	header := Rect{{r.min.x + p, r.min.y + p}, {r.max.x - p, r.min.y + g.header * k}}
 	tint := d.state == .Failed ? draw.mix(c.panel, c.bad, GRAPH_FAILED_TINT) : draw.mix(c.panel, d.accent, GRAPH_HEADER_TINT)
 	tint.a = 1
-	paint_rect_corners(dc, header, tint, {radius, 0, radius, 0}, 0.6)
+	hr := concentric_radius(radius, p)
+	paint_rect_corners(dc, header, tint, {hr, 0, hr, 0}, 0.6)
 	machined_groove(dc, {header.min.x, header.max.y - p}, {header.max.x, header.max.y - p})
 	pad := g.pad * k
 	x := r.min.x + pad

@@ -209,6 +209,39 @@ a_sliders_track_shows_on_any_surface :: proc(t: ^testing.T) { unwatched.run(t, p
 	testing.expect(t, !session.near(session.pixel(img, x, cy), surface, 8), "the track is not the surface's colour")
 }) }
 
+// A slider's round knob: white inside an accent ring. Up from the white, along the knob's middle column, no pixel is
+// whiter than the ring or the ground around it: a white disc drawn at the full size under the ring showed its soft edge
+// outside the ring, a white fringe around the knob.
+@(test)
+a_sliders_knob_has_no_white_fringe :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	Run :: struct { value: f32 }
+	r := Run{value = 0.5}
+	s := session.start(t, {size = WINDOW, user = &r, build = proc(s: ^session.Session) {
+		r := (^Run)(s.user)
+		fixed_box("###ground", 0, 0, 320, 200, {0.05, 0.05, 0.05, 1})
+		ui.next({fixed_x = 20, fixed_y = 20, width = ui.px(280), height = ui.px(30)})
+		ui.slider("###sl", &r.value, 0, 1)
+	}})
+	b := session.get(s, "sl")
+	img := session.capture(s)
+	cy := int((b.rect.min.y + b.rect.max.y) * 0.5)
+	lum :: proc(c: session.Color) -> int { return int(c.r) + int(c.g) + int(c.b) }
+	// (the knob's white: the longest run of near-white pixels on its middle row, beside the accent dot)
+	best, best_at, run := 0, -1, 0
+	for x in int(b.rect.min.x) ..< int(b.rect.max.x) {
+		if lum(session.pixel(img, x, cy - 3)) > 700 { run += 1; if run > best { best, best_at = run, x - run / 2 } } else { run = 0 }
+	}
+	if !testing.expectf(t, best >= 2, "the knob's white found (a run of %d)", best) { return }
+	y := cy - 3
+	for y > int(b.rect.min.y) && lum(session.pixel(img, best_at, y)) > 700 { y -= 1 }
+	// (from the ring outwards: the ring's accent, its soft edge into the dark ground; none of it whiter than the accent)
+	ring := lum(session.pixel(img, best_at, y - 1))
+	for yy := y - 1; yy > y - 8 && yy > int(b.rect.min.y); yy -= 1 {
+		l := lum(session.pixel(img, best_at, yy))
+		testing.expectf(t, l <= ring + 24, "no white fringe outside the ring: %v at %d above the white, the ring %v", l, y - yy, ring)
+	}
+}) }
+
 // A cascade: each character from the first face that has it (no system font in this: both faces are compiled in).
 @(test)
 a_cascade_takes_each_character_from_its_face :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {

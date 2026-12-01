@@ -655,8 +655,11 @@ slider_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	for i in (d.range ? 0 : 1) ..< 2 {
 		kx := knobs[i]
 		draw.rect(dc, {{kx - kr - sc, cy - kr + sc}, {kx + kr + sc, cy + kr + 3 * sc}}, {0, 0, 0, SLIDER_KNOB_SHADOW_ALPHA}, rad(kr), 0, SLIDER_KNOB_SHADOW_SOFT_PX * sc)
-		draw.rect(dc, {{kx - kr, cy - kr}, {kx + kr, cy + kr}}, {1, 1, 1, 1}, rad(kr))
-		draw.rect(dc, {{kx - kr, cy - kr}, {kx + kr, cy + kr}}, d.accent, rad(kr), SLIDER_KNOB_RING_PX * sc)
+		// (the ring is the accent disc under a white one inset by it, concentric: a white disc of the full size under an
+		// accent border showed its own soft edge outside the border's, a white fringe around the knob)
+		ring := SLIDER_KNOB_RING_PX * sc
+		draw.rect(dc, {{kx - kr, cy - kr}, {kx + kr, cy + kr}}, d.accent, rad(kr))
+		draw.rect(dc, {{kx - kr + ring, cy - kr + ring}, {kx + kr - ring, cy + kr - ring}}, {1, 1, 1, 1}, concentric_radius(rad(kr), ring))
 		draw.rect(dc, {{kx - kr * SLIDER_KNOB_DOT_FRACTION, cy - kr * SLIDER_KNOB_DOT_FRACTION}, {kx + kr * SLIDER_KNOB_DOT_FRACTION, cy + kr * SLIDER_KNOB_DOT_FRACTION}}, d.accent, rad(kr))
 	}
 	slider_value(dc, d, r, cy, em, sc)
@@ -879,6 +882,8 @@ number_of :: proc(id: string, value: ^$T, lo, hi: Maybe(T), step: T, unit: strin
 		side := math.round(em * 1.6)
 		for dir in ([2]f64{-1, 1}) {
 			if dir > 0 {
+				// (each part a face of its own: touching, a hovered button's edge ran into the field's)
+				space(SPACE_1)
 				text := number_text(value^, step)
 				st := top_style()
 				widest := text_width(st.font, st.font_size, text)
@@ -938,6 +943,7 @@ number_of :: proc(id: string, value: ^$T, lo, hi: Maybe(T), step: T, unit: strin
 				}
 			}
 			at_end := dir < 0 ? has_lo && value^ <= low : has_hi && value^ >= high
+			if dir > 0 { space(SPACE_1) }
 			next({width = px(side), height = px(side), font_size = math.round(em * 0.9)})
 			sig: Signal
 			// (one Tab stop, the field: the buttons are the pointer's)
