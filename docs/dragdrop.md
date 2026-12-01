@@ -30,6 +30,9 @@ for e in platform.poll_events(win, false) {
   drop by.
 - The system asks synchronously what a drop would do; the app answers in its next frame with `drop_set_effect`. The
   window gives the system the app's last answer (nil = refused). This is what browsers do with their renderer.
+- On Windows and Wayland, a drop released where the app's last answer was nil comes as `Drop_Leave`, not `Drop`. On
+  Wayland the app's answer after `Drop` (a `drop_sync_set` callback can still refuse) decides whether the source hears
+  that the drop was taken.
 - `drop_effect_for(allowed, mods, preferred)`: the usual convention (Ctrl copies, Shift moves, Ctrl+Shift or Alt
   links).
 - Formats on Windows: `CF_HDROP`, `CF_UNICODETEXT`, `HTML Format` (the fragment is returned without its header:

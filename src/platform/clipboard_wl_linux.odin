@@ -335,6 +335,7 @@ wl_offer_new :: proc(offer: Wl_Proxy) {
 	// the MIME list for this offer is gathered into a scratch list until the offer is bound to a role
 	wl_free_mimes(&wlc.pending_offer_mimes)
 	wlc.pending_offer = offer
+	wlc.pending_offer_actions = 0   // (a stale value made set_actions prefer an action the new source does not offer)
 }
 
 @(private)
@@ -345,8 +346,13 @@ off_offer :: proc "c" (data: rawptr, o: Wl_Proxy, mime: cstring) {
 	}
 }
 // (right after the offer's types, before the enter that names the offer: only one drag at a time is ever described)
-@(private) off_source_actions :: proc "c" (data: rawptr, o: Wl_Proxy, actions: u32) { wlc.offer_actions = actions }
-@(private) off_action :: proc "c" (data: rawptr, o: Wl_Proxy, action: u32) {}
+@(private)
+off_source_actions :: proc "c" (data: rawptr, o: Wl_Proxy, actions: u32) {
+	if o == wlc.pending_offer { wlc.pending_offer_actions = actions }
+	if o == wlc.dnd_offer { wlc.offer_actions = actions }
+}
+// (finish is a protocol error until the compositor chose an action: wl_dnd_drop reads it)
+@(private) off_action :: proc "c" (data: rawptr, o: Wl_Proxy, action: u32) { if o == wlc.dnd_offer { wlc.dnd_action = action } }
 
 // The CLIPBOARD selection changed to `offer` (nil = cleared). The offer's MIME types are whatever we gathered for it
 // since its data_offer event; take ownership of that list.

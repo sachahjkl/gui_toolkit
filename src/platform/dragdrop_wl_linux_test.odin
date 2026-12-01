@@ -6,9 +6,11 @@ import "core:fmt"
 import "core:mem"
 import "core:slice"
 import "core:strings"
+import "core:sync"
 import "core:sys/posix"
 import "core:testing"
 import "core:thread"
+import "core:time"
 
 @(test)
 toplevel_drag_offset_scales_by_dpi :: proc(t: ^testing.T) {
@@ -214,6 +216,8 @@ Fake_Client_Run :: struct {
 
 @(private = "file")
 run_fake_wayland_drag :: proc(t: ^testing.T, advertise_tdm: bool, reply: Fake_Drag_Reply, carry_self: bool, dpi_scale: f32, grab: [2]int) -> (srv: Fake_Wl_Server, cli: Fake_Client_Run) {
+	// (one fake compositor at a time: each sets WAYLAND_DISPLAY and owns the process's Wayland connection, wlc)
+	sync.mutex_guard(&env_lock)
 	path := fmt.tprintf("/tmp/gt_xtd_%d_%d", posix.getpid(), advertise_tdm ? (carry_self ? 2 : 1) : 0)
 	cpath := strings.clone_to_cstring(path, context.temp_allocator)
 	posix.unlink(cpath)
@@ -321,4 +325,305 @@ toplevel_drag_protocol_and_fallback_over_fake_wayland :: proc(t: ^testing.T) {
 	testing.expect(t, cli3.drag_ok && cli3.drag_effect == nil, "fallback drag completes cleanly")
 	want3 := []Fake_Drag_Event{.Start_Drag, .Destroy_Data_Source}
 	testing.expectf(t, slice.equal(srv3.events[:srv3.event_count], want3), "fallback wire order: got %v, want %v", srv3.events[:srv3.event_count], want3)
+}
+
+////////////////////////////////
+// receiving: a drag of another client over a window of ours
+
+@(private = "file")
+Fake_Offer_Request :: enum u8 {
+	Accept_Typed,
+	Accept_None,
+	Set_Actions,
+	Receive,
+	Finish,
+	Destroy,
+}
+
+// A compositor that drags text/plain (copy and move) over the client's first window, as smithay does: an action is
+// chosen from set_actions even after accept(NULL), and drop is sent whenever an action was chosen. A finish after an
+// accept(NULL) or with no chosen action gets the protocol error invalid_finish (wayland.xml), which ends the connection.
+@(private = "file")
+Fake_Target_Server :: struct {
+	listener:       posix.FD,
+	app_answers:    bool,   // wait for the app's answer (app_ready) and send a motion before the drop
+	armed:          bool,   // (atomic) the client's window is up: the next sync starts the drag
+	app_ready:      bool,   // (atomic) the app answered Drop_Enter
+	requests:       [32]Fake_Offer_Request,
+	request_count:  int,
+	finish_error:   bool,   // the server posted invalid_finish
+	dropped:        bool,
+}
+
+@(private = "file")
+fake_target_record :: proc(s: ^Fake_Target_Server, r: Fake_Offer_Request) {
+	if s.request_count < len(s.requests) {
+		s.requests[s.request_count] = r
+		s.request_count += 1
+	}
+}
+
+@(private = "file")
+fake_send_string_msg :: proc(fd: posix.FD, obj: u32, opcode: u16, head: []u32, str: string) {
+	buf: [256]u8
+	at := 0
+	slen := u32(len(str) + 1)
+	padded := int((slen + 3) &~ 3)
+	size := u32(8 + len(head) * 4 + 4 + padded)
+	fake_put_u32(buf[:], &at, obj)
+	fake_put_u32(buf[:], &at, (size << 16) | u32(opcode))
+	for w in head { fake_put_u32(buf[:], &at, w) }
+	fake_put_u32(buf[:], &at, slen)
+	copy(buf[at:], str)
+	at += padded
+	posix.send(fd, &buf[0], uint(at), {})
+}
+
+// smithay's default_action_chooser: the preferred action when available, else ask, copy, move.
+@(private = "file")
+fake_choose_action :: proc(available, preferred: u32) -> u32 {
+	if (preferred == WL_DND_ACTION_COPY || preferred == WL_DND_ACTION_MOVE) && available & preferred != 0 { return preferred }
+	if available & WL_DND_ACTION_COPY != 0 { return WL_DND_ACTION_COPY }
+	if available & WL_DND_ACTION_MOVE != 0 { return WL_DND_ACTION_MOVE }
+	return 0
+}
+
+@(private = "file")
+fake_target_server_proc :: proc(data: rawptr) {
+	s := (^Fake_Target_Server)(data)
+	c := posix.accept(s.listener, nil, nil)
+	if c < 0 { return }
+	defer posix.close(c)
+
+	FAKE_OFFER_ID :: u32(0xff000000)   // (the first id a server makes)
+	FAKE_ENTER_SERIAL :: u32(7)
+	SOURCE_ACTIONS :: WL_DND_ACTION_COPY | WL_DND_ACTION_MOVE
+	registry_id, xdg_base_id, ddm_id, dd_id: u32
+	surface, xdg_surface, xdg_toplevel: u32
+	configured, started, typed, motion_sent := false, false, false, false
+	chosen: u32
+
+	send_drop :: proc(c: posix.FD, s: ^Fake_Target_Server, dd_id: u32) {
+		s.dropped = true
+		fake_send_msg(c, dd_id, 4, {})   // wl_data_device.drop
+		fake_send_msg(c, dd_id, 2, {})   // wl_data_device.leave (smithay leaves the focus after the drop)
+	}
+
+	for {
+		head: [8]u8
+		if posix.recv(c, &head[0], 8, {.WAITALL}) != 8 { break }
+		obj := fake_get_u32(head[:], 0)
+		w1 := fake_get_u32(head[:], 4)
+		opcode := u16(w1 & 0xffff)
+		size := int(w1 >> 16)
+		body: [512]u8
+		if size > 8 {
+			if size - 8 > len(body) { break }
+			if int(posix.recv(c, &body[0], uint(size - 8), {.WAITALL})) != size - 8 { break }
+		}
+		switch {
+		case obj == 1 && opcode == 0: // wl_display.sync(callback)
+			cb := fake_get_u32(body[:], 0)
+			fake_send_msg(c, cb, 0, {0})
+			fake_send_msg(c, 1, 1, {cb})
+			if !started && configured && dd_id != 0 && sync.atomic_load(&s.armed) {
+				started = true
+				fake_send_msg(c, dd_id, 0, {FAKE_OFFER_ID})                    // wl_data_device.data_offer
+				fake_send_string_msg(c, FAKE_OFFER_ID, 0, {}, "text/plain")      // wl_data_offer.offer
+				fake_send_msg(c, FAKE_OFFER_ID, 1, {SOURCE_ACTIONS})            // wl_data_offer.source_actions
+				fake_send_msg(c, dd_id, 1, {FAKE_ENTER_SERIAL, surface, 10 * 256, 10 * 256, FAKE_OFFER_ID})   // enter
+			}
+		case obj == 1 && opcode == 1: // wl_display.get_registry(registry)
+			registry_id = fake_get_u32(body[:], 0)
+			fake_send_global(c, registry_id, 1, "wl_compositor", 4)
+			fake_send_global(c, registry_id, 2, "wl_seat", 5)
+			fake_send_global(c, registry_id, 3, "wl_data_device_manager", 3)
+			fake_send_global(c, registry_id, 4, "xdg_wm_base", 4)
+		case obj == registry_id && opcode == 0: // wl_registry.bind(name, iface, ver, id)
+			name := fake_get_u32(body[:], 0)
+			slen := fake_get_u32(body[:], 4)
+			padded := int((slen + 3) &~ 3)
+			new_id := fake_get_u32(body[:], 8 + padded + 4)
+			switch name {
+			case 3: ddm_id = new_id
+			case 4: xdg_base_id = new_id
+			}
+		case obj == ddm_id && opcode == 1: // get_data_device(id, seat)
+			dd_id = fake_get_u32(body[:], 0)
+		case obj == xdg_base_id && opcode == 2: // get_xdg_surface(id, surface)
+			if xdg_surface == 0 { xdg_surface, surface = fake_get_u32(body[:], 0), fake_get_u32(body[:], 4) }
+		case xdg_surface != 0 && obj == xdg_surface && opcode == 1: // xdg_surface.get_toplevel(id)
+			xdg_toplevel = fake_get_u32(body[:], 0)
+		case surface != 0 && obj == surface && opcode == 6: // wl_surface.commit
+			if xdg_toplevel != 0 && !configured {
+				configured = true
+				fake_send_msg(c, xdg_toplevel, 0, {0, 0, 0})
+				fake_send_msg(c, xdg_surface, 0, {1})
+			}
+		case obj == FAKE_OFFER_ID && opcode == 0: // wl_data_offer.accept(serial, mime?)
+			typed = fake_get_u32(body[:], 4) != 0
+			fake_target_record(s, typed ? .Accept_Typed : .Accept_None)
+			if s.dropped { break }
+			if !s.app_answers {
+				if chosen != 0 { send_drop(c, s, dd_id) }   // (smithay drops on a chosen action, accepted or not)
+			} else if typed && chosen != 0 {
+				send_drop(c, s, dd_id)
+			} else if !motion_sent {
+				// the app answers at its next poll: a motion asks again once it did
+				deadline := time.tick_now()
+				for !sync.atomic_load(&s.app_ready) && time.duration_seconds(time.tick_since(deadline)) < 5 { thread.yield() }
+				motion_sent = true
+				fake_send_msg(c, dd_id, 3, {0, 12 * 256, 12 * 256})   // wl_data_device.motion
+			}
+		case obj == FAKE_OFFER_ID && opcode == 1: // wl_data_offer.receive(mime, fd): the fd is dropped unread, the client reads an end
+			fake_target_record(s, .Receive)
+		case obj == FAKE_OFFER_ID && opcode == 2: // wl_data_offer.destroy
+			fake_target_record(s, .Destroy)
+		case obj == FAKE_OFFER_ID && opcode == 3: // wl_data_offer.finish
+			fake_target_record(s, .Finish)
+			if !typed || chosen == 0 {
+				s.finish_error = true
+				fake_send_string_msg(c, 1, 0, {FAKE_OFFER_ID, 0}, "finish after accept(NULL) or with no action")   // wl_display.error invalid_finish
+			}
+		case obj == FAKE_OFFER_ID && opcode == 4: // wl_data_offer.set_actions(dnd_actions, preferred)
+			fake_target_record(s, .Set_Actions)
+			next := fake_choose_action(SOURCE_ACTIONS & fake_get_u32(body[:], 0), fake_get_u32(body[:], 4))
+			if next != chosen {
+				chosen = next
+				fake_send_msg(c, FAKE_OFFER_ID, 2, {chosen})   // wl_data_offer.action
+			}
+		}
+	}
+}
+
+@(private = "file")
+Fake_Target_Client :: struct {
+	srv:        ^Fake_Target_Server,
+	take:       bool,               // the app takes the drop (drop_set_effect at Drop_Enter)
+	kinds:      [dynamic]Event_Kind,
+	link_error: i32,                // wl_display_get_error after the drag (0: still connected)
+}
+
+@(private = "file")
+run_fake_wayland_drop :: proc(t: ^testing.T, take: bool) -> (srv: Fake_Target_Server, cli: Fake_Client_Target_Result) {
+	sync.mutex_guard(&env_lock)   // (as run_fake_wayland_drag)
+	path := fmt.tprintf("/tmp/gt_xtd_drop_%d_%d", posix.getpid(), take ? 1 : 0)
+	cpath := strings.clone_to_cstring(path, context.temp_allocator)
+	posix.unlink(cpath)
+	defer posix.unlink(cpath)
+
+	sock := posix.socket(.UNIX, .STREAM)
+	if !testing.expect(t, sock >= 0, "unix socket created") { return }
+	defer posix.close(sock)
+	addr: posix.sockaddr_un
+	addr.sun_family = .UNIX
+	copy(addr.sun_path[:], path)
+	if !testing.expect(t, posix.bind(sock, (^posix.sockaddr)(&addr), size_of(addr)) == .OK, "unix socket bound") { return }
+	if !testing.expect(t, posix.listen(sock, 2) == .OK, "unix socket listening") { return }
+
+	srv = Fake_Target_Server{listener = sock, app_answers = take}
+	server := thread.create_and_start_with_data(&srv, fake_target_server_proc)
+
+	old_wl := posix.getenv("WAYLAND_DISPLAY")
+	old_copy := old_wl != nil ? strings.clone(string(old_wl), context.temp_allocator) : ""
+	had_old := old_wl != nil
+	posix.setenv("WAYLAND_DISPLAY", cpath, true)
+	defer {
+		if had_old {
+			posix.setenv("WAYLAND_DISPLAY", strings.clone_to_cstring(old_copy, context.temp_allocator), true)
+		} else {
+			posix.unsetenv("WAYLAND_DISPLAY")
+		}
+	}
+
+	c := Fake_Target_Client{srv = &srv, take = take}
+	client := thread.create_and_start_with_data(&c, proc(data: rawptr) {
+		context.allocator = runtime.heap_allocator()
+		c := (^Fake_Target_Client)(data)
+		c.kinds.allocator = runtime.heap_allocator()
+		w := open_window("drop target", {300, 200})
+		if w == nil { return }
+		show_window(w)
+		drop_target_enable(w, true)
+		sync.atomic_store(&c.srv.armed, true)
+		wl.display_roundtrip(wlc.display)   // (its sync starts the drag)
+		// the app's loop, until the drag over it ended (a bound, not a delay: each poll returns on an event)
+		start := time.tick_now()
+		loop: for time.duration_seconds(time.tick_since(start)) < 5 && wlc.link == .Connected {
+			for ev in poll_events(w, true, 50) {
+				#partial switch ev.kind {
+				case .Drop_Enter, .Drop_Over, .Drop_Leave, .Drop:
+					append(&c.kinds, ev.kind)
+					if ev.kind == .Drop_Enter && c.take {
+						drop_set_effect(w, .Copy)
+						sync.atomic_store(&c.srv.app_ready, true)
+					}
+					if ev.kind == .Drop || ev.kind == .Drop_Leave { break loop }
+				}
+			}
+		}
+		wl.display_roundtrip(wlc.display)   // (the server has read every request: a protocol error has come back)
+		c.link_error = wl.display_get_error(wlc.display)
+		destroy_window(w)
+		if wlc.display != nil {
+			wl.display_disconnect(wlc.display)
+			wlc.display = nil
+		}
+		wlc.link = .Lost
+		delete(wlc.windows)
+		delete(wlc.outputs)
+		delete(wlc.toplevels)
+		wl_free_mimes(&wlc.dnd_mimes)
+		delete(wlc.dnd_mimes)
+		wl_free_mimes(&wlc.pending_offer_mimes)
+		delete(wlc.pending_offer_mimes)
+		wlc = {}
+		mem.free_all(context.temp_allocator)
+	})
+	thread.join(client)
+	thread.destroy(client)
+	thread.join(server)
+	thread.destroy(server)
+	cli = {kinds = c.kinds, link_error = c.link_error}
+	return
+}
+
+@(private = "file")
+Fake_Client_Target_Result :: struct {
+	kinds:      [dynamic]Event_Kind,
+	link_error: i32,
+}
+
+// A drop on a window that refused it (accept(NULL), set_actions with no preferred action): the compositor still sends
+// drop, as smithay does. The client must not finish (invalid_finish ends its connection): the app gets Drop_Leave, the
+// offer is only destroyed, and the client stays connected.
+@(test)
+wayland_drop_after_refusal_sends_no_finish :: proc(t: ^testing.T) {
+	if !wayland_lib().ok { return }
+	srv, cli := run_fake_wayland_drop(t, false)
+	defer delete(cli.kinds)
+	reqs := srv.requests[:srv.request_count]
+	testing.expect(t, srv.dropped, "the compositor sent the drop")
+	testing.expectf(t, !slice.contains(reqs, Fake_Offer_Request.Finish), "no finish after a refusal: %v", reqs)
+	testing.expectf(t, !slice.contains(reqs, Fake_Offer_Request.Receive), "no data read for a refused drop: %v", reqs)
+	testing.expectf(t, len(reqs) > 0 && reqs[len(reqs) - 1] == .Destroy, "the offer is destroyed: %v", reqs)
+	testing.expect(t, !srv.finish_error, "no invalid_finish posted")
+	testing.expect_value(t, cli.link_error, i32(0))
+	testing.expectf(t, slice.equal(cli.kinds[:], []Event_Kind{.Drop_Enter, .Drop_Leave}), "the app sees a leave, not a drop: %v", cli.kinds[:])
+}
+
+// A drop the app took: the data is asked for, finish comes after the app's Drop and before destroy.
+@(test)
+wayland_drop_taken_finishes_then_destroys :: proc(t: ^testing.T) {
+	if !wayland_lib().ok { return }
+	srv, cli := run_fake_wayland_drop(t, true)
+	defer delete(cli.kinds)
+	reqs := srv.requests[:srv.request_count]
+	testing.expect(t, srv.dropped, "the compositor sent the drop")
+	testing.expectf(t, slice.contains(reqs, Fake_Offer_Request.Receive), "the data is read: %v", reqs)
+	n := len(reqs)
+	testing.expectf(t, n >= 2 && reqs[n - 2] == .Finish && reqs[n - 1] == .Destroy, "finish, then destroy, last: %v", reqs)
+	testing.expect(t, !srv.finish_error, "no invalid_finish posted")
+	testing.expect_value(t, cli.link_error, i32(0))
+	testing.expectf(t, slice.equal(cli.kinds[:], []Event_Kind{.Drop_Enter, .Drop_Over, .Drop}), "enter, over, drop: %v", cli.kinds[:])
 }

@@ -33,25 +33,28 @@ Wl_Drag_Store :: struct {
 // (wl_offer_new). Queue Drop_Enter once we have read the data shape (the types), with the data filled lazily at drop.
 @(private)
 wl_dnd_enter :: proc(serial: u32, surface: Wl_Proxy, x, y: f32, offer: Wl_Proxy) {
-	w := window_of_surface(surface)
-	if w == nil { return }
+	// (a compositor sends leave first; a drag it did not end must not leak its offer nor leave the app over it)
+	if old := wlc.dnd_window; old != nil { drop_left(old, {wlc.dnd_x, wlc.dnd_y}) }
+	wl_dnd_forget()
 	wlc.dnd_offer = offer
-	wlc.dnd_window = w
-	wlc.dnd_enter_serial = serial
-	wlc.dnd_x, wlc.dnd_y = x * w.dpi_scale, y * w.dpi_scale
 	// take the MIME list the offer gathered (wlc.pending_offer path)
-	if offer == wlc.pending_offer {
-		wl_free_mimes(&wlc.dnd_mimes)
+	if offer != nil && offer == wlc.pending_offer {
 		wlc.dnd_mimes = wlc.pending_offer_mimes
+		wlc.offer_actions = wlc.pending_offer_actions
 		wlc.pending_offer_mimes = nil
 		wlc.pending_offer = nil
 	}
+	w := window_of_surface(surface)
+	if w == nil { wl_dnd_forget(); return }   // (no window of ours: nothing will destroy the offer later)
+	wlc.dnd_window = w
+	wlc.dnd_enter_serial = serial
+	wlc.dnd_x, wlc.dnd_y = x * w.dpi_scale, y * w.dpi_scale
 	// a window that is no drop target takes nothing: the compositor needs an accepted type for a drop to happen here
 	if !wl_dnd_target(w) { return }
 	d := dnd_state(w)
 	context.allocator = d.allocator
 	drag_data_destroy(&d.data)
-	d.allowed = wlc.offer_actions != 0 ? wl_effects_of(wlc.offer_actions) : {.Copy, .Move}
+	d.allowed = wl_dnd_allowed()
 	d.over = true
 	d.effect = nil
 	wlc.dnd_told_action = WL_DND_NOT_TOLD
@@ -76,6 +79,10 @@ wl_actions_of :: proc(effects: Drop_Effects) -> (out: u32) {
 @(private = "file")
 wl_dnd_target :: proc(w: ^Window) -> bool { return w.dnd != nil && w.dnd.enabled }
 
+// What the source of the offer allows. A source of version 2 or older names no action: both are assumed.
+@(private = "file")
+wl_dnd_allowed :: proc() -> Drop_Effects { return wlc.offer_actions != 0 ? wl_effects_of(wlc.offer_actions) : {.Copy, .Move} }
+
 // Tells the compositor whether a drop here would be taken: the first type, or none as the app answers.
 @(private = "file")
 wl_dnd_accept :: proc(w: ^Window) {
@@ -89,12 +96,40 @@ wl_dnd_accept :: proc(w: ^Window) {
 		wl.proxy_marshal_flags(offer, WL_DATA_OFFER_SET_ACTIONS, nil, wl.proxy_get_version(offer), 0, wl_actions_of(w.dnd.allowed), action)
 		wlc.dnd_told_action = action
 	}
-	if answer != nil && len(wlc.dnd_mimes) > 0 {
+	wlc.dnd_typed = answer != nil && len(wlc.dnd_mimes) > 0
+	if wlc.dnd_typed {
 		c := strings.clone_to_cstring(wlc.dnd_mimes[0], context.temp_allocator)
 		wl.proxy_marshal_flags(offer, WL_DATA_OFFER_ACCEPT, nil, wl.proxy_get_version(offer), 0, wlc.dnd_enter_serial, c)
 	} else {
 		wl.proxy_marshal_flags(offer, WL_DATA_OFFER_ACCEPT, nil, wl.proxy_get_version(offer), 0, wlc.dnd_enter_serial, cstring(nil))
 	}
+}
+
+// Whether a drop on the offer was agreed: its last accept named a type and, from version 3, the compositor chose an
+// action. Only then is wl_data_offer.finish allowed: otherwise it is the protocol error invalid_finish.
+@(private = "file")
+wl_dnd_agreed :: proc(offer: Wl_Proxy) -> bool {
+	if offer == nil || !wlc.dnd_typed { return false }
+	return wl.proxy_get_version(offer) < WL_DND_ACTIONS_SINCE || wlc.dnd_action != 0
+}
+
+// Ends the offer of the drag over a window: destroyed (no request may follow), its types freed, no window.
+@(private = "file")
+wl_dnd_forget :: proc() {
+	if wlc.dnd_offer != nil {
+		if wlc.link == .Connected {
+			wl.proxy_marshal_flags(wlc.dnd_offer, WL_DATA_OFFER_DESTROY, nil, wl.proxy_get_version(wlc.dnd_offer), WL_MARSHAL_FLAG_DESTROY)
+		} else {
+			wl.proxy_destroy(wlc.dnd_offer)
+		}
+		wlc.dnd_offer = nil
+	}
+	wl_free_mimes(&wlc.dnd_mimes)
+	wlc.dnd_window = nil
+	wlc.dnd_typed = false
+	wlc.dnd_action = 0
+	wlc.offer_actions = 0
+	wlc.dnd_told_action = WL_DND_NOT_TOLD
 }
 
 @(private)
@@ -103,6 +138,7 @@ wl_dnd_motion :: proc(x, y: f32) {
 	if w == nil { return }
 	wlc.dnd_x, wlc.dnd_y = x * w.dpi_scale, y * w.dpi_scale
 	if !wl_dnd_target(w) { return }
+	w.dnd.allowed = wl_dnd_allowed()   // (the source may change its actions during the drag: source_actions)
 	deliver_drop(w, .Drop_Over, {wlc.dnd_x, wlc.dnd_y})
 	wl_dnd_accept(w)
 }
@@ -110,35 +146,32 @@ wl_dnd_motion :: proc(x, y: f32) {
 @(private)
 wl_dnd_leave :: proc() {
 	if w := wlc.dnd_window; w != nil { drop_left(w, {wlc.dnd_x, wlc.dnd_y}) }
-	if wlc.dnd_offer != nil {
-		wl.proxy_marshal_flags(wlc.dnd_offer, WL_DATA_OFFER_DESTROY, nil, wl.proxy_get_version(wlc.dnd_offer), WL_MARSHAL_FLAG_DESTROY)
-		wlc.dnd_offer = nil
-	}
-	wl_free_mimes(&wlc.dnd_mimes)
-	wlc.dnd_window = nil
+	wl_dnd_forget()
 }
 
+// The drop. A compositor may send it to a window that refused (smithay does, when set_actions left it a fallback
+// action): that is a leave for the app, with no finish. An agreed drop is read and delivered, and finished only when the
+// app's answer after Drop takes it.
 @(private)
 wl_dnd_drop :: proc() {
 	w := wlc.dnd_window
+	offer := wlc.dnd_offer
+	defer wl_dnd_forget()
 	if w == nil || !wl_dnd_target(w) { return }
+	if !wl_dnd_agreed(offer) {
+		drop_left(w, {wlc.dnd_x, wlc.dnd_y})
+		return
+	}
 	d := dnd_state(w)
 	context.allocator = d.allocator
-	// read each flavour the offer advertised into the Drag_Data
 	drag_data_destroy(&d.data)
 	// (the app's own drag: this thread would have to serve the pipe it reads)
-	d.data = wlc.drag.phase != .Idle ? drag_data_clone(wlc.drag.data) : wl_read_drag_data(wlc.dnd_offer, wlc.dnd_mimes[:], d.allocator)
-	if wlc.dnd_offer != nil && wl.proxy_get_version(wlc.dnd_offer) >= WL_DND_ACTIONS_SINCE {
-		wl.proxy_marshal_flags(wlc.dnd_offer, WL_DATA_OFFER_FINISH, nil, wl.proxy_get_version(wlc.dnd_offer), 0)
-	}
+	d.data = wlc.drag.phase != .Idle ? drag_data_clone(wlc.drag.data) : wl_read_drag_data(offer, wlc.dnd_mimes[:], d.allocator)
 	d.over = false
 	deliver_drop(w, .Drop, {wlc.dnd_x, wlc.dnd_y})
-	if wlc.dnd_offer != nil {
-		wl.proxy_marshal_flags(wlc.dnd_offer, WL_DATA_OFFER_DESTROY, nil, wl.proxy_get_version(wlc.dnd_offer), WL_MARSHAL_FLAG_DESTROY)
-		wlc.dnd_offer = nil
+	if dnd_answer(w) != nil && wl.proxy_get_version(offer) >= WL_DND_ACTIONS_SINCE {
+		wl.proxy_marshal_flags(offer, WL_DATA_OFFER_FINISH, nil, wl.proxy_get_version(offer), 0)
 	}
-	wl_free_mimes(&wlc.dnd_mimes)
-	wlc.dnd_window = nil
 }
 
 // Reads every advertised flavour into a Drag_Data (over the offer's pipes).

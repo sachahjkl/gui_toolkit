@@ -99,8 +99,10 @@ Wl_Conn :: struct {
 	dnd_x, dnd_y:  f32,
 	dnd_source:    Wl_Proxy,      // our wl_data_source while we drag from this app
 	dnd_toplevel_drag: Wl_Proxy,  // our xdg_toplevel_drag_v1 while a drag carries a window (destroyed before dnd_source)
-	offer_actions: u32,           // what the source of the last offer allows (wl_data_offer.source_actions)
+	offer_actions: u32,           // what the source of dnd_offer allows (wl_data_offer.source_actions)
 	dnd_told_action: u32,         // the action last asked for on the offer over the window
+	dnd_typed:     bool,          // the last wl_data_offer.accept on dnd_offer named a type
+	dnd_action:    u32,           // the action the compositor chose for dnd_offer (wl_data_offer.action)
 	// IME (ime_wl_linux.odin): the text-input manager and the per-seat text-input object
 	ti_manager:    Wl_Proxy,
 	text_input:    Wl_Proxy,
@@ -124,6 +126,7 @@ Wl_Conn :: struct {
 	// an offer being described (its offer events) before data_offer / enter / selection say what it is for
 	pending_offer:       Wl_Proxy,
 	pending_offer_mimes: [dynamic]string,
+	pending_offer_actions: u32,   // the source_actions of pending_offer, taken by the enter that names it
 	dnd_source_action:   u32,     // the action the compositor chose for our drag (wl_data_source.action)
 	drag:          Wl_Drag_Store, // drag and drop (dragdrop_wl_linux.odin)
 	link:          Display_Link,
