@@ -186,6 +186,7 @@ STEPS := []Step{
 	{name = "machines", one = true},
 	{name = "panes", one = true},
 	{name = "docking", one = true},
+	{name = "tab_out", one = true, oses = EVERYWHERE, text = true},   // (its bar is built with no device: no pixel is read)
 	{name = "views", one = true, oses = EVERYWHERE, text = true},
 	// (a process of its own: in views', its session left Windows' WARP so that a later test crashed or hung)
 	{name = "view_size", one = true, oses = EVERYWHERE, text = true},

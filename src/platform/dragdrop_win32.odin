@@ -262,13 +262,13 @@ mods_from_keys :: proc(keys: u32) -> (m: Modifiers) {
 }
 
 // One callback of the system as an event: queued for the app's next poll (the app may be waiting in poll_events: the
-// event is queued inside its own message pump, which returns it), or, while drag_start runs from this window and the
-// app asked for it (drop_sync_set), handed to the app at once. Returns the effect to give the system.
+// event is queued inside its own message pump, which returns it), or, while a drag_start of this thread runs (from this
+// window or another) and the app asked for it (drop_sync_set), handed to the app at once. Returns the effect to give the system.
 @(private)
 deliver :: proc(w: ^Window, kind: Event_Kind, pos: [2]f32, keys: u32) -> u32 {
 	d := w.dnd
 	ev := Event{kind = kind, pos = pos, mods = mods_from_keys(keys), drop_allowed = d.allowed, stamp = time.tick_now()}
-	if d.sending && d.sync != nil {
+	if (d.sending || dnd_thread.drag_running > 0) && d.sync != nil {
 		e := d.sync(d.sync_user, w, ev)
 		if kind == .Drop_Leave { return 0 }
 		d.effect = e

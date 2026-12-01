@@ -3023,6 +3023,27 @@ fr Faire défiler vers le haut
 en Scroll down
 fr Faire défiler vers le bas
 
+en Move tab to new window
+fr Déplacer l'onglet dans une nouvelle fenêtre
+
+en Tab lifted
+fr Onglet soulevé
+
+en New window
+fr Nouvelle fenêtre
+
+en Position %d of %d
+fr Position %d sur %d
+
+en Tab moved
+fr Onglet déplacé
+
+en Tab moved to a new window
+fr Onglet déplacé dans une nouvelle fenêtre
+
+en Tab not moved
+fr Onglet non déplacé
+
 en Reset %s
 fr Réinitialiser %s
 

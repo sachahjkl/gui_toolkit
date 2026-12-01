@@ -18,7 +18,8 @@ knows neither the pointer's screen position nor the windows' order.
   toplevel is still attached is undefined.
 - `drag_start` blocks its thread, so the carried window could draw no frame. `Drag_Carry.frame` is called right after
   `start_drag` (so a newly shown window commits its first buffer without waiting for a poll timeout) and on each turn of
-  the drag's loop while it runs.
+  the drag's loop while it runs. It is called without a carried window too, on Wayland and X11: the program's windows
+  draw the drop markers of a tab dragged as an icon ([tab-drag-out.md](tab-drag-out.md)).
 - Without the global (sway, older compositors), `carry` is ignored and `drag_carry_supported` is false. The program
   makes the window at the drop, where the compositor places it.
 - Windows, X11, and other systems ignore `carry`: their programs move the window themselves.

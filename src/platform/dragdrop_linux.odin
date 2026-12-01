@@ -22,6 +22,9 @@ import "core:time"
 // Whether a drag still runs.
 @(private) drag_runs :: proc(p: Drag_Phase) -> bool { return p == .Tracking || p == .Dropped }
 
+// Whether a drag_start of this connection runs now (from any of its windows).
+@(private) own_drag_runs :: proc() -> bool { return x11c.dnd_source.phase != .Idle || wlc.drag.phase != .Idle }
+
 // The silence that ends a drag in this phase: the limit of a user who holds a button is not the one of a program that was asked.
 @(private)
 drag_limit_ms :: proc(p: Drag_Phase, w: ^Window) -> f64 { return p == .Dropped ? min(DND_FINISH_WAIT_MS, dnd_silence_ms(w)) : dnd_silence_ms(w) }
@@ -88,7 +91,7 @@ drag_threshold :: proc(w: ^Window) -> [2]f32 { return {DRAG_THRESHOLD_PX, DRAG_T
 // Runs a drag of the system from the window. Wayland: wl_data_device.start_drag with a wl_data_source; X11: the XDND
 // source loop. Blocks until the drop or cancel; returns the chosen effect. ok = false when the backend could not start
 // it (no data, no serial). `carry` (Drag_Carry): on Wayland, a window the compositor moves with the pointer when
-// drag_carry_supported.
+// drag_carry_supported; on both, its `frame` is called on each turn of the drag's loop.
 drag_start :: proc(w: ^Window, data: Drag_Data, allowed: Drop_Effects, image: Maybe(Drag_Image) = nil, carry := Drag_Carry{}) -> (effect: Maybe(Drop_Effect), ok: bool) {
 	if w == nil { return nil, false }
 	d := dnd_state(w)
@@ -103,7 +106,7 @@ drag_start :: proc(w: ^Window, data: Drag_Data, allowed: Drop_Effects, image: Ma
 	if len(steps) > 0 { return drag_run_script(w, data, allowed, steps[:]), true }
 	switch w.backend {
 	case .Wayland: return wl_drag_start(w, data, allowed, image, carry)
-	case .X11:     return x11_drag_start(w, data, allowed, image)
+	case .X11:     return x11_drag_start(w, data, allowed, image, carry)
 	case .None:
 	}
 	return nil, false
@@ -138,15 +141,16 @@ drag_image_bgra :: proc(img: Drag_Image) -> (fit: Drag_Image, bgra: []u8) {
 ////////////////////////////////
 // shared event delivery (the backends call this with the data already read into d.data)
 
-// Delivers a Drop_* event to the app: queued for the next poll, or (while drag_start runs from this window and the app
-// asked with drop_sync_set) handed to the app at once. Returns the effect to tell the system.
+// Delivers a Drop_* event to the app: queued for the next poll, or (while a drag_start of this thread runs, from this
+// window or another, and the app asked with drop_sync_set) handed to the app at once: its frame cannot run before the
+// drag ends, and a tab dragged over another of its windows must show where it lands. Returns the effect to tell the system.
 @(private)
 deliver_drop :: proc(w: ^Window, kind: Event_Kind, pos: [2]f32, mods: Modifiers = {}) -> Maybe(Drop_Effect) {
 	d := w.dnd
 	if d == nil { return nil }
 	d.last_pos = pos
 	ev := Event{kind = kind, pos = pos, mods = mods, drop_allowed = d.allowed, stamp = time.tick_now()}
-	if d.sending && d.sync != nil {
+	if (d.sending || own_drag_runs()) && d.sync != nil {
 		e := d.sync(d.sync_user, w, ev)
 		if kind == .Drop_Leave { return nil }
 		d.effect = e
@@ -174,7 +178,7 @@ dnd_answer :: proc(w: ^Window) -> Maybe(Drop_Effect) {
 	d := w.dnd
 	if d == nil { return nil }
 	if e, ok := d.effect.?; ok && e in d.allowed { return e }
-	if (d.sending && d.sync == nil) || (!d.sending && (x11c.dnd_source.phase != .Idle || wlc.drag.phase != .Idle)) { return drop_effect_for(d.allowed, {}) }
+	if (d.sending && d.sync == nil) || (!d.sending && own_drag_runs()) { return drop_effect_for(d.allowed, {}) }
 	return nil
 }
 

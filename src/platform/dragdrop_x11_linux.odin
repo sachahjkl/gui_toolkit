@@ -254,7 +254,7 @@ X11_Dnd_Source :: struct {
 // Runs an XDND drag from `w`. Owns XdndSelection and follows the pointer sending XdndEnter /
 // Position to the target under it, until the button is released (XdndDrop) or the drag is cancelled (XdndLeave).
 @(private)
-x11_drag_start :: proc(w: ^Window, data: Drag_Data, allowed: Drop_Effects, image: Maybe(Drag_Image)) -> (effect: Maybe(Drop_Effect), ok: bool) {
+x11_drag_start :: proc(w: ^Window, data: Drag_Data, allowed: Drop_Effects, image: Maybe(Drag_Image), carry: Drag_Carry) -> (effect: Maybe(Drop_Effect), ok: bool) {
 	st := x11_state(w)
 	if st == nil { return nil, false }
 	// the drag follows the press that began it: a press already released has nothing to end it
@@ -279,7 +279,7 @@ x11_drag_start :: proc(w: ^Window, data: Drag_Data, allowed: Drop_Effects, image
 	for e in allowed { append(&actions, x11_action_atom(e)) }
 	xcb.change_property(x11c.c, XCB_PROP_MODE_REPLACE, st.id, x11c.xdnd_action_list, XCB_ATOM_ATOM, X11_FORMAT_32, u32(len(actions)), raw_data(actions[:]))
 	x11_keyboard_grab(st.id, true)
-	result := x11_dnd_source_loop(w)
+	result := x11_dnd_source_loop(w, carry)
 	x11_keyboard_grab(st.id, false)
 	x11_set_selection_owner(x11c.xdnd_selection, 0)   // (what asks for it now is told there is nothing)
 	xcb.delete_property(x11c.c, st.id, x11c.xdnd_action_list)
@@ -339,7 +339,7 @@ x11_dnd_own_selection :: proc(owner: Xcb_Window) {
 // pointer's motion here wherever it goes, and the release, which goes on to the window as any other (the press would
 // otherwise stay pressed).
 @(private)
-x11_dnd_source_loop :: proc(w: ^Window) -> Maybe(Drop_Effect) {
+x11_dnd_source_loop :: proc(w: ^Window, carry: Drag_Carry) -> Maybe(Drop_Effect) {
 	s := &x11c.dnd_source
 	heard := time.tick_now()   // the user or the target, last
 	last_target: Xcb_Window = 0
@@ -410,6 +410,8 @@ x11_dnd_source_loop :: proc(w: ^Window) -> Maybe(Drop_Effect) {
 		if ev == nil {
 			x11_check_link()
 			if x11c.link != .Connected { s.phase = .Abandoned; break }
+			// (the thread is the drag's until it ends: the program draws its windows here, their drop markers too)
+			if carry.frame != nil && drag_runs(s.phase) { carry.frame(carry.user) }
 			poll_fd_wait(x11c.fd, XDND_SOURCE_POLL_MS)
 		}
 	}

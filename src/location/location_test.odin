@@ -94,6 +94,7 @@ the_places_of_this_system :: proc(t: ^testing.T) {
 		for m in shares(context.temp_allocator) { if m.path == share && m.label == "docs on nas" { found = true } }
 		testing.expect(t, found, "listed among the shares")
 	}
+	_ = r   // (on another system it is only resolved)
 	_, x := resolve("gopher://h/x", context.temp_allocator)
 	testing.expect_value(t, x, Error.Not_A_Location)
 }

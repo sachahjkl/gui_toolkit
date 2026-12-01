@@ -86,8 +86,9 @@ clone_string :: proc(s: string, allocator := context.allocator) -> string {
 // cannot move a window itself (xdg-toplevel-drag-v1; drag_carry_supported says whether the compositor offers it).
 // Elsewhere it is ignored: the program moves the window itself (move_window). The window is one of this thread's,
 // opened before the drag (including the source window itself for a single-tab drag); hidden, it is shown before
-// attach. `frame`, when set, is called right after the drag starts and while it runs so the program draws its windows,
-// the carried one too: the drag blocks the thread. It must not start another drag.
+// attach. `frame`, when set, is called while the drag runs so the program draws its windows (the carried one, the drop
+// markers its windows show): the drag blocks the thread. It must not start another drag. Wayland and X11 call it, with
+// or without a window (Windows: not yet, the system's default drop source runs the loop).
 Drag_Carry :: struct {
 	window: ^Window,
 	grab:   [2]int,

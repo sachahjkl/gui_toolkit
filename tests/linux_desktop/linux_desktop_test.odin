@@ -1264,6 +1264,64 @@ a_drag_goes_from_one_window_to_another :: proc(t: ^testing.T) {
 	platform.drop_data_release(b)
 }
 
+@(private = "file")
+Tab_Seen :: struct {
+	ends:   [dynamic]ui.Tab_Out_End,
+	frames: int,
+}
+
+// A tab dragged out as a system drag with its icon (ui.Tab_Out, src/md/features/tab-drag-out.md: Wayland without
+// xdg-toplevel-drag): the source shows the icon, the program draws frames while the drag holds its thread, and the other
+// window of the program answers at once, so its bar shows where the tab lands and the drop there is a move into it.
+@(test)
+a_tab_dragged_as_an_icon_lands_in_another_window_s_bar :: proc(t: ^testing.T) {
+	if desktop() == "" { return }
+	context.allocator = runtime.heap_allocator()   // (the connection's state outlives a test)
+	a, b := two_windows()
+	testing.expect(t, a != nil && b != nil)
+	if a == nil || b == nil { return }
+	defer { platform.destroy_window(a); platform.destroy_window(b) }
+	platform.drop_target_enable(b, false)   // (the tab's drag makes the program's windows targets itself)
+
+	rec: Tab_Seen
+	defer delete(rec.ends)
+	m := ui.Tab_Out{transport_set = .Icon, program = {
+		payload = proc(user: rawptr, tab: u64, d: ^platform.Drag_Data) { append(&d.custom, platform.Drag_Entry{"application/x-gui-toolkit-tab", "77"}) },
+		frame   = proc(user: rawptr) { (^Tab_Seen)(user).frames += 1 },
+		ended   = proc(user: rawptr, e: ui.Tab_Out_End) { append(&(^Tab_Seen)(user).ends, e) },
+		user    = &rec,
+	}}
+	defer ui.tab_out_destroy(&m)
+	ui.tab_out_bar(&m, a, 1, {{0, 0}, {400, 30}}, {0, 100, 200, 300, 400})
+	// (b's bar covers the whole window: the drop's place in it depends on the desktop's frames, not its bar)
+	bw, bh := f32(b.size.x), f32(b.size.y)
+	ui.tab_out_bar(&m, b, 7, {{0, 0}, {bw, bh}}, {0, bw / 4, bw / 2, bw * 3 / 4, bw})
+
+	seen: Seen
+	defer delete(seen.events)
+	sh(press_in_a(a))
+	testing.expect(t, wait_kind(a, &seen, .Mouse_Press), "the press that starts the drag")
+	ui.tab_out_press(&m, a, 1, 0, 77, {{0, 0}, {100, 30}}, {10, 10})
+	ui.tab_out_move(&m, {10, 200}, {4, 4}, 40)
+	testing.expect(t, m.out, "the tab left its bar")
+	sh("(sleep 0.4; ", drop_in_b(b), ") >/dev/null 2>&1 &")
+	ui.tab_out_run(&m)
+
+	testing.expect_value(t, len(rec.ends), 1)
+	if len(rec.ends) == 1 {
+		e := rec.ends[0]
+		testing.expect_value(t, e.kind, ui.Tab_Out_End_Kind.Moved)
+		testing.expect(t, e.to.window == b, "the drop is in the other window")
+		testing.expect_value(t, e.to.bar, 7)
+	}
+	testing.expect(t, rec.frames > 0, "the program drew frames while the drag held its thread")
+	size, offset, held := platform.drag_image_held(a)
+	testing.expect(t, held, "the source shows the tab's icon")
+	testing.expect_value(t, size, [2]int{102, 32})   // (no picture of the window here: the tab's plate and its border)
+	testing.expect_value(t, offset, [2]int{11, 11})
+	testing.expect(t, !platform.drop_target_enabled(b), "b takes no drops after the tab's drag")
+}
+
 // A drop on the window it started from: this thread both serves the data and reads it.
 @(test)
 a_drag_comes_back_to_its_window :: proc(t: ^testing.T) {

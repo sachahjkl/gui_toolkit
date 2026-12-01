@@ -104,14 +104,19 @@ if platform.drag_carry_supported(src.win) {
 
 The carried window never receives the drag's `Drop_*` events (the compositor leaves it out of the target's choice). A
 drag that ends cancelled: the program closes the window it made, as the protocol asks. `frame` is called right after the
-drag starts and while it runs, so the program draws its windows, the carried one too: the drag holds the thread.
+drag starts and while it runs, so the program draws its windows, the carried one too: the drag holds the thread. Wayland
+and X11 call it with no `window` too (Windows does not yet).
+
+A tab dragged out of a tab bar has its whole machine in `ui.Tab_Out` ([tab-drag-out.md](tab-drag-out.md)): it
+chooses the window, the carried window or the icon, and calls `drag_start` itself.
 
 ### The app's own drag coming back
 
 `drag_start` blocks: an app that drags in its own window then hands the drag to the system when the pointer leaves
 cannot run a frame when it comes back. `drop_sync_set(win, handler, user)` makes the window ask `handler` at once for
 each `Drop_*` (it returns the effect, and handles the `Drop` inside the call), so the drop is handled before
-`drag_start` returns.
+`drag_start` returns. This holds for every window of the thread while one of its drags runs, not only the source: a
+drag over another window of the program is answered at once too.
 
 ## Tests and remote control
 
