@@ -56,6 +56,13 @@ open_with_chooser_needs_no_call_of_the_program :: proc(t: ^testing.T) { unwatche
 	r.ow.open = proc(path, id: string) -> bool {
 		return os.write_entire_file(fmt.tprintf("%s.%s.opened", path, id), transmute([]byte)string("x")) == nil
 	}
+	// (Windows has its own dialog in place of the chooser: a stand-in that says it was asked, the system's never opens
+	// on a test machine)
+	when desktop.OPEN_WITH_DIALOG {
+		r.ow.dialog = proc(path: string) -> bool {
+			return os.write_entire_file(fmt.tprintf("%s.dialog", path), transmute([]byte)string("x")) == nil
+		}
+	}
 	s := session.start(t, {size = {900, 700}, user = &r, build = ow_build})
 	session.wait_idle(s)
 	session.click_at(s, {80, 80}, .Right)
@@ -66,6 +73,12 @@ open_with_chooser_needs_no_call_of_the_program :: proc(t: ^testing.T) { unwatche
 	session.advance(s, f64(s.state.feel.menu_hover_ms) + 40)
 	session.wait_until(s, proc(s: ^session.Session) -> bool { return session.find_text(s, "Choose an application…") != nil }, "Choose an application…")
 	session.click_text(s, "Choose an application…")
+	when desktop.OPEN_WITH_DIALOG {
+		Asked :: struct { path: string }
+		session.wait_until(s, Asked{fmt.tprintf("%s.dialog", r.file)}, proc(s: ^session.Session, a: Asked) -> bool { return os.exists(a.path) }, "the system's dialog, with no call of the program")
+		testing.expect(t, s.state.open_with_chooser == nil, "no chooser of the toolkit")
+		return
+	}
 	session.wait_until(s, proc(s: ^session.Session) -> bool { return session.find_text(s, "Hex Viewer") != nil }, "the chooser, with no call of the program")
 	session.type_text(s, "hex")
 	session.frames(s, 2)

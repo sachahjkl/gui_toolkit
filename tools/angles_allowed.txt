@@ -5,4 +5,5 @@
 exif/exif.odin  # a photo's GPS place: EXIF stores degrees, minutes and seconds, and every map speaks in degrees
 image/resize.odin  # the Lanczos kernel's π (sin(πx) / πx): a formula, not an angle
 js/b_number.odin  # JavaScript's Math.PI: the language's constant
+ui/color_step.odin  # CSS colour text: a hue is written in deg, grad, rad or turn, and stepped in the unit it is written in
 render/render.odin  # the gradient table the shaders read: a conic's start in radians (the HLSL is compiled, and rebuilt on Windows only)

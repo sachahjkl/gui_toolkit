@@ -354,7 +354,7 @@ disc_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 
 // A disc of hue and saturation at the brightness `val` (an HSV wheel): the hue is the angle, red at the top and turning
 // clockwise, the saturation the distance from the centre. A press inside the disc, and the drag from it, set both (out of
-// the disc: the hue, at full saturation). Left / Right turn the hue a degree (Shift: ten), Up / Down move the saturation a
+// the disc: the hue, at full saturation). Left / Right turn the hue a 360th of a turn (Shift: ten), Up / Down move the saturation a
 // hundredth (Shift: a tenth). Its box is any size: the disc is the largest circle at its centre.
 hue_sat_picker :: proc(id: string, hue, sat: ^f32, val: f32) -> (changed: bool) {
 	b := build_box({.Clickable, .Focusable}, id)

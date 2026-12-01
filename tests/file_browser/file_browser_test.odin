@@ -650,12 +650,23 @@ open_with_chooses_any_application :: proc(t: ^testing.T) {
 	ow.set_default = proc(path, id: string) -> bool {
 		return os.write_entire_file(fmt.tprintf("%s.%s.kept", path, id), transmute([]byte)string("x")) == nil
 	}
+	// (Windows has its own dialog in place of the chooser: a stand-in that says it was asked)
+	when desktop.OPEN_WITH_DIALOG {
+		ow.dialog = proc(path: string) -> bool {
+			return os.write_entire_file(fmt.tprintf("%s.dialog", path), transmute([]byte)string("x")) == nil
+		}
+	}
 	session.click_text(s, "notes.zzz", .Right)
 	if !testing.expect(t, menu_row(s, "fb_row_open_with") != nil, "the submenu's row") { return }
 	session.click_at(s, session.center(menu_row(s, "fb_row_open_with")))
 	session.wait_until(s, proc(s: ^session.Session) -> bool { return menu_row(s, "fb_ow_choose") != nil }, "Choose an application…, with no application", BOUND)
 	testing.expect(t, session.find_text(s, "No application") == nil, "no empty line")
 	session.click_at(s, session.center(menu_row(s, "fb_ow_choose")))
+	when desktop.OPEN_WITH_DIALOG {
+		Asked :: struct { path: string }
+		session.wait_until(s, Asked{fmt.tprintf("%s.dialog", file)}, proc(s: ^session.Session, a: Asked) -> bool { return os.exists(a.path) }, "the system's dialog", BOUND)
+		return
+	}
 	session.wait_text(s, "Hex Viewer", BOUND)
 	testing.expect(t, session.find_text(s, "Editor") != nil && session.find_text(s, "Paint") != nil, "every application")
 	session.type_text(s, "hex")
