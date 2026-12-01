@@ -5,8 +5,9 @@ import "core:strings"
 import "core:testing"
 import "gt:render"
 
-// The shaders are written in WGSL (render/*.wgsl); the Direct3D 11 backend embeds the HLSL naga wrote from them and its DXBC.
-// After editing a .wgsl file, `odin run tools/shaders` writes both again (CI also runs it with -check, which has naga write the HLSL again).
+// The shaders of the Vulkan and Direct3D 12 backends are Bento (render/*.bento), compiled by Shokado into one SPIR-V and one DXIL blob
+// per entry point; the Direct3D 11 backend embeds the HLSL naga wrote from its WGSL (render/*.wgsl) and its DXBC. After editing a
+// source, `odin run tools/shaders` writes them again (CI also runs it with -check).
 
 
 // The HLSL names the SHA-256 of the WGSL it was written from: an edited source whose HLSL was not written again fails here.
@@ -19,20 +20,28 @@ hlsl_matches_wgsl :: proc(t: ^testing.T) {
 	}
 }
 
-// The SPIR-V of the Vulkan backend names the SHA-256 of the WGSL it was written from (<file>.sha256), and is SPIR-V: its magic
-// number, then whole words.
+// The blobs were written from the current Bento sources and Shokado's version (render/shaders/bento.sha256), and are SPIR-V: its
+// magic number, then whole words. On Windows the DXIL is embedded too: a DXBC container (DXIL's), signed (its checksum not zero).
 @(test)
-spirv_matches_wgsl :: proc(t: ^testing.T) {
+blobs_match_bento :: proc(t: ^testing.T) {
 	SPIRV_MAGIC :: 0x0723_0203
-	for desc, m in render.SPIRV_MODULES {
-		testing.expectf(t, desc.source == render.spirv_hash(m, context.temp_allocator),
-			"src/render/shaders/%s is stale (it was not written from the current WGSL): run odin run tools/shaders", desc.file)
-		magic := len(desc.spirv) >= 4 ? u32(desc.spirv[0]) | u32(desc.spirv[1]) << 8 | u32(desc.spirv[2]) << 16 | u32(desc.spirv[3]) << 24 : 0
-		testing.expectf(t, magic == SPIRV_MAGIC && len(desc.spirv) % 4 == 0, "src/render/shaders/%s is not SPIR-V", desc.file)
+	testing.expectf(t, render.BENTO_BLOBS_HASH == render.bento_hash(context.temp_allocator),
+		"src/render/shaders is stale (it was not written from the current Bento sources): run odin run tools/shaders")
+	for e in render.SHADER_ENTRIES {
+		if e.spirv == nil { continue }
+		magic := len(e.spirv) >= 4 ? u32(e.spirv[0]) | u32(e.spirv[1]) << 8 | u32(e.spirv[2]) << 16 | u32(e.spirv[3]) << 24 : 0
+		testing.expectf(t, magic == SPIRV_MAGIC && len(e.spirv) % 4 == 0, "src/render/shaders/%s.spv is not SPIR-V", e.blob)
+	}
+	when ODIN_OS == .Windows {
+		for d, id in render.SHADER_DXIL {
+			if d == nil { continue }
+			ok := len(d) > 32 && string(d[:4]) == "DXBC" && !slice.all_of(d[4:20], 0)
+			testing.expectf(t, ok, "src/render/shaders/%s.dxil is not a signed DXIL container", render.SHADER_ENTRIES[id].blob)
+		}
 	}
 }
 
-// The embedded blobs are what the embedded HLSL compiles to (FXC, on the Direct3D 11 backend: Vulkan's SPIR-V is spirv_matches_wgsl's).
+// The embedded blobs are what the embedded HLSL compiles to (FXC, on the Direct3D 11 backend).
 @(test)
 blobs_match_sources :: proc(t: ^testing.T) {
 	when render.USE_D3D11 {

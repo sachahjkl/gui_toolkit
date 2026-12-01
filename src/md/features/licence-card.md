@@ -47,7 +47,7 @@ The card is two faces and a thickness, composed in 3D with the toolkit's planes 
 `Mat4` with a perspective), as Wren's page engine composes Wren's:
 
 - **The front**: a plane drawn by an application shader (`render.create_app_shader`, `draw.app_shader`): the module
-  `licence_card.wgsl`, Wren's `card_foil.wgsl` taken whole, in its three modes (the card, the seal, the back).
+  `licence_card.bento` (Wren's `card_foil.wgsl` ported to Bento), in its three modes (the card, the seal, the back).
 - **The relief**: a normal map made natively (Wren's `about_card_relief.odin`): a guilloche of two rosettes, a lipped
   frame with a groove, micro-lettering of the product's name in the frame, a grain. 2x the card's size at 100 %.
 - **The lettering**: the product, the edition, the name, the e-mail, the date and the order, rasterised from the

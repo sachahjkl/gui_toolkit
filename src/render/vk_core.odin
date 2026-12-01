@@ -25,17 +25,22 @@ import vk "vendor:vulkan"
 //     allocation each: what a texture held goes after the last frame that used it retires (vk_garbage_*).
 //   * Commands are recorded into the open slot's command buffer from the first upload on; frame_end submits it (an
 //     offscreen frame, with its captures and read-backs), and a wait for the GPU submits what is open first.
-//   * The SPIR-V is naga's, written offline from the WGSL (shaders.odin: SPIRV_MODULES): a WGSL group is a descriptor set.
-//     The tables of a frame (group 0) are one descriptor set of the slot's pool, its two constant buffers at dynamic
-//     offsets; a batch's textures (group 1) are pushed (VK_KHR_push_descriptor), as are a filter pass's and a mip level's.
+//   * The SPIR-V is Shokado's, one module per entry point, written offline from the Bento (shaders.odin: SHADER_ENTRIES). The
+//     sets are Shokado's (src/md/infrastructure/shaders.md): set 0 the constant buffers then the storage buffers, set 1 the
+//     textures, set 2 the samplers. The tables of a frame (set 0) are one descriptor set of the slot's pool, its two constant
+//     buffers at dynamic offsets; a filter pass's and a video picture's constants are a set of one buffer at a dynamic offset
+//     (vk_constants_set); the textures of a batch, a pass or a mip level (set 1) are pushed (VK_KHR_push_descriptor); the
+//     samplers (set 2) are immutable, in one set made with the device and bound as it is.
 
 @(private) VK_FRAMES :: 2                    // frames in flight, a fence each
 @(private) VK_RING_MIN_BYTES :: 4 << 20       // a frame slot's upload ring at first; it doubles to fit what one frame asks
 @(private) VK_ALIGN :: 256                    // ring offsets of tables, instances and constants (checked against the device's own)
 @(private) VK_UPLOAD_ALIGN :: 16              // ring offsets of texel and heap uploads
 @(private) VK_SETS_PER_SLOT :: 64             // descriptor sets of tables one slot's pool holds before it is submitted
-@(private) VK_TABLES_BINDINGS :: 13           // group 0 of rect.wgsl
-@(private) VK_TEXTURE_BINDINGS :: 5           // group 1 of rect.wgsl and slug.wgsl
+@(private) VK_TABLES_BINDINGS :: 10           // set 0 of frame.bento: Globals, Replay, the eight tables
+@(private) VK_TEXTURE_BINDINGS :: 5           // set 1 of frame.bento
+@(private) VK_SAMPLERS :: 3                   // set 2: samp (bilinear), samp_img (trilinear, clamp), samp_wrap (repeat)
+@(private) VK_CONSTANT_SETS :: 2              // a slot's sets of one constant buffer (vk_constants_set): filter passes, video
 @(private) VK_EMPTY_TABLE_BYTES :: 16         // what an empty table binds (a storage buffer has a size)
 @(private) VK_FENCE_WAIT_NS :: 10_000_000_000 // a fence a GPU does not signal in this time: the device is taken as lost
 // A software device's (lavapipe): the CPU draws, shared with whatever else the machine runs; a frame took past 10 s on a loaded
@@ -96,8 +101,17 @@ Vk_Slot :: struct {
 	used:    int,
 	pool:    vk.DescriptorPool,
 	sets:    int,    // allocated from the pool since it was reset
-	app_pool: vk.DescriptorPool,   // group 2 of the application shaders' draws (vk_app.odin; made with the first shader)
+	app_pool: vk.DescriptorPool,   // set 0 of the application shaders' draws (vk_app.odin; made with the first shader)
 	app_sets: int,
+	constants: [VK_CONSTANT_SETS]Vk_Constant_Set,   // allocated from `pool` when first asked, until it is reset
+}
+
+// A set of one constant buffer at a dynamic offset: `buffer` (a slot's ring) seen `range` bytes at a time.
+@(private)
+Vk_Constant_Set :: struct {
+	buffer: vk.Buffer,
+	range:  int,
+	set:    vk.DescriptorSet,
 }
 
 @(private)
@@ -138,9 +152,12 @@ Vk_State :: struct {
 	dirty:         bool,      // a command was recorded since the last barrier
 	garbage:       [dynamic]Vk_Garbage,
 	// shaders, layouts, pipelines
-	modules:       [Spirv_Module]vk.ShaderModule,
+	modules:       [Shader_Entry]vk.ShaderModule,
 	s_atlas, s_img, s_wrap: vk.Sampler,
-	dsl_tables, dsl_textures, dsl_fx, dsl_mip, dsl_app: vk.DescriptorSetLayout,
+	dsl_tables, dsl_textures, dsl_constants, dsl_fx, dsl_mip, dsl_samplers, dsl_empty: vk.DescriptorSetLayout,
+	dsl_app, dsl_app_textures: vk.DescriptorSetLayout,
+	sampler_pool:  vk.DescriptorPool,
+	sampler_set:   vk.DescriptorSet,     // set 2 of every pipeline: the immutable samplers
 	pl_main, pl_fx, pl_mip, pl_app: vk.PipelineLayout,
 	pipes, slug_pipes, fx_pipes, mip_pipes, copy_pipes: [dynamic]Vk_Pipe,
 	dummy_r8, dummy_rgba, dummy_curves, dummy_bands: Vk_Texture,
@@ -553,18 +570,16 @@ vk_create_device :: proc(r: ^Renderer, software: bool) -> bool {
 	vk_cache_open(v, &props, vk_cache_dir(context.temp_allocator))
 	pool := vk.CommandPoolCreateInfo{sType = .COMMAND_POOL_CREATE_INFO, flags = {.RESET_COMMAND_BUFFER}, queueFamilyIndex = family}
 	if vk.CreateCommandPool(v.device, &pool, nil, &v.cmd_pool) != .SUCCESS { return init_fail(r, .Failed, "no command pool") }
-	// (the immutable samplers of group 0 count as descriptors of the pool too)
-	sizes := [3]vk.DescriptorPoolSize{
-		{type = .UNIFORM_BUFFER_DYNAMIC, descriptorCount = 2 * VK_SETS_PER_SLOT},
+	sizes := [2]vk.DescriptorPoolSize{
+		{type = .UNIFORM_BUFFER_DYNAMIC, descriptorCount = 2 * VK_SETS_PER_SLOT + VK_CONSTANT_SETS},
 		{type = .STORAGE_BUFFER, descriptorCount = 8 * VK_SETS_PER_SLOT},
-		{type = .SAMPLER, descriptorCount = 3 * VK_SETS_PER_SLOT},
 	}
 	for &s in v.slots {
 		alloc := vk.CommandBufferAllocateInfo{sType = .COMMAND_BUFFER_ALLOCATE_INFO, commandPool = v.cmd_pool, level = .PRIMARY, commandBufferCount = 1}
 		if vk.AllocateCommandBuffers(v.device, &alloc, &s.cmd) != .SUCCESS { return init_fail(r, .Failed, "no command buffer") }
 		fence := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO}
 		if vk.CreateFence(v.device, &fence, nil, &s.fence) != .SUCCESS { return init_fail(r, .Failed, "no fence") }
-		dp := vk.DescriptorPoolCreateInfo{sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = VK_SETS_PER_SLOT, poolSizeCount = len(sizes), pPoolSizes = raw_data(sizes[:])}
+		dp := vk.DescriptorPoolCreateInfo{sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = VK_SETS_PER_SLOT + VK_CONSTANT_SETS, poolSizeCount = len(sizes), pPoolSizes = raw_data(sizes[:])}
 		if vk.CreateDescriptorPool(v.device, &dp, nil, &s.pool) != .SUCCESS { return init_fail(r, .Failed, "no descriptor pool") }
 	}
 	v.serial, v.done = 1, 0
@@ -887,6 +902,7 @@ vk_advance :: proc(r: ^Renderer) {
 	n := &v.slots[v.cur]
 	if n.pending { return }   // (a fence the GPU never signalled: the device is taken as lost, nothing more is recorded into it)
 	n.used, n.sets = 0, 0
+	n.constants = {}
 	vk.ResetDescriptorPool(v.device, n.pool, {})
 	if n.app_pool != 0 { vk.ResetDescriptorPool(v.device, n.app_pool, {}); n.app_sets = 0 }
 	vk.ResetCommandBuffer(n.cmd, {})
@@ -1245,10 +1261,11 @@ vk_init_pipeline :: proc(r: ^Renderer) -> bool {
 vk_make_shaders :: proc(r: ^Renderer) -> bool {
 	v := &r.vk
 	if v.pl_main != 0 { return true }
-	for desc, m in SPIRV_MODULES {
-		if len(desc.spirv) == 0 || len(desc.spirv) % 4 != 0 { return false }
+	for desc, e in SHADER_ENTRIES {
+		if desc.spirv == nil { continue }   // (the canvas's: no backend of ours draws it)
+		if len(desc.spirv) % 4 != 0 { return false }
 		info := vk.ShaderModuleCreateInfo{sType = .SHADER_MODULE_CREATE_INFO, codeSize = len(desc.spirv), pCode = ([^]u32)(raw_data(desc.spirv))}
-		if vk.CreateShaderModule(v.device, &info, nil, &v.modules[m]) != .SUCCESS { return false }
+		if vk.CreateShaderModule(v.device, &info, nil, &v.modules[e]) != .SUCCESS { return false }
 	}
 	sampler :: proc(v: ^Vk_State, mode: vk.SamplerAddressMode) -> vk.Sampler {
 		info := vk.SamplerCreateInfo{
@@ -1272,15 +1289,16 @@ vk_make_shaders :: proc(r: ^Renderer) -> bool {
 		b(0, .UNIFORM_BUFFER_DYNAMIC, VF), b(1, .UNIFORM_BUFFER_DYNAMIC, VF),
 		b(2, .STORAGE_BUFFER, V), b(3, .STORAGE_BUFFER, F), b(4, .STORAGE_BUFFER, F), b(5, .STORAGE_BUFFER, F),
 		b(6, .STORAGE_BUFFER, VF), b(7, .STORAGE_BUFFER, F), b(8, .STORAGE_BUFFER, F), b(9, .STORAGE_BUFFER, F),
-		b(10, .SAMPLER, F, &v.s_atlas), b(11, .SAMPLER, F, &v.s_img), b(12, .SAMPLER, F, &v.s_wrap),
 	}
 	textures := [VK_TEXTURE_BINDINGS]vk.DescriptorSetLayoutBinding{
 		b(0, .SAMPLED_IMAGE, F), b(1, .SAMPLED_IMAGE, F), b(2, .SAMPLED_IMAGE, F), b(3, .SAMPLED_IMAGE, F), b(4, .SAMPLED_IMAGE, F),
 	}
-	// (the push sets' sampler is pushed with their images, not immutable: Mesa 26.2's lavapipe on Windows sampled nothing through
-	// an immutable sampler of a push set, and every mip level and reduced filter came out empty)
-	fx := [4]vk.DescriptorSetLayoutBinding{b(0, .UNIFORM_BUFFER, F), b(1, .SAMPLED_IMAGE, F), b(2, .SAMPLED_IMAGE, F), b(3, .SAMPLER, F)}
-	mip := [2]vk.DescriptorSetLayoutBinding{b(0, .SAMPLED_IMAGE, F), b(1, .SAMPLER, F)}
+	constants := [1]vk.DescriptorSetLayoutBinding{b(0, .UNIFORM_BUFFER_DYNAMIC, F)}
+	fx := [2]vk.DescriptorSetLayoutBinding{b(0, .SAMPLED_IMAGE, F), b(1, .SAMPLED_IMAGE, F)}
+	mip := [1]vk.DescriptorSetLayoutBinding{b(0, .SAMPLED_IMAGE, F)}
+	// (immutable, in a set of their own that is never pushed: Mesa 26.2's lavapipe on Windows sampled nothing through an
+	// immutable sampler of a push set)
+	samplers := [VK_SAMPLERS]vk.DescriptorSetLayoutBinding{b(0, .SAMPLER, F, &v.s_atlas), b(1, .SAMPLER, F, &v.s_img), b(2, .SAMPLER, F, &v.s_wrap)}
 	layout :: proc(v: ^Vk_State, bindings: []vk.DescriptorSetLayoutBinding, push: bool) -> vk.DescriptorSetLayout {
 		info := vk.DescriptorSetLayoutCreateInfo{
 			sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, flags = push ? {.PUSH_DESCRIPTOR_KHR} : {},
@@ -1292,18 +1310,26 @@ vk_make_shaders :: proc(r: ^Renderer) -> bool {
 	}
 	v.dsl_tables = layout(v, tables[:], false)
 	v.dsl_textures = layout(v, textures[:], true)
+	v.dsl_constants = layout(v, constants[:], false)
 	v.dsl_fx = layout(v, fx[:], true)
 	v.dsl_mip = layout(v, mip[:], true)
-	if v.dsl_tables == 0 || v.dsl_textures == 0 || v.dsl_fx == 0 || v.dsl_mip == 0 { return false }
+	v.dsl_samplers = layout(v, samplers[:], false)
+	v.dsl_empty = layout(v, nil, false)
+	if v.dsl_tables == 0 || v.dsl_textures == 0 || v.dsl_constants == 0 || v.dsl_fx == 0 || v.dsl_mip == 0 || v.dsl_samplers == 0 || v.dsl_empty == 0 { return false }
+	pool_size := vk.DescriptorPoolSize{type = .SAMPLER, descriptorCount = VK_SAMPLERS}
+	pool := vk.DescriptorPoolCreateInfo{sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = 1, poolSizeCount = 1, pPoolSizes = &pool_size}
+	if vk.CreateDescriptorPool(v.device, &pool, nil, &v.sampler_pool) != .SUCCESS { v.sampler_pool = 0; return false }
+	alloc := vk.DescriptorSetAllocateInfo{sType = .DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = v.sampler_pool, descriptorSetCount = 1, pSetLayouts = &v.dsl_samplers}
+	if vk.AllocateDescriptorSets(v.device, &alloc, &v.sampler_set) != .SUCCESS { return false }
 	pipeline_layout :: proc(v: ^Vk_State, sets: []vk.DescriptorSetLayout) -> vk.PipelineLayout {
 		info := vk.PipelineLayoutCreateInfo{sType = .PIPELINE_LAYOUT_CREATE_INFO, setLayoutCount = u32(len(sets)), pSetLayouts = raw_data(sets)}
 		l: vk.PipelineLayout
 		vk.CreatePipelineLayout(v.device, &info, nil, &l)
 		return l
 	}
-	main := [2]vk.DescriptorSetLayout{v.dsl_tables, v.dsl_textures}
-	fx_sets := [1]vk.DescriptorSetLayout{v.dsl_fx}
-	mip_sets := [1]vk.DescriptorSetLayout{v.dsl_mip}
+	main := [3]vk.DescriptorSetLayout{v.dsl_tables, v.dsl_textures, v.dsl_samplers}
+	fx_sets := [3]vk.DescriptorSetLayout{v.dsl_constants, v.dsl_fx, v.dsl_samplers}
+	mip_sets := [3]vk.DescriptorSetLayout{v.dsl_empty, v.dsl_mip, v.dsl_samplers}
 	v.pl_main = pipeline_layout(v, main[:])
 	v.pl_fx = pipeline_layout(v, fx_sets[:])
 	v.pl_mip = pipeline_layout(v, mip_sets[:])
@@ -1331,19 +1357,65 @@ vk_blend_premultiplied :: proc() -> vk.PipelineColorBlendAttachmentState {
 // A graphics pipeline drawing into one target of `format`: `instanced` reads Rect_Inst per instance (rect, slug), else a
 // full-screen triangle (filter, mip).
 @(private)
-vk_pipeline_create :: proc(r: ^Renderer, layout: vk.PipelineLayout, module: vk.ShaderModule, vs, ps: cstring, format: vk.Format, instanced: bool, blend: vk.PipelineColorBlendAttachmentState, depth := Depth_Mode.None) -> vk.Pipeline {
+// The viewport of a draw into a target of w x h pixels. The shaders' clip space is Direct3D's, y up (Shokado writes the
+// position as the Bento source gives it, for every API): a viewport of negative height, from the bottom, makes it Vulkan's.
+vk_viewport :: proc(w, h: int) -> vk.Viewport {
+	return {x = 0, y = f32(h), width = f32(w), height = -f32(h), minDepth = 0, maxDepth = 1}
+}
+
+// The two stages of a pipeline: a module per entry point, and the entry points' names in them.
+@(private)
+Vk_Stages :: struct {
+	vs, ps:           vk.ShaderModule,
+	vs_name, ps_name: cstring,
+}
+
+// The stages of two of the renderer's entry points.
+@(private)
+vk_stages :: proc(v: ^Vk_State, vs, ps: Shader_Entry) -> Vk_Stages {
+	return {v.modules[vs], v.modules[ps], SHADER_ENTRIES[vs].name, SHADER_ENTRIES[ps].name}
+}
+
+vk_pipeline_create :: proc(r: ^Renderer, layout: vk.PipelineLayout, stages: Vk_Stages, format: vk.Format, instanced: bool, blend: vk.PipelineColorBlendAttachmentState, depth := Depth_Mode.None) -> vk.Pipeline {
 	v := &r.vk
 	vk_cache_made(v)
-	return vk_pipeline_make(v.device, v.pcache.cache, layout, module, vs, ps, format, instanced, blend, depth)
+	return vk_pipeline_make(v.device, v.pcache.cache, layout, stages, format, instanced, blend, depth)
+}
+
+// The set of one constant buffer (set 0 of a filter pass or a video picture) over the open slot's `buffer`, `range` bytes seen
+// at the dynamic offset of each bind. One per buffer and range in a slot, made when first asked; 0: the slot has no room.
+@(private)
+vk_constants_set :: proc(r: ^Renderer, buffer: vk.Buffer, range: int) -> vk.DescriptorSet {
+	v := &r.vk
+	slot := &v.slots[v.cur]
+	for c in slot.constants { if c.set != 0 && c.buffer == buffer && c.range == range { return c.set } }
+	for &c in slot.constants {
+		if c.set != 0 { continue }
+		alloc := vk.DescriptorSetAllocateInfo{sType = .DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = slot.pool, descriptorSetCount = 1, pSetLayouts = &v.dsl_constants}
+		if vk.AllocateDescriptorSets(v.device, &alloc, &c.set) != .SUCCESS { c.set = 0; return 0 }
+		info := vk.DescriptorBufferInfo{buffer = buffer, range = vk.DeviceSize(range)}
+		write := vk.WriteDescriptorSet{sType = .WRITE_DESCRIPTOR_SET, dstSet = c.set, dstBinding = 0, descriptorCount = 1, descriptorType = .UNIFORM_BUFFER_DYNAMIC, pBufferInfo = &info}
+		vk.UpdateDescriptorSets(v.device, 1, &write, 0, nil)
+		c.buffer, c.range = buffer, range
+		return c.set
+	}
+	return 0
+}
+
+// Binds set 2, the samplers, for a pipeline of `layout`.
+@(private)
+vk_bind_samplers :: proc(v: ^Vk_State, cmd: vk.CommandBuffer, layout: vk.PipelineLayout) {
+	set := v.sampler_set
+	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, layout, 2, 1, &set, 0, nil)
 }
 
 // vk_pipeline_create with the device's objects given: what the pre-warming thread calls (vk_prewarm.odin), which holds copies of
 // them and never the renderer's state.
 @(private)
-vk_pipeline_make :: proc(device: vk.Device, cache: vk.PipelineCache, layout: vk.PipelineLayout, module: vk.ShaderModule, vs, ps: cstring, format: vk.Format, instanced: bool, blend: vk.PipelineColorBlendAttachmentState, depth: Depth_Mode) -> vk.Pipeline {
+vk_pipeline_make :: proc(device: vk.Device, cache: vk.PipelineCache, layout: vk.PipelineLayout, st: Vk_Stages, format: vk.Format, instanced: bool, blend: vk.PipelineColorBlendAttachmentState, depth: Depth_Mode) -> vk.Pipeline {
 	stages := [2]vk.PipelineShaderStageCreateInfo{
-		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.VERTEX}, module = module, pName = vs},
-		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = module, pName = ps},
+		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.VERTEX}, module = st.vs, pName = st.vs_name},
+		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = st.ps, pName = st.ps_name},
 	}
 	attrs: [9]vk.VertexInputAttributeDescription
 	for i in 0 ..< 8 { attrs[i] = {location = u32(i), binding = 0, format = .R32G32B32A32_SFLOAT, offset = u32(i * 16)} }
@@ -1380,7 +1452,7 @@ vk_pipeline_make :: proc(device: vk.Device, cache: vk.PipelineCache, layout: vk.
 	}
 	pipe: vk.Pipeline
 	if res := vk.CreateGraphicsPipelines(device, cache, 1, &info, nil, &pipe); res != .SUCCESS {
-		fmt.eprintfln("render: vulkan: a pipeline (%s, %s) was refused: %v", vs, ps, res)
+		fmt.eprintfln("render: vulkan: a pipeline (%s, %s) was refused: %v", st.vs_name, st.ps_name, res)
 		return 0
 	}
 	return pipe
@@ -1394,28 +1466,28 @@ vk_pipe_find :: proc(list: []Vk_Pipe, key: Vk_Pipe) -> vk.Pipeline {
 
 // What an instanced-quad pipeline is made of: its key in the lists, its module and entry points, its blending.
 @(private)
-vk_instance_spec :: proc(v: ^Vk_State, format: vk.Format, replace, slug, want_dual: bool, depth: Depth_Mode) -> (key: Vk_Pipe, module: vk.ShaderModule, vs, ps: cstring, blend: vk.PipelineColorBlendAttachmentState) {
+vk_instance_spec :: proc(v: ^Vk_State, format: vk.Format, replace, slug, want_dual: bool, depth: Depth_Mode) -> (key: Vk_Pipe, stages: Vk_Stages, blend: vk.PipelineColorBlendAttachmentState) {
 	dual := want_dual && !replace && v.can_dual && (slug || depth != .Opaque)
 	key = Vk_Pipe{format = format, replace = replace, depth = depth, dual = dual}
 	blend = vk_blend_premultiplied()
 	if dual { blend.srcColorBlendFactor, blend.dstColorBlendFactor = .SRC1_COLOR, .ONE_MINUS_SRC1_COLOR }
 	if replace || depth == .Opaque { blend.blendEnable = false }
-	module = v.modules[slug ? (dual ? .Slug_Dual : .Slug) : (dual ? .Rect_Dual : .Rect)]
-	vs = slug ? "vs_slug" : "vs_main"
-	ps = dual ? (slug ? "ps_slug_dual" : "ps_main_dual") : (slug ? "ps_slug" : "ps_main")
+	vs := Shader_Entry.Vs_Slug if slug else .Vs_Main
+	ps := (Shader_Entry.Ps_Slug_Dual if slug else .Ps_Main_Dual) if dual else (Shader_Entry.Ps_Slug if slug else .Ps_Main)
+	stages = vk_stages(v, vs, ps)
 	return
 }
 
-// The instanced-quad pipeline (rect.wgsl; `slug`: slug.wgsl) for a target of `format`; `replace`: no blending (FLAG_BLEND
+// The instanced-quad pipeline (frame.bento: vs_main; `slug`: vs_slug) for a target of `format`; `replace`: no blending (FLAG_BLEND
 // composites write their result); `want_dual`: blended per colour stripe, when the device takes it.
 @(private)
 vk_instance_pipeline :: proc(r: ^Renderer, format: vk.Format, replace, slug, want_dual: bool, depth := Depth_Mode.None) -> vk.Pipeline {
 	v := &r.vk
 	if slug && r.slug.failed { return 0 }
-	key, module, vs, ps, blend := vk_instance_spec(v, format, replace, slug, want_dual, depth)
+	key, stages, blend := vk_instance_spec(v, format, replace, slug, want_dual, depth)
 	list := slug ? &v.slug_pipes : &v.pipes
 	if p := vk_pipe_find(list[:], key); p != 0 { return p }
-	key.pipe = vk_pipeline_create(r, v.pl_main, module, vs, ps, format, true, blend, depth)
+	key.pipe = vk_pipeline_create(r, v.pl_main, stages, format, true, blend, depth)
 	if key.pipe == 0 {
 		if slug { r.slug.failed = true }
 		return 0
@@ -1452,7 +1524,7 @@ vk_fx_pipeline :: proc(r: ^Renderer, format: vk.Format) -> vk.Pipeline {
 	key := Vk_Pipe{format = format}
 	if p := vk_pipe_find(v.fx_pipes[:], key); p != 0 { return p }
 	blend := vk.PipelineColorBlendAttachmentState{colorWriteMask = {.R, .G, .B, .A}}
-	key.pipe = vk_pipeline_create(r, v.pl_fx, v.modules[.Filter], "vs_fx", "ps_fx", format, false, blend)
+	key.pipe = vk_pipeline_create(r, v.pl_fx, vk_stages(v, .Vs_Fx, .Ps_Fx), format, false, blend)
 	if key.pipe != 0 { append(&v.fx_pipes, key) }
 	return key.pipe
 }
@@ -1463,7 +1535,7 @@ vk_mip_pipeline :: proc(r: ^Renderer, format: vk.Format) -> vk.Pipeline {
 	key := Vk_Pipe{format = format}
 	if p := vk_pipe_find(v.mip_pipes[:], key); p != 0 { return p }
 	blend := vk.PipelineColorBlendAttachmentState{colorWriteMask = {.R, .G, .B, .A}}
-	key.pipe = vk_pipeline_create(r, v.pl_mip, v.modules[.Mip], "vs_mip", "ps_mip", format, false, blend)
+	key.pipe = vk_pipeline_create(r, v.pl_mip, vk_stages(v, .Vs_Mip, .Ps_Mip), format, false, blend)
 	if key.pipe != 0 { append(&v.mip_pipes, key) }
 	return key.pipe
 }
@@ -1475,7 +1547,7 @@ vk_copy_pipeline :: proc(r: ^Renderer, format: vk.Format) -> vk.Pipeline {
 	key := Vk_Pipe{format = format}
 	if p := vk_pipe_find(v.copy_pipes[:], key); p != 0 { return p }
 	blend := vk.PipelineColorBlendAttachmentState{colorWriteMask = {.R, .G, .B, .A}}
-	key.pipe = vk_pipeline_create(r, v.pl_mip, v.modules[.Mip], "vs_mip", "ps_copy", format, false, blend)
+	key.pipe = vk_pipeline_create(r, v.pl_mip, vk_stages(v, .Vs_Mip, .Ps_Copy), format, false, blend)
 	if key.pipe != 0 { append(&v.copy_pipes, key) }
 	return key.pipe
 }
@@ -1553,7 +1625,8 @@ vk_release_device :: proc(v: ^Vk_State, textures: []Texture_Data) -> (window: Vk
 		}
 		for m in v.modules { if m != 0 { vk.DestroyShaderModule(v.device, m, nil) } }
 		for l in ([?]vk.PipelineLayout{v.pl_main, v.pl_fx, v.pl_mip}) { if l != 0 { vk.DestroyPipelineLayout(v.device, l, nil) } }
-		for l in ([?]vk.DescriptorSetLayout{v.dsl_tables, v.dsl_textures, v.dsl_fx, v.dsl_mip}) { if l != 0 { vk.DestroyDescriptorSetLayout(v.device, l, nil) } }
+		for l in ([?]vk.DescriptorSetLayout{v.dsl_tables, v.dsl_textures, v.dsl_constants, v.dsl_fx, v.dsl_mip, v.dsl_samplers, v.dsl_empty}) { if l != 0 { vk.DestroyDescriptorSetLayout(v.device, l, nil) } }
+		if v.sampler_pool != 0 { vk.DestroyDescriptorPool(v.device, v.sampler_pool, nil) }
 		for s in ([?]vk.Sampler{v.s_atlas, v.s_img, v.s_wrap}) { if s != 0 { vk.DestroySampler(v.device, s, nil) } }
 		for &s in v.slots {
 			vk_buffer_free(&s.ring)

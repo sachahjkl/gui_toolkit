@@ -17,10 +17,9 @@ Vk_Prewarm :: struct {
 	cache:   vk.PipelineCache,
 	layout:  vk.PipelineLayout,
 	format:  vk.Format,
-	jobs:    [len(VK_DEPTH_WANTS)]Vk_Pipe,   // what to make (key; module, entry points and blending below)
+	jobs:    [len(VK_DEPTH_WANTS)]Vk_Pipe,   // what to make (key; stages and blending below)
 	slug:    [len(VK_DEPTH_WANTS)]bool,
-	module:  [len(VK_DEPTH_WANTS)]vk.ShaderModule,
-	vs, ps:  [len(VK_DEPTH_WANTS)]cstring,
+	stages:  [len(VK_DEPTH_WANTS)]Vk_Stages,
 	blend:   [len(VK_DEPTH_WANTS)]vk.PipelineColorBlendAttachmentState,
 	n:       int,
 	done:    bool,   // atomic: the thread has made them all (a failure leaves its pipe 0)
@@ -36,17 +35,17 @@ vk_prewarm_depth :: proc(r: ^Renderer, format: vk.Format) {
 	for w in VK_DEPTH_WANTS {
 		if w.dual && !v.can_dual { continue }
 		if w.slug && r.slug.failed { continue }
-		key, module, vs, ps, blend := vk_instance_spec(v, format, false, w.slug, w.dual, w.depth)
+		key, stages, blend := vk_instance_spec(v, format, false, w.slug, w.dual, w.depth)
 		list := w.slug ? v.slug_pipes[:] : v.pipes[:]
 		if vk_pipe_find(list, key) != 0 { continue }
-		p.jobs[p.n], p.slug[p.n], p.module[p.n], p.vs[p.n], p.ps[p.n], p.blend[p.n] = key, w.slug, module, vs, ps, blend
+		p.jobs[p.n], p.slug[p.n], p.stages[p.n], p.blend[p.n] = key, w.slug, stages, blend
 		p.n += 1
 	}
 	if p.n == 0 { free(p); return }
 	v.prewarm = p
 	p.worker = thread.create_and_start_with_poly_data(p, proc(p: ^Vk_Prewarm) {
 		for i in 0 ..< p.n {
-			p.jobs[i].pipe = vk_pipeline_make(p.device, p.cache, p.layout, p.module[i], p.vs[i], p.ps[i], p.format, true, p.blend[i], p.jobs[i].depth)
+			p.jobs[i].pipe = vk_pipeline_make(p.device, p.cache, p.layout, p.stages[i], p.format, true, p.blend[i], p.jobs[i].depth)
 		}
 		sync.atomic_store(&p.done, true)
 	})

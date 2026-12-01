@@ -5,7 +5,7 @@ import "core:math"
 import "../font"
 import turn "../turn"
 
-// The certification seal of the licence card, in relief: a medal of 88 units that the shader (licence_card.wgsl, seal_shade)
+// The certification seal of the licence card, in relief: a medal of 88 units that the shader (licence_card.bento, seal_shade)
 // lights with the card's own lights. Both of its textures are LICENCE_SEAL_TEX x LICENCE_SEAL_TEX texels (4 to a unit):
 //
 //  - the relief (seal_normal_map, on a chore): a height field turned into normals, like the card's. From the edge in:

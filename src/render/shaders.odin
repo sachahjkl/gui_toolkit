@@ -5,10 +5,10 @@ import "core:encoding/hex"
 import "core:fmt"
 import "core:strings"
 
-// The shaders are written once, in WGSL (render/*.wgsl), and translated when the toolkit is built by naga (tools/wgsl2hlsl, pinned
-// exactly and by Cargo.lock): the Vulkan backend uses the SPIR-V it writes (render/shaders/*.spv), the Direct3D 11 backend the HLSL
-// it writes (render/shaders/*.hlsl) compiled ahead of time to DXBC (render/shaders/*.dxbc). Both are embedded: compiling the shaders when the renderer starts took
-// about 280 ms of every launch. `odin run tools/shaders` writes the HLSL and the blobs from the WGSL; tests/shaders fails when a
+// The Direct3D 11 backend's shaders are still WGSL (render/*.wgsl), until Direct3D 12 replaces it: naga (tools/wgsl2hlsl, pinned
+// exactly and by Cargo.lock) writes their HLSL (render/shaders/*.hlsl), compiled ahead of time to DXBC (render/shaders/*.dxbc) and
+// embedded: compiling the shaders when the renderer starts took about 280 ms of every launch. The other backends' shaders are
+// Bento (below). On Windows `odin run tools/shaders` writes the HLSL and the DXBC from the WGSL too; tests/shaders fails when a
 // WGSL source changed and the HLSL (its header names the SHA-256 of the sources it came from) or a blob was not written again.
 // -define:RENDER_COMPILE_SHADERS=true compiles the generated HLSL at start-up instead (while experimenting with the compiler flags).
 
@@ -18,11 +18,9 @@ WGSL_RECT :: #load("rect.wgsl", string)
 WGSL_FILTER :: #load("filter.wgsl", string)
 WGSL_SLUG :: #load("slug.wgsl", string)
 WGSL_VIDEO :: #load("video.wgsl", string)
-WGSL_MIP :: #load("mip.wgsl", string)   // Vulkan only: Direct3D 11 has GenerateMips
 WGSL_CANVAS :: #load("canvas.wgsl", string)
 WGSL_DUAL_ENABLE :: #load("dual_enable.wgsl", string)
 WGSL_RECT_DUAL :: #load("rect_dual.wgsl", string)
-WGSL_SLUG_DUAL :: #load("slug_dual.wgsl", string)   // Vulkan only: on Direct3D 11 the text of the atlas has its own (rect_dual.wgsl)
 
 // The Direct3D 11 slots of the resources of the WGSL (group.binding = register): what naga is told when it writes the HLSL, and what
 // the backend binds (bind_main, run_pass, slug_bind_inputs). Samplers: s0 atlas (bilinear), s1 images (trilinear), s2 tiled images.
@@ -139,49 +137,109 @@ SHADERS := [Shader_Id]Shader_Desc{
 	.Rect_Dual_PS = {.Rect_Dual, "rect_dual.hlsl", "ps_main_dual", "ps_5_0", "rect_dual_ps.dxbc", #load("shaders/rect_dual_ps.dxbc")},
 }
 
-// The SPIR-V of the Vulkan backend (vk_*.odin): each module's entry points in one file, render/shaders/<file>, written by
-// tools/shaders with naga (the same pinned translator) from the WGSL of the same pipelines. Beside each, <file>.sha256
-// names the SHA-256 of the WGSL it was written from (spirv_hash): tests/shaders fails when a source changed and the SPIR-V was not
-// written again. No shader compiler runs in a program.
-Spirv_Module :: enum u8 { Rect, Rect_Dual, Slug, Slug_Dual, Filter, Mip, Video }
+// The shaders of the Vulkan and Direct3D 12 backends are Bento (render/*.bento), compiled ahead of time by Shokado
+// (src/md/infrastructure/shaders.md): `odin run tools/shaders` writes render/shaders/<entry>.spv and <entry>.dxil, one blob
+// per entry point (Entry_Desc.blob), and render/shaders/bento.sha256, the SHA-256 of the sources and of Shokado's version they were written from
+// (bento_hash). tests/shaders fails when a source changed and the blobs were not written again. No shader compiler runs in a
+// program.
+SHOKADO_VERSION :: "0.1.0-alpha"
 
-Spirv_Desc :: struct {
-	file:   string,   // render/shaders/<file>
-	spirv:  []u8,     // what is embedded
-	source: string,   // the SHA-256 (hex) of the WGSL it was written from
+// A Bento file: a module others import (`module` names it), or a file of entry points.
+Bento_File :: enum u8 { Rect, Slug, Frame, Filter, Mip, Video, Canvas, App }
+
+Bento_Desc :: struct {
+	path:   string,   // render/<path>
+	module: string,   // the module it declares ("": a file of entry points)
+	text:   string,
 }
 
-SPIRV_MODULES := [Spirv_Module]Spirv_Desc{
-	.Rect      = {"rect.spv", #load("shaders/rect.spv"), #load("shaders/rect.spv.sha256", string)},
-	.Rect_Dual = {"rect_dual.spv", #load("shaders/rect_dual.spv"), #load("shaders/rect_dual.spv.sha256", string)},
-	.Slug      = {"slug.spv", #load("shaders/slug.spv"), #load("shaders/slug.spv.sha256", string)},
-	.Slug_Dual = {"slug_dual.spv", #load("shaders/slug_dual.spv"), #load("shaders/slug_dual.spv.sha256", string)},
-	.Filter    = {"filter.spv", #load("shaders/filter.spv"), #load("shaders/filter.spv.sha256", string)},
-	.Mip       = {"mip.spv", #load("shaders/mip.spv"), #load("shaders/mip.spv.sha256", string)},
-	.Video     = {"video.spv", #load("shaders/video.spv"), #load("shaders/video.spv.sha256", string)},
+BENTO := [Bento_File]Bento_Desc{
+	.Rect   = {"rect.bento", "rect", #load("rect.bento", string)},
+	.Slug   = {"slug.bento", "slug", #load("slug.bento", string)},
+	.Frame  = {"frame.bento", "", #load("frame.bento", string)},
+	.Filter = {"filter.bento", "", #load("filter.bento", string)},
+	.Mip    = {"mip.bento", "", #load("mip.bento", string)},
+	.Video  = {"video.bento", "", #load("video.bento", string)},
+	.Canvas = {"canvas.bento", "", #load("canvas.bento", string)},
+	// the entry point of an application shader: compiled with the program's module `app` (app_shader.odin)
+	.App    = {"app.bento", "", #load("app.bento", string)},
 }
 
-// The WGSL naga reads for a SPIR-V module: the files of the module, each followed by a newline.
-spirv_source :: proc(m: Spirv_Module, allocator := context.allocator) -> string {
-	switch m {
-	case .Rect:      return module_source(.Rect, allocator)
-	case .Rect_Dual: return module_source(.Rect_Dual, allocator)
-	case .Slug:      return module_source(.Slug, allocator)
-	case .Filter:    return module_source(.Filter, allocator)
-	case .Slug_Dual: return strings.concatenate({WGSL_DUAL_ENABLE, "\n", WGSL_RECT, "\n", WGSL_SLUG, "\n", WGSL_SLUG_DUAL, "\n"}, allocator)
-	case .Mip:       return strings.concatenate({WGSL_MIP, "\n"}, allocator)
-	case .Video:     return strings.concatenate({WGSL_VIDEO, "\n"}, allocator)
+// An entry point the backends draw with, and the file it is in.
+Shader_Entry :: enum u8 {
+	Vs_Main, Ps_Main, Ps_Main_Dual, Vs_Slug, Ps_Slug, Ps_Slug_Dual,
+	Vs_Fx, Ps_Fx, Vs_Mip, Ps_Mip, Ps_Copy, Vs_Video, Ps_Video,
+	Vs_Canvas, Ps_Canvas, Vs_Full, Ps_Canvas_Fx,
+}
+
+Entry_Desc :: struct {
+	file:  Bento_File,
+	name:  cstring,   // the entry point's name in the source and in the blobs
+	blob:  string,    // render/shaders/<blob>.spv and .dxil
+	spirv: []u8,      // nil: no backend loads it
+}
+
+SHADER_ENTRIES := [Shader_Entry]Entry_Desc{
+	.Vs_Main      = {.Frame, "vs_main", "vs_main", #load("shaders/vs_main.spv")},
+	.Ps_Main      = {.Frame, "ps_main", "ps_main", #load("shaders/ps_main.spv")},
+	.Ps_Main_Dual = {.Frame, "ps_main_dual", "ps_main_dual", #load("shaders/ps_main_dual.spv")},
+	.Vs_Slug      = {.Frame, "vs_slug", "vs_slug", #load("shaders/vs_slug.spv")},
+	.Ps_Slug      = {.Frame, "ps_slug", "ps_slug", #load("shaders/ps_slug.spv")},
+	.Ps_Slug_Dual = {.Frame, "ps_slug_dual", "ps_slug_dual", #load("shaders/ps_slug_dual.spv")},
+	.Vs_Fx        = {.Filter, "vs_fx", "vs_fx", #load("shaders/vs_fx.spv")},
+	.Ps_Fx        = {.Filter, "ps_fx", "ps_fx", #load("shaders/ps_fx.spv")},
+	.Vs_Mip       = {.Mip, "vs_mip", "vs_mip", #load("shaders/vs_mip.spv")},
+	.Ps_Mip       = {.Mip, "ps_mip", "ps_mip", #load("shaders/ps_mip.spv")},
+	.Ps_Copy      = {.Mip, "ps_copy", "ps_copy", #load("shaders/ps_copy.spv")},
+	.Vs_Video     = {.Video, "vs_video", "vs_video", #load("shaders/vs_video.spv")},
+	.Ps_Video     = {.Video, "ps_video", "ps_video", #load("shaders/ps_video.spv")},
+	// the canvas (canvas.odin) draws on Direct3D 11 only: these are written and checked, and no backend loads them yet
+	.Vs_Canvas    = {.Canvas, "vs_canvas", "vs_canvas", nil},
+	.Ps_Canvas    = {.Canvas, "ps_canvas", "ps_canvas", nil},
+	.Vs_Full      = {.Canvas, "vs_full", "canvas_vs_full", nil},
+	.Ps_Canvas_Fx = {.Canvas, "ps_fx", "canvas_ps_fx", nil},
+}
+
+// The DXIL of the same entry points (render/shaders/<blob>.dxil), embedded on Windows only: the Direct3D 12 backend's.
+when ODIN_OS == .Windows {
+	SHADER_DXIL := [Shader_Entry][]u8{
+		.Vs_Main      = #load("shaders/vs_main.dxil"),
+		.Ps_Main      = #load("shaders/ps_main.dxil"),
+		.Ps_Main_Dual = #load("shaders/ps_main_dual.dxil"),
+		.Vs_Slug      = #load("shaders/vs_slug.dxil"),
+		.Ps_Slug      = #load("shaders/ps_slug.dxil"),
+		.Ps_Slug_Dual = #load("shaders/ps_slug_dual.dxil"),
+		.Vs_Fx        = #load("shaders/vs_fx.dxil"),
+		.Ps_Fx        = #load("shaders/ps_fx.dxil"),
+		.Vs_Mip       = #load("shaders/vs_mip.dxil"),
+		.Ps_Mip       = #load("shaders/ps_mip.dxil"),
+		.Ps_Copy      = #load("shaders/ps_copy.dxil"),
+		.Vs_Video     = #load("shaders/vs_video.dxil"),
+		.Ps_Video     = #load("shaders/ps_video.dxil"),
+		.Vs_Canvas    = nil,
+		.Ps_Canvas    = nil,
+		.Vs_Full      = nil,
+		.Ps_Canvas_Fx = nil,
 	}
-	return ""
 }
 
-// The SHA-256 of a SPIR-V module's WGSL, in hex.
-spirv_hash :: proc(m: Spirv_Module, allocator := context.allocator) -> string {
-	src := spirv_source(m, context.temp_allocator)
-	digest := hash.hash_string(.SHA256, src, context.temp_allocator)
+// What render/shaders/bento.sha256 says: the SHA-256 the blobs were written from.
+BENTO_BLOBS_HASH :: #load("shaders/bento.sha256", string)
+
+// The SHA-256 (hex) of every Bento source of the renderer, in BENTO's order, and of Shokado's version: what the blobs come from.
+bento_hash :: proc(allocator := context.allocator) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, SHOKADO_VERSION)
+	for d in BENTO {
+		strings.write_byte(&b, '\n')
+		strings.write_string(&b, d.path)
+		strings.write_byte(&b, '\n')
+		strings.write_string(&b, d.text)
+	}
+	digest := hash.hash_string(.SHA256, strings.to_string(b), context.temp_allocator)
 	return string(hex.encode(digest, allocator))
 }
 
 // The Direct3D compilation of these shaders (compile_hlsl, shader_compile, shader_code, shader_code_done) lives in
-// shaders_d3d.odin: it names d3d11.IBlob and is built on Windows only. The WGSL sources and the module / shader tables
-// above are shared (the Vulkan backend, tools/shaders and tests/shaders read them).
+// shaders_d3d.odin: it names d3d11.IBlob and is built on Windows only. The tables above are shared (the backends,
+// tools/shaders and tests/shaders read them).

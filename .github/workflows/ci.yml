@@ -1,7 +1,7 @@
 name: CI
 
 # Three kinds of jobs, all in parallel (a push to master gives its verdict in about 6 minutes, 12 at most):
-#   build      CHANGELOG fragments, the examples, the shaders (HLSL from WGSL, DXBC)
+#   build      CHANGELOG fragments, the examples, the shaders (SPIR-V and DXIL from Bento; HLSL from WGSL, DXBC)
 #   tests      every test package (tools/run_tests: D3D11 on WARP), native text, UI Automation, on a desktop of its own
 #   linux      odin check of every package for Linux and Windows, the examples built, the tests (tk ci: Vulkan on lavapipe,
 #              under the validation layer), the backends on a virtual desktop (tk desktop_tests)
@@ -57,7 +57,7 @@ jobs:
             build/naga/wgsl2hlsl.sources
           key: naga-${{ hashFiles('tools/wgsl2hlsl/Cargo.toml', 'tools/wgsl2hlsl/Cargo.lock', 'tools/wgsl2hlsl/src/**', 'tools/tk/**') }}
 
-      - name: "Shaders (WGSL is the source; naga writes the HLSL, compiled to the DXBC the exes embed)"
+      - name: "Shaders (Shokado's SPIR-V and DXIL from the Bento; naga's HLSL, compiled to Direct3D 11's DXBC, from the WGSL)"
         shell: pwsh
         timeout-minutes: 8
         run: |

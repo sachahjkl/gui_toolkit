@@ -51,7 +51,7 @@ tilt moves with the pointer's own events.
 
 ## How it is drawn
 
-- The front and the back are planes (`draw.push_plane`) drawn by the toolkit's application shader `src/ui/licence_card.wgsl`
+- The front and the back are planes (`draw.push_plane`) drawn by the toolkit's application shader `src/ui/licence_card.bento`
   (two passes: the engraving's shade, then the light); the seal is a plane of its own 5 units above the front; the rim of
   the card and the edge of the seal are flat facets, projected and shaded by their orientation. Seen from the front, the
   back is not drawn; seen from behind, the front and the seal are not. At rest the card is drawn straight, with no layer.
@@ -66,9 +66,10 @@ tilt moves with the pointer's own events.
 - The card is an object, not a surface of the theme: it is the same in every finish and every theme. The button under it
   is the theme's.
 
-Direct3D 11 runs the shader from its blob `src/ui/shaders/licence_card.dxbc` and its hash `licence_card.sha256`, which the
-workflow `shaders.yml` writes on Windows after the WGSL changes (or `rect.wgsl` does): see [shaders.md](shaders.md). A blob
-that is missing or stale is refused, and the card is drawn flat.
+The shader runs from its blobs `src/ui/shaders/licence_card.spv` (Vulkan) and `licence_card.dxil` (Direct3D 12) and their
+hash `licence_card.sha256`, which `odin run tools/shaders -- app licence_card src/ui/licence_card.bento src/ui/shaders` writes
+after the Bento changes (or `rect.bento` does): see [shaders.md](shaders.md). A stale blob is refused, and the card is drawn
+flat; Direct3D 11 draws it flat too (no application shader there).
 
 ## For a test or a tool
 

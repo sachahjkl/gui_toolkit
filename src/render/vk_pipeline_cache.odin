@@ -48,7 +48,7 @@ vk_cache_dir :: proc(allocator := context.allocator) -> string {
 @(private)
 vk_cache_path :: proc(dir: string, props: ^vk.PhysicalDeviceProperties, allocator := context.allocator) -> string {
 	sources := strings.builder_make(context.temp_allocator)
-	for desc in SPIRV_MODULES { strings.write_string(&sources, desc.source) }
+	strings.write_string(&sources, BENTO_BLOBS_HASH)
 	digest := hash.hash_string(.SHA256, strings.to_string(sources), context.temp_allocator)
 	shaders := string(hex.encode(digest[:8], context.temp_allocator))
 	uuid := string(hex.encode(props.pipelineCacheUUID[:], context.temp_allocator))

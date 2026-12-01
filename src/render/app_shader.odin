@@ -6,24 +6,16 @@ import "core:strings"
 import "vendor:directx/d3d11"
 import vk "vendor:vulkan"
 
-// Application shaders: a fragment function the application writes in WGSL, drawn over a rounded rectangle by draw.app_shader (see
-// docs/shaders.md). The module is rect.wgsl + app.wgsl + the application's WGSL: the vertex stage, the transforms, the clips and the
-// corner shapes are the renderer's own, the application only supplies `fn app_shade(a: AppIn) -> vec4<f32>`. Both backends take
-// the module compiled when the program is built, from the same WGSL: Vulkan as SPIR-V written by naga, Direct3D 11 as DXBC written by
-// naga and the HLSL compiler (`odin run tools/shaders -- app <name> <file.wgsl> <dir>`); the toolkit checks the SHA-256 of the module
-// against the one the blob was built from, so a blob that is stale (the application's WGSL or the toolkit's rect.wgsl
-// changed) is refused with a message instead of drawing garbage. The vertex shader of the D3D11 pipeline is the renderer's.
+// Application shaders: a fragment function the application writes in Bento, drawn over a rounded rectangle by draw.app_shader
+// (docs/shaders.md). The application's module `app` exports `shade`; it is compiled against the renderer's module `rect` and linked
+// with the renderer's entry point app.bento (ps_app), when the program is built (`odin run tools/shaders -- app <name> <file.bento>
+// <dir>`): SPIR-V for Vulkan, DXIL for Direct3D 12. The vertex stage, the transforms, the clips and the corner shapes are the
+// renderer's own (vs_main). The toolkit checks the SHA-256 of the sources against the one the blobs were built from, so a blob
+// that is stale (the application's source, the toolkit's rect.bento or app.bento, or Shokado changed) is refused with a message
+// instead of drawing garbage. Direct3D 11 draws no application shader (its shaders are the WGSL of the renderer only): a
+// program's fallback draws instead.
 
-WGSL_APP :: #load("app.wgsl", string)
-
-// group.binding = register of the resources of an application module (rect.wgsl's, then group 2): the parameters t13, the textures t14..t17.
-APP_BINDINGS :: []string{
-	"0.0=b0", "0.1=b2", "0.2=t2", "0.3=t3", "0.4=t4", "0.5=t6", "0.6=t7", "0.7=t8", "0.8=t9", "0.9=t10",
-	"0.10=s0", "0.11=s1", "0.12=s2", "1.0=t0", "1.1=t1", "1.2=t5",
-	"2.0=t13", "2.1=t14", "2.2=t15", "2.3=t16", "2.4=t17",
-}
 APP_PS_ENTRY :: "ps_app"
-APP_PARAMS_REGISTER :: 13
 
 KIND_APP :: 6   // a Rect_Inst drawn by an application shader (Batch.app says which; the instance's `aux` is the first vec4 of its parameters)
 
@@ -41,11 +33,11 @@ App_Blend :: enum u8 {
 App_Shader :: distinct int
 
 App_Shader_Desc :: struct {
-	name: string,    // for messages
-	wgsl: string,    // the application's part of the module (defines app_shade); must stay valid as long as the shader lives
-	dxbc: []u8,      // Direct3D 11: the pixel shader (ps_app) compiled from app_module_source(wgsl); must stay valid too
-	spirv: []u8,     // Vulkan: the module (vs_main, ps_app) written from app_module_source(wgsl) by naga; must stay valid too
-	hash: string,    // the SHA-256 of that source, as written next to the blobs (checked against the wgsl)
+	name:  string,   // for messages
+	bento: string,   // the application's module `app` (exports shade); must stay valid as long as the shader lives
+	spirv: []u8,     // Vulkan: ps_app, written by tools/shaders from app_module_source(bento); must stay valid too
+	dxil:  []u8,     // Direct3D 12: the same entry point; must stay valid too
+	hash:  string,   // the SHA-256 of that source, as written next to the blobs (checked against the bento)
 }
 
 // One draw of an application shader: Batch.app indexes Frame_Data.apps (+ 1). The batch is a single instance (KIND_APP).
@@ -58,9 +50,9 @@ App_Draw :: struct {
 @(private)
 App_Shader_Data :: struct {
 	name:   string,   // cloned
-	wgsl:   string,
-	dxbc:   []u8,
+	bento:  string,
 	spirv:  []u8,
+	dxil:   []u8,
 	hash:   string,
 	ps:     ^d3d11.IPixelShader,
 	vk_module: vk.ShaderModule,
@@ -68,19 +60,20 @@ App_Shader_Data :: struct {
 	live:   bool,
 }
 
-// The WGSL of an application module as naga reads it.
-app_module_source :: proc(app_wgsl: string, allocator := context.allocator) -> string {
+// What an application shader's blobs are written from: Shokado's version, the toolkit's rect.bento and app.bento, the
+// application's module.
+app_module_source :: proc(app_bento: string, allocator := context.allocator) -> string {
 	b := make([dynamic]u8, allocator)
-	for s in ([]string{WGSL_RECT, WGSL_APP, app_wgsl}) {
+	for s in ([]string{SHOKADO_VERSION, BENTO[.Rect].text, BENTO[.App].text, app_bento}) {
 		append(&b, s)
 		append(&b, '\n')
 	}
 	return string(b[:])
 }
 
-// The SHA-256 of app_module_source(app_wgsl), in hex: what the blob of the shader records.
-app_module_hash :: proc(app_wgsl: string, allocator := context.allocator) -> string {
-	src := app_module_source(app_wgsl, context.temp_allocator)
+// The SHA-256 of app_module_source(app_bento), in hex: what the blobs of the shader record.
+app_module_hash :: proc(app_bento: string, allocator := context.allocator) -> string {
+	src := app_module_source(app_bento, context.temp_allocator)
 	digest := hash.hash_string(.SHA256, src, context.temp_allocator)
 	return string(hex.encode(digest, allocator))
 }
@@ -88,7 +81,7 @@ app_module_hash :: proc(app_wgsl: string, allocator := context.allocator) -> str
 // Registers an application shader. 0 when it cannot be had: the blob is missing, was built from other sources, or is refused by the device. Callers fall back to a drawing
 // of their own then (draw.app_shader draws nothing for shader 0 and says so).
 create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
-	d := App_Shader_Data{name = strings.clone(desc.name), wgsl = desc.wgsl, dxbc = desc.dxbc, spirv = desc.spirv, hash = desc.hash}
+	d := App_Shader_Data{name = strings.clone(desc.name), bento = desc.bento, spirv = desc.spirv, dxil = desc.dxil, hash = desc.hash}
 	ok: bool
 	// (the CPU stage has no device: its end makes it)
 	when USE_VULKAN { ok = cpu_stage_active(r) || vk_app_shader_make(r, &d) } else { ok = cpu_stage_active(r) || d3d_app_shader_make(r, &d, desc.hash) }
@@ -140,4 +133,4 @@ app_shader_get :: proc(r: ^Renderer, s: App_Shader) -> ^App_Shader_Data {
 	return &r.apps[int(s)]
 }
 
-// The Direct3D 11 side (d3d_app_* and compile_app_hlsl) is in app_shader_d3d.odin (Windows only).
+// The Direct3D 11 side (d3d_app_*) is in app_shader_d3d.odin (Windows only).

@@ -496,10 +496,9 @@ vk_draw_to_swap :: proc(r: ^Renderer) {
 		vk.CmdBeginRendering(cmd, &info)
 		vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
 		src := vk.DescriptorImageInfo{imageView = v.frame.view, imageLayout = .GENERAL}
-		samp := vk.DescriptorImageInfo{sampler = v.s_img}
-		writes := [2]vk.WriteDescriptorSet{vk_image_write(0, &src), vk_sampler_write(1, &samp)}
-		vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, v.pl_mip, 0, len(writes), raw_data(writes[:]))
-		viewport := vk.Viewport{width = f32(extent.width), height = f32(extent.height), maxDepth = 1}
+		write := vk_image_write(0, &src)
+		vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, v.pl_mip, 1, 1, &write)   // (ps_copy loads its texels: no sampler)
+		viewport := vk_viewport(int(extent.width), int(extent.height))
 		scissor := vk.Rect2D{extent = extent}
 		vk.CmdSetViewport(cmd, 0, 1, &viewport)
 		vk.CmdSetScissor(cmd, 0, 1, &scissor)

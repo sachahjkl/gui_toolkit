@@ -47,6 +47,30 @@
       '';
     };
 
+    # Shokado, the shader compiler (src/md/infrastructure/shaders.md): bto-c, skd-link and skd-llc on PATH, and the standard
+    # library's bytecode in share/shokado (the shell's SHOKADO_STD). One C library with no dependencies, built from its source
+    # release; tools/tk fetch_shokado pins the same release's Windows build.
+    # (PIN_GLIBC: the release build pins glibc's symbol versions with a Python script, for binaries that run on any
+    # distribution; a Nix build runs on its own glibc.)
+    shokado = pkgs.stdenv.mkDerivation {
+      pname = "shokado";
+      version = "0.1.0-alpha";
+      src = pkgs.fetchFromGitHub {
+        owner = "shokado";
+        repo = "shokado";
+        rev = "0.1.0-alpha";
+        hash = "sha256-IxhxzMkg2C14SkWewXKm2UJGTkAOFkrQe2LqRiq/nuk=";
+      };
+      makeFlags = ["RELEASE=1" "PIN_GLIBC=true"];
+      buildFlags = ["bin"];
+      enableParallelBuilding = true;
+      installPhase = ''
+        mkdir -p $out/bin $out/share/shokado
+        for t in bto-c skd-link skd-llc skd-dis skd-val; do install -m 755 .build/release/bin/$t $out/bin/; done
+        install -m 644 .build/release/std.sbc COPYRIGHT VERSION $out/share/shokado/
+      '';
+    };
+
     # What the examples and the tests open with dlopen.
     runtime = with pkgs; [
       vulkan-loader
@@ -92,7 +116,7 @@
     };
   in {
     packages.${system} = {
-      inherit odin;
+      inherit odin shokado;
       # the fonts the tests find, whatever the machine has (CI: FONTCONFIG_FILE=$(nix build .#test-fonts ...)): the text and
       # the color glyphs' tests look for these
       test-fonts = pkgs.makeFontsConf {fontDirectories = with pkgs; [dejavu_fonts noto-fonts-color-emoji];};
@@ -105,7 +129,7 @@
       # loads the shell's glibc through LD_LIBRARY_PATH and stops)
       # (libwebp: cwebp, which tk screenshots and tk site_build make the site's pictures light with)
       # (patchelf: tk file_picker_package gives the Linux release's binary the system's interpreter)
-      packages = [odin] ++ (with pkgs; [cargo rustc dbus curl libwebp patchelf]) ++ desktops ++ preCommitCheck.enabledPackages;
+      packages = [odin shokado] ++ (with pkgs; [cargo rustc dbus curl libwebp patchelf]) ++ desktops ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       # (nix develop clears LD_LIBRARY_PATH when it is an attribute)
       shellHook =
@@ -116,6 +140,8 @@
           # TOOLKIT_VULKAN_VALIDATION=1; tools/run_tests and tk desktop_tests set both)
           export TOOLKIT_TEST_LAVAPIPE=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
           export VK_ADD_LAYER_PATH=${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d
+          # (the bytecode of Bento's standard library, which tools/shaders links every shader with)
+          export SHOKADO_STD=${shokado}/share/shokado/std.sbc
           export XORG_MODULES=${pkgs.xf86-video-dummy}/lib/xorg/modules,${pkgs.xorg-server}/lib/xorg/modules
         '';
     };

@@ -35,7 +35,7 @@ a_device_made_early_goes_to_the_init_of_its_kind :: proc(t: ^testing.T) {
 		// the device's thread made the shaders, the first frame's two pipelines in a window's frame format (linear light), then
 		// the window's depth pass's
 		v := &preload.held.vk
-		testing.expect(t, v.pl_main != 0 && v.modules[.Rect] != 0, "the shaders made early")
+		testing.expect(t, v.pl_main != 0 && v.modules[.Ps_Main] != 0, "the shaders made early")
 		testing.expect(t, len(v.pipes) >= 1 && v.pipes[0].format == .B8G8R8A8_SRGB && v.pipes[0].depth == .None && len(v.slug_pipes) >= 1 && v.slug_pipes[0].depth == .None, "the first frame's pipelines made first")
 		testing.expect(t, vk_depth_pipelines(&preload.held, .B8G8R8A8_SRGB, false), "the depth pass's pipelines made")
 	}

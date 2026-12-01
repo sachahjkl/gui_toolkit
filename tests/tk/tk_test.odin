@@ -35,6 +35,8 @@ the_command_line :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, line({"fetch_emoji", "-dest:build/x", "-unicode"}), "")
 	testing.expect_value(t, line({"ppm_diff", "a.ppm", "b.ppm", "-tolerance:5"}), "")
+	testing.expect_value(t, line({"fetch_shokado", "-dest:build/x"}), "")
+	testing.expect_value(t, line({"fetch_d3d12", "-dest:build/x", "-check"}), "")
 	testing.expect_value(t, line({"crash_symbolize", "crash-20261113-170300-1.txt", "build/x-5F00000012345.map"}), "")
 	testing.expect(t, line({"crash_symbolize", "crash-20261113-170300-1.txt"}) != "", "a report and its symbols")
 	testing.expect_value(t, line({"demos", "-out:build/demos"}), "")
@@ -145,6 +147,27 @@ a_font_without_its_svg_table :: proc(t: ^testing.T) {
 	testing.expect_value(t, why, "no SVG  table in the source font")
 	_, why = tk.strip_table(src[:20], "SVG ", context.temp_allocator)
 	testing.expect(t, why != "", "a directory cut short is refused")
+}
+
+// The Direct3D 12 runtime of fetch_d3d12: versions with Shader Model 6.9 (the DXIL Shokado writes), and a folder is the pinned
+// runtime only with every file in its place and with its SHA-256.
+@(test)
+the_d3d12_runtime :: proc(t: ^testing.T) {
+	testing.expect(t, tk.AGILITY_SDK_VERSION >= tk.AGILITY_MIN_SDK_VERSION, "Agility SDK 1.619 or later: Shader Model 6.9")
+	testing.expect(t, strings.has_prefix(tk.AGILITY_VERSION, fmt.tprintf("1.%d.", tk.AGILITY_SDK_VERSION)), "D3D12SDKVersion is the package's minor version")
+	testing.expect(t, tk.version_at_least(tk.WARP_VERSION, tk.WARP_MIN_VERSION), "WARP 1.0.18 or later: Shader Model 6.9")
+	testing.expect(t, tk.version_at_least("1.0.18", "1.0.18") && tk.version_at_least("1.1", "1.0.23") && !tk.version_at_least("1.0.9", "1.0.18"))
+	for f in tk.AGILITY_FILES { testing.expectf(t, strings.contains(tk.AGILITY_NUPKG.name, tk.AGILITY_VERSION) && len(f.sha256) == 64, "%s pinned", f.name) }
+	for f in tk.WARP_FILES { testing.expectf(t, strings.contains(tk.WARP_NUPKG.name, tk.WARP_VERSION) && len(f.sha256) == 64, "%s pinned", f.name) }
+
+	dir := testkit.temp_folder(t, "tk-d3d12")
+	why := tk.d3d12_runtime_check(dir)
+	testing.expectf(t, strings.contains(why, "D3D12Core.dll is missing"), "an empty folder: %s", why)
+	_ = os.make_directory_all(fmt.tprintf("%s/D3D12", dir))
+	for f in tk.AGILITY_FILES { write(fmt.tprintf("%s/D3D12/%s", dir, f.name), transmute([]byte)f.name) }
+	why = tk.d3d12_runtime_check(dir)
+	testing.expectf(t, strings.contains(why, "D3D12Core.dll is not the pinned one"), "another file of that name: %s", why)
+	testing.expect(t, tk.fetch_d3d12(dir, check = true) != "", "-check downloads nothing and says why")
 }
 
 @(test)

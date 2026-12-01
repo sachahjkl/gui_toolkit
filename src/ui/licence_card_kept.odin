@@ -43,22 +43,13 @@ Kept_Entry :: struct {
 	used:    u64,             // draw.Context.frame_no of the last draw that asked for it
 }
 
-// The shader's module, its Direct3D 11 and Vulkan blobs and their hash (`odin run tools/shaders -- app licence_card
-// src/ui/licence_card.wgsl src/ui/shaders`; the DXBC on Windows, by .github/workflows/shaders.yml). Before a blob exists, or
-// stale, create_app_shader refuses on its backend and the card is drawn flat.
-@(private) LICENCE_CARD_WGSL :: #load("licence_card.wgsl", string)
-when #exists("shaders/licence_card.dxbc") && #exists("shaders/licence_card.sha256") {
-	@(private) LICENCE_CARD_DXBC :: #load("shaders/licence_card.dxbc")
-	@(private) LICENCE_CARD_HASH :: #load("shaders/licence_card.sha256", string)
-} else {
-	@(private) LICENCE_CARD_DXBC :: []u8{}
-	@(private) LICENCE_CARD_HASH :: ""
-}
-when #exists("shaders/licence_card.spv") {
-	@(private) LICENCE_CARD_SPIRV :: #load("shaders/licence_card.spv")
-} else {
-	@(private) LICENCE_CARD_SPIRV :: []u8{}
-}
+// The shader's module, its SPIR-V and DXIL and their hash (`odin run tools/shaders -- app licence_card src/ui/licence_card.bento
+// src/ui/shaders`). A stale blob is refused by create_app_shader, and the card is drawn flat (Direct3D 11 draws no application
+// shader: flat too).
+@(private) LICENCE_CARD_BENTO :: #load("licence_card.bento", string)
+@(private) LICENCE_CARD_SPIRV :: #load("shaders/licence_card.spv")
+@(private) LICENCE_CARD_DXIL :: #load("shaders/licence_card.dxil")
+@(private) LICENCE_CARD_HASH :: #load("shaders/licence_card.sha256", string)
 
 @(private)
 Kept :: struct {
@@ -90,7 +81,7 @@ kept_sync :: proc(r: ^render.Renderer) -> render.App_Shader {
 		clear(&kept.entries)
 		if kept.entries == nil { kept.entries = make([dynamic]Kept_Entry, runtime.heap_allocator()) }
 		kept.renderer, kept.device, kept.epoch = id, r.device_generation, kept.epoch + 1
-		kept.shader = render.create_app_shader(r, {name = "licence-card", wgsl = LICENCE_CARD_WGSL, dxbc = LICENCE_CARD_DXBC, spirv = LICENCE_CARD_SPIRV, hash = LICENCE_CARD_HASH})
+		kept.shader = render.create_app_shader(r, {name = "licence-card", bento = LICENCE_CARD_BENTO, spirv = LICENCE_CARD_SPIRV, dxil = LICENCE_CARD_DXIL, hash = LICENCE_CARD_HASH})
 	}
 	if kept.device != r.device_generation {
 		// (the renderer made the shader and the textures again under the same handles: their contents are gone)

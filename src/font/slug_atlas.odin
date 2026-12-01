@@ -291,7 +291,7 @@ slug_atlas_sync_gen_locked :: proc(a: ^Atlas) {
 }
 
 ////////////////////////////////
-// CPU port of SlugRender (src/render/slug.wgsl and src/render/slug_dual.wgsl)
+// CPU port of SlugRender (src/render/slug.bento and src/render/frame.bento's ps_slug_dual)
 
 @(private)
 slug_atlas_root_code :: #force_inline proc "contextless" (y1, y2, y3: f32) -> u32 {

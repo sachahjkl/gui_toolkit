@@ -3,14 +3,16 @@ package render
 import "core:fmt"
 import vk "vendor:vulkan"
 
-// Application shaders on the Vulkan backend (app_shader.odin): the module is the SPIR-V of rect.wgsl + app.wgsl + the
-// application's WGSL, written ahead of time by naga (`odin run tools/shaders -- app <name> <file.wgsl> <dir>`: <name>.spv), and
-// refused when the SHA-256 of that source is not the one it was written from. The vertex stage is rect.wgsl's vs_main, the
-// fragment stage ps_app. The layout is the frame's two sets and group 2: the parameters' table and four textures, a descriptor
-// set of the slot's app pool for each draw (group 1 is already the one push set a layout may have). One pipeline per target
-// format, blend mode and depth mode, made when first drawn.
+// Application shaders on the Vulkan backend (app_shader.odin): the fragment stage is the SPIR-V of ps_app (app.bento linked with
+// the application's module `app`), written ahead of time by Shokado (`odin run tools/shaders -- app <name> <file.bento> <dir>`:
+// <name>.spv), and refused when the SHA-256 of its sources is not the one it was written from; the vertex stage is the frame's
+// vs_main. The layout is Shokado's numbering of app.bento: set 0 the frame's tables and the parameters (binding 10, storage(8)),
+// a descriptor set of the slot's app pool for each draw; set 1 the four textures (bindings 5 to 8, texture(5..8)), pushed;
+// set 2 the samplers. One pipeline per target format, blend mode and depth mode, made when first drawn.
 
 @(private) VK_APP_SETS_PER_SLOT :: 256   // app draws one slot holds; past them a draw is skipped (said once)
+@(private) VK_APP_PARAMS_BINDING :: VK_TABLES_BINDINGS   // storage(8) of app.bento: set 0, after the frame's two constant buffers and eight tables
+@(private) VK_APP_FIRST_TEXTURE :: 5                      // texture(5..8) of app.bento: set 1
 
 @(private)
 Vk_App_Pipe :: struct {
@@ -20,27 +22,32 @@ Vk_App_Pipe :: struct {
 	pipe:   vk.Pipeline,
 }
 
-// The layout of group 2 and of an app pipeline, made with the first application shader.
+// The layouts of sets 0 and 1 and of an app pipeline, made with the first application shader.
 @(private)
 vk_app_layout :: proc(r: ^Renderer) -> bool {
 	v := &r.vk
 	if v.pl_app != 0 { return true }
 	F :: vk.ShaderStageFlags{.FRAGMENT}
-	bindings := [1 + MAX_APP_TEXTURES]vk.DescriptorSetLayoutBinding{
-		{binding = 0, descriptorType = .STORAGE_BUFFER, descriptorCount = 1, stageFlags = F},
-		{binding = 1, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
-		{binding = 2, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
-		{binding = 3, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
-		{binding = 4, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
+	VF :: vk.ShaderStageFlags{.VERTEX, .FRAGMENT}
+	tables: [VK_TABLES_BINDINGS + 1]vk.DescriptorSetLayoutBinding
+	for i in 0 ..< VK_TABLES_BINDINGS {
+		tables[i] = {binding = u32(i), descriptorType = i < 2 ? .UNIFORM_BUFFER_DYNAMIC : .STORAGE_BUFFER, descriptorCount = 1, stageFlags = VF}
 	}
-	info := vk.DescriptorSetLayoutCreateInfo{sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = len(bindings), pBindings = raw_data(bindings[:])}
+	tables[VK_TABLES_BINDINGS] = {binding = VK_APP_PARAMS_BINDING, descriptorType = .STORAGE_BUFFER, descriptorCount = 1, stageFlags = F}
+	info := vk.DescriptorSetLayoutCreateInfo{sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = len(tables), pBindings = raw_data(tables[:])}
 	if vk.CreateDescriptorSetLayout(v.device, &info, nil, &v.dsl_app) != .SUCCESS { v.dsl_app = 0; return false }
-	sets := [3]vk.DescriptorSetLayout{v.dsl_tables, v.dsl_textures, v.dsl_app}
+	textures: [MAX_APP_TEXTURES]vk.DescriptorSetLayoutBinding
+	for k in 0 ..< MAX_APP_TEXTURES {
+		textures[k] = {binding = u32(VK_APP_FIRST_TEXTURE + k), descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F}
+	}
+	tinfo := vk.DescriptorSetLayoutCreateInfo{sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, flags = {.PUSH_DESCRIPTOR_KHR}, bindingCount = len(textures), pBindings = raw_data(textures[:])}
+	if vk.CreateDescriptorSetLayout(v.device, &tinfo, nil, &v.dsl_app_textures) != .SUCCESS { v.dsl_app_textures = 0; return false }
+	sets := [3]vk.DescriptorSetLayout{v.dsl_app, v.dsl_app_textures, v.dsl_samplers}
 	pl := vk.PipelineLayoutCreateInfo{sType = .PIPELINE_LAYOUT_CREATE_INFO, setLayoutCount = len(sets), pSetLayouts = raw_data(sets[:])}
 	if vk.CreatePipelineLayout(v.device, &pl, nil, &v.pl_app) != .SUCCESS { v.pl_app = 0; return false }
 	sizes := [2]vk.DescriptorPoolSize{
-		{type = .STORAGE_BUFFER, descriptorCount = VK_APP_SETS_PER_SLOT},
-		{type = .SAMPLED_IMAGE, descriptorCount = MAX_APP_TEXTURES * VK_APP_SETS_PER_SLOT},
+		{type = .UNIFORM_BUFFER_DYNAMIC, descriptorCount = 2 * VK_APP_SETS_PER_SLOT},
+		{type = .STORAGE_BUFFER, descriptorCount = (VK_TABLES_BINDINGS - 1) * VK_APP_SETS_PER_SLOT},
 	}
 	for &s in v.slots {
 		dp := vk.DescriptorPoolCreateInfo{sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = VK_APP_SETS_PER_SLOT, poolSizeCount = len(sizes), pPoolSizes = raw_data(sizes[:])}
@@ -49,13 +56,14 @@ vk_app_layout :: proc(r: ^Renderer) -> bool {
 	return true
 }
 
-// The layout, the pools of group 2 (the device idle, or going).
+// The layouts, the pools of set 0 (the device idle, or going).
 @(private)
 vk_app_layout_release :: proc(v: ^Vk_State) {
 	if v.device == nil { return }
 	for &s in v.slots { if s.app_pool != 0 { vk.DestroyDescriptorPool(v.device, s.app_pool, nil); s.app_pool = 0 } }
 	if v.pl_app != 0 { vk.DestroyPipelineLayout(v.device, v.pl_app, nil); v.pl_app = 0 }
 	if v.dsl_app != 0 { vk.DestroyDescriptorSetLayout(v.device, v.dsl_app, nil); v.dsl_app = 0 }
+	if v.dsl_app_textures != 0 { vk.DestroyDescriptorSetLayout(v.device, v.dsl_app_textures, nil); v.dsl_app_textures = 0 }
 }
 
 @(private)
@@ -63,10 +71,10 @@ vk_app_shader_make :: proc(r: ^Renderer, d: ^App_Shader_Data) -> bool {
 	v := &r.vk
 	if v.device == nil { return false }
 	if len(d.spirv) == 0 || len(d.spirv) % 4 != 0 {
-		fmt.eprintfln("render: app shader %s: no SPIR-V (odin run tools/shaders -- app %s <file.wgsl> <dir>)", d.name, d.name)
+		fmt.eprintfln("render: app shader %s: no SPIR-V (odin run tools/shaders -- app %s <file.bento> <dir>)", d.name, d.name)
 		return false
 	}
-	if d.hash != app_module_hash(d.wgsl, context.temp_allocator) {
+	if d.hash != app_module_hash(d.bento, context.temp_allocator) {
 		fmt.eprintfln("render: app shader %s: its SPIR-V was written from other sources (run tools/shaders app again)", d.name)
 		return false
 	}
@@ -132,7 +140,8 @@ vk_app_pipeline :: proc(r: ^Renderer, d: ^App_Shader_Data, format: vk.Format, mo
 	// (an app draw writes no depth: inside a pass with depth it is tested, as a translucent draw is)
 	depth := pass_depth == .None ? Depth_Mode.None : Depth_Mode.Translucent
 	for p in d.vk_pipes { if p.format == format && p.blend == mode && p.depth == depth { return p.pipe } }
-	pipe := vk_pipeline_create(r, v.pl_app, d.vk_module, "vs_main", APP_PS_ENTRY, format, true, vk_app_blend(mode), depth)
+	stages := Vk_Stages{v.modules[.Vs_Main], d.vk_module, SHADER_ENTRIES[.Vs_Main].name, APP_PS_ENTRY}
+	pipe := vk_pipeline_create(r, v.pl_app, stages, format, true, vk_app_blend(mode), depth)
 	if pipe == 0 {
 		// the module passed, the pipeline did not: the shader is given up, it draws nothing (app_shader_ready says so)
 		fmt.eprintfln("render: app shader %s: the pipeline was refused, the shader is given up", d.name)
@@ -145,8 +154,8 @@ vk_app_pipeline :: proc(r: ^Renderer, d: ^App_Shader_Data, format: vk.Format, mo
 
 when USE_VULKAN {
 
-// Draws the instance of an application batch. Groups 0 and 1 are the frame's (walk_bind): they stay bound, the layouts agreeing
-// on them.
+// Draws the instance of an application batch. Its sets are its own (the layouts differ from the frame's at set 0): the next batch
+// of the frame binds the frame's again.
 @(private)
 vk_draw_app :: proc(r: ^Renderer, s: ^Vk_Submit, b: Batch) {
 	f := s.f
@@ -166,18 +175,32 @@ vk_draw_app :: proc(r: ^Renderer, s: ^Vk_Submit, b: Batch) {
 	alloc := vk.DescriptorSetAllocateInfo{sType = .DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = slot.app_pool, descriptorSetCount = 1, pSetLayouts = &v.dsl_app}
 	if vk.AllocateDescriptorSets(v.device, &alloc, &set) != .SUCCESS { return }
 	slot.app_sets += 1
-	params := s.app_params
-	images: [MAX_APP_TEXTURES]vk.DescriptorImageInfo
-	writes: [1 + MAX_APP_TEXTURES]vk.WriteDescriptorSet
-	writes[0] = {sType = .WRITE_DESCRIPTOR_SET, dstSet = set, dstBinding = 0, descriptorCount = 1, descriptorType = .STORAGE_BUFFER, pBufferInfo = &params}
-	for t, k in a.textures {
-		images[k] = {imageView = vk_tex_view(r, t, v.dummy_rgba.view), imageLayout = .GENERAL}
-		writes[1 + k] = {sType = .WRITE_DESCRIPTOR_SET, dstSet = set, dstBinding = u32(1 + k), descriptorCount = 1, descriptorType = .SAMPLED_IMAGE, pImageInfo = &images[k]}
+	buffers: [VK_TABLES_BINDINGS + 1]vk.DescriptorBufferInfo
+	copy(buffers[:], s.tables[:])
+	buffers[VK_TABLES_BINDINGS] = s.app_params
+	writes: [VK_TABLES_BINDINGS + 1]vk.WriteDescriptorSet
+	for i in 0 ..< len(writes) {
+		writes[i] = {
+			sType = .WRITE_DESCRIPTOR_SET, dstSet = set, dstBinding = u32(i), descriptorCount = 1,
+			descriptorType = i < 2 ? .UNIFORM_BUFFER_DYNAMIC : .STORAGE_BUFFER, pBufferInfo = &buffers[i],
+		}
 	}
 	vk.UpdateDescriptorSets(v.device, len(writes), raw_data(writes[:]), 0, nil)
 	if pipe != s.bound_pipe { s.bound_pipe = pipe; vk.CmdBindPipeline(s.cmd, .GRAPHICS, pipe) }
-	vk.CmdBindDescriptorSets(s.cmd, .GRAPHICS, v.pl_app, 2, 1, &set, 0, nil)
+	// (walk_bind wrote the batch's replay constants: the same offsets as the frame's set)
+	offs := [2]u32{s.g_off, s.replay_off[b.replay]}
+	vk.CmdBindDescriptorSets(s.cmd, .GRAPHICS, v.pl_app, 0, 1, &set, 2, raw_data(offs[:]))
+	images: [MAX_APP_TEXTURES]vk.DescriptorImageInfo
+	tex_writes: [MAX_APP_TEXTURES]vk.WriteDescriptorSet
+	for t, k in a.textures {
+		images[k] = {imageView = vk_tex_view(r, t, v.dummy_rgba.view), imageLayout = .GENERAL}
+		tex_writes[k] = vk_image_write(u32(VK_APP_FIRST_TEXTURE + k), &images[k])
+	}
+	vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_app, 1, len(tex_writes), raw_data(tex_writes[:]))
+	vk_bind_samplers(v, s.cmd, v.pl_app)
 	walk_draw_instances(r, s, b.first, 1)
+	// (the frame's sets again for the next batch)
+	s.bound_replay, s.bound_tex, s.bound_image, s.bound_backdrop = -1, -1, -1, -1
 }
 
 }   // when USE_VULKAN

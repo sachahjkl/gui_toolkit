@@ -6,7 +6,7 @@ import "core:thread"
 import turn "../turn"
 
 // The CPU rasteriser of the CPU stage (cpu_stage.odin, src/md/infrastructure/cpu-first-frames.md): a frame's instances
-// drawn as rect.wgsl's ps_main and slug.wgsl's ps_slug / ps_slug_dual draw them, pixel for pixel, with the same formulas.
+// drawn as frame.bento's ps_main, ps_slug and ps_slug_dual draw them, pixel for pixel, with the same formulas.
 // The frame is kept premultiplied in f32, in the target's values (linear light or sRGB), and blended as the pipelines
 // blend (SrcAlpha, OneMinusSrcAlpha; per channel for text with colour stripes).
 // What it does not draw (layers, filter passes, blend modes, planes, pictures, application shaders) leaves the frame
@@ -32,14 +32,14 @@ cr_invert :: proc "contextless" (m: Cr_Mat) -> (Cr_Mat, bool) {
 	return {a, b, c, d, -(a * m.e + c * m.f), -(b * m.e + d * m.f)}, true
 }
 
-// What every pixel of a frame reads: rect.wgsl's Globals.
+// What every pixel of a frame reads: rect.bento's Globals.
 @(private)
 Cr_Globals :: struct {
 	corner_n, corner_boost: f32,
 	space:         u32,
 	text_gamma, text_contrast, text_exponent: f32,
 	dual:          bool,   // the frame blends text per colour stripe (Frame_Data.subpixel, the frame's own target)
-	dual_atlas:    bool,   // ... atlas glyphs too: per-channel blend (rect_dual.wgsl)
+	dual_atlas:    bool,   // ... atlas glyphs too: per-channel blend (frame.bento's ps_main_dual)
 }
 
 @(private)
@@ -128,7 +128,7 @@ cr_band_run :: proc(s: ^Cr) {
 }
 
 ////////////////////////////////
-// The shaders' helpers (rect.wgsl)
+// The shaders' helpers (rect.bento)
 
 @(private)
 cr_saturate :: #force_inline proc "contextless" (x: f32) -> f32 { return clamp(x, 0, 1) }
@@ -196,7 +196,7 @@ cr_text_prepare :: proc "contextless" (g: ^Cr_Globals, c0: [4]f32) -> (t: Cr_Tex
 	return
 }
 
-// rect.wgsl's text_coverage, slug.wgsl's slug_text_coverage.
+// rect.bento's text_coverage, slug.bento's slug_text_coverage.
 @(private)
 cr_text_coverage :: proc "contextless" (g: ^Cr_Globals, t: ^Cr_Text, a0: f32) -> f32 {
 	a := a0
@@ -263,7 +263,7 @@ cr_winding_inside :: #force_inline proc "contextless" (winding: int, evenodd: bo
 	return evenodd ? winding & 1 != 0 : winding != 0
 }
 
-// polygon_sdf: the distance to the edges where the fill changes (rect.wgsl explains the two passes).
+// polygon_sdf: the distance to the edges where the fill changes (rect.bento explains the two passes).
 @(private)
 cr_polygon_sdf :: proc "contextless" (pts: [][2]f32, p: [2]f32, first, count0: u32, evenodd: bool) -> f32 {
 	count := min(count0, 4096)
@@ -600,7 +600,7 @@ cr_r8_bilinear :: proc "contextless" (texels: []u8, td: ^Texture_Data, tc: [2]f3
 }
 
 ////////////////////////////////
-// An instance of rect.wgsl
+// An instance of rect.bento
 
 // Blends straight `c` (in the target's values) over the frame's pixel, as the pipelines do.
 @(private)
@@ -723,7 +723,7 @@ cr_inst :: proc(s: ^Cr, inst: ^Rect_Inst, b: Batch, rc: [4]int) {
 				}
 			}
 			color: [4]f32
-			lcd := [3]f32{1, 1, 1}   // (a pixel's share per colour stripe: rect.wgsl's lcd_weight)
+			lcd := [3]f32{1, 1, 1}   // (a pixel's share per colour stripe: rect.bento's lcd_weight)
 			if col.a > 0 { color = {col.r / col.a, col.g / col.a, col.b / col.a, col.a} } else { color = {0, 0, 0, col.a} }
 			color.rgb = cr_convert(color.rgb, lerp, g.space)
 			if kind == KIND_SHADOW {
@@ -851,7 +851,7 @@ cr_inst :: proc(s: ^Cr, inst: ^Rect_Inst, b: Batch, rc: [4]int) {
 				}
 			}
 			if lcd != {1, 1, 1} {
-				// (rect_dual.wgsl's blend: the colour by a factor per channel, the alpha by its own)
+				// (ps_main_dual's blend, frame.bento: the colour by a factor per channel, the alpha by its own)
 				a := cr_saturate(color.a)
 				fac := [3]f32{cr_saturate(a * lcd.x), cr_saturate(a * lcd.y), cr_saturate(a * lcd.z)}
 				px := &row[x]
@@ -877,7 +877,7 @@ cr_edge_like_srgb :: proc "contextless" (g: ^Cr_Globals, c: f32, fg: [3]f32, bd:
 }
 
 ////////////////////////////////
-// A glyph of slug.wgsl
+// A glyph of slug.bento
 
 @(private)
 Cr_Slug :: struct {

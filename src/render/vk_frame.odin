@@ -15,7 +15,8 @@ Vk_Submit :: struct {
 	f:          ^Frame_Data,
 	cmd:        vk.CommandBuffer,
 	ring:       vk.Buffer,        // the open slot's ring: tables, instances, constants
-	set:        vk.DescriptorSet, // the frame's tables (group 0)
+	set:        vk.DescriptorSet, // the frame's tables (set 0)
+	tables:     [VK_TABLES_BINDINGS]vk.DescriptorBufferInfo,   // what `set` holds (an app draw's set 0 holds them too)
 	rendering:  bool,             // a vkCmdBeginRendering is open
 	arena_base, arena_used, arena_size: int,   // the constants, in the ring
 	inst_base:  int,              // the frame's instances, in the ring
@@ -290,8 +291,9 @@ vk_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	globals := vk.DescriptorBufferInfo{buffer = s.ring, offset = vk.DeviceSize(s.arena_base), range = size_of(Globals)}
 	replay := vk.DescriptorBufferInfo{buffer = s.ring, offset = vk.DeviceSize(s.arena_base), range = size_of(Replay_Constants)}
 	buffers := [10]vk.DescriptorBufferInfo{globals, replay, xf, cl, pt, gr, heap(r, .Slots), heap(r, .Clips), heap(r, .Points), heap(r, .Grads)}
-	writes: [10]vk.WriteDescriptorSet
-	for i in 0 ..< 10 {
+	s.tables = buffers
+	writes: [VK_TABLES_BINDINGS]vk.WriteDescriptorSet
+	for i in 0 ..< VK_TABLES_BINDINGS {
 		writes[i] = {
 			sType = .WRITE_DESCRIPTOR_SET, dstSet = set, dstBinding = u32(i), descriptorCount = 1,
 			descriptorType = i < 2 ? .UNIFORM_BUFFER_DYNAMIC : .STORAGE_BUFFER, pBufferInfo = &buffers[i],
@@ -358,7 +360,7 @@ vk_begin_target :: proc(r: ^Renderer, s: ^Vk_Submit, f: ^Frame_Data, target: int
 	}
 	vk.CmdBeginRendering(s.cmd, &info)
 	s.rendering = true
-	viewport := vk.Viewport{x = 0, y = 0, width = f32(size.x), height = f32(size.y), minDepth = 0, maxDepth = 1}
+	viewport := vk_viewport(size.x, size.y)
 	vk.CmdSetViewport(s.cmd, 0, 1, &viewport)
 	return true, size, origin, format, g_off
 }
@@ -374,11 +376,6 @@ vk_image_write :: proc(binding: u32, info: ^vk.DescriptorImageInfo) -> vk.WriteD
 	return {sType = .WRITE_DESCRIPTOR_SET, dstBinding = binding, descriptorCount = 1, descriptorType = .SAMPLED_IMAGE, pImageInfo = info}
 }
 
-// The write of a push set's sampler (`info.sampler`).
-@(private)
-vk_sampler_write :: proc(binding: u32, info: ^vk.DescriptorImageInfo) -> vk.WriteDescriptorSet {
-	return {sType = .WRITE_DESCRIPTOR_SET, dstBinding = binding, descriptorCount = 1, descriptorType = .SAMPLER, pImageInfo = info}
-}
 
 when USE_VULKAN {
 
@@ -425,6 +422,7 @@ walk_bind :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch, mode: De
 		}
 		offs := [2]u32{s.g_off, s.replay_off[b.replay]}
 		vk.CmdBindDescriptorSets(s.cmd, .GRAPHICS, v.pl_main, 0, 1, &s.set, 2, raw_data(offs[:]))
+		vk_bind_samplers(v, s.cmd, v.pl_main)
 	}
 	s.replace = b.backdrop != 0
 	if b.tex != s.bound_tex || b.image != s.bound_image || b.backdrop != s.bound_backdrop {
@@ -517,10 +515,10 @@ vk_fill_mips :: proc(r: ^Renderer, s: ^Vk_Submit, td: ^Texture_Data) {
 		vk.CmdBeginRendering(s.cmd, &info)
 		vk.CmdBindPipeline(s.cmd, .GRAPHICS, pipe)
 		image := vk.DescriptorImageInfo{imageView = src, imageLayout = .GENERAL}
-		samp := vk.DescriptorImageInfo{sampler = v.s_img}
-		writes := [2]vk.WriteDescriptorSet{vk_image_write(0, &image), vk_sampler_write(1, &samp)}
-		vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_mip, 0, len(writes), raw_data(writes[:]))
-		viewport := vk.Viewport{width = f32(w), height = f32(h), maxDepth = 1}
+		write := vk_image_write(0, &image)
+		vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_mip, 1, 1, &write)
+		vk_bind_samplers(v, s.cmd, v.pl_mip)
+		viewport := vk_viewport(int(w), int(h))
 		scissor := vk.Rect2D{extent = {u32(w), u32(h)}}
 		vk.CmdSetViewport(s.cmd, 0, 1, &viewport)
 		vk.CmdSetScissor(s.cmd, 0, 1, &scissor)
@@ -598,25 +596,23 @@ vk_run_pass :: proc(r: ^Renderer, s: ^Vk_Submit, p: ^Pass) {
 	if pipe == 0 { return }
 	pc := pass_constants(r, p)
 	off := s.arena_base + int(vk_arena_write(r, s, &pc, size_of(pc)))
+	constants := vk_constants_set(r, s.ring, size_of(Pass_Constants))
+	if constants == 0 { return }
 	vk_barrier(r)
 	att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = dtd.vk.rtv, imageLayout = .GENERAL, loadOp = .LOAD, storeOp = .STORE}
 	info := vk.RenderingInfo{sType = .RENDERING_INFO, renderArea = {extent = {u32(w), u32(h)}}, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &att}
 	vk.CmdBeginRendering(s.cmd, &info)
 	vk.CmdBindPipeline(s.cmd, .GRAPHICS, pipe)
-	constants := vk.DescriptorBufferInfo{buffer = s.ring, offset = vk.DeviceSize(off), range = size_of(Pass_Constants)}
+	dyn := u32(off)
+	vk.CmdBindDescriptorSets(s.cmd, .GRAPHICS, v.pl_fx, 0, 1, &constants, 1, &dyn)
 	images := [2]vk.DescriptorImageInfo{
 		{imageView = vk_tex_view(r, p.src.tex, v.dummy_rgba.view), imageLayout = .GENERAL},
 		{imageView = vk_tex_view(r, p.src2.tex, v.dummy_rgba.view), imageLayout = .GENERAL},
 	}
-	samp := vk.DescriptorImageInfo{sampler = v.s_img}
-	writes := [4]vk.WriteDescriptorSet{
-		{sType = .WRITE_DESCRIPTOR_SET, dstBinding = 0, descriptorCount = 1, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &constants},
-		vk_image_write(1, &images[0]),
-		vk_image_write(2, &images[1]),
-		vk_sampler_write(3, &samp),
-	}
-	vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_fx, 0, len(writes), raw_data(writes[:]))
-	viewport := vk.Viewport{width = f32(w), height = f32(h), maxDepth = 1}
+	writes := [2]vk.WriteDescriptorSet{vk_image_write(0, &images[0]), vk_image_write(1, &images[1])}
+	vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_fx, 1, len(writes), raw_data(writes[:]))
+	vk_bind_samplers(v, s.cmd, v.pl_fx)
+	viewport := vk_viewport(int(w), int(h))
 	scissor := vk.Rect2D{extent = {u32(w), u32(h)}}
 	vk.CmdSetViewport(s.cmd, 0, 1, &viewport)
 	vk.CmdSetScissor(s.cmd, 0, 1, &scissor)

@@ -22,7 +22,7 @@ import turn "../turn"
 //
 // How it is made:
 //  - the card is two faces and a thickness composed in 3D: the front and the back are planes (draw.push_plane) drawn by the
-//    toolkit's application shader licence_card.wgsl (two passes: the engraving's shade, then the light), the seal a plane of
+//    toolkit's application shader licence_card.bento (two passes: the engraving's shade, then the light), the seal a plane of
 //    its own above the front, the rim of the card and the edge of the seal flat facets projected and shaded by their
 //    orientation. Seen from the front, the back is not drawn; seen from behind, the front and the seal are not. At rest
 //    (no tilt) the planes are drawn straight, with no layer: the same pixels;
@@ -827,7 +827,7 @@ card_seal_edge :: proc(dc: ^draw.Context, vw, world: draw.Mat4) {
 	}
 }
 
-// The shader's parameters: the engine's slot, the pass, the light, the mode and the turn (licence_card.wgsl reads the back's
+// The shader's parameters: the engine's slot, the pass, the light, the mode and the turn (licence_card.bento reads the back's
 // engraved code from the slot after them).
 @(private = "file") CARD_PARAMS :: 5
 @(private = "file")

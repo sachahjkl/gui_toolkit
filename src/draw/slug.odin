@@ -6,7 +6,7 @@ import "../render"
 // Text drawn by the Slug algorithm (font.Text_Renderer.Slug): a glyph is one instance of KIND_SLUG whose shaders read the
 // glyph's curves and bands from two textures (the font package's glyph pages, one row each), so text is sharp under any
 // scale or transform with no bitmaps. The instances are in the frame's list like all others; `slug_runs` tells the
-// renderer which ones to draw with the Slug shaders. See render/slug.wgsl and font/slug_cache.odin.
+// renderer which ones to draw with the Slug shaders. See render/slug.bento and font/slug_cache.odin.
 
 // What a context keeps of the font's Slug pages: the two textures (a row per page, grown by doubling) and the version of
 // each page it uploaded.
@@ -99,7 +99,7 @@ slug_inst :: proc(c: ^Context, g: font.Slug_Glyph, ox, oy, size: f32, col: Color
 		flags = u32(g.band_max.x) | u32(g.band_max.y) << 8, aux = u32(g.loc.x) | u32(g.loc.y) << 16,
 	}
 	// small text (font.Settings): colors[1].x the stem darkening in pixels, signed by the glyph's winding; .y 1 for four
-	// coverage samples per pixel; .z which way the colour stripes run (slug_dual.wgsl: 1, -1, 0 none); .w the weight of striped
+	// coverage samples per pixel; .z which way the colour stripes run (frame.bento's ps_slug_dual: 1, -1, 0 none); .w the weight of striped
 	// text, across only (pixels, signed as .x). The size on the screen is
 	// the instance's under a scale (pixels per em).
 	st := c.fonts.settings

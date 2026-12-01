@@ -3,7 +3,7 @@ package ui
 import "core:math"
 import turn "../turn"
 
-// The relief of the licence card (licence_card.odin, licence_card.wgsl): a height field engraved like a banknote, turned into a
+// The relief of the licence card (licence_card.odin, licence_card.bento): a height field engraved like a banknote, turned into a
 // NORMAL MAP the shader lights. Made on a chore (ui.task: the costly part of the card), uploaded to a texture of the renderer;
 // nothing of it stays on the CPU.
 //

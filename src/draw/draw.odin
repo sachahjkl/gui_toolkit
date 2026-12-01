@@ -647,7 +647,7 @@ rect_corners :: proc(c: ^Context, r: Rect, colors: [4]Color, radii: [4]f32, bord
 // the 3-4 extra strip instances by removing per-pixel SDF math (and skipping the empty hole of bordered rects).
 @(private) SPLIT_MIN_INNER_DIM  :: 16
 @(private) SPLIT_MIN_INNER_AREA :: 64 * 64
-// Upper bound of rect.wgsl's corner_boost (1 + 0.25 * corner_smoothing) for squircle corners.
+// Upper bound of rect.bento's corner_boost (1 + 0.25 * corner_smoothing) for squircle corners.
 @(private) SPLIT_SQUIRCLE_BOOST :: 1.25
 
 @(private)

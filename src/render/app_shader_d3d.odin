@@ -8,46 +8,18 @@ package render
 @(require) import "vendor:directx/d3d11"
 
 // Direct3D 11 side of application shaders (app_shader.odin has the shared types and the create / destroy bookkeeping):
-// compiling the HLSL naga wrote, the pixel shaders, the per-mode blend states, the draw and the empty texture. Built
+// none is made (d3d_app_shader_make); the per-mode blend states, the draw and the empty texture stay until the backend goes. Built
 // only for the Direct3D backend (`USE_D3D11`); the Vulkan side is vk_app.odin.
 when USE_D3D11 {
 
-// Compiles the pixel shader of an application module from the HLSL naga wrote for it (tools/shaders). The bytes are in `allocator`.
-compile_app_hlsl :: proc(hlsl: string, allocator := context.allocator) -> (code: []u8, ok: bool) {
-	blob := compile(hlsl, APP_PS_ENTRY, "ps_5_0", "app.hlsl") or_return
-	defer blob->Release()
-	src := mem.slice_ptr(cast([^]u8)blob->GetBufferPointer(), int(blob->GetBufferSize()))
-	code = make([]u8, len(src), allocator)
-	copy(code, src)
-	return code, true
-}
+@(private) APP_PARAMS_REGISTER :: 13   // t13: the parameters' table of a draw
 
+// Direct3D 11 draws no application shader: they are Bento, compiled to SPIR-V and DXIL (app_shader.odin), and this backend only
+// has the renderer's own WGSL. The program's fallback draws instead.
 @(private)
 d3d_app_shader_make :: proc(r: ^Renderer, d: ^App_Shader_Data, hash: string) -> bool {
-	if len(d.dxbc) == 0 {
-		fmt.eprintfln("render: app shader %s: no Direct3D 11 pixel shader (run tools/shaders -- app)", d.name)
-		return false
-	}
-	want := app_module_hash(d.wgsl, context.temp_allocator)
-	if strings.trim_space(hash) != want {
-		fmt.eprintfln("render: app shader %s: the compiled pixel shader was built from other sources (%s, now %s): run tools/shaders -- app", d.name, strings.trim_space(hash), want)
-		return false
-	}
-	return d3d_app_ps_create(r, d)
-}
-
-@(private)
-d3d_app_ps_create :: proc(r: ^Renderer, d: ^App_Shader_Data) -> bool {
-	if len(d.dxbc) == 0 {
-		fmt.eprintfln("render: app shader %s: no pixel shader to make", d.name)
-		return false
-	}
-	if win.FAILED(r.device->CreatePixelShader(raw_data(d.dxbc), uint(len(d.dxbc)), nil, &d.ps)) || d.ps == nil {
-		fmt.eprintfln("render: app shader %s: the device refused the pixel shader", d.name)
-		d.ps = nil
-		return false
-	}
-	return true
+	fmt.eprintfln("render: app shader %s: Direct3D 11 draws no application shader", d.name)
+	return false
 }
 
 @(private)
@@ -55,13 +27,9 @@ d3d_app_shader_release :: proc(d: ^App_Shader_Data) {
 	if d.ps != nil { d.ps->Release(); d.ps = nil }
 }
 
-// After a device loss: the pixel shaders again, from their blobs.
+// After a device loss: nothing to make again (d3d_app_shader_make).
 @(private)
-d3d_app_shaders_recreate :: proc(r: ^Renderer) {
-	for &d in r.apps {
-		if d.live { d3d_app_ps_create(r, &d) }   // (a failure leaves it unready: its handle stays reserved, see app_shader_ready)
-	}
-}
+d3d_app_shaders_recreate :: proc(r: ^Renderer) {}
 
 // The blend states of the four modes (premultiplied results).
 @(private)

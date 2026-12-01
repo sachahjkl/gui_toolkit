@@ -1,10 +1,10 @@
 # Application shaders
 
-The renderer's effects are fixed (`rect.wgsl`, `filter.wgsl`, `slug.wgsl`...). An application can add its own: a **fragment function written in WGSL** that fills a rounded rectangle, with parameters, up to four textures and a blend mode. Everything around it is the renderer's own: the transform stack, the corner radii, the clips, the alpha stack, layers, planes (3D transforms), the order of drawing. Added in 0.25.0.
+The renderer's effects are fixed (`rect.bento`, `filter.bento`, `slug.bento`...). An application can add its own: a **fragment function written in [Bento](https://shokado.org/bento.html)** that fills a rounded rectangle, with parameters, up to four textures and a blend mode. Everything around it is the renderer's own: the transform stack, the corner radii, the clips, the alpha stack, layers, planes (3D transforms), the order of drawing. Added in 0.25.0; Bento since the toolkit's shaders moved to it (src/md/infrastructure/shaders.md).
 
 ```odin
 // once
-shader := render.create_app_shader(&r, {name = "foil", wgsl = FOIL_WGSL, dxbc = FOIL_DXBC, spirv = FOIL_SPIRV, hash = FOIL_HASH})
+shader := render.create_app_shader(&r, {name = "foil", bento = FOIL_BENTO, spirv = FOIL_SPIRV, dxil = FOIL_DXIL, hash = FOIL_HASH})
 normals := render.create_texture_data(&r, 512, 512, .RGBA8)        // raw texels: no sRGB decoding, no premultiplication
 render.update_texture_data(&r, normals, 0, 0, 512, 512, texels)
 
@@ -14,17 +14,22 @@ draw.app_shader(&dc, shader, card, {{time, 0, 0, 0}, {light.x, light.y, 0.4, 1}}
 
 ## The shader
 
-The module the backends compile is `rect.wgsl` + `app.wgsl` + your WGSL, concatenated (`render.app_module_source`). You define one function:
+Your file is a module named `app` that exports one function, `shade`. It is compiled against the toolkit's module `rect` (`src/render/rect.bento`) and linked with the toolkit's entry point `ps_app` (`src/render/app.bento`):
 
-```wgsl
-fn app_shade(a: AppIn) -> vec4<f32> {
-	let p = app_param(0u);                                  // the draw's k-th vec4
-	let n = textureSample(app_tex0, samp_img, a.uv).xyz * 2.0 - 1.0;
-	return vec4<f32>(0.5 + 0.5 * n.x, 0.5 + 0.5 * n.y, 0.5, 1.0);
+```bento
+module app;
+
+import std;
+import rect;
+
+export fn shade(a: rect::AppIn, params: &storage [array; _]f32x4, t: rect::AppTextures) -> f32x4 {
+	let p = rect::param(params, a, 0);                                       // the draw's k-th vec4
+	let n = [sampled; 2]f32 { t.tex0, t.samp_img }.sample(a.uv).xyz * 2.0 - 1.0;
+	return f32x4 { 0.5 + 0.5 * n.x, 0.5 + 0.5 * n.y, 0.5, 1.0 };
 }
 ```
 
-It returns the color of one pixel in **linear light with straight alpha**. The toolkit multiplies it by the coverage of the (rounded, clipped) rectangle, by the tint and alpha of the draw, converts it to the blend space of the target and blends it. `AppIn`:
+It returns the color of one pixel in **linear light with straight alpha**. The toolkit multiplies it by the coverage of the (rounded, clipped) rectangle, by the tint and alpha of the draw, converts it to the blend space of the target and blends it. `rect::AppIn`:
 
 | field | |
 |---|---|
@@ -33,22 +38,22 @@ It returns the color of one pixel in **linear light with straight alpha**. The t
 | `px` | screen pixels per local unit (what the transforms made of a unit) |
 | `frag` | the pixel in the render target |
 | `space` | blend space of the target (0 linear, 1 sRGB); the color you return is linear either way |
+| `base` | where the draw's parameters start in `params` (`rect::param` reads it) |
 
-Available to your code: `app_param(k)`, `app_tex0` .. `app_tex3` (`texture_2d<f32>`; an empty slot is a transparent 1 x 1 texel), the samplers of `rect.wgsl` (`samp_img`: trilinear, clamp; `samp_wrap`: trilinear, repeat; `samp`), and everything `rect.wgsl` declares. `app_shade` runs in uniform control flow, so `textureSample`, `dpdx` and `dpdy` work anywhere in it. Parameters are vec4 values, at most `render.MAX_APP_PARAMS` (64) per draw; a draw with fewer reads zeros for the rest only by accident, so declare what you read.
+Available to your code: `rect::param(params, a, k)`; the textures `t.tex0` .. `t.tex3` (`[texture; 2]f32`; an empty slot is a transparent 1 x 1 texel) and the samplers `t.samp_img` (trilinear, clamp), `t.samp_wrap` (trilinear, repeat) and `t.samp` (bilinear); everything `rect` exports (colour spaces, `rect::srgb_encode`...). `shade` is called in uniform control flow: derivatives and samples with an implicit level work before any branch, and Bento checks the rest when it compiles. Parameters are vec4 values, at most `render.MAX_APP_PARAMS` (64) per draw; a draw with fewer reads zeros for the rest only by accident, so declare what you read.
 
-## Direct3D 11 and Vulkan: the precompiled shaders
+## The precompiled blobs
 
-Direct3D 11 embeds DXBC and Vulkan embeds SPIR-V, as the toolkit's own shaders do (no program compiles a shader): naga writes HLSL from the module and `D3DCompile` compiles its `ps_app` entry (on Windows), and naga writes the module's SPIR-V (on every system). Run, after editing the WGSL (and after a toolkit update that changes `rect.wgsl`):
+Vulkan embeds SPIR-V and Direct3D 12 embeds DXIL, as the toolkit's own shaders do (no program compiles a shader): Shokado writes both from your module, on every system. Run, after editing it (and after a toolkit update that changes `rect.bento` or `app.bento`):
 
 ```
-odin run <toolkit>/tools/shaders -- app foil path/foil.wgsl path/shaders          # writes foil.spv and foil.sha256 (and foil.dxbc on Windows)
-odin run <toolkit>/tools/shaders -- app foil path/foil.wgsl path/shaders -check   # exit code 1 when stale
+odin run <toolkit>/tools/shaders -- app foil path/foil.bento path/shaders          # writes foil.spv, foil.dxil and foil.sha256
+odin run <toolkit>/tools/shaders -- app foil path/foil.bento path/shaders -check   # exit code 1 when stale
 ```
 
-Give the SPIR-V as `spirv` (Vulkan) and the DXBC as `dxbc` (Direct3D 11); one `hash` checks both.
+and load the three files and your source with `#load` (the toolkit's own licence card does: `src/ui/licence_card_kept.odin`). `create_app_shader` compares the SHA-256 of the sources (`render.app_module_hash`: Shokado's version, `rect.bento`, `app.bento` and your module) with the one in `foil.sha256`: a blob built from other sources is refused with a message, never drawn. Shokado comes from the toolkit's flake (`nix develop`) or `tools/tk fetch_shokado` (tools/shaders fetches it when it is missing); a program that only embeds blobs does not need it. The vertex shader is the renderer's (`vs_main`).
 
-and load the two files with `#load` (a module whose blob may not exist yet loads them under `when #exists(...)`, as the
-toolkit's own licence card does: `src/ui/licence_card_kept.odin`, its blob written by the workflow `shaders.yml`). `create_app_shader` compares the SHA-256 of the module (`render.app_module_hash`) with the one in `foil.sha256`: a blob built from other sources is refused with a message, never drawn. The translator is `tools/wgsl2hlsl` (naga, pinned; `tools/tk build_naga` builds it, needs `cargo`); a program that only embeds blobs does not need it. The vertex shader of the D3D11 pipeline is the renderer's.
+Direct3D 11 draws no application shader: `create_app_shader` returns 0 there, and the program draws its fallback.
 
 ## Data textures
 
@@ -69,8 +74,8 @@ It returns **false and draws nothing** when the shader is 0 (it failed to build:
 
 ## Cost
 
-One instance and one draw call per `app_shader`, with its descriptor set on Vulkan (an application shader is a batch of its own: it breaks batching with its neighbors, like an image of another texture). The pixel cost is yours: the rectangle's coverage, the clips and the tint add a few operations to `app_shade`.
+One instance and one draw call per `app_shader`, with its descriptor set on Vulkan (an application shader is a batch of its own: it breaks batching with its neighbors, like an image of another texture). The pixel cost is yours: the rectangle's coverage, the clips and the tint add a few operations to `shade`.
 
 ## Tests
 
-`tests/appshaders` (both backends; `odin run tools/run_tests -- appshaders`: Vulkan on Linux): colors in either blend space, uv, raw data textures, two textures and empty slots, the four blend modes against their formulas in both spaces, alpha stack and tint, rounded corners and clips, a rotated and scaled rectangle (`size` and `px`), inside a layer and a plane, 8 draws with their own parameters, the refusals (shader 0, too many parameters or textures, recording, a stale blob, no blob), a device loss, and mip filtering of a data texture.
+`tests/appshaders` (Vulkan; `odin run tools/run_tests -- appshaders`; on Direct3D 11 every test returns at once): colors in either blend space, uv, raw data textures, two textures and empty slots, the four blend modes against their formulas in both spaces, alpha stack and tint, rounded corners and clips, a rotated and scaled rectangle (`size` and `px`), inside a layer and a plane, 8 draws with their own parameters, the refusals (shader 0, too many parameters or textures, recording, a stale blob, no blob), a device loss, and mip filtering of a data texture.

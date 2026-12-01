@@ -48,7 +48,7 @@ a_pipeline_cache_is_written_and_read_again :: proc(t: ^testing.T) {
 		vk_cache_open(&r2.vk, &props, dir)
 		testing.expect(t, r2.vk.pcache.cache != 0, "a cache made from the file")
 		testing.expect_value(t, r2.vk.pcache.path, path)
-		pipe := vk_pipeline_create(&r2, r2.vk.pl_mip, r2.vk.modules[.Mip], "vs_mip", "ps_mip", .R8G8B8A8_UNORM, false, {colorWriteMask = {.R, .G, .B, .A}})
+		pipe := vk_pipeline_create(&r2, r2.vk.pl_mip, vk_stages(&r2.vk, .Vs_Mip, .Ps_Mip), .R8G8B8A8_UNORM, false, {colorWriteMask = {.R, .G, .B, .A}})
 		testing.expect(t, pipe != 0, "a pipeline made with it")
 		if pipe != 0 { vk.DestroyPipeline(r2.vk.device, pipe, nil) }
 	}

@@ -229,7 +229,7 @@ Plane_Cut :: struct {
 	d: f32,
 }
 
-MAX_PLANE_CUTS :: 6   // render.MAX_CUTS in rect.wgsl
+MAX_PLANE_CUTS :: 6   // render.MAX_CUTS in rect.bento
 
 Plane_Draw :: struct {
 	max_taps:   int,    // anisotropic filter taps (0: PLANE_MAX_TAPS_DEFAULT)

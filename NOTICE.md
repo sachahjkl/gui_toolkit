@@ -26,7 +26,7 @@ RAD Debugger is MIT licensed:
 
 ## Slug (text drawn from outlines)
 
-`src/render/slug.wgsl` (and the HLSL naga writes from it) is derived from the reference shaders of the Slug algorithm by Eric Lengyel
+`src/render/slug.bento` (and `src/render/slug.wgsl`, Direct3D 11's, with the HLSL naga writes from it) is derived from the reference shaders of the Slug algorithm by Eric Lengyel
 (<https://github.com/EricLengyel/Slug>, commit `be3c13eb7d63f9e8aa5c583e42d92c374cb91d98`; the originals are kept,
 with their licenses and SHA-256, in `src/font/slug_ref/`): the coverage function, the root solvers and the dynamic dilation
 are his, adapted to this renderer's instances and transforms. The algorithm is described in "GPU-Centered Font
@@ -95,3 +95,38 @@ the [windows](https://github.com/microsoft/windows-rs) crates 0.62 (MIT or Apach
 Apache-2.0), `foldhash` (Zlib), and the build-time crates `syn`, `quote`, `proc-macro2`, `static_assertions` (MIT or
 Apache-2.0) and `unicode-ident` ((MIT or Apache-2.0) and Unicode-3.0). Exact versions and SHA-256 in
 `native/a11y/Cargo.lock`.
+
+## Shokado (the shader compiler, at build time)
+
+The renderer's SPIR-V and DXIL (`src/render/shaders/`) are compiled from its Bento sources by Shokado 0.1.0-alpha
+(<https://shokado.org>), built from its source release by the flake or fetched by `tools/tk fetch_shokado`. No part of Shokado is
+in an executable. Shokado is MIT licensed:
+
+    Copyright © 2026 Dale Weiler
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+    documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+    the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+    THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+    TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+Shokado's math library is ported from musl (MIT) and its half-precision arithmetic from Berkeley SoftFloat (3-clause BSD); its
+COPYRIGHT file gives them.
+
+## The Direct3D 12 runtime (optional, shipped beside a Windows program)
+
+`tools/tk fetch_d3d12` puts the Agility SDK's `D3D12Core.dll` and `d3d12SDKLayers.dll` (NuGet `Microsoft.Direct3D.D3D12` 1.620.2)
+and WARP's `d3d10warp.dll` (NuGet `Microsoft.Direct3D.WARP` 1.0.23) beside a program, with each package's licence
+(`D3D12/LICENSE-Agility-SDK.txt`, `LICENSE-WARP.txt`). They are Microsoft's, under the Microsoft Software License Terms of
+each package: their "distributable code" may be shipped with an application that adds significant primary functionality, under
+the terms' distribution requirements (among them, end users agree to terms that protect the code and Microsoft at least as
+much as these terms). A program that ships them ships the two licence files with them.
+

@@ -11,6 +11,11 @@
 //   fetch_emoji [-dest:dir] [-unicode]        Noto Color Emoji COLR v1 (pinned by commit and SHA-256, its SVG table dropped) and OFL.txt
 //                                             -> build/emoji; -unicode: also Unicode 18.0's emoji-test.txt and emoji-data.txt
 //                                             -odin: the compiler whose vendor folder it is (default: odin on the PATH)
+//   fetch_shokado [-dest:dir]                 Shokado, the shader compiler tools/shaders runs, its release for this system as pinned
+//                                             -> build/shokado (the Nix shell has the flake's instead: SHOKADO_STD)
+//   fetch_d3d12 [-dest:dir] [-check]          the Direct3D 12 runtime a program ships (Shader Model 6.9): the Agility SDK's
+//                                             D3D12Core.dll and d3d12SDKLayers.dll -> <dest>/D3D12, WARP's d3d10warp.dll -> <dest>
+//                                             (default build/); -check: only says whether they are there as pinned
 //   gen_lucide                                src/lucide/lucide.odin from lucide.ttf: a constant per icon, named after its glyph
 //   gen_emoji_data [-data:file]               font/emoji_data.odin from Unicode's emoji-data.txt (default build/emoji/emoji-data.txt)
 //   gen_js_unicode [-force]                   src/js/unicode/tables_generated.odin from the Unicode Character Database 17.0.0, each
@@ -94,6 +99,8 @@ COMMANDS := []toolbox.Command {
 	{name = "build_native", usage = "[-features:text,mermaid,a11y,webp,pdf,filesearch] [-force]: the native library (native/gt) with the parts asked (none named: all of this system's) -> build/native, unless its stamp says it is up to date", checked = true, flags = {"features:", "force"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build_native(args)) }},
 	{name = "build_naga", usage = ": the WGSL to HLSL translator (tools/wgsl2hlsl) -> build/naga/wgsl2hlsl.exe, its Cargo.lock pinned", checked = true, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build_naga(args)) }},
 	{name = "fetch_emoji", usage = "[-dest:dir] [-unicode]: Noto Color Emoji COLR v1 and OFL.txt -> build/emoji; -unicode: Unicode's emoji files too", checked = true, flags = {"dest:", "unicode"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_fetch_emoji(args)) }},
+	{name = "fetch_shokado", usage = "[-dest:dir]: Shokado, the shader compiler, its release for this system as pinned -> build/shokado", checked = true, flags = {"dest:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(fetch_shokado(toolbox.flag_value(args, "dest", join({toolkit_root(), SHOKADO_DEST})))) }},
+	{name = "fetch_d3d12", usage = "[-dest:dir] [-check]: the Agility SDK (-> <dest>/D3D12) and WARP (-> <dest>) as pinned, default build/; -check: only checks", checked = true, flags = {"dest:", "check"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(fetch_d3d12(toolbox.flag_value(args, "dest", join({toolkit_root(), "build"})), toolbox.has_flag(args, "check"))) }},
 	{name = "gen_emoji_data", usage = "[-data:file]: font/emoji_data.odin from Unicode's emoji-data.txt", checked = true, flags = {"data:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_gen_emoji_data(args)) }},
 	{name = "make_icon", usage = "-png:file -out:file: a multi-size .ico (PNG, 16 to 256 px) from the 512 px logo", checked = true, flags = {"png:", "out:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_make_icon(args)) }},
 	{name = "make_logo", usage = "[-out:file]: draws the logo, 512 px (default .project/image.png)", checked = true, flags = {"out:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_make_logo(args)) }},
@@ -151,13 +158,16 @@ read_text :: proc(path: string) -> (string, bool) {
 	return string(data), err == nil
 }
 
-// Unpacks a zip archive into `dir`.
-unzip :: proc(zip, dir: string) -> bool {
+// Unpacks a zip archive into `dir`: the whole archive, or the `members` named (paths in the archive).
+unzip :: proc(zip, dir: string, members: ..string) -> bool {
+	cmd := make([dynamic]string, context.temp_allocator)
 	when ODIN_OS == .Windows {
-		return toolbox.run({toolbox.system_program("tar"), "-xf", zip, "-C", dir})   // (bsdtar, which reads zip archives)
+		append(&cmd, toolbox.system_program("tar"), "-xf", zip, "-C", dir)   // (bsdtar, which reads zip archives)
 	} else {
-		return toolbox.run({"unzip", "-qo", zip, "-d", dir})
+		append(&cmd, "unzip", "-qo", zip, "-d", dir)
 	}
+	append(&cmd, ..members)
+	return toolbox.run(cmd[:])
 }
 
 // The first file named `name` under `dir` (a folder named `within` on its path when that is not "").

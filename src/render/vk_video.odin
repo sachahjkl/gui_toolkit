@@ -5,7 +5,7 @@ import vk "vendor:vulkan"
 
 // Video pictures on the Vulkan backend: the planes come from memory (I420 / NV12, and P010 /
 // I420_10 when the device samples 16-bit normalized formats), each an image kept between pictures, written through the open
-// slot's ring; video.wgsl (its SPIR-V beside the others) draws the picture into level 0 of the target in the open command
+// slot's ring; video.bento (its SPIR-V beside the others) draws the picture into level 0 of the target in the open command
 // buffer, and the target's mips are drawn before it is next sampled. A decoder's texture (gpu_texture) is refused: no import.
 
 @(private)
@@ -17,7 +17,7 @@ Vk_Video_Plane :: struct {
 
 @(private)
 Vk_Video :: struct {
-	dsl:      vk.DescriptorSetLayout,   // a push set: the constants, three planes, the bilinear sampler
+	dsl:      vk.DescriptorSetLayout,   // set 1, pushed: the three planes (set 0 the constants, set 2 the samplers)
 	layout:   vk.PipelineLayout,
 	pipes:    [2]vk.Pipeline,           // into R8G8B8A8_UNORM (Srgb space), R8G8B8A8_SRGB (Linear)
 	planes:   [3]Vk_Video_Plane,
@@ -35,19 +35,18 @@ vk_video_init :: proc(r: ^Renderer) -> bool {
 	v := &r.vk
 	vv := &v.video
 	if vv.layout != 0 { return true }
-	if vv.failed || v.modules[.Video] == 0 { return false }
+	if vv.failed || v.modules[.Ps_Video] == 0 { return false }
 	F :: vk.ShaderStageFlags{.FRAGMENT}
-	bindings := [5]vk.DescriptorSetLayoutBinding{
-		{binding = 0, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = F},
+	bindings := [3]vk.DescriptorSetLayoutBinding{
+		{binding = 0, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
 		{binding = 1, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
 		{binding = 2, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
-		{binding = 3, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
-		// (bilinear, clamped: it upsamples the chroma. Pushed with the planes, not immutable: vk_make_shaders says why)
-		{binding = 4, descriptorType = .SAMPLER, descriptorCount = 1, stageFlags = F},
 	}
 	info := vk.DescriptorSetLayoutCreateInfo{sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, flags = {.PUSH_DESCRIPTOR_KHR}, bindingCount = len(bindings), pBindings = raw_data(bindings[:])}
 	if vk.CreateDescriptorSetLayout(v.device, &info, nil, &vv.dsl) == .SUCCESS {
-		pl := vk.PipelineLayoutCreateInfo{sType = .PIPELINE_LAYOUT_CREATE_INFO, setLayoutCount = 1, pSetLayouts = &vv.dsl}
+		// (the sampler of set 2 is samp, bilinear and clamped: it upsamples the chroma)
+		sets := [3]vk.DescriptorSetLayout{v.dsl_constants, vv.dsl, v.dsl_samplers}
+		pl := vk.PipelineLayoutCreateInfo{sType = .PIPELINE_LAYOUT_CREATE_INFO, setLayoutCount = len(sets), pSetLayouts = raw_data(sets[:])}
 		if vk.CreatePipelineLayout(v.device, &pl, nil, &vv.layout) != .SUCCESS { vv.layout = 0 }
 	}
 	if vv.layout == 0 {
@@ -83,7 +82,7 @@ vk_video_pipeline :: proc(r: ^Renderer, format: vk.Format) -> vk.Pipeline {
 	i := format == .R8G8B8A8_SRGB ? 1 : 0
 	if vv.pipes[i] != 0 { return vv.pipes[i] }
 	blend := vk.PipelineColorBlendAttachmentState{colorWriteMask = {.R, .G, .B, .A}}
-	vv.pipes[i] = vk_pipeline_create(r, vv.layout, v.modules[.Video], "vs_video", "ps_video", format, false, blend)
+	vv.pipes[i] = vk_pipeline_create(r, vv.layout, vk_stages(v, .Vs_Video, .Ps_Video), format, false, blend)
 	return vv.pipes[i]
 }
 
@@ -171,6 +170,8 @@ vk_video_convert :: proc(r: ^Renderer, dst: Texture, p: Video_Picture) -> bool {
 	}
 	buffer, offset, ok := vk_upload(r, &vc, size_of(vc), VK_ALIGN)
 	if !ok { return false }
+	constants := vk_constants_set(r, buffer, size_of(Video_Constants))
+	if constants == 0 { return false }
 
 	pipe := vk_video_pipeline(r, td.vk.format)
 	if pipe == 0 { return false }
@@ -184,16 +185,13 @@ vk_video_convert :: proc(r: ^Renderer, dst: Texture, p: Video_Picture) -> bool {
 	info := vk.RenderingInfo{sType = .RENDERING_INFO, renderArea = {extent = extent}, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &att}
 	vk.CmdBeginRendering(cmd, &info)
 	vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
-	constants := vk.DescriptorBufferInfo{buffer = buffer, offset = vk.DeviceSize(offset), range = size_of(Video_Constants)}
+	dyn := u32(offset)
+	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, vv.layout, 0, 1, &constants, 1, &dyn)
 	images := [3]vk.DescriptorImageInfo{{imageView = views[0], imageLayout = .GENERAL}, {imageView = views[1], imageLayout = .GENERAL}, {imageView = views[2], imageLayout = .GENERAL}}
-	samp := vk.DescriptorImageInfo{sampler = v.s_img}
-	writes := [5]vk.WriteDescriptorSet{
-		{sType = .WRITE_DESCRIPTOR_SET, dstBinding = 0, descriptorCount = 1, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &constants},
-		vk_image_write(1, &images[0]), vk_image_write(2, &images[1]), vk_image_write(3, &images[2]),
-		vk_sampler_write(4, &samp),
-	}
-	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vv.layout, 0, len(writes), raw_data(writes[:]))
-	viewport := vk.Viewport{width = f32(extent.width), height = f32(extent.height), maxDepth = 1}
+	writes := [3]vk.WriteDescriptorSet{vk_image_write(0, &images[0]), vk_image_write(1, &images[1]), vk_image_write(2, &images[2])}
+	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vv.layout, 1, len(writes), raw_data(writes[:]))
+	vk_bind_samplers(v, cmd, vv.layout)
+	viewport := vk_viewport(int(extent.width), int(extent.height))
 	scissor := vk.Rect2D{extent = extent}
 	vk.CmdSetViewport(cmd, 0, 1, &viewport)
 	vk.CmdSetScissor(cmd, 0, 1, &scissor)

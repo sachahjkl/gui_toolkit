@@ -1,4 +1,4 @@
-// Package render: a 2D GPU painter. One instanced-quad pipeline (rect.wgsl) draws everything, through one of two
+// Package render: a 2D GPU painter. One instanced-quad pipeline (rect.bento) draws everything, through one of two
 // backends chosen at build time: Direct3D 11 (render_d3d.odin, frame.odin, Windows only) or Vulkan (vk_*.odin, every other
 // system). This file holds the shared types (Rect_Inst, the frame description, the Renderer and Texture_Data structs)
 // and the backend-agnostic procedures (texture bookkeeping, pooled targets, the sRGB conversions, the GPU-timing and
@@ -66,7 +66,7 @@ KIND_GRADIENT :: 3
 // its corners, colors[0] the color; colors[1] the second rect (x0 y0 x1 y1), colors[2] its corners, colors[3].x the
 // standard deviation, colors[3].y SHADOW_* flags. All in the instance's units (local units under a transform).
 KIND_SHADOW :: 4
-// A glyph drawn from its outline by the Slug shaders (slug.wgsl, their own pipeline: the instance is drawn between
+// A glyph drawn from its outline by the Slug shaders (slug.bento, their own pipeline: the instance is drawn between
 // the others in order, see Frame_Data.slug_runs). dst: the glyph's box (instance units, y down); src: the same box in
 // em units (y up); colors[0]: the color; radii: band scale x y, offset x y; xform and clip as any instance;
 // flags: band max x | band max y << 8; aux: glyph location in the band texture, x | y << 16.
@@ -98,7 +98,7 @@ FLAG_SUBRECT :: 0x800000         // shape: one strip of a split uniform-color ro
 FLAG_PROJECT :: 0x40000 // image: a layer drawn through a homography (draw.draw_plane). `xform` is the first of two
                         // entries of the transform table that hold the 3x3 matrix mapping layer texels to homogeneous screen
                         // pixels, then ceil(cuts / 2) entries of cuts (half-planes a x + b y + c >= 0 of the layer's texel space,
-                        // 3 floats each, kept per pixel: the pieces of a plane split by a BSP, MAX_CUTS in rect.wgsl).
+                        // 3 floats each, kept per pixel: the pieces of a plane split by a BSP, MAX_CUTS in rect.bento).
                         // `dst` the quad (layer texel space), `src` the texels of the texture it covers; colors[1]: x the most
                         // taps of the anisotropic filter, y the number of cuts, z 1 when the texture has mip levels;
                         // colors[2] the frame rect (x0 y0 x1 y1: the antialiased edge, z <= x: `dst`); colors[3] the valid
@@ -163,7 +163,7 @@ Xform_Data :: struct {
 CLIP_RRECT :: 0     // rounded rect: center, half_size, per-corner radii
 CLIP_ELLIPSE :: 1   // ellipse: center, half_size = radii
 CLIP_POLYGON :: 2   // polygon: points[first ..< first + count] of the frame's point table, local space
-POLYGON_BREAK :: 1e29   // a point of a polygon past it ends a contour (rect.wgsl polygon_sdf)
+POLYGON_BREAK :: 1e29   // a point of a polygon past it ends a contour (rect.bento polygon_sdf)
 // Clip_Data.flags
 CLIP_CIRCLE :: 1    // rounded rect: circular corners whatever set_corner_smoothing says
 CLIP_EVENODD :: 2   // polygon: even-odd fill rule (else nonzero)
@@ -342,7 +342,7 @@ Frame_Data :: struct {
 	ops:     []Op,
 	grads:   [][4]f32,    // gradient table (KIND_GRADIENT of immediate instances)
 	replays: []Replay,    // pictures drawn this frame (Batch.replay)
-	// Slug text (slug.wgsl): the instances of KIND_SLUG are drawn by their own pipeline. `slug_runs` lists them as
+	// Slug text (slug.bento): the instances of KIND_SLUG are drawn by their own pipeline. `slug_runs` lists them as
 	// [first, count) of `insts`, ascending and not adjacent; a batch is drawn in pieces alternating between the two
 	// pipelines, in order. `slug_curves` / `slug_bands` are the glyph data textures (create_slug_textures).
 	slug_runs:   [][2]int,

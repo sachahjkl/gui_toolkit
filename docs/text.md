@@ -301,15 +301,15 @@ setting `appearance.text.subpixel` is `auto` by default ([settings.md](settings.
   in an ordinary Gray page, the bitmap three times as wide (`Glyph_Image.lcd`, `FLAG_LCD`): nothing changes in the pages, their
   upload or their eviction. They are read texel by texel, so only for bitmaps that land on the screen's pixels as they are
   (`draw.glyph_run`: baked, not capped); `Bgr` swaps the bytes when the bitmap is made.
-- **Slug** (`slug_dual.wgsl`): a sample's coverage is over a box a pixel wide; taken a third of a pixel to each side it is three
+- **Slug** (`ps_slug_dual`, `frame.bento`): a sample's coverage is over a box a pixel wide; taken a third of a pixel to each side it is three
   stripes each filtered over their neighbours, with no filter of its own. Small text takes two half-pixel samples per stripe (six
   in all, against four in grayscale).
 - **Blending**: three coverages need a blend factor per channel, which is dual-source blending: the shader writes the colour and
   what to blend it by. Anything but such text writes its alpha on all three channels, the same blend as by the alpha to the bit
   (tested), so on Direct3D 11 the whole frame's target uses it (`rect_dual.wgsl`, around `ps_main` made a function by
-  `module_source`) and no batch is split. On Vulkan both the Slug pipeline (`slug_dual.wgsl`) and non-image rect batches
-  (`rect_dual.wgsl`, for `KIND_GLYPH` with `FLAG_LCD`) use it when the device has `dualSrcBlend`
-  (`text_subpixel_supported`); image and layer batches keep `rect.wgsl`'s `ps_main` entry point.
+  `module_source`) and no batch is split. On Vulkan both the Slug pipeline (`ps_slug_dual`) and non-image rect batches
+  (`ps_main_dual`, for `KIND_GLYPH` with `FLAG_LCD`) use it when the device has `dualSrcBlend`
+  (`text_subpixel_supported`); image and layer batches keep the `ps_main` entry point (both in `frame.bento`).
 - **Elsewhere**: a layer has one alpha per pixel, so the frame's own target is the only one blended per channel. There the usual
   shader averages the three coverages: the same glyphs and pictures are right in a layer, in grey. Text that does not run along the
   pixels' rows has no stripes: under a transform it is asked for in grey, and a picture recorded with them and replayed turned

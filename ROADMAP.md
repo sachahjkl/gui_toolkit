@@ -287,9 +287,6 @@
   library: `sftp://` on Windows too, and no gvfs on Linux. Today a share is mounted by the system and read as a path
   (`gt:location`). It waits for a need the mounts do not meet; its cost is keys, agents, `known_hosts` and passwords.
   Intent: [src/md/features/locations.md](src/md/features/locations.md).
-- **Shaders by Shokado.** Shokado (a GPU compiler: SPIR-V, DXIL, AIR from one IR, on any system) would replace naga in
-  the offline compile of our own backends' shaders. It waits for a stable Shokado (it is an alpha) and a measured
-  prototype of the renderer's shaders.
 
 - **A whole-disk file index on Windows.** What Everything does: NTFS's master file table read once and its change
   journal followed, every file of every disk found in milliseconds. It needs a privileged reader, a service installed

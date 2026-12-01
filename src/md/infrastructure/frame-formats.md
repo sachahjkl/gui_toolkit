@@ -32,8 +32,8 @@ two behaviours where one is enough.
 The filter passes (`filter.wgsl`) write layers only. What they make reaches a frame through a layer composite of
 `ps_main`, which clamps it.
 
-Not covered: an application shader's colour (`app.wgsl`). Its alpha is already saturated. Its colour is the
-application's: a change of `app.wgsl` makes the compiled shaders of every program stale.
+Not covered: an application shader's colour (`app.bento`). Its alpha is already saturated. Its colour is the
+application's: a change of `app.bento` makes the compiled shaders of every program stale.
 
 ## How the tests and the verify see both formats
 

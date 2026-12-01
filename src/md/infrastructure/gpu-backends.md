@@ -32,9 +32,9 @@ joins them, then replaces `"d3d11"`. Outside the backend files a branch is `when
 - **Memory: a few heaps, no general allocator.** Upload rings per frame in flight (host-visible, coherent), device-local
   textures and tables in blocks; a texture's lifetime is the renderer's handle's, freed after its last frame retires.
 - **Two frames in flight**, a fence each. A frame's uploads, tables and constants live in its ring until its fence.
-- **Shaders compiled offline, embedded.** The WGSL stays the source for now: `tools/shaders` writes SPIR-V (naga) and
-  DXIL (naga to HLSL, then DXC) into generated files, the same on every system; Shokado replaces naga when it is
-  stable (ROADMAP, Maybe). No shader compiler runs in a program.
+- **Shaders compiled offline, embedded.** The source is Bento; `tools/shaders` writes one SPIR-V and one DXIL blob per
+  entry point with Shokado, the same on every system, and the backends' descriptor layouts follow Shokado's numbering (set 0
+  constants and storage, set 1 textures, set 2 samplers): [shaders.md](shaders.md). No shader compiler runs in a program.
 - **The pipeline cache on disk**, in the program's state folder, keyed by the device and the driver's version and
   the shaders' hash; a stale or foreign cache is ignored, never trusted blindly.
 - **Surfaces**: `VK_KHR_wayland_surface`, `VK_KHR_xlib_surface` / `xcb`, `VK_KHR_win32_surface`; Direct3D 12:
@@ -69,9 +69,10 @@ leave open:
 - **Every image is in the GENERAL layout** from its creation (zeroed then: what is never written reads transparent). No layout is tracked; a
   command that follows another waits for it by one global barrier (`vk_barrier`). Desktop drivers pay little for GENERAL;
   a swap chain image (step 2) has its own PRESENT transitions.
-- **Textures are pushed per batch**, not indexed: the WGSL binds named textures (`atlas`, `image`, `backdrop`, Slug's two),
-  so group 1 is a push descriptor set of five sampled images. The indexed table needs `binding_array` in the WGSL (or
-  Shokado); until then descriptor indexing is not asked of the device.
+- **Textures are pushed per batch**, not indexed: the shaders bind named textures (`atlas`, `image`, `backdrop`, Slug's two),
+  so set 1 is a push descriptor set of five sampled images. The samplers are immutable, in set 2, one set made with the device
+  and never pushed (lavapipe on Windows sampled nothing through an immutable sampler of a push set). An indexed table would be
+  Bento's bindless heaps; until then descriptor indexing is not asked of the device.
 - **One allocation per image and per heap**, device-local; the rings are the only blocks. The blocks of the decision above
   come when an application's count of textures nears `maxMemoryAllocationCount`.
 - **The frame's tables live in its ring**, bound where they are written: no buffer of tables is kept, and every instance is
@@ -93,7 +94,7 @@ leave open:
   and a frame of a region rasterizes the region alone. The pass costs the GPU a read of the frame each present; buffer age
   (drawing the union of the regions an image missed) would spare it, at the price of a region per image of the swap chain.
 - **The frame goes into the swap chain image by a draw, never by a transfer**: a full-screen triangle that loads each texel
-  (`mip.wgsl`'s `ps_copy`, which wgpu used for the same reason), into a render target view of the image. The swap chain has the
+  (`mip.bento`'s `ps_copy`, which wgpu used for the same reason), into a render target view of the image. The swap chain has the
   frame's own format, so the texel loaded is the texel stored, and its images are render targets only.
 - **A resize never releases a window's size-dependent image**: the frame image, its side image (damage verify) and the depth
   image are allocated larger than the window (`vk_frame_allocation`, one rule for all three) and drawn in their top-left part,
@@ -149,14 +150,14 @@ leave open:
   ticks become milliseconds by `timestampPeriod`. The steps and the profile are `gpu_profile.odin`'s, shared with Direct3D 11.
 - **Video planes**: the planes come from memory (I420, NV12, and P010 / I420_10 when the device samples 16-bit normalized
   formats), each an image of its own kept between pictures (made again when its size or format changes, the old one through the
-  garbage list), written through the frame's ring, then `video.wgsl` (its SPIR-V beside the others) draws the picture into the
+  garbage list), written through the frame's ring, then `video.bento` (its SPIR-V beside the others) draws the picture into the
   target's level 0 in the open command buffer; the target's mips are drawn before it is next sampled. A decoder's texture
   (`gpu_texture`) is refused: no Direct3D 11 device to share it with.
-- **Application shaders**: SPIR-V written ahead of time by the same naga path (`odin run tools/shaders -- app <name> <file.wgsl>
-  <dir>` writes `<name>.spv` beside `<name>.dxbc` and `<name>.sha256` on every system), given as `App_Shader_Desc.spirv`, refused
-  when the SHA-256 of the module's source differs. The pipeline layout is the frame's two sets plus group 2 (the parameters' table
-  and four textures), a descriptor set of the slot's pool for each draw: group 1 is already the one push descriptor set a
-  layout may have. One pipeline per target format and blend mode.
+- **Application shaders**: a program's Bento module `app`, linked with `app.bento`'s `ps_app` ahead of time by Shokado (`odin run
+  tools/shaders -- app <name> <file.bento> <dir>` writes `<name>.spv`, `<name>.dxil` and `<name>.sha256`), given as
+  `App_Shader_Desc.spirv`, refused when the SHA-256 of its sources differs; the vertex stage is the frame's `vs_main`. Set 0 is the
+  frame's tables and the parameters' table (binding 10), a descriptor set of the slot's app pool for each draw; set 1 the four
+  textures (bindings 5 to 8), pushed; set 2 the samplers. One pipeline per target format and blend mode.
 - **The pipeline cache**: one `VkPipelineCache` per device, loaded when the device is made (on the thread that makes it: the
   device made early's at a start), given to every pipeline. The file is `<cache>/gui_toolkit/vulkan/<uuid>-<vendor>-<device>-
   <driver>-<shaders>.bin` in the user's cache folder (`XDG_CACHE_HOME`): the toolkit's pipelines are the same in every program,
@@ -188,8 +189,8 @@ Vulkan is Linux's only renderer, and wgpu-native is gone from every system.
   and DXC's download, wgpu-native in the flake's Odin, the WebGPU CI jobs (eleven groups on Windows' WARP), `run_tests`'s
   `-backend`, `-group` and shards, `tests/gl_fallback`, wgpu-native's licence in THIRD-PARTY-NOTICES, `docs/webgpu.md`.
   `toolbox.odin_check` needs no Odin root of its own for another system's check: no package needs another system's library.
-- **naga runs when the toolkit is built only** (`tools/shaders`): SPIR-V for Vulkan, HLSL then DXBC for Direct3D 11. No
-  program compiles a shader. `shaders.yml` stays: Direct3D 11's DXBC needs D3DCompile, which only Windows has.
+- **naga runs when the toolkit is built only** (`tools/shaders`), for Direct3D 11's HLSL then DXBC: Vulkan's SPIR-V is Shokado's
+  ([shaders.md](shaders.md)). No program compiles a shader. `shaders.yml` stays: Direct3D 11's DXBC needs D3DCompile, which only Windows has.
 - **The software device is named for what it is**: `init_offscreen(software = true)`, `preload_device(software = true)`,
   `Renderer.software` (WARP on Direct3D 11, lavapipe on Vulkan), where the option was named for WARP.
 - **Tests**: every Linux test runs on Vulkan under the validation layer, on lavapipe (`TOOLKIT_TEST_LAVAPIPE`); the offscreen pixel

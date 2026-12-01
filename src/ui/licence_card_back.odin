@@ -179,7 +179,7 @@ licence_card_seal_module :: proc(x, y: int) -> bool {
 }
 
 // The eye's direction in the frame of the back turned by rotateX(rx) rotateY(ry), turns: x right, y down, z out of the
-// face (licence_card.wgsl: to_face with `back`, of the eye (0, 0, 1)).
+// face (licence_card.bento: to_face with `back`, of the eye (0, 0, 1)).
 @(private = "file")
 seal_eye :: proc(rx, ry: f32) -> [3]f32 {
 	sx, cx := turn.sincos(rx)
@@ -226,7 +226,7 @@ seal_params :: proc(out: [][4]f32, px_per_unit: f32) {
 }
 
 // The signed distance from `p` to a square of half width `half` with corners of radius `r` about the origin: negative inside.
-// (licence_card.wgsl: seal_box)
+// (licence_card.bento: seal_box)
 @(private = "file")
 seal_box :: proc(p: [2]f32, half, r: f32) -> f32 {
 	dx, dy := abs(p.x) - (half - r), abs(p.y) - (half - r)
@@ -236,7 +236,7 @@ seal_box :: proc(p: [2]f32, half, r: f32) -> f32 {
 
 // The signed distance from `q` (modules from the code's top left, inside the code) to the ink, in modules: negative on a
 // dark dot or on a finder's ring or centre. A finder is drawn from its place, not from its bits (they are its pattern
-// anyway); a data module from its bit. `dark` tells module (x, y). (licence_card.wgsl: seal_ink)
+// anyway); a data module from its bit. `dark` tells module (x, y). (licence_card.bento: seal_ink)
 @(private = "file")
 seal_ink :: proc(q: [2]f32, n: int, dark: proc(user: rawptr, x, y: int) -> bool, user: rawptr) -> f32 {
 	fn := f32(n)
