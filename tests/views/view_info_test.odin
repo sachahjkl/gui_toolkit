@@ -56,7 +56,7 @@ view_info_reports_dock_tabs_focus_and_float :: proc(t: ^testing.T) {
 	// Open both views in the same Left stack: beta (opened second) is active, alpha is inactive.
 	ui.view_open(&r.views, "alpha", &r, owner = s.state)
 	ui.view_open(&r.views, "beta", &r, owner = s.state)
-	session.wait_box(s, "view_tabs")
+	session.wait_box(s, "view_tab_strip")
 	session.frames(s, 2)
 
 	ia, oka := ui.view_info(&r.views, "alpha")

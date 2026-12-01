@@ -70,6 +70,23 @@ colours, two borders.
   the strip's height, an accent along its top); the others weak words, a short separator between two unchosen tabs.
   Not a raised tab of another colour: that was the pasted look again.
 
+## The compact size
+
+A row of tabs has two sizes. The normal one is the strip's own (a Folder's tab rises out of the line). The compact one
+(`Tabs_Options.compact`, `tabs_over(style, sf, compact = true)`) fits a slim head: the strip `TAB_COMPACT_EM` high,
+words at `DENSE_FONT_SCALE` of the page's, the chosen tab marked inside the strip, the line whole under every tab. The
+docked views' heads use it (views.md, rule 1): a title and a row of tabs side by side then share one height and one
+line.
+
+- **Each style's mark inside the head.** Underline and Segmented are already inside it. A Folder draws its chosen tab
+  as an Underline's accent bar and its hover as an Underline's: its silhouette needs room above the words and covers
+  the line, the two things a compact strip has not. A Header's hole stops one hairline above the line.
+- **The line is the strip's** in the compact size, in every style: `tabs_ex` draws it under its strip unless `framed`,
+  a views' head with its ground. A Folder's first tab keeps its inset: a view's content, outside its head's compact
+  scope, reads the same `dock_content_inset`, and its words stay over the content's first column.
+- Refused: a second style (`.Compact` beside the four): a size is not a look, and each look has its compact form;
+  a size in ems the program gives (the views' heads must agree with each other, and one constant says it).
+
 ## Subtle points
 
 - `tabs_over` is a scope: `tab_face`, `tab_body`, `tab_strip_start` and `tab_strip_look` read the innermost. A

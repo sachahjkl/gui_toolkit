@@ -31,15 +31,20 @@ Tab_Scope :: struct {
 	surface: Tab_Surface,   // its zero colours resolved: the page (a chosen tab's "tab_on background"), the border
 	under:   Color,         // what the strip paints under its tabs (tab_strip_ground; a Folder's: zero, the bar's)
 	accent:  Color,         // the chosen tab's bar (Underline, Header)
+	compact: bool,          // the compact size (TAB_COMPACT_EM): the chosen tab marked inside the strip, the line whole
 }
 
 TAB_SCOPE_DEPTH :: 8
 
+// The height of a row of tabs in the compact size, ems of the page's font (tab-styles.md, The compact size): a docked
+// view's head (VIEW_HEAD_EM), a program's slim strip (Tabs_Options.compact). Its words are DENSE_FONT_SCALE of the page's.
+TAB_COMPACT_EM :: f32(1.7)
+
 // `if tabs_over(style, sf) { ... }`: the rows of tabs built inside have `style` and frame `sf` (their chosen tab, their
-// strip's ground, their line, the inset of a panel's content: dock_content_inset).
+// strip's ground, their line, the inset of a panel's content: dock_content_inset). `compact`: in the compact size.
 @(require_results, deferred_none = tabs_over_end)
-tabs_over :: proc(style: Tab_Style, sf: Tab_Surface = {}) -> bool {
-	tab_scope_push(style, sf)
+tabs_over :: proc(style: Tab_Style, sf: Tab_Surface = {}, compact := false) -> bool {
+	tab_scope_push(style, sf, compact)
 	return true
 }
 
@@ -48,9 +53,9 @@ tabs_over :: proc(style: Tab_Style, sf: Tab_Surface = {}) -> bool {
 // of the caller's scope even as `_ = tabs_over(...)`, so dock_panel's closed before the panel's content was built and
 // every explicit end after it closed a second, outer scope.
 @(private)
-tab_scope_push :: proc(style: Tab_Style, sf: Tab_Surface = {}) {
+tab_scope_push :: proc(style: Tab_Style, sf: Tab_Surface = {}, compact := false) {
 	s := gs()
-	if s.tab_scope_depth < TAB_SCOPE_DEPTH { s.tab_scopes[s.tab_scope_depth] = tab_scope_read(style, sf) }
+	if s.tab_scope_depth < TAB_SCOPE_DEPTH { s.tab_scopes[s.tab_scope_depth] = tab_scope_read(style, sf, compact) }
 	s.tab_scope_depth += 1
 }
 
@@ -59,7 +64,7 @@ tabs_over_end :: proc() { s := gs(); s.tab_scope_depth = max(s.tab_scope_depth -
 
 // A scope's colours, read under the tags in force.
 @(private)
-tab_scope_read :: proc(style: Tab_Style, sf: Tab_Surface) -> Tab_Scope {
+tab_scope_read :: proc(style: Tab_Style, sf: Tab_Surface, compact := false) -> Tab_Scope {
 	sf := sf
 	if sf.ground.a <= 0 {
 		push_tags("tab_on")
@@ -68,7 +73,7 @@ tab_scope_read :: proc(style: Tab_Style, sf: Tab_Surface) -> Tab_Scope {
 		sf.ground.a = 1
 	}
 	if sf.edge.a <= 0 { sf.edge = color("border") }
-	return {style = style, surface = sf, under = tab_strip_ground(style, sf, {}), accent = color("accent")}
+	return {style = style, surface = sf, under = tab_strip_ground(style, sf, {}), accent = color("accent"), compact = compact}
 }
 
 @(private)
@@ -154,7 +159,7 @@ Tab_Strip_Look :: struct {
 tab_strip_look :: proc(bar: Color) -> ^Tab_Strip_Look {
 	sc := tab_scope_now()
 	l := frame_new(Tab_Strip_Look)
-	l^ = {ground = sc.style == .Folder ? bar : sc.under, edge = sc.surface.edge, line = sc.style == .Folder}
+	l^ = {ground = sc.style == .Folder ? bar : sc.under, edge = sc.surface.edge, line = sc.style == .Folder || sc.compact}
 	return l
 }
 
@@ -169,7 +174,8 @@ tab_strip_paint :: proc(b: ^Box, l: ^Tab_Strip_Look, dc: ^draw.Context, ground: 
 }
 
 // The room a strip of style `st` leaves before its first tab: a Folder's left foot and a short run of the line, a
-// Segmented track's pad, none for the others (their first words over the content's first column).
+// Segmented track's pad, none for the others (their first words over the content's first column). A compact Folder
+// keeps it: a view's content, built outside its head's compact scope, reads the same inset (dock_content_inset).
 @(private)
 tab_style_inset :: proc(st: Tab_Style) -> f32 {
 	switch st {
@@ -214,7 +220,9 @@ tab_draw_style :: proc(b: ^Box, td: ^Tab_Draw, dc: ^draw.Context) {
 	h := r.max.y - r.min.y
 	hot := max(box_hot(b), box_held(b))
 	accent := td.mark.a > 0 ? td.mark : td.accent
-	switch td.style {
+	// (compact: a Folder's silhouette has no room in the strip; it is marked as an Underline is)
+	style := td.compact && td.style == .Folder ? Tab_Style.Underline : td.style
+	switch style {
 	case .Folder:
 		// an unchosen tab: words on the strip; under the pointer a fill in a chosen tab's shape, no outline
 		if hot > 0.01 {
@@ -231,7 +239,7 @@ tab_draw_style :: proc(b: ^Box, td: ^Tab_Draw, dc: ^draw.Context) {
 		if td.on {
 			band := max(p, math.round(TAB_BAR_PX * s.scale))
 			in_by := math.round(TAB_BAR_INSET_EM * td.em)
-			bottom := math.round(r.max.y)
+			bottom := math.round(r.max.y) - (td.compact ? p : 0)   // (compact: on the strip's line, not over it)
 			draw.rect(dc, {{math.round(r.min.x) + in_by, bottom - band}, {math.round(r.max.x) - in_by, bottom}}, accent, band * 0.5)
 		}
 	case .Segmented:
@@ -255,9 +263,9 @@ tab_draw_style :: proc(b: ^Box, td: ^Tab_Draw, dc: ^draw.Context) {
 	case .Header:
 		if td.on {
 			// a hole in the band onto the surface: its ground, the strip's height, over the separator before it; the
-			// accent along its top
+			// accent along its top (compact: the hole stops above the strip's line, which runs whole)
 			x0, x1 := math.round(r.min.x) - p, math.round(r.max.x)
-			draw.rect(dc, {{x0, r.min.y}, {x1, r.max.y}}, td.ground)
+			draw.rect(dc, {{x0, r.min.y}, {x1, td.compact ? math.round(r.max.y) - p : r.max.y}}, td.ground)
 			band := max(p, math.round(TAB_BAR_PX * s.scale))
 			draw.rect(dc, {{x0, r.min.y}, {x1, r.min.y + band}}, accent)
 		} else {

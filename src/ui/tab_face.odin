@@ -78,11 +78,11 @@ tab_face :: proc(b: ^Box, on: bool, mark := Color{}) {
 	pop_tags()
 	sc := tab_scope_now()
 	sf := sc.surface
-	folder := sc.style == .Folder
+	folder := sc.style == .Folder && !sc.compact   // (a compact Folder has no silhouette: tab-styles.md)
 	b.layout_axis, b.cross = .X, folder ? .End : .Center   // (a Folder's content at its bottom: the visible part of its shape)
 	b.radius = 0
 	td := frame_new(Tab_Draw)
-	td^ = {on = on, radius = tab_radius(), foot = tab_foot(), em = font_size(), mark = mark, style = sc.style, ground = sf.ground, edge = sf.edge, accent = sc.accent, under = sc.under}
+	td^ = {on = on, radius = tab_radius(), foot = tab_foot(), em = font_size(), mark = mark, style = sc.style, ground = sf.ground, edge = sf.edge, accent = sc.accent, under = sc.under, compact = sc.compact}
 	b.custom, b.custom_user = tab_draw, td
 	b.ring_at = tab_ring   // (the focus goes round the shape a person sees, not the strip's height)
 	if b.parent != nil && .Clip in b.parent.flags {
@@ -97,7 +97,8 @@ tab_face :: proc(b: ^Box, on: bool, mark := Color{}) {
 // width is its content's (it gives way with the tab: children_sum(0)).
 @(require_results, deferred_none = pop_parent)
 tab_body :: proc() -> bool {
-	next({width = children_sum(0), height = pct(tab_style_now() == .Folder ? 1 - TAB_TOP_SHARE : 1)})
+	sc := tab_scope_now()
+	next({width = children_sum(0), height = pct(sc.style == .Folder && !sc.compact ? 1 - TAB_TOP_SHARE : 1)})
 	set_next_axis(.X, .Center)
 	push_parent(build_box({}, "###tab_body"))
 	return true
@@ -122,6 +123,7 @@ Tab_Draw :: struct {
 	radius, foot, em: f32,
 	mark:             Color,
 	style:            Tab_Style,
+	compact:          bool,    // the compact size: a Folder marked as an Underline (tab-styles.md)
 	ground, edge:     Color,   // the surface it frames (tab_surface_now)
 	under:            Color,   // the strip's ground under it (zero: the bar's, box_under)
 	accent:           Color,   // the chosen tab's bar (Underline, Header)
@@ -135,7 +137,8 @@ Tab_Draw :: struct {
 tab_ring :: proc(b: ^Box) -> (ring: Rect, radii: [4]f32) {
 	td := (^Tab_Draw)(b.custom_user)
 	r := b.rect
-	switch td.style {
+	style := td.compact && td.style == .Folder ? Tab_Style.Underline : td.style
+	switch style {
 	case .Folder:
 		rad := min(td.radius, (r.max.y - r.min.y) / 3)
 		return {{r.min.x, tab_top(r)}, r.max}, {rad, 0, rad, 0}   // (Corner's order: top left, bottom left, top right, bottom right)
@@ -165,7 +168,7 @@ tab_top :: proc(r: Rect) -> f32 { return math.round(r.min.y + (r.max.y - r.min.y
 tab_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	td := (^Tab_Draw)(user)
 	if td.under.a <= 0 { td.under = box_under(b) }
-	if td.style != .Folder || !td.on {
+	if td.style != .Folder || !td.on || td.compact {
 		tab_draw_style(b, td, dc)
 		return
 	}

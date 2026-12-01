@@ -10,6 +10,7 @@ import "core:math"
 import "core:os"
 import "core:path/filepath"
 import "core:testing"
+import "gt:draw"
 import i18n "gt:i18n"
 import "gt:platform"
 import store "gt:store"
@@ -238,6 +239,7 @@ dock_register :: proc(r: ^Dock) {
 	ui.view_register(&r.views, "marks", marks_view, ui.View_Options{title = "Marks", home = .Panel, home_place = {edge = .Left}, extent_em = SIDE_EM, rail_em = RAIL_EM})
 	ui.view_register(&r.views, "marks_low", marks_view, ui.View_Options{title = "Low marks", home = .Panel, home_place = {edge = .Bottom}, rail_em = RAIL_EM})
 	ui.view_register(&r.views, "marks_mid", marks_view, ui.View_Options{title = "Middle marks", home = .Panel, home_place = {space = "bare", edge = .Center}, rail_em = RAIL_EM})
+	ui.view_register(&r.views, "beside", plain_view, ui.View_Options{title = "Network", home = .Panel, home_place = {edge = .Bottom, stack = 1}})
 	ui.view_register(&r.views, "right", plain_view, ui.View_Options{title = "Right", home = .Panel, home_place = {edge = .Right}, extent_em = SIDE_EM})
 	ui.view_register(&r.views, "sidebar", fold_view, ui.View_Options{title = "Sidebar", home = .Panel, home_place = {edge = .Left}, extent_em = SIDE_EM})
 	ui.view_register(&r.views, "wide", wide_view, ui.View_Options{title = "Wide", home = .Panel, home_place = {edge = .Left}, extent_em = SIDE_EM})
@@ -385,9 +387,9 @@ a_view_with_a_rail_width_places_its_fold_button :: proc(t: ^testing.T) {
 	fold := wait_built(s, "view_fold")
 	if fold == nil { return }
 	at := fold.rect
-	testing.expect(t, built(s, "view_tabs") == nil, "at rest: no tab strip")
+	testing.expect(t, built(s, "view_tab_strip") == nil, "at rest: no tab strip")
 	body := built(s, "view_panel_view_marks")
-	testing.expect(t, built(s, "view_lone_header") == nil, "no extra header above a rail sidebar")
+	testing.expect(t, built(s, "view_head") == nil, "no extra header above a rail sidebar")
 	testing.expectf(t, body != nil && abs(body.rect.min.y - zone.rect.min.y) <= 1, "body starts at zone top: %v in %v", body.rect if body != nil else ui.Rect{}, zone.rect)
 	testing.expectf(t, abs(at.min.x - (zone.rect.min.x + FOLD_INSET)) <= 1, "where the view put it: %v in %v", at, zone.rect)
 	session.click(s, "view_fold")
@@ -420,7 +422,7 @@ a_fold_button_s_strip_says_minimise_once :: proc(t: ^testing.T) {
 	defer dock_end(&r)
 	s := dock_start(t, &r, "side", "marks")
 	fold := wait_built(s, "view_fold")
-	strip := wait_built(s, "view_tabs")
+	strip := wait_built(s, "view_tab_strip")
 	session.frames(s, 2)
 	if fold == nil || strip == nil { testing.expect(t, false, "the fold button and the tab strip"); return }
 	testing.expect(t, built(s, "view_stack_close") != nil, "the strip's Close button")
@@ -761,15 +763,15 @@ a_lone_panel_has_a_compact_header_with_close :: proc(t: ^testing.T) {
 	s := dock_start(t, &r, "side")
 	body := wait_built(s, "view_panel_view_side")
 	zone := built(s, "view_zone_Left")
-	header := built(s, "view_lone_header")
+	header := built(s, "view_head")
 	close_btn := built(s, "view_stack_close")
-	menu_btn := built(s, "view_lone_menu")
-	drag := built(s, "view_lone_drag")
+	menu_btn := built(s, "view_head_menu")
+	drag := built(s, "view_head_grab")
 	if body == nil || zone == nil || header == nil || close_btn == nil || menu_btn == nil || drag == nil {
 		testing.expect(t, false, "the lone panel's compact header, drag, menu, and close controls")
 		return
 	}
-	testing.expect(t, session.find(s, "view_tabs") == nil, "no tab strip for a lone panel")
+	testing.expect(t, session.find(s, "view_tab_strip") == nil, "no tab strip for a lone panel")
 	testing.expectf(t, body.rect.min.y >= header.rect.max.y - 0.5, "body strictly under header: %v under %v", body.rect, header.rect)
 	testing.expectf(t, close_btn.rect.min.x >= header.rect.min.x - 1 && close_btn.rect.max.x <= header.rect.max.x + 1, "close button inside header: %v in %v", close_btn.rect, header.rect)
 	testing.expectf(t, drag.rect.max.x <= menu_btn.rect.min.x + 1 && menu_btn.rect.max.x <= close_btn.rect.min.x + 1, "controls never overlap: drag %v menu %v close %v", drag.rect, menu_btn.rect, close_btn.rect)
@@ -786,7 +788,7 @@ a_lone_panel_menu_button_opens_its_menu :: proc(t: ^testing.T) {
 	r: Dock
 	defer dock_end(&r)
 	s := dock_start(t, &r, "side")
-	menu_btn := wait_built(s, "view_lone_menu")
+	menu_btn := wait_built(s, "view_head_menu")
 	if menu_btn == nil { return }
 	session.click_at(s, session.center(menu_btn))
 	if !click_item(s, "Open as a floating window") { return }
@@ -813,13 +815,13 @@ a_pointer_travelling_to_the_fold_button_moves_nothing :: proc(t: ^testing.T) {
 	in_band := false
 	for y := top - 10; ; y += 4 {
 		p := [2]f32{c.x, min(y, c.y)}
-		if p.y >= top && p.y < top + ui.VIEW_LONE_HEADER_EM * r.em { in_band = true }
+		if p.y >= top && p.y < top + ui.VIEW_HEAD_EM * r.em { in_band = true }
 		s.pointer = p
 		session.event(s, {kind = .Mouse_Move, pos = p})
 		session.frame(s)
 		now := built(s, "view_fold")
 		if !testing.expectf(t, now != nil && now.rect == at, "at %v the fold button stays: %v, %v", p, now.rect if now != nil else ui.Rect{}, at) { return }
-		if !testing.expectf(t, built(s, "view_tabs") == nil, "at %v no strip", p) { return }
+		if !testing.expectf(t, built(s, "view_tab_strip") == nil, "at %v no strip", p) { return }
 		if p.y >= c.y { break }
 	}
 	testing.expect(t, in_band, "the way crossed the top band")
@@ -874,12 +876,12 @@ a_strip_in_a_panel_s_band_keeps_its_scroll :: proc(t: ^testing.T) {
 		if body == nil || right == nil { return }
 		if from_band {
 			session.move(s, {body.rect.min.x + 5, body.rect.min.y + 15})   // (the row's empty start, in the top area)
-			testing.expect(t, built(s, "view_tabs") == nil, "no strip of the panel's on the hover of the body's own")
+			testing.expect(t, built(s, "view_tab_strip") == nil, "no strip of the panel's on the hover of the body's own")
 		}
 		session.click_at(s, session.center(right))
 		session.wait_idle(s)
 		testing.expectf(t, ui.view_presentation(&r.views, "striped") == .Panel, "%v: still a panel, not floated by Detach", from_band)
-		testing.expectf(t, built(s, "view_tabs") == nil, "%v: no strip of the panel's over the arrow the pointer is on", from_band)
+		testing.expectf(t, built(s, "view_tab_strip") == nil, "%v: no strip of the panel's over the arrow the pointer is on", from_band)
 		view := built(s, "strip_view")
 		if !testing.expectf(t, view != nil, "%v: the strip's view", from_band) { continue }
 		testing.expectf(t, view.view_off.x > 0, "%v: the arrow scrolled the strip, and it stays: %v", from_band, view.view_off.x)
@@ -894,11 +896,11 @@ a_panel_s_strip_pushes_the_body_s_strip :: proc(t: ^testing.T) {
 	r: Dock
 	defer dock_end(&r)
 	s := dock_start(t, &r, "striped")
-	header := wait_built(s, "view_lone_header")
+	header := wait_built(s, "view_head")
 	strip := wait_built(s, "striped_strip")
 	if !testing.expect(t, header != nil && strip != nil, "the panel's header and the body's strip") { return }
 	testing.expectf(t, strip.rect.min.y >= header.rect.max.y - 0.5, "the body's strip under the panel's header: %v under %v", strip.rect, header.rect)
-	drag := built(s, "view_lone_drag")
+	drag := built(s, "view_head_grab")
 	if !testing.expect(t, drag != nil, "the panel's drag handle") { return }
 	session.click_at(s, session.center(drag), .Right)
 	if !click_item(s, "Open as a floating window") { return }
@@ -912,7 +914,7 @@ two_panels_in_a_zone_are_tabs :: proc(t: ^testing.T) {
 	r: Dock
 	defer dock_end(&r)
 	s := dock_start(t, &r, "side", "side2")
-	wait_built(s, "view_tabs")
+	wait_built(s, "view_tab_strip")
 	testing.expect(t, session.find(s, "view_tab_view_side") != nil && session.find(s, "view_tab_view_side2") != nil, "a tab each")
 	// per-tab close button closes only that tab while keeping the other view open
 	testing.expect(t, session.find(s, "view_tab_close_view_side2") != nil, "per-tab close button exists")
@@ -929,7 +931,7 @@ view_open_shows_a_docked_view_s_tab :: proc(t: ^testing.T) {
 	r: Dock
 	defer dock_end(&r)
 	s := dock_start(t, &r, "side", "side2")
-	wait_built(s, "view_tabs")
+	wait_built(s, "view_tab_strip")
 	if built(s, "view_panel_view_side2") == nil {
 		testing.expect(t, false, "the last docked shown")
 		return
@@ -1043,7 +1045,7 @@ a_tab_dragged_out_floats :: proc(t: ^testing.T) {
 	session.drag(s, seen_center(s, tab), OUT)
 	if wait_built(s, "internal_view_side") == nil { return }
 	testing.expect_value(t, ui.view_presentation(&r.views, "side"), ui.View_Presentation.Internal)
-	testing.expect(t, built(s, "view_tabs") == nil, "one left in the zone: no tabs")
+	testing.expect(t, built(s, "view_tab_strip") == nil, "one left in the zone: no tabs")
 	// re-attach: back to its home zone
 	if !click_named(s, "view_reattach") { return }
 	if wait_built(s, "view_panel_view_side") == nil { return }
@@ -1288,7 +1290,7 @@ the_band_s_menu_gives_way_to_the_body_s :: proc(t: ^testing.T) {
 	testing.expect(t, !ui.menu_is_open(VIEW_MENU_TABBED), "not the view's")
 	session.key(s, .Escape)
 	session.frames(s, 2)
-	drag := built(s, "view_lone_drag")
+	drag := built(s, "view_head_grab")
 	if drag == nil { return }
 	session.click_at(s, session.center(drag), .Right)
 	session.frames(s, 2)
@@ -1311,7 +1313,7 @@ the_free_part_of_a_panel_s_top_area_opens_its_menu :: proc(t: ^testing.T) {
 	defer dock_end(&r)
 	s := dock_start(t, &r, "tabbed")
 	panel := wait_built(s, "view_panel_view_tabbed")
-	drag := built(s, "view_lone_drag")
+	drag := built(s, "view_head_grab")
 	if panel == nil || drag == nil || wait_built(s, "tab_in_band") == nil { return }
 	low := [2]f32{panel.rect.min.x + TAB_W + 40, panel.rect.min.y + 4 * r.em}
 	session.press(s, low, .Right)
@@ -1423,14 +1425,14 @@ a_view_s_first_tab_s_words_over_its_content :: proc(t: ^testing.T) {
 }
 
 // tabs_always: a lone terminal has its strip. Its "+" calls new_tab; the new tab comes right after the last one, shown,
-// the "+" after it; the moves sit after the "+", the stack's buttons at the right end.
+// the "+" after it, no moves (the menu has them), the stack's buttons at the right end.
 @(test)
 the_strip_of_a_terminal :: proc(t: ^testing.T) {
 	r: Dock
 	defer dock_end(&r)
 	s := dock_start(t, &r, "term")
 	if wait_built(s, "view_panel_view_term") == nil { return }
-	testing.expect(t, built(s, "view_tabs") != nil, "a strip for one tab (tabs_always)")
+	testing.expect(t, built(s, "view_tab_strip") != nil, "a strip for one tab (tabs_always)")
 	first := built(s, "view_tab_view_term")
 	plus := built(s, "view_new_tab")
 	if first == nil || plus == nil { testing.expect(t, false, "its tab and its +"); return }
@@ -1442,12 +1444,12 @@ the_strip_of_a_terminal :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	first, plus = built(s, "view_tab_view_term"), built(s, "view_new_tab")
 	second := built(s, "view_tab_view_term/t1")
-	detach, close := built(s, "view_detach"), built(s, "view_stack_close")
-	strip := built(s, "view_tabs")
-	if first == nil || plus == nil || second == nil || detach == nil || close == nil || strip == nil { testing.expect(t, false, "the strip's parts"); return }
+	close := built(s, "view_stack_close")
+	strip := built(s, "view_head")
+	if first == nil || plus == nil || second == nil || close == nil || strip == nil { testing.expect(t, false, "the head's parts"); return }
 	testing.expect(t, second.rect.min.x >= first.rect.max.x, "the new tab right after the last one")
 	testing.expect(t, plus.rect.min.x >= second.rect.max.x, "the + after it")
-	testing.expect(t, detach.rect.min.x >= plus.rect.max.x, "the moves after the +")
+	testing.expect(t, built(s, "view_detach") == nil, "no moves in the head: the menu and the palette have them")
 	testing.expectf(t, abs(close.rect.max.x - strip.rect.max.x) <= r.em * 0.25 + 1, "Close at the strip's right end: %v in %v", close.rect, strip.rect)
 	// the palette offers it too, in the program's words
 	commands, acts := ui.views_commands(&r.views)
@@ -1482,7 +1484,8 @@ the_strip_of_a_narrow_stack :: proc(t: ^testing.T) {
 		if b == nil { testing.expectf(t, false, "%s built", name); return }
 		natural[i] = b.rect.max.x - b.rect.min.x
 	}
-	for w in ([]int{820, 420, 300}) {
+	// (700 px: the compact tabs, in small words beside the controls alone, give way but still fit)
+	for w in ([]int{700, 420, 300}) {
 		session.resize(s, {w, 400})
 		session.wait_idle(s)
 		session.save_png(s, fmt.tprintf("narrow_%d.png", w))
@@ -1494,11 +1497,11 @@ the_strip_of_a_narrow_stack :: proc(t: ^testing.T) {
 		testing.expectf(t, chosen.rect.min.x >= view.rect.min.x - 0.5 && chosen.rect.max.x <= view.rect.max.x + 0.5, "at %d px the chosen tab in view: %v in %v", w, chosen.rect, view.rect)
 		right := session.find(s, "strip_right")
 		scrolls := right != nil && right.transparency < 1
-		if w == 820 {
-			testing.expect(t, !scrolls, "at 820 px the tabs fit, narrower: no arrow")
+		if w == 700 {
+			testing.expect(t, !scrolls, "at 700 px the tabs fit, narrower: no arrow")
 			for name, i in tabs {
 				b := built(s, name)
-				testing.expectf(t, b != nil && b.rect.max.x - b.rect.min.x < natural[i] - 1, "at 820 px %s gave way", name)
+				testing.expectf(t, b != nil && b.rect.max.x - b.rect.min.x < natural[i] - 1, "at 700 px %s gave way", name)
 			}
 		}
 		// (a tab cut by an arrow's band shows its words, or nothing of it shows)
@@ -1603,7 +1606,7 @@ a_stack_maximises_minimises_and_closes :: proc(t: ^testing.T) {
 	if !click_named(s, "view_stack_min") { return }
 	session.frames(s, 2)
 	zone = built(s, "view_zone_Bottom")
-	testing.expectf(t, zone != nil && abs((zone.rect.max.y - zone.rect.min.y) - ui.DOCK_TAB_EM * r.em) <= 1.5, "its strip only: %v", zone != nil ? zone.rect : ui.Rect{})
+	testing.expectf(t, zone != nil && abs((zone.rect.max.y - zone.rect.min.y) - math.round(ui.VIEW_HEAD_EM * r.em)) <= 1.5, "its head only: %v", zone != nil ? zone.rect : ui.Rect{})
 	testing.expect(t, built(s, "view_panel_view_term") == nil, "no body")
 	text, _ := store.get(&r.views.memory, "#")
 	sm, _ := ui.views_space_parse(text)
@@ -1795,7 +1798,7 @@ a_bottom_strip_is_a_bar_not_a_button :: proc(t: ^testing.T) {
 	pal := ui.palette_of("Graphite")
 	pal.finish = .Machined   // (as the showcase shows it)
 	s := session.start(t, {size = WINDOW, user = &r, build = dock_build, palette = pal})
-	bar := wait_built(s, "view_tabs")
+	bar := wait_built(s, "view_head_grab")   // (the head's free part: its tabs, its "+" and the room after them)
 	if bar == nil { return }
 	// the widest gap between what the strip holds: its free part
 	gap_lo, gap_hi := bar.rect.min.x, bar.rect.min.x
@@ -1831,11 +1834,11 @@ a_bottom_strip_is_a_bar_not_a_button :: proc(t: ^testing.T) {
 			q := session.pixel(img, x, y)
 			testing.expectf(t, session.near(q, ground, 3), "%s: the strip's free part at row %d is %v, its ground %v (a face, a frame)", when_, y, q, ground)
 		}
-		// (an Underline: no line between the strip and its view, the strip's last row and the view's first its ground)
-		for y in ([]int{int(bar.rect.max.y) - 1, int(bar.rect.max.y)}) {
-			q := session.pixel(img, x, y)
-			testing.expectf(t, session.near(q, ground, 3), "%s: no line under the strip at row %d: %v, its ground %v", when_, y, q, ground)
-		}
+		// (the head's hairline on its last row, in every style (views.md, rule 1); the view's first row its ground again)
+		line := session.pixel(img, x, int(bar.rect.max.y) - 1)
+		testing.expectf(t, !session.near(line, ground, 3), "%s: the head's hairline at row %d: %v, its ground %v", when_, int(bar.rect.max.y) - 1, line, ground)
+		below := session.pixel(img, x, int(bar.rect.max.y))
+		testing.expectf(t, session.near(below, ground, 3), "%s: the view's first row its ground: %v, %v", when_, below, ground)
 		// (its first columns, down to above its bottom: the strip's ground, no frame nor rim; the first tab, an Underline's,
 		// has its bar inset from its sides)
 		for dx in 0 ..< 3 {
@@ -1871,17 +1874,17 @@ a_docked_strip_has_the_view_s_controls_not_the_window_s :: proc(t: ^testing.T) {
 	s := dock_start(t, &r, "term")
 	if wait_built(s, "view_panel_view_term") == nil { return }
 	session.frames(s, 2)
-	strip := built(s, "view_tabs")
-	if strip == nil { testing.expect(t, false, "the strip"); return }
+	strip := built(s, "view_head")
+	if strip == nil { testing.expect(t, false, "the head"); return }
 	caption_w, _ := ui.caption_button_size(s.state)
-	for name in ([?]string{"view_stack_min", "view_stack_max", "view_lone_menu", "view_stack_close"}) {
+	for name in ([?]string{"view_stack_min", "view_stack_max", "view_head_menu", "view_stack_close"}) {
 		b := built(s, name)
 		if !testing.expectf(t, b != nil, "the strip's %s", name) { continue }
 		w, h := b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y
 		testing.expectf(t, w < caption_w * 0.75 && h < strip.rect.max.y - strip.rect.min.y, "%s a small icon, not a caption button: %v x %v (a caption button %v wide)", name, w, h, caption_w)
 		testing.expectf(t, b.rect.min.x >= strip.rect.min.x && b.rect.max.x <= strip.rect.max.x, "%s in the strip", name)
 	}
-	if !click_named(s, "view_lone_menu") { return }
+	if !click_named(s, "view_head_menu") { return }
 	session.frames(s, 2)
 	testing.expect(t, ui.menu_is_open("###view_menu_view_term"), "its … opens the view's menu")
 }
@@ -1908,4 +1911,75 @@ docked_views_meet_edge_to_edge :: proc(t: ^testing.T) {
 	handle := built(s, "view_handle_Left")
 	if !testing.expect(t, handle != nil, "the left zone's handle") { return }
 	testing.expectf(t, near(handle.rect.min.x, lr.max.x) && near(handle.rect.max.x - handle.rect.min.x, line), "the handle is the line between them: %v", handle.rect)
+}
+
+// A view alone and a stack of tabs side by side in one zone (views.md, section 2.5, rule 1; section 7.4, test 18): one
+// head. Inspecteur's Network beside its System and Startup tabs had a slim head beside a taller strip, words of two
+// sizes, and two bottom lines that did not meet. Both heads: the same rows, a hairline on the same row of pixels, the
+// title and the tabs' words one size on one baseline, the same controls at the same height and size.
+@(test)
+a_lone_head_and_a_tab_head_line_up :: proc(t: ^testing.T) {
+	r: Dock
+	defer dock_end(&r)
+	s := dock_start(t, &r, "term", "beside")
+	if wait_built(s, "view_panel_view_term") == nil || wait_built(s, "view_panel_view_beside") == nil { return }
+	ui.view_open(&r.views, "term", &r, "t1")
+	if wait_built(s, "view_panel_view_term/t1") == nil { return }
+	session.wait_idle(s)
+	zone := built(s, "view_zone_Bottom")
+	if zone == nil { testing.expect(t, false, "the bottom zone"); return }
+	tabs_stack, lone_stack := session.find(s, "view_stack_0", within = zone), session.find(s, "view_stack_1", within = zone)
+	if tabs_stack == nil || lone_stack == nil { testing.expect(t, false, "two stacks side by side"); return }
+	tabs_head, lone_head := session.find(s, "view_head", within = tabs_stack), session.find(s, "view_head", within = lone_stack)
+	if tabs_head == nil || lone_head == nil { testing.expect(t, false, "a head each"); return }
+	testing.expect(t, session.find(s, "view_tab_strip", within = tabs_head) != nil, "the stack of two: its tabs")
+	testing.expect(t, session.find(s, "view_tab_strip", within = lone_head) == nil, "the view alone: no tabs")
+	testing.expectf(t, tabs_head.rect.min.y == lone_head.rect.min.y && tabs_head.rect.max.y == lone_head.rect.max.y,
+		"the same rows: %v and %v", tabs_head.rect, lone_head.rect)
+	testing.expectf(t, abs((lone_head.rect.max.y - lone_head.rect.min.y) - math.round(ui.VIEW_HEAD_EM * r.em)) < 0.5, "VIEW_HEAD_EM high: %v", lone_head.rect)
+	// the controls: the same set, each the same size on the same row
+	for name in ([?]string{"view_stack_min", "view_stack_max", "view_head_menu", "view_stack_close"}) {
+		a, b := session.find(s, name, within = tabs_head), session.find(s, name, within = lone_head)
+		if !testing.expectf(t, a != nil && b != nil, "%s in both heads", name) { continue }
+		testing.expectf(t, a.rect.min.y == b.rect.min.y && a.rect.max.y == b.rect.max.y && a.rect.max.x - a.rect.min.x == b.rect.max.x - b.rect.min.x,
+			"%s alike: %v and %v", name, a.rect, b.rect)
+	}
+	// the words: the title and the chosen tab's, as drawn (their pen on the baseline, their size)
+	title := session.find(s, "view_head_title", within = lone_head)
+	words := session.find(s, "view_tab_title", within = session.find(s, "view_tab_view_term/t1", within = tabs_head))
+	if title == nil || words == nil { testing.expect(t, false, "the title and the tab's words"); return }
+	marks: [dynamic]draw.Text_Mark
+	defer delete(marks)
+	dc := session.draw_context(s)
+	dc.text_marks = &marks
+	session.frame(s)
+	dc.text_marks = nil
+	mark_in :: proc(marks: []draw.Text_Mark, b: ^ui.Box) -> (m: draw.Text_Mark, ok: bool) {
+		for x in marks {
+			if x.pos.x >= b.rect.min.x - 1 && x.pos.x <= b.rect.max.x && x.pos.y >= b.rect.min.y && x.pos.y <= b.rect.max.y { return x, true }
+		}
+		return {}, false
+	}
+	tm, tok := mark_in(marks[:], title)
+	wm, wok := mark_in(marks[:], words)
+	if testing.expectf(t, tok && wok, "both runs drawn (%d marks)", len(marks)) {
+		testing.expectf(t, tm.pos.y == wm.pos.y, "one baseline: the title at %v, the tab's words at %v", tm.pos.y, wm.pos.y)
+		testing.expectf(t, tm.size == wm.size, "one size: %v and %v", tm.size, wm.size)
+	}
+	// the hairline: on the same row of pixels in both heads, under their free parts
+	img := session.capture(s)
+	plus, lone_min, tabs_min := session.find(s, "view_new_tab", within = tabs_head), session.find(s, "view_stack_min", within = lone_head), session.find(s, "view_stack_min", within = tabs_head)
+	if plus == nil || lone_min == nil || tabs_min == nil { testing.expect(t, false, "the + and the controls"); return }
+	testing.expectf(t, plus.rect.max.y - plus.rect.min.y == tabs_min.rect.max.y - tabs_min.rect.min.y, "the + the controls' size: %v, %v", plus.rect, tabs_min.rect)
+	xs := [2]int{int((plus.rect.max.x + tabs_min.rect.min.x) / 2), int((title.rect.max.x + lone_min.rect.min.x) / 2)}
+	line := int(math.round(lone_head.rect.max.y)) - 1
+	ground := int(lone_head.rect.min.y + (lone_head.rect.max.y - lone_head.rect.min.y) / 2)
+	for x, i in xs {
+		lp, gp := session.pixel(img, x, line), session.pixel(img, x, ground)
+		testing.expectf(t, !session.near(lp, gp, 2), "head %d: a hairline at row %d (%v), not the ground (%v)", i, line, lp, gp)
+		testing.expectf(t, session.near(session.pixel(img, x, line - 1), gp, 2), "head %d: one row thick, the ground above it", i)
+	}
+	testing.expectf(t, session.near(session.pixel(img, xs[0], line), session.pixel(img, xs[1], line), 2), "one line, one colour: %v and %v",
+		session.pixel(img, xs[0], line), session.pixel(img, xs[1], line))
+	testing.expectf(t, session.near(session.pixel(img, xs[0], ground), session.pixel(img, xs[1], ground), 2), "one ground")
 }

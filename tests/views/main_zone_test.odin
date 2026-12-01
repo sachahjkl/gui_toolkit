@@ -216,8 +216,9 @@ a_maximise_keeps_its_zones :: proc(t: ^testing.T) {
 
 	ui.views_space_maximise(&r.views, "", .Bottom, 0, {.Left})
 	session.frames(s, 3)
-	bar := built(s, "view_tabs")
-	if bar == nil { testing.expect(t, false, "the terminal's strip"); return }
+	// (each stack has its head: the terminal's is the bottom zone's)
+	bar := session.find(s, "view_head", within = built(s, "view_zone_Bottom"))
+	if bar == nil { testing.expect(t, false, "the terminal's head"); return }
 	session.click_at(s, {bar.rect.min.x + (bar.rect.max.x - bar.rect.min.x) * 0.55, (bar.rect.min.y + bar.rect.max.y) * 0.5}, count = 2)
 	session.frames(s, 2)
 	_, _, maxed = ui.views_space_maximised(&r.views, "")
@@ -227,7 +228,7 @@ a_maximise_keeps_its_zones :: proc(t: ^testing.T) {
 	_, _, maxed = ui.views_space_maximised(&r.views, "")
 	testing.expect(t, maxed, "and maximises again")
 
-	bar = built(s, "view_tabs")
+	bar = session.find(s, "view_head", within = built(s, "view_zone_Bottom"))
 	if bar == nil { return }
 	session.click_at(s, {bar.rect.min.x + (bar.rect.max.x - bar.rect.min.x) * 0.55, (bar.rect.min.y + bar.rect.max.y) * 0.5}, .Right)
 	session.frames(s, 2)
@@ -248,8 +249,8 @@ the_person_s_maximise_keeps_the_program_s_zones :: proc(t: ^testing.T) {
 	r.frame_o.maximise_keeps = {.Left}
 	s := main_start(t, &r, "left", "right", "term")
 	session.frames(s, 4)
-	max_button := built(s, "view_stack_max")
-	if max_button == nil { testing.expect(t, false, "the strip's Maximise"); return }
+	max_button := session.find(s, "view_stack_max", within = built(s, "view_zone_Bottom"))
+	if max_button == nil { testing.expect(t, false, "the terminal's Maximise"); return }
 	session.click_at(s, session.center(max_button))
 	session.frames(s, 3)
 	e, _, maxed := ui.views_space_maximised(&r.views, "")

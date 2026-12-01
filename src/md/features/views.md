@@ -436,13 +436,32 @@ from 0 up are the program's. `VIEW_CANCELLED` is the toolkit's.
 The user's rule: the docking machinery must not invade the screens. A view at rest adds nothing to what the program
 draws, except the header that a dialog always had. The rules:
 
-1. **A panel alone in its stack shows a slim compact header bar** (`view_lone_header`, `VIEW_LONE_HEADER_EM`),
-   unless its kind says `tabs_always` (ocn's terminals: a full tab strip with one tab and its "+"), two or more views
-   share its stack, or its zone is minimised. The compact bar sits in the stack above the body, never over it: a
-   subtle drag grip and eliding title on the left (dragging detaches the panel; double-clicking maximises; right-clicking
-   opens its menu), the optional `view_header_tools` slot, and reserved right-side controls (a menu button `…` and a
-   Close button `×`) that never overlap the body and never crop off the right edge. A side zone folded to its views'
-   compact form (`rail_em`) adds no bar: its view places `view_fold_button` in a row of its own (rule 2b, Minimise).
+1. **Every docked stack has one head** (`view_stack_head`, `VIEW_HEAD_EM`): a stack of one view and a stack of
+   several have the same bar, built by one procedure. It sits in the stack above the body, never over it. Two heads
+   side by side line up to the pixel: the same height, the same ground, the same hairline along their bottom, their
+   words in one size (`DENSE_FONT_SCALE` of the page's) on one baseline, the same controls at the same place. Left to
+   right: the head's free part, holding the view's title (a stack of one) or its compact tabs (two views or more,
+   `tabs_always` as ocn's terminals, a zone minimised), then the "+" of the shown view's kind (`new_tab`); the slot of
+   the program's tools (`view_header_tools`); at the right end the stack's controls (`view_stack_controls`). The free
+   part takes the presses on it: a double click maximises the stack or restores it, a right click opens the shown
+   view's menu, and a drag of a title (a stack of one) takes the view out as a drag of a tab does. A side zone folded to
+   its views' compact form (`rail_em`) adds no head: its view places `view_fold_button` in a row of its own (rule
+   2b, Minimise).
+   - **A stack of one is its title, not a tab.** Its words stand where a tab's words stand (`DOCK_TAB_PAD_EM` from the
+     stack's edge, over the content's first column: `dock_content_inset`), in the colour of a chosen tab's words. A
+     second view makes the title the first tab without moving it.
+   - **The tabs are compact** (`Tab_Scope.compact`, `Tabs_Options.compact`, [tab-styles.md](tab-styles.md)): the
+     head's height, the chosen tab marked inside the head (the style's accent bar, a key, a hole that stops at the
+     line), never a tab that rises out of the line. The hairline runs whole under every tab, as under a title.
+   **Why it changed.** A lone view had a slim head (1.7 em, small words, a grip, Minimise, the menu, Close) and a stack
+   of tabs a strip of its own (2 em, the page's words, the moves, Maximise, its line only in the Folder style). Side by
+   side in one zone (Inspecteur's Network beside System and Startup) the two bars had two heights, two sizes of words,
+   two sets of controls, and their bottom lines did not meet. Two builders kept in step drifted apart; one builder
+   cannot. Refused: the strip's height for both (the lone head was made slim on purpose: two ems on every panel);
+   the raised Folder tab in a dock (taller than the head's words, it breaks the line the heads share); the grip before a
+   title (it put the title off the column of the tabs' words and the content's; the cursor and the drag say enough);
+   the moves (Float, Open in a window, Re-attach) in the head (three more icons on every stack; the menu "…" beside them
+   and the palette hold them); a "compact" flag a program sets on its views (the head is the views', one look).
 2. **Why a compact bar replaced the hover-only strip.** A hover-only strip (`view_hover_strip`, 300 ms dwell in a
    0.6 em top band) forced the user to hunt for an invisible top edge just to close or move a docked panel, and pushed
    the body down whenever it appeared. Keeping a discrete, non-overlapping compact header bar removes that state
@@ -486,14 +505,13 @@ draws, except the header that a dialog always had. The rules:
    The panel's menu (a right click on the area's free part, rule 3) and the palette still detach and close it. Refused: moving
    them past the strip (a sidebar's row of tabs ends near the panel's edge: no room is left there) and putting them under
    the strip's row (over the content that follows it, a "New session" button).
-2b. **The tab strip, left to right** (`view_stack_strip`): the tabs, in the look of every row of tabs (`tab_box`) and on
-   a strip ([strip.md](strip.md)): too many for the stack, they scroll with arrows over the faded edge, never a bar; the
-   "+" of the shown view's kind (`new_tab`), right after the last tab (outside the strip: at its end when the tabs
-   scroll), where the new tab appears; the shown view's moves (Float, Open in a window, Re-attach when
-   not at home), small and weak, side by side, where the eye already is; the program's tools of the shown view
-   (`view_header_tools`); then, at the right end, the stack's own controls (`view_stack_controls`, the lone
-   panel's header has the same): Minimise, Maximise or Restore, the view's menu ("…") and Close, small and weak, as a
-   view's controls are. Refused: the moves at the far right (the eye is on the tabs; the right end is the stack's own).
+2b. **The head's tabs, left to right** (`view_stack_head`, rule 1): the tabs, in the look of every row of tabs
+   (`tab_box`) in its compact size and on a strip ([strip.md](strip.md)): too many for the stack, they scroll with
+   arrows over the faded edge, never a bar; the "+" of the shown view's kind (`new_tab`), right after the last tab
+   (outside the strip: at its end when the tabs scroll), where the new tab appears; the program's tools of the shown
+   view (`view_header_tools`); then, at the right end, the stack's own controls (`view_stack_controls`), the same
+   for a stack of one: Minimise, Maximise or Restore, the view's menu ("…") and Close, small and weak, as a view's
+   controls are. The chosen tab has a small close cross; another tab closes by a middle click, Ctrl+W, its menu.
    **Why it changed.** The strip drew Minimise, Maximise and Close as the window's caption buttons (`caption_row`): a
    docked strip in the window then wore a second set of the window's own buttons, as large, a few rows under them. The
    user: the caption buttons are a window's own title bar's (a view in a window of its own keeps them, rule 2c); every
@@ -645,7 +663,7 @@ cut (today's `dialog_header` rule).
 | Internal | the internal window's title strip | icon, title, tools, Re-attach, Detach, Close |
 | External, the program's decorations | the header is the window's title bar (rule 2c) | icon, title, tools, Re-attach, Close view, then the window's minimise, maximise, close (close: re-attach) |
 | External, the system's decorations | a strip under the system's title bar | icon, title, tools, Re-attach, Close view |
-| Panel | none at rest (rule 1). With two views or more in its stack, `tabs_always`, or its zone minimised: the stack's strip (rule 2b) | tabs, "+", moves, tools, then Minimise, Maximise, the menu "…", Close of the stack (small icons); a lone panel: the same strip after a rest at its top edge, the body pushed down, until the pointer leaves the panel (rule 2) |
+| Panel | the stack's head (rule 1), one for a view alone and for tabs | its title, or its compact tabs (two views or more, `tabs_always`, its zone minimised); "+", tools, then Minimise, Maximise, the menu "…", Close of the stack (small icons) |
 
 The attachment acts. Each is absent where it does nothing:
 
@@ -1811,6 +1829,9 @@ In `tests/views` (the toolkit). Each test that builds runs with `ODIN_TEST_THREA
     across the band to a control near the top (the fold button) moves nothing on its way and clicks that control
     (a_pointer_travelling_to_the_fold_button_moves_nothing). A dialog's header has the title, the Detach icon and the
     close cross, and nothing else.
+18. **One head**: a view alone and a stack of tabs side by side in one zone: their heads have the same height, their
+    hairlines lie on the same row of pixels (a capture), their words share a baseline and a size (the drawn text's
+    marks), their controls are the same size (tests/views/panel_test.odin, a_lone_head_and_a_tab_head_line_up).
 
 Each program adds tests for its own views: the answer acts (classeur deletes, inspecteur kills), the pattern F views
 close when their request ends, the side panes reopen at start.

@@ -1,8 +1,8 @@
 package showcase
 
 // The views scene: a section of a program with its own dock space (views_dock, docs/views.md "Panels"): its content in
-// the centre, two terminals stacked as tabs at the bottom (their strip: the tabs, the "+", the moves, then minimise,
-// maximise and close), a lone inspector at the right (no strip: a panel alone adds nothing), and, by --views=, a
+// the centre, two terminals stacked as tabs at the bottom and the build's output alone beside them (one head each: the
+// same height, line and controls, the tabs' words and the title on one baseline), a lone inspector at the right, and, by --views=, a
 // floating window over the content or a dialog, or every terminal open (--views=tabs: in a narrow window their tabs
 // overflow the strip, which scrolls with arrows). The views open when the scene shows and close when it goes: a panel
 // whose space is not built would float over the other scenes. Their memory is the window's own: in memory only.
@@ -33,6 +33,7 @@ INSPECTOR_VIEW :: "inspector"
 COLOUR_VIEW :: "colour"
 FILES_VIEW :: "files"
 BOARD_VIEW :: "board"
+OUTPUT_VIEW :: "output"
 TERMINALS_MAX :: 6
 
 // A terminal's tab: its name and what it shows.
@@ -54,6 +55,10 @@ views_register :: proc(app: ^App) {
 	ui.view_register(vs, TERMINAL_VIEW, terminal_view, ui.View_Options{
 		title = "Terminal", icon = lucide.TERMINAL, home = .Panel, home_place = {space = VIEWS_SPACE, edge = .Bottom},
 		tabs_always = true, new_tab = terminal_new_tab, new_tab_label = "New terminal",
+	})
+	// (alone beside the terminals' stack: its head lines up with theirs)
+	ui.view_register(vs, OUTPUT_VIEW, output_view, ui.View_Options{
+		title = "Output", icon = lucide.SCROLL_TEXT, home = .Panel, home_place = {space = VIEWS_SPACE, edge = .Bottom, stack = 1},
 	})
 	ui.view_register(vs, INSPECTOR_VIEW, inspector_view, ui.View_Options{
 		title = "Inspector", icon = lucide.SCAN_EYE, home = .Panel, home_place = {space = VIEWS_SPACE, edge = .Right},
@@ -131,6 +136,7 @@ views_scene_open :: proc(app: ^App) {
 	app.terminal_count = 0
 	terminal_open(app)
 	terminal_open(app)
+	ui.view_open(vs, OUTPUT_VIEW, app)
 	ui.view_open(vs, INSPECTOR_VIEW, app)
 	switch app.views_variant {
 	case .Docked:
@@ -155,6 +161,7 @@ views_scene_follow :: proc(app: ^App) {
 	if app.scene == .Views || !app.views_opened { return }
 	vs := ui.views()
 	for i in 0 ..< app.terminal_count { ui.view_close(vs, TERMINAL_VIEW, app.terminals[i].name) }
+	ui.view_close(vs, OUTPUT_VIEW)
 	ui.view_close(vs, INSPECTOR_VIEW)
 	ui.view_close(vs, COLOUR_VIEW)
 	ui.view_close(vs, FILES_VIEW)
@@ -191,10 +198,29 @@ terminal_view :: proc(v: ^ui.View, t: ^Terminal) {
 		// (a terminal's rows: one line each, the font's height and a little, no padding above or below)
 		size := math.round(em * 0.92)
 		row := math.round(size * 1.4)
-		if ui.style({font = t.app.main.state.mono_font, font_size = size}) {
+		// (ui.mono_font: the chosen family, else the program's, else Paper Mono; State.mono_font alone is 0 here)
+		if ui.style({font = ui.mono_font(), font_size = size}) {
 			for line, i in t.lines {
 				ui.next({width = ui.fill(), height = ui.px(row), text_pad = math.round(em * 0.8)})
 				ui.label(fmt.tprintf("%s###line%d", line, i))
+			}
+		}
+	}
+}
+
+// The build's output, alone in its stack: a few lines of a log.
+@(private = "file")
+output_view :: proc(v: ^ui.View, app: ^App) {
+	em := ui.font_size()
+	lines := [?]string{"showcase: 214 files, 0 warnings", "linked build/showcase in 3.4 s", "tests: 128 passed"}
+	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+	if ui.column(id = "###output") {
+		ui.spacer(ui.px(em * 0.5))
+		size := math.round(em * 0.92)
+		if ui.style({font = ui.mono_font(), font_size = size}) {
+			for line, i in lines {
+				ui.next({width = ui.fill(), height = ui.px(math.round(size * 1.4)), text_pad = math.round(em * 0.8)})
+				ui.label(fmt.tprintf("%s###out%d", line, i))
 			}
 		}
 	}

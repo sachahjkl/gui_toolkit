@@ -106,7 +106,7 @@ a_drop_on_a_stack_s_side_splits_it :: proc(t: ^testing.T) {
 	top, below := built(s, "view_stack_0", zone), built(s, "view_stack_1", zone)
 	testing.expect(t, top != nil && below != nil, "two stacks")
 	if top != nil && below != nil { testing.expectf(t, below.rect.min.y >= top.rect.max.y, "one above the other: %v, %v", top.rect, below.rect) }
-	testing.expect(t, built(s, "view_tabs") == nil, "each lone: no tab strip")
+	testing.expect(t, built(s, "view_tab_strip") == nil, "each lone: no tab strip")
 	testing.expect(t, built(s, "view_stack_handle_Left_0") != nil, "a handle between")
 	text, _ := store.get(&r.views.memory, "#")
 	sm, ok := ui.views_space_parse(text)
@@ -125,7 +125,7 @@ a_drop_on_a_stack_s_middle_makes_a_tab :: proc(t: ^testing.T) {
 	defer split_end(&r)
 	s := split_start(t, &r, "side", "ask")
 	if !drop_ask_on(s, "view_target__Left_0_tab") { return }
-	if wait_built(s, "view_tabs") == nil { return }
+	if wait_built(s, "view_tab_strip") == nil { return }
 	zone := built(s, "view_zone_Left")
 	testing.expect(t, zone != nil && built(s, "view_stack_1", zone) == nil, "one stack")
 	testing.expect(t, built(s, "view_tab_view_ask") != nil && built(s, "view_tab_view_side") != nil, "a tab each")

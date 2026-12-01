@@ -1685,6 +1685,9 @@ Tabs_Options :: struct {
 	// a tab dragged along the strip takes another place, the others sliding out of its way (Escape: back); Ctrl+Shift+Left
 	// or Right moves the focused one. The program moves its list on Tabs_Result.moved (src/md/features/tab-reorder.md)
 	reorder: bool,
+	// the compact size (src/md/features/tab-styles.md): TAB_COMPACT_EM high (unless `next` gives a height), words at
+	// DENSE_FONT_SCALE, the chosen tab marked inside the strip, a line under it in every style (a docked view's head's look)
+	compact: bool,
 }
 
 // A tab moved: from index `from` to index `to` (list_move's). -1: none.
@@ -1713,14 +1716,26 @@ tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o
 	res.menu, res.closed, res.moved = -1, -1, {-1, -1}
 	em := font_size()
 	style := o.style.? or_else .Folder
-	tab_scope_push(style, tab_scope_now().surface)
+	tab_scope_push(style, tab_scope_now().surface, o.compact)
 	defer tabs_over_end()
+	lined := style == .Folder || o.compact
+	// (compact: the words a dense scope's, the strip TAB_COMPACT_EM high unless the caller gave a height)
+	te := o.compact ? math.round(em * DENSE_FONT_SCALE) : em
+	if o.compact {
+		s := gs()
+		if !s.has_next { s.next_mod, s.has_next = {}, true }
+		if s.next_mod.height == nil { s.next_mod.height = px(math.round(TAB_COMPACT_EM * em)) }
+		// (what is built in the strip measures in the words' size: tab_title_width, the arrows, a tab's content)
+		push_style_copy()
+		top_style().font_size = te
+	}
+	defer if o.compact { pop(&gs().style_stack) }
 	// (a Folder's line runs under its strip, its own or a tab_panel's frame: the arrows leave it showing)
-	if strip(id, {edge = style == .Folder ? px1() : 0}) {
+	if strip(id, {edge = lined ? px1() : 0}) {
 		a11y_default(parent_box(), {role = .Tab_List, orientation = .X})
-		// (a Folder: the row's bottom edge a line, out of which the chosen tab rises; a tab_panel's frame draws its own.
-		// The other styles stand on what is under them: a line there was the double border)
-		if outer := parent_box().parent; outer != nil && !o.framed && style == .Folder {
+		// (a Folder: the row's bottom edge a line, out of which the chosen tab rises; compact, the line every style's; a
+		// tab_panel's frame draws its own. The other styles stand on what is under them: a line there was the double border)
+		if outer := parent_box().parent; outer != nil && !o.framed && lined {
 			outer.custom, outer.custom_user = tab_line_draw, tab_strip_look({})
 		}
 		tab_strip_start()
@@ -1743,10 +1758,10 @@ tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o
 					o.content(o.user, {index = i, on = on, hot = b.hot_t > 0.5 || hot_within(b.key), box = b, label = label})
 				} else {
 					// (single side inset with text_pad = 0: no double padding eating room before words ellipsize)
-					pad := math.round(em * (dense_shown() ? 0.45 : 0.7))
+					pad := math.round(te * (dense_shown() ? 0.45 : 0.7))
 					spacer(px(pad))
-					if i < len(icons) { icon(icons[i], em * 1.3); spacer(px(math.round(em * 0.25))) }
-					next({width = tab_title_width(label, 0, 0), height = pct(1), text_pad = 0})
+					if i < len(icons) { icon(icons[i], te * 1.3); spacer(px(math.round(te * 0.25))) }
+					next({width = tab_title_width(label, 0, 0), height = pct(1), text_pad = 0, font_size = te})
 					build_box({.Draw_Text}, label)
 					spacer(px(pad))
 				}
@@ -1797,7 +1812,7 @@ tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o
 			// (across the tabs' words: under the strip's ground above a Folder's tab, tab_body)
 			next({width = children_sum(0), height = pct(1), axis = .Y})
 			if column(id = "###tabs_after") {
-				if style == .Folder { spacer(pct(TAB_TOP_SHARE)) }
+				if style == .Folder && !o.compact { spacer(pct(TAB_TOP_SHARE)) }
 				next({width = children_sum(0), height = fill(), axis = .X})
 				if row(.Center, id = "###tabs_after_row") { o.after(o.user) }
 			}

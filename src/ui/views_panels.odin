@@ -21,8 +21,9 @@ import store "../store"
 
 // A zone's extent when nothing else gives one (ems).
 VIEW_ZONE_EM :: f32(18)
-// A lone panel's compact header bar height, in ems (views.md, section 2.5): sits above the body, never over it.
-VIEW_LONE_HEADER_EM :: f32(1.7)
+// A docked stack's head, one view or several, in ems of the page's font (views.md, section 2.5, rule 1): the height of
+// a row of compact tabs, so a title and tabs side by side line up.
+VIEW_HEAD_EM :: TAB_COMPACT_EM
 
 // A dock space: what is remembered of it (the memory's `#<space>` line) and what its last build laid out.
 @(private)
@@ -695,13 +696,13 @@ view_zone_box :: proc(sp: ^View_Space, e: View_Edge, first: ^View_Record, em: f3
 	// (a share is laid out against the space as this layout makes it, not the last one: it follows a resize at once)
 	// (strict: the content gives way, as it does to a zone in ems)
 	size :: proc(x, frac, em: f32) -> Size { return frac > 0 ? pct(frac, 1) : px(math.round(x * em)) }
-	strip := math.round(DOCK_TAB_EM * em)
+	head := math.round(VIEW_HEAD_EM * em)
 	switch {
 	case maxed:
 		next({width = fill(), height = fill(), axis = axis})   // (the one shown: the whole space)
 	case view_zone_collapsed(sp, e) && (e == .Top || e == .Bottom):
-		// (its strips only: one row of them, or one above the other along a zone laid along Y)
-		next({width = fill(), height = px(strip * f32(axis == .Y ? max(stacks, 1) : 1)), axis = axis})
+		// (its heads only: one row of them, or one above the other along a zone laid along Y)
+		next({width = fill(), height = px(head * f32(axis == .Y ? max(stacks, 1) : 1)), axis = axis})
 	case view_zone_collapsed(sp, e):
 		next({width = px(view_rail_px(sp, e, em)), height = fill(), axis = .Y})
 	case e == .Left || e == .Right:
@@ -824,7 +825,7 @@ view_zone_fill :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, z: ^View_Zone_
 		return
 	}
 	minimised := view_zone_collapsed(sp, e) && (e == .Top || e == .Bottom) && only < 0
-	strip_h := math.round(DOCK_TAB_EM * em)
+	head_h := math.round(VIEW_HEAD_EM * em)
 	zr := sp.zone[e]
 	length := axis == .X ? zr.max.x - zr.min.x : zr.max.y - zr.min.y
 	least := DOCK_MIN_EM * em
@@ -845,7 +846,7 @@ view_zone_fill :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, z: ^View_Zone_
 		last := k == n - 1 || only >= 0
 		size := math.round(shares[k] * length)
 		if minimised && axis == .Y {
-			next({width = fill(), height = px(strip_h), axis = .Y})   // (one strip above the other)
+			next({width = fill(), height = px(head_h), axis = .Y})   // (one head above the other)
 		} else if last || length <= 0 {
 			next({width = fill(), height = fill(), axis = .Y})
 		} else if axis == .X {
@@ -860,21 +861,17 @@ view_zone_fill :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, z: ^View_Zone_
 		shown := list[len(list) - 1]
 		for r in list { if r.modal_name == sp.active[e][k] { shown = r } }
 		push_parent(stack)
-		with_strip := minimised || len(list) >= 2
-		for r in list { if r.kind.o.tabs_always { with_strip = true } }
+		tabs := minimised || len(list) >= 2
+		for r in list { if r.kind.o.tabs_always { tabs = true } }
 		shown.strip_tools = 0
-		// (the shown view placed its zone's fold button in its last build: the strip says Minimise no second time)
+		// (the shown view placed its zone's fold button in its last build: the head says Minimise no second time)
 		folds := shown.fold_built != 0 && shown.fold_built + 1 >= s.build_index
 		// (a lone sidebar with its own compact rail form owns its top row via view_fold_button: views.md, rule 2b)
-		lone_header := !with_strip && shown.kind.o.rail_em <= 0
-		if with_strip {
-			view_stack_strip(vs, sp, e, k, list, shown, only >= 0, minimise = !folds)
-		} else if lone_header {
-			view_lone_header(vs, sp, e, k, list, shown, only >= 0, minimise = !folds)
-		}
+		head := tabs || shown.kind.o.rail_em <= 0
+		if head { view_stack_head(vs, sp, e, k, list, shown, only >= 0, tabs, minimise = !folds) }
 		if !minimised { view_panel_build(vs, sp, shown) }
 		pop_parent()
-		view_panel_menu_press(shown, stack, lone_header ? math.round(em * VIEW_LONE_HEADER_EM) : strip_h)
+		view_panel_menu_press(shown, stack, head ? head_h : math.round(DOCK_TAB_EM * em))
 		for r in list { view_header_menu(vs, r, .Panel) }
 		if last || length <= 0 || (minimised && axis == .Y) { continue }
 		// (the handle after it: its share of the zone, written when it is let go)
@@ -887,43 +884,75 @@ view_zone_fill :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, z: ^View_Zone_
 	pop_parent()
 }
 
-// The tab strip of a stack (section 2.5, rule 2b), left to right: a tab each (its title: a click shows it and restores
-// a zone minimised, a drag takes it out as an internal window, a right click opens its menu); the "+" of the shown
-// view's kind (new_tab), where its new tab will be; the shown view's moves, small and weak; the slot of its program's
-// tools (view_header_tools); at the right end, the stack's small controls (view_stack_controls): Minimise, Maximise,
-// the view's menu and Close. `minimise` false: the shown view places its zone's fold button.
+// A docked stack's head (views.md, section 2.5, rule 1), one builder for a view alone and for tabs: VIEW_HEAD_EM high,
+// its ground and its hairline the compact tabs' (tab_strip_look), its words DENSE_FONT_SCALE of the page's. Left to
+// right: its free part (the view's title, or with `tabs` its compact tabs; a double click maximises the stack or restores
+// it, a right click opens the shown view's menu, a drag of the title takes the view out), the "+" of the shown view's
+// kind (new_tab), the slot of its program's tools (view_header_tools), the stack's controls (view_stack_controls).
+// `minimise` false: the shown view places its zone's fold button.
 @(private = "file")
-view_stack_strip :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, maxed: bool, minimise := true) {
+view_stack_head :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, maxed, tabs: bool, minimise := true) {
 	em := font_size()
+	words := math.round(em * DENSE_FONT_SCALE)
 	minimised := view_zone_collapsed(sp, e) && !maxed
-	// the strip is a bar, never a button: its ground and its line (out of which the shown tab rises: tab_box) on a box
-	// that takes no press; inside it, a box with no face of its own takes the presses on the strip's free part (a double
-	// click maximises the stack or restores it, as a window's title bar does; a right click opens the shown view's menu;
-	// its tabs and buttons take their own). A clickable box with the bar's face was drawn as a key in a finish with a
-	// relief: the bar's sheen raised the whole strip (Tower's bottom terminal, 0.366).
-	// (its tabs in the space's style, on the shown view's surface: View_Dock_Options.tab_style, View_Options.surface)
-	tab_scope_push(sp.defaults.tab_style.? or_else .Underline, shown.kind.o.surface)
+	// (its tabs in the space's style, compact, on the shown view's surface: View_Dock_Options.tab_style, View_Options.surface)
+	tab_scope_push(sp.defaults.tab_style.? or_else .Underline, shown.kind.o.surface, compact = true)
 	defer tabs_over_end()
-	next({width = fill(), height = px(math.round(DOCK_TAB_EM * em)), axis = .X, cross = .Center})
+	// the head is a bar, never a button: its ground and its line on a box that takes no press; inside it, a box with no
+	// face of its own takes the presses on its free part. A clickable box with the bar's face was drawn as a key in a
+	// finish with a relief: the bar's sheen raised the whole strip (Tower's bottom terminal, 0.366).
+	next({width = fill(), height = px(math.round(VIEW_HEAD_EM * em)), axis = .X, cross = .Center})
 	ground: ^Box
-	if tags("bar") { ground = build_box({.Draw_Background, .Custom_Ground}, "###view_strip") }
+	if tags("bar") { ground = build_box({.Draw_Background, .Custom_Ground}, "###view_head") }
 	ground.custom, ground.custom_user = tab_strip_draw, tab_strip_look(ground.bg)
 	push_parent(ground)
+	defer pop_parent()
+	// (.Fits_Width, .Clip: the free part gives way first, so the controls at the right are never pushed out or cut)
 	next({width = fill(), height = pct(1), axis = .X, cross = .Center})
-	bar := build_box({.Clickable}, "###view_tabs")
-	push_parent(bar)
-	defer {
-		pop_parent()
-		pop_parent()
-		bs := signal(bar)
-		if bs.double_clicked { view_stack_maximise(vs, sp, e, k, !maxed) }
-		if bs.right_clicked { menu_open(view_menu_id(shown), mouse_pos(), bar.key) }
+	grab := build_box({.Clickable, .Clip, .Fits_Width}, "###view_head_grab")
+	push_parent(grab)
+	// (the room before the first words in the page's size: the content's, dock_content_inset)
+	lead := tab_strip_inset()
+	push_style_copy()
+	top_style().font_size = words
+	if tabs {
+		view_head_tabs(vs, sp, e, k, list, shown, em, lead, minimised)
+	} else {
+		// a stack of one: its title where a tab's words stand (dock_content_inset), in a chosen tab's colour
+		title := text_shown(view_title_shown(shown))
+		spacer(px(lead + math.round(em * DOCK_TAB_PAD_EM)))
+		text := fmt.tprintf("%s###view_head_title", title)
+		next({width = tab_title_width(text, 0, 0), height = pct(1), text_pad = 0, text_align = .Left})
+		build_box({.Draw_Text}, text)
 	}
-	// the tabs, as every row of tabs of the toolkit (tab_box), on a strip: too many for the stack, they scroll with arrows
-	// (a Folder's bottom line runs along the bar: the overflow arrows leave it showing)
-	if strip("###view_tab_strip", {edge = tab_style_now() == .Folder ? px1() : 0}) {
+	// the "+": right after the last tab, where the new one comes (at the strip's end when the tabs scroll); the
+	// controls' size (view_stack_controls builds them in the same small size)
+	if shown.kind.o.new_tab != nil && view_head_icon("view_new_tab", lucide.PLUS, view_new_tab_label(vs, shown.kind)) {
+		view_new_tab(vs, shown)
+	}
+	pop(&gs().style_stack)
+	pop_parent()
+	sig := signal(grab)
+	if !tabs && sig.dragging { view_panel_drag(vs, shown, grab.key, sig, em) }
+	if sig.double_clicked { view_stack_maximise(vs, sp, e, k, !maxed) }
+	if sig.right_clicked { menu_open(view_menu_id(shown), mouse_pos(), grab.key) }
+	// the program's tools of the shown view: its body fills this slot (view_header_tools)
+	next({width = children_sum(0), height = pct(1), axis = .X, cross = .Center})
+	shown.strip_tools = build_box({}, "###view_strip_tools").key
+	view_stack_controls(vs, sp, e, k, list, shown, maxed, minimised, minimise)
+}
+
+// A head's compact tabs (rule 2b), as every row of tabs (tab_box) on a strip: too many for the stack, they scroll with
+// arrows. Each: its title (a click shows it and restores a zone minimised, a drag takes it out as an internal window, a
+// right click opens its menu, a middle click closes it); the chosen one has a small close cross. `em`: the page's,
+// `lead`: the room before the first tab (tab_strip_inset, in the page's size).
+@(private = "file")
+view_head_tabs :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, em, lead: f32, minimised: bool) {
+	small := font_size()
+	// (the head's line runs along the strip's bottom: the overflow arrows leave it showing)
+	if strip("###view_tab_strip", {edge = px1()}) {
 		a11y_default(parent_box(), {role = .Tab_List, orientation = .X})
-		tab_strip_start()
+		spacer(px(lead))   // (tab_strip_start's, measured in the page's size)
 		for r in list {
 			on := r == shown
 			title := text_shown(view_title_shown(r))
@@ -932,25 +961,24 @@ view_stack_strip :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list
 			closed_tab := false
 			if parent(tb) { if tab_body() {
 				if !on { push_tags("weak") }
-				// (words start at dock_content_inset; only the active tab carries a close cross so inactive tabs stay
-				// compact in narrow side panels and clicking/dragging an inactive tab never hits a close button;
-				// middle-click closes any tab)
+				// (words start at dock_content_inset, the page's pad; only the chosen tab carries a close cross, so the
+				// others stay compact in a narrow side panel and a click or a drag on them never hits a cross)
 				pad := math.round(em * DOCK_TAB_PAD_EM)
 				spacer(px(pad))
 				words := fmt.tprintf("%s###view_tab_title", title)
 				next({width = tab_title_width(words, 0, 0), height = pct(1), text_pad = 0, text_align = .Center})
 				build_box({.Draw_Text}, words)
 				if on {
-					spacer(px(math.round(em * 0.3)))
-					cw := math.round(em * 1.1)
-					next({width = px(cw), height = px(cw), font = lucide_icons(), font_size = em * DOCK_CLOSE_GLYPH_FRACTION, text_align = .Center, text_pad = 0})
+					spacer(px(math.round(small * 0.3)))
+					cw := math.round(small * 1.1)
+					next({width = px(cw), height = px(cw), font = lucide_icons(), font_size = small * DOCK_CLOSE_GLYPH_FRACTION, text_align = .Center, text_pad = 0})
 					cb := build_box({.Clickable, .Draw_Text, .Draw_Hot_Effects, .No_Text_Trunc},
 						fmt.tprintf("%s###view_tab_close_%s", lucide.X, r.modal_name))
 					a11y_default(cb, {role = .Button, name = fmt.tprintf("%s %s", view_labels(vs).close, title)})
 					csig := signal(cb)
 					if hovered_for(csig) { if tooltip() { tooltip_text(view_labels(vs).close) } }
 					if csig.clicked { closed_tab = true }
-					spacer(px(math.round(em * 0.3)))
+					spacer(px(math.round(small * 0.3)))
 				} else {
 					spacer(px(pad))
 				}
@@ -960,22 +988,16 @@ view_stack_strip :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list
 			if closed_tab {
 				view_apply(vs, r, {kind = .User_Close})
 			} else {
-				view_stack_tab_input(vs, sp, e, k, r, tb, on, minimised)
+				view_stack_tab_input(vs, sp, e, k, r, tb, on, minimised, em)
 			}
 		}
 	}
-	// the "+": right after the last tab, where the new one comes (at the strip's end when the tabs scroll)
-	if shown.kind.o.new_tab != nil && view_header_icon("view_new_tab", lucide.PLUS, view_new_tab_label(vs, shown.kind), true) {
-		view_new_tab(vs, shown)
-	}
-	view_stack_strip_rest(vs, sp, e, k, list, shown, maxed, minimised, minimise)
 }
 
-// What a tab of a stack's strip does: a click shows its view (and restores a zone minimised), a right click opens its
+// What a tab of a stack's head does: a click shows its view (and restores a zone minimised), a right click opens its
 // menu, a drag takes it out as an internal window.
 @(private = "file")
-view_stack_tab_input :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, r: ^View_Record, tb: ^Box, on, minimised: bool) {
-	em := font_size()
+view_stack_tab_input :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, r: ^View_Record, tb: ^Box, on, minimised: bool, em: f32) {
 	sig := signal(tb)
 	if sig.clicked {
 		if !on {
@@ -989,49 +1011,12 @@ view_stack_tab_input :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, 
 	if sig.dragging { view_panel_drag(vs, r, tb.key, sig, em) }
 }
 
-// The least room a stack's strip keeps for its tabs beside the shown view's moves and the stack's own buttons (em): a
-// tab cut to its least (its words' TAB_TITLE_LEAST_EM and its pads), an arrow of its strip and the "+". Less, the
-// moves and the window-sized buttons pushed the tabs' strip past the stack, and its Close past the window's edge.
-@(private = "file") VIEW_STRIP_TABS_LEAST_EM :: TAB_TITLE_LEAST_EM + 2 * DOCK_TAB_PAD_EM + 1.6 + VIEW_DETACH_EM
-
-// The rest of a stack's strip after its tabs and its "+": the shown view's moves, the slot of its program's tools, the
-// stack's own buttons at the right end.
+// The stack's own controls at the right end of its head (views.md, section 2.5, rule 2b), the same for one view and
+// for tabs, small and weak, as a view's are: Minimise (Restore, its zone minimised; not at the centre, nor while
+// maximised), Maximise or Restore, the view's menu ("…"), Close of the stack. A view in the window never wears the
+// window's caption buttons: those are a window's own title bar's (an external view's, view_header_end).
 @(private = "file")
-view_stack_strip_rest :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, maxed, minimised, minimise: bool) {
-	em := font_size()
-	labels := view_labels(vs)
-	// a stack too narrow for its moves beside its tabs and its controls (a side zone of a few ems; the tabs never give
-	// way past their largest one, strip.md): no moves (the view's menu and the palette have them)
-	small := math.round(em * DENSE_FONT_SCALE)
-	controls_w := 4 * (math.round(small * VIEW_DETACH_EM) + small * 0.25) + small * 0.25
-	stack_w := sp.stacks[e][k].max.x - sp.stacks[e][k].min.x
-	moves_w := 3 * (math.round(em * VIEW_DETACH_EM) + em * 0.3) + em * 0.8
-	least_tabs := em * VIEW_STRIP_TABS_LEAST_EM
-	wide := stack_w <= 0 || stack_w >= controls_w + moves_w + least_tabs
-	spacer(px(em * 0.4))
-	if wide {
-		if view_header_icon("view_detach", lucide.PICTURE_IN_PICTURE_2, labels.floating, true) { view_float(vs, shown) }
-		if view_header_icon("view_window", lucide.EXTERNAL_LINK, labels.window, views_windows_ready(vs)) {
-			view_apply(vs, shown, {kind = .Present, as = .External})
-		}
-		if !view_machine_at_home(shown.machine) && view_header_icon("view_reattach", lucide.UNDO_2, labels.reattach, true) {
-			view_apply(vs, shown, {kind = .Reattach})
-		}
-	}
-	// the program's tools of the shown view: its body fills this slot (view_header_tools)
-	spacer(px(em * 0.4))
-	next({width = children_sum(0), height = pct(1), axis = .X, cross = .Center})
-	shown.strip_tools = build_box({}, "###view_strip_tools").key
-	spacer(fill())
-	view_stack_controls(vs, sp, e, k, list, shown, maxed, minimised, minimise, maximise = true)
-}
-
-// The stack's own controls at the right end of its strip or of a lone panel's header (views.md, section 2.5, rule 2b),
-// small and weak, as a view's are: Minimise (Restore, its zone minimised; not at the centre, nor while maximised),
-// Maximise or Restore (`maximise`: a strip's), the view's menu ("…"), Close of the stack. A view in the window never
-// wears the window's caption buttons: those are a window's own title bar's (an external view's, view_header_end).
-@(private = "file")
-view_stack_controls :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, maxed, minimised, minimise: bool, maximise := false) {
+view_stack_controls :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, maxed, minimised, minimise: bool) {
 	s := gs()
 	em := font_size()
 	labels := view_labels(vs)
@@ -1039,28 +1024,25 @@ view_stack_controls :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, l
 	holder := parent_box().key
 	push_style_copy()
 	top_style().font_size = small
-	if shown.kind.o.new_tab != nil && !maximise && view_lone_icon("view_new_tab", lucide.PLUS, view_new_tab_label(vs, shown.kind)) {
-		view_new_tab(vs, shown)
-	}
 	if minimise && e != .Center && !maxed {
 		fold := e == .Left ? lucide.PANEL_LEFT_OPEN : e == .Right ? lucide.PANEL_RIGHT_OPEN : e == .Top ? lucide.PANEL_TOP_OPEN : lucide.PANEL_BOTTOM_OPEN
-		if view_lone_icon("view_stack_min", minimised ? fold : lucide.MINUS, minimised ? labels.restore : labels.minimize) {
+		if view_head_icon("view_stack_min", minimised ? fold : lucide.MINUS, minimised ? labels.restore : labels.minimize) {
 			view_zone_unmaximise(vs, sp, e)
 			view_stack_minimise(vs, sp, e, !minimised)
 			s.anim_busy = true
 		}
 	}
-	if maximise && view_lone_icon("view_stack_max", maxed ? lucide.MINIMIZE_2 : lucide.MAXIMIZE_2, maxed ? labels.restore : labels.maximize) {
+	if view_head_icon("view_stack_max", maxed ? lucide.MINIMIZE_2 : lucide.MAXIMIZE_2, maxed ? labels.restore : labels.maximize) {
 		view_stack_maximise(vs, sp, e, k, !maxed)
 		s.anim_busy = true
 	}
 	menu_id := view_menu_id(shown)
-	if view_lone_icon("view_lone_menu", lucide.ELLIPSIS, i18n.tr("Panel menu")) {
-		if mb := box_from_key(key_from_string(holder, "###view_lone_menu")); mb != nil {
+	if view_head_icon("view_head_menu", lucide.ELLIPSIS, i18n.tr("Panel menu")) {
+		if mb := box_from_key(key_from_string(holder, "###view_head_menu")); mb != nil {
 			if menu_is_open(menu_id) { menu_close() } else { menu_open(menu_id, mb.rect, mb.key, align = .End) }
 		}
 	}
-	if view_lone_icon("view_stack_close", lucide.X, maximise ? labels.close_stack : labels.close) {
+	if view_head_icon("view_stack_close", lucide.X, len(list) > 1 ? labels.close_stack : labels.close) {
 		// (every view of the stack: the stack's button; one tab closes by Ctrl+W, its menu, the palette)
 		if maxed { view_stack_maximise(vs, sp, e, k, false) }
 		for r in list { view_apply(vs, r, {kind = .User_Close}) }
@@ -1281,7 +1263,7 @@ view_space_max_set :: proc(vs: ^Views, sp: ^View_Space, x: Maybe(View_Space_Max)
 }
 
 // The view as a panel: its body fills its stack (under the stack's strip, which holds its tabs and its controls:
-// view_stack_strip; a lone panel's on hover, view_hover_strip); its keys while the focus is in it.
+// view_stack_head); its keys while the focus is in it.
 @(private = "file")
 view_panel_build :: proc(vs: ^Views, sp: ^View_Space, r: ^View_Record, rail := false) {
 	s := gs()
@@ -1336,10 +1318,10 @@ view_panel_build :: proc(vs: ^Views, sp: ^View_Space, r: ^View_Record, rail := f
 	view_build_ended(vs, r)
 }
 
-// A compact chrome icon of a lone panel's header (non-focusable, like caption_row, so F6 and panel activation put
-// keyboard focus directly into the panel's content rather than its chrome).
+// A small icon of a stack's head (non-focusable, like caption_row, so F6 and panel activation put keyboard focus
+// directly into the panel's content rather than its chrome).
 @(private = "file")
-view_lone_icon :: proc(id, glyph, label: string) -> (clicked: bool) {
+view_head_icon :: proc(id, glyph, label: string) -> (clicked: bool) {
 	em := font_size()
 	side := math.round(em * VIEW_DETACH_EM)
 	spacer(px(em * 0.25))
@@ -1351,44 +1333,6 @@ view_lone_icon :: proc(id, glyph, label: string) -> (clicked: bool) {
 	sig := signal(b)
 	if hovered_for(sig) { if tooltip() { tooltip_text(label) } }
 	return sig.clicked
-}
-
-// The slim compact header bar of a lone panel (views.md, section 2.5): sits above the body so controls never overlap
-// body content or jump on hover. Left: rigid drag grip + eliding title (drag detaches, double click maximises, right
-// click opens menu). Middle: optional view_header_tools slot. Right: reserved menu ("…") and Close ("×") buttons that
-// stay inside the header at any width.
-@(private = "file")
-view_lone_header :: proc(vs: ^Views, sp: ^View_Space, e: View_Edge, k: int, list: []^View_Record, shown: ^View_Record, maxed: bool, minimise := true) {
-	em := font_size()
-	title := view_title_shown(shown)
-	h := math.round(em * VIEW_LONE_HEADER_EM)
-	small_em := math.round(em * DENSE_FONT_SCALE)
-	next({width = fill(), height = px(h), axis = .X, cross = .Center})
-	bar: ^Box
-	if tags("bar") { bar = build_box({.Draw_Background, .Draw_Side_Bottom}, "###view_lone_header") }
-	push_parent(bar)
-	defer pop_parent()
-	// Left: drag grip + eliding title (shrinks cleanly so right-side controls never crop)
-	next({width = fill(), height = pct(1), axis = .X, cross = .Center})
-	drag := build_box({.Clickable, .Clip, .Fits_Width}, "###view_lone_drag")
-	if parent(drag) {
-		push_tags("weak")
-		next({width = px(math.round(small_em * VIEW_DRAG_GRIP_EM)), height = pct(1), font = lucide_icons(), font_size = math.round(small_em * 0.9), text_align = .Center, text_pad = 0})
-		grip := build_box({.Draw_Text, .No_Text_Trunc}, fmt.tprintf("%s###view_lone_grip", lucide.GRIP_VERTICAL))
-		a11y_default(grip, {ignore = true})
-		next({width = fill(), height = pct(1), font_size = small_em, text_pad = math.round(small_em * 0.2), text_align = .Left})
-		build_box({.Draw_Text}, fmt.tprintf("%s###view_lone_title", text_shown(title)))
-		pop_tags()
-	}
-	sig := signal(drag)
-	if sig.dragging { view_panel_drag(vs, shown, drag.key, sig, em) }
-	if sig.double_clicked { view_stack_maximise(vs, sp, e, k, !maxed) }
-	if sig.right_clicked { menu_open(view_menu_id(shown), mouse_pos(), drag.key) }
-	// Optional program header tools
-	next({width = children_sum(0), height = pct(1), axis = .X, cross = .Center})
-	shown.strip_tools = build_box({}, "###view_strip_tools").key
-	// Right: its "+" and the stack's controls at compact size (rigid: never shrunk or cropped)
-	view_stack_controls(vs, sp, e, k, list, shown, maxed, false, minimise)
 }
 
 // Inside a build: `b`, the program's title box of the view, moves it: in a lone panel, a drag of it past DOCK_DRAG_EM

@@ -171,3 +171,23 @@ the_colours_scene_shows_each_look :: proc(t: ^testing.T) {
 	session.frames(s, 6)
 	session.save_png(s, "showcase_colours_light.png")
 }
+
+// The views scene's terminal and output draw their lines in the monospace face (ui.mono_font): ink in the capture. The
+// scene read State.mono_font, which the showcase stopped setting when Paper Mono became the default monospace face
+// (0.371): its lines were laid out in no face and drew nothing.
+@(test)
+the_views_scene_s_mono_lines_have_ink :: proc(t: ^testing.T) {
+	s, app := start_showcase(t, {"--scene=views", "--views=docked", "--theme=Graphite", "--size=1280x720"})
+	ui.set_animations(&app.main.state, .Off)
+	session.frames(s, 4)
+	for name in ([?]string{"line0", "out0"}) {
+		line := session.find(s, name)
+		if !testing.expectf(t, line != nil, "the line %s", name) { continue }
+		img := session.capture(s)
+		r := line.rect
+		y := int((r.min.y + r.max.y) / 2)
+		ground := session.pixel(img, int(r.max.x) - 2, y)
+		ink := session.count_other(img, {int(r.min.x), int(r.min.y)}, {int(r.min.x + (r.max.x - r.min.x) / 2), int(r.max.y)}, ground, 8)
+		testing.expectf(t, ink >= 20, "%s: %d pixels of ink in its words, its ground %v", name, ink, ground)
+	}
+}
