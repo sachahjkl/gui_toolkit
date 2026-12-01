@@ -55,7 +55,12 @@ Project_Work :: struct {
 Notice_Crate :: struct {
 	name, version, licence: string,
 	texts:                  []string,
+	source:                 string,   // where its source is, for a licence that asks it of a binary (WEAK_COPYLEFT); else ""
 }
+
+// The licences under which a binary that holds the work says where its source is (EPL-2.0's section 3, MPL-2.0's 3.2,
+// the LGPL's object code): a crate under one is listed with its repository.
+@(rodata) WEAK_COPYLEFT := [?]string{"EPL", "MPL", "LGPL", "CDDL", "EUPL"}
 
 // The toolkit's files of a notice: the work, its licence, the file in the toolkit's checkout.
 @(rodata) TOOLKIT_NOTICES := [?][3]string{
@@ -198,7 +203,11 @@ notices_text :: proc(p: Project, works: []Notice_Work, crates: []Notice_Crate, l
 	for w in works { fmt.sbprintf(&b, "- %s: %s\n", w.name, w.licence) }
 	if len(crates) > 0 {
 		fmt.sbprintf(&b, "- the Rust crates of the native libraries (%s):\n", strings.join(libraries, ", ", context.temp_allocator))
-		for c in crates { fmt.sbprintf(&b, "  - %s %s: %s\n", c.name, c.version, c.licence) }
+		for c in crates {
+			fmt.sbprintf(&b, "  - %s %s: %s", c.name, c.version, c.licence)
+			if c.source != "" { fmt.sbprintf(&b, "; its source: %s", c.source) }
+			strings.write_byte(&b, '\n')
+		}
 	}
 	for w in works {
 		fmt.sbprintf(&b, "\n%s\n%s (%s)\n%s\n\n", NOTICE_RULE, w.name, w.licence, NOTICE_RULE)
@@ -232,7 +241,7 @@ notices_text :: proc(p: Project, works: []Notice_Work, crates: []Notice_Crate, l
 
 // The crates a library links, from its `cargo metadata` (JSON): from its own package, the dependencies of the normal kind
 // (not a build script's, not a test's, not a procedural macro), crate after crate, but the path crates; each with its licence files (those
-// named NOTICE_FILE_PREFIXES, and the file its manifest names), sorted by name; a crate that ships none takes the text
+// named NOTICE_FILE_PREFIXES, every file of a LICENSES/ folder, and the file its manifest names), sorted by name; a crate that ships none takes the text
 // `given` holds for its name (Project_Work.crate). why: the metadata cannot be read, or crates ship no licence file and
 // none is given (every one named).
 notices_crates :: proc(metadata: string, given: map[string]string = nil) -> (out: []Notice_Crate, why: string) {
@@ -272,10 +281,13 @@ notices_crates :: proc(metadata: string, given: map[string]string = nil) -> (out
 		licence_files :: proc(folder, under: string, names: ^[dynamic]string) {
 			fis, ferr := os.read_all_directory_by_path(folder, context.temp_allocator)
 			if ferr != nil { return }
+			// (REUSE's LICENSES/ folder holds the texts by their identifier, EPL-2.0.txt: every file of it is one)
+			every := ascii.upper(os.base(folder)) == "LICENSES" || ascii.upper(os.base(folder)) == "LICENCES"
 			for fi in fis {
+				if fi.type == .Directory { continue }
 				up := ascii.upper(fi.name)
 				for prefix in NOTICE_FILE_PREFIXES {
-					if strings.has_prefix(up, prefix) { append(names, under == "" ? fi.name : fmt.tprintf("%s/%s", under, fi.name)); break }
+					if every || strings.has_prefix(up, prefix) { append(names, under == "" ? fi.name : fmt.tprintf("%s/%s", under, fi.name)); break }
 				}
 			}
 		}
@@ -300,7 +312,9 @@ notices_crates :: proc(metadata: string, given: map[string]string = nil) -> (out
 			}
 		}
 		licence := tk_json.text(p, "license")
-		append(&list, Notice_Crate{tk_json.text(p, "name"), tk_json.text(p, "version"), licence != "" ? licence : "see its licence file", texts[:]})
+		source := ""
+		for l in WEAK_COPYLEFT { if strings.contains(ascii.upper(licence), l) { source = tk_json.text(p, "repository") } }
+		append(&list, Notice_Crate{tk_json.text(p, "name"), tk_json.text(p, "version"), licence != "" ? licence : "see its licence file", texts[:], source})
 	}
 	if len(missing) > 0 {
 		slice.sort(missing[:])

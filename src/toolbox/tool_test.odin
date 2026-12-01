@@ -267,6 +267,28 @@ the_notices_of_the_linked_crates :: proc(t: ^testing.T) {
 	testing.expect(t, found, "the text given for the crate")
 }
 
+// A crate with its licence in REUSE's LICENSES/ folder (merman-elk-layered: LICENSES/EPL-2.0.txt, nothing at its root):
+// that text is found; the folder is no file. A weak copyleft licence lists the crate with where its source is.
+@(test)
+a_licence_in_a_licenses_folder_and_a_weak_copyleft_s_source :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "notices_reuse")
+	testing.expect(t, os.make_directory_all(fmt.tprintf("%s/epl/LICENSES", dir)) == nil)
+	testing.expect(t, os.make_directory_all(fmt.tprintf("%s/lib", dir)) == nil)
+	_ = os.write_entire_file(fmt.tprintf("%s/epl/LICENSES/EPL-2.0.txt", dir), "Eclipse Public License - v 2.0\n")
+	jdir, _ := strings.replace_all(dir, "\\", "/", context.temp_allocator)
+	meta := fmt.tprintf(`{{"packages":[`+
+		`{{"id":"lib 1.0.0","name":"lib","version":"1.0.0","license":"MIT","source":null,"manifest_path":"%s/lib/Cargo.toml","targets":[{{"kind":["staticlib"]}}]}},`+
+		`{{"id":"epl 0.11.0","name":"epl","version":"0.11.0","license":"EPL-2.0","repository":"https://github.com/Latias94/merman","source":"registry+https://github.com/rust-lang/crates.io-index","manifest_path":"%s/epl/Cargo.toml","targets":[{{"kind":["lib"]}}]}}],`+
+		`"resolve":{{"root":"lib 1.0.0","nodes":[{{"id":"lib 1.0.0","deps":[{{"pkg":"epl 0.11.0","dep_kinds":[{{"kind":null,"target":null}}]}}]}},{{"id":"epl 0.11.0","deps":[]}}]}}}}`, jdir, jdir)
+	crates, why := notices_crates(meta)
+	testing.expect_value(t, why, "")
+	if !testing.expect_value(t, len(crates), 1) { return }
+	testing.expect(t, len(crates[0].texts) == 1 && strings.has_prefix(crates[0].texts[0], "Eclipse Public License"), "LICENSES/EPL-2.0.txt read")
+	testing.expect_value(t, crates[0].source, "https://github.com/Latias94/merman")
+	text := notices_text({name = "sample"}, nil, crates, {"native/mermaid"})
+	testing.expect(t, strings.contains(text, "  - epl 0.11.0: EPL-2.0; its source: https://github.com/Latias94/merman\n"), text)
+}
+
 // A program's notices hold its own crate's crates, those of every target it ships (a Windows-only one on Linux too), and
 // the works it states, from a file or a text; a work states one of them. The fixture's crate is one native/webp locks
 // and native/text does not (with no dependency of its own), at the version locked: a build of the toolkit fetched it, so
