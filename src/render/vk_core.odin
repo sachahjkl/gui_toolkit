@@ -69,6 +69,7 @@ Vk_Texture :: struct {
 @(private)
 Vk_Garbage :: struct {
 	serial:  u64,
+	presents: u64,               // a window's size-dependent image: it goes once the device has made this many presents too
 	buffer:  Vk_Buffer,
 	texture: Vk_Texture,
 	view:    vk.ImageView,
@@ -144,6 +145,7 @@ Vk_Window :: struct {
 	frame:         Vk_Texture,   // the frame, in the format it is drawn in (view_format)
 	frame_ready:   bool,         // it holds the last frame whole: a frame of a region can draw into it in place (partial redraw)
 	side:          Vk_Texture,   // render.damage.verify: the frame drawn whole on the side (vk_damage_side_swap)
+	frame_size:    [2]int,       // the frame's and the side's allocation: r.size or larger (vk_frame_allocation)
 	side_ready:    bool,
 	view_format:   vk.Format,
 	clear:         vk.ClearColorValue,
@@ -526,13 +528,17 @@ vk_frame_formats :: proc(r: ^Renderer, fp16: bool) {
 	r.frame_format = fp16 ? .R16G16B16A16_FLOAT : .B8G8R8A8_UNORM
 }
 
+// The frame image, at the allocation the size asks (vk_frame_allocation: a window's may be larger than r.size; the frame is
+// drawn in its top-left r.size).
 @(private)
 vk_create_offscreen :: proc(r: ^Renderer) -> bool {
 	v := &r.vk
-	t, ok := vk_image_make(r, r.size, 1, v.view_format, {.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST}, true)
+	alloc := vk_frame_allocation(r, v.frame_size, r.size)
+	t, ok := vk_image_make(r, alloc, 1, v.view_format, {.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST}, true)
 	if !ok { return false }
-	v.frame, v.frame_ready = t, false
+	v.frame, v.frame_ready, v.frame_size = t, false, alloc
 	r.buffer_size, r.source_size = r.size, r.size
+	if render_trace() { fmt.eprintfln("render: vulkan: frame image %dx%d for %dx%d", alloc.x, alloc.y, r.size.x, r.size.y) }
 	return true
 }
 
@@ -541,7 +547,7 @@ vk_create_offscreen :: proc(r: ^Renderer) -> bool {
 vk_damage_side_swap :: proc(r: ^Renderer) {
 	v := &r.vk
 	if v.side.image == 0 {
-		if t, ok := vk_image_make(r, r.size, 1, v.view_format, {.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST}, true); ok { v.side = t }
+		if t, ok := vk_image_make(r, v.frame_size, 1, v.view_format, {.COLOR_ATTACHMENT, .SAMPLED, .TRANSFER_SRC, .TRANSFER_DST}, true); ok { v.side = t }
 	}
 	v.frame, v.side = v.side, v.frame
 	v.frame_ready, v.side_ready = v.side_ready, v.frame_ready
@@ -674,6 +680,29 @@ vk_garbage_texture :: proc(r: ^Renderer, t: ^Vk_Texture) {
 	t^ = {}
 }
 
+// A window's size-dependent image (frame, side, depth) that a growth outgrew: it goes once its last submit has run and
+// VK_RETIRED_PRESENTS presents more were made, as a retired swap chain does (gpu-backends.md: a released frame image was read
+// after its fence on NVIDIA). An offscreen renderer's goes at its serial: no present engine reads it.
+@(private)
+vk_garbage_sized :: proc(r: ^Renderer, t: ^Vk_Texture) {
+	v := &r.vk
+	if t.image != 0 { append(&v.garbage, Vk_Garbage{serial = v.serial, presents = v.surface != 0 ? v.presents + VK_RETIRED_PRESENTS : 0, texture = t^}) }
+	t^ = {}
+}
+
+// The allocation of a size-dependent image for `asked` when it has `have`: a window's never shrinks, and grows per axis to
+// max(asked, 1.5 × have) rounded up to 256; an offscreen renderer's is `asked`.
+@(private)
+vk_frame_allocation :: proc(r: ^Renderer, have, asked: [2]int) -> [2]int {
+	if r.vk.surface == 0 { return asked }
+	out := have
+	for k in 0 ..< 2 {
+		if asked[k] <= have[k] { continue }
+		out[k] = align_up(max(asked[k], have[k] * 3 / 2), 256)
+	}
+	return out
+}
+
 @(private)
 vk_garbage_buffer :: proc(r: ^Renderer, b: ^Vk_Buffer) {
 	if b.buffer != 0 { append(&r.vk.garbage, Vk_Garbage{serial = r.vk.serial, buffer = b^}) }
@@ -690,7 +719,7 @@ vk_garbage_view :: proc(r: ^Renderer, view: vk.ImageView) {
 vk_garbage_collect :: proc(v: ^Vk_State, all := false) {
 	for i := len(v.garbage) - 1; i >= 0; i -= 1 {
 		g := &v.garbage[i]
-		if !all && g.serial > v.done { continue }
+		if !all && (g.serial > v.done || v.presents < g.presents) { continue }
 		vk_buffer_free(&g.buffer)
 		vk_texture_free(v, &g.texture)
 		if g.view != 0 { vk.DestroyImageView(v.device, g.view, nil) }
@@ -1364,17 +1393,18 @@ vk_copy_pipeline :: proc(r: ^Renderer, format: vk.Format) -> vk.Pipeline {
 	return key.pipe
 }
 
-// A D32 depth image of `size` for the depth pass of the frame.
+// A D32 depth image for the depth pass of a frame of `size` (vk_frame_allocation: a window's may be larger).
 @(private)
 vk_ensure_depth :: proc(r: ^Renderer, size: [2]int) -> bool {
 	v := &r.vk
 	if size.x <= 0 || size.y <= 0 || v.device == nil { return false }
-	if v.depth.image != 0 && v.depth_size == size { return true }
-	vk_garbage_texture(r, &v.depth)
+	alloc := vk_frame_allocation(r, v.depth_size, size)
+	if v.depth.image != 0 && v.depth_size == alloc { return true }
+	vk_garbage_sized(r, &v.depth)
 	v.depth_size = {}
-	t, ok := vk_image_make(r, size, 1, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT}, true)
+	t, ok := vk_image_make(r, alloc, 1, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT}, true)
 	if !ok { return false }
-	v.depth, v.depth_size = t, size
+	v.depth, v.depth_size = t, alloc
 	return true
 }
 

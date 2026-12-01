@@ -10,9 +10,11 @@ import "../platform"
 //
 //   * Every frame is drawn into the frame image, as an offscreen renderer's is; frame_end draws it whole into the image the
 //     swap chain gave (UNDEFINED -> COLOR_ATTACHMENT -> PRESENT_SRC), a full-screen triangle that loads each texel, and presents
-//     it. Not vkCmdCopyImage into a TRANSFER_DST swap chain: on NVIDIA's Wayland driver that copy faulted the GPU (Xid 13, an
-//     MMU fault in a shader) after a frame image of a larger size was freed, though the copy named only the new one and
-//     validation was silent (gpu-backends.md). The swap chain has the frame's format, so the texel loaded is the texel stored.
+//     it. The swap chain has the frame's format, so the texel loaded is the texel stored.
+//   * The frame image is the window's size or larger, drawn in its top-left part: a resize never releases it, only a growth
+//     past it makes a new one, and the outgrown one goes as a retired swap chain does (vk_frame_allocation, vk_garbage_sized).
+//     On NVIDIA's Wayland driver a frame image released at its fence during resizes was still read: an MMU fault (Xid 13) that
+//     validation did not see (gpu-backends.md).
 //     The frame image keeps the last frame, so a frame of a region draws that region alone; the present then names it
 //     (VK_KHR_incremental_present), and the compositor composes only it. The pass costs the GPU a read of the frame; buffer
 //     age would spare it, at the price of a region per image of the swap chain.
@@ -485,15 +487,22 @@ vk_present :: proc(r: ^Renderer, damage: Present_Damage) -> vk.Result {
 	return vk.QueuePresentKHR(v.queue, &info)
 }
 
-// The window's frame image after its size changed (the swap chain follows before the next acquire).
+// The window's size changed: its frame is drawn in the top-left `size` of the frame image, made again only when `size` outgrows
+// it (vk_frame_allocation; the outgrown one goes as a retired swap chain does: vk_garbage_sized). The swap chain follows before
+// the next acquire.
 @(private)
 vk_window_resize :: proc(r: ^Renderer, size: [2]int) {
 	r.size = size
 	v := &r.vk
 	if v.device == nil { return }
-	vk_garbage_texture(r, &v.frame)
-	vk_garbage_texture(r, &v.side)
-	vk_create_offscreen(r)
+	if v.frame.image == 0 || vk_frame_allocation(r, v.frame_size, size) != v.frame_size {
+		vk_garbage_sized(r, &v.frame)
+		vk_garbage_sized(r, &v.side)
+		vk_create_offscreen(r)
+	}
+	// (what the frame image held is of the old size: the next frame is drawn whole)
+	v.frame_ready, v.side_ready = false, false
+	r.buffer_size, r.source_size = r.size, r.size
 	v.stale = true
 }
 
@@ -502,8 +511,8 @@ vk_window_resize :: proc(r: ^Renderer, size: [2]int) {
 vk_retarget :: proc(r: ^Renderer) {
 	v := &r.vk
 	if v.device == nil { return }
-	vk_garbage_texture(r, &v.frame)
-	vk_garbage_texture(r, &v.side)
+	vk_garbage_sized(r, &v.frame)
+	vk_garbage_sized(r, &v.side)
 	if v.surface != 0 { _ = vk_window_formats(r) } else { vk_frame_formats(r, r.half_float_offscreen) }
 	vk_create_offscreen(r)
 	v.stale = true

@@ -333,7 +333,7 @@ vk_begin_target :: proc(r: ^Renderer, s: ^Vk_Submit, f: ^Frame_Data, target: int
 	}
 	dsa := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = v.depth.rtv, imageLayout = .GENERAL, loadOp = .CLEAR, storeOp = .DONT_CARE}
 	dsa.clearValue.depthStencil = {depth = 1}
-	use_depth := want_depth && target == 0 && v.depth.rtv != 0 && v.depth_size == r.size
+	use_depth := want_depth && target == 0 && v.depth.rtv != 0 && v.depth_size.x >= r.size.x && v.depth_size.y >= r.size.y
 	info := vk.RenderingInfo{
 		sType = .RENDERING_INFO, renderArea = {extent = {u32(extent.x), u32(extent.y)}}, layerCount = 1,
 		colorAttachmentCount = 1, pColorAttachments = &att, pDepthAttachment = use_depth ? &dsa : nil,

@@ -91,14 +91,26 @@ leave open:
   (drawing the union of the regions an image missed) would spare it, at the price of a region per image of the swap chain.
 - **The frame goes into the swap chain image by a draw, never by a transfer**: a full-screen triangle that loads each texel
   (`mip.wgsl`'s `ps_copy`, which wgpu uses for the same reason), into a render target view of the image. The swap chain has the
-  frame's own format, so the texel loaded is the texel stored, and its images are render targets only. Refused:
-  `vkCmdCopyImage` into a `TRANSFER_DST` swap chain. On NVIDIA (595.71, RTX 4070 SUPER, ShojiWM on DRM), a resize that shrank
-  the window faulted the GPU within about ten swap chains: Xid 13, an MMU fault in a shader warp (earlier builds showed Xid
-  109, a context switch timeout, then a lost device). Validation, synchronization validation and GPU-assisted validation were
-  silent; robust buffer and image access changed nothing. Keeping every freed frame image alive stopped the fault, keeping any
-  other freed object did not; the copy named only the new frame image. The cause found is that pair; the mechanism inside the
-  driver is a guess: its copy (a shader, the frame being sRGB and the swap chain UNORM) reads the freed image. With the draw, the same automated drag ran 616 swap chains six times over
-  without one Xid.
+  frame's own format, so the texel loaded is the texel stored, and its images are render targets only.
+- **A resize never releases a window's size-dependent image**: the frame image, its side image (damage verify) and the depth
+  image are allocated larger than the window (`vk_frame_allocation`, one rule for all three) and drawn in their top-left part,
+  the window's size: render area, viewport and scissor are the window's, `ps_copy` loads that part. A shrink keeps the
+  allocation. A growth past it allocates, per axis, `max(asked, 1.5 × current)` rounded up to 256, and the old image waits on the
+  garbage list until its last submit has run and `VK_RETIRED_PRESENTS` presents more have been made (the swap chains' margin).
+  The renderer does not know the output's size, so the allocation follows growth alone; on a larger output it follows at the
+  next growth. Damage rectangles and present regions are in window pixels, clamped to the window. An offscreen renderer
+  keeps the exact size: no present engine reads its images. Cost: a window opened at 3840 × 2160 holds 3840 × 2304 (BGRA8:
+  35.4 MB instead of 33.2 MB); measured on house-desktop, a window grown from 1600 × 1000 to 3840 × 2100 holds 4352 × 2304
+  (40.1 MB instead of 32.3 MB, +24 %), depth the same ratio. At most 1.5 × each axis, plus the rounding.
+- **Why**: on NVIDIA (595.71, RTX 4070 SUPER, ShojiWM on DRM), repeated resizes that shrank the window faulted the GPU: Xid 13,
+  an MMU fault in a shader warp (earlier builds showed Xid 109, a context switch timeout, then a lost device). Validation,
+  synchronization validation and GPU-assisted validation were silent; robust buffer and image access changed nothing. Keeping
+  every freed frame image alive stopped the fault, keeping any other freed object did not, and a few microseconds of CPU work
+  in the resize hid it: something (the driver at present, or its own work) still reads a released frame image after our
+  fences say done. The fix removes the class, not the instance: no size-dependent image is released while the window lives
+  and presents, except one outgrown, which waits for presents as a retired swap chain does. Refused: `vkCmdCopyImage` into a
+  `TRANSFER_DST` swap chain (it faulted the same way; the draw alone did not end the faults); a frame image freed at its
+  serial (the fault).
 - **The present names the region** (`VK_KHR_incremental_present` when the device offers it): the compositor composes only it.
 - **The image is acquired at `frame_begin`**, before the frame reads its input: in FIFO the acquire paces the frames. An image a
   frame does not present (a region of nothing) stays acquired for the next one.
