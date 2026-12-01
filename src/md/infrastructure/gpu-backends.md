@@ -53,7 +53,8 @@ branches outside the backend files become a switch on the backend.
    The pixel suites run on it in the Linux job; a parity test draws the same frames with wgpu and Vulkan.
 2. **Vulkan windows**: swap chain, present modes, partial redraw with incremental present, latency, a second window.
    Test programs for house-desktop: the examples and two programs built with it.
-3. **The rest of the backend's surface**: video planes, application shaders, GPU times, the pipeline cache.
+3. **The rest of the backend's surface**: video planes, application shaders, GPU times, the pipeline cache, the
+   device at rest (render.rest, device-rest.md: wgpu only until then, REST_SUPPORTED).
 4. **Direct3D 12**, the same steps, on WARP in CI and the Windows VM.
 5. **Vulkan and Direct3D 12 become the defaults**; wgpu-native, Direct3D 11, naga at run time and `shaders.yml` go.
 
