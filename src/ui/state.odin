@@ -963,6 +963,16 @@ anim :: proc(key: Key, target: f32, rate: f32 = ANIM_RATE_DEFAULT, initial: Mayb
 	return a.value
 }
 
+// Puts the persistent value of anim `key` at `value`: the next anim(key, ...) eases from there. A place whose meaning
+// changed between two builds (a row of tabs reordered: each index now holds another tab) keeps what is drawn.
+@(private)
+anim_set :: proc(key: Key, value: f32) {
+	s := gs()
+	a := s.anims[key]
+	a.value, a.last_build = value, s.build_index
+	s.anims[key] = a
+}
+
 // The curve a tween follows from its start (0) to its end (1): src/md/features/transitions.md.
 Ease :: enum u8 {
 	Linear,

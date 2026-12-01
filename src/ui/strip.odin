@@ -53,6 +53,15 @@ Strip_Build :: struct {
 	edge:        f32,             // Strip_Options.edge
 	step:        Strip_Step,
 	reveal:      Key,             // a choice to bring into view this build (strip_reveal)
+	nudges:      [dynamic]Strip_Nudge,   // choices drawn away from their place in the layout (strip_nudge; the frame's memory)
+}
+
+// A choice drawn and hit `by` from where the layout puts it, over the other choices when `over` (strip_nudge).
+@(private)
+Strip_Nudge :: struct {
+	key:  Key,
+	by:   Vec2,
+	over: bool,
 }
 
 // `if strip("###id", o) { choices }`: a strip. With no size given (next) along an axis it scrolls, as long as its
@@ -105,6 +114,19 @@ strip_reveal :: proc(b: ^Box) {
 	s := gs()
 	if b == nil || len(s.strip_stack) == 0 { return }
 	s.strip_stack[len(s.strip_stack) - 1].reveal = b.key
+}
+
+// In a strip's block: choice `b` (built in it) is drawn and hit `by` from where the layout puts it, with all it holds,
+// in this build's frame: a tab dragged along its strip, its neighbours sliding out of its way
+// (src/md/features/tab-reorder.md). The layout, the strip's size and its scroll do not change: what is laid out in flow
+// stays in flow. `over`: drawn over its siblings and first of them to take the pointer (last among them once the layout
+// is done: box_raise, the popups' mechanism), whatever its offset: the tab held, and while it glides into its slot.
+strip_nudge :: proc(b: ^Box, by: Vec2, over := false) {
+	s := gs()
+	if b == nil || (by == {} && !over) || len(s.strip_stack) == 0 { return }
+	sb := &s.strip_stack[len(s.strip_stack) - 1]
+	if cap(sb.nudges) == 0 { sb.nudges = make([dynamic]Strip_Nudge, 0, 8, frame_allocator()) }
+	append(&sb.nudges, Strip_Nudge{b.key, by, over})
 }
 
 @(private)
@@ -321,6 +343,14 @@ strip_shift :: proc(b: ^Box, i: int, d: f32) {
 	}
 }
 
+// Box `b` and all it holds drawn `by` further than the layout put them (strip_nudge).
+@(private = "file")
+strip_move :: proc(b: ^Box, by: Vec2) {
+	b.rect.min += by
+	b.rect.max += by
+	for c := b.first; c != nil; c = c.next { strip_move(c, by) }
+}
+
 // Right after the build's layout (end_build), before anything reads the rects or draws: by the layout that is drawn,
 // each side that hides choices shows its arrow on its edge, nothing of the content under it (edge_hold) and the fade
 // beyond it; an arrow of a side that hides nothing is hidden (no place, no press, nothing drawn, nothing read aloud).
@@ -332,6 +362,12 @@ strips_place :: proc(s: ^State) {
 		outer := s.boxes[sb.outer]
 		if view == nil || outer == nil { continue }
 		strip_bring(s, sb, view)   // (before the arrows: they follow the offset it gives)
+		for n in sb.nudges {
+			c := s.boxes[n.key]
+			if c == nil || c.last_build != s.build_index { continue }
+			strip_move(c, n.by)
+			if n.over { box_raise(c) }
+		}
 		for a in sb.axes {
 			i := int(a)
 			sb.shown[a][0], sb.shown[a][1] = strip_hides(view, a)

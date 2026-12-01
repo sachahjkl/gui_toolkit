@@ -11,6 +11,8 @@ package ui
 // gives each item its place (its slot's, animated when items move; the dragged one follows the pointer). An item is told
 // by the key of its box, which is its list's too: lists whose items share ids drag apart. The drag ends with its press
 // (the button went up, the item's box went, the user left the window): nothing to end, nothing kept by the app.
+// reorder_cancel ends it on Escape; reorder_released gives a list that moves only at the release (a row of tabs known by
+// index: src/md/features/tab-reorder.md) where the item was let go.
 
 import "core:math"
 
@@ -18,7 +20,18 @@ import "core:math"
 @(private = "file")
 Reorder_Press :: struct {
 	dragging: bool,
+	over:     bool,  // the drag was cancelled (reorder_cancel): this press drags nothing more, its release is no click
 	grab:     f32,   // where the pointer holds it: pointer minus the item's leading edge, at the press
+}
+
+// The drag of the last build, for the build of its release: the press and its data have ended before that build reads
+// it (press_data_sweep). Kept by reorder_item_pos.
+@(private)
+Reorder_Last :: struct {
+	item:      Key,
+	build:     u64,
+	pos:       f32,
+	cancelled: bool,
 }
 
 // The left button's press on box `item` (another button drags nothing); nil when it holds no such box.
@@ -105,7 +118,13 @@ list_move :: proc(list: []$T, from, to, current: int) -> int {
 	v := list[from]
 	if from < to { copy(list[from:to], list[from + 1:to + 1]) } else { copy(list[to + 1:from + 1], list[to:from]) }
 	list[to] = v
+	return reorder_index_after(from, to, current)
+}
+
+// Where the element at `current` is once the element at `from` moved to `to` (list_move's answer, without a list).
+reorder_index_after :: proc(from, to, current: int) -> int {
 	switch {
+	case from == to: return current
 	case current == from: return to
 	case from < current && current <= to: return current - 1
 	case to <= current && current < from: return current + 1
@@ -139,9 +158,34 @@ reorder_dragging :: proc(item: Key) -> bool {
 // reorder_item_pos is given. Once per press: false when it drags already.
 reorder_begin :: proc(item: Key, moved, threshold, press, slot: f32) -> bool {
 	p := reorder_press(item)
-	if p == nil || p.dragging || moved <= threshold { return false }
+	if p == nil || p.dragging || p.over || moved <= threshold { return false }
 	p^ = {dragging = true, grab = press - slot}
 	return true
+}
+
+// Ends the drag of the item whose box is `item` (Escape) and leaves the place where it was: the item slides back to its
+// slot, and the press drags nothing more until it ends. False when it was not dragged.
+reorder_cancel :: proc(item: Key) -> bool {
+	p := reorder_press(item)
+	if p == nil || !p.dragging { return false }
+	p.dragging, p.over = false, true
+	return true
+}
+
+// Whether the press on `item` started a drag, cancelled since or not: its release is no click.
+reorder_dragged :: proc(item: Key) -> bool {
+	p := reorder_press(item)
+	return p != nil && (p.dragging || p.over)
+}
+
+// In the build of the release that ends a drag of `item`: `ended` true, `pos` where the item was held in the last build
+// (reorder_item_pos), `dropped` false when the drag was cancelled. A release read in a build has ended the press already:
+// reorder_dragging says false there. A press lost (the user left the window) ends no drag here: nothing is dropped.
+reorder_released :: proc(item: Key) -> (pos: f32, dropped, ended: bool) {
+	s := gs()
+	l := s.reorder_last
+	if item == 0 || l.item != item || l.build + 1 != s.build_index || s.released_key[.Left] != item { return }
+	return l.pos, !l.cancelled, true
 }
 
 REORDER_ANIM_RATE :: 30
@@ -151,10 +195,14 @@ REORDER_ANIM_RATE :: 30
 // grab, within `lo` .. `hi` (the release then slides from there).
 reorder_item_pos :: proc(item: Key, slot, pointer, lo, hi: f32, rate: f32 = REORDER_ANIM_RATE) -> (pos: f32, dragging: bool) {
 	k := key_from_string(item, "###reorder_pos")   // (the item's own box may animate on its key)
+	s := gs()
 	if p := reorder_press(item); p != nil && p.dragging {
 		pos = clamp(pointer - p.grab, lo, hi)
 		_ = anim(k, pos, rate, pos)
+		s.reorder_last = {item = item, build = s.build_index, pos = pos}
 		return pos, true
+	} else if p != nil && p.over {
+		s.reorder_last = {item = item, build = s.build_index, cancelled = true}
 	}
 	return math.round(anim(k, slot, rate, slot)), false
 }

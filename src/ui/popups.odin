@@ -418,8 +418,17 @@ menus_raise :: proc(s: ^State) {
 // A box of the root, built this frame, goes last among the root's children: drawn over the others, first to take the pointer.
 @(private = "file")
 root_raise :: proc(s: ^State, b: ^Box) {
-	if b == nil || b.last_build != s.build_index || b.parent != s.root || s.root.last == b { return }
+	if b == nil || b.last_build != s.build_index || b.parent != s.root { return }
+	box_raise(b)
+}
+
+// Box `b` goes last among its parent's children: drawn over its siblings, first of them to take the pointer. Before the
+// layout only for a box the layout places alone (the root's popups); a box laid out in flow is raised after it
+// (strip_nudge's `over`: a dragged tab).
+@(private)
+box_raise :: proc(b: ^Box) {
 	p := b.parent
+	if p == nil || p.last == b { return }
 	if b.prev != nil { b.prev.next = b.next } else { p.first = b.next }
 	if b.next != nil { b.next.prev = b.prev } else { p.last = b.prev }
 	b.prev, b.next = p.last, nil

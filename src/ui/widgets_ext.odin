@@ -1682,11 +1682,23 @@ Tabs_Options :: struct {
 	after:   proc(user: rawptr),                    // built after the last tab, on the strip (a "+")
 	user:    rawptr,
 	framed:  bool,   // the strip is a tab_panel's: the panel draws the frame and its line
+	// a tab dragged along the strip takes another place, the others sliding out of its way (Escape: back); Ctrl+Shift+Left
+	// or Right moves the focused one. The program moves its list on Tabs_Result.moved (src/md/features/tab-reorder.md)
+	reorder: bool,
+}
+
+// A tab moved: from index `from` to index `to` (list_move's). -1: none.
+Tab_Move :: struct {
+	from, to: int,
 }
 
 // What happened to a row of tabs this frame.
 Tabs_Result :: struct {
 	changed: bool,
+	// a tab let go in another place, or moved by Ctrl+Shift+Left / Right (Tabs_Options.reorder): the program moves its
+	// list now (`ui.list_move(tabs, moved.from, moved.to, 0)`). `selected` is already the chosen tab's index after the
+	// move (reorder_index_after); `changed` stays false: the same tab is chosen
+	moved:         Tab_Move,
 	menu:          int,    // the tab whose menu was asked (a right click, the Menu key, Shift+F10); -1: none
 	menu_at:       Vec2,   // where that menu opens
 	menu_keyboard: bool,   // asked from the keyboard: menu_open's from_keyboard (its first item lit)
@@ -1694,10 +1706,11 @@ Tabs_Result :: struct {
 }
 
 // ui.tabs in a style (o.style), with a tab's own content, a slot after the tabs, and the signals a program builds its
-// menus on: a right click, the Menu key or Shift+F10 on a tab (menu, menu_at), a middle click (closed). The surface its
-// tabs frame: the tabs_over around it (a tab_panel's), else the page.
+// menus on: a right click, the Menu key or Shift+F10 on a tab (menu, menu_at), a middle click (closed), and, with
+// o.reorder, a tab dragged to another place (moved: tabs_reorder.odin). The surface its tabs frame: the tabs_over around
+// it (a tab_panel's), else the page.
 tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o := Tabs_Options{}) -> (res: Tabs_Result) {
-	res.menu, res.closed = -1, -1
+	res.menu, res.closed, res.moved = -1, -1, {-1, -1}
 	em := font_size()
 	style := o.style.? or_else .Folder
 	tab_scope_push(style, tab_scope_now().surface)
@@ -1711,6 +1724,8 @@ tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o
 			outer.custom, outer.custom_user = tab_line_draw, tab_strip_look({})
 		}
 		tab_strip_start()
+		rd: Tabs_Reorder
+		if o.reorder { rd = tabs_reorder_start(id, len(labels)) }
 		first_tab: ^Box
 		items := make([]^Box, len(labels), frame_allocator())
 		on_one := false
@@ -1739,12 +1754,29 @@ tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o
 			} }
 			sig := signal(b)
 			if sig.focused { on_one = true }
-			if sig.clicked && !on { selected^ = i; res.changed = true }
+			clicked := sig.clicked
+			if o.reorder {
+				tabs_reorder_place(&rd, i, b)
+				clicked = tabs_reorder_signal(&rd, i, sig)
+				if sig.focused && res.moved.from < 0 {
+					if i > 0 && key_press(.Left, {.Ctrl, .Shift}) { res.moved = {i, i - 1} }
+					if i + 1 < len(labels) && key_press(.Right, {.Ctrl, .Shift}) { res.moved = {i, i + 1} }
+				}
+			}
+			if clicked && !on { selected^ = i; res.changed = true }
 			if sig.right_clicked { res.menu, res.menu_at = i, mouse_pos() }
 			if sig.focused && (key_press(.Menu) || key_press(.F10, {.Shift})) { res.menu, res.menu_at, res.menu_keyboard = i, Vec2{b.rect.min.x, b.rect.max.y}, true }
 			if sig.middle_clicked { res.closed = i }
 			a11y_default(b, {role = .Tab, selected = on, position = i + 1, set_size = len(labels)})
 			if first_tab == nil { first_tab = b }
+		}
+		if o.reorder {
+			// (a key's move is applied once the tabs are built: their boxes are the focus's and the strip's)
+			if m := res.moved; m.from >= 0 {
+				res.moved = {-1, -1}
+				tabs_reorder_move(&rd, m.from, m.to, selected, items, &res)
+			}
+			tabs_reorder_end(&rd, selected, items, &res)
 		}
 		if to := choice_group_step(on_one, chosen, len(labels), vertical = false); to >= 0 {
 			selected^, res.changed = to, true

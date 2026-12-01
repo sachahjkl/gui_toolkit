@@ -63,6 +63,7 @@ another place while the others slide out of the way. The geometry is pure and in
 | `reorder_slot(pos, pitch, n)` | the slot a dragged item's middle is over |
 | `reorder_slot_sized(pos, origin, gap, sizes, current, into = 0.5, hysteresis = 0)` | items of different sizes: the dragged item takes a neighbour's place once its edge is `into` of the neighbour inside it, `hysteresis` further; going back takes the same rule from the new order, so nothing swaps back and forth |
 | `list_move(list, from, to, current)` | moves an element, returns where the current one went |
+| `reorder_index_after(from, to, current)` | where the element at `current` is once `from` moved to `to` (`list_move`'s answer, without a list) |
 | `reorder_edge_scroll(pos, size, view_off, view, limit, target)` | an item held past an edge of the view scrolls the list |
 | `reorder_moved(delta, axis, across)` | how far a press moved, along the axis (and across it when leaving the list is a gesture of its own) |
 
@@ -92,6 +93,15 @@ if move_from >= 0 { app.current = ui.list_move(app.items[:], move_from, move_to,
 
 Items sit at their slot, animated when they move (`anim`, keyed by the item's box); the dragged one follows the pointer within
 `lo .. hi` and slides back from there when released. Wren's tab strip and tab sidebar use it.
+
+A list that moves only when the item is let go (its boxes known by index, `ui.tabs_ex`'s: `Tabs_Options.reorder`) has
+three more:
+
+| Procedure | |
+|---|---|
+| `reorder_cancel(item)` | ends the drag (Escape): the item slides back, the press drags nothing more |
+| `reorder_dragged(item)` | the press on `item` started a drag, cancelled since or not: its release is no click |
+| `reorder_released(item) -> (pos, dropped, ended)` | in the build of the release that ends a drag: where the item was held in the last build (`reorder_item_pos`), and whether it was dropped or cancelled. That build sees no press any more: `reorder_dragging` is false there |
 
 Example: `examples/panes` (`tk build panes`). Tests: `tests/panes` (dragging within the limits, the pane after the
 handle, double click, keys, no Tab stop, the animated height, the keyboard, what is drawn; the reorder geometry and a

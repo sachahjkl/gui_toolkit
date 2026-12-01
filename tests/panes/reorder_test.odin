@@ -55,6 +55,13 @@ reorder_geometry :: proc(t: ^testing.T) {
 	testing.expect_value(t, l, [5]int{4, 0, 2, 3, 1})
 	testing.expect_value(t, cur, 2)
 	testing.expect_value(t, ui.list_move(l[:], 7, 0, 2), 2)
+	// (where an index goes, without a list)
+	testing.expect_value(t, ui.reorder_index_after(0, 2, 0), 2)
+	testing.expect_value(t, ui.reorder_index_after(0, 2, 1), 0)
+	testing.expect_value(t, ui.reorder_index_after(0, 2, 3), 3)
+	testing.expect_value(t, ui.reorder_index_after(3, 1, 1), 2)
+	testing.expect_value(t, ui.reorder_index_after(3, 1, 0), 0)
+	testing.expect_value(t, ui.reorder_index_after(2, 2, 2), 2)
 
 	// held past the top / bottom of a 400 px view at 100 of a 1000 px range; inside: the target stays
 	testing.expect_value(t, ui.reorder_edge_scroll(60, 40, 100, 400, 600, 100), 60)

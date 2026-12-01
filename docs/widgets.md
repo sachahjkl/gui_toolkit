@@ -340,9 +340,20 @@ if r, ok := ui.tab_panel("###term", titles, nil, &shown, opts); ok {
 - `tab_panel(id, labels, icons, &selected, o)`: the strip and the page in one framed box, the page padded by `o.pad`
   (negative: none). It returns `ui.Tabs_Result`: `changed`, `menu` and `menu_at` (-1: none), `menu_keyboard` (asked
   by a key: the menu's first item lit), `closed` (a middle click). Without a size from `next`, it fills its parent.
-- `tabs_ex(id, labels, icons, &selected, o)`: `ui.tabs` with `Tabs_Options` (`style`, `content`, `after`) and the same
-  result, for a strip a program frames itself. A Folder draws its line under the box around it; the other styles stand
-  on what is under them.
+- `tabs_ex(id, labels, icons, &selected, o)`: `ui.tabs` with `Tabs_Options` (`style`, `content`, `after`, `reorder`) and
+  the same result, for a strip a program frames itself. A Folder draws its line under the box around it; the other
+  styles stand on what is under them.
+- `reorder = true` (in `tabs_ex` or a `tab_panel`'s `tabs`): a tab held and dragged along the strip takes another place,
+  the others slide out of its way, the strip scrolls when the tab reaches its edge, Escape puts it back. Ctrl+Shift+Left
+  and Right move the focused tab one place. A click without a move still chooses; the menu and the middle click do not
+  change. The result's `moved` (`ui.Tab_Move`) is `{from, to}` in the frame the tab is let go (`{-1, -1}`: nothing
+  moved): move your list then. `selected` is already the chosen tab's index after the move (`ui.reorder_index_after`),
+  and `changed` stays false.
+
+```odin
+res := ui.tabs_ex("###docs", titles[:], nil, &app.shown, {reorder = true})
+if m := res.moved; m.from >= 0 { ui.list_move(app.docs[:], m.from, m.to, 0) }   // (titles and docs: one order)
+```
 - `tabs_over(style, sf)`: `if ui.tabs_over(.Underline, sf) { ... }` gives a style and a surface to the strips built
   inside (a program's own, below). A dock asks the surface per panel (`Dock_Options.surface`) and paints the panel's
   body with it; a view's kind gives its own (`View_Options.surface`).

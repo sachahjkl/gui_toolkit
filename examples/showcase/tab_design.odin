@@ -16,6 +16,7 @@ TAB_STYLE_NAMES := [ui.Tab_Style]string{.Folder = "folder", .Underline = "underl
 
 Tab_Demo_State :: struct {
 	card_tab, term_tab: int,
+	term_titles: [3]string,   // the terminal's tabs, in the order the person dragged them to
 	name:     ui.Line_Edit,
 	slant:    f32,
 	flourish: bool,
@@ -37,6 +38,7 @@ tab_demo_build :: proc(app: ^App, em: f32) {
 		t.ready = true
 		ui.line_edit_set(&t.name, "Camille Martin")
 		t.slant, t.flourish = 4, true
+		t.term_titles = {"sh · sacha", "sh · sacha", "htop"}
 	}
 	switch app.tab_demo {
 	case .None:
@@ -108,13 +110,15 @@ tab_demo_terminal :: proc(t: ^Tab_Demo_State, style: ui.Tab_Style, em: f32) {
 			ui.spacer(ui.px(math.round(em * 1)))
 			opts := ui.Tab_Panel_Options{surface = terminal_surface(), pad = math.round(em * 0.75)}
 			opts.tabs.style = style
+			opts.tabs.reorder = true   // (drag a tab along the strip; Ctrl+Shift+Left / Right)
 			opts.tabs.after = proc(_: rawptr) {
 				em := ui.font_size()
 				ui.next({width = ui.px(math.round(em * 2)), height = ui.px(math.round(em * 2))})
 				if ui.tags("icon_button", "weak") { ui.button("###term_new", "", lucide.PLUS) }
 			}
 			ui.next({width = ui.fill(), height = ui.fill()})
-			if _, ok := ui.tab_panel("###term_tabs", {"sh · sacha", "sh · sacha", "htop"}, nil, &t.term_tab, opts); ok {
+			if res, ok := ui.tab_panel("###term_tabs", t.term_titles[:], nil, &t.term_tab, opts); ok {
+				if m := res.moved; m.from >= 0 { _ = ui.list_move(t.term_titles[:], m.from, m.to, 0) }
 				for line, i in TERMINAL_LINES {
 					ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.45)), font = ui.mono_font(), text_pad = 0})
 					ui.build_box({.Draw_Text}, fmt.tprintf("%s###term_line_%d", line, i))
