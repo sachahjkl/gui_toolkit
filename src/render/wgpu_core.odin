@@ -124,7 +124,7 @@ Wgpu_Window :: struct {
 	first_shown:   bool,                 // a frame of the window was presented (the first one shows the background before compiling)
 	present_mode:  wgpu.PresentMode,
 	alpha_mode:    wgpu.CompositeAlphaMode,   // the surface's, as configured (wgpu_surface_alpha)
-	latency:       Wgpu_Latency,         // wgpu_present.odin
+	latency:       Present_Latency,         // wgpu_present.odin
 	panel:         ^Panel,               // translucent window: the DirectComposition visual's swap chain panel (wgpu_dcomp.odin)
 	// partial redraw (damage_wgpu.odin): wgpu-native has no present-with-damage in the pinned version, so a partial
 	// frame draws into a persistent target (kept across frames, scissored to the region) and the whole target is then

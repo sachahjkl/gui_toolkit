@@ -4,7 +4,7 @@
 package lifecycle_test
 
 @(require) import "core:testing"
-@(require) import win "core:sys/windows"
+@(require) import "core:time"
 @(require) import "gt:draw"
 @(require) import "gt:font"
 @(require) import "gt:render"
@@ -62,7 +62,7 @@ red_in_the_middle :: proc(img: []u8) -> bool {
 	return len(img) > 0 && img[o] == 255 && img[o + 1] == 0 && img[o + 2] == 0
 }
 
-when !render.USE_WGPU {
+when render.USE_D3D11 {
 
 // Each call of a kind that a frame makes, refused in turn: the frame ends, and the next one draws.
 @(private = "file")
@@ -89,7 +89,7 @@ a_buffer_refused_ends_the_frame :: proc(t: ^testing.T) { each_call_fails(t, .Cre
 @(test)
 a_buffer_not_mapped_ends_the_frame :: proc(t: ^testing.T) { each_call_fails(t, .Map, 6) }
 
-}   // when !render.USE_WGPU
+}   // when render.USE_D3D11
 
 when render.USE_WGPU {
 
@@ -106,7 +106,7 @@ capture_result :: proc(f: ^Ffx) -> render.Capture_Status {
 	for _ in 0 ..< 400 {
 		_, _, status := render.capture_poll(&f.r, context.temp_allocator)
 		if status != .Pending { return status }
-		win.Sleep(5)
+		time.sleep(5 * time.Millisecond)
 	}
 	return .Pending
 }

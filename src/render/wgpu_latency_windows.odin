@@ -35,7 +35,7 @@ wgpu_latency_arm :: proc(r: ^Renderer, ns: i64) {
 // counter, and whether it was read. DWM does not say which frames of ours it showed (`counted` false): the present
 // estimates it.
 @(private)
-wgpu_compositor_timing :: proc(r: ^Renderer) -> (refresh: u64, ok, counted: bool) {
+compositor_timing :: proc(r: ^Renderer, l: ^Present_Latency) -> (refresh: u64, ok, counted: bool) {
 	p := &r.present
 	info := DWM_TIMING_INFO{cbSize = size_of(DWM_TIMING_INFO)}
 	ok = hr_ok(DwmGetCompositionTimingInfo(nil, &info)) && info.qpcRefreshPeriod > 0

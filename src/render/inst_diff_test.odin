@@ -101,18 +101,24 @@ dirty_instance_upload_skips_unchanged_and_updates_single_rect_on_gpu :: proc(t: 
 	frame_begin(&r, {0, 0, 0, 1})
 	frame_submit(&r, {insts = insts, batches = batches[:]})
 	frame_end(&r)
-	st2 := frame_stats(&r)
-	testing.expect_value(t, st2.insts_uploaded, 0)
-	testing.expect_value(t, st2.inst_bytes, 0)
+	// (the Vulkan backend writes every instance into the frame's upload ring, which no frame keeps: no range to skip,
+	// src/md/infrastructure/gpu-backends.md, "Step 1 as built". Its pixels below are checked all the same)
+	when !USE_VULKAN {
+		st2 := frame_stats(&r)
+		testing.expect_value(t, st2.insts_uploaded, 0)
+		testing.expect_value(t, st2.inst_bytes, 0)
+	}
 
 	// Frame 3: change only cell #73 (row 4, col 9 -> center x=76, y=36) to green.
 	insts[73] = grid_rect(73, {0.1, 0.9, 0.1, 1})
 	frame_begin(&r, {0, 0, 0, 1})
 	frame_submit(&r, {insts = insts, batches = batches[:]})
 	frame_end(&r)
-	st3 := frame_stats(&r)
-	testing.expect_value(t, st3.insts_uploaded, 1)
-	testing.expect_value(t, st3.inst_bytes, size_of(Rect_Inst))
+	when !USE_VULKAN {
+		st3 := frame_stats(&r)
+		testing.expect_value(t, st3.insts_uploaded, 1)
+		testing.expect_value(t, st3.inst_bytes, size_of(Rect_Inst))
+	}
 
 	px := read_pixels(&r)
 	defer delete(px)

@@ -1,11 +1,12 @@
-// Tests of the renderer's life cycle: teardown, device loss and recovery, captures, on an offscreen renderer (WARP; both render
-// backends: -define:TOOLKIT_RENDER=wgpu).   odin test tests/lifecycle -collection:gt=src -vet
+// Tests of the renderer's life cycle: teardown, device loss and recovery, captures, on an offscreen renderer (WARP; every render
+// backend: -define:TOOLKIT_RENDER=wgpu or vulkan). Those of a window draw on one where the system gives one (test_window: on Linux a
+// test desktop's).   odin test tests/lifecycle -collection:gt=src -vet
 package lifecycle_test
 
 import "core:mem"
 import "core:slice"
 import "core:testing"
-import win "core:sys/windows"
+import "core:time"
 import "vendor:directx/d3d11"
 import "gt:draw"
 import "gt:font"
@@ -28,10 +29,7 @@ open :: proc(f: ^Fx) -> bool {
 }
 
 @(private = "file")
-make_window :: proc() -> platform.Surface_Handles {
-	hwnd := win.CreateWindowExW(0, win.L("Static"), win.L("lifecycle"), win.WS_OVERLAPPEDWINDOW, 0, 0, 200, 200, nil, nil, nil, nil)
-	return {backend = .Windows, hwnd = rawptr(hwnd)}
-}
+make_window :: proc() -> platform.Surface_Handles { return test_window("lifecycle") }
 
 // One frame of a solid color on the window the renderer holds, captured: the pixel in the middle.
 @(private = "file")
@@ -51,7 +49,7 @@ paint :: proc(f: ^Fx, color: draw.Color) -> (px: [3]int, ok: bool) {
 		case .Failed:
 			return {}, false
 		}
-		win.Sleep(5)
+		time.sleep(5 * time.Millisecond)
 	}
 	return {}, false
 }
@@ -74,6 +72,7 @@ chain_on_device :: proc(f: ^Fx) -> bool {
 // Recovery remade only the window in use: the other one kept its swap chain and views from the old device.
 @(test)
 a_second_window_survives_a_device_loss :: proc(t: ^testing.T) {
+	if !has_test_windows() { return }   // (a window: test_window)
 	f: Fx
 	if !open(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
@@ -95,10 +94,10 @@ a_second_window_survives_a_device_loss :: proc(t: ^testing.T) {
 	render.surface_use(&f.r, &a)   // the frame of this window recovers the device
 	p, ok = paint(&f, RED)
 	testing.expectf(t, ok && near(p, {255, 0, 0}), "first window after the loss: %v", p)
-	when !render.USE_WGPU { testing.expect(t, chain_on_device(&f), "the first window's swap chain is on the new device") }
+	when render.USE_D3D11 { testing.expect(t, chain_on_device(&f), "the first window's swap chain is on the new device") }
 	render.surface_use(&f.r, &a)
 	render.surface_use(&f.r, &b)
-	when !render.USE_WGPU { testing.expect(t, chain_on_device(&f), "the second window's swap chain is on the new device") }
+	when render.USE_D3D11 { testing.expect(t, chain_on_device(&f), "the second window's swap chain is on the new device") }
 	p, ok = paint(&f, BLUE)
 	testing.expectf(t, ok && near(p, {0, 0, 255}), "second window after the loss: %v", p)
 	render.surface_use(&f.r, &b)
@@ -107,6 +106,7 @@ a_second_window_survives_a_device_loss :: proc(t: ^testing.T) {
 // set_blend_space changed the format of the view of the window in use only.
 @(test)
 a_second_window_follows_the_blend_space :: proc(t: ^testing.T) {
+	if !has_test_windows() { return }   // (a window: test_window)
 	f: Fx
 	if !open(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
@@ -128,6 +128,7 @@ a_second_window_follows_the_blend_space :: proc(t: ^testing.T) {
 // A capture is of the window whose frame comes next, not of whichever window ends a frame first.
 @(test)
 a_capture_belongs_to_its_window :: proc(t: ^testing.T) {
+	if !has_test_windows() { return }   // (a window: test_window)
 	f: Fx
 	if !open(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
@@ -152,7 +153,7 @@ a_capture_belongs_to_its_window :: proc(t: ^testing.T) {
 	for _ in 0 ..< 400 {
 		pixels, size, status = render.capture_poll(&f.r, context.temp_allocator)
 		if status != .Pending { break }
-		win.Sleep(5)
+		time.sleep(5 * time.Millisecond)
 	}
 	testing.expect(t, status == .Ready, "the capture is ready")
 	if status == .Ready {
@@ -279,13 +280,14 @@ win_frame :: proc(f: ^Win_Fx, box: Maybe(draw.Rect), color: Maybe(draw.Color), c
 		case .Failed:
 			return
 		}
-		win.Sleep(5)
+		time.sleep(5 * time.Millisecond)
 	}
 	return
 }
 
 @(test)
 a_region_works_on_a_window :: proc(t: ^testing.T) {
+	if !has_test_windows() { return }   // (a window: test_window)
 	f: Win_Fx
 	if !win_open(&f) { testing.fail_now(t, "no window") }
 	defer win_close(&f)
@@ -305,18 +307,20 @@ a_region_works_on_a_window :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expectf(t, !near(outside, {255, 0, 0}), "a stale frame outside the region: %v", outside)
 	testing.expectf(t, near(inside, {0, 255, 0}), "inside the new one: %v", inside)
-	// the region starts from the clear color
-	win_frame(&f, BOX, RED)
+	// the region starts from the clear color. (Outside it, what the last frame left: a frame after one without a region is
+	// drawn whole where nothing kept that one, Direct3D 11's and wgpu's swap chains; Vulkan's frame image keeps it)
+	_, before, _ := win_frame(&f, BOX, RED)
 	inside, outside, ok = win_frame(&f, BOX, nil)
 	testing.expect(t, ok)
 	testing.expectf(t, near(inside, {255, 255, 255}), "the region is cleared: %v", inside)
-	testing.expectf(t, near(outside, {0, 255, 0}), "and only the region: %v", outside)
+	testing.expectf(t, near(outside, before), "and only the region: %v (was %v)", outside, before)
 }
 
 // Nothing marked: no present, and the slot of the swap chain is still there for the next frame. A capture that waits for such a
 // frame has it presented (its copy is taken from the frame's texture), with nothing changed in it.
 @(test)
 a_region_of_nothing_presents_nothing :: proc(t: ^testing.T) {
+	if !has_test_windows() { return }   // (a window: test_window)
 	f: Win_Fx
 	if !win_open(&f) { testing.fail_now(t, "no window") }
 	defer win_close(&f)
@@ -346,6 +350,7 @@ a_region_of_nothing_presents_nothing :: proc(t: ^testing.T) {
 // The GPU profile's first touch of the back buffer leaves the frame's clear color where it was.
 @(test)
 the_gpu_profile_keeps_the_clear_color :: proc(t: ^testing.T) {
+	if !has_test_windows() { return }   // (a window: test_window)
 	f: Win_Fx
 	if !win_open(&f) { testing.fail_now(t, "no window") }
 	defer win_close(&f)
@@ -363,7 +368,7 @@ the_gpu_profile_keeps_the_clear_color :: proc(t: ^testing.T) {
 			testing.expectf(t, near({int(pixels[o]), int(pixels[o + 1]), int(pixels[o + 2])}, {255, 255, 255}), "the clear color is gone: %v", pixels[o:o + 3])
 			return
 		}
-		win.Sleep(5)
+		time.sleep(5 * time.Millisecond)
 	}
 	testing.expect(t, false, "no capture")
 }
@@ -391,7 +396,7 @@ a_cancelled_capture_leaves_the_next_alone :: proc(t: ^testing.T) {
 		_, _, status := render.capture_poll(&f.r, context.temp_allocator)
 		testing.expect(t, status != .Failed, "the cancelled map failed the next capture")
 		if status != .Pending { return }
-		win.Sleep(5)
+		time.sleep(5 * time.Millisecond)
 	}
 	testing.expect(t, false, "no capture")
 }

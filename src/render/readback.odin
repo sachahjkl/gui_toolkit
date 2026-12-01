@@ -216,6 +216,8 @@ readback_release :: proc(r: ^Renderer, id: Readback_Id) {
 	}
 	sync.mutex_unlock(&readback_lock)
 	if s == nil { return }
+	// (Vulkan: a copy not yet run goes after its frame, with the renderer's garbage)
+	when USE_VULKAN { if r != nil && s.renderer == r.id && r.vk.device != nil { vk_garbage_buffer(r, &s.vbuf) } }
 	// (outside the lock: releasing a buffer may call its map callback, which takes it)
 	readback_free_objects(s)
 	free(s, runtime.heap_allocator())

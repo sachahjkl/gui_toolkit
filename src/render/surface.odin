@@ -14,6 +14,7 @@ import "../platform"
 Surface :: struct {
 	using target: Window_Target,
 	wgpu_backing: ^Wgpu_Window,   // WebGPU: allocated by surface_init
+	vk_backing:   ^Vk_Window,     // Vulkan: allocated by surface_init
 	valid:        bool,
 	held:         bool,           // surface_use gave it to the renderer: what it keeps now is the window the renderer had
 }
@@ -77,7 +78,7 @@ surface_refresh :: proc(r: ^Renderer) {
 // view) would be hidden behind it: this puts it below them. Direct3D (fixed_size neither has a meaning on WebGPU).
 // `surface_init` makes it in the Surface `s` points to, where the program keeps it. Prefer it to `surface_create`.
 surface_init :: proc(r: ^Renderer, s: ^Surface, handles: platform.Surface_Handles, size: [2]int, transparent := false, fixed_size := [2]int{}, under_children := false, composition_only := false) -> (ok: bool) {
-	when USE_WGPU {
+	when !USE_D3D11 {
 		if composition_only { s^ = {}; return false }
 	}
 	// (a second window or an overlay surface needs the device: the CPU stage of the first one ends here)
@@ -91,8 +92,11 @@ surface_init :: proc(r: ^Renderer, s: ^Surface, handles: platform.Surface_Handle
 		s.valid = ok
 		return
 	} else when USE_VULKAN {
-		s^ = {}   // (no windows on this backend yet: step 2 of its intent)
-		return false
+		// (as WebGPU: its own surface and swap chain, swapped with the renderer's by surface_use; fixed_size is ignored)
+		s^ = {}
+		ok = vk_surface_init(r, s, handles, size, transparent)
+		s.valid = ok
+		return
 	} else {
 		s^ = {}
 		s.hwnd, s.size = win.HWND(handles.hwnd), size
@@ -129,6 +133,12 @@ surface_destroy :: proc(r: ^Renderer, s: ^Surface) {
 		s^ = {}
 		return
 	}
+	when USE_VULKAN {
+		if !s.valid { return }
+		vk_surface_destroy(r, s)
+		s^ = {}
+		return
+	}
 	when USE_D3D11 {
 		if !s.valid { return }
 		exchange(r, s)
@@ -161,7 +171,7 @@ surface_adopt :: proc(r: ^Renderer, s: ^Surface) -> bool {
 surface_use :: proc(r: ^Renderer, s: ^Surface) {
 	if !s.valid { return }
 	s.held = !s.held
-	when USE_WGPU { wgpu_surface_use(r, s) } else when USE_VULKAN {} else {
+	when USE_WGPU { wgpu_surface_use(r, s) } else when USE_VULKAN { vk_surface_use(r, s) } else {
 		exchange(r, s)
 		surface_refresh(r)
 	}
@@ -178,6 +188,7 @@ surface_drop :: proc(r: ^Renderer) {
 		if r.cpu.active { r.surface_handles, r.cpu.init.surface = {}, {}; return }
 	}
 	when USE_WGPU { wgpu_surface_drop(r) }
+	when USE_VULKAN { vk_surface_drop(r) }
 }
 
 // The window of the current surface came back on the screen (platform.show_window after a hide): a surface on its native
@@ -189,6 +200,7 @@ surface_remake :: proc(r: ^Renderer, handles: platform.Surface_Handles) {
 		if r.cpu.active { r.surface_handles, r.cpu.init.surface = handles, handles; return }
 	}
 	when USE_WGPU { wgpu_surface_make_again(r, handles) }
+	when USE_VULKAN { vk_surface_make_again(r, handles) }
 }
 
 // surface_use until the end of the calling scope: no way out of a frame forgets to go back.

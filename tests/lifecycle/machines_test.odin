@@ -1,11 +1,11 @@
-// What the renderer's states allow, on both backends: a device lost and not had back, a window set aside, a frame that did not run.
+// What the renderer's states allow, on every backend: a device lost and not had back, a window set aside, a frame that did not run.
 //   odin test tests/lifecycle -collection:gt=src -vet
-//   odin test tests/lifecycle -collection:gt=src -vet -define:TOOLKIT_RENDER=wgpu
+//   odin test tests/lifecycle -collection:gt=src -vet -define:TOOLKIT_RENDER=wgpu (or vulkan)
 // With what the system does not fail on demand (render/faults.odin): -define:TOOLKIT_RENDER_FAULTS=true
 package lifecycle_test
 
 import "core:testing"
-import win "core:sys/windows"
+import "core:time"
 import "vendor:wgpu"
 import "gt:draw"
 import "gt:platform"
@@ -39,10 +39,7 @@ mclose :: proc(f: ^Fx) {
 }
 
 @(private = "file")
-mwindow :: proc() -> platform.Surface_Handles {
-	hwnd := win.CreateWindowExW(0, win.L("Static"), win.L("machines"), win.WS_OVERLAPPEDWINDOW, 0, 0, 200, 200, nil, nil, nil, nil)
-	return {backend = .Windows, hwnd = rawptr(hwnd)}
-}
+mwindow :: proc() -> platform.Surface_Handles { return test_window("machines") }
 
 // A frame of one color over the whole target. `region`: a frame with a region of that rectangle.
 @(private = "file")
@@ -76,7 +73,7 @@ mcaptured :: proc(f: ^Fx, color: draw.Color, region: Maybe(draw.Rect) = nil, x :
 		case .Ready: return mcenter(pixels, size, x, y)
 		case .Failed: return {-1, -1, -1}
 		}
-		win.Sleep(POLL_MS)
+		time.sleep(POLL_MS * time.Millisecond)
 	}
 	return {-1, -1, -1}
 }
@@ -89,6 +86,7 @@ mclose_to :: proc(got, want: [3]int) -> bool {
 // A Surface destroyed while it is the one in use: the renderer goes back to its own window first.
 @(test)
 a_surface_destroyed_in_use_gives_the_renderer_back :: proc(t: ^testing.T) {
+	if !has_test_windows() { return }   // (a window: test_window)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer mclose(&f)
@@ -153,7 +151,7 @@ a_read_back_is_of_its_renderer :: proc(t: ^testing.T) {
 		_, _, status := render.readback_poll(&a.r, id, context.temp_allocator)
 		if status == .Ready { return }
 		testing.expect_value(t, status, render.Capture_Status.Pending)
-		win.Sleep(POLL_MS)
+		time.sleep(POLL_MS * time.Millisecond)
 	}
 	testing.expect(t, false, "no read-back")
 }
@@ -195,18 +193,20 @@ a_recovery_is_not_a_loss :: proc(t: ^testing.T) {
 // The clear of a frame begun on one window stays that window's when surface_use goes to another between frame_begin and frame_end.
 @(test)
 a_clear_stays_with_its_window :: proc(t: ^testing.T) {
-	when !render.USE_WGPU { return }   // (Direct3D 11: have_clear is in Damage_State, which goes with the window)
+	if !has_test_windows() { return }   // (a window: test_window)
+	when render.USE_D3D11 { return }   // (Direct3D 11: have_clear is in Damage_State, which goes with the window)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer mclose(&f)
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
 	defer render.surface_destroy(&f.r, &s)
+	pending :: proc(r: ^render.Renderer) -> bool { when render.USE_VULKAN { return r.vk.clear_pending } else { return r.wg.clear_pending } }
 	render.frame_begin(&f.r, {1, 0, 0, 1})
 	render.surface_use(&f.r, &s)
-	testing.expect(t, !f.r.wg.clear_pending, "the other window has no clear of its own to do")
+	testing.expect(t, !pending(&f.r), "the other window has no clear of its own to do")
 	render.surface_use(&f.r, &s)
-	testing.expect(t, f.r.wg.clear_pending, "this one still has")
+	testing.expect(t, pending(&f.r), "this one still has")
 	render.frame_end(&f.r)
 }
 
@@ -236,7 +236,8 @@ gpu_times_start_over_with_the_device :: proc(t: ^testing.T) {
 // A chain made again keeps set_fixed_surface: buffers of that size, not of the window's.
 @(test)
 a_fixed_surface_survives_a_device_loss :: proc(t: ^testing.T) {
-	when render.USE_WGPU { return }   // (Direct3D 11's: wgpu reconfigures on a resize)
+	if !has_test_windows() { return }   // (a window: test_window)
+	when !render.USE_D3D11 { return }   // (Direct3D 11's: wgpu and Vulkan make their swap chains at the window's size)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer mclose(&f)
@@ -260,6 +261,7 @@ when render.RENDER_FAULTS {
 // DirectComposition that failed once, during a recovery: the next window made tries again what the program asked.
 @(test)
 a_translucent_window_comes_back :: proc(t: ^testing.T) {
+	if !has_test_windows() { return }   // (a window: test_window)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer mclose(&f)
@@ -297,7 +299,8 @@ a_region_not_cleared_is_not_kept :: proc(t: ^testing.T) {
 // ResizeBuffers that says the device is gone is a loss like any other.
 @(test)
 a_resize_can_find_the_device_gone :: proc(t: ^testing.T) {
-	when render.USE_WGPU { return }
+	if !has_test_windows() { return }   // (a window: test_window)
+	when !render.USE_D3D11 { return }
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer mclose(&f)
@@ -315,7 +318,8 @@ a_resize_can_find_the_device_gone :: proc(t: ^testing.T) {
 // A size asked while the swap chain could not be made is the size of the one made later.
 @(test)
 a_resize_without_a_chain_is_kept :: proc(t: ^testing.T) {
-	when render.USE_WGPU { return }
+	if !has_test_windows() { return }   // (a window: test_window)
+	when !render.USE_D3D11 { return }
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer mclose(&f)
@@ -373,7 +377,8 @@ frames_go_on_without_a_device :: proc(t: ^testing.T) {
 // A window set aside that cannot be made again: the device is taken as lost, not left drawing into nothing.
 @(test)
 a_window_not_remade_is_tried_again :: proc(t: ^testing.T) {
-	when render.USE_WGPU { return }   // (the swap chain's fault: a surface does not fail on demand)
+	if !has_test_windows() { return }   // (a window: test_window)
+	when !render.USE_D3D11 { return }   // (the swap chain's fault: a surface does not fail on demand)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer mclose(&f)
@@ -392,7 +397,8 @@ a_window_not_remade_is_tried_again :: proc(t: ^testing.T) {
 // A frame the surface had no texture for: what its region changed is not forgotten by the next one.
 @(test)
 a_frame_with_no_texture_keeps_its_damage :: proc(t: ^testing.T) {
-	when !render.USE_WGPU { return }
+	if !has_test_windows() { return }   // (a window: test_window)
+	when render.USE_D3D11 { return }
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer mclose(&f)
@@ -413,7 +419,8 @@ a_frame_with_no_texture_keeps_its_damage :: proc(t: ^testing.T) {
 // A capture asked of a frame the surface had no texture for ends: it does not stay Pending for good.
 @(test)
 a_capture_of_no_frame_says_so :: proc(t: ^testing.T) {
-	when !render.USE_WGPU { return }
+	if !has_test_windows() { return }   // (a window: test_window)
+	when !render.USE_WGPU { return }   // (Vulkan draws every frame into the window's frame image: a capture of it has its frame)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer mclose(&f)
@@ -432,7 +439,7 @@ a_capture_of_no_frame_says_so :: proc(t: ^testing.T) {
 // A whole frame that stopped halfway leaves nothing a region can start from.
 @(test)
 an_aborted_frame_is_not_kept :: proc(t: ^testing.T) {
-	when render.USE_WGPU { return }   // (the fault of a buffer not mapped)
+	when !render.USE_D3D11 { return }   // (the fault of a buffer not mapped)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no device (WARP)") }
 	defer mclose(&f)

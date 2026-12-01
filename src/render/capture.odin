@@ -69,7 +69,7 @@ capture_request :: proc(r: ^Renderer, rect := [4]int{}) -> bool {
 		capture_free_wgpu(&r.capture)   // a buffer the last capture left (it was read, or cancelled)
 		r.capture = {requested = true, rect = rect}
 	} else when USE_VULKAN {
-		vk_buffer_free(&r.capture.vbuf)
+		vk_garbage_buffer(r, &r.capture.vbuf)   // (the last capture's copy may still be on its way: it goes after its frame)
 		r.capture = {requested = true, rect = rect}
 	} else {
 		r.capture = {requested = true, rect = rect, staging = r.capture.staging, staging_size = r.capture.staging_size, format = r.capture.format}
@@ -80,7 +80,7 @@ capture_request :: proc(r: ^Renderer, rect := [4]int{}) -> bool {
 // Forgets a capture asked for (not yet copied, or copied and not yet read): the next capture_request is free to start.
 capture_cancel :: proc(r: ^Renderer) {
 	when USE_WGPU { capture_free_wgpu(&r.capture) }
-	when USE_VULKAN { vk_buffer_free(&r.capture.vbuf) }
+	when USE_VULKAN { vk_garbage_buffer(r, &r.capture.vbuf) }   // (its copy may still be on its way)
 	r.capture.requested, r.capture.pending, r.capture.failed = false, false, false
 }
 

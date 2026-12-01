@@ -3087,3 +3087,52 @@ a_second_window_s_view_gets_its_window :: proc(t: ^testing.T) {
 	testing.expect(t, win != nil, "the second window's view has its window")
 	testing.expect_value(t, ui.view_presentation(&d.views, "theirs"), ui.View_Presentation.External)
 }
+
+// A frame of a region names its rectangles to the compositor (Vulkan: VK_KHR_incremental_present, where the device offers it), a
+// frame without one presents the whole picture, and a region of nothing presents nothing. What reaches the compositor is Mesa's
+// WSI's to say: run once with WAYLAND_DEBUG=client, a frame of one rectangle commits one wl_surface.damage_buffer of it.
+@(test)
+a_region_is_presented_alone :: proc(t: ^testing.T) {
+	if desktop() == "" { return }
+	when render.RENDER_BACKEND != "vulkan" { return } else {
+		w := open("region present")
+		if !testing.expect(t, w != nil, "a window") { return }
+		defer platform.destroy_window(w)
+		r: render.Renderer
+		if !testing.expect(t, render.init_window(&r, w, w.size), "the renderer starts (Vulkan: lavapipe on the virtual desktop)") { return }
+		defer render.destroy(&r)
+		render.set_partial_redraw(&r, true)
+		size := [2]f32{f32(w.size.x), f32(w.size.y)}
+		BOX :: render.Damage_Rect{20, 30, 60, 50}
+		frame :: proc(r: ^render.Renderer, w: ^platform.Window, size: [2]f32, color: [4]f32, region: Maybe(render.Damage_Rect)) {
+			render.frame_begin(r, {1, 1, 1, 1})
+			if box, has := region.?; has {
+				render.damage_begin(r)
+				if box != {} { render.damage_add(r, box) }
+			}
+			insts := []render.Rect_Inst{{dst = {0, 0, size.x, size.y}, colors = {color, color, color, color}, soft = 1, use_tex = render.KIND_SHAPE, tex_size = 1}}
+			batches := []render.Batch{{clip = {0, 0, size.x, size.y}, first = 0, count = 1}}
+			xforms := []render.Xform_Data{{}}
+			clips := []render.Clip_Data{{}}
+			render.frame_submit(r, {insts = insts, batches = batches, xforms = xforms, clips = clips})
+			render.frame_end(r)
+			pump_for(w, 20)
+		}
+		frame(&r, w, size, {1, 0, 0, 1}, nil)
+		testing.expect_value(t, render.present_rects_sent(&r), 0)
+		frame(&r, w, size, {0, 1, 0, 1}, BOX)
+		if render.present_regions_supported(&r) {
+			testing.expect_value(t, render.present_rects_sent(&r), 1)
+			d := render.present_damage_last(&r)
+			testing.expect(t, d.partial && d.count == 1 && d.rects[0] == BOX, "the rectangle presented is the region")
+		} else {
+			log.info("the device offers no VK_KHR_incremental_present: the frame of a region is presented whole")
+		}
+		presents, _, _ := render.present_totals(&r)
+		frame(&r, w, size, {0, 0, 1, 1}, render.Damage_Rect{})
+		after, _, _ := render.present_totals(&r)
+		testing.expect_value(t, after, presents)
+		frame(&r, w, size, {0, 0, 1, 1}, nil)
+		testing.expect_value(t, render.present_rects_sent(&r), 0)
+	}
+}

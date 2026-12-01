@@ -19,12 +19,11 @@ import "../platform"
 // here, and the refreshes a continuous run missed by the counter's moves. Read at each present, from numbers the
 // window's thread already received: no wait (src/md/infrastructure/vblank.md).
 @(private)
-wgpu_compositor_timing :: proc(r: ^Renderer) -> (refresh: u64, ok, counted: bool) {
+compositor_timing :: proc(r: ^Renderer, l: ^Present_Latency) -> (refresh: u64, ok, counted: bool) {
 	p := &r.present
 	v, has := platform.vblank_timing(r.surface_handles)
 	if !has || v.shown == 0 { p.stats_ok = false; return }
 	counted = true
-	l := &r.wg.latency
 	if v.shown > l.seen_shown {
 		frames := v.shown - l.seen_shown
 		p.displayed += frames

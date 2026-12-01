@@ -10,8 +10,8 @@ import "../platform"
 // The renderer has three backends behind one interface, chosen when the program is compiled:
 //   -define:TOOLKIT_RENDER=d3d11   Direct3D 11 (render.odin, frame.odin; the HLSL naga writes from the WGSL)   the default on Windows
 //   -define:TOOLKIT_RENDER=wgpu    WebGPU through wgpu-native (wgpu_*.odin; the WGSL as it is)            the default elsewhere
-//   -define:TOOLKIT_RENDER=vulkan  Vulkan 1.3, our own (vk_*.odin; the SPIR-V naga writes from the WGSL): offscreen renderers
-//                                  only so far (src/md/infrastructure/gpu-backends.md, step 1)
+//   -define:TOOLKIT_RENDER=vulkan  Vulkan 1.3, our own (vk_*.odin; the SPIR-V naga writes from the WGSL): Linux's windows and
+//                                  offscreen renderers (src/md/infrastructure/gpu-backends.md, steps 1 and 2)
 // The procedures below are the ones whose work depends on the backend; each calls its d3d_*, wgpu_* or vk_* implementation.
 // Only the chosen one is compiled into the program (`when` is resolved at compile time). Everything else in this
 // package (the frame description, texture pools, retained heap bookkeeping, presentation statistics, text rendering
@@ -52,7 +52,8 @@ init :: proc(r: ^Renderer, surface: platform.Surface_Handles, size: [2]int, tran
 		r.under_children = under_children
 		ok = wgpu_init(r, surface, size, transparent, space)
 	} else when USE_VULKAN {
-		ok = init_fail(r, .No_Window, "the Vulkan backend draws offscreen only so far")
+		r.under_children = under_children
+		ok = vk_init(r, surface, size, transparent, space)
 	} else {
 		ok = d3d_init(r, surface, size, transparent, space, under_children)
 	}
@@ -222,7 +223,7 @@ is_offscreen :: proc(r: ^Renderer) -> bool {
 	when USE_WGPU {
 		return r.surface_handles.backend == .None && r.wg.device != nil
 	} else when USE_VULKAN {
-		return r.vk.device != nil
+		return r.surface_handles.backend == .None && r.vk.device != nil
 	} else {
 		return r.swapchain == nil && r.offscreen != nil
 	}
@@ -354,7 +355,13 @@ FRAME_WAIT_TIMEOUT_MS :: 100
 // compositor showed its last picture (platform.frame_shown_pending), or its thread may wait for ever. A mailbox, a
 // tearing present and Direct3D's flip model never wait so.
 present_may_block :: proc(r: ^Renderer) -> bool {
-	when USE_WGPU { return r.wg.present_mode == .Fifo || r.wg.present_mode == .FifoRelaxed } else { return false }
+	when USE_WGPU {
+		return r.wg.present_mode == .Fifo || r.wg.present_mode == .FifoRelaxed
+	} else when USE_VULKAN {
+		return r.vk.swapchain != 0 && (r.vk.present_mode == .FIFO || r.vk.present_mode == .FIFO_RELAXED)
+	} else {
+		return false
+	}
 }
 
 wait_for_frame :: proc(r: ^Renderer, timeout_ms := FRAME_WAIT_TIMEOUT_MS) -> bool {

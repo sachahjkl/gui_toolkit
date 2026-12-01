@@ -4,8 +4,11 @@ import "core:fmt"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import vk "vendor:vulkan"
 import "vendor:wgpu"
 import base "../base"
+
+_ :: vk   // (the Vulkan backend's only)
 
 // The graphics device made early, on a thread of its own. The first device of a process is the longest step of a
 // renderer's start: it loads the graphics driver (Direct3D 11, measured: 416 to 480 ms the first time in a process, 25 ms
@@ -142,7 +145,7 @@ take_preloaded_device :: proc(r: ^Renderer, warp: bool) -> bool {
 			r.wg = preload.held.wg
 			r.wg.t_device = time.duration_milliseconds(time.tick_since(waited))   // (what this init paid for it)
 		} else when USE_VULKAN {
-			took = false   // (never made on this backend: make_preloaded_device)
+			r.vk = preload.held.vk
 		} else {
 			r.device, r.ctx = preload.held.device, preload.held.ctx
 		}
@@ -195,7 +198,22 @@ make_preloaded_device :: proc() {
 			wgpu_preload_shaders(&preload.held, format, make)
 		}
 	} else when USE_VULKAN {
-		ok = false   // (the Vulkan backend makes no device early yet: a window's init makes its own, step 2 of its intent)
+		// (the device, its shaders, and the pipelines of a window's first frame in the format it will have: a window's frame image
+		// is the renderer's own, BGRA8 in the blend space, so it is known before the window. On NVIDIA a pipeline is milliseconds)
+		ok = vk_process_open() && vk_create_device(&preload.held, preload.warp)
+		if ok {
+			v := &preload.held.vk
+			preload.adapter_name_len = copy(preload.adapter_name[:], vk_adapter_name(&preload.held))
+			preload.adapter_software = v.cpu_adapter
+		}
+		preload_adapter_say(ok ? .Vulkan : .None)
+		base.start_mark("render: device made early")
+		if ok && vk_make_shaders(&preload.held) {
+			format: vk.Format = preload.space == .Srgb ? .B8G8R8A8_UNORM : .B8G8R8A8_SRGB
+			vk_instance_pipeline(&preload.held, format, false, false, false)
+			vk_instance_pipeline(&preload.held, format, false, true, false)
+		}
+		vk_validation_flush()
 	} else {
 		ok = create_device(&preload.held, preload.warp ? .WARP : .HARDWARE)
 	}
@@ -245,6 +263,8 @@ discard_held :: proc() {
 		wgpu_release_device(&preload.held)
 		if g.shared != nil { free(g.shared) }
 	} else when USE_VULKAN {
+		_, backings := vk_release_device(&preload.held.vk, nil)
+		delete(backings)
 	} else {
 		if preload.held.ctx != nil { preload.held.ctx->Release() }
 		if preload.held.device != nil { preload.held.device->Release() }

@@ -347,7 +347,7 @@ damage_backend_submit :: proc(r: ^Renderer, f: Frame_Data) {
 // What the kept target holds, tightly packed, in the frame's format (frame_texel_bytes a texel). nil: nothing.
 @(private)
 damage_read_target :: proc(r: ^Renderer) -> []u8 {
-	when USE_WGPU { return wgpu_read_texture(r, r.wg.damage_target) } else when USE_VULKAN { return vk_read_frame_raw(r) } else { return d3d_read_texture(r, r.damage.target) }
+	when USE_WGPU { return wgpu_read_texture(r, r.wg.damage_target) } else when USE_VULKAN { return vk_read_target_raw(r) } else { return d3d_read_texture(r, r.damage.target) }
 }
 
 // render.damage.verify: the partial frame just drawn against the frame drawn whole.

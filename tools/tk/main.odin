@@ -52,7 +52,8 @@
 //                                             freestanding_wasm32), the examples, the tests (tools/run_tests); every step runs, then the
 //                                             failures are said
 //   desktop_tests [x11|randr|wayland]       Linux: the backends against real servers on a virtual desktop nobody sees (Xvfb and
-//                                             openbox, Xorg's dummy driver with two monitors, headless sway): tests/linux_desktop
+//                                             openbox, Xorg's dummy driver with two monitors, headless sway): tests/linux_desktop;
+//                                             -backend:vulkan: on our Vulkan backend, under its validation layer
 //   site_build <site> <out>                   the site as published: site_changelog, the plugin API's explorer (<out>/plugins/api/ from
 //                                             plugin-api/api.json, which must be there and valid), the skills' catalog (<out>/skills/),
 //                                             site_meta, site_docs into <out>, its
@@ -127,7 +128,7 @@ COMMANDS := []toolbox.Command {
 	{name = "timeline_test", usage = "[-exe:file] [-out:dir] [-port:n] (0: a free one): the timelines of src/cdp against examples/whatsnew --headless", checked = true, flags = {"exe:", "out:", "port:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_timeline_test(args)) }},
 	{name = "doc_check", usage = "[--root folder] [--extra folder]...: the files, flags and names the documentation cites exist", run = proc(args: []string) -> cli.Exit { return toolbox.done(run_doc_check(args)) }},
 	{name = "ci", usage = ": what the CI checks on this system: odin check of every package, the examples, the tests", checked = true, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_ci(args)) }},
-	{name = "desktop_tests", usage = "[x11|randr|wayland]: Linux: the backends against real servers on a virtual desktop nobody sees", checked = true, positionals = -1, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_desktop_tests(args)) }},
+	{name = "desktop_tests", usage = "[x11|randr|wayland] [-backend:vulkan]: Linux: the backends against real servers on a virtual desktop nobody sees", checked = true, positionals = -1, flags = {"backend:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_desktop_tests(args)) }},
 	{name = "render_bench", usage = "[-only:a,b] [-scale:1|2|both] [-frames:N] [-gpu]: headless render timings, instance counts and upload bytes on showcase and synthetic scenes at 1x and 2x", run = proc(args: []string) -> cli.Exit { return toolbox.done(run_render_bench(args)) }},
 }
 

@@ -7,16 +7,18 @@ mips and video have shaders of their own. It has three backends, chosen at build
 |---|---|---|---|
 | Direct3D 11 | `d3d11` (default on Windows) | Windows | `render_d3d.odin`, `frame.odin`, `canvas.odin`, `slug_d3d.odin`, `video.odin`, `app_shader_d3d.odin`, `shaders_d3d.odin`, `damage_d3d.odin`, `dcomp.odin` |
 | WebGPU (wgpu-native) | `wgpu` (the default on every non-Windows target) | Windows, Linux | `wgpu_*.odin`, `damage_wgpu.odin` |
-| Vulkan 1.3, our own | `vulkan` | Linux (offscreen renderers only so far) | `vk_core.odin`, `vk_frame.odin` |
+| Vulkan 1.3, our own | `vulkan` | Linux (Wayland and X11 windows, offscreen renderers) | `vk_core.odin`, `vk_frame.odin`, `vk_window.odin`, `vk_surface_linux.odin` |
 
 On a non-Windows target `TOOLKIT_RENDER=d3d11` is ignored and the WebGPU backend is used: the Direct3D files are built behind
 `when USE_D3D11` (and `#+build windows`), so they contribute nothing to a Linux build. `USE_WGPU`, `USE_VULKAN` and `USE_D3D11`
 say which backend a program was compiled with.
 
 The Vulkan backend replaces the other two in steps ([src/md/infrastructure/gpu-backends.md](../src/md/infrastructure/gpu-backends.md)).
-Its first step draws into offscreen renderers (`init_offscreen`): textures, layers, filters, Slug text, pictures, read-back and
-capture. A window (`init`) fails with `.No_Window`; video planes, application shaders, canvas drawing, GPU times and partial redraw
-are refused or drawn whole. It needs a Vulkan 1.3 device with `VK_KHR_push_descriptor`, dynamic rendering and synchronization2;
+It draws into offscreen renderers (`init_offscreen`) and into Linux's windows (`init`, `surface_init` for a second one, Wayland or
+X11): textures, layers, filters, Slug text, pictures, read-back, capture, partial redraw. A frame of a region is drawn alone, and its
+present names the region to the compositor where the device has `VK_KHR_incremental_present` (`present_regions_supported`,
+`present_rects_sent`). Video planes, application shaders, canvas drawing and GPU times are refused (step 3). It needs a Vulkan 1.3
+device with `VK_KHR_push_descriptor`, dynamic rendering and synchronization2 (and `VK_KHR_swapchain` for a window);
 `warp = true` asks for a software device (lavapipe). Its shaders are SPIR-V that `tools/shaders` writes from the WGSL with naga
 (`render/shaders/*.spv`). `TOOLKIT_VULKAN_VALIDATION=1` turns on `VK_LAYER_KHRONOS_validation`; each message it says is logged as
 an error on the thread whose call made it, which fails a test.

@@ -28,9 +28,9 @@ import "../platform"
 // The most frames of a stage: the first, and those at a size the window was given since (a tiling compositor's tile).
 CPU_STAGE_FRAMES_MAX :: 3
 
-// Off (-define:TOOLKIT_CPU_FIRST=false): no stage, no copies, no rasteriser in the program. Linux on wgpu only (the
+// Off (-define:TOOLKIT_CPU_FIRST=false): no stage, no copies, no rasteriser in the program. Linux on wgpu and Vulkan (the
 // platform shows the pixels on Wayland and X11). Direct3D 11 ships precompiled .dxbc shaders and skips this stage.
-CPU_FIRST :: #config(TOOLKIT_CPU_FIRST, true) && USE_WGPU && ODIN_OS == .Linux
+CPU_FIRST :: #config(TOOLKIT_CPU_FIRST, true) && (USE_WGPU || USE_VULKAN) && ODIN_OS == .Linux
 
 // What the renderer keeps on the CPU while a CPU rasteriser can read it.
 Cpu_Stage :: struct {
@@ -117,8 +117,13 @@ cpu_stage_begin :: proc(r: ^Renderer, w: ^platform.Window, surface: platform.Sur
 		// pipelines at the start anyway, wgpu_gl_pipelines)
 		if preload_adapter_wait() != .Vulkan { return false }
 		// (what adapter_info says during the stage: the adapter that will draw)
-		r.wg.adapter_name_len = copy(r.wg.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
-		r.wg.backend_type, r.wg.cpu_adapter = preload.adapter_backend, preload.adapter_software
+		when USE_VULKAN {
+			r.vk.adapter_name_len = copy(r.vk.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+			r.vk.cpu_adapter = preload.adapter_software
+		} else {
+			r.wg.adapter_name_len = copy(r.wg.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+			r.wg.backend_type, r.wg.cpu_adapter = preload.adapter_backend, preload.adapter_software
+		}
 		r.cpu = {active = true, window = w, init = {surface = surface, transparent = transparent, space = space}}
 		r.surface_handles = surface
 		r.size = size
@@ -145,6 +150,7 @@ cpu_stage_end :: proc(r: ^Renderer) -> bool {
 		if r.hidden { return false }   // (not failed: it ends once the window is back, surface_remake)
 		in_ := r.cpu.init
 		size := r.size
+		when USE_VULKAN { return vk_cpu_stage_end(r, in_, size) }
 		if !wgpu_init(r, in_.surface, size, in_.transparent, in_.space) {
 			if r.failure.error == .None { r.failure.error = .Failed }
 			wgpu_prewarm_stop(&r.wg)

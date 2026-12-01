@@ -80,6 +80,30 @@ leave open:
   call made the message; the backend says the messages as `log` errors in that thread's context when its call returns, which
   fails the test running there.
 
+## Step 2 as built
+
+`vk_window.odin` and `vk_surface_linux.odin`: Linux's windows, Wayland and X11 (XCB).
+
+- **A window draws into a frame image of its own, kept from frame to frame**, as an offscreen renderer does; `frame_end` copies
+  it into the image the swap chain gives and presents that. Partial redraw, capture and read-back are then one path for both,
+  and a frame of a region rasterizes the region alone. The copy costs the GPU a pass over the frame each present; buffer age
+  (drawing the union of the regions an image missed) would spare it, at the price of a region per image of the swap chain.
+- **The present names the region** (`VK_KHR_incremental_present` when the device offers it): the compositor composes only it.
+- **The image is acquired at `frame_begin`**, before the frame reads its input: in FIFO the acquire paces the frames. An image a
+  frame does not present (a region of nothing) stays acquired for the next one.
+- **Semaphores**: an acquire signals one of a ring, reused once the submit that waited for it has run; the submit signals the
+  image's own, which its present waits for.
+- **Present modes** as wgpu picks them: FIFO for vsync (a mailbox on Wayland, which the window paces on the compositor's word),
+  IMMEDIATE or MAILBOX for no wait. A change of mode, of size, of a see-through window's alpha, or a swap chain out of date or
+  suboptimal makes the swap chain again before the next acquire.
+- **A second window** is a `Vk_Window` on the heap, exchanged whole by `surface_use`; the device lists them, so a recovery and a
+  destroy release every swap chain before the device. A recovery keeps the surfaces (the instance's).
+- **The device made early** (`preload_device`) makes, on its thread, the shaders and the first frame's two pipelines: a window's
+  frame format is the frame image's, known before the window.
+- **The CPU first-frame stage** is kept: its end makes the window, then gives the textures and heaps their GPU objects.
+- **No latency object**: as wgpu on Linux, `wait_frame_slot` returns at once; the frame statistics come from the compositor's
+  answers (`present_done_estimate`, shared with wgpu).
+
 ## Refused
 
 - **SDL's GPU API.** It would take the same SPIR-V and DXIL, but it wants an `SDL_Window` over our own windows, and it

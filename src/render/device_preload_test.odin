@@ -16,12 +16,12 @@ made_device :: proc() -> rawptr {
 	end := time.tick_add(time.tick_now(), PRELOAD_TEST_LIMIT)
 	for device_preload_state() == .Creating && time.tick_diff(time.tick_now(), end) > 0 { time.sleep(time.Millisecond) }
 	if device_preload_state() != .Ready { return nil }
-	when USE_WGPU { return rawptr(preload.held.wg.device) } else { return rawptr(preload.held.device) }
+	when USE_WGPU { return rawptr(preload.held.wg.device) } else when USE_VULKAN { return rawptr(preload.held.vk.device) } else { return rawptr(preload.held.device) }
 }
 
 @(private = "file")
 device_of :: proc(r: ^Renderer) -> rawptr {
-	when USE_WGPU { return rawptr(r.wg.device) } else { return rawptr(r.device) }
+	when USE_WGPU { return rawptr(r.wg.device) } else when USE_VULKAN { return rawptr(r.vk.device) } else { return rawptr(r.device) }
 }
 
 // One test (the preload is the process's): the init of the kind asked for takes the device and draws with it, the other
@@ -43,6 +43,12 @@ a_device_made_early_goes_to_the_init_of_its_kind :: proc(t: ^testing.T) {
 		} else {
 			testing.expect(t, e != nil && e.format == .BGRA8UnormSrgb, "the first frame's pipelines started")
 		}
+	}
+	when USE_VULKAN {
+		// the device's thread made the shaders, and the first frame's two pipelines in a window's frame format (linear light)
+		v := &preload.held.vk
+		testing.expect(t, v.pl_main != 0 && v.modules[.Rect] != 0, "the shaders made early")
+		testing.expect(t, len(v.pipes) == 1 && v.pipes[0].format == .B8G8R8A8_SRGB && len(v.slug_pipes) == 1, "the first frame's pipelines made")
 	}
 
 	r: Renderer

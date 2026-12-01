@@ -2,7 +2,9 @@ package render
 
 import "base:runtime"
 import "core:fmt"
+import "core:time"
 import vk "vendor:vulkan"
+import "../platform"
 
 // Vulkan backend: frames. See vk_core.odin for the overview.
 
@@ -39,9 +41,26 @@ vk_frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
 	if r.space == .Srgb && c.a > 0 {
 		for k in 0 ..< 3 { c[k] = linear_to_srgb(c[k] / c.a) * c.a }
 	}
-	r.vk.clear.float32 = c
-	r.vk.clear_pending = true
-	r.opaque_frames = frame_opaque(clear)
+	v := &r.vk
+	v.clear.float32 = c
+	v.clear_pending = true
+	opaque := frame_opaque(clear)
+	turned := opaque != r.opaque_frames
+	r.opaque_frames = opaque
+	if v.surface == 0 { return }
+	defer vk_validation_flush()
+	// (the frames went opaque or translucent, or the present mode asked changed: the swap chain follows, before its image of
+	// this frame is taken. A see-through window's alpha mode alone follows the frames)
+	if vk_pick_present_mode(r) != v.present_mode || (turned && r.surface_handles.see_through) { v.stale = true }
+	if v.stale && !v.acquired { vk_swapchain_make(r) }
+	vk_acquire(r)
+}
+
+@(private)
+vk_wait_for_frame :: proc(r: ^Renderer, timeout_ms := FRAME_WAIT_TIMEOUT_MS) -> bool {
+	if r.vk.surface == 0 { return true }
+	defer vk_validation_flush()
+	return vk_acquire(r)
 }
 
 // The rectangles of the region cleared to the frame's clear colour, in the frame's format: to the byte what a clear of the whole
@@ -52,6 +71,9 @@ vk_clear_region :: proc(r: ^Renderer) {
 	d := &r.damage
 	v.clear_pending = false
 	if d.count == 0 || v.frame.rtv == 0 { return }
+	// (the fault of the other backends' clear texture, refused: the region is drawn over what it had, and the frame image is not
+	// what the next frame of a region can start from)
+	if fault_hit(.Damage_Clear) { v.uncleared = true; return }
 	vk_barrier(r)
 	cmd := vk_cmd(r)
 	att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = v.frame.rtv, imageLayout = .GENERAL, loadOp = .LOAD, storeOp = .STORE}
@@ -96,16 +118,63 @@ vk_frame_end :: proc(r: ^Renderer, vsync := true) {
 	}
 	if v.clear_pending { vk_clear_frame(r) }
 	if r.capture.requested { vk_capture_copy(r) }
+	defer if v.uncleared { v.frame_ready, v.uncleared = false, false }
 	if r.damage.skip_present {
+		// (a region of nothing: the window keeps what it shows, and an image acquired stays so for the next frame)
 		r.present.last_damage = {skipped = true}
-	} else {
-		pc := present_call(r.present.mode, r.present.tearing_ok, max(r.present.interval, 1), vsync)
-		r.present.last_damage = present_damage_for(r, pc.allow_tearing)
-		r.present.presented_full = true
+		vk_flush(r)
+		v.frame_ready = !r.lost
+		return
 	}
-	// (no present paces an offscreen frame: the next slot's fence does, VK_FRAMES frames in flight)
-	vk_flush(r)
+	pc := present_call(r.present.mode, r.present.tearing_ok, max(r.present.interval, 1), vsync)
+	if v.surface == 0 || !vk_acquire(r) {
+		// (offscreen, or a window with no image now: the frame is in the frame image, nothing is presented. No present paces
+		// an offscreen frame: the next slot's fence does, VK_FRAMES frames in flight)
+		if v.surface == 0 {
+			r.present.last_damage = present_damage_for(r, pc.allow_tearing)
+			r.present.presented_full = true
+		}
+		vk_flush(r)
+		v.frame_ready = !r.lost
+		return
+	}
+	r.present.last_damage = present_damage_for(r, pc.allow_tearing)
+	vk_copy_to_swap(r)
+	k := v.acquire_sem
+	v.acquire_serial[k] = v.serial
+	vk_submit(r, v.acquire_sems[k], v.present_sems[v.image])
+	// (asked before the present, which commits the surface: the answer is this picture's)
+	platform.vblank_ask(r.surface_handles)
+	t_pre := time.tick_now()
+	r.present.call = t_pre
+	ps := profile_present_begin(r)
+	res := r.lost ? vk.Result.ERROR_DEVICE_LOST : vk_present(r, r.present.last_damage)
+	v.acquired = false
+	#partial switch res {
+	case .SUCCESS:
+	case .SUBOPTIMAL_KHR, .ERROR_OUT_OF_DATE_KHR: v.stale = true
+	case .ERROR_DEVICE_LOST: if !r.lost { vk_lost(r, "vkQueuePresentKHR", res) }
+	case: v.stale = true
+	}
+	r.present.presented_full = true
+	profile_present_end(r, ps)
+	now := time.tick_now()
+	vk_advance(r)
+	vk_garbage_collect(v)
 	v.frame_ready = !r.lost
+	if !r.lost { present_done_estimate(r, &v.latency, v.present_mode == .FIFO || v.present_mode == .FIFO_RELAXED, now, vsync) }
+}
+
+// The rectangles the last present of the current window named to the compositor (VK_KHR_incremental_present); 0: it presented
+// the whole image (or the backend is another).
+present_rects_sent :: proc(r: ^Renderer) -> int {
+	when USE_VULKAN { return r.vk.presented_rects } else { return 0 }
+}
+
+// Whether a present of the current window can name its damaged rectangles to the compositor (Vulkan with
+// VK_KHR_incremental_present). Else a frame of a region is drawn alone and presented whole.
+present_regions_supported :: proc(r: ^Renderer) -> bool {
+	when USE_VULKAN { return r.vk.can_incremental && r.vk.swapchain != 0 } else { return false }
 }
 
 // A frame passed a limit no table can split: said once, and what is past it is not drawn.
@@ -567,6 +636,13 @@ vk_readback_copy :: proc(r: ^Renderer, id: u32, image: vk.Image, format: vk.Form
 @(private)
 vk_read_frame_raw :: proc(r: ^Renderer, allocator := context.allocator) -> []u8 {
 	defer vk_validation_flush()
+	if r.vk.surface != 0 { return nil }   // (nil: not offscreen, as on wgpu)
+	return vk_read_target_raw(r, allocator)
+}
+
+// What the frame image holds, a window's too (damage.odin's kept target), rows packed. Waits for the GPU.
+@(private)
+vk_read_target_raw :: proc(r: ^Renderer, allocator := context.allocator) -> []u8 {
 	v := &r.vk
 	if v.frame.image == 0 || r.lost { return nil }
 	bpp := frame_texel_bytes(r)

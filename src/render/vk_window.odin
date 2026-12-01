@@ -1,0 +1,504 @@
+package render
+
+import "core:fmt"
+import "core:slice"
+import vk "vendor:vulkan"
+import "../platform"
+
+// Vulkan windows (step 2 of src/md/infrastructure/gpu-backends.md): a surface from the window's neutral handles
+// (vk_surface_from_handles, Wayland or XCB), a swap chain on it, and a frame image of the window's own.
+//
+//   * Every frame is drawn into the frame image, as an offscreen renderer's is; frame_end copies it whole into the image the
+//     swap chain gave (UNDEFINED -> TRANSFER_DST -> PRESENT_SRC) and presents it. The frame image keeps the last frame, so a
+//     frame of a region draws that region alone; the present then names it (VK_KHR_incremental_present), and the compositor
+//     composes only it. A copy costs the GPU a pass over the frame; buffer age would spare it, at the price of a region per
+//     image of the swap chain.
+//   * The image is acquired at frame_begin (wait_for_frame), before the frame reads its input: in FIFO the acquire is what
+//     paces the frames. An image a frame did not present (a region of nothing) stays acquired for the next one.
+//   * An acquire signals one semaphore of a ring (acquire_sems), the frame's submit waits for it and signals the image's
+//     own (present_sems), which the present waits for. A semaphore of the ring is used again once the submit that waited
+//     for it has run (acquire_serial).
+//   * The swap chain is made again when the size, the present mode or the alpha mode changes, and when the swap chain
+//     says it is out of date or suboptimal (stale): before the next acquire.
+//   * A second window (surface_init) is a Vk_Window on the heap (Surface.vk_backing), exchanged whole by surface_use. The
+//     device keeps a list of them: its swap chains and frame images go with it (recover, destroy).
+
+// Exchanges what is one window's between the renderer and `s` (surface_use).
+@(private)
+vk_surface_exchange :: proc(r: ^Renderer, s: ^Surface) {
+	exchange(r, s)
+	slice.ptr_swap_non_overlapping(&r.vk.window, s.vk_backing, size_of(Vk_Window))
+}
+
+// The end of the CPU stage (cpu_stage.odin) on this backend: the window's device, surface and shaders, then the textures and
+// heaps the stage kept on the CPU, given their images and buffers with their contents. False: no device (the frames stay on the CPU).
+@(private)
+vk_cpu_stage_end :: proc(r: ^Renderer, in_: Cpu_Stage_Init, size: [2]int) -> bool {
+	when !CPU_FIRST { return true } else {
+		defer vk_validation_flush()
+		if !vk_init(r, in_.surface, size, in_.transparent, in_.space) {
+			if r.failure.error == .None { r.failure.error = .Failed }
+			for &td in r.textures { vk_garbage_texture(r, &td.vk) }
+			_, backings := vk_release_device(&r.vk, nil)
+			delete(backings)
+			r.cpu.failed = true
+			fmt.eprintln("render: the graphics device did not come: the frames stay on the CPU")
+			return false
+		}
+		for i in 1 ..< len(r.textures) {
+			td := &r.textures[i]
+			#partial switch td.kind {
+			case .R8, .RGBA, .Slug_Curves, .Slug_Bands, .Data:
+				if !vk_texture_objects(r, td) { fmt.eprintln("render: texture", i, "could not be made"); td^ = {kind = .Failed}; continue }
+				if i < len(r.cpu.texels) && r.cpu.texels[i] != nil {
+					bpp := cpu_texel_bytes(td)
+					vk_write_texels(r, td, 0, 0, td.w, td.h, raw_data(r.cpu.texels[i]), td.w * bpp, bpp)
+					if td.mips { td.mips_dirty = true }
+				}
+			}
+		}
+		for kind in Heap_Kind {
+			h := &r.heaps[kind]
+			if h.cap == 0 { continue }
+			buf, ok := vk_buffer_make(r, h.cap * HEAP_STRIDE[kind], vk_heap_usage(kind), false)
+			if !ok { continue }
+			h.vbuf = buf
+			if data := r.cpu.heaps[kind]; len(data) > 0 { vk_heap_write(r, kind, 0, raw_data(data), len(data) / HEAP_STRIDE[kind]) }
+		}
+		cpu_stage_ended(r)
+		return true
+	}
+}
+
+// Opens the renderer on a window: the device (made early, or now), the window's surface, frame image and swap chain, the shaders.
+@(private)
+vk_init :: proc(r: ^Renderer, surface: platform.Surface_Handles, size: [2]int, transparent: bool, space: Blend_Space) -> bool {
+	defer vk_validation_flush()
+	r.surface_handles = surface
+	r.size = size
+	r.transparent, r.transparent_asked = transparent, transparent
+	r.space = space
+	if !vk_process_open() { return init_fail(r, .No_Driver, string(vk_process.why[:vk_process.why_len])) }
+	if surface.backend == .None { return init_fail(r, .No_Window, "an offscreen window has no surface: init_offscreen draws for it") }
+	if !vk_process.surfaces { return init_fail(r, .No_Window, "the Vulkan loader has no VK_KHR_surface") }
+	if !vk_take_preloaded_device(r, surface) { vk_create_device(r, false) or_return }
+	if !r.vk.can_swapchain { return init_fail(r, .No_Window, "the device has no VK_KHR_swapchain") }
+	if why := vk_window_open(r, surface); why != "" { return init_fail(r, .No_Window, why) }
+	if !vk_init_pipeline(r) { return init_fail(r, .Failed, "the shaders cannot be made") }
+	r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
+	return true
+}
+
+// The device made early (device_preload.odin), when it can present to this window: else it goes, and the caller makes one.
+@(private)
+vk_take_preloaded_device :: proc(r: ^Renderer, h: platform.Surface_Handles) -> bool {
+	if !take_preloaded_device(r, warp = false) { return false }
+	surface := vk_surface_from_handles(h)
+	fits := surface != 0 && r.vk.can_swapchain && vk_presents_to(&r.vk, surface)
+	if surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, surface, nil) }
+	if !fits {
+		fmt.eprintln("render: vulkan: the device made early cannot present to this window: another is made")
+		window, backings := vk_release_device(&r.vk, nil)
+		_ = window
+		delete(backings)
+	}
+	return fits
+}
+
+@(private)
+vk_presents_to :: proc(v: ^Vk_State, surface: vk.SurfaceKHR) -> bool {
+	supported: b32
+	return vk.GetPhysicalDeviceSurfaceSupportKHR(v.physical, v.family, surface, &supported) == .SUCCESS && bool(supported)
+}
+
+// The window of `h` for the renderer's current window state: its surface, formats, frame image and swap chain. "": made;
+// else why not (what was made of it stays, for vk_window_close).
+@(private)
+vk_window_open :: proc(r: ^Renderer, h: platform.Surface_Handles) -> string {
+	v := &r.vk
+	v.surface = vk_surface_from_handles(h)
+	if v.surface == 0 { return fmt.tprintf("no Vulkan surface for a %v window", h.backend) }
+	if !vk_presents_to(v, v.surface) { return "the device cannot present to this window" }
+	if why := vk_window_formats(r); why != "" { return why }
+	if !vk_create_offscreen(r) { return "the window's frame image cannot be made" }
+	v.stale = true
+	if !vk_swapchain_make(r) && v.swapchain == 0 && r.size.x > 0 && r.size.y > 0 { return "the swap chain cannot be made" }
+	return ""
+}
+
+// The alpha mode of the swap chain: a see-through window's (an overlay) composites its alpha, premultiplied first; every other
+// window is opaque. A see-through window whose frames are opaque (frame_begin's clear) is composited opaque, where the surface
+// offers it.
+@(private)
+vk_surface_alpha :: proc(r: ^Renderer, supported: vk.CompositeAlphaFlagsKHR) -> vk.CompositeAlphaFlagsKHR {
+	want := vk.CompositeAlphaFlagsKHR{.OPAQUE}
+	if r.surface_handles.see_through {
+		for m in ([?]vk.CompositeAlphaFlagKHR{.PRE_MULTIPLIED, .INHERIT, .POST_MULTIPLIED}) {
+			if m in supported { want = {m}; break }
+		}
+		if r.opaque_frames && .OPAQUE in supported { want = {.OPAQUE} }
+	}
+	if want & supported == {} {
+		for m in vk.CompositeAlphaFlagKHR { if m in supported { return {m} } }
+	}
+	return want
+}
+
+// The formats of the window: the frame's (half floats for a see-through window in linear light whose surface takes them
+// premultiplied, else BGRA8 in the blend space) and the swap chain's, the same bytes (a BGRA8 frame copies into a BGRA8 image,
+// sRGB or not). "": chosen; else why the surface cannot be drawn into.
+@(private)
+vk_window_formats :: proc(r: ^Renderer) -> string {
+	v := &r.vk
+	caps: vk.SurfaceCapabilitiesKHR
+	if vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(v.physical, v.surface, &caps) != .SUCCESS { return "the surface says nothing of itself" }
+	if .TRANSFER_DST not_in caps.supportedUsageFlags { return "the surface's images cannot be copied into" }
+	count: u32
+	vk.GetPhysicalDeviceSurfaceFormatsKHR(v.physical, v.surface, &count, nil)
+	formats := make([]vk.SurfaceFormatKHR, count, context.temp_allocator)
+	vk.GetPhysicalDeviceSurfaceFormatsKHR(v.physical, v.surface, &count, raw_data(formats))
+	vk.GetPhysicalDeviceSurfacePresentModesKHR(v.physical, v.surface, &count, nil)
+	modes := make([]vk.PresentModeKHR, count, context.temp_allocator)
+	vk.GetPhysicalDeviceSurfacePresentModesKHR(v.physical, v.surface, &count, raw_data(modes))
+	r.present.tearing_ok, r.present.mailbox_ok = false, false
+	for m in modes {
+		if m == .IMMEDIATE { r.present.tearing_ok = true }
+		if m == .MAILBOX { r.present.mailbox_ok = true }
+	}
+	has :: proc(formats: []vk.SurfaceFormatKHR, f: vk.Format) -> (vk.SurfaceFormatKHR, bool) {
+		for sf in formats { if sf.format == f { return sf, true } }
+		return {}, false
+	}
+	half, has_half := has(formats, .R16G16B16A16_SFLOAT)
+	alpha := vk_surface_alpha(r, caps.supportedCompositeAlpha)
+	premultiplied := alpha == {.PRE_MULTIPLIED}
+	// (the window shows through only where its compositor takes its alpha: is_transparent says so)
+	r.transparent = r.transparent_asked && alpha != {.OPAQUE}
+	fp16 := wgpu_wants_fp16(r.transparent, r.space, premultiplied, has_half)
+	vk_frame_formats(r, fp16)
+	if fp16 {
+		v.swap_format, v.swap_color = half.format, half.colorSpace
+		return ""
+	}
+	for f in ([?]vk.Format{.B8G8R8A8_UNORM, .B8G8R8A8_SRGB}) {
+		if sf, ok := has(formats, f); ok { v.swap_format, v.swap_color = sf.format, sf.colorSpace; return "" }
+	}
+	return "the surface offers no BGRA8 format"
+}
+
+// The present mode the preferences ask for (as wgpu_pick_present_mode): no wait, a mailbox or tearing when offered; vsync, FIFO;
+// on Wayland a mailbox, which the window paces on the compositor's word (platform.frame_shown_pending), as wgpu does.
+@(private)
+vk_pick_present_mode :: proc(r: ^Renderer) -> vk.PresentModeKHR {
+	if r.present.no_wait {
+		if r.present.mailbox_ok { return .MAILBOX }
+		if r.present.tearing_ok { return .IMMEDIATE }
+	}
+	vsync := present_call(r.present.mode, r.present.tearing_ok, r.present.interval, true).mode == .Vsync
+	if r.surface_handles.backend == .Wayland && r.present.mailbox_ok && vsync { return .MAILBOX }
+	return vsync ? .FIFO : .IMMEDIATE
+}
+
+// (Re)makes the swap chain for the window's size, present mode and alpha mode. False: none now (a window of no size, a surface
+// that refuses: the frames are skipped until it can be made).
+@(private)
+vk_swapchain_make :: proc(r: ^Renderer) -> bool {
+	v := &r.vk
+	if v.surface == 0 || v.device == nil || r.lost { return false }
+	caps: vk.SurfaceCapabilitiesKHR
+	if vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(v.physical, v.surface, &caps) != .SUCCESS { return false }
+	extent := caps.currentExtent
+	if extent.width == max(u32) {
+		extent = {u32(clamp(r.size.x, int(caps.minImageExtent.width), int(caps.maxImageExtent.width))), u32(clamp(r.size.y, int(caps.minImageExtent.height), int(caps.maxImageExtent.height)))}
+	}
+	if extent.width == 0 || extent.height == 0 { return false }   // (minimized: no swap chain of no size)
+	mode := vk_pick_present_mode(r)
+	count := max(caps.minImageCount, mode == .MAILBOX ? 3 : 2)
+	if caps.maxImageCount > 0 { count = min(count, caps.maxImageCount) }
+	count = min(count, VK_MAX_SWAP_IMAGES)
+	alpha := vk_surface_alpha(r, caps.supportedCompositeAlpha)
+	old := v.swapchain
+	// (the old swap chain's images and semaphores may be in use: everything submitted runs first, then they go)
+	if old != 0 { vk.DeviceWaitIdle(v.device) }
+	info := vk.SwapchainCreateInfoKHR{
+		sType = .SWAPCHAIN_CREATE_INFO_KHR, surface = v.surface, minImageCount = count,
+		imageFormat = v.swap_format, imageColorSpace = v.swap_color, imageExtent = extent, imageArrayLayers = 1,
+		imageUsage = {.COLOR_ATTACHMENT, .TRANSFER_DST}, imageSharingMode = .EXCLUSIVE,
+		preTransform = caps.currentTransform, compositeAlpha = alpha, presentMode = mode, clipped = true, oldSwapchain = old,
+	}
+	swapchain: vk.SwapchainKHR
+	res := vk.CreateSwapchainKHR(v.device, &info, nil, &swapchain)
+	vk_swapchain_release(v.device, &v.window)
+	if res != .SUCCESS {
+		fmt.eprintfln("render: vulkan: vkCreateSwapchainKHR: %v", res)
+		if res == .ERROR_DEVICE_LOST { vk_lost(r, "vkCreateSwapchainKHR", res) }
+		return false
+	}
+	v.swapchain = swapchain
+	n: u32
+	vk.GetSwapchainImagesKHR(v.device, swapchain, &n, nil)
+	n = min(n, VK_MAX_SWAP_IMAGES)
+	vk.GetSwapchainImagesKHR(v.device, swapchain, &n, &v.images[0])
+	v.image_count = int(n)
+	sem := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
+	for i in 0 ..< v.image_count { vk.CreateSemaphore(v.device, &sem, nil, &v.present_sems[i]) }
+	for i in 0 ..< VK_ACQUIRE_SEMAPHORES { vk.CreateSemaphore(v.device, &sem, nil, &v.acquire_sems[i]) }
+	v.acquire_serial, v.acquire_next = {}, 0
+	v.swap_extent = {int(extent.width), int(extent.height)}
+	v.present_mode, v.alpha = mode, alpha
+	v.stale = false
+	present_reset_surface(r, &v.latency)
+	r.buffer_size, r.source_size = r.size, r.size
+	return true
+}
+
+// The swap chain of a window and its semaphores (the device idle, or about to be: what they were used for has run).
+@(private)
+vk_swapchain_release :: proc(device: vk.Device, w: ^Vk_Window) {
+	for &s in w.present_sems { if s != 0 { vk.DestroySemaphore(device, s, nil); s = 0 } }
+	for &s in w.acquire_sems { if s != 0 { vk.DestroySemaphore(device, s, nil); s = 0 } }
+	if w.swapchain != 0 { vk.DestroySwapchainKHR(device, w.swapchain, nil); w.swapchain = 0 }
+	w.image_count, w.acquired = 0, false
+	w.stale = true
+}
+
+// An image of the swap chain for this frame, waiting for one (FIFO: the vblank). False: none now (out of date and not
+// remade, a hidden window, a device lost): the frame is skipped.
+@(private)
+vk_acquire :: proc(r: ^Renderer) -> bool {
+	v := &r.vk
+	if v.acquired { return true }
+	if r.lost || v.surface == 0 || fault_hit(.Acquire) { return false }
+	for _ in 0 ..< 2 {
+		if (v.stale || v.swapchain == 0) && !vk_swapchain_make(r) { return false }
+		k := v.acquire_next
+		vk_serial_wait(r, v.acquire_serial[k])   // (the submit that last waited for this semaphore has run: it can be signalled again)
+		index: u32
+		res := vk.AcquireNextImageKHR(v.device, v.swapchain, VK_ACQUIRE_TIMEOUT_NS, v.acquire_sems[k], 0, &index)
+		#partial switch res {
+		case .SUCCESS, .SUBOPTIMAL_KHR:
+			v.acquired, v.image, v.acquire_sem = true, index, k
+			v.acquire_next = (k + 1) % VK_ACQUIRE_SEMAPHORES
+			if res == .SUBOPTIMAL_KHR { v.stale = true }   // (presented as it is, then made again)
+			return true
+		case .ERROR_OUT_OF_DATE_KHR:
+			v.stale = true
+		case .ERROR_DEVICE_LOST:
+			vk_lost(r, "vkAcquireNextImageKHR", res)
+			return false
+		case:   // (a timeout, a surface lost: no image this frame)
+			if res != .TIMEOUT && res != .NOT_READY { v.stale = true }
+			return false
+		}
+	}
+	return false
+}
+
+// Records the copy of the frame into the acquired image, which then goes to the presentation engine.
+@(private)
+vk_copy_to_swap :: proc(r: ^Renderer) {
+	v := &r.vk
+	vk_barrier(r)
+	cmd := vk_cmd(r)
+	image := v.images[v.image]
+	range := vk.ImageSubresourceRange{aspectMask = {.COLOR}, levelCount = 1, layerCount = 1}
+	// (from the stage the acquire's semaphore is waited at: the transition comes after the presentation engine let the image go)
+	to_dst := vk.ImageMemoryBarrier2{
+		sType = .IMAGE_MEMORY_BARRIER_2,
+		srcStageMask = {.ALL_TRANSFER}, dstStageMask = {.ALL_TRANSFER}, dstAccessMask = {.TRANSFER_WRITE},
+		oldLayout = .UNDEFINED, newLayout = .TRANSFER_DST_OPTIMAL,
+		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, image = image, subresourceRange = range,
+	}
+	dep := vk.DependencyInfo{sType = .DEPENDENCY_INFO, imageMemoryBarrierCount = 1, pImageMemoryBarriers = &to_dst}
+	vk.CmdPipelineBarrier2(cmd, &dep)
+	w, h := min(r.size.x, v.swap_extent.x), min(r.size.y, v.swap_extent.y)
+	layer := vk.ImageSubresourceLayers{aspectMask = {.COLOR}, layerCount = 1}
+	region := vk.ImageCopy{srcSubresource = layer, dstSubresource = layer, extent = {u32(max(w, 1)), u32(max(h, 1)), 1}}
+	if w > 0 && h > 0 { vk.CmdCopyImage(cmd, v.frame.image, .GENERAL, image, .TRANSFER_DST_OPTIMAL, 1, &region) }
+	to_present := vk.ImageMemoryBarrier2{
+		sType = .IMAGE_MEMORY_BARRIER_2,
+		srcStageMask = {.ALL_TRANSFER}, srcAccessMask = {.TRANSFER_WRITE}, dstStageMask = {.ALL_COMMANDS},
+		oldLayout = .TRANSFER_DST_OPTIMAL, newLayout = .PRESENT_SRC_KHR,
+		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, image = image, subresourceRange = range,
+	}
+	dep.pImageMemoryBarriers = &to_present
+	vk.CmdPipelineBarrier2(cmd, &dep)
+	v.dirty = true
+}
+
+// The rectangles of a present (VK_KHR_incremental_present), clamped to the swap chain's images: what changed since the
+// window's last present. n 0: the whole image.
+@(private)
+vk_present_rects :: proc(d: Present_Damage, extent: [2]int, out: []vk.RectLayerKHR) -> (n: int) {
+	if !d.partial { return 0 }
+	d := d
+	for rc in d.rects[:d.count] {
+		x0, y0 := clamp(int(rc.x0), 0, extent.x), clamp(int(rc.y0), 0, extent.y)
+		x1, y1 := clamp(int(rc.x1), x0, extent.x), clamp(int(rc.y1), y0, extent.y)
+		if x1 <= x0 || y1 <= y0 || n >= len(out) { continue }
+		out[n] = {offset = {i32(x0), i32(y0)}, extent = {u32(x1 - x0), u32(y1 - y0)}}
+		n += 1
+	}
+	return
+}
+
+// Presents the acquired image, after its semaphore, with the frame's damage when the device can say it.
+@(private)
+vk_present :: proc(r: ^Renderer, damage: Present_Damage) -> vk.Result {
+	v := &r.vk
+	image := v.image
+	info := vk.PresentInfoKHR{
+		sType = .PRESENT_INFO_KHR, waitSemaphoreCount = 1, pWaitSemaphores = &v.present_sems[image],
+		swapchainCount = 1, pSwapchains = &v.swapchain, pImageIndices = &image,
+	}
+	rects: [MAX_DAMAGE_RECTS]vk.RectLayerKHR
+	region: vk.PresentRegionKHR
+	regions := vk.PresentRegionsKHR{sType = .PRESENT_REGIONS_KHR, swapchainCount = 1, pRegions = &region}
+	if v.can_incremental {
+		if n := vk_present_rects(damage, v.swap_extent, rects[:]); n > 0 {
+			region = {rectangleCount = u32(n), pRectangles = raw_data(rects[:])}
+			info.pNext = &regions
+		}
+	}
+	v.presented_rects = len(rects) > 0 && info.pNext != nil ? int(region.rectangleCount) : 0
+	return vk.QueuePresentKHR(v.queue, &info)
+}
+
+// The window's frame image after its size changed (the swap chain follows before the next acquire).
+@(private)
+vk_window_resize :: proc(r: ^Renderer, size: [2]int) {
+	r.size = size
+	v := &r.vk
+	if v.device == nil { return }
+	vk_garbage_texture(r, &v.frame)
+	vk_garbage_texture(r, &v.side)
+	vk_create_offscreen(r)
+	v.stale = true
+}
+
+// The window's formats follow the blend space (set_blend_space, or a window set aside meanwhile: surface_use).
+@(private)
+vk_retarget :: proc(r: ^Renderer) {
+	v := &r.vk
+	if v.device == nil { return }
+	vk_garbage_texture(r, &v.frame)
+	vk_garbage_texture(r, &v.side)
+	if v.surface != 0 { _ = vk_window_formats(r) } else { vk_frame_formats(r, r.half_float_offscreen) }
+	vk_create_offscreen(r)
+	v.stale = true
+}
+
+// What a window has of the device, released (its surface stays: it is the instance's). The device is idle.
+@(private)
+vk_window_release_device_objects :: proc(v: ^Vk_State, w: ^Vk_Window) {
+	vk_swapchain_release(v.device, w)
+	vk_texture_free(v, &w.frame)
+	vk_texture_free(v, &w.side)
+	w.frame_ready, w.side_ready = false, false
+}
+
+// The renderer's current window state goes: its swap chain, its images, its surface.
+@(private)
+vk_window_close :: proc(r: ^Renderer) {
+	v := &r.vk
+	if v.device != nil {
+		vk_flush(r, wait = true)
+		vk.DeviceWaitIdle(v.device)
+		vk_swapchain_release(v.device, &v.window)
+		vk_garbage_texture(r, &v.frame)
+		vk_garbage_texture(r, &v.side)
+	}
+	if v.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, v.surface, nil); v.surface = 0 }
+}
+
+// A second window on the renderer's device (surface_init): its surface, frame image and swap chain, made in `s`.
+@(private)
+vk_surface_init :: proc(r: ^Renderer, s: ^Surface, handles: platform.Surface_Handles, size: [2]int, transparent: bool) -> bool {
+	defer vk_validation_flush()
+	if r.vk.device == nil || r.lost || !r.vk.can_swapchain { fmt.eprintln("render: vulkan: no device for a second window"); return false }
+	s.vk_backing = new(Vk_Window)
+	vk_surface_exchange(r, s)
+	r.size, r.surface_handles, r.transparent, r.transparent_asked = size, handles, transparent, transparent
+	r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
+	why := vk_window_open(r, handles)
+	if why != "" {
+		fmt.eprintln("render: vulkan: a second window:", why)
+		vk_window_close(r)
+	}
+	vk_surface_exchange(r, s)
+	if why != "" { free(s.vk_backing); s.vk_backing = nil; return false }
+	append(&r.vk.backings, s.vk_backing)
+	return true
+}
+
+@(private)
+vk_surface_use :: proc(r: ^Renderer, s: ^Surface) {
+	if s.vk_backing == nil { return }
+	vk_surface_exchange(r, s)
+	vk_window_refresh(r)
+}
+
+// The window the renderer holds now was set aside while the device was recreated (its swap chain and frame image went with the old
+// device) or while the blend space changed.
+@(private)
+vk_window_refresh :: proc(r: ^Renderer) {
+	if r.lost { return }
+	v := &r.vk
+	if r.swap_gen != r.device_generation {
+		ok := true
+		if r.surface_handles.backend == .None {
+			vk_frame_formats(r, r.half_float_offscreen)
+			ok = vk_create_offscreen(r)
+		} else {
+			r.transparent = r.transparent_asked
+			ok = v.surface != 0 && vk_presents_to(v, v.surface) && vk_window_formats(r) == "" && vk_create_offscreen(r)
+			v.stale = true
+		}
+		if !ok {
+			fmt.eprintln("render: a window could not be remade after the device was recreated")
+			r.lost = true
+		}
+		r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
+	} else if r.swap_space != r.space_epoch {
+		vk_retarget(r)
+		r.swap_space = r.space_epoch
+	}
+}
+
+@(private)
+vk_surface_destroy :: proc(r: ^Renderer, s: ^Surface) {
+	if s.vk_backing == nil { return }
+	if r.vk.device != nil {
+		vk_surface_exchange(r, s)
+		vk_window_close(r)
+		capture_destroy(r)
+		present_destroy(r)
+		vk_surface_exchange(r, s)
+		for b, i in r.vk.backings { if b == s.vk_backing { unordered_remove(&r.vk.backings, i); break } }
+	}
+	free(s.vk_backing)
+	s.vk_backing = nil
+}
+
+// The current window leaves the screen (surface_drop): its swap chain and surface go before the native surface does.
+@(private)
+vk_surface_drop :: proc(r: ^Renderer) {
+	v := &r.vk
+	if v.device != nil {
+		vk_flush(r, wait = true)
+		vk.DeviceWaitIdle(v.device)
+		vk_swapchain_release(v.device, &v.window)
+	}
+	if v.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, v.surface, nil); v.surface = 0 }
+}
+
+// A surface on `handles` for the current window (surface_remake); its swap chain is made at the next frame.
+@(private)
+vk_surface_make_again :: proc(r: ^Renderer, handles: platform.Surface_Handles) {
+	vk_surface_drop(r)
+	r.surface_handles = handles
+	r.transparent = r.transparent_asked
+	if r.lost { return }
+	r.vk.surface = vk_surface_from_handles(handles)
+	r.vk.stale = true
+}

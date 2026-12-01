@@ -91,14 +91,14 @@ a_heap_whose_copy_is_skipped_keeps_its_pictures :: proc(t: ^testing.T) {
 // frame, not skipped for them. (Direct3D 12 on WARP: the frame after the recovery read black.)
 @(test)
 a_recovered_device_draws_its_first_frame :: proc(t: ^testing.T) {
-	when USE_WGPU {
+	when USE_WGPU || USE_VULKAN {
 		r: Renderer
 		if !testing.expect(t, init_offscreen(&r, LOST_TEST_SIZE, warp = true, space = .Srgb), "init_offscreen") { return }
 		defer destroy(&r)
 		frame_begin(&r, {1, 0, 0, 1})
 		frame_end(&r)
 		simulate_device_loss(&r)
-		sync.atomic_add(&r.wg.shared.errors, 3)   // (what the calls on the lost device said)
+		when USE_WGPU { sync.atomic_add(&r.wg.shared.errors, 3) }   // (what the calls on the lost device said)
 		frame_begin(&r, {0, 1, 0, 1})
 		frame_end(&r)
 		testing.expect(t, !r.lost, "recovered")

@@ -23,7 +23,7 @@ import "../platform"
 // are the ones the app presented late; a frame the GPU finished late is not seen. On Wayland the compositor says itself
 // which pictures it showed and at which refresh (wp_presentation, platform.vblank_timing): the counts are its own.
 
-Wgpu_Latency :: struct {
+Present_Latency :: struct {
 	timer:      win.HANDLE,   // the frame latency object (wait_frame_slot)
 	last_index: u64,          // the vblank the previous frame was shown at (compositor's refresh counter)
 	have_index: bool,
@@ -53,7 +53,7 @@ wgpu_frame_latency :: proc(r: ^Renderer) -> u32 {
 	when LOW_LATENCY { return 1 } else { return WGPU_FRAME_LATENCY_DEFAULT }
 }
 
-// (wgpu_latency_start, wgpu_latency_stop, wgpu_latency_arm, wgpu_compositor_timing: the frame latency object and the
+// (wgpu_latency_start, wgpu_latency_stop, wgpu_latency_arm, compositor_timing: the frame latency object and the
 // compositor's timing, wgpu_latency_windows.odin; elsewhere none, wgpu_latency_other.odin. Its wait: latency_take)
 
 @(private)
@@ -169,14 +169,14 @@ wgpu_frame_end :: proc(r: ^Renderer, vsync := true) {
 		}
 	}
 	wgpu_drop_frame(r)
-	wgpu_present_done(r, now, vsync)
+	present_done_estimate(r, &g.latency, g.present_mode == .Fifo, now, vsync)
 }
 
 // The refreshes a frame stays for. A surface in Fifo waits for the vblank whatever frame_end asked (`vsync` false): only a reconfigure
 // changes its mode.
 @(private)
-wgpu_present_sync :: proc(asked: u32, mode: wgpu.PresentMode) -> u32 {
-	return asked == 0 && mode == .Fifo ? 1 : asked
+present_sync :: proc(asked: u32, fifo: bool) -> u32 {
+	return asked == 0 && fifo ? 1 : asked
 }
 
 // Pure: projects `now_ns` onto the first vblank of the grid (`sync_ns` + k * period_ns) whose deadline (`lead_ns` before
@@ -193,30 +193,34 @@ wgpu_present_shown_ns :: proc(sync_ns, now_ns: i64, period_ns, lead_ns: f64, syn
 
 // A surface configured: what was counted of the one before says nothing about it (present_reset, on Direct3D 11).
 @(private)
-present_reset_wgpu :: proc(r: ^Renderer) {
+present_reset_wgpu :: proc(r: ^Renderer) { present_reset_surface(r, &r.wg.latency) }
+
+// A surface (re)configured or a swap chain (re)made, wgpu's or Vulkan's: what was counted of the one before says nothing of it.
+@(private)
+present_reset_surface :: proc(r: ^Renderer, l: ^Present_Latency) {
 	r.present.slot_taken = false
 	r.present.presented_full = false
 	r.present.last_damage = {}
-	r.wg.latency.have_index = false
-	r.wg.latency.have_seen = false
+	l.have_index = false
+	l.have_seen = false
 }
 
 // Most frames the surface may queue (api.set_max_frame_latency): the wgpu backend has no equivalent here.
 wgpu_set_max_frame_latency :: proc(r: ^Renderer, n: int) -> bool { return false }
 
-// A frame was presented at `now`: arm the latency object, note when it will be on screen.
+// A frame was presented at `now`: arm the latency object, note when it will be on screen. `l`: the window's latency state (wgpu's or
+// Vulkan's); `fifo`: its surface presents in FIFO. Shared by the wgpu and Vulkan backends.
 @(private)
-wgpu_present_done :: proc(r: ^Renderer, now: time.Tick, vsync: bool) {
+present_done_estimate :: proc(r: ^Renderer, l: ^Present_Latency, fifo: bool, now: time.Tick, vsync: bool) {
 	p := &r.present
-	l := &r.wg.latency
 	p.slot_taken = false   // (a timer holds no count: a present with no wait leaves nothing owed)
 	p.presents += 1
 	if p.interval == 0 { p.interval = 1 }
-	sync := wgpu_present_sync(present_call(p.mode, p.tearing_ok, p.interval, vsync).sync, r.wg.present_mode)
+	sync := present_sync(present_call(p.mode, p.tearing_ok, p.interval, vsync).sync, fifo)
 	// the compositor's timing: the last vblank (refresh counter, time) and the period. Windows: DWM's. Linux: the
 	// display server's answers (Wayland's presentation, X11's Present), which also count the pictures shown and the
 	// refreshes missed (`counted`), and teach the lead.
-	refresh, ok, counted := wgpu_compositor_timing(r)
+	refresh, ok, counted := compositor_timing(r, l)
 	// (no answer per picture here: the lead is the model this present is estimated with, the GPU's margin and the lag)
 	if ok && !counted { p.lead_ns = PRESENT_GPU_MARGIN_NS + l.lag_ns }
 	shown := now
@@ -233,7 +237,7 @@ wgpu_present_done :: proc(r: ^Renderer, now: time.Tick, vsync: bool) {
 	// the latency object: the screen has taken the frame when it reaches that vblank (plus the lag learned so far)
 	wgpu_latency_arm(r, sync > 0 ? max(i64(time.tick_diff(now, shown) + time.Duration(l.lag_ns)) - LATENCY_ARM_EARLY_NS, 0) : 0)
 	if sync > 0 && l.lag_ns >= 0.5 * p.period_ns { shown._nsec += i64(l.lag_ns / p.period_ns + 0.5) * i64(p.period_ns) }
-	if wgpu_trace() { fmt.eprintfln("wgpu: present done: shown in %.2f ms, interval %d, lag %.2f ms, period %.2f ms, dwm ok %v", f64(time.tick_diff(now, shown)) / 1e6, sync, l.lag_ns / 1e6, p.period_ns / 1e6, ok) }
+	if render_trace() { fmt.eprintfln("render: present done: shown in %.2f ms, interval %d, lag %.2f ms, period %.2f ms, compositor timing %v", f64(time.tick_diff(now, shown)) / 1e6, sync, l.lag_ns / 1e6, p.period_ns / 1e6, ok) }
 	d := Displayed_Frame{present = u32(p.presents), input = p.input, read = p.read, drawn = p.drawn, call = p.call, presented = now, shown = shown}
 	// (counted by the compositor: its totals are the true ones, the estimate here would count each present as shown)
 	if !counted && ok && sync > 0 && l.have_index && index > l.last_index && index - l.last_index < RUN_MAX_REFRESH_JUMP && p.continuous {
