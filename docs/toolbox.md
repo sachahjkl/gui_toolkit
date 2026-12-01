@@ -368,7 +368,7 @@ that are not flags; a lone `-` is plain).
 | `collections` | more collections than `gt`: a name and its folder |
 | `defines` | what every odin command of the program gets, on every system (`check` too, of every system) |
 | `linux_defines` | what every odin command of the program gets on Linux |
-| `link` | what the linker gets beyond the toolkit's own, a `Link`: `static_vcruntime` (Windows: the C runtime linked in, no `vcruntime140.dll` to ship), `strip` (Linux: a release build has no symbol table) |
+| `link` | what the linker gets beyond the toolkit's own, a `Link`: `static_vcruntime` (Windows: the C runtime linked in, no `vcruntime140.dll` to ship), `strip` (Linux: a release build has no symbol table), `force_multiple` (Windows: `/FORCE:MULTIPLE`, for two static libraries that each carry their compiler's runtime, as Rust's and Zig's) |
 | `launcher` | Windows: the rules of its console launcher, a `Launcher` (below) |
 | `thumbnailer` | its thumbnail provider's package, a folder of the program's tree (`""`: none): Windows builds it as a DLL the program embeds (below) |
 | `licence` | its licence, for its notices (`""`: MIT) |
@@ -399,7 +399,7 @@ returned, then `check` read freed lists and crashed).
 - `linker_flag(p, target, verb, release)` is the one `-extra-linker-flags` of a command for `target` (`""`: none). Odin
   keeps only the last such flag, so every source goes in this one: on Linux `LINUX_LINK` (the native text backend and
   wgpu-native carry the same Rust standard library; `LINUX_LINK_FLAG` is its flag alone) and, in a release with
-  `link.strip`, `-s`; on Windows `WINDOWS_STATIC_VCRUNTIME` with `link.static_vcruntime`. `check` gets none.
+  `link.strip`, `-s`; on Windows `WINDOWS_STATIC_VCRUNTIME` with `link.static_vcruntime` and `WINDOWS_FORCE_MULTIPLE` with `link.force_multiple`. `check` gets none.
 - `windows_flags(p, linked)` is what `build_windows` made, for a Windows odin command: the console launcher
   (`-define:GT_CONSOLE_LAUNCHER=<file>` and `GT_CONSOLE_LAUNCHER_MARK`: gt:desktop embeds it and writes it with the PATH
   entry), the thumbnail provider with `thumbnailer` (`-define:GT_THUMBNAIL_DLL=<file>`: gt:desktop embeds it and writes

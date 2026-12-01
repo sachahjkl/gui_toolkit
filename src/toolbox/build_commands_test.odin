@@ -149,6 +149,10 @@ linker_flag_per_system :: proc(t: ^testing.T) {
 	testing.expect_value(t, linker_flag(p, .Windows, "test", false), "-extra-linker-flags:" + WINDOWS_STATIC_VCRUNTIME)
 	testing.expect_value(t, linker_flag(p, .Windows, "check", false), "")
 	testing.expect_value(t, linker_flag(p, .Darwin, "build", true), "")
+	p.link.force_multiple = true
+	testing.expect_value(t, linker_flag(p, .Windows, "build", true), "-extra-linker-flags:" + WINDOWS_STATIC_VCRUNTIME + " " + WINDOWS_FORCE_MULTIPLE)
+	testing.expect_value(t, linker_flag(p, .Linux, "build", false), LINUX_LINK_FLAG)   // (Linux allows them already)
+	p.link.force_multiple = false
 
 	// (on this system, the build's line has that one flag and no other)
 	o := sample_options()

@@ -16,6 +16,8 @@ LINUX_LINK      :: "-Wl,--allow-multiple-definition"
 LINUX_LINK_FLAG :: "-extra-linker-flags:" + LINUX_LINK
 // Windows: the C runtime linked in, as Odin links its own (Link.static_vcruntime).
 WINDOWS_STATIC_VCRUNTIME :: "/NODEFAULTLIB:vcruntime.lib /DEFAULTLIB:libvcruntime.lib"
+// Windows: a symbol two static libraries both define is taken once (Link.force_multiple), as LINUX_LINK does on Linux.
+WINDOWS_FORCE_MULTIPLE :: "/FORCE:MULTIPLE"
 // The toolkit's checkout in a program's, and the variable that names another one (its root, not its src).
 TOOLKIT_DEFAULT :: "ext/gui_toolkit"
 TOOLKIT_ENV     :: "GT"
@@ -87,6 +89,10 @@ project_systems :: proc(p: Project) -> Systems { return card(p.systems) > 0 ? p.
 Link :: struct {
 	static_vcruntime: bool,   // Windows: the C runtime linked in (WINDOWS_STATIC_VCRUNTIME): no vcruntime140.dll to ship
 	strip:            bool,   // Linux: a release build has no symbol table (-s): a panic says its place without it
+	// Windows: two static libraries that each carry their compiler's runtime (Rust's compiler_builtins in the native
+	// library, Zig's compiler_rt in libghostty-vt) define the same builtins, the same code; COFF has no weak symbol for
+	// them, so the linker refuses (WINDOWS_FORCE_MULTIPLE). Off by default: elsewhere two definitions are a mistake to see.
+	force_multiple:   bool,
 }
 
 // The rules of a program's console launcher (the toolkit's tools/console_launcher). Every program with a window has one
@@ -185,7 +191,7 @@ odin_command :: proc(p: Project, verb: string, pkg := "", extra: []string = nil,
 // The one -extra-linker-flags of an odin command of the program built for `target` ("": none). Odin keeps only the
 // last such flag, so every source of a linker flag goes in this one: on Linux LINUX_LINK (the native text backend and
 // wgpu-native carry the same Rust standard library) and, in a release with Link.strip, -s; on Windows the static C
-// runtime with Link.static_vcruntime. check links nothing: none.
+// runtime with Link.static_vcruntime, /FORCE:MULTIPLE with Link.force_multiple. check links nothing: none.
 linker_flag :: proc(p: Project, target: runtime.Odin_OS_Type, verb: string, release: bool) -> string {
 	if verb == "check" { return "" }
 	parts := make([dynamic]string, context.temp_allocator)
@@ -195,6 +201,7 @@ linker_flag :: proc(p: Project, target: runtime.Odin_OS_Type, verb: string, rele
 		if release && p.link.strip { append(&parts, "-s") }
 	case .Windows:
 		if p.link.static_vcruntime { append(&parts, WINDOWS_STATIC_VCRUNTIME) }
+		if p.link.force_multiple { append(&parts, WINDOWS_FORCE_MULTIPLE) }
 	}
 	if len(parts) == 0 { return "" }
 	return fmt.tprintf("-extra-linker-flags:%s", strings.join(parts[:], " ", context.temp_allocator))
