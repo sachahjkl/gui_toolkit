@@ -602,9 +602,18 @@ layout_wrap_positions :: proc(b: ^Box, axis: Axis, off: f32) {
 		for c := b.first; c != nil; c = c.next {
 			if is_floating(c, axis) { c.rel_pos.y = c.fixed_pos.y; continue }
 			// (a share of the width is a region of the page, a column of cards: it starts at its line's top, as its
-			// neighbours do. An item of its own size, a button, is centred in its line)
-			centre := c.pref[.X].kind == .Percent ? 0 : (heights[c.wrap_line] - c.size.y) * 0.5
-			c.rel_pos.y = tops[c.wrap_line] + centre
+			// neighbours do. An item of its own size, a button, is centred in its line, or where the flow says: cards of
+			// their own widths at its top, their titles on one line)
+			room := heights[c.wrap_line] - c.size.y
+			down: f32
+			if c.pref[.X].kind != .Percent {
+				switch b.wrap_items {
+				case .Start:  down = 0
+				case .Center: down = room * 0.5
+				case .End:    down = room
+				}
+			}
+			c.rel_pos.y = tops[c.wrap_line] + down
 		}
 	}
 	for c := b.first; c != nil; c = c.next {

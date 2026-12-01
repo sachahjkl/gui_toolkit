@@ -141,7 +141,8 @@ drag_of :: proc(id: string, value: ^$T, lo, hi: Maybe(T), step: T, o: Drag_Optio
 		if has_lo { info.min = f64(low) }
 		if has_hi { info.max = f64(high) }
 		if v, ok := a11y_numeric_request(fkey, f32(value^), f32(k)); ok && !o.disabled { drag_set(value, f64(v), lo, hi, step) }
-		next({width = fill(), height = pct(1)})
+		// (a control's corners, as a button's and a field's: the bounded fill follows them)
+		next({width = fill(), height = pct(1), radius = em * shape_of(.Control)})
 		a11y(info)
 		if editing {
 			next({width = fill(), height = pct(1), font = mono_font(), text_align = .Right})

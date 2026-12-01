@@ -11,6 +11,7 @@
 //   build/showcase --scene=files                      the file browser over the page, on a demo source (files.odin)
 //   build/showcase --scene=values --value=size        a value and the control it gets (values.odin: --unit=, --open)
 //   build/showcase --scene=fonts --open               the monospace font's list open (fonts.odin: --unit=features)
+//   build/showcase --scene=colours                    the colour picker in its three looks (colours.odin)
 //   build/showcase --headless                         no window of the system: what tk screenshots runs
 //   build/showcase --size=1280x800                    the window's size
 //   build/showcase --rounding=0                       the rounding setting (0 square .. 2), over the default 1
@@ -31,14 +32,14 @@ import "gt:render"
 import "gt:ui"
 import "gt:ascii"
 
-Scene :: enum { Intents, Controls, Palette, Menus, Dialog, Confirm, Prompt, Settings, Graph, Toasts, Themes, Toolbar, Views, Files, Steppers, Values, Wheels, Editor, Fonts }
+Scene :: enum { Intents, Controls, Palette, Menus, Dialog, Confirm, Prompt, Settings, Graph, Toasts, Themes, Toolbar, Views, Files, Steppers, Values, Wheels, Editor, Fonts, Colours }
 
 // The scenes' names on the command line (--scene=), and their titles in the sidebar.
 SCENE_NAMES := [Scene]string{
 	.Intents = "intents", .Controls = "controls", .Palette = "palette", .Menus = "menus", .Dialog = "dialog",
 	.Confirm = "confirm", .Prompt = "prompt", .Settings = "settings", .Graph = "graph", .Toasts = "toasts", .Themes = "themes",
 	.Toolbar = "toolbar", .Views = "views", .Files = "files", .Steppers = "steppers", .Values = "values",
-	.Wheels = "wheels", .Editor = "editor", .Fonts = "fonts",
+	.Wheels = "wheels", .Editor = "editor", .Fonts = "fonts", .Colours = "colours",
 }
 
 WINDOW_SIZE :: [2]int{1280, 800}
@@ -109,6 +110,9 @@ App :: struct {
 
 	// the fonts scene (fonts.odin): its picker and its features
 	fonts_demo:     Fonts_Demo,
+
+	// the colours scene (colours.odin): a picker in each look
+	colours:        Colours_Demo,
 
 	// the overlays: views of the window's own Views, shown as dialogs (in memory only: the showcase keeps no file)
 	palette:      ui.Command_Palette,   // (its usage memory in memory only: the showcase keeps no file)
@@ -199,6 +203,7 @@ open :: proc(o: Open_Options) -> ^App {
 	settings_open(app, page, advanced)
 	values_open(&app.values, value, unit, open)
 	fonts_demo_init(app, open, ascii.equal_fold(unit, "features"))
+	colours_demo_init(app)
 	// (after the settings: the command line's rounding, a picture at another rounding than the setting's default)
 	if rounding >= 0 { _ = config.set_float(&app.prefs, "appearance.rounding", rounding) }
 	graph_make(app)
@@ -214,6 +219,7 @@ close :: proc(app: ^App) {
 	if app.editor.ready { ui.dock_destroy(&app.editor.dock) }
 	values_close(&app.values)
 	fonts_demo_close(app)
+	colours_demo_close(app)
 	settings_close(app)
 	ui.palette_destroy(&app.palette)
 	ui.line_edit_destroy(&app.file_name)

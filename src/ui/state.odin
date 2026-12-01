@@ -683,6 +683,7 @@ build_box :: proc(flags: Box_Flags, id: string = "") -> ^Box {
 	b.cross = cross
 	b.gap = {}
 	if has_mod { if v, ok := mod.gap.?; ok { b.gap = v } }
+	b.wrap_items = .Center
 	b.edge_fade, b.edge_hold, b.strip_arrow = {}, {}, 0
 	if has_mod { if v, ok := mod.edge_fade.?; ok { b.edge_fade = v } }
 	b.font = st.font

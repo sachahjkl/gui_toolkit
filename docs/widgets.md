@@ -300,7 +300,9 @@ press outside it; Ctrl+C in it copies the selection, or all of it. The rest of t
 anywhere but on its ellipsis. `text_reveal_shown()` says whether one is open, and its text. Design:
 [src/md/features/text-reveal.md](../src/md/features/text-reveal.md).
 
-`flow(gap, id, align)`: `align` is where each line goes (`.End`: at the right, as a dialog's buttons).
+`flow(gap, id, align, items)`: `align` is where each line goes (`.End`: at the right, as a dialog's buttons); `items` is
+where an item of its own size sits in the height of its line (`.Center` by default; `.Start`: at its top, as cards of
+different heights whose titles must line up). A share of the width (`pct`) always starts at its line's top.
 
 ### Scroll views in scroll views
 
@@ -508,7 +510,7 @@ colour. They belong to dense instruments (`ui.dense_scope`, the debug window): a
 
 Every widget that edits a value of the caller's returns `changed: bool`, true in the frame the value changed:
 `checkbox`, `check_mark`, `radio`, `toggle`, `slider`, `range_slider`, `number`, `segmented`, `dropdown`, `tabs`, the colour pickers
-(`color_picker`, `hue_picker`, `alpha_picker`, `sat_val_picker`), `hotkey_field`.
+(`color_picker`, `hue_picker`, `alpha_picker`, `sat_val_picker`, `hue_sat_picker`, `color_bar`), `hotkey_field`.
 
 `color_picker(id, &cp, text = true)`: with `text` false, no format switch and no text field, for a caller whose own
 field holds the colour's text (the palette's run mode: the text said once).
@@ -566,6 +568,60 @@ if ui.signal(ui.prev_box("###done")).right_clicked { open_menu(app, task) }
 
 `hue_picker(id, &hue, axis)` and `alpha_picker(id, hue, sat, val, &alpha, axis)` lay their bar along `axis` (`.X`:
 left to right, `.Y`: top to bottom).
+
+### The colour picker's looks
+
+`color_picker(id, &cp, text = true, look = .Square)` takes a `Color_Picker_Look`; it is `color_picker_width(look)` wide.
+The intent is [src/md/features/color-picker.md](../src/md/features/color-picker.md).
+
+- **`.Square`**: a square of saturation and value, the hue and opacity bars, the format switch and the text.
+- **`.Wheel`**: a disc of hue (the angle, red at the top, clockwise) and saturation (the distance from the centre), a
+  brightness bar, the opacity bar, the format switch and the text.
+- **`.Pro`**: the square, a vertical hue bar and the old colour over the new one beside it; a switch of the model
+  (`cp.model`: `Color_Model` RGB, HSL, HSV, OKLCH); the text; then a row per component and one for the opacity. A row is the
+  component's letter, its track (the colour across the component, the others fixed) and its number (`drag_number`: a
+  drag, the wheel, Up / Down, a double click types it). The model is the text's format too: RGB writes `rgb()`, HSL
+  `hsl()`, OKLCH `oklch()`, HSV hex; a text typed in a format switches the model to it.
+
+There is no eyedropper: the platform layer reads no pixel of the screen.
+
+**Recent colours.** `color_pick_keep(&cp)` puts the current colour first in the picker's recent colours (at most
+`COLOR_RECENT_MOST`, no two the same); call it when the colour is used (applied, its popover closed). When there are
+some, every look shows them as a row of `swatch_button`s under it, as many as its width holds. The program saves
+`color_pick_recent(&cp)` and gives it back with `color_pick_recent_set(&cp, colours)`.
+
+```odin
+app.pick.model = .Oklch
+if ui.color_picker("###pick", &app.pick, look = .Pro) { apply(ui.color_pick_text(&app.pick)) }
+if closed { ui.color_pick_keep(&app.pick) }
+```
+
+**The parts alone.** `hue_sat_picker(id, &hue, &sat, val)` is the wheel's disc: the largest circle at its box's centre;
+a press must start in the disc, the drag from it may leave it (full saturation). Left / Right turn the hue a degree
+(Shift: ten), Up / Down move the saturation a hundredth (Shift: a tenth). `color_bar(id, &t, stops, step, name, lo, hi)`
+is a bar whose track is `stops` (sRGB colours, evenly spaced; a checkerboard under them when one is not opaque), `t`
+0..1 along it; the arrows step it by `step` (Shift: ten), Home / End go to its ends; a screen reader reads it from `lo`
+to `hi`.
+
+### A colour's text stepped from the keyboard
+
+`line_edit_color_step(&field, box)`, called after `line_edit` (as `line_edit_num_step`), steps the component at the caret
+of a colour's text while the field has the keyboard: Up / Down one unit, Page Up / Page Down ten, Shift ten, Ctrl a
+hundred, Alt a tenth (`num_step_delta`); the wheel over the field too. The picker's field calls it.
+
+| Text | Component | Unit | Range |
+|---|---|---|---|
+| `rgb(232 116 59)` | a byte | 1 (at least 1, with Alt too) | 0–255 |
+| `hsl(20 79% 57%)`, `rgb(50% …)`, `/ 50%` | a percentage | 1 | 0–100 |
+| `hsl(20 …)`, `oklch(… 45)` | the hue (deg, grad; turn and rad by 0.01) | 1 | wraps at a turn |
+| `oklch(0.68 0.16 …)` | L, C | 0.01 | 0–1, 0–0.4 |
+| `/ 0.5` | the alpha | 0.01 | 0–1 |
+| `#e8743b` | the pair of digits under the caret | 1 | 0–255 |
+
+The component is the one under the caret (or at its end), else the next after it, else the last before it. Only its
+number changes; it is selected after the step, the caret at its end. A short hex (`#f80`) is written long at its first
+step; the digits keep their case. A text that is no colour does not step. `color_step_text(text, caret, delta)` is the
+step alone: the new text and the span of the number.
 
 ## Text fields
 

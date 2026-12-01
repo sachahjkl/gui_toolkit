@@ -2134,6 +2134,30 @@ fr Acquitter
 en Next
 fr Suivant
 
+en Red
+fr Rouge
+
+en Green
+fr Vert
+
+en Blue
+fr Bleu
+
+en Hue
+fr Teinte
+
+en Saturation
+fr Saturation
+
+en Lightness
+fr Luminosité
+
+en Brightness
+fr Valeur
+
+en Chroma
+fr Chroma
+
 en Colour picker
 fr Sélecteur de couleur
 
@@ -2142,6 +2166,9 @@ fr Reprendre la couleur d'avant
 
 en New colour
 fr Nouvelle couleur
+
+en Opacity
+fr Opacité
 
 en Colour
 fr Couleur
@@ -2996,11 +3023,8 @@ fr Taper un chemin
 en Saturation and value
 fr Saturation et valeur
 
-en Hue
-fr Teinte
-
-en Opacity
-fr Opacité
+en Hue and saturation
+fr Teinte et saturation
 
 en Fit
 fr Ajuster

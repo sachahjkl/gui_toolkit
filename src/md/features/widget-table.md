@@ -26,7 +26,8 @@ hotkey_field.odin, split.odin). "gen." is the rule every box has: a tooltip is t
 | `number` | a step | Up, Down, Page; Ctrl, Alt | the field | spin button | Reset (with `default`) | `disabled`, gen. | gen. | yes | yes | `default`: menu, track |
 | `drag_number`, `drag_vector` | a step, even in a view that scrolls (debug-panel.md) | Up, Down, Page; Ctrl, Alt; Enter types | the field | spin button | — | `o.disabled`, gen. | gen. | yes (drag: slower) | double click, Ctrl+click, Enter | — |
 | `tree_header` | — | Space, Enter, Left, Right | yes | button, expanded | program's | gen. | gen. | — | — | — |
-| `color_picker` | — | its fields' | its fields | its parts | program's | gen. | gen. | — | hex, numbers | — |
+| `sat_val_picker`, `hue_picker`, `alpha_picker`, `hue_sat_picker`, `color_bar` | — | arrows (a bar: Home, End) | yes | slider | program's | gen. | gen. | yes | — | — |
+| `color_picker` | its text's component, while the text has the keyboard (color-picker.md) | its parts'; in its text Up, Down, Page step the component at the caret; Shift, Ctrl, Alt | its parts | its parts | program's | gen. | gen. | yes | hex, rgb(), hsl(), oklch(); the pro look's numbers | — |
 | `hotkey_field` | — | records the keys | yes | its text | program's | gen. | gen. | — | the keys | — |
 | `line_edit` | — | editing | yes | text field | edit menu | `.Read_Only`, gen. | gen. | — | yes | — |
 | `text_edit` | scrolls | editing | yes | text area | edit menu | gen. | gen. | — | yes | — |

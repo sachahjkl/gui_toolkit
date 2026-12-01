@@ -62,7 +62,9 @@ What the widgets say:
 | `number` | SpinButton (its field; and a Slider with `slider`) | value, min, max, step, value text with its unit |
 | `spinner` | ProgressIndicator | busy |
 | `sat_val_picker`, `hue_picker`, `alpha_picker` | Slider | the saturation and value as text; the hue in degrees, the opacity in percent |
-| `color_picker` | Group of the pickers, a Button (the old colour), a RadioGroup (the format) and a TextInput | `Colour picker` |
+| `hue_sat_picker` | Slider | the hue in degrees and the saturation in percent, as text |
+| `color_bar` | Slider | value, min, max, step in the component's numbers |
+| `color_picker` | Group of the pickers, a Button (the old colour), a RadioGroup (the format or the model), a TextInput; in the pro look a Slider and a SpinButton per component | `Colour picker` |
 | `qr_code` | Image | `QR code: ` and its text |
 | `progress` | ProgressIndicator | percent (busy when indeterminate) |
 | `segmented` | RadioGroup of RadioButtons | selected, "2 of 3" |

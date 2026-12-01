@@ -160,6 +160,10 @@
 
 ## Later
 
+- **An eyedropper for the colour picker.** A person picks a colour anywhere on the screen: `platform` grabs the
+  pointer outside the window, shows a magnifier and gives the pixel under the click (Windows' screen DC, X11's
+  root window, Wayland's portal `PickColor`); the picker then shows its button. Intent:
+  [src/md/features/color-picker.md](src/md/features/color-picker.md).
 - **The first frame on the CPU, checked on Windows.** The Direct3D 11 stage (a WARP chain on the window's composition
   visual, GDI for a window without composition) is compiled but has never run: run hello and fidget on a Windows machine,
   read the start marks, and record the screen across the switch (no blank frame), on Direct3D 11 hardware and on WARP.

@@ -44,7 +44,10 @@ many children as fit at their bases, then the shares of the line split what is l
 page stand side by side while the page holds them at their least, one under the other when it does not. The lines are
 made as `layout_wrap_positions` makes them: the same widths in the same order give the same lines.
 
-A share of the width starts at the top of its line. An item of its own size, such as a button, is centred in its line.
+A share of the width starts at the top of its line. An item of its own size, such as a button, is centred in its line,
+or sits where the flow's `items` says (`.Start`: cards of their own widths and different heights, their titles on one
+line). The option is the flow's and not the item's: the items of one line are aligned together, as CSS's
+`align-items` does; an item that would place itself could leave its line's others at another height.
 A column of cards lined up on the middle of its line next to a taller one read as a mistake.
 
 ## A share of words gives first

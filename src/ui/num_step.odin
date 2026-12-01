@@ -15,6 +15,8 @@ import "../platform"
 //   num_step_delta(key, mods)           what a key press steps by (ok false: a key that does not step)
 //   line_edit_num_step(f, box)              the steps of this build in field `f` (its line_edit `box`) while it has the keyboard:
 //                                       its keys, and the wheel over it (with the keys' modifiers); the number stays selected
+//
+// A colour's text steps its components the same way, each by its own unit (color_step.odin).
 
 // A result is rounded to this many decimals: steps of 0.1 add no noise (10.1, not 10.100000000000001).
 NUM_STEP_DECIMALS :: 6
@@ -96,11 +98,21 @@ concat3 :: proc(a, b, c: string) -> string {
 // The keys and the wheel of this build that step the number of `f`, the field of `box` (a line_edit's), while it has the
 // keyboard. True when the text changed (an edit of the field's history; the number it moved is selected).
 line_edit_num_step :: proc(f: ^Line_Edit, box: ^Box) -> (changed: bool) {
+	return line_edit_steps(f, box, num_step_text)
+}
+
+// What a field steps in its text: the text with the part at the caret moved by `delta`, and that part's span in it.
+Step_Text :: #type proc(text: string, caret: int, delta: f64) -> (out: string, lo, hi: int, ok: bool)
+
+// The keys and the wheel of this build, while `box` (the line_edit of `f`) has the keyboard, each a step of `step_text`
+// (a number's: num_step_text; a colour's component: color_step_text).
+@(private)
+line_edit_steps :: proc(f: ^Line_Edit, box: ^Box, step_text: Step_Text) -> (changed: bool) {
 	s := gs()
 	if box == nil || s.focus_key != box.key { return }
 	box.flags += {.Scroll_Self}   // (the wheel over it is its own while it has the keyboard)
-	step :: proc(f: ^Line_Edit, delta: f64) -> bool {
-		out, lo, hi, ok := num_step_text(line_edit_string(f), f.cursor, delta)
+	step :: proc(f: ^Line_Edit, delta: f64, step_text: Step_Text) -> bool {
+		out, lo, hi, ok := step_text(line_edit_string(f), f.cursor, delta)
 		if !ok { return false }
 		line_edit_checkpoint(f, .Other)
 		clear(&f.buf)
@@ -113,12 +125,12 @@ line_edit_num_step :: proc(f: ^Line_Edit, box: ^Box) -> (changed: bool) {
 		if s.events.consumed[i] || e.mods - {.Ctrl, .Shift, .Alt} != {} { continue }
 		delta := num_step_delta(e.key, e.mods) or_continue
 		s.events.consumed[i] = true
-		if step(f, delta) { changed = true }
+		if step(f, delta, step_text) { changed = true }
 	}
 	if s.scroll_key == box.key && s.scroll_delta.y != 0 {
 		notches := math.round(-s.scroll_delta.y)
 		if notches == 0 { notches = s.scroll_delta.y < 0 ? 1 : -1 }   // (wheel up: delta.y < 0, a larger number)
-		if step(f, f64(notches) * num_step_scale(s.mods)) { changed = true }
+		if step(f, f64(notches) * num_step_scale(s.mods), step_text) { changed = true }
 	}
 	return
 }

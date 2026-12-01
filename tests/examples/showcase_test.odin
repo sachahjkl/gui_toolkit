@@ -143,3 +143,31 @@ the_values_scene_pictures :: proc(t: ^testing.T) {
 		session.save_png(s, fmt.tprintf("values_%s.png", shot.file))
 	}
 }
+
+// The colours scene: a picker in each look, each with its own parts (the pro look's rows and recent colours). With
+// COLOURS_SHOTS set, a picture of it in the session's folder (build/session/...), dark and light.
+@(test)
+the_colours_scene_shows_each_look :: proc(t: ^testing.T) {
+	s, app := start_showcase(t, {"--scene=colours", "--theme=Graphite", "--size=1280x800"})
+	ui.set_animations(&app.main.state, .Off)
+	session.frames(s, 2)
+	for look in ui.Color_Picker_Look {
+		card := session.find(s, fmt.tprintf("look_%v", look))
+		if !testing.expectf(t, card != nil, "the %v look has its card", look) { continue }
+		switch look {
+		case .Square: testing.expect(t, session.find(s, "hue", within = card) != nil && session.find(s, "format", within = card) != nil, "the square: a hue bar, the format switch")
+		case .Wheel:  testing.expect(t, session.find(s, "wheel", within = card) != nil && session.find(s, "value", within = card) != nil, "the wheel: a disc, a brightness bar")
+		case .Pro:
+			for name in ([?]string{"part0", "part1", "part2", "opacity", "model", "recent0"}) {
+				testing.expectf(t, session.find(s, name, within = card) != nil, "the pro look has its %s", name)
+			}
+		}
+	}
+	if os.get_env("COLOURS_SHOTS", context.temp_allocator) == "" { return }
+	session.resize(s, {1440, 900})   // (the three looks on one line)
+	session.frames(s, 4)
+	session.save_png(s, "showcase_colours.png")
+	showcase.set_mode(app, true)
+	session.frames(s, 6)
+	session.save_png(s, "showcase_colours_light.png")
+}

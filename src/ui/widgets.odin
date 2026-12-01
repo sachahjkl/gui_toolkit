@@ -604,10 +604,11 @@ scroll_y :: proc(id: string) -> bool {
 
 // `if flow({em * 0.5, em * 0.5}) { ... }`: children flow left to right and wrap onto new lines when the row is too
 // narrow, instead of overflowing. Full width and as tall as its lines unless `next` says otherwise. `align`: where each
-// line goes (.End: at the right, as a dialog's buttons). An item wider than the row on its own is as wide as the row,
-// its words wrapped (a button's).
+// line goes (.End: at the right, as a dialog's buttons). `items`: where an item of its own size sits in the height of its
+// line (.Start: at its top, cards of different heights); a share of the width (pct) is always at the top. An item wider
+// than the row on its own is as wide as the row, its words wrapped (a button's).
 @(require_results, deferred_none = pop_parent)
-flow :: proc(gap: Vec2 = {}, id: string = "", align := Cross_Align.Start) -> bool {
+flow :: proc(gap: Vec2 = {}, id: string = "", align := Cross_Align.Start, items := Cross_Align.Center) -> bool {
 	s := gs()
 	m := s.has_next ? s.next_mod : Style_Mod{}
 	if m.width == nil { m.width = fill() }
@@ -617,6 +618,8 @@ flow :: proc(gap: Vec2 = {}, id: string = "", align := Cross_Align.Start) -> boo
 	m.gap = gap
 	s.next_mod = m
 	s.has_next = true
-	push_parent(build_box({.Wrap}, id))
+	b := build_box({.Wrap}, id)
+	b.wrap_items = items
+	push_parent(b)
 	return true
 }

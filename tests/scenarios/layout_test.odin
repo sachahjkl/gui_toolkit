@@ -2,6 +2,7 @@ package scenarios_test
 
 // The layout: sizes against what a box asks for, the room shared along a row, what is too much, wrapping, floating, DPI and zoom.
 
+import "core:fmt"
 import "core:math"
 import "core:testing"
 import "gt:testkit/session"
@@ -188,6 +189,30 @@ a_flow_wraps_into_lines :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testi
 	testing.expect(t, session.get(s, "f3").rect.min.y >= session.get(s, "f0").rect.max.y + 5, "the fourth does not fit: next line")
 	testing.expect_value(t, session.get(s, "f3").rect.min.x, 0)
 	testing.expect_value(t, height_of(s, "flow"), 2 * 20 + 5)
+}) }
+
+// An item of its own size sits in its line's height where the flow says: centred by default, at the top with .Start, at
+// the bottom with .End.
+@(test)
+a_flow_places_its_items_in_their_line :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	s := session.start(t, {size = {400, 300}, no_renderer = true, build = proc(s: ^session.Session) {
+		ALIGNS :: [3]ui.Cross_Align{.Start, .Center, .End}
+		for a, i in ALIGNS {
+			ui.next({width = ui.fill(), height = ui.children_sum()})
+			if ui.flow({10, 5}, fmt.tprintf("###flow%d", i), items = a) {
+				ui.next({width = ui.px(60), height = ui.px(40)})
+				ui.build_box({}, "###tall")
+				ui.next({width = ui.px(60), height = ui.px(20)})
+				ui.build_box({}, "###short")
+			}
+		}
+	}})
+	want := [3]f32{0, 10, 20}   // (the short item's offset from its line's top)
+	for i in 0 ..< 3 {
+		flow := session.get(s, fmt.tprintf("flow%d", i))
+		short := session.get(s, "short", flow)
+		testing.expectf(t, short.rect.min.y - flow.rect.min.y == want[i], "flow %d: the short item %v below the top, want %v", i, short.rect.min.y - flow.rect.min.y, want[i])
+	}
 }) }
 
 // Floating boxes do not take part in the layout, and what is clipped takes no click.

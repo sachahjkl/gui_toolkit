@@ -147,6 +147,7 @@ Box :: struct {
 	cross:       Cross_Align,
 	gap:         Vec2,           // .Wrap boxes: horizontal space between items, vertical space between lines
 	wrap_line:   int,            // .Wrap children: line index (set by the X layout pass, used by the Y one)
+	wrap_items:  Cross_Align,    // .Wrap boxes: where an item of its own size sits in its line's height (each build: .Center)
 	fixed_pos:   Vec2,           // for Floating_X / Floating_Y, relative to the parent's top-left
 	text:        string,         // display string (arena-allocated, valid for this frame)
 	font:        font.Font_Id,
