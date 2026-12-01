@@ -25,13 +25,15 @@ compact_build :: proc(s: ^session.Session) {
 	r := (^Compact_Run)(s.user)
 	r.em = ui.font_size()
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
-	if !ui.column(id = "###page") { return }
-	ui.spacer(ui.px(20))
-	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-	if !ui.row(id = "###margin") { return }
-	ui.spacer(ui.px(20))
-	if !r.compact { ui.next({height = ui.px(math.round(r.em * 2))}) }
-	_ = ui.tabs_ex("###ctabs", COMPACT_TABS[:], nil, &r.sel, {compact = r.compact})
+	if ui.column(id = "###page") {
+		ui.spacer(ui.px(20))
+		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+		if ui.row(id = "###margin") {
+			ui.spacer(ui.px(20))
+			if !r.compact { ui.next({height = ui.px(math.round(r.em * 2))}) }
+			_ = ui.tabs_ex("###ctabs", COMPACT_TABS[:], nil, &r.sel, {compact = r.compact})
+		}
+	}
 }
 
 @(private = "file")
