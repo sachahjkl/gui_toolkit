@@ -414,6 +414,7 @@ State :: struct {
 	toasts:      [TOAST_SLOTS]Toast,
 	toast_pos:   Toast_Position,
 	diagram_theme: Diagram_Theme,   // set_diagram_theme
+	logo:        Program_Logo,      // set_logo
 	toast_serial: u64,
 	toast_area:  Rect,
 	toast_area_set: bool,

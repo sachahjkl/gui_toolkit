@@ -86,6 +86,7 @@ destroy :: proc(s: ^State) {
 	delete(s.edits)
 	draw.damage_memory_destroy(&s.damage)
 	task_box_shut(s)  // (first: a task that ends from now on posts nothing to this State)
+	logo_destroy(&s.logo)   // (before the renderer goes: host destroys the State first)
 	post_destroy(s)   // (then: the threads still posting get false from now on)
 	// A family's load still reads `fonts` on a chore, and the owner frees them once this returns: wait for it, bounded
 	// (a system's font lookup ends; the bound only keeps a hung lookup from holding the window's close forever).

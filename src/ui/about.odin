@@ -57,6 +57,11 @@ About_Logo_Draw :: struct {
 }
 
 @(private = "file")
+about_state_logo_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	_ = logo_draw_in(gs(), dc, b.rect, math.round((b.rect.max.x - b.rect.min.x) * 0.22))
+}
+
+@(private = "file")
 about_logo_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	d := (^About_Logo_Draw)(user)
 	if d.tex != 0 { draw.image(dc, d.tex, b.rect, radius = d.radius) }
@@ -127,7 +132,9 @@ about_modal :: proc(id: string, showing: ^bool, info: About_Info) {
 			// Hero: optional logo/icon + name + tagline
 			next({width = fill(), height = children_sum(), axis = .X, cross = .Center})
 			if row(.Center, id = "###about_hero") {
-				has_logo := info.logo_draw != nil || info.logo != 0 || info.icon != ""
+				// (the program's own drawing or texture first; else its logo given once, set_logo; else a glyph)
+				st := gs()
+				has_logo := info.logo_draw != nil || info.logo != 0 || logo_ready(st) || info.icon != ""
 				if has_logo {
 					side := math.round(em * ABOUT_LOGO_EM)
 					rad := math.round(side * 0.22)
@@ -139,6 +146,9 @@ about_modal :: proc(id: string, showing: ^bool, info: About_Info) {
 						d^ = {tex = info.logo, radius = rad}
 						next({width = px(side), height = px(side)})
 						custom("###about_logo", about_logo_draw, d)
+					} else if logo_ready(st) {
+						next({width = px(side), height = px(side)})
+						custom("###about_logo", about_state_logo_draw, nil)
 					} else {
 						face := info.icon_font != 0 ? info.icon_font : lucide_icons()
 						next({width = px(side), height = px(side), bg = color("well"), fg = color("accent"), font = face, font_size = math.round(side * 0.52), text_align = .Center, text_pad = 0, radius = rad})
