@@ -1,0 +1,203 @@
+package render
+
+import "core:fmt"
+import vk "vendor:vulkan"
+
+// Video pictures on the Vulkan backend, as wgpu_video.odin does them: the planes come from memory (I420 / NV12, and P010 /
+// I420_10 when the device samples 16-bit normalized formats), each an image kept between pictures, written through the open
+// slot's ring; video.wgsl (its SPIR-V beside the others) draws the picture into level 0 of the target in the open command
+// buffer, and the target's mips are drawn before it is next sampled. A decoder's texture (gpu_texture) is refused: no import.
+
+@(private)
+Vk_Video_Plane :: struct {
+	tex:    Vk_Texture,
+	w, h:   int,
+	format: vk.Format,
+}
+
+@(private)
+Vk_Video :: struct {
+	dsl:      vk.DescriptorSetLayout,   // a push set: the constants, three planes, the bilinear sampler
+	layout:   vk.PipelineLayout,
+	pipes:    [2]vk.Pipeline,           // into R8G8B8A8_UNORM (Srgb space), R8G8B8A8_SRGB (Linear)
+	planes:   [3]Vk_Video_Plane,
+	norm16:   bool,                     // R16_UNORM / R16G16_UNORM are sampled with a linear filter
+	checked:  bool,
+	failed:   bool,                     // the device refused the layout or the pipeline: no pictures until a new device
+}
+
+vk_create_video_target :: proc(r: ^Renderer, w, h: int) -> Texture {
+	return vk_create_texture_rgba(r, w, h, true)
+}
+
+@(private)
+vk_video_init :: proc(r: ^Renderer) -> bool {
+	v := &r.vk
+	vv := &v.video
+	if vv.layout != 0 { return true }
+	if vv.failed || v.modules[.Video] == 0 { return false }
+	F :: vk.ShaderStageFlags{.FRAGMENT}
+	bindings := [5]vk.DescriptorSetLayoutBinding{
+		{binding = 0, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = F},
+		{binding = 1, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
+		{binding = 2, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
+		{binding = 3, descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F},
+		{binding = 4, descriptorType = .SAMPLER, descriptorCount = 1, stageFlags = F, pImmutableSamplers = &v.s_img},   // (bilinear, clamped: it upsamples the chroma)
+	}
+	info := vk.DescriptorSetLayoutCreateInfo{sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, flags = {.PUSH_DESCRIPTOR_KHR}, bindingCount = len(bindings), pBindings = raw_data(bindings[:])}
+	if vk.CreateDescriptorSetLayout(v.device, &info, nil, &vv.dsl) == .SUCCESS {
+		pl := vk.PipelineLayoutCreateInfo{sType = .PIPELINE_LAYOUT_CREATE_INFO, setLayoutCount = 1, pSetLayouts = &vv.dsl}
+		if vk.CreatePipelineLayout(v.device, &pl, nil, &vv.layout) != .SUCCESS { vv.layout = 0 }
+	}
+	if vv.layout == 0 {
+		fmt.eprintln("render: vulkan: the video layout was refused by the device")
+		vk_video_release(v)
+		vv.failed = true
+		return false
+	}
+	return true
+}
+
+// Whether the device samples 16-bit normalized planes with a linear filter (10-bit video).
+@(private)
+vk_video_norm16 :: proc(v: ^Vk_State) -> bool {
+	vv := &v.video
+	if !vv.checked {
+		vv.checked = true
+		vv.norm16 = true
+		for f in ([2]vk.Format{.R16_UNORM, .R16G16_UNORM}) {
+			props: vk.FormatProperties
+			vk.GetPhysicalDeviceFormatProperties(v.physical, f, &props)
+			want := vk.FormatFeatureFlags{.SAMPLED_IMAGE, .SAMPLED_IMAGE_FILTER_LINEAR, .TRANSFER_DST}
+			if props.optimalTilingFeatures & want != want { vv.norm16 = false }
+		}
+	}
+	return vv.norm16
+}
+
+@(private)
+vk_video_pipeline :: proc(r: ^Renderer, format: vk.Format) -> vk.Pipeline {
+	v := &r.vk
+	vv := &v.video
+	i := format == .R8G8B8A8_SRGB ? 1 : 0
+	if vv.pipes[i] != 0 { return vv.pipes[i] }
+	blend := vk.PipelineColorBlendAttachmentState{colorWriteMask = {.R, .G, .B, .A}}
+	vv.pipes[i] = vk_pipeline_create(r, vv.layout, v.modules[.Video], "vs_video", "ps_video", format, false, blend)
+	return vv.pipes[i]
+}
+
+// The planes' images and the layout and pipelines, released (the device idle, or going).
+@(private)
+vk_video_release :: proc(v: ^Vk_State) {
+	vv := &v.video
+	if v.device != nil {
+		for &p in vv.planes { vk_texture_free(v, &p.tex) }
+		for p in vv.pipes { if p != 0 { vk.DestroyPipeline(v.device, p, nil) } }
+		if vv.layout != 0 { vk.DestroyPipelineLayout(v.device, vv.layout, nil) }
+		if vv.dsl != 0 { vk.DestroyDescriptorSetLayout(v.device, vv.dsl, nil) }
+	}
+	vv^ = {}
+}
+
+@(private)
+vk_video_format :: proc(format: Video_Format, plane: int) -> vk.Format {
+	ten := format == .P010 || format == .I420_10
+	interleaved := plane > 0 && (format == .NV12 || format == .P010)
+	if ten { return interleaved ? .R16G16_UNORM : .R16_UNORM }
+	return interleaved ? .R8G8_UNORM : .R8_UNORM
+}
+
+@(private)
+vk_video_plane_upload :: proc(r: ^Renderer, i: int, w, h: int, format: vk.Format, texel: int, data: []u8, stride: int) -> bool {
+	v := &r.vk
+	pl := &v.video.planes[i]
+	if w <= 0 || h <= 0 || stride < w * texel || len(data) < stride * (h - 1) + w * texel { return false }
+	if pl.tex.image == 0 || pl.w != w || pl.h != h || pl.format != format {
+		vk_garbage_texture(r, &pl.tex)   // (a picture of the old size may still be drawn from it)
+		pl^ = {}
+		t, ok := vk_image_make(r, {w, h}, 1, format, {.SAMPLED}, false)
+		if !ok { return false }
+		pl^ = {tex = t, w = w, h = h, format = format}
+	}
+	td := Texture_Data{w = w, h = h}
+	td.vk = pl.tex
+	vk_write_texels(r, &td, 0, 0, w, h, raw_data(data), stride, texel)
+	return true
+}
+
+vk_video_convert :: proc(r: ^Renderer, dst: Texture, p: Video_Picture) -> bool {
+	defer vk_validation_flush()
+	v := &r.vk
+	if r.lost || v.device == nil || int(dst) <= 0 || int(dst) >= len(r.textures) { return false }
+	td := &r.textures[int(dst)]
+	target := video_target_size(p)
+	if td.kind != .RGBA || td.vk.image == 0 || !td.mips || td.w != target.x || td.h != target.y || p.crop_size.x <= 0 || p.crop_size.y <= 0 { return false }
+	if p.gpu_texture != nil { return false }   // no import of a decoder's texture (see the top of this file)
+	ten := p.format == .P010 || p.format == .I420_10
+	if ten && !vk_video_norm16(v) { return false }
+	if len(p.planes[0]) == 0 || !vk_video_init(r) { return false }
+	vv := &v.video
+
+	w, h := p.size.x, p.size.y
+	bpt := ten ? 2 : 1
+	cw, ch := (w + 1) / 2, (h + 1) / 2
+	flags: u32
+	if !vk_video_plane_upload(r, 0, w, h, vk_video_format(p.format, 0), bpt, p.planes[0], p.strides[0]) { return false }
+	views: [3]vk.ImageView
+	if p.format == .NV12 || p.format == .P010 {
+		if !vk_video_plane_upload(r, 1, cw, ch, vk_video_format(p.format, 1), bpt * 2, p.planes[1], p.strides[1]) { return false }
+		views = {vv.planes[0].tex.view, vv.planes[1].tex.view, vv.planes[1].tex.view}
+	} else {
+		if !vk_video_plane_upload(r, 1, cw, ch, vk_video_format(p.format, 1), bpt, p.planes[1], p.strides[1]) { return false }
+		if !vk_video_plane_upload(r, 2, cw, ch, vk_video_format(p.format, 2), bpt, p.planes[2], p.strides[2]) { return false }
+		views = {vv.planes[0].tex.view, vv.planes[1].tex.view, vv.planes[2].tex.view}
+		flags |= VIDEO_FLAG_THREE_PLANES
+	}
+
+	co := video_coefficients(p)
+	if td.space == .Linear { flags |= VIDEO_FLAG_OUT_LINEAR }   // (the target is R8G8B8A8_SRGB: written linear, stored sRGB)
+	switch p.transfer {
+	case .SDR:
+	case .PQ: flags |= VIDEO_FLAG_PQ
+	case .HLG: flags |= VIDEO_FLAG_HLG
+	}
+	rot := video_quarters(p) * 90   // (video.wgsl takes clockwise degrees)
+	vc := Video_Constants{
+		crop = {f32(p.crop_origin.x), f32(p.crop_origin.y), f32(p.crop_origin.x + p.crop_size.x), f32(p.crop_origin.y + p.crop_size.y)},
+		dim = {f32(max(w, 1)), f32(max(h, 1))},
+		rotation = u32(rot), flags = flags, offset = co.offset, scale = co.scale, m = co.m,
+		hdr = {p.sdr_white_nits > 0 ? p.sdr_white_nits : VIDEO_SDR_WHITE_NITS, p.hdr_peak_nits > 0 ? p.hdr_peak_nits : VIDEO_HDR_PEAK_NITS, 0, 0},
+	}
+	buffer, offset, ok := vk_upload(r, &vc, size_of(vc), VK_ALIGN)
+	if !ok { return false }
+
+	pipe := vk_video_pipeline(r, td.vk.format)
+	if pipe == 0 { return false }
+	rtv := vk_view_make(v, td.vk.image, td.vk.format, 0, 1)   // (level 0: the levels below are drawn from it)
+	if rtv == 0 { return false }
+	vk_garbage_view(r, rtv)
+	vk_barrier(r)
+	cmd := vk_cmd(r)
+	att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = rtv, imageLayout = .GENERAL, loadOp = .CLEAR, storeOp = .STORE}
+	extent := vk.Extent2D{u32(td.w), u32(td.h)}
+	info := vk.RenderingInfo{sType = .RENDERING_INFO, renderArea = {extent = extent}, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &att}
+	vk.CmdBeginRendering(cmd, &info)
+	vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
+	constants := vk.DescriptorBufferInfo{buffer = buffer, offset = vk.DeviceSize(offset), range = size_of(Video_Constants)}
+	images := [3]vk.DescriptorImageInfo{{imageView = views[0], imageLayout = .GENERAL}, {imageView = views[1], imageLayout = .GENERAL}, {imageView = views[2], imageLayout = .GENERAL}}
+	writes := [4]vk.WriteDescriptorSet{
+		{sType = .WRITE_DESCRIPTOR_SET, dstBinding = 0, descriptorCount = 1, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &constants},
+		vk_image_write(1, &images[0]), vk_image_write(2, &images[1]), vk_image_write(3, &images[2]),
+	}
+	vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, vv.layout, 0, len(writes), raw_data(writes[:]))
+	viewport := vk.Viewport{width = f32(extent.width), height = f32(extent.height), maxDepth = 1}
+	scissor := vk.Rect2D{extent = extent}
+	vk.CmdSetViewport(cmd, 0, 1, &viewport)
+	vk.CmdSetScissor(cmd, 0, 1, &scissor)
+	vk.CmdDraw(cmd, FULLSCREEN_VERTICES, 1, 0, 0)
+	vk.CmdEndRendering(cmd)
+	v.dirty = true
+	td.mips_dirty = td.mips   // the levels are drawn from level 0 before the next frame (vk_generate_mips)
+	td.unfilled = false
+	return true
+}

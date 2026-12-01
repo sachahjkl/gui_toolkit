@@ -135,6 +135,44 @@ leave open:
 - **No latency object**: as wgpu on Linux, `wait_frame_slot` returns at once; the frame statistics come from the compositor's
   answers (`present_done_estimate`, shared with wgpu).
 
+## Step 3 as built
+
+`vk_profile.odin`, `vk_video.odin`, `vk_app.odin`, `vk_pipeline_cache.odin`, and the Vulkan side of `rest.odin`.
+
+- **GPU times**: a timestamp query pool of `GPU_QUERY_FRAMES` slots, written in the frame's command buffer (`vkCmdWriteTimestamp2`):
+  the submit's start, one after each step (a target's draws, a clear, a copy, a filter pass), the end. A slot is reset in the
+  command buffer that writes it, and read `GPU_QUERY_FRAMES` timed submits later with `vkGetQueryPoolResults` without the wait
+  flag: the CPU never waits, a slot not ready is read later. Supported when the queue family's `timestampValidBits` is not 0;
+  ticks become milliseconds by `timestampPeriod`. The steps and the profile are `gpu_profile.odin`'s, as on wgpu.
+- **Video planes**: the planes come from memory (I420, NV12, and P010 / I420_10 when the device samples 16-bit normalized
+  formats), each an image of its own kept between pictures (made again when its size or format changes, the old one through the
+  garbage list), written through the frame's ring, then `video.wgsl` (its SPIR-V beside the others) draws the picture into the
+  target's level 0 in the open command buffer; the target's mips are drawn before it is next sampled. A decoder's texture
+  (`gpu_texture`) is refused, as on wgpu.
+- **Application shaders**: SPIR-V written ahead of time by the same naga path (`odin run tools/shaders -- app <name> <file.wgsl>
+  <dir>` writes `<name>.spv` beside `<name>.dxbc` and `<name>.sha256` on every system), given as `App_Shader_Desc.spirv`, refused
+  when the SHA-256 of the module's source differs. The pipeline layout is the frame's two sets plus group 2 (the parameters' table
+  and four textures), a descriptor set of the slot's pool for each draw: group 1 is already the one push descriptor set a
+  layout may have. One pipeline per target format and blend mode, as on wgpu.
+- **The pipeline cache**: one `VkPipelineCache` per device, loaded when the device is made (on the thread that makes it: the
+  device made early's at a start), given to every pipeline. The file is `<cache>/gui_toolkit/vulkan/<uuid>-<vendor>-<device>-
+  <driver>-<shaders>.bin` in the user's cache folder (`XDG_CACHE_HOME`): the toolkit's pipelines are the same in every program,
+  and a cache is what may be deleted. `<uuid>` is the driver's `pipelineCacheUUID`; `<shaders>` hashes the embedded SPIR-V. The
+  driver checks the blob's header again; a file it refuses is ignored. Written when new pipelines were made since the last write:
+  the blob is taken on the renderer's thread, the file written by a thread of its own (a temporary name, then renamed), joined
+  when the device goes. A test build keeps it in memory: tests write nothing in the person's folders.
+  Measured on house-desktop (RTX 4070 SUPER, driver 595.71, showcase in a headless sway, three starts each): the device made
+  early is ready (device, shaders, the first frame's and the depth pass's pipelines) 2.06 to 2.10 s after it is asked for with
+  no cache at all (NVIDIA's own disk cache off), 0.29 to 0.31 s with ours (1.26 MB); the first GPU picture 2.60 to 2.64 s, then
+  0.31 to 0.33 s. NVIDIA's disk cache, on by default, gives the same 0.29 s from the second start: ours is what a driver without
+  one gets, and the first start after a driver update. lavapipe keeps nothing in it (a 32-byte header).
+- **The device at rest**: `REST_SUPPORTED` is `CPU_FIRST` on both backends. `rest` waits for the device, releases every window's
+  swap chain and surface (a hidden Wayland window's surface is gone already), the heaps, the read-backs, then the device; the
+  instance stays (the process's: it holds no driver thread). The end of the rest is the end of the CPU stage on a device made
+  early or made then, without a window when the renderer's own is hidden.
+- **The window's depth pass**: as on wgpu (`WGPU_WINDOW_DEPTH`), a window draws with the depth pass on Linux once the depth
+  pipelines are made, asked or not.
+
 ## Refused
 
 - **SDL's GPU API.** It would take the same SPIR-V and DXIL, but it wants an `SDL_Window` over our own windows, and it

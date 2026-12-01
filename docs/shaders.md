@@ -4,7 +4,7 @@ The renderer's effects are fixed (`rect.wgsl`, `filter.wgsl`, `slug.wgsl`...). A
 
 ```odin
 // once
-shader := render.create_app_shader(&r, {name = "foil", wgsl = FOIL_WGSL, dxbc = FOIL_DXBC, hash = FOIL_HASH})
+shader := render.create_app_shader(&r, {name = "foil", wgsl = FOIL_WGSL, dxbc = FOIL_DXBC, spirv = FOIL_SPIRV, hash = FOIL_HASH})
 normals := render.create_texture_data(&r, 512, 512, .RGBA8)        // raw texels: no sRGB decoding, no premultiplication
 render.update_texture_data(&r, normals, 0, 0, 512, 512, texels)
 
@@ -36,14 +36,16 @@ It returns the color of one pixel in **linear light with straight alpha**. The t
 
 Available to your code: `app_param(k)`, `app_tex0` .. `app_tex3` (`texture_2d<f32>`; an empty slot is a transparent 1 x 1 texel), the samplers of `rect.wgsl` (`samp_img`: trilinear, clamp; `samp_wrap`: trilinear, repeat; `samp`), and everything `rect.wgsl` declares. `app_shade` runs in uniform control flow, so `textureSample`, `dpdx` and `dpdy` work anywhere in it. Parameters are vec4 values, at most `render.MAX_APP_PARAMS` (64) per draw; a draw with fewer reads zeros for the rest only by accident, so declare what you read.
 
-## Direct3D 11: the precompiled pixel shader
+## Direct3D 11 and Vulkan: the precompiled shaders
 
-WebGPU compiles the WGSL as it is. Direct3D 11 embeds DXBC, as the toolkit's own shaders do: naga writes HLSL from the module, `D3DCompile` compiles its `ps_app` entry. Run, after editing the WGSL (and after a toolkit update that changes `rect.wgsl`):
+WebGPU compiles the WGSL as it is. Direct3D 11 embeds DXBC and Vulkan embeds SPIR-V, as the toolkit's own shaders do: naga writes HLSL from the module and `D3DCompile` compiles its `ps_app` entry (on Windows), and naga writes the module's SPIR-V (on every system). Run, after editing the WGSL (and after a toolkit update that changes `rect.wgsl`):
 
 ```
-odin run <toolkit>/tools/shaders -- app foil path\foil.wgsl path\shaders          # writes foil.dxbc and foil.sha256
-odin run <toolkit>/tools/shaders -- app foil path\foil.wgsl path\shaders -check   # exit code 1 when stale
+odin run <toolkit>/tools/shaders -- app foil path/foil.wgsl path/shaders          # writes foil.spv and foil.sha256 (and foil.dxbc on Windows)
+odin run <toolkit>/tools/shaders -- app foil path/foil.wgsl path/shaders -check   # exit code 1 when stale
 ```
+
+Give the SPIR-V as `spirv` (Vulkan) and the DXBC as `dxbc` (Direct3D 11); one `hash` checks both.
 
 and load the two files with `#load` (a module whose blob may not exist yet loads them under `when #exists(...)`, as the
 toolkit's own licence card does: `src/ui/licence_card_kept.odin`, its blob written by the workflow `shaders.yml`). `create_app_shader` compares the SHA-256 of the module (`render.app_module_hash`) with the one in `foil.sha256`: a blob built from other sources is refused with a message, never drawn. The translator is `tools/wgsl2hlsl` (naga, pinned; `tools/tk build_naga` builds it, needs `cargo`); a program that only embeds blobs does not need it. The vertex shader of the D3D11 pipeline is the renderer's.

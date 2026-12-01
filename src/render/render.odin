@@ -1014,7 +1014,7 @@ gpu_result :: proc(r: ^Renderer) -> (ms: f32, frame: int, ok: bool) {
 // True when the active device supports GPU timestamp queries.
 gpu_timestamps_supported :: proc(r: ^Renderer) -> bool {
 	if r == nil { return false }
-	when USE_WGPU { return r.wg.can_timestamp } else when USE_VULKAN { return false } else { return r.device != nil }
+	when USE_WGPU { return r.wg.can_timestamp } else when USE_VULKAN { return r.vk.can_timestamp } else { return r.device != nil }
 }
 
 // Counts and upload traffic of the last frame_submit.

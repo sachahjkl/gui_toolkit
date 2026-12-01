@@ -143,7 +143,7 @@ SHADERS := [Shader_Id]Shader_Desc{
 // tools/shaders with naga (the same pinned translator) from the WGSL wgpu compiles for the same pipelines. Beside each, <file>.sha256
 // names the SHA-256 of the WGSL it was written from (spirv_hash): tests/shaders fails when a source changed and the SPIR-V was not
 // written again. No shader compiler runs in a program.
-Spirv_Module :: enum u8 { Rect, Rect_Dual, Slug, Slug_Dual, Filter, Mip }
+Spirv_Module :: enum u8 { Rect, Rect_Dual, Slug, Slug_Dual, Filter, Mip, Video }
 
 Spirv_Desc :: struct {
 	file:   string,   // render/shaders/<file>
@@ -158,6 +158,7 @@ SPIRV_MODULES := [Spirv_Module]Spirv_Desc{
 	.Slug_Dual = {"slug_dual.spv", #load("shaders/slug_dual.spv"), #load("shaders/slug_dual.spv.sha256", string)},
 	.Filter    = {"filter.spv", #load("shaders/filter.spv"), #load("shaders/filter.spv.sha256", string)},
 	.Mip       = {"mip.spv", #load("shaders/mip.spv"), #load("shaders/mip.spv.sha256", string)},
+	.Video     = {"video.spv", #load("shaders/video.spv"), #load("shaders/video.spv.sha256", string)},
 }
 
 // The WGSL naga reads for a SPIR-V module: the files of the module, each followed by a newline.
@@ -169,6 +170,7 @@ spirv_source :: proc(m: Spirv_Module, allocator := context.allocator) -> string 
 	case .Filter:    return module_source(.Filter, allocator)
 	case .Slug_Dual: return strings.concatenate({WGSL_DUAL_ENABLE, "\n", WGSL_RECT, "\n", WGSL_SLUG, "\n", WGSL_SLUG_DUAL, "\n"}, allocator)
 	case .Mip:       return strings.concatenate({WGSL_MIP, "\n"}, allocator)
+	case .Video:     return strings.concatenate({WGSL_VIDEO, "\n"}, allocator)
 	}
 	return ""
 }

@@ -51,9 +51,9 @@ alone takes 50 ms on the same server. The font loads in 0.1 ms (the embedded fac
   (`wgpu_release_shaders`), or the pre-warming thread compiles with released objects and wgpu aborts (`tests/no_graphics`,
   `a_driver_opens_the_window`, under sway, found it).
 
-Not yet: a pipeline cache on disk (Vulkan's `VkPipelineCache`). `vendor:wgpu` over wgpu-native 29 names the feature
-(`FeatureName.PipelineCache`) but has no call that makes a cache; when it does, the two first pipelines can come from the
-disk (ROADMAP.md, Later).
+A pipeline cache on disk: the toolkit's Vulkan backend keeps one (`VkPipelineCache`, [gpu-backends.md](gpu-backends.md), step 3;
+its first GPU picture 2.6 s with no cache at all, 0.33 s with it, on NVIDIA). `vendor:wgpu` over wgpu-native 29 names the
+feature (`FeatureName.PipelineCache`) but has no call that makes a cache: wgpu starts without one until it goes.
 
 The first picture no longer waits for the device at all on Linux: it is drawn on the CPU while the device comes
 ([cpu-first-frames.md](cpu-first-frames.md)). What this file measures is now the time of the first picture on the GPU.

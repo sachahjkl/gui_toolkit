@@ -274,8 +274,8 @@ STEPS := []Step{
 	{name = "masks", wgpu = .Ci4, offscreen = true},
 	{name = "gpufx", wgpu = .Ci11, offscreen = true},
 	{name = "shaders", wgpu = .Ci1, offscreen = true},
-	{name = "appshaders", wgpu = .Ci11},
-	{name = "video", wgpu = .Ci4, sample = true},
+	{name = "appshaders", wgpu = .Ci11, offscreen = true},
+	{name = "video", wgpu = .Ci4, sample = true, offscreen = true},
 	{name = "textures", wgpu = .Ci2, offscreen = true},
 	// (one test at a time: the device made early is the process's, and another test's init_offscreen would take it)
 	{name = "render_pkg", path = "src/render", one = true},

@@ -8,7 +8,7 @@ import "core:slice"
 import "core:strings"
 import "../../src/render"
 
-// app <name> <file.wgsl> <dir> [-check]: writes <dir>/<name>.dxbc (the pixel shader ps_app of rect.wgsl + app.wgsl + <file.wgsl>,
+// app <name> <file.wgsl> <dir> [-check]: writes <dir>/<name>.dxbc, <dir>/<name>.spv (app_spirv.odin) (the pixel shader ps_app of rect.wgsl + app.wgsl + <file.wgsl>,
 // by naga and D3DCompile) and <dir>/<name>.sha256 (the SHA-256 of that module's source, which render.create_app_shader compares
 // with the one of the WGSL it is given). -check only compares (exit code 1 when a file is missing or stale).
 app_main :: proc() {
@@ -76,6 +76,7 @@ app_main :: proc() {
 			fmt.printfln("%s written", hash_path)
 		}
 	}
+	stale += write_app_spirv(root, exe, name, file_abs, dir_abs, check)   // (the Vulkan backend's, the same on every system)
 	if stale == 0 { fmt.printfln("%s up to date (%d bytes)", name, len(code)) }
 	if check && stale > 0 { os.exit(1) }
 }

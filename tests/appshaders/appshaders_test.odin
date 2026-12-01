@@ -15,6 +15,7 @@ SIZE :: [2]int{64, 64}
 
 TEST_WGSL :: #load("test.wgsl", string)
 TEST_DXBC :: #load("shaders/test.dxbc")
+TEST_SPIRV :: #load("shaders/test.spv")
 TEST_HASH :: #load("shaders/test.sha256", string)
 
 Fx :: struct {
@@ -30,7 +31,7 @@ open :: proc(f: ^Fx, space: render.Blend_Space) -> bool {
 	if !render.init_offscreen(&f.r, SIZE, warp = true, space = space) { return false }
 	draw.init(&f.dc, &f.r, &f.fonts)
 	f.space = space
-	f.shader = render.create_app_shader(&f.r, {name = "test", wgsl = TEST_WGSL, dxbc = TEST_DXBC, hash = TEST_HASH})
+	f.shader = render.create_app_shader(&f.r, {name = "test", wgsl = TEST_WGSL, dxbc = TEST_DXBC, spirv = TEST_SPIRV, hash = TEST_HASH})
 	return f.shader != 0
 }
 
@@ -315,7 +316,7 @@ refusals :: proc(t: ^testing.T) {
 
 	when render.RENDER_BACKEND == "d3d11" {
 		// a blob built from other sources is refused, not drawn
-		bad := render.create_app_shader(&f.r, {name = "stale", wgsl = TEST_WGSL, dxbc = TEST_DXBC, hash = "0000"})
+		bad := render.create_app_shader(&f.r, {name = "stale", wgsl = TEST_WGSL, dxbc = TEST_DXBC, spirv = TEST_SPIRV, hash = "0000"})
 		testing.expect(t, bad == 0, "a stale blob is refused")
 		none := render.create_app_shader(&f.r, {name = "no blob", wgsl = TEST_WGSL, hash = TEST_HASH})
 		testing.expect(t, none == 0, "no blob")
@@ -337,7 +338,7 @@ shader_that_cannot_be_remade_keeps_its_handle :: proc(t: ^testing.T) {
 	testing.expect(t, !render.app_shader_ready(&f.r, f.shader), "not ready after the recovery")
 	testing.expect(t, !draw.app_shader(&f.dc, f.shader, BOX, {{0, 0, 0, 0}, {1, 0, 0, 1}}), "draw.app_shader says it did not draw")
 	finish(&f)
-	other := render.create_app_shader(&f.r, {name = "other", wgsl = TEST_WGSL, dxbc = TEST_DXBC, hash = TEST_HASH})
+	other := render.create_app_shader(&f.r, {name = "other", wgsl = TEST_WGSL, dxbc = TEST_DXBC, spirv = TEST_SPIRV, hash = TEST_HASH})
 	testing.expect(t, other != 0 && other != f.shader, "the reserved handle is not given to another shader")
 	render.destroy_app_shader(&f.r, f.shader)
 	render.destroy_app_shader(&f.r, other)

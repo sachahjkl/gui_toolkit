@@ -4,6 +4,7 @@ import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:strings"
 import "vendor:directx/d3d11"
+import vk "vendor:vulkan"
 import "vendor:wgpu"
 
 // Application shaders: a fragment function the application writes in WGSL, drawn over a rounded rectangle by draw.app_shader (see
@@ -44,7 +45,8 @@ App_Shader_Desc :: struct {
 	name: string,    // for messages
 	wgsl: string,    // the application's part of the module (defines app_shade); must stay valid as long as the shader lives
 	dxbc: []u8,      // Direct3D 11: the pixel shader (ps_app) compiled from app_module_source(wgsl); must stay valid too
-	hash: string,    // Direct3D 11: the SHA-256 of that source, as written next to the blob (checked against the wgsl)
+	spirv: []u8,     // Vulkan: the module (vs_main, ps_app) written from app_module_source(wgsl) by naga; must stay valid too
+	hash: string,    // the SHA-256 of that source, as written next to the blobs (checked against the wgsl)
 }
 
 // One draw of an application shader: Batch.app indexes Frame_Data.apps (+ 1). The batch is a single instance (KIND_APP).
@@ -66,9 +68,13 @@ App_Shader_Data :: struct {
 	name:   string,   // cloned
 	wgsl:   string,
 	dxbc:   []u8,
+	spirv:  []u8,
+	hash:   string,
 	ps:     ^d3d11.IPixelShader,
 	module: wgpu.ShaderModule,
 	pipes:  [dynamic]App_Pipe,
+	vk_module: vk.ShaderModule,
+	vk_pipes:  [dynamic]Vk_App_Pipe,
 	live:   bool,
 }
 
@@ -93,7 +99,7 @@ app_module_hash :: proc(app_wgsl: string, allocator := context.allocator) -> str
 // on Direct3D 11 the blob is missing, was built from other sources, or is refused by the device. Callers fall back to a drawing
 // of their own then (draw.app_shader draws nothing for shader 0 and says so).
 create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
-	d := App_Shader_Data{name = strings.clone(desc.name), wgsl = desc.wgsl, dxbc = desc.dxbc}
+	d := App_Shader_Data{name = strings.clone(desc.name), wgsl = desc.wgsl, dxbc = desc.dxbc, spirv = desc.spirv, hash = desc.hash}
 	ok: bool
 	// (the CPU stage has no device: its end makes it, wgpu_app_shaders_recreate)
 	when USE_WGPU { ok = cpu_stage_active(r) || wgpu_app_shader_make(r, &d) } else when USE_VULKAN { ok = cpu_stage_active(r) || vk_app_shader_make(r, &d) } else { ok = cpu_stage_active(r) || d3d_app_shader_make(r, &d, desc.hash) }
@@ -119,7 +125,7 @@ create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
 app_shader_ready :: proc(r: ^Renderer, s: App_Shader) -> bool {
 	d := app_shader_get(r, s)
 	if d == nil { return false }
-	when USE_WGPU { return d.module != nil } else when USE_VULKAN { return false } else { return d.ps != nil }
+	when USE_WGPU { return d.module != nil } else when USE_VULKAN { return d.vk_module != 0 } else { return d.ps != nil }
 }
 
 // Releases a shader of create_app_shader. The handle may be reused by a later one.

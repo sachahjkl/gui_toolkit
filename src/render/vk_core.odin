@@ -86,6 +86,8 @@ Vk_Slot :: struct {
 	used:    int,
 	pool:    vk.DescriptorPool,
 	sets:    int,    // allocated from the pool since it was reset
+	app_pool: vk.DescriptorPool,   // group 2 of the application shaders' draws (vk_app.odin; made with the first shader)
+	app_sets: int,
 }
 
 @(private)
@@ -102,6 +104,11 @@ Vk_State :: struct {
 	device:        vk.Device,
 	queue:         vk.Queue,
 	family:        u32,
+	can_timestamp: bool,         // the queue family writes timestamps (vk_profile.odin)
+	timestamp_period: f32,       // nanoseconds per tick
+	pf:            Vk_Prof,
+	pcache:        Vk_Cache,     // the pipeline cache (vk_pipeline_cache.odin)
+	video:         Vk_Video,
 	adapter_name:  [VK_ADAPTER_NAME_BYTES]u8,
 	adapter_name_len: int,
 	cpu_adapter:   bool,
@@ -121,8 +128,8 @@ Vk_State :: struct {
 	// shaders, layouts, pipelines
 	modules:       [Spirv_Module]vk.ShaderModule,
 	s_atlas, s_img, s_wrap: vk.Sampler,
-	dsl_tables, dsl_textures, dsl_fx, dsl_mip: vk.DescriptorSetLayout,
-	pl_main, pl_fx, pl_mip: vk.PipelineLayout,
+	dsl_tables, dsl_textures, dsl_fx, dsl_mip, dsl_app: vk.DescriptorSetLayout,
+	pl_main, pl_fx, pl_mip, pl_app: vk.PipelineLayout,
 	pipes, slug_pipes, fx_pipes, mip_pipes, copy_pipes: [dynamic]Vk_Pipe,
 	dummy_r8, dummy_rgba, dummy_curves, dummy_bands: Vk_Texture,
 	using window:  Vk_Window,    // the window drawn to (an offscreen renderer's: its image alone)
@@ -432,6 +439,15 @@ vk_create_device :: proc(r: ^Renderer, warp: bool) -> bool {
 	v.physical, v.family = devices[best], family
 	props: vk.PhysicalDeviceProperties
 	vk.GetPhysicalDeviceProperties(v.physical, &props)
+	{
+		n: u32
+		vk.GetPhysicalDeviceQueueFamilyProperties(v.physical, &n, nil)
+		families := make([]vk.QueueFamilyProperties, n, context.temp_allocator)
+		vk.GetPhysicalDeviceQueueFamilyProperties(v.physical, &n, raw_data(families))
+		v.timestamp_period = props.limits.timestampPeriod
+		v.can_timestamp = int(family) < len(families) && families[family].timestampValidBits > 0 && v.timestamp_period > 0
+		v.pf.slot = -1
+	}
 	v.adapter_name_len = copy(v.adapter_name[:], string(cstring(&props.deviceName[0])))
 	v.cpu_adapter = props.deviceType == .CPU
 	r.warp = v.cpu_adapter
@@ -495,6 +511,7 @@ vk_create_device :: proc(r: ^Renderer, warp: bool) -> bool {
 		return init_fail(r, .Failed, fmt.tprintf("vkCreateDevice: %v", res))
 	}
 	vk.GetDeviceQueue(v.device, family, 0, &v.queue)
+	vk_cache_open(v, &props, vk_cache_dir(context.temp_allocator))
 	pool := vk.CommandPoolCreateInfo{sType = .COMMAND_POOL_CREATE_INFO, flags = {.RESET_COMMAND_BUFFER}, queueFamilyIndex = family}
 	if vk.CreateCommandPool(v.device, &pool, nil, &v.cmd_pool) != .SUCCESS { return init_fail(r, .Failed, "no command pool") }
 	// (the immutable samplers of group 0 count as descriptors of the pool too)
@@ -832,6 +849,7 @@ vk_advance :: proc(r: ^Renderer) {
 	if n.pending { return }   // (a fence the GPU never signalled: the device is taken as lost, nothing more is recorded into it)
 	n.used, n.sets = 0, 0
 	vk.ResetDescriptorPool(v.device, n.pool, {})
+	if n.app_pool != 0 { vk.ResetDescriptorPool(v.device, n.app_pool, {}); n.app_sets = 0 }
 	vk.ResetCommandBuffer(n.cmd, {})
 }
 
@@ -1101,19 +1119,6 @@ vk_update_slug_page :: proc(r: ^Renderer, curves, bands: Texture, page: int, c: 
 	put(r, bands, .Slug_Bands, page, raw_data(b), len(b), 4)
 }
 
-// No video planes and no application shaders on this backend yet (step 3 of its intent): refused, as a device refuses them.
-@(private)
-vk_create_video_target :: proc(r: ^Renderer, w, h: int) -> Texture { return 0 }
-
-@(private)
-vk_video_convert :: proc(r: ^Renderer, dst: Texture, p: Video_Picture) -> bool { return false }
-
-@(private)
-vk_app_shader_make :: proc(r: ^Renderer, d: ^App_Shader_Data) -> bool { return false }
-
-@(private)
-vk_app_shader_release :: proc(r: ^Renderer, d: ^App_Shader_Data) {}
-
 ////////////////////////////////
 // Retained heaps
 
@@ -1321,7 +1326,8 @@ vk_pipeline_create :: proc(r: ^Renderer, layout: vk.PipelineLayout, module: vk.S
 		pColorBlendState = &blending, pDynamicState = &dyn, layout = layout,
 	}
 	pipe: vk.Pipeline
-	if res := vk.CreateGraphicsPipelines(v.device, 0, 1, &info, nil, &pipe); res != .SUCCESS {
+	vk_cache_made(v)
+	if res := vk.CreateGraphicsPipelines(v.device, v.pcache.cache, 1, &info, nil, &pipe); res != .SUCCESS {
 		fmt.eprintfln("render: vulkan: a pipeline (%s, %s) was refused: %v", vs, ps, res)
 		return 0
 	}
@@ -1357,6 +1363,23 @@ vk_instance_pipeline :: proc(r: ^Renderer, format: vk.Format, replace, slug, wan
 	}
 	append(list, key)
 	return key.pipe
+}
+
+// The pipelines of a window's depth pass in `format` (as wgpu's, WGPU_WINDOW_DEPTH): `make` false only looks, and a frame uses
+// the pass once they are all there; true makes those missing (the thread of the device made early, after the first frame's).
+@(private)
+vk_depth_pipelines :: proc(r: ^Renderer, format: vk.Format, make: bool) -> bool {
+	v := &r.vk
+	Want :: struct { slug, dual: bool, depth: Depth_Mode }
+	wants := [?]Want{{false, false, .Opaque}, {false, false, .Translucent}, {true, false, .Translucent}, {true, true, .Translucent}, {false, true, .Translucent}}
+	for w in wants {
+		if w.dual && !v.can_dual { continue }
+		if w.slug && r.slug.failed { return false }
+		list := w.slug ? v.slug_pipes[:] : v.pipes[:]
+		if vk_pipe_find(list, {format = format, depth = w.depth, dual = w.dual}) != 0 { continue }
+		if !make || vk_instance_pipeline(r, format, false, w.slug, w.dual, w.depth) == 0 { return false }
+	}
+	return true
 }
 
 @(private)
@@ -1473,6 +1496,10 @@ vk_release_device :: proc(v: ^Vk_State, textures: []Texture_Data) -> (window: Vk
 			if s.fence != 0 { vk.DestroyFence(v.device, s.fence, nil) }
 		}
 		if v.cmd_pool != 0 { vk.DestroyCommandPool(v.device, v.cmd_pool, nil) }
+		vkprof_release(v)
+		vk_video_release(v)
+		vk_app_layout_release(v)
+		vk_cache_close(v)
 		vk.DestroyDevice(v.device, nil)
 	}
 	delete(v.garbage)
@@ -1506,6 +1533,7 @@ vk_recover :: proc(r: ^Renderer) -> bool {
 	readback_device_lost(r)                        // (their buffers are the old device's)
 	capture_release_device_objects(&r.capture)
 	for &h in r.heaps { vk_buffer_free(&h.vbuf); delete(h.free); h = {} }
+	vk_app_shaders_release(r)   // (the old device's)
 	window, backings := vk_release_device(&r.vk, r.textures[:])
 	r.vk = fresh
 	// (the windows keep their surfaces: the current one's swap chain and frame image are made again now, the others' when
@@ -1535,6 +1563,7 @@ vk_recover :: proc(r: ^Renderer) -> bool {
 			append(&r.free_textures, Texture(i))
 		}
 	}
+	vk_app_shaders_recreate(r)
 	r.heap_generation += 1
 	r.device_generation += 1
 	r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
@@ -1550,6 +1579,7 @@ vk_destroy :: proc(r: ^Renderer) {
 	if v.device != nil { vk_flush(r, wait = true) }
 	readback_renderer_gone(r)
 	capture_destroy(r)
+	app_shaders_destroy(r)   // (before the device: their modules and pipelines are its own)
 	for &h in r.heaps { vk_buffer_free(&h.vbuf); delete(h.free) }
 	window, backings := vk_release_device(v, r.textures[:])
 	// (the surfaces go after their swap chains: a Surface not destroyed before its renderer keeps a backing with none)

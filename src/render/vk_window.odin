@@ -62,6 +62,18 @@ vk_cpu_stage_end :: proc(r: ^Renderer, in_: Cpu_Stage_Init, size: [2]int) -> boo
 			fmt.eprintln("render: the graphics device did not come: the frames stay on the CPU")
 			return false
 		}
+		vk_stage_upload(r)
+		cpu_stage_ended(r)
+		return true
+	}
+}
+
+// What the CPU stage held (a start's, a rest's), moved to the device just made: each texture's image in its slot, with its CPU
+// copy when it has one (one written during a rest without one comes back empty: its owner uploads it again, device_generation),
+// the heaps, the application shaders. A target or a snapshot (a rest's) goes: its owner asks for another.
+@(private)
+vk_stage_upload :: proc(r: ^Renderer) {
+	when CPU_FIRST {
 		for i in 1 ..< len(r.textures) {
 			td := &r.textures[i]
 			#partial switch td.kind {
@@ -72,6 +84,10 @@ vk_cpu_stage_end :: proc(r: ^Renderer, in_: Cpu_Stage_Init, size: [2]int) -> boo
 					vk_write_texels(r, td, 0, 0, td.w, td.h, raw_data(r.cpu.texels[i]), td.w * bpp, bpp)
 					if td.mips { td.mips_dirty = true }
 				}
+			case .None, .Failed:
+			case:
+				td^ = {}
+				append(&r.free_textures, Texture(i))
 			}
 		}
 		for kind in Heap_Kind {
@@ -82,10 +98,73 @@ vk_cpu_stage_end :: proc(r: ^Renderer, in_: Cpu_Stage_Init, size: [2]int) -> boo
 			h.vbuf = buf
 			if data := r.cpu.heaps[kind]; len(data) > 0 { vk_heap_write(r, kind, 0, raw_data(data), len(data) / HEAP_STRIDE[kind]) }
 		}
-		cpu_stage_ended(r)
+		vk_app_shaders_recreate(r)
+	}
+}
+
+// The device at rest (rest.odin): the windows' swap chains, frame images and surfaces, the heaps, the read-backs, the application
+// shaders' objects, then the device go; the instance stays (the process's: it holds no driver thread). The other windows' states
+// stay listed (backings) for the device of the wake, which makes their surfaces again when each is used (vk_window_refresh).
+@(private)
+vk_rest :: proc(r: ^Renderer) {
+	v := &r.vk
+	if !r.lost { vk_flush(r, wait = true) }
+	vk.DeviceWaitIdle(v.device)
+	readback_device_lost(r)
+	capture_release_device_objects(&r.capture)
+	vk_app_shaders_release(r)
+	vk_heaps_destroy(r)
+	clear(&r.targets)
+	r.targets_gen += 1
+	inst_page := v.inst_page
+	window, backings := vk_release_device(v, r.textures[:])
+	if window.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, window.surface, nil) }
+	for b in backings { if b.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, b.surface, nil); b.surface = 0 } }
+	r.vk = {inst_page = inst_page, backings = backings}
+	r.vk.pf.slot = -1
+}
+
+// The end of a rest: the device made early (or one made now), the current window's surface, frame image and swap chain when it
+// shows (else when surface_remake brings it), the shaders, then what the stage held. False: no device; the renderer still rests.
+@(private)
+vk_rest_end :: proc(r: ^Renderer) -> bool {
+	when !CPU_FIRST { return true } else {
+		defer vk_validation_flush()
+		backings, inst_page := r.vk.backings, r.vk.inst_page
+		if !take_preloaded_device(r, r.warp) {
+			r.vk = {}
+			if !vk_process_open() || !vk_create_device(r, r.warp) {
+				_, empty := vk_release_device(&r.vk, nil)
+				delete(empty)
+				r.vk = {inst_page = inst_page, backings = backings}
+				return false
+			}
+		}
+		r.vk.backings, r.vk.inst_page = backings, inst_page
+		ok := vk_init_pipeline(r)
+		switch {
+		case !ok:
+		case r.hidden:   // (its surface comes with its window: surface_remake, which makes its frame image then)
+		case r.surface_handles.backend == .None:
+			vk_frame_formats(r, r.half_float_offscreen)
+			ok = vk_create_offscreen(r)
+		case:
+			r.transparent = r.transparent_asked
+			ok = r.vk.can_swapchain && vk_window_open(r, r.surface_handles) == ""
+		}
+		if !ok {
+			window, empty := vk_release_device(&r.vk, r.textures[:])
+			if window.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, window.surface, nil) }
+			delete(empty)
+			r.vk = {inst_page = inst_page, backings = backings}
+			return false
+		}
+		vk_stage_upload(r)
+		if !r.hidden { r.swap_gen, r.swap_space = r.device_generation, r.space_epoch }
 		return true
 	}
 }
+
 
 // Opens the renderer on a window: the device (made early, or now), the window's surface, frame image and swap chain, the shaders.
 @(private)
@@ -575,6 +654,11 @@ vk_window_refresh :: proc(r: ^Renderer) {
 	if r.lost { return }
 	v := &r.vk
 	if r.swap_gen != r.device_generation {
+		// (a window of before a rest: its surface went with the device. A hidden one waits for surface_remake)
+		if r.surface_handles.backend != .None && v.surface == 0 {
+			if r.hidden { return }
+			v.surface = vk_surface_from_handles(r.surface_handles)
+		}
 		ok := true
 		if r.surface_handles.backend == .None {
 			vk_frame_formats(r, r.half_float_offscreen)
@@ -631,4 +715,6 @@ vk_surface_make_again :: proc(r: ^Renderer, handles: platform.Surface_Handles) {
 	if r.lost { return }
 	r.vk.surface = vk_surface_from_handles(handles)
 	r.vk.stale = true
+	// (a window hidden through a rest: its formats and frame image come now, on the device of the wake)
+	if r.swap_gen != r.device_generation { vk_window_refresh(r) }
 }

@@ -1,0 +1,55 @@
+package render
+
+import "base:runtime"
+import "core:os"
+import "core:path/filepath"
+import "core:testing"
+import vk "vendor:vulkan"
+
+_ :: vk         // (the wgpu build's test is empty)
+_ :: filepath
+_ :: os
+_ :: runtime
+
+// The pipeline cache's file (vk_pipeline_cache.odin): the pipelines of a frame written into a folder, under a name that says the
+// driver and the shaders; a second device takes that blob. A test build keeps its caches in memory, so the folder is given here.
+@(test)
+a_pipeline_cache_is_written_and_read_again :: proc(t: ^testing.T) {
+	when USE_VULKAN {
+		tmp := os.get_env("TMPDIR", context.temp_allocator)
+		dir, _ := filepath.join({tmp != "" ? tmp : "/tmp", "gt-vk-cache-test"}, context.temp_allocator)
+		defer os.remove_all(dir)
+		r: Renderer
+		if !testing.expect(t, init_offscreen(&r, {32, 32}, warp = true, space = .Srgb), "init_offscreen") { return }
+		props: vk.PhysicalDeviceProperties
+		vk.GetPhysicalDeviceProperties(r.vk.physical, &props)
+		path := vk_cache_path(dir, &props, context.temp_allocator)
+		made := r.vk.pcache.made
+		testing.expect(t, vk_mip_pipeline(&r, .R8G8B8A8_UNORM) != 0, "a pipeline made")
+		testing.expect_value(t, r.vk.pcache.made, made + 1)
+		// (this renderer's cache was in memory: it writes into the folder of the test from now on)
+		r.vk.pcache.path = vk_cache_path(dir, &props, runtime.heap_allocator())
+		vk_cache_write(&r.vk)
+		vk_cache_join(&r.vk)
+		data, err := os.read_entire_file(path, context.temp_allocator)
+		// (32 bytes: the header alone, what lavapipe keeps: it caches nothing)
+		testing.expect(t, err == nil && len(data) >= 32, "the file is written")
+		if len(data) >= 32 {
+			// (the header the driver checks: its version one, the device's ids and the cache's UUID)
+			testing.expect_value(t, (^u32le)(&data[4])^, u32le(1))
+			testing.expect_value(t, (^u32le)(&data[8])^, u32le(props.vendorID))
+		}
+		destroy(&r)
+		// a second device reads the file into its cache
+		r2: Renderer
+		if !testing.expect(t, init_offscreen(&r2, {32, 32}, warp = true, space = .Srgb), "init_offscreen again") { return }
+		defer destroy(&r2)
+		vk_cache_close(&r2.vk)
+		vk_cache_open(&r2.vk, &props, dir)
+		testing.expect(t, r2.vk.pcache.cache != 0, "a cache made from the file")
+		testing.expect_value(t, r2.vk.pcache.path, path)
+		pipe := vk_pipeline_create(&r2, r2.vk.pl_mip, r2.vk.modules[.Mip], "vs_mip", "ps_mip", .R8G8B8A8_UNORM, false, {colorWriteMask = {.R, .G, .B, .A}})
+		testing.expect(t, pipe != 0, "a pipeline made with it")
+		if pipe != 0 { vk.DestroyPipeline(r2.vk.device, pipe, nil) }
+	}
+}

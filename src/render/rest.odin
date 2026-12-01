@@ -15,17 +15,16 @@ package render
 //   frame_begin         Resting -> Awake (rest_end): the device made early taken (or one made), the current window's surface
 //                       when it shows, the textures and heaps moved to it; Resting still when no device comes
 //
-// Linux on wgpu only (CPU_FIRST): elsewhere rest answers false and nothing changes.
+// Linux (CPU_FIRST: wgpu and Vulkan): elsewhere rest answers false and nothing changes.
 
 // Whether this build's renderer can rest.
-REST_SUPPORTED :: CPU_FIRST && USE_WGPU   // (Vulkan: step 3, gpu-backends.md)
+REST_SUPPORTED :: CPU_FIRST
 
 // Lets the device go (see above). `others`: the program's other windows on this renderer (Surface), whose surfaces go
 // too; a window left out keeps a surface of an instance that is gone. False: no rest on this backend, or no device to
 // let go (in the CPU stage, at rest already).
 rest :: proc(r: ^Renderer, others: []^Surface = nil) -> bool {
 	when !REST_SUPPORTED { return false } else {
-		g := &r.wg
 		if r.cpu.active && !r.cpu.resting && device_preload_state() != .Not_Started {
 			// (the stage of a start whose window never showed, a tray program started hidden: the device made early for it
 			// waits to be taken, and the driver's threads run as for any device. It goes; the end of the rest makes one)
@@ -33,7 +32,17 @@ rest :: proc(r: ^Renderer, others: []^Surface = nil) -> bool {
 			rest_enter(r)
 			return true
 		}
-		if r.cpu.active || g.device == nil { return false }
+		if r.cpu.active || !has_device(r) { return false }
+		when USE_VULKAN {
+			// (the other windows' states are the device's list: vk_rest lets their swap chains and surfaces go with it)
+			vk_rest(r)
+			r.heap_generation += 1
+			r.device_generation += 1
+			r.gpu_frame, r.gpu_last_frame = 0, 0
+			rest_enter(r)
+			return true
+		}
+		g := &r.wg
 		if !r.lost { wgpu_poll(r, wait = true) }   // (what the GPU was given, done: nothing is freed under it)
 		// (the other windows' first: their surfaces are of the instance released below)
 		for s in others {
@@ -78,7 +87,7 @@ resting :: proc(r: ^Renderer) -> bool {
 
 // Whether the renderer holds a graphics device now: false in the CPU stage (a start's, a rest) and before init.
 has_device :: proc(r: ^Renderer) -> bool {
-	when USE_WGPU { return r.wg.device != nil } else { return r.device != nil }
+	when USE_WGPU { return r.wg.device != nil } else when USE_VULKAN { return r.vk.device != nil } else { return r.device != nil }
 }
 
 // A resting renderer's device starts being made on a thread (preload_device), so that the frame that ends the rest
@@ -94,7 +103,15 @@ wake :: proc(r: ^Renderer) {
 // heaps written since the rest. False: no device came; the renderer still rests, and the next frame tries again.
 @(private)
 rest_end :: proc(r: ^Renderer) -> bool {
-	when !REST_SUPPORTED { return true } else {
+	when !REST_SUPPORTED { return true } else when USE_VULKAN {
+		began := time.tick_now()
+		if !vk_rest_end(r) { return false }
+		r.lost = false
+		r.cpu.resting = false
+		cpu_stage_ended(r)
+		if render_trace() { fmt.eprintfln("render: awake again in %.1f ms", time.duration_milliseconds(time.tick_since(began))) }
+		return true
+	} else {
 		g := &r.wg
 		began := time.tick_now()
 		if !rest_take_preloaded(r) {
@@ -142,7 +159,7 @@ rest_end :: proc(r: ^Renderer) -> bool {
 // kind, or GL's, made surfaceless: released).
 @(private = "file")
 rest_take_preloaded :: proc(r: ^Renderer) -> bool {
-	when !REST_SUPPORTED { return false } else {
+	when !REST_SUPPORTED || !USE_WGPU { return false } else {
 		waited := time.tick_now()
 		made, took := take_preloaded_wgpu(r.warp)
 		if !took { return false }

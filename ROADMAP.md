@@ -182,10 +182,6 @@
   transforms and whatsnew call `render.init_window` themselves: each asks for the device first, for `cpu_first`, and for
   its next frame while `render.cpu_stage_next` says it is owed, as fidget does.
 
-- **The first pipelines from the disk.** A pipeline cache (Vulkan's) kept between starts, once wgpu-native's C API can make
-  one: the first frame then compiles nothing at a second start (110 ms on lavapipe). Intent:
-  [src/md/infrastructure/fast-start.md](src/md/infrastructure/fast-start.md).
-
 - **An install for everyone under an earlier name.** The setup offers to replace it, in the one prompt of an install
   for everyone: the new machine half, then the earlier one goes. Until then the adoption says that an administrator
   replaces it. Intent: [src/md/features/identity-change.md](src/md/features/identity-change.md).

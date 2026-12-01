@@ -212,6 +212,7 @@ make_preloaded_device :: proc() {
 			format: vk.Format = preload.space == .Srgb ? .B8G8R8A8_UNORM : .B8G8R8A8_SRGB
 			vk_instance_pipeline(&preload.held, format, false, false, false)
 			vk_instance_pipeline(&preload.held, format, false, true, false)
+			when WGPU_WINDOW_DEPTH { vk_depth_pipelines(&preload.held, format, true) }
 		}
 		vk_validation_flush()
 	} else {

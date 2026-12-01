@@ -156,12 +156,12 @@ crop_and_rotation :: proc(t: ^testing.T) {
 	testing.expectf(t, near(px(&f, img, H / 4, W * 3 / 4), 255, 255, 255), "90: bottom left is white: %v", px(&f, img, H / 4, W * 3 / 4))
 }
 
-// A decoder's NV12 texture of the renderer's Direct3D 11 device, sampled where it is. The WebGPU backend has no Direct3D 11
-// device and wgpu-native cannot import such a texture: there, video_convert refuses a picture that names one (and leaves the
-// target as it was), and the same planes handed over in memory still convert.
+// A decoder's NV12 texture of the renderer's Direct3D 11 device, sampled where it is. The WebGPU and Vulkan backends have no
+// Direct3D 11 device and import no such texture: there, video_convert refuses a picture that names one (and leaves the target
+// as it was), and the same planes handed over in memory still convert.
 @(test)
 nv12_texture_of_the_device :: proc(t: ^testing.T) {
-	when render.USE_WGPU {
+	when render.USE_WGPU || render.USE_VULKAN {
 		f: Fx
 		if !open(&f, .Srgb, {W, H}) { testing.fail_now(t, "no device (WARP)") }
 		defer close(&f)
@@ -172,8 +172,8 @@ nv12_texture_of_the_device :: proc(t: ^testing.T) {
 		defer render.destroy_texture(&f.r, tex)
 		gpu := mem
 		gpu.gpu_texture = rawptr(uintptr(1))   // never dereferenced: refused before
-		testing.expect(t, !render.video_convert(&f.r, tex, gpu), "WebGPU: a decoder texture is refused")
-		expect_quad(t, &f, convert_and_draw(&f, mem), "NV12 in memory (WebGPU)")
+		testing.expect(t, !render.video_convert(&f.r, tex, gpu), "a decoder texture is refused")
+		expect_quad(t, &f, convert_and_draw(&f, mem), "NV12 in memory")
 	} else {
 		for space in render.Blend_Space {
 			f: Fx

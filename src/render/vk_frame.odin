@@ -32,6 +32,10 @@ Vk_Submit :: struct {
 	replace:    bool,             // the batch's composite replaces what it read (FLAG_BLEND)
 	depth_mode: Depth_Mode,
 	slug_ok:    bool,
+	timed:      bool,             // the submit writes timestamps (vk_profile.odin)
+	app_params: vk.DescriptorBufferInfo,   // the parameters of the frame's app draws (vk_app.odin)
+	app_full:   bool,             // the slot's app sets ran out (said once)
+	target:     int,              // the target drawn into (0: the frame), for the step its rendering ends
 }
 
 @(private)
@@ -112,6 +116,7 @@ vk_clear_frame :: proc(r: ^Renderer) {
 vk_frame_end :: proc(r: ^Renderer, vsync := true) {
 	defer vk_validation_flush()
 	v := &r.vk
+	if v.device != nil { vk_cache_tick(v) }
 	if r.lost || v.frame.image == 0 {   // (no frame: a capture asked of it ends here)
 		if r.capture.requested { r.capture.requested, r.capture.failed = false, true }
 		return
@@ -231,7 +236,8 @@ vk_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	partial := region && v.frame_ready && !damage_frame_reads_itself(f)
 	r.damage.have_region = partial
 	r.damage.skip_present = damage_skips_present(r, partial)
-	depth := r.depth_asked
+	// (a window's depth pass, as wgpu's: once its pipelines are made, by the device made early's thread; a frame never waits for them)
+	depth := r.depth_asked || (WGPU_WINDOW_DEPTH && v.surface != 0 && vk_depth_pipelines(r, v.view_format, false))
 	frame := depth && vk_ensure_depth(r, r.size) ? depth_plan_build(&r.depth, f) : f
 	if !depth { r.depth.active = false }
 	r.stats.opaque_insts = r.depth.opaque_count
@@ -245,6 +251,7 @@ vk_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	need := arena + align_up(max(inst_bytes, VK_EMPTY_TABLE_BYTES), VK_ALIGN) + 5 * VK_ALIGN
 	need += vk_table_bytes(v, len(frame.xforms), size_of(Xform_Data)) + vk_table_bytes(v, len(frame.clips), size_of(Clip_Data))
 	need += vk_table_bytes(v, len(frame.points), size_of([2]f32)) + vk_table_bytes(v, len(frame.grads), size_of([4]f32))
+	if len(frame.apps) > 0 { need += vk_table_bytes(v, len(frame.app_params), size_of([4]f32)) }
 	// the ring and a set of the slot's pool, both of one slot: a slot full of either is submitted, and the next one asked
 	set: vk.DescriptorSet
 	for attempt in 0 ..< 2 {
@@ -265,12 +272,14 @@ vk_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	cl, b_cl := vk_table(r, &s, raw_data(frame.clips), len(frame.clips), size_of(Clip_Data))
 	pt, b_pt := vk_table(r, &s, raw_data(frame.points), len(frame.points), size_of([2]f32))
 	gr, b_gr := vk_table(r, &s, raw_data(frame.grads), len(frame.grads), size_of([4]f32))
+	b_ap := 0
+	if len(frame.apps) > 0 { s.app_params, b_ap = vk_table(r, &s, raw_data(frame.app_params), len(frame.app_params), size_of([4]f32)) }
 	s.inst_base = vk_ring_take(r, max(inst_bytes, VK_EMPTY_TABLE_BYTES), VK_ALIGN)
 	if inst_bytes > 0 { runtime.mem_copy_non_overlapping(v.slots[v.cur].ring.mapped[s.inst_base:], raw_data(frame.insts), inst_bytes) }
 	s.arena_base, s.arena_size = vk_ring_take(r, arena, VK_ALIGN), arena
 	r.stats.insts_uploaded = len(frame.insts)
 	r.stats.inst_bytes = inst_bytes
-	r.stats.table_bytes = b_xf + b_cl + b_pt + b_gr
+	r.stats.table_bytes = b_xf + b_cl + b_pt + b_gr + b_ap
 
 	heap :: proc(r: ^Renderer, k: Heap_Kind) -> vk.DescriptorBufferInfo { return {buffer = r.heaps[k].vbuf.buffer, range = vk.DeviceSize(vk.WHOLE_SIZE)} }
 	globals := vk.DescriptorBufferInfo{buffer = s.ring, offset = vk.DeviceSize(s.arena_base), range = size_of(Globals)}
@@ -286,7 +295,9 @@ vk_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	vk.UpdateDescriptorSets(v.device, len(writes), raw_data(writes[:]), 0, nil)
 
 	s.cmd = vk_cmd(r)
+	if GPU_TIMING || r.gpu_timing || r.prof.on { vkprof_begin(r, s.cmd); s.timed = v.pf.slot >= 0 }
 	vk_generate_mips(r, &s)
+	if s.timed { vkprof_step(r, s.cmd, .Upload, 0, 0, 0, r.stats.upload_bytes) }
 	if partial { vk_clear_region(r) }
 	runtime.resize(&s.replay_off, len(frame.replays) + 1)
 	for &o in s.replay_off { o = ~u32(0) }
@@ -294,6 +305,7 @@ vk_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	s.slug_ok = int(frame.slug_curves) > 0 && int(frame.slug_bands) > 0 && !r.slug.failed
 	when USE_VULKAN { frame_walk(r, &s, frame, partial, frame_has_slug(frame)) }
 	vk_end_rendering(r, &s)
+	if s.timed { vkprof_end(r, s.cmd) }
 	r.stats.const_bytes = s.arena_used
 	r.stats.upload_bytes = r.stats.inst_bytes + r.stats.table_bytes + r.stats.const_bytes
 }
@@ -304,6 +316,7 @@ vk_end_rendering :: proc(r: ^Renderer, s: ^Vk_Submit) {
 	vk.CmdEndRendering(s.cmd)
 	s.rendering = false
 	r.vk.dirty = true
+	if s.timed { vkprof_step(r, s.cmd, s.target == 0 ? .Draw_Frame : .Draw_Layer, 0, 0, 0, 0) }
 }
 
 // Opens the rendering of `target` (0 = the frame, k = layers[k - 1]): its viewport, the Globals of the target in the arena.
@@ -372,6 +385,7 @@ walk_op :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, op: ^Op) -> (rebound
 walk_target :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, target: int, want_depth: bool) -> (ok: bool, size: [2]int, origin: [2]f32) {
 	vk_end_rendering(r, s)
 	ok, size, origin, s.cur_format, s.g_off = vk_begin_target(r, s, s.f, target, want_depth)
+	s.target = target
 	s.dual = f.subpixel && target == 0
 	s.bound_pipe = 0
 	s.bound_replay, s.bound_tex, s.bound_image, s.bound_backdrop = -1, -1, -1, -1
@@ -420,9 +434,8 @@ walk_bind :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch, mode: De
 	vk.CmdSetScissor(s.cmd, 0, 1, &scissor)
 }
 
-// No application shaders on this backend yet: their draws never come (create_app_shader refuses them).
 @(private)
-walk_draw_app :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch) {}
+walk_draw_app :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch) { vk_draw_app(r, s, b) }
 
 // `slug`: with the Slug pipeline (its runs are skipped when there are no glyph textures or shaders).
 @(private)
@@ -432,6 +445,12 @@ walk_draw :: proc(r: ^Renderer, s: ^Vk_Submit, slug: bool, first, count: int) {
 	if pipe == 0 { return }
 	if pipe != s.bound_pipe { s.bound_pipe = pipe; vk.CmdBindPipeline(s.cmd, .GRAPHICS, pipe) }
 	if slug { r.stats.slug_insts += count }
+	walk_draw_instances(r, s, first, count)
+}
+
+// Draws the instances [first, first + count) with the bound pipeline: of the retained heap, or of the frame's pages.
+@(private)
+walk_draw_instances :: proc(r: ^Renderer, s: ^Vk_Submit, first, count: int) {
 	if s.vb_retained {
 		r.stats.draw_calls += 1
 		vk.CmdDraw(s.cmd, QUAD_VERTICES, u32(count), 0, u32(first))
@@ -516,6 +535,7 @@ vk_run_op :: proc(r: ^Renderer, s: ^Vk_Submit, op: ^Op) {
 		vk.CmdBeginRendering(s.cmd, &info)
 		vk.CmdEndRendering(s.cmd)
 		v.dirty = true
+		if s.timed { vkprof_step(r, s.cmd, .Clear, td.w, td.h, td.w * td.h, td.w * td.h * texture_bpp(r, op.dst)) }
 	case .Copy:
 		if !valid(r, op.dst) { return }
 		src := v.frame.image
@@ -536,6 +556,7 @@ vk_run_op :: proc(r: ^Renderer, s: ^Vk_Submit, op: ^Op) {
 		region := vk.ImageCopy{srcSubresource = layer, srcOffset = {x0, y0, 0}, dstSubresource = layer, extent = {u32(x1 - x0), u32(y1 - y0), 1}}
 		vk.CmdCopyImage(s.cmd, src, .GENERAL, d.vk.image, .GENERAL, 1, &region)
 		v.dirty = true
+		if s.timed { px := int(x1 - x0) * int(y1 - y0); vkprof_step(r, s.cmd, .Copy, int(x1 - x0), int(y1 - y0), px, px * 2 * max(texture_bpp(r, op.dst), 4)) }
 	case .Pass:
 		vk_run_pass(r, s, &op.pass)
 	case .Mips:
@@ -588,6 +609,20 @@ vk_run_pass :: proc(r: ^Renderer, s: ^Vk_Submit, p: ^Pass) {
 	vk.CmdDraw(s.cmd, FULLSCREEN_VERTICES, 1, 0, 0)
 	vk.CmdEndRendering(s.cmd)
 	v.dirty = true
+	if s.timed {
+		kind: Gpu_Step
+		switch p.mode {
+		case .Color, .Lut: kind = .Color   // (both pointwise colour passes)
+		case .Blur, .Kawase_Down, .Kawase_Up: kind = .Blur
+		case .Downsample: kind = .Downsample
+		case .Shadow: kind = .Shadow
+		case .Mask: kind = .Mask
+		}
+		px := w * h
+		bytes := px * texture_bpp(r, p.dst.tex) + p.src.size.x * p.src.size.y * texture_bpp(r, p.src.tex)
+		if p.src2.tex != 0 { bytes += p.src2.size.x * p.src2.size.y * texture_bpp(r, p.src2.tex) }
+		vkprof_step(r, s.cmd, kind, w, h, px, bytes)
+	}
 }
 
 ////////////////////////////////
