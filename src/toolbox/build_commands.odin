@@ -8,6 +8,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import base "../base"
 import cli "../cli"
 
 // Where the tests' executables go, and the folder odin is given for the program's.
@@ -195,10 +196,25 @@ odin_is_pinned :: proc() -> bool {
 // in that order.
 program_test :: proc(o: Build_Options, names := "") -> bool {
 	if !program_prepare(o) { return false }
+	env := test_env()
 	for line in test_lines(o, names) {
-		if !run(line, {echo = true}) { return false }
+		if !run(line, {echo = true, env = env}) { return false }
 	}
 	return true
+}
+
+// The tests' environment: this process's, with Mesa's lavapipe as the Vulkan driver unless it is one already, as a
+// tool's program session has it (base.isolated_env). A machine with no graphics driver of its own (a server, a CI
+// runner) then draws the tests' windows, and a person's machine keeps its graphics card out of them. nil: as it is (no
+// lavapipe found, or another system).
+@(private)
+test_env :: proc() -> []string {
+	when ODIN_OS != .Linux { return nil }
+	given, _ := os.lookup_env("VK_DRIVER_FILES", context.temp_allocator)
+	if strings.contains(given, "lvp_icd") { return nil }   // (lavapipe's manifest already)
+	lvp, found := base.software_vulkan_driver()
+	if !found { return nil }
+	return env_with({"VK_ICD_FILENAMES"}, strings.concatenate({"VK_DRIVER_FILES=", lvp}, context.temp_allocator))
 }
 
 // Every step of check_steps for this system, in order; the first that fails ends it.
