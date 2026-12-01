@@ -85,19 +85,17 @@ wl_output_remove :: proc(name: u32) {
 	}
 }
 
-// An output's place on the desktop (logical) and its physical pixels per logical one. Without xdg-output: wl_output's
-// position and its mode divided by its integer scale.
+// An output's place on the desktop (logical). Without xdg-output: wl_output's position and its mode divided by its
+// integer scale. (Its scale: wl_output_scale_guess.)
 @(private)
-wl_output_info_place :: proc(o: ^Wl_Output_Info) -> (place: [4]int, scale: f32) {
+wl_output_info_place :: proc(o: ^Wl_Output_Info) -> [4]int {
+	if o.logical_size.x > 0 && o.logical_size.y > 0 {
+		return {int(o.logical_pos.x), int(o.logical_pos.y), int(o.logical_size.x), int(o.logical_size.y)}
+	}
 	px := o.mode
 	if o.transform & 1 != 0 { px = {px.y, px.x} }   // (a quarter turn: the screen is the mode on its side)
-	if o.logical_size.x > 0 && o.logical_size.y > 0 {
-		place = {int(o.logical_pos.x), int(o.logical_pos.y), int(o.logical_size.x), int(o.logical_size.y)}
-		scale = px.x > 0 ? f32(px.x) / f32(o.logical_size.x) : f32(max(o.scale, 1))
-		return
-	}
 	s := max(o.scale, 1)
-	return {int(o.position.x), int(o.position.y), int(px.x / s), int(px.y / s)}, f32(s)
+	return {int(o.position.x), int(o.position.y), int(px.x / s), int(px.y / s)}
 }
 
 @(private)
@@ -143,17 +141,17 @@ wl_open_overlay :: proc(w: ^Window, title: string, area: [4]int, keyboard: Overl
 
 	// the output, and the scale and size of the first picture until the compositor says them
 	places := make([][4]int, len(wlc.outputs), context.temp_allocator)
-	for o, i in wlc.outputs { places[i], _ = wl_output_info_place(o) }
+	for o, i in wlc.outputs { places[i] = wl_output_info_place(o) }
 	w.dpi_scale = f32(wlc.output_scale)
 	st.logical = {1, 1}
 	if i := overlay_output_index(places, area); i >= 0 {
 		o := wlc.outputs[i]
-		place, scale := wl_output_info_place(o)
+		place := wl_output_info_place(o)
 		st.overlay_output = o.name
 		st.logical = {max(place[2], 1), max(place[3], 1)}
 		// (a fractional scale needs the viewport: without it the buffer has the output's integer scale)
 		have_fractional := wlc.fractional_manager != nil && wlc.viewporter != nil
-		w.dpi_scale = have_fractional ? scale : f32(max(o.scale, 1))
+		w.dpi_scale = have_fractional ? wl_output_scale_guess(o) : f32(max(o.scale, 1))
 	}
 	if !wl_surface_make(w, st, role = true) { delete(st.title); free(st); w.wl = nil; return false }
 	append(&wlc.windows, w)

@@ -57,6 +57,7 @@ package platform
 @(private) WL_REGION_DESTROY :: 0
 @(private) WL_SURFACE_COMMIT :: 6
 @(private) WL_SURFACE_SET_BUFFER_SCALE :: 8
+@(private) WL_SURFACE_OFFSET :: 10   // (v5)
 @(private) WL_SEAT_GET_POINTER :: 0
 @(private) WL_SEAT_GET_KEYBOARD :: 1
 @(private) WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE :: 0

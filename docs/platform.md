@@ -319,8 +319,10 @@ done, user)` does that on the chores and calls `done(user, result)` at a later b
   ```
 - **DPI.** Windows is per-monitor (physical pixels, `dpi_scale` = dpi/96). Wayland is `wp_fractional_scale_v1` with `wp_viewporter`:
   the buffer has the scaled size, the surface the logical one; without them the `wl_output` integer scale. A window that
-  the compositor has given no fractional scale yet follows the integer scale. A window never shown has a surface with no
-  role, on no output: most compositors send its scale with the first configure, and the first show waits for it. X11 reads `Xft.dpi`.
+  the compositor has given no fractional scale yet takes the scale of the output it most likely appears on (its mode over
+  its logical size): the one the compositor named, else the one of the program's window under the pointer or with the
+  keyboard, else the last scale the compositor gave a window, else the output of most of its windows, else the first output's ([src/md/infrastructure/wayland-scale.md](../src/md/infrastructure/wayland-scale.md)).
+  The first show waits for the first configure, and applies what came with it. X11 reads `Xft.dpi`.
 - **Translucency.** `set_backdrop` is the Windows acrylic effect; on Linux a window is translucent when it was opened
   with an alpha surface (`render.init` `transparent`), which the compositor blends — there is no extra effect to turn
   on, so `set_backdrop` reports whether the window is translucent at all.

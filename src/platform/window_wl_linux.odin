@@ -69,6 +69,7 @@ Wl_Conn :: struct {
 	fd:         i32,
 	output_scale: i32,            // integer buffer scale from wl_output (1, 2...)
 	output_px:  [2]i32,           // the current output mode's pixel size (wl_output mode; 0 until one arrives)
+	last_preferred: u32,          // the last preferred_scale a window got (120ths; 0: none yet): a new window opens near it
 	xkb_ctx:    Xkb_Context,
 	xkb_keymap: Xkb_Keymap,
 	xkb_state:  Xkb_State,
@@ -164,7 +165,8 @@ Wl_Window_State :: struct {
 	attention_token:  Wl_Proxy,    // one with no serial, for the attention (taskbar_linux.odin)
 	wanted:      Show_State,       // maximized or full screen, asked while there was no role: the next role asks it once
 	minimize_wanted: bool,         // minimized, asked while there was no role: the next show asks it once its role is configured
-	scale_given: bool,             // a preferred_scale came: until then the scale follows the output's integer one
+	scale_given: bool,             // a preferred_scale came: until then the scale is wl_scale_guess's
+	buffer_scale_hint: i32,        // wl_surface.preferred_buffer_scale (v6; 0: none): it names the outputs of that scale
 	win:         ^Window,          // back pointer for the listeners
 	frame_cb:    Wl_Proxy,         // wl_surface.frame asked with the last picture, until the compositor says it showed it
 	frame_held:  bool,             // a picture waited for that word (wl_frame_shown_held): its coming asks for a repaint
@@ -293,7 +295,7 @@ Registry_Listener :: struct {
 @(private) registry_listener := Registry_Listener{registry_global, registry_global_remove}
 
 // The versions asked for (no more than the compositor has).
-@(private = "file") WL_COMPOSITOR_VERSION :: 4
+@(private = "file") WL_COMPOSITOR_VERSION :: 6   // (v6: wl_surface.preferred_buffer_scale; v5 moved attach's offset to wl_surface.offset)
 @(private = "file") WL_SEAT_VERSION :: 5
 @(private = "file") WL_DATA_DEVICE_MANAGER_VERSION :: 3
 @(private = "file") XDG_WM_BASE_VERSION :: 4
@@ -308,7 +310,9 @@ registry_global :: proc "c" (data: rawptr, registry: Wl_Proxy, name: u32, iface:
 		return wl.proxy_marshal_flags(wlc.registry, WL_REGISTRY_BIND, iface, v, 0, name, iface.name, v, nil)
 	}
 	switch s {
-	case "wl_compositor": wlc.compositor = bind(name, wl.compositor_interface, WL_COMPOSITOR_VERSION, version)
+	case "wl_compositor":
+		// (no more than the library knows: an event it has no entry for ends the connection)
+		wlc.compositor = bind(name, wl.compositor_interface, min(WL_COMPOSITOR_VERSION, u32(max(wl.compositor_interface.version, 1))), version)
 	case "wl_shm":        wlc.shm = bind(name, wl.shm_interface, 1, version)
 	case "wl_output":
 		// (each one, for an overlay's choice of output; the first one gives the scale of the windows)
@@ -386,27 +390,13 @@ output_mode :: proc "c" (data: rawptr, o: Wl_Proxy, flags: u32, w, h, refresh: i
 	if o == wlc.output { wlc.output_px = {w, h} }
 }
 // A change of an output is complete: the windows' rate is read again (any window may be on it; the reading is of
-// memory, no request). On the first output, a window without a fractional scale also follows its integer one. So does
-// a window with one that the compositor has given no scale yet: it sends one when the surface enters an output or gets
-// its role, not to a surface that was never shown.
+// memory, no request). A window the compositor has given no scale yet takes the new guess (wl_scale_guess reads every
+// output): a compositor may send its preferred scale only once the surface is on an output, after its first buffer.
 @(private)
 output_done :: proc "c" (data: rawptr, o: Wl_Proxy) {
 	context = wl_ctx_real()
 	for w in wlc.windows { w.display_stale = true }
-	if o != wlc.output { return }
-	for w in wlc.windows {
-		st := wl_state(w)
-		// (an overlay's scale is its own output's: wl_open_overlay, fractional_preferred)
-		if st.overlay || st.scale_given || w.dpi_scale == f32(wlc.output_scale) { continue }
-		w.dpi_scale = f32(wlc.output_scale)
-		// (a hidden window has no surface: wl_surface_make sets the buffer scale of the next one)
-		if st.surface != nil && st.viewport == nil {
-			wl.proxy_marshal_flags(st.surface, WL_SURFACE_SET_BUFFER_SCALE, nil, wl.proxy_get_version(st.surface), 0, wlc.output_scale)
-		}
-		wl_size_from_logical(w, st)
-		w.paint_requested = true
-		apply_cursor(w)
-	}
+	for w in wlc.windows { wl_scale_assume(w, wl_state(w)) }
 }
 @(private)
 output_scale_ev :: proc "c" (data: rawptr, o: Wl_Proxy, factor: i32) {
@@ -878,6 +868,88 @@ Fractional_Listener :: struct { preferred_scale: proc "c" (data: rawptr, f: Wl_P
 
 @(private = "file") FRACTIONAL_DENOMINATOR :: 120
 
+// The fractional scale an output most likely has: its mode's pixels over its logical size (zxdg_output_v1), rounded to the
+// protocol's 1/120. A compositor makes the logical size from that scale, and prefers it for a surface on the output.
+// Without xdg-output: its integer scale.
+@(private)
+wl_output_scale_guess :: proc(o: ^Wl_Output_Info) -> f32 {
+	px := o.mode
+	if o.transform & 1 != 0 { px = {px.y, px.x} }   // (a quarter turn: the logical size is already turned)
+	if px.x <= 0 || o.logical_size.x <= 0 { return f32(max(o.scale, 1)) }
+	n := (px.x * FRACTIONAL_DENOMINATOR + o.logical_size.x / 2) / o.logical_size.x
+	return f32(max(n, 1)) / FRACTIONAL_DENOMINATOR
+}
+
+@(private)
+wl_output_named :: proc(name: u32) -> ^Wl_Output_Info {
+	if name == 0 { return nil }
+	for o in wlc.outputs { if o.name == name { return o } }
+	return nil
+}
+
+// The scale of a window the compositor has given no preferred scale yet. Many compositors send it only once the surface
+// is on an output, after its first buffer: the first frame is drawn at this guess, and a wrong one shows the content at
+// one size, then at another. Without a viewport the buffer scale is an integer: the first output's, as before.
+// The output, from the strongest sign to the weakest: the one the compositor named (an enter, or the integer preferred
+// buffer scale of wl_surface v6, when it fits one scale); the one of the program's window under the pointer, then with the
+// keyboard (a compositor opens a window where the focus is); the last scale the compositor preferred for a window (a
+// second window opens beside the first); the outputs' one scale; the most common among the program's windows; the first
+// output's.
+@(private)
+wl_scale_guess :: proc(w: ^Window, st: ^Wl_Window_State) -> f32 {
+	if wlc.fractional_manager == nil || wlc.viewporter == nil { return f32(max(wlc.output_scale, 1)) }
+	if o := wl_output_named(st.output); o != nil { return wl_output_scale_guess(o) }
+	if st.buffer_scale_hint > 0 {
+		k, n, same := f32(0), 0, true
+		for o in wlc.outputs {
+			if o.scale != st.buffer_scale_hint { continue }
+			g := wl_output_scale_guess(o)
+			if n > 0 && g != k { same = false }
+			k, n = g, n + 1
+		}
+		if n > 0 && same { return k }
+	}
+	for f in ([2]^Window{wlc.pointer_focus, wlc.keyboard_focus}) {
+		if f == nil || f == w { continue }
+		if fs := wl_state(f); fs != nil && !fs.overlay {
+			if o := wl_output_named(fs.output); o != nil { return wl_output_scale_guess(o) }
+		}
+	}
+	if wlc.last_preferred > 0 { return f32(wlc.last_preferred) / FRACTIONAL_DENOMINATOR }
+	first := f32(max(wlc.output_scale, 1))
+	for o in wlc.outputs { if o.proxy == wlc.output { first = wl_output_scale_guess(o) } }
+	// (outputs of different scales and no sign: the scale most of the program's windows are on; a tie, the first output's)
+	best, best_count := first, 0
+	for o in wlc.outputs {
+		k := wl_output_scale_guess(o)
+		count := 0
+		for other in wlc.windows {
+			os := wl_state(other)
+			if other == w || os == nil || os.overlay { continue }
+			if on := wl_output_named(os.output); on != nil && wl_output_scale_guess(on) == k { count += 1 }
+		}
+		if count > best_count || (count == best_count && count > 0 && k == first) { best, best_count = k, count }
+	}
+	return best
+}
+
+// A window the compositor has given no scale yet takes the guess of now (wl_scale_guess). An overlay's scale is its own
+// output's (wl_open_overlay).
+@(private)
+wl_scale_assume :: proc(w: ^Window, st: ^Wl_Window_State) {
+	if st == nil || st.overlay || st.scale_given { return }
+	k := wl_scale_guess(w, st)
+	if k == w.dpi_scale { return }
+	w.dpi_scale = k
+	// (a hidden window has no surface: wl_surface_make sets the buffer scale of the next one)
+	if st.surface != nil && st.viewport == nil {
+		wl.proxy_marshal_flags(st.surface, WL_SURFACE_SET_BUFFER_SCALE, nil, wl.proxy_get_version(st.surface), 0, i32(k))
+	}
+	wl_size_from_logical(w, st)
+	w.paint_requested = true
+	apply_cursor(w)
+}
+
 @(private)
 fractional_preferred :: proc "c" (data: rawptr, f: Wl_Proxy, scale: u32) {
 	context = wl_ctx_real()
@@ -885,6 +957,7 @@ fractional_preferred :: proc "c" (data: rawptr, f: Wl_Proxy, scale: u32) {
 	if st == nil || st.win == nil || scale == 0 { return }
 	w := st.win
 	st.scale_given = true
+	if !st.overlay { wlc.last_preferred = scale }   // (an overlay is on the output it chose, not where windows open)
 	k := f32(scale) / FRACTIONAL_DENOMINATOR
 	if k == w.dpi_scale { return }
 	w.dpi_scale = k
@@ -901,7 +974,8 @@ wl_open :: proc(w: ^Window, title: string, size: [2]int, transparent: bool) -> b
 	st.transparent = transparent
 	st.title = strings.clone(title)
 	w.wl = st
-	w.dpi_scale = f32(wlc.output_scale)
+	// (the compositor's preferred scale may come only after the first buffer: the first frame is drawn at the best guess)
+	w.dpi_scale = wl_scale_guess(w, st)
 
 	st.logical = {max(size.x, 1), max(size.y, 1)}
 	st.floating = st.logical
@@ -926,7 +1000,7 @@ wl_open :: proc(w: ^Window, title: string, size: [2]int, transparent: bool) -> b
 // again (wl_hide destroyed them).
 @(private)
 wl_surface_make :: proc(w: ^Window, st: ^Wl_Window_State, role: bool) -> bool {
-	st.presented, st.output = false, 0
+	st.presented, st.output, st.buffer_scale_hint = false, 0, 0
 	st.entered = {}
 	w.display_stale = true   // (a new surface is on no output until its enter)
 	st.surface = wl.proxy_marshal_flags(wlc.compositor, WL_COMPOSITOR_CREATE_SURFACE, wl.surface_interface, wl.proxy_get_version(wlc.compositor), 0, nil)
@@ -991,6 +1065,8 @@ wl_surface_enter :: proc "c" (data: rawptr, s: Wl_Proxy, output: Wl_Proxy) {
 		// (the rate of the window is that of its outputs: the next frame reads it, the pacer replans)
 		if st.win != nil { st.win.display_stale = true }
 	}
+	// (where the surface is: the best guess of its scale, until the compositor says its own)
+	if st.win != nil { wl_scale_assume(st.win, st) }
 }
 @(private)
 wl_surface_leave :: proc "c" (data: rawptr, s: Wl_Proxy, output: Wl_Proxy) {
@@ -1032,8 +1108,16 @@ wl_window_refresh_mhz :: proc(w: ^Window) -> i32 {
 	for o in wlc.outputs { if o.proxy == wlc.output { return o.refresh_mhz } }
 	return 0
 }
-// (the scale comes from wp_fractional_scale; the transform is the output's)
-@(private) wl_surface_buffer_scale :: proc "c" (data: rawptr, s: Wl_Proxy, factor: i32) {}
+// (the scale comes from wp_fractional_scale. Its integer one can come first, before any enter: it tells which outputs the
+// surface is on, and so the guess. The transform is the output's)
+@(private)
+wl_surface_buffer_scale :: proc "c" (data: rawptr, s: Wl_Proxy, factor: i32) {
+	context = wl_ctx_real()
+	st := (^Wl_Window_State)(data)
+	if st == nil || factor <= 0 { return }
+	st.buffer_scale_hint = factor
+	if st.win != nil { wl_scale_assume(st.win, st) }
+}
 @(private) wl_surface_buffer_transform :: proc "c" (data: rawptr, s: Wl_Proxy, transform: u32) {}
 
 // The name of the output the window is on ("" when the compositor has not said).

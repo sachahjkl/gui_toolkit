@@ -327,7 +327,14 @@ wl_drag_start :: proc(w: ^Window, data: Drag_Data, allowed: Drop_Effects, image:
 	wl.proxy_marshal_flags(wlc.data_device, WL_DATA_DEVICE_START_DRAG, nil, wl.proxy_get_version(wlc.data_device), 0,
 		src, st.surface, icon, wlc.button_serial)
 	if icon != nil {
-		wl.proxy_marshal_flags(icon, WL_SURFACE_ATTACH, nil, wl.proxy_get_version(icon), 0, icon_buffer, i32(-icon_offset.x), i32(-icon_offset.y))
+		// (from wl_surface v5 an offset in attach is a protocol error: wl_surface.offset says it)
+		v := wl.proxy_get_version(icon)
+		if v >= 5 {
+			wl.proxy_marshal_flags(icon, WL_SURFACE_ATTACH, nil, v, 0, icon_buffer, i32(0), i32(0))
+			wl.proxy_marshal_flags(icon, WL_SURFACE_OFFSET, nil, v, 0, i32(-icon_offset.x), i32(-icon_offset.y))
+		} else {
+			wl.proxy_marshal_flags(icon, WL_SURFACE_ATTACH, nil, v, 0, icon_buffer, i32(-icon_offset.x), i32(-icon_offset.y))
+		}
 		wl.proxy_marshal_flags(icon, WL_SURFACE_COMMIT, nil, wl.proxy_get_version(icon), 0)
 	}
 	wl.display_flush(wlc.display)
