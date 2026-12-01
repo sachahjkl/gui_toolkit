@@ -139,7 +139,7 @@ vk_frame_end :: proc(r: ^Renderer, vsync := true) {
 		return
 	}
 	r.present.last_damage = present_damage_for(r, pc.allow_tearing)
-	vk_copy_to_swap(r)
+	vk_draw_to_swap(r)
 	k := v.acquire_sem
 	v.acquire_serial[k] = v.serial
 	v.swap_serial = v.serial

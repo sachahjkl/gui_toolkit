@@ -122,7 +122,7 @@ Vk_State :: struct {
 	s_atlas, s_img, s_wrap: vk.Sampler,
 	dsl_tables, dsl_textures, dsl_fx, dsl_mip: vk.DescriptorSetLayout,
 	pl_main, pl_fx, pl_mip: vk.PipelineLayout,
-	pipes, slug_pipes, fx_pipes, mip_pipes: [dynamic]Vk_Pipe,
+	pipes, slug_pipes, fx_pipes, mip_pipes, copy_pipes: [dynamic]Vk_Pipe,
 	dummy_r8, dummy_rgba, dummy_curves, dummy_bands: Vk_Texture,
 	using window:  Vk_Window,    // the window drawn to (an offscreen renderer's: its image alone)
 	backings:      [dynamic]^Vk_Window,   // the other windows' (Surface.vk_backing): their swap chains are this device's
@@ -139,7 +139,7 @@ Vk_State :: struct {
 
 // What is one window's: Vk_State has the one drawn to, a Surface one set aside (vk_window.odin), exchanged whole as Wgpu_Window is.
 // Every window draws into its own frame image, kept from frame to frame (partial redraw draws a region into it in place); frame_end
-// copies it into the image the swap chain gives, and presents that. An offscreen renderer has the frame image alone.
+// draws it into the image the swap chain gives, and presents that. An offscreen renderer has the frame image alone.
 Vk_Window :: struct {
 	frame:         Vk_Texture,   // the frame, in the format it is drawn in (view_format)
 	frame_ready:   bool,         // it holds the last frame whole: a frame of a region can draw into it in place (partial redraw)
@@ -157,6 +157,7 @@ Vk_Window :: struct {
 	swap_extent:   [2]int,
 	presented_rects: int,        // the rectangles the last present named (0: the whole image): present_rects_sent
 	images:        [VK_MAX_SWAP_IMAGES]vk.Image,
+	views:         [VK_MAX_SWAP_IMAGES]vk.ImageView,   // a render target view of each, in swap_format: frame_end draws the frame there
 	image_count:   int,
 	present_sems:  [VK_MAX_SWAP_IMAGES]vk.Semaphore,   // one per image: what its present waits for
 	acquire_sems:  [VK_ACQUIRE_SEMAPHORES]vk.Semaphore, // in turn: what an acquire signals, the frame's submit waits for
@@ -216,6 +217,8 @@ vk_library_name :: proc() -> string {
 vk_debug_callback :: proc "system" (severity: vk.DebugUtilsMessageSeverityFlagsEXT, types: vk.DebugUtilsMessageTypeFlagsEXT, data: ^vk.DebugUtilsMessengerCallbackDataEXT, user: rawptr) -> b32 {
 	context = runtime.default_context()
 	if .ERROR not_in severity && .WARNING not_in severity { return false }
+	// (the loader's own notes come through the same messenger: a layer it was told to leave out is no validation message)
+	if data != nil && data.pMessageIdName != nil && string(data.pMessageIdName) == "Loader Message" { return false }
 	message := data != nil && data.pMessage != nil ? string(data.pMessage) : "(no message)"
 	fmt.eprintfln("render: vulkan validation (%v): %s", severity, message)
 	if vk_said.count == 0 { vk_said.first_len = copy(vk_said.first[:], message) }
@@ -430,6 +433,7 @@ vk_create_device :: proc(r: ^Renderer, warp: bool) -> bool {
 	v.adapter_name_len = copy(v.adapter_name[:], string(cstring(&props.deviceName[0])))
 	v.cpu_adapter = props.deviceType == .CPU
 	r.warp = v.cpu_adapter
+	if render_trace() { fmt.eprintfln("render: vulkan: device %s (%v, driver %x)", string(cstring(&props.deviceName[0])), props.deviceType, props.driverVersion) }
 	v.max_tex = int(props.limits.maxImageDimension2D)
 	v.max_storage = int(props.limits.maxStorageBufferRange)
 	if int(props.limits.minUniformBufferOffsetAlignment) > VK_ALIGN || int(props.limits.minStorageBufferOffsetAlignment) > VK_ALIGN {
@@ -754,7 +758,7 @@ vk_flush :: proc(r: ^Renderer, wait := false) {
 	vk_garbage_collect(&r.vk)
 }
 
-// Submits the open command buffer with the slot's fence: after `wait_sem` (an acquired image; its stage the copy into it), and
+// Submits the open command buffer with the slot's fence: after `wait_sem` (an acquired image; its stage the drawing into it), and
 // signalling `signal_sem` (what a present waits for). The slot stays current: vk_advance moves on.
 @(private)
 vk_submit :: proc(r: ^Renderer, wait_sem: vk.Semaphore = 0, signal_sem: vk.Semaphore = 0) {
@@ -773,7 +777,7 @@ vk_submit :: proc(r: ^Renderer, wait_sem: vk.Semaphore = 0, signal_sem: vk.Semap
 	v.open = false
 	if r.lost { return }
 	cmd := vk.CommandBufferSubmitInfo{sType = .COMMAND_BUFFER_SUBMIT_INFO, commandBuffer = s.cmd}
-	waits := vk.SemaphoreSubmitInfo{sType = .SEMAPHORE_SUBMIT_INFO, semaphore = wait_sem, stageMask = {.ALL_TRANSFER}}
+	waits := vk.SemaphoreSubmitInfo{sType = .SEMAPHORE_SUBMIT_INFO, semaphore = wait_sem, stageMask = {.COLOR_ATTACHMENT_OUTPUT}}
 	signals := vk.SemaphoreSubmitInfo{sType = .SEMAPHORE_SUBMIT_INFO, semaphore = signal_sem, stageMask = {.ALL_COMMANDS}}
 	submit := vk.SubmitInfo2{
 		sType = .SUBMIT_INFO_2, commandBufferInfoCount = 1, pCommandBufferInfos = &cmd,
@@ -1348,6 +1352,18 @@ vk_mip_pipeline :: proc(r: ^Renderer, format: vk.Format) -> vk.Pipeline {
 	return key.pipe
 }
 
+// The full-screen triangle that copies a texture 1:1 into a target of `format` (the frame into a swap chain image: vk_draw_to_swap).
+@(private)
+vk_copy_pipeline :: proc(r: ^Renderer, format: vk.Format) -> vk.Pipeline {
+	v := &r.vk
+	key := Vk_Pipe{format = format}
+	if p := vk_pipe_find(v.copy_pipes[:], key); p != 0 { return p }
+	blend := vk.PipelineColorBlendAttachmentState{colorWriteMask = {.R, .G, .B, .A}}
+	key.pipe = vk_pipeline_create(r, v.pl_mip, v.modules[.Mip], "vs_mip", "ps_copy", format, false, blend)
+	if key.pipe != 0 { append(&v.copy_pipes, key) }
+	return key.pipe
+}
+
 // A D32 depth image of `size` for the depth pass of the frame.
 @(private)
 vk_ensure_depth :: proc(r: ^Renderer, size: [2]int) -> bool {
@@ -1414,7 +1430,7 @@ vk_release_device :: proc(v: ^Vk_State, textures: []Texture_Data) -> (window: Vk
 		for b in v.backings { vk_window_release_device_objects(v, b) }
 		vk_garbage_collect(v, all = true)
 		for t in ([?]^Vk_Texture{&v.depth, &v.dummy_r8, &v.dummy_rgba, &v.dummy_curves, &v.dummy_bands}) { vk_texture_free(v, t) }
-		for list in ([?]^[dynamic]Vk_Pipe{&v.pipes, &v.slug_pipes, &v.fx_pipes, &v.mip_pipes}) {
+		for list in ([?]^[dynamic]Vk_Pipe{&v.pipes, &v.slug_pipes, &v.fx_pipes, &v.mip_pipes, &v.copy_pipes}) {
 			for p in list { vk.DestroyPipeline(v.device, p.pipe, nil) }
 		}
 		for m in v.modules { if m != 0 { vk.DestroyShaderModule(v.device, m, nil) } }
@@ -1431,7 +1447,7 @@ vk_release_device :: proc(v: ^Vk_State, textures: []Texture_Data) -> (window: Vk
 	}
 	delete(v.garbage)
 	delete(v.retired)
-	delete(v.pipes); delete(v.slug_pipes); delete(v.fx_pipes); delete(v.mip_pipes)
+	delete(v.pipes); delete(v.slug_pipes); delete(v.fx_pipes); delete(v.mip_pipes); delete(v.copy_pipes)
 	window, backings = v.window, v.backings
 	v^ = {}
 	return

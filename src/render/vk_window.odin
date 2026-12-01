@@ -8,11 +8,14 @@ import "../platform"
 // Vulkan windows (step 2 of src/md/infrastructure/gpu-backends.md): a surface from the window's neutral handles
 // (vk_surface_from_handles, Wayland or XCB), a swap chain on it, and a frame image of the window's own.
 //
-//   * Every frame is drawn into the frame image, as an offscreen renderer's is; frame_end copies it whole into the image the
-//     swap chain gave (UNDEFINED -> TRANSFER_DST -> PRESENT_SRC) and presents it. The frame image keeps the last frame, so a
-//     frame of a region draws that region alone; the present then names it (VK_KHR_incremental_present), and the compositor
-//     composes only it. A copy costs the GPU a pass over the frame; buffer age would spare it, at the price of a region per
-//     image of the swap chain.
+//   * Every frame is drawn into the frame image, as an offscreen renderer's is; frame_end draws it whole into the image the
+//     swap chain gave (UNDEFINED -> COLOR_ATTACHMENT -> PRESENT_SRC), a full-screen triangle that loads each texel, and presents
+//     it. Not vkCmdCopyImage into a TRANSFER_DST swap chain: on NVIDIA's Wayland driver that copy faulted the GPU (Xid 13, an
+//     MMU fault in a shader) after a frame image of a larger size was freed, though the copy named only the new one and
+//     validation was silent (gpu-backends.md). The swap chain has the frame's format, so the texel loaded is the texel stored.
+//     The frame image keeps the last frame, so a frame of a region draws that region alone; the present then names it
+//     (VK_KHR_incremental_present), and the compositor composes only it. The pass costs the GPU a read of the frame; buffer
+//     age would spare it, at the price of a region per image of the swap chain.
 //   * The image is acquired at frame_begin (wait_for_frame), before the frame reads its input: in FIFO the acquire is what
 //     paces the frames. An image a frame did not present (a region of nothing) stays acquired for the next one.
 //   * An acquire signals one semaphore of a ring (acquire_sems), the frame's submit waits for it and signals the image's
@@ -28,6 +31,7 @@ import "../platform"
 Vk_Retired :: struct {
 	swapchain: vk.SwapchainKHR,
 	sems:      [VK_MAX_SWAP_IMAGES + VK_ACQUIRE_SEMAPHORES]vk.Semaphore,
+	views:     [VK_MAX_SWAP_IMAGES]vk.ImageView,   // (a submit of `serial` may still draw into them)
 	fences:    [VK_MAX_SWAP_IMAGES]vk.Fence,
 	used:      [VK_MAX_SWAP_IMAGES]bool,   // its fence was given to a present
 	serial:    u64,                        // the last submit that waited for or signalled its semaphores
@@ -163,7 +167,7 @@ vk_window_formats :: proc(r: ^Renderer) -> string {
 	v := &r.vk
 	caps: vk.SurfaceCapabilitiesKHR
 	if vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(v.physical, v.surface, &caps) != .SUCCESS { return "the surface says nothing of itself" }
-	if .TRANSFER_DST not_in caps.supportedUsageFlags { return "the surface's images cannot be copied into" }
+	if .COLOR_ATTACHMENT not_in caps.supportedUsageFlags { return "the surface's images cannot be drawn into" }
 	count: u32
 	vk.GetPhysicalDeviceSurfaceFormatsKHR(v.physical, v.surface, &count, nil)
 	formats := make([]vk.SurfaceFormatKHR, count, context.temp_allocator)
@@ -191,10 +195,10 @@ vk_window_formats :: proc(r: ^Renderer) -> string {
 		v.swap_format, v.swap_color = half.format, half.colorSpace
 		return ""
 	}
-	for f in ([?]vk.Format{.B8G8R8A8_UNORM, .B8G8R8A8_SRGB}) {
-		if sf, ok := has(formats, f); ok { v.swap_format, v.swap_color = sf.format, sf.colorSpace; return "" }
-	}
-	return "the surface offers no BGRA8 format"
+	// (the frame's own format: vk_draw_to_swap loads a texel and stores it, decoded and encoded the same way, so the bytes the
+	// compositor gets are the frame's)
+	if sf, ok := has(formats, v.view_format); ok { v.swap_format, v.swap_color = sf.format, sf.colorSpace; return "" }
+	return fmt.tprintf("the surface offers no %v", v.view_format)
 }
 
 // The present mode the preferences ask for (as wgpu_pick_present_mode): no wait, a mailbox or tearing when offered; vsync, FIFO;
@@ -234,7 +238,7 @@ vk_swapchain_make :: proc(r: ^Renderer) -> bool {
 	info := vk.SwapchainCreateInfoKHR{
 		sType = .SWAPCHAIN_CREATE_INFO_KHR, surface = v.surface, minImageCount = count,
 		imageFormat = v.swap_format, imageColorSpace = v.swap_color, imageExtent = extent, imageArrayLayers = 1,
-		imageUsage = {.COLOR_ATTACHMENT, .TRANSFER_DST}, imageSharingMode = .EXCLUSIVE,
+		imageUsage = {.COLOR_ATTACHMENT}, imageSharingMode = .EXCLUSIVE,
 		preTransform = caps.currentTransform, compositeAlpha = alpha, presentMode = mode, clipped = true, oldSwapchain = old,
 	}
 	swapchain: vk.SwapchainKHR
@@ -252,6 +256,7 @@ vk_swapchain_make :: proc(r: ^Renderer) -> bool {
 	n = min(n, VK_MAX_SWAP_IMAGES)
 	vk.GetSwapchainImagesKHR(v.device, swapchain, &n, &v.images[0])
 	v.image_count = int(n)
+	for i in 0 ..< v.image_count { v.views[i] = vk_view_make(v, v.images[i], v.swap_format, 0, 1) }
 	sem := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
 	for i in 0 ..< v.image_count { vk.CreateSemaphore(v.device, &sem, nil, &v.present_sems[i]) }
 	for i in 0 ..< VK_ACQUIRE_SEMAPHORES { vk.CreateSemaphore(v.device, &sem, nil, &v.acquire_sems[i]) }
@@ -271,7 +276,7 @@ vk_swapchain_make :: proc(r: ^Renderer) -> bool {
 @(private)
 vk_swapchain_retire :: proc(v: ^Vk_State, w: ^Vk_Window) {
 	if w.swapchain != 0 {
-		ret := Vk_Retired{swapchain = w.swapchain, serial = w.swap_serial, presents = v.presents, fences = w.present_fences, used = w.fence_used}
+		ret := Vk_Retired{swapchain = w.swapchain, serial = w.swap_serial, presents = v.presents, views = w.views, fences = w.present_fences, used = w.fence_used}
 		n := 0
 		for s in w.present_sems { if s != 0 { ret.sems[n] = s; n += 1 } }
 		for s in w.acquire_sems { if s != 0 { ret.sems[n] = s; n += 1 } }
@@ -281,9 +286,10 @@ vk_swapchain_retire :: proc(v: ^Vk_State, w: ^Vk_Window) {
 		for s in w.present_sems { if s != 0 { vk.DestroySemaphore(v.device, s, nil) } }
 		for s in w.acquire_sems { if s != 0 { vk.DestroySemaphore(v.device, s, nil) } }
 		for f in w.present_fences { if f != 0 { vk.DestroyFence(v.device, f, nil) } }
+		for view in w.views { if view != 0 { vk.DestroyImageView(v.device, view, nil) } }
 	}
 	w.swapchain = 0
-	w.present_sems, w.acquire_sems, w.present_fences, w.fence_used = {}, {}, {}, {}
+	w.present_sems, w.acquire_sems, w.present_fences, w.fence_used, w.views = {}, {}, {}, {}, {}
 	w.image_count, w.acquired = 0, false
 	w.stale = true
 }
@@ -319,6 +325,7 @@ vk_retired_collect :: proc(v: ^Vk_State, all := false) {
 		}
 		for s in ret.sems { if s != 0 { vk.DestroySemaphore(v.device, s, nil) } }
 		for f in ret.fences { if f != 0 { vk.DestroyFence(v.device, f, nil) } }
+		for view in ret.views { if view != 0 { vk.DestroyImageView(v.device, view, nil) } }
 		vk.DestroySwapchainKHR(v.device, ret.swapchain, nil)
 		unordered_remove(&v.retired, i)
 	}
@@ -333,6 +340,7 @@ vk_swapchain_release :: proc(device: vk.Device, w: ^Vk_Window) {
 	w.fence_used = {}
 	for &s in w.present_sems { if s != 0 { vk.DestroySemaphore(device, s, nil); s = 0 } }
 	for &s in w.acquire_sems { if s != 0 { vk.DestroySemaphore(device, s, nil); s = 0 } }
+	for &view in w.views { if view != 0 { vk.DestroyImageView(device, view, nil); view = 0 } }
 	if w.swapchain != 0 { vk.DestroySwapchainKHR(device, w.swapchain, nil); w.swapchain = 0 }
 	w.image_count, w.acquired = 0, false
 	w.stale = true
@@ -370,31 +378,46 @@ vk_acquire :: proc(r: ^Renderer) -> bool {
 	return false
 }
 
-// Records the copy of the frame into the acquired image, which then goes to the presentation engine.
+// Records the drawing of the frame into the acquired image, which then goes to the presentation engine: a full-screen triangle
+// that loads each texel of the frame (mip.wgsl's ps_copy). Texels past the frame (an image larger than it) load as zero.
 @(private)
-vk_copy_to_swap :: proc(r: ^Renderer) {
+vk_draw_to_swap :: proc(r: ^Renderer) {
 	v := &r.vk
 	vk_barrier(r)
 	cmd := vk_cmd(r)
 	image := v.images[v.image]
 	range := vk.ImageSubresourceRange{aspectMask = {.COLOR}, levelCount = 1, layerCount = 1}
 	// (from the stage the acquire's semaphore is waited at: the transition comes after the presentation engine let the image go)
-	to_dst := vk.ImageMemoryBarrier2{
+	to_target := vk.ImageMemoryBarrier2{
 		sType = .IMAGE_MEMORY_BARRIER_2,
-		srcStageMask = {.ALL_TRANSFER}, dstStageMask = {.ALL_TRANSFER}, dstAccessMask = {.TRANSFER_WRITE},
-		oldLayout = .UNDEFINED, newLayout = .TRANSFER_DST_OPTIMAL,
+		srcStageMask = {.COLOR_ATTACHMENT_OUTPUT}, dstStageMask = {.COLOR_ATTACHMENT_OUTPUT}, dstAccessMask = {.COLOR_ATTACHMENT_WRITE},
+		oldLayout = .UNDEFINED, newLayout = .COLOR_ATTACHMENT_OPTIMAL,
 		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, image = image, subresourceRange = range,
 	}
-	dep := vk.DependencyInfo{sType = .DEPENDENCY_INFO, imageMemoryBarrierCount = 1, pImageMemoryBarriers = &to_dst}
+	dep := vk.DependencyInfo{sType = .DEPENDENCY_INFO, imageMemoryBarrierCount = 1, pImageMemoryBarriers = &to_target}
 	vk.CmdPipelineBarrier2(cmd, &dep)
-	w, h := min(r.size.x, v.swap_extent.x), min(r.size.y, v.swap_extent.y)
-	layer := vk.ImageSubresourceLayers{aspectMask = {.COLOR}, layerCount = 1}
-	region := vk.ImageCopy{srcSubresource = layer, dstSubresource = layer, extent = {u32(max(w, 1)), u32(max(h, 1)), 1}}
-	if w > 0 && h > 0 { vk.CmdCopyImage(cmd, v.frame.image, .GENERAL, image, .TRANSFER_DST_OPTIMAL, 1, &region) }
+	pipe := vk_copy_pipeline(r, v.swap_format)
+	view := v.views[v.image]
+	if pipe != 0 && view != 0 && v.frame.view != 0 {
+		extent := vk.Extent2D{u32(v.swap_extent.x), u32(v.swap_extent.y)}
+		att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = view, imageLayout = .COLOR_ATTACHMENT_OPTIMAL, loadOp = .DONT_CARE, storeOp = .STORE}
+		info := vk.RenderingInfo{sType = .RENDERING_INFO, renderArea = {extent = extent}, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &att}
+		vk.CmdBeginRendering(cmd, &info)
+		vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
+		src := vk.DescriptorImageInfo{imageView = v.frame.view, imageLayout = .GENERAL}
+		write := vk_image_write(0, &src)
+		vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, v.pl_mip, 0, 1, &write)
+		viewport := vk.Viewport{width = f32(extent.width), height = f32(extent.height), maxDepth = 1}
+		scissor := vk.Rect2D{extent = extent}
+		vk.CmdSetViewport(cmd, 0, 1, &viewport)
+		vk.CmdSetScissor(cmd, 0, 1, &scissor)
+		vk.CmdDraw(cmd, FULLSCREEN_VERTICES, 1, 0, 0)
+		vk.CmdEndRendering(cmd)
+	}
 	to_present := vk.ImageMemoryBarrier2{
 		sType = .IMAGE_MEMORY_BARRIER_2,
-		srcStageMask = {.ALL_TRANSFER}, srcAccessMask = {.TRANSFER_WRITE}, dstStageMask = {.ALL_COMMANDS},
-		oldLayout = .TRANSFER_DST_OPTIMAL, newLayout = .PRESENT_SRC_KHR,
+		srcStageMask = {.COLOR_ATTACHMENT_OUTPUT}, srcAccessMask = {.COLOR_ATTACHMENT_WRITE}, dstStageMask = {.ALL_COMMANDS},
+		oldLayout = .COLOR_ATTACHMENT_OPTIMAL, newLayout = .PRESENT_SRC_KHR,
 		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, image = image, subresourceRange = range,
 	}
 	dep.pImageMemoryBarriers = &to_present

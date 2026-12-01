@@ -84,10 +84,20 @@ leave open:
 
 `vk_window.odin` and `vk_surface_linux.odin`: Linux's windows, Wayland and X11 (XCB).
 
-- **A window draws into a frame image of its own, kept from frame to frame**, as an offscreen renderer does; `frame_end` copies
+- **A window draws into a frame image of its own, kept from frame to frame**, as an offscreen renderer does; `frame_end` draws
   it into the image the swap chain gives and presents that. Partial redraw, capture and read-back are then one path for both,
-  and a frame of a region rasterizes the region alone. The copy costs the GPU a pass over the frame each present; buffer age
+  and a frame of a region rasterizes the region alone. The pass costs the GPU a read of the frame each present; buffer age
   (drawing the union of the regions an image missed) would spare it, at the price of a region per image of the swap chain.
+- **The frame goes into the swap chain image by a draw, never by a transfer**: a full-screen triangle that loads each texel
+  (`mip.wgsl`'s `ps_copy`, which wgpu uses for the same reason), into a render target view of the image. The swap chain has the
+  frame's own format, so the texel loaded is the texel stored, and its images are render targets only. Refused:
+  `vkCmdCopyImage` into a `TRANSFER_DST` swap chain. On NVIDIA (595.71, RTX 4070 SUPER, ShojiWM on DRM), a resize that shrank
+  the window faulted the GPU within about ten swap chains: Xid 13, an MMU fault in a shader warp (earlier builds showed Xid
+  109, a context switch timeout, then a lost device). Validation, synchronization validation and GPU-assisted validation were
+  silent; robust buffer and image access changed nothing. Keeping every freed frame image alive stopped the fault, keeping any
+  other freed object did not; the copy named only the new frame image. The cause found is that pair; the mechanism inside the
+  driver is a guess: its copy (a shader, the frame being sRGB and the swap chain UNORM) reads the freed image. With the draw, the same automated drag ran 616 swap chains six times over
+  without one Xid.
 - **The present names the region** (`VK_KHR_incremental_present` when the device offers it): the compositor composes only it.
 - **The image is acquired at `frame_begin`**, before the frame reads its input: in FIFO the acquire paces the frames. An image a
   frame does not present (a region of nothing) stays acquired for the next one.
