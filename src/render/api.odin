@@ -326,6 +326,8 @@ frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
 	when CPU_FIRST {
 		// (the stage draws one frame, and one more at each size the window gets meanwhile; the next one ends it, and is
 		// drawn on the GPU when the device came)
+		// (a rest ends here, on a device; none came: the frame draws nothing, and the next tries again)
+		if r.cpu.resting && !cpu_stage_end(r) { return }
 		another_size := r.size != r.cpu.drawn && r.cpu.frames < CPU_STAGE_FRAMES_MAX
 		if r.cpu.active && (r.cpu.frames == 0 || another_size || !cpu_stage_end(r)) {
 			cpu_frame_begin(r, clear)
@@ -368,6 +370,7 @@ frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	defer readback_frame_done(f)
 	when CPU_FIRST {
 		if r.cpu.active {
+			if r.cpu.resting { return }
 			t0 := time.tick_now()
 			r.cpu.exact = cpu_raster_frame(r, f)
 			r.cpu.raster_ms = time.duration_milliseconds(time.tick_since(t0))
@@ -386,7 +389,7 @@ frame_end :: proc(r: ^Renderer, vsync := true) {
 	r.present.drawn = time.tick_now()
 	when CPU_FIRST {
 		if r.cpu.active {
-			cpu_frame_end(r)
+			if !r.cpu.resting { cpu_frame_end(r) }
 			r.damage.building, r.damage.skip_present = false, false
 			return
 		}

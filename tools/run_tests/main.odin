@@ -276,6 +276,7 @@ STEPS := []Step{
 	// (wgpu's GL backend, forced: EGL surfaceless, llvmpipe where there is no GPU; no EGL: the log says the tests drew nothing)
 	{name = "gl_fallback", oses = LINUX_ONLY, text = true},
 	{name = "cpu_first", one = true, oses = LINUX_ONLY, text = true},   // (the CPU stage's rasteriser against lavapipe)
+	{name = "rest", one = true, oses = LINUX_ONLY, text = true},   // (the device at rest: the CPU stage's, Linux's)
 	{name = "isolation", oses = LINUX_ONLY},   // (a test process reaches neither the person's display, bus nor graphics card)
 	// text
 	{name = "text", wgpu = .Ci1},

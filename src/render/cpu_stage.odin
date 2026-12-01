@@ -51,7 +51,7 @@ Cpu_Stage :: struct {
 	bgra:    [dynamic]u8,       // the frame encoded for the window (B, G, R, A, premultiplied)
 	clear:   [4]f32,            // frame_begin's
 	init:    Cpu_Stage_Init,    // what init_window was asked, for the end of the stage
-	hidden:  bool,              // its window was hidden (surface_drop) and not shown again: no surface to end the stage on
+	resting: bool,              // a running renderer let its device go (rest.odin): no CPU frame, the end takes a new device
 }
 
 @(private)
@@ -71,7 +71,8 @@ cpu_stage_active :: proc(r: ^Renderer) -> bool {
 // What a program with its own loop asks after each frame, as host does.
 cpu_stage_next :: proc(r: ^Renderer) -> (owed, failed: bool) {
 	when CPU_FIRST {
-		if !r.cpu.active { return }
+		// (a rest owes no frame: it ends at the next frame a shown window asks for)
+		if !r.cpu.active || r.cpu.resting { return }
 		return !r.cpu.failed, r.cpu.failed
 	} else {
 		return
@@ -139,8 +140,9 @@ cpu_stage_begin :: proc(r: ^Renderer, w: ^platform.Window, surface: platform.Sur
 cpu_stage_end :: proc(r: ^Renderer) -> bool {
 	when !CPU_FIRST { return true } else {
 		if !r.cpu.active { return true }
+		if r.cpu.resting { return rest_end(r) }
 		if r.cpu.failed { return false }
-		if r.cpu.hidden { return false }   // (not failed: it ends once the window is back, surface_remake)
+		if r.hidden { return false }   // (not failed: it ends once the window is back, surface_remake)
 		in_ := r.cpu.init
 		size := r.size
 		if !wgpu_init(r, in_.surface, size, in_.transparent, in_.space) {
@@ -152,6 +154,18 @@ cpu_stage_end :: proc(r: ^Renderer) -> bool {
 			fmt.eprintln("render: the graphics device did not come: the frames stay on the CPU")
 			return false
 		}
+		cpu_stage_upload(r)
+		cpu_stage_ended(r)
+		return true
+	}
+}
+
+// What the stage held, moved to the device just made: each texture's objects in its slot, with its CPU copy when it has one
+// (one written during a rest without one comes back empty: its owner uploads it again, device_generation), the heaps, the
+// application shaders. A target or a snapshot (of a rest: a stage of a start has none) goes: its owner asks for another.
+@(private)
+cpu_stage_upload :: proc(r: ^Renderer) {
+	when CPU_FIRST {
 		g := &r.wg
 		for i in 1 ..< len(r.textures) {
 			td := &r.textures[i]
@@ -164,6 +178,10 @@ cpu_stage_end :: proc(r: ^Renderer) -> bool {
 						raw_data(r.cpu.texels[i]), uint(len(r.cpu.texels[i])),
 						&{offset = 0, bytesPerRow = u32(td.w * bpp), rowsPerImage = u32(td.h)}, &{u32(td.w), u32(td.h), 1})
 				}
+			case .None, .Failed:
+			case:
+				td^ = {}
+				append(&r.free_textures, Texture(i))
 			}
 		}
 		for kind in Heap_Kind {
@@ -176,8 +194,6 @@ cpu_stage_end :: proc(r: ^Renderer) -> bool {
 			if len(data) > 0 { wgpu.QueueWriteBuffer(g.queue, h.wbuf, 0, raw_data(data), uint(len(data))) }
 		}
 		wgpu_app_shaders_recreate(r)
-		cpu_stage_ended(r)
-		return true
 	}
 }
 
@@ -250,6 +266,10 @@ cpu_mirror_gone :: proc(r: ^Renderer, t: Texture) {
 @(private)
 cpu_mirror_write :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: rawptr, pitch: int) {
 	when CPU_FIRST {
+		if r.cpu.resting && int(t) > 0 && int(t) < len(r.textures) && (int(t) >= len(r.cpu.texels) || r.cpu.texels[int(t)] == nil) {
+			// (a texture of before the rest, written now: its copy, zeroed, the rest of it lost with the device)
+			cpu_mirror_made(r, t)
+		}
 		if int(t) <= 0 || int(t) >= len(r.cpu.texels) || r.cpu.texels[int(t)] == nil || pixels == nil { return }
 		td := &r.textures[int(t)]
 		bpp := cpu_texel_bytes(td)

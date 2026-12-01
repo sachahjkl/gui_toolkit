@@ -156,6 +156,27 @@ take_preloaded_device :: proc(r: ^Renderer, warp: bool) -> bool {
 	return took
 }
 
+// The device made early, as the thread made it (its Wgpu_State: the device, its shaders, its first pipelines), for a
+// renderer that rests (rest.odin) and takes it into its own state. Not of the kind asked for (`warp`), or GL's (made
+// surfaceless: no window takes it): released, and took is false.
+when USE_WGPU {
+@(private)
+take_preloaded_wgpu :: proc(warp: bool) -> (g: Wgpu_State, took: bool) {
+	sync.guard(&preload.lock)
+	if sync.atomic_load(&preload.state) == .Not_Started { return }
+	join_worker()
+	took = sync.atomic_load(&preload.state) == .Ready && preload.warp == warp && !preload.held.wg.gl
+	if took {
+		g = preload.held.wg
+		preload.held = {}
+	} else {
+		discard_held()
+	}
+	sync.atomic_store(&preload.state, .Not_Started)
+	return
+}
+}
+
 @(private = "file")
 make_preloaded_device :: proc() {
 	fault_arms_set(preload.faults)

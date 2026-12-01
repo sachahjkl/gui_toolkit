@@ -53,6 +53,8 @@ Thumb :: struct {
 	pixels:   []u8,               // Ready, until its texture is made (heap)
 	texture:  render.Texture,
 	renderer: ^render.Renderer,   // the texture's
+	generation: u64,              // the renderer's device_generation it was made on: a new device emptied it
+	cache:    ^Thumb_Cache,       // its cache: a texture a new device emptied clears it (thumb_draw)
 	refused:  bool,               // no texture could be made of it: it is not drawn
 	side:     int,                // the side its pixels were asked at (Ready), or are being asked at
 	want:     int,                // a card asks a larger side: asked while the smaller pixels stay shown (0: none)
@@ -148,7 +150,7 @@ thumb_cache_get :: proc(c: ^Thumb_Cache, key, path: string, px: f32 = 0) -> ^Thu
 	}
 	a := runtime.heap_allocator()
 	t := new(Thumb, a)
-	t^ = {state = .Waiting, key = strings.clone(key, a), path = strings.clone(path, a), used = c.frame, side = side}
+	t^ = {state = .Waiting, key = strings.clone(key, a), path = strings.clone(path, a), used = c.frame, side = side, cache = c}
 	c.entries[t.key] = t
 	append(&c.waiting, t)
 	return t
@@ -333,12 +335,18 @@ thumb_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 		}
 		t.texture = render.create_texture_rgba(dc.renderer, w, h)
 		if t.texture == 0 { t.refused = true; return }
-		t.renderer = dc.renderer
+		t.renderer, t.generation = dc.renderer, dc.renderer.device_generation
 		render.update_texture_rgba(dc.renderer, t.texture, 0, 0, w, h, t.pixels)
 		delete(t.pixels, runtime.heap_allocator())
 		t.pixels = nil
 	}
 	if t.texture == 0 { return }
+	if t.renderer == dc.renderer && t.generation != dc.renderer.device_generation {
+		// (a new device, a recovery or the end of a rest, emptied the texture, and the pixels went once uploaded: every
+		// thumbnail is asked again, the cards keep their icons meanwhile)
+		if t.cache != nil { thumb_cache_clear(t.cache) }
+		return
+	}
 	r := b.rect
 	room := r.max - r.min
 	size := Vec2{f32(t.size.x), f32(t.size.y)}

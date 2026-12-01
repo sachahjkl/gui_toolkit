@@ -29,20 +29,11 @@ mark_editor_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	m := &e.model
 	v := m.view
 	mark_figures_follow(e)
-	if dc.renderer != nil && e.renderer == nil { e.renderer = dc.renderer }
 	// (the picture's texture at its first draw: the draw has the renderer, the build has not)
-	if e.texture == 0 && !e.refused && dc.renderer != nil {
-		mx := render.max_texture_size(dc.renderer)
-		if e.size.x > mx || e.size.y > mx {
-			e.refused = true
-		} else {
-			e.texture = render.create_texture_rgba(dc.renderer, e.size.x, e.size.y)
-			if e.texture == 0 { e.refused = true } else { render.update_texture_rgba(dc.renderer, e.texture, 0, 0, e.size.x, e.size.y, e.picture.rgba) }
-		}
-	}
+	texture := render.kept_texture(dc.renderer, &e.kept, e.picture.rgba, e.size.x, e.size.y)
 	origin := v.canvas.min + v.offset
 	pr := draw.Rect{origin, origin + m.doc.size * v.zoom}
-	if e.texture != 0 { draw.image(dc, e.texture, pr) } else { draw.rect(dc, pr, {0.5, 0.5, 0.5, 1}) }
+	if texture != 0 { draw.image(dc, texture, pr) } else { draw.rect(dc, pr, {0.5, 0.5, 0.5, 1}) }
 	typing, is_typing := marks.typing_index(m)
 	for &s, i in m.doc.shapes {
 		if is_typing && i == typing { continue }   // (its field shows it)
@@ -179,14 +170,10 @@ mark_draw_blur :: proc(dc: ^draw.Context, e: ^Mark_Editor, s: ^marks.Shape) {
 	radius := marks.blur_px(&m.doc, s.style)
 	for &f in e.filters {
 		if !f.blur || f.amount != radius || len(f.blurred.pixels) == 0 { continue }
-		if f.texture == 0 && dc.renderer != nil {
-			w, h := f.blurred.size.x, f.blurred.size.y
-			f.texture = render.create_texture_rgba(dc.renderer, w, h)
-			if f.texture != 0 { render.update_texture_rgba(dc.renderer, f.texture, 0, 0, w, h, f.blurred.pixels) }
-		}
-		if f.texture == 0 { break }
+		texture := render.kept_texture(dc.renderer, &f.kept, f.blurred.pixels, f.blurred.size.x, f.blurred.size.y)
+		if texture == 0 { break }
 		c := f32(f.blurred.cell)
-		draw.image(dc, f.texture, mark_window_rect(m.view, r), {r.min / c, r.max / c})
+		draw.image(dc, texture, mark_window_rect(m.view, r), {r.min / c, r.max / c})
 		return
 	}
 	draw.rect(dc, mark_window_rect(m.view, r), {0.5, 0.5, 0.5, 1})

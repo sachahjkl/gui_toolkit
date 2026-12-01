@@ -667,18 +667,21 @@ inject_event :: proc(w: ^Window, e: Event) {
 }
 
 // Blocks until a message is pending or `timeout_ms` elapsed (0 = no timeout). Does not consume anything: follow
-// with render.wait_for_frame, then poll_events(w, false), so the frame is built from the freshest input.
+// with render.wait_for_frame, then poll_events(w, false), so the frame is built from the freshest input. The thread's
+// deadline (wait_deadline_set) bounds the wait, and its procedure runs after it once it is past.
 wait_event :: proc(w: ^Window, timeout_ms := 0) {
+	defer wait_deadline_run()
+	limit := wait_deadline_bound(timeout_ms)
 	if w.offscreen {
 		if len(w.injected) > 0 || len(w.events) > w.returned || w.paint_requested { return }   // (what the last poll handed out is read)
-		win.WaitForSingleObject(w.off_event, timeout_ms > 0 ? u32(timeout_ms) : win.INFINITE)
+		win.WaitForSingleObject(w.off_event, limit > 0 ? u32(limit) : win.INFINITE)
 		return
 	}
 	msg: win.MSG
 	if len(w.events) > w.returned || len(w.injected) > 0 || w.paint_requested || win.PeekMessageW(&msg, nil, 0, 0, win.PM_NOREMOVE) { return }
-	if timeout_ms > 0 { win.SetTimer(w.hwnd, 1, u32(timeout_ms), nil) }
+	if limit > 0 { win.SetTimer(w.hwnd, 1, u32(limit), nil) }
 	win.WaitMessage()
-	if timeout_ms > 0 { win.KillTimer(w.hwnd, 1) }
+	if limit > 0 { win.KillTimer(w.hwnd, 1) }
 }
 
 // Whether the window has something for its next poll_events, without waiting or taking anything: what the poll of another

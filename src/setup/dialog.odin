@@ -27,6 +27,7 @@ package tk_setup
 import "base:runtime"
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -95,6 +96,14 @@ Event :: enum u8 {
 Logo :: struct {
 	texture: render.Texture,
 	size:    [2]f32,
+	pixels:  ^Logo_Pixels,   // logo_make's: what a new device takes again (a copy of the Logo shares them)
+}
+
+// A mark's decoded pixels and their texture, uploaded again after a new device (render.Kept_Texture).
+Logo_Pixels :: struct {
+	rgba: []u8,   // heap
+	w, h: int,
+	kept: render.Kept_Texture,
 }
 
 @(private = "file") DIALOG_EM       :: [2]f32{46, 40}   // its size at first (a grip of its corner or edges makes it larger or smaller)
@@ -151,14 +160,25 @@ set_vendor_mark :: proc(d: ^Dialog, mark: Maybe(Logo)) {
 // image's own). ok = false: the bytes are no PNG. logo_destroy frees it, before the window's renderer goes.
 logo_make :: proc(r: ^render.Renderer, file: []u8, size: [2]f32 = {}) -> (l: Logo, ok: bool) {
 	img := platform.clipboard_image_decode("image/png", file, context.temp_allocator) or_return
-	l.texture = render.create_texture_rgba(r, img.size.x, img.size.y)
-	render.update_texture_rgba(r, l.texture, 0, 0, img.size.x, img.size.y, img.rgba)
+	heap := runtime.heap_allocator()
+	p := new(Logo_Pixels, heap)
+	p.rgba, p.w, p.h = slice.clone(img.rgba, heap), img.size.x, img.size.y
+	l.texture = render.kept_texture(r, &p.kept, p.rgba, p.w, p.h)
+	l.pixels = p
 	l.size = size != {} ? size : {f32(img.size.x), f32(img.size.y)}
 	return l, true
 }
 
 logo_destroy :: proc(r: ^render.Renderer, l: ^Maybe(Logo)) {
-	if x, has := l.?; has { render.destroy_texture(r, x.texture) }
+	if x, has := l.?; has {
+		if p := x.pixels; p != nil {
+			render.kept_release(&p.kept)
+			delete(p.rgba, runtime.heap_allocator())
+			free(p, runtime.heap_allocator())
+		} else {
+			render.destroy_texture(r, x.texture)
+		}
+	}
 	l^ = nil
 }
 
@@ -1269,7 +1289,10 @@ logo_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	scale := min(room.x / l.size.x, room.y / l.size.y)
 	sz := l.size * scale
 	at := r.min + (room - sz) * 0.5
-	draw.image(dc, l.texture, {at, at + sz})
+	// (its pixels uploaded again after a new device: a recovery, a rest)
+	texture := l.texture
+	if p := l.pixels; p != nil { texture = render.kept_texture(dc.renderer, &p.kept, p.rgba, p.w, p.h) }
+	draw.image(dc, texture, {at, at + sz})
 }
 
 // The footer, under a hairline, on the dialog's ground: the vendor's signature on the left; on the right, what closes,

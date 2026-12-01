@@ -1722,6 +1722,8 @@ wgpu_recover :: proc(r: ^Renderer) -> bool {
 	if handles.backend == .None {
 		wgpu_frame_formats(r)
 		ok = wgpu_create_offscreen(r)
+	} else if r.hidden {
+		// (a window off the screen: its handles may name a surface the system destroyed; surface_remake makes it)
 	} else {
 		r.transparent = r.transparent_asked
 		g.surface = wgpu_make_surface(r, handles)

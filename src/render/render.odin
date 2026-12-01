@@ -445,6 +445,9 @@ Window_Target :: struct {
 	damage:      Damage_State,            // damage.odin: partial redraw (dirty rectangles)
 	swap_gen:    u64,                     // the device_generation the window's objects (swap chain, views, capture copy) were made on
 	swap_space:  u64,                     // the space_epoch they were made in
+	// off the screen (surface_drop) until surface_remake: no surface may be made on its handles (Wayland destroyed the
+	// window's own), not by the end of a stage nor after a new device (device-rest.md)
+	hidden:      bool,
 }
 
 // Direct3D 11: one page of a frame's instances, updated in dirty ranges via UpdateSubresource.

@@ -179,6 +179,37 @@ The texture must not be drawn before `upload_step` says done: rows past `u.row` 
 bands again from the top at the next step. What each backend allows off the interface's thread, and why the toolkit spreads instead:
 [src/md/features/staged-upload.md](../src/md/features/staged-upload.md).
 
+## Textures after a new device
+
+A device recovered (`render.recover`, a driver reset) or the end of a rest (below) gives every texture back empty, in the
+same handle; `r.device_generation` changes. An owner that keeps a texture across frames uploads its pixels again then.
+`render.Kept_Texture` does it for an owner that keeps its pixels:
+
+```odin
+k: render.Kept_Texture                                    // beside the pixels (straight RGBA8, w x h)
+t := render.kept_texture(dc.renderer, &k, rgba, w, h)     // at each draw: made at the first, uploaded again after a
+                                                          // new device, made again on another renderer; 0: refused
+render.kept_release(&k)                                   // the texture goes; the pixels stay the owner's
+```
+
+The toolkit's own owners use it (the program's logo, a menu's icons, the setup's marks, the file picker's preview, the
+mark editor). An owner that frees its pixels once uploaded asks for them again at a new generation instead: the
+thumbnails and `gt:pictures` do. The glyph pages of `gt:draw` are reset at `draw.begin_frame`.
+
+## The device at rest
+
+A program whose windows are all hidden lets its graphics device go: NVIDIA's Linux driver keeps a thread that wakes
+about 220 times a second for as long as a Vulkan device exists. `render.rest(&r, others)` releases the device, the
+adapter, the instance and the surfaces of the renderer's window and of each Surface in `others`; the renderer, its
+texture handles, its heaps and its settings stay. `device_generation` changes at once. `render.wake(&r)` starts making
+a device on a thread; the next `frame_begin` (or `surface_init`) takes it, makes the current window's surface when that
+window shows, and moves to it what was written during the rest. `render.resting` and `render.has_device` say where the
+renderer is.
+
+The host does it by itself: a Shared none of whose windows has shown for `Shared.rest_after` (0: 30 s; negative: never)
+rests, and `host.host_show` wakes it ([getting-started.md](getting-started.md)). Linux on WebGPU only: elsewhere
+`render.rest` answers false (`render.REST_SUPPORTED`). Why and how: [src/md/infrastructure/device-rest.md](../src/md/infrastructure/device-rest.md).
+
 ## A frame of any size
 
 A frame holds as many instances as the program draws. The renderer uploads them in pages, each under the device's

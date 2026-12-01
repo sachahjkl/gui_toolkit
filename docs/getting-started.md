@@ -101,7 +101,10 @@ build), `input` (events the interface does not see), `builds` (several builds in
 close or the compositor's: the window stays, the program hides it or asks first; a window that has it gets its frame even
 when the close was read in another window's frame, as on Wayland). A window hidden with
 `host.host_hide` gets no `host_frame` until `host.host_show` (the program waits on it with `platform.wait_event` and
-reads it with `poll_events`); the first frame after the show makes the renderer's surface again. Another window is another
+reads it with `poll_events`); the first frame after the show makes the renderer's surface again. When no window of the
+`Shared` has shown for `Shared.rest_after` (0: 30 s; negative: never), the renderer lets its graphics device go, whatever
+window the program waits on; `host_show` makes it again on a thread, and the window's first frame takes it
+([rendering.md](rendering.md), "The device at rest"). `host.rest(&shared)` rests at once. Another window is another
 `host_open` with the same `Shared`: a surface on the same renderer, built in turn, `hosts_wait({&a, &b})` for both
 (`hosts_frame` makes a frame of each). The steps above are all public: a program may make its frames by hand, as
 `examples/fidget` does, or mix both. The windows of views (a view detached into a window of its own, docs/views.md) are

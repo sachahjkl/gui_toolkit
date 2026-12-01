@@ -627,15 +627,18 @@ poll_events :: proc(w: ^Window, wait: bool, timeout_ms := 0) -> []Event {
 
 // Blocks until an event is pending or `timeout_ms` elapsed (0 = no timeout). Consumes nothing (follow with
 // render.wait_for_frame then poll_events(w, false), as the Win32 path does).
+// The thread's deadline (wait_deadline_set) bounds the wait, and its procedure runs after it once it is past.
 wait_event :: proc(w: ^Window, timeout_ms := 0) {
+	defer wait_deadline_run()
+	limit := wait_deadline_bound(timeout_ms)
 	if w.offscreen {
 		if wait_is_over(w) { return }   // (what the last poll handed out is read)
-		off_wait(w, timeout_ms)
+		off_wait(w, limit)
 		return
 	}
 	switch w.backend {
-	case .Wayland: wl_wait(w, timeout_ms)
-	case .X11:     x11_wait(w, timeout_ms)
+	case .Wayland: wl_wait(w, limit)
+	case .X11:     x11_wait(w, limit)
 	case .None:
 	}
 }

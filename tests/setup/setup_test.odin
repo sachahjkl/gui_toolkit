@@ -126,7 +126,7 @@ the_vendor_signs_the_view :: proc(t: ^testing.T) {
 	testing.expect(t, !bad, "other bytes make none")
 	held: Maybe(setup.Logo) = mark
 	defer setup.logo_destroy(s.renderer, &held)
-	setup.set_vendor_mark(&app.d, setup.Logo{mark.texture, {64, 64}})
+	setup.set_vendor_mark(&app.d, setup.Logo{texture = mark.texture, size = {64, 64}, pixels = mark.pixels})
 	session.wait_box(s, "setup_by_mark")
 	session.frames(s, 2)
 	session.save_png(s, "by.png")

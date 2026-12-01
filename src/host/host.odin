@@ -67,6 +67,9 @@ BASE_ROW_HEIGHT :: 30
 BASE_FONT_SIZE :: 15
 BASE_TEXT_PAD :: 6
 
+// How long no window of a Shared shows before its renderer lets its device go (Shared.rest_after's default).
+REST_AFTER_DEFAULT :: 30 * time.Second
+
 // What the windows of a program share. Filled by the first host_open, ended with the last host_close.
 Shared :: struct {
 	r:     render.Renderer,
@@ -77,6 +80,9 @@ Shared :: struct {
 	main:  ^Host,          // the first window: the renderer's own, and the interface that is current between frames
 	views: [dynamic]^View_Window,   // the windows of views (views.odin): each made after its owner's frames
 	hosts: ^Host,          // every window open on it, linked by Host.next (host_steps; a view's owner is found among them)
+	// no window shown this long: the renderer lets its graphics device go until a window shows again (rest;
+	// src/md/infrastructure/device-rest.md). 0: REST_AFTER_DEFAULT; negative: never
+	rest_after: time.Duration,
 }
 
 Open_Options :: struct {
@@ -143,6 +149,9 @@ Host :: struct {
 	times:   Host_Times,   // the last picture's steps
 	shown:   [2]int,   // the size of the last picture
 	shown_again: u32,  // the window's count of shows after a hide, as of the last frame (a new one remakes the swap chain)
+	// off the screen by the host's word: opened and not shown yet, or host_hide since host_show. An offscreen window is
+	// not (it draws for whoever reads it) until host_hide. host_visible reads the system's word too
+	hidden:  bool,
 	last_ms: f64,      // the clock at the last frame
 	next:    ^Host,    // the next window on the same Shared (Shared.hosts)
 	// a view's window (view_windows): the Host whose view it shows (nil: a window of the program's own). Its `user` is
@@ -163,8 +172,10 @@ host_adopt :: proc(h: ^Host, sh: ^Shared, w: ^platform.Window, build: proc(h: ^H
 	if first { sh.main = h }
 	h.next, sh.hosts = sh.hosts, h
 	h.last_ms = ui.now_ms()
+	h.hidden = !w.offscreen
 	w.user, w.on_frame = h, host_paint
 	debug_attach(h)
+	rest_follow(sh)
 }
 
 // Why host_open returned false (open_error).
@@ -229,8 +240,10 @@ host_open :: proc(h: ^Host, sh: ^Shared, o: Open_Options, build: proc(h: ^Host, 
 	ui.init(&h.state, &sh.fonts, &sh.theme)
 	ui.use(&sh.main.state)
 	h.last_ms = ui.now_ms()
+	h.hidden = !o.headless && !o.overlay   // (an overlay is shown at once)
 	h.win.user, h.win.on_frame = h, host_paint
 	debug_attach(h)
+	rest_follow(sh)
 	return true
 }
 
@@ -329,6 +342,7 @@ host_close :: proc(h: ^Host) {
 	if !first { render.surface_destroy(&sh.r, &h.surface) }   // (a first window that handed over has none: nothing)
 	ui.destroy(&h.state)
 	if first {
+		platform.wait_deadline_clear(sh)   // (what is shared ends here: no rest of it is due)
 		// (ui.destroy of its State closed the windows of its views: view_windows_close)
 		delete(sh.views)
 		sh.views = nil
@@ -342,6 +356,7 @@ host_close :: proc(h: ^Host) {
 	}
 	platform.destroy_window(h.win)
 	h.win = nil
+	if sh.main != nil { rest_follow(sh) }
 }
 
 // The open window that can take the renderer when the first one closes: one with a surface of its own (not a headless
@@ -456,6 +471,8 @@ host_hide :: proc(h: ^Host) {
 	// (the windows of its views go with it: made after its frames, they would stay frozen on the screen)
 	ui.views_windows_follow(&h.state, false)
 	platform.set_native_input_shield(h.win, nil)
+	h.hidden = true
+	defer rest_follow(h.shared)   // (the last window shown gone: the renderer rests after Shared.rest_after)
 	if !platform.is_window_visible(h.win) { return }
 	if h.popup_surface.valid {
 		render.surface_scope(&h.shared.r, &h.popup_surface)
@@ -470,10 +487,51 @@ host_hide :: proc(h: ^Host) {
 // Brings back a window host_hide took off the screen (or shows it the first time): its next frame makes the renderer's
 // surface again (host_frame, Window.shown_again).
 host_show :: proc(h: ^Host) {
+	h.hidden = false
+	platform.wait_deadline_clear(h.shared)
+	// (a resting renderer's device made on a thread while the window maps: its first frame takes it)
+	render.wake(&h.shared.r)
 	platform.show_window(h.win)
 	host_settle(h)
 	// (the windows of its views come back with it, where they were)
 	ui.views_windows_follow(&h.state, true)
+}
+
+// Whether the window is on the screen, by the host's word or by the system's (a program that showed it with
+// platform.show_window): what keeps its Shared's renderer awake.
+host_visible :: proc(h: ^Host) -> bool { return !h.hidden || platform.is_window_visible(h.win) }
+
+// The renderer of `sh` lets its graphics device go now, every window's surface with it (render.rest): the next frame of a
+// window shown takes a new device (src/md/infrastructure/device-rest.md). The host does it by itself once no window has
+// shown for Shared.rest_after; a program that knows it will stay hidden calls it sooner. Not from inside a frame. False:
+// nothing to let go (at rest already, no device yet) or a backend that cannot (Windows).
+rest :: proc(sh: ^Shared) -> bool {
+	if sh.main == nil { return false }
+	others := make([dynamic]^render.Surface, 0, 8, context.temp_allocator)
+	for o := sh.hosts; o != nil; o = o.next {
+		append(&others, &o.surface)
+		if o.popup_surface.valid { append(&others, &o.popup_surface) }
+	}
+	platform.wait_deadline_clear(sh)
+	return render.rest(&sh.r, others[:])
+}
+
+// The rest of `sh` is due after Shared.rest_after when no window of it shows, and not while one shows: the thread's waits
+// call it (platform.wait_deadline_set), whatever window the program waits on.
+@(private = "file")
+rest_follow :: proc(sh: ^Shared) {
+	if sh == nil || sh.main == nil { return }
+	for o := sh.hosts; o != nil; o = o.next {
+		if host_visible(o) { platform.wait_deadline_clear(sh); return }
+	}
+	if !render.REST_SUPPORTED || sh.rest_after < 0 || render.resting(&sh.r) { return }
+	after := sh.rest_after > 0 ? sh.rest_after : REST_AFTER_DEFAULT
+	platform.wait_deadline_set(int(time.duration_milliseconds(after)), proc(user: rawptr) {
+		sh := (^Shared)(user)
+		// (a window shown since, by platform.show_window, keeps it awake)
+		for o := sh.hosts; o != nil; o = o.next { if host_visible(o) { return } }
+		_ = rest(sh)
+	}, sh)
 }
 
 // A change that came without input (a task's answer, a file read, an update's news) owes the window the frames an

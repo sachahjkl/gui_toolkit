@@ -167,6 +167,13 @@
 - **CPU frames until the device is ready.** The renderer stays in its CPU stage until the device and the pipelines are
   made, without a wait: input is answered during the 100 to 200 ms the GPU still takes on lavapipe. It needs a wake from
   the device's thread. Intent: [src/md/infrastructure/cpu-first-frames.md](src/md/infrastructure/cpu-first-frames.md).
+- **The device at rest on Windows.** A program whose windows are all hidden lets its device go on Linux only (the CPU
+  stage's); measure what an idle Direct3D 11 or Direct3D 12 device costs a hidden tray program on Windows, and rest it
+  there too if it costs. Intent: [src/md/infrastructure/device-rest.md](src/md/infrastructure/device-rest.md).
+- **A wake that shows at once.** The first frame after a rest waits for the device and its first pipelines (about the
+  time of a start's first frame: 0.4 to 0.7 s on a loaded lavapipe). A CPU frame on the window being shown, or the
+  pipelines of before the rest made on the wake's thread, would hide it. Intent:
+  [src/md/infrastructure/device-rest.md](src/md/infrastructure/device-rest.md).
 - **The other examples with their own loop on the CPU's first frame.** cursors, effects, markdown, panes, smoke, stream,
   transforms and whatsnew call `render.init_window` themselves: each asks for the device first, for `cpu_first`, and for
   its next frame while `render.cpu_stage_next` says it is owed, as fidget does.

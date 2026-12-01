@@ -39,7 +39,10 @@ program that needs an unseen window opens an offscreen one.
 kept: a program that lives in the notification area hides its window instead of closing it, and shows it again in a few
 milliseconds (no new device, fonts or state). A window with a renderer goes through the host (`host.host_hide`,
 `host.host_show`), which releases the renderer's surface first. Draw no frame of a hidden window (on Linux a frame would
-wait for a screen the window is not on); its wait still ends on a wake, a post and the tray. Wayland: the toplevel role
+wait for a screen the window is not on); its wait still ends on a wake, a post and the tray. `wait_deadline_set(ms, call,
+user)` gives the thread's waits one deadline: every `wait_event` on that thread sleeps no longer, and the first wait that
+ends past it calls `call(user)` once, between frames (`wait_deadline_clear(user)` takes it back): how the host rests the
+renderer of a program whose windows are all hidden. Wayland: the toplevel role
 and the surface go, and `show_window` makes new ones and waits for their first configure, so the compositor places and
 focuses it as a new window. (The role alone is not enough: the last frames' content updates may wait in the surface's
 queue behind a FIFO barrier of `wp_fifo_v1` that an unmapped surface never clears, and every later commit with them.)

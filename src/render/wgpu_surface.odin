@@ -59,18 +59,14 @@ wgpu_surface_use :: proc(r: ^Renderer, s: ^Surface) {
 // blend space changed (set_blend_space: idem), what surface_refresh does on Direct3D 11. A device still lost: its recovery remakes it.
 @(private)
 wgpu_surface_refresh :: proc(r: ^Renderer) {
-	if r.lost { return }
+	if r.lost || cpu_stage_active(r) { return }
 	g := &r.wg
 	if r.swap_gen != r.device_generation {
-		wgpu_latency_stop(r)
-		wgpu_release_frame(g)
-		capture_release_device_objects(&r.capture)
-		wgpu_damage_release_target(r)
-		if g.surface != nil { wgpu.SurfaceUnconfigure(g.surface); wgpu.SurfaceRelease(g.surface); g.surface = nil }
-		wgpu_dcomp_destroy(r)
-		g.configured = false
+		wgpu_window_release(r)
 		ok := true
-		if r.surface_handles.backend == .None {
+		if r.hidden {
+			// (no surface on the handles of a window off the screen: surface_remake makes it when it shows)
+		} else if r.surface_handles.backend == .None {
 			wgpu_frame_formats(r)
 			ok = wgpu_create_offscreen(r)
 		} else {
@@ -110,6 +106,20 @@ wgpu_surface_destroy :: proc(r: ^Renderer, s: ^Surface) {
 	wgpu_surface_exchange(r, s)
 	free(s.wgpu_backing)
 	s.wgpu_backing = nil
+}
+
+// What is the current window's on the device: its surface, its frame, its latency timer, its capture copy, its kept
+// target (a recovery, a rest).
+@(private)
+wgpu_window_release :: proc(r: ^Renderer) {
+	g := &r.wg
+	wgpu_latency_stop(r)
+	wgpu_release_frame(g)
+	capture_release_device_objects(&r.capture)
+	wgpu_damage_release_target(r)
+	if g.surface != nil { wgpu.SurfaceUnconfigure(g.surface); wgpu.SurfaceRelease(g.surface); g.surface = nil }
+	wgpu_dcomp_destroy(r)
+	g.configured = false
 }
 
 // The current surface goes with its swap chain (surface_drop); frames are skipped until a new one is made.

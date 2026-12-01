@@ -44,9 +44,7 @@ File_Preview :: struct {
 	pixels:   []u8,       // RGBA8
 	width:    int,
 	height:   int,
-	texture:  render.Texture,
-	renderer: ^render.Renderer,   // the texture's (texture 0: none)
-	refused:  bool,       // the texture could not be made (too large): the picture is not shown
+	kept:     render.Kept_Texture,   // its texture (refused: too large, the picture is not shown)
 	zoom:     Preview,
 }
 
@@ -54,11 +52,11 @@ File_Preview :: struct {
 file_preview_clear :: proc(fp: ^File_Picker) {
 	p := &fp.preview
 	a := runtime.heap_allocator()
-	if p.texture != 0 && p.renderer != nil { render.destroy_texture(p.renderer, p.texture) }
+	render.kept_release(&p.kept)
 	delete(p.path, a); delete(p.name, a); delete(p.text, a); delete(p.pixels, a)
 	clear(&p.spans)
 	p.path, p.name, p.text, p.pixels = "", "", "", nil
-	p.texture, p.renderer, p.refused, p.binary, p.coloured = 0, nil, false, false, false
+	p.binary, p.coloured = false, false
 	p.width, p.height, p.size, p.modified = 0, 0, -1, 0
 	remote.reset(&p.reading)
 	preview_reset(&p.zoom)
@@ -210,7 +208,7 @@ file_preview_build :: proc(fp: ^File_Picker) {
 		empty_state("fb_preview_none", {icon = file_look_icon(.File), title = i18n.tr("No preview"), note = i18n.tr("Select a file to see it here.")})
 		return
 	}
-	if p.reading.state == .Ready && p.pixels != nil && !p.refused {
+	if p.reading.state == .Ready && p.pixels != nil && !p.kept.refused {
 		d := frame_new(File_Image_Draw)
 		d.fp = fp
 		next({width = fill(), height = fill()})
@@ -253,16 +251,6 @@ File_Image_Draw :: struct { fp: ^File_Picker }
 file_image_draw :: proc(dc: ^draw.Context, dst: Rect, user: rawptr) {
 	d := (^File_Image_Draw)(user)
 	p := &d.fp.preview
-	if p.texture == 0 && !p.refused && p.pixels != nil && dc.renderer != nil {
-		most := render.max_texture_size(dc.renderer)
-		if p.width <= 0 || p.height <= 0 || p.width > most || p.height > most {
-			p.refused = true
-			return
-		}
-		p.texture = render.create_texture_rgba(dc.renderer, p.width, p.height)
-		if p.texture == 0 { p.refused = true; return }
-		p.renderer = dc.renderer
-		render.update_texture_rgba(dc.renderer, p.texture, 0, 0, p.width, p.height, p.pixels)
-	}
-	if p.texture != 0 { draw.image(dc, p.texture, dst) }
+	if p.pixels == nil || dc.renderer == nil { return }
+	if t := render.kept_texture(dc.renderer, &p.kept, p.pixels, p.width, p.height); t != 0 { draw.image(dc, t, dst) }
 }

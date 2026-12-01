@@ -115,6 +115,7 @@ Cache :: struct {
 	dropped:   [dynamic]render.Texture,   // destroyed at the next frame: a build may still draw them
 	link:      ^Link,
 	allocator: runtime.Allocator,
+	generation: u64,   // the renderer's device_generation the textures were made on (frame: a new one empties them)
 }
 
 // Starts a cache whose textures are `renderer`'s and whose answers come to `state`'s interface's thread. Its maps are
@@ -128,7 +129,10 @@ cache_init :: proc(c: ^Cache, renderer: ^render.Renderer, state: ^ui.State, o :=
 	if c.o.staged_from_bytes <= 0 { c.o.staged_from_bytes = STAGED_FROM_BYTES_DEFAULT }
 	if c.o.upload_budget <= 0 { c.o.upload_budget = render.UPLOAD_BUDGET_DEFAULT }
 	c.most = c.o.max_side
-	if renderer != nil { c.most = min(c.most, render.max_texture_size(renderer)) }
+	if renderer != nil {
+		c.most = min(c.most, render.max_texture_size(renderer))
+		c.generation = renderer.device_generation
+	}
 	c.pictures = make(map[Entry_Key]^Picture, c.allocator)
 	c.queue = make([dynamic]^Job, c.allocator)
 	c.uploads = make([dynamic]Entry_Key, c.allocator)
@@ -204,6 +208,15 @@ get :: proc(c: ^Cache, key: u64, data: []u8, need_px: f32, prepare: Prepare = ni
 // shown longest ago dropped while the textures hold more than the budget.
 frame :: proc(c: ^Cache) {
 	c.frame_no += 1
+	if c.renderer != nil && c.renderer.device_generation != c.generation {
+		// (a new device, a recovery or the end of a rest: the textures came back empty, and their pixels went once
+		// uploaded. The pictures shown are asked again at this frame and decoded again)
+		c.generation = c.renderer.device_generation
+		context.allocator = c.allocator
+		gone := make([dynamic]Entry_Key, context.temp_allocator)
+		for ek, p in c.pictures { if p.state == .Ready { append(&gone, ek) } }
+		for ek in gone { entry_drop(c, ek) }
+	}
 	textures_destroy(c)
 	uploads_step(c)
 	trim(c)

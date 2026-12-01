@@ -63,7 +63,7 @@ Mark_Filter :: struct {
 	job:     ^Mark_Filter_Job,   // asked; nil once made
 	mosaic:  marks.Mosaic,       // heap
 	blurred: marks.Blurred,      // heap
-	texture: render.Texture,     // Blur: made at its first draw
+	kept:    render.Kept_Texture,   // Blur: made at its first draw
 }
 
 @(private)
@@ -98,9 +98,7 @@ Mark_Editor :: struct {
 	size:    [2]int,
 
 	// the screen: the picture's texture, the filters, the figures of the shapes (made again when the model changes)
-	texture:     render.Texture,
-	renderer:    ^render.Renderer,   // the textures'
-	refused:     bool,               // no texture of the picture could be made (too large): it shows grey
+	kept:        render.Kept_Texture,   // the picture's (refused: too large, it shows grey)
 	filters:     [dynamic]Mark_Filter,
 	filters_changes: u64,
 	figures:     [dynamic]marks.Figure,
@@ -172,7 +170,7 @@ mark_editor_destroy :: proc(e: ^Mark_Editor) {
 		mark_filter_free(e, &f)
 	}
 	delete(e.filters)
-	if e.texture != 0 && e.renderer != nil { render.destroy_texture(e.renderer, e.texture) }
+	render.kept_release(&e.kept)
 	delete(e.figures)
 	delete(e.ranges)
 	virtual.arena_destroy(&e.figure_arena)
@@ -393,7 +391,7 @@ mark_filter_free :: proc(e: ^Mark_Editor, f: ^Mark_Filter) {
 	heap := runtime.heap_allocator()
 	marks.mosaic_destroy(&f.mosaic, heap)
 	marks.blur_destroy(&f.blurred, heap)
-	if f.texture != 0 && e.renderer != nil { render.destroy_texture(e.renderer, f.texture) }
+	render.kept_release(&f.kept)
 	f^ = {}
 }
 
