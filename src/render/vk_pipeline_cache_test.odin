@@ -46,6 +46,7 @@ a_pipeline_cache_is_written_and_read_again :: proc(t: ^testing.T) {
 		defer destroy(&r2)
 		vk_cache_close(&r2.vk)
 		vk_cache_open(&r2.vk, &props, dir)
+		vk_cache_join(&r2.vk)
 		testing.expect(t, r2.vk.pcache.cache != 0, "a cache made from the file")
 		testing.expect_value(t, r2.vk.pcache.path, path)
 		pipe := vk_pipeline_create(&r2, r2.vk.pl_mip, vk_stages(&r2.vk, .Vs_Mip, .Ps_Mip), .R8G8B8A8_UNORM, false, {colorWriteMask = {.R, .G, .B, .A}})

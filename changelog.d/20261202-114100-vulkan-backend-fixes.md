@@ -1,0 +1,3 @@
+type: Fixed
+
+**Vulkan renderer stability, synchronization, and multi-window safety**: wait on prior present/acquire fences before signalling present semaphores, destroy retired swap chains before their `VkSurfaceKHR`, isolate per-window present counters and capture buffers across device teardown and rest, move pipeline cache disk I/O off the interface thread, retire destroyed application-shader pipelines and in-flight capture buffers through deferred garbage, remove the 256-draw limit on application shaders, gate Win32 overlay redirection surfaces on `GDI_PRESENTS`, and fix validation flushing, GPU profiling timestamps, `create_video_target` during the CPU stage, and `vulkan_can_draw` capability checks.

@@ -31,13 +31,15 @@ import "../platform"
 // A swap chain made again, and what was its: they go once no submit and no present uses them any more (vk_retired_collect).
 @(private)
 Vk_Retired :: struct {
+	surface:   vk.SurfaceKHR,              // owning surface: retired chains go before this surface is destroyed
+	window_id: u64,                        // owning window's id: compared against that window's own presents
 	swapchain: vk.SwapchainKHR,
 	sems:      [VK_MAX_SWAP_IMAGES + VK_ACQUIRE_SEMAPHORES]vk.Semaphore,
 	views:     [VK_MAX_SWAP_IMAGES]vk.ImageView,   // (a submit of `serial` may still draw into them)
 	fences:    [VK_MAX_SWAP_IMAGES]vk.Fence,
 	used:      [VK_MAX_SWAP_IMAGES]bool,   // its fence was given to a present
 	serial:    u64,                        // the last submit that waited for or signalled its semaphores
-	presents:  u64,                        // the device's presents when it was retired
+	presents:  u64,                        // the owning window's presents when it was retired
 }
 
 // Exchanges what is one window's between the renderer and `s` (surface_use).
@@ -56,7 +58,8 @@ vk_cpu_stage_end :: proc(r: ^Renderer, in_: Cpu_Stage_Init, size: [2]int) -> boo
 		if !vk_init(r, in_.surface, size, in_.transparent, in_.space) {
 			if r.failure.error == .None { r.failure.error = .Failed }
 			for &td in r.textures { vk_garbage_texture(r, &td.vk) }
-			_, backings := vk_release_device(&r.vk, nil)
+			window, backings := vk_release_device(&r.vk, nil)
+			if window.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, window.surface, nil) }
 			delete(backings)
 			r.cpu.failed = true
 			fmt.eprintln("render: the graphics device did not come: the frames stay on the CPU")
@@ -107,20 +110,24 @@ vk_stage_upload :: proc(r: ^Renderer) {
 // stay listed (backings) for the device of the wake, which makes their surfaces again when each is used (vk_window_refresh).
 @(private)
 vk_rest :: proc(r: ^Renderer) {
+	defer vk_validation_flush()
 	v := &r.vk
-	if !r.lost { vk_flush(r, wait = true) }
-	vk.DeviceWaitIdle(v.device)
+	if v.device != nil {
+		vk_prewarm_drop(v)
+		if !r.lost { vk_flush(r, wait = true) }
+		vk.DeviceWaitIdle(v.device)
+	}
 	readback_device_lost(r)
 	capture_release_device_objects(&r.capture)
 	vk_app_shaders_release(r)
 	vk_heaps_destroy(r)
 	clear(&r.targets)
 	r.targets_gen += 1
-	inst_page := v.inst_page
-	window, backings := vk_release_device(v, r.textures[:])
+	inst_page, next_wid := v.inst_page, v.next_window_id
+	window, backings := vk_release_device(v, r.textures[:], device_lost = r.lost)
 	if window.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, window.surface, nil) }
 	for b in backings { if b.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, b.surface, nil); b.surface = 0 } }
-	r.vk = {inst_page = inst_page, backings = backings}
+	r.vk = {inst_page = inst_page, next_window_id = next_wid, backings = backings}
 	r.vk.pf.slot = -1
 }
 
@@ -130,17 +137,24 @@ vk_rest :: proc(r: ^Renderer) {
 vk_rest_end :: proc(r: ^Renderer) -> bool {
 	when !CPU_FIRST { return true } else {
 		defer vk_validation_flush()
-		backings, inst_page := r.vk.backings, r.vk.inst_page
+		backings, inst_page, next_wid := r.vk.backings, r.vk.inst_page, r.vk.next_window_id
 		if !take_preloaded_device(r, r.software) {
 			r.vk = {}
-			if !vk_process_open() || !vk_create_device(r, r.software) {
+			if !vk_process_open() {
+				r.vk = {inst_page = inst_page, next_window_id = next_wid, backings = backings}
+				return false
+			}
+			vk_check_validation_layer()
+			if !vk_create_device(r, r.software) {
 				_, empty := vk_release_device(&r.vk, nil)
 				delete(empty)
-				r.vk = {inst_page = inst_page, backings = backings}
+				r.vk = {inst_page = inst_page, next_window_id = next_wid, backings = backings}
 				return false
 			}
 		}
-		r.vk.backings, r.vk.inst_page = backings, inst_page
+		r.vk.backings, r.vk.inst_page, r.vk.next_window_id = backings, inst_page, next_wid
+		// Clear r.lost for the fresh device so vk_image_make allows shader dummies, frame image, and stage uploads.
+		r.lost = false
 		ok := vk_init_pipeline(r)
 		switch {
 		case !ok:
@@ -153,10 +167,11 @@ vk_rest_end :: proc(r: ^Renderer) -> bool {
 			ok = r.vk.can_swapchain && vk_window_open(r, r.surface_handles) == ""
 		}
 		if !ok {
-			window, empty := vk_release_device(&r.vk, r.textures[:])
+			// `r.vk.backings` is `backings` here: keep it alive for the resting renderer instead of freeing it.
+			window, _ := vk_release_device(&r.vk, r.textures[:])
 			if window.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, window.surface, nil) }
-			delete(empty)
-			r.vk = {inst_page = inst_page, backings = backings}
+			r.vk = {inst_page = inst_page, next_window_id = next_wid, backings = backings}
+			r.lost = true
 			return false
 		}
 		vk_stage_upload(r)
@@ -175,9 +190,14 @@ vk_init :: proc(r: ^Renderer, surface: platform.Surface_Handles, size: [2]int, t
 	r.transparent, r.transparent_asked = transparent, transparent
 	r.space = space
 	if !vk_process_open() { return init_fail(r, .No_Driver, string(vk_process.why[:vk_process.why_len])) }
+	vk_check_validation_layer()
 	if surface.backend == .None { return init_fail(r, .No_Window, "an offscreen window has no surface: init_offscreen draws for it") }
 	if !vk_process.surfaces { return init_fail(r, .No_Window, "the Vulkan loader has no VK_KHR_surface") }
-	if !vk_take_preloaded_device(r, surface) { vk_create_device(r, false) or_return }
+	if !vk_take_preloaded_device(r, surface) {
+		probe := vk_surface_from_handles(surface)
+		defer if probe != 0 { vk.DestroySurfaceKHR(vk_process.instance, probe, nil) }
+		vk_create_device(r, false, surface = probe) or_return
+	}
 	if !r.vk.can_swapchain { return init_fail(r, .No_Window, "the device has no VK_KHR_swapchain") }
 	if why := vk_window_open(r, surface); why != "" { return init_fail(r, .No_Window, why) }
 	if !vk_init_pipeline(r) { return init_fail(r, .Failed, "the shaders cannot be made") }
@@ -272,6 +292,8 @@ vk_window_formats :: proc(r: ^Renderer) -> string {
 		if m == .MAILBOX { r.present.mailbox_ok = true }
 	}
 	has :: proc(formats: []vk.SurfaceFormatKHR, f: vk.Format) -> (vk.SurfaceFormatKHR, bool) {
+		// Prefer standard sRGB nonlinear color space so HDR displays do not pick an unexpected transfer curve.
+		for sf in formats { if sf.format == f && sf.colorSpace == .SRGB_NONLINEAR { return sf, true } }
 		for sf in formats { if sf.format == f { return sf, true } }
 		return {}, false
 	}
@@ -342,16 +364,34 @@ vk_swapchain_make :: proc(r: ^Renderer) -> bool {
 		return false
 	}
 	v.swapchain = swapchain
+	v.swapchain_format = v.swap_format
 	n: u32
-	vk.GetSwapchainImagesKHR(v.device, swapchain, &n, nil)
-	n = min(n, VK_MAX_SWAP_IMAGES)
-	vk.GetSwapchainImagesKHR(v.device, swapchain, &n, &v.images[0])
+	if vk.GetSwapchainImagesKHR(v.device, swapchain, &n, nil) != .SUCCESS || n == 0 || n > VK_MAX_SWAP_IMAGES {
+		fmt.eprintfln("render: vulkan: swapchain image count %d out of range (max %d)", n, VK_MAX_SWAP_IMAGES)
+		vk_swapchain_release(v, &v.window)
+		return false
+	}
+	if vk.GetSwapchainImagesKHR(v.device, swapchain, &n, &v.images[0]) != .SUCCESS {
+		vk_swapchain_release(v, &v.window)
+		return false
+	}
 	v.image_count = int(n)
-	for i in 0 ..< v.image_count { v.views[i] = vk_view_make(v, v.images[i], v.swap_format, 0, 1) }
+	for i in 0 ..< v.image_count {
+		v.views[i] = vk_view_make(v, v.images[i], v.swapchain_format, 0, 1)
+		if v.views[i] == 0 { vk_swapchain_release(v, &v.window); return false }
+	}
 	sem := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
-	for i in 0 ..< v.image_count { vk.CreateSemaphore(v.device, &sem, nil, &v.present_sems[i]) }
-	for i in 0 ..< VK_ACQUIRE_SEMAPHORES { vk.CreateSemaphore(v.device, &sem, nil, &v.acquire_sems[i]) }
-	v.acquire_serial, v.acquire_next = {}, 0
+	for i in 0 ..< v.image_count {
+		if vk.CreateSemaphore(v.device, &sem, nil, &v.present_sems[i]) != .SUCCESS { vk_swapchain_release(v, &v.window); return false }
+	}
+	for i in 0 ..< VK_ACQUIRE_SEMAPHORES {
+		if vk.CreateSemaphore(v.device, &sem, nil, &v.acquire_sems[i]) != .SUCCESS { vk_swapchain_release(v, &v.window); return false }
+		// Acquire fences prove the presentation engine finished signalling acquire_sems[i] before teardown, and
+		// without swapchain_maintenance1 prove the prior present of the acquired image finished before vk_submit.
+		finfo := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO}
+		if vk.CreateFence(v.device, &finfo, nil, &v.acquire_fences[i]) != .SUCCESS { vk_swapchain_release(v, &v.window); return false }
+	}
+	v.acquire_serial, v.acquire_fence_used, v.acquire_next = {}, {}, 0
 	v.swap_extent = {int(extent.width), int(extent.height)}
 	v.present_mode, v.alpha = mode, alpha
 	v.stale = false
@@ -366,8 +406,15 @@ vk_swapchain_make :: proc(r: ^Renderer) -> bool {
 // semaphores (NVIDIA's Wayland WSI does, and loses the device when one is destroyed under it). A present fence says when it is done.
 @(private)
 vk_swapchain_retire :: proc(v: ^Vk_State, w: ^Vk_Window) {
+	for f, k in w.acquire_fences {
+		if f != 0 && w.acquire_fence_used[k] { fv := f; vk.WaitForFences(v.device, 1, &fv, true, vk_fence_wait_ns(v)) }
+		if f != 0 { vk.DestroyFence(v.device, f, nil) }
+	}
 	if w.swapchain != 0 {
-		ret := Vk_Retired{swapchain = w.swapchain, serial = w.swap_serial, presents = v.presents, views = w.views, fences = w.present_fences, used = w.fence_used}
+		ret := Vk_Retired{
+			surface = w.surface, window_id = vk_window_id(v, w), swapchain = w.swapchain,
+			serial = w.swap_serial, presents = w.presents, views = w.views, fences = w.present_fences, used = w.fence_used,
+		}
 		n := 0
 		for s in w.present_sems { if s != 0 { ret.sems[n] = s; n += 1 } }
 		for s in w.acquire_sems { if s != 0 { ret.sems[n] = s; n += 1 } }
@@ -380,28 +427,34 @@ vk_swapchain_retire :: proc(v: ^Vk_State, w: ^Vk_Window) {
 		for view in w.views { if view != 0 { vk.DestroyImageView(v.device, view, nil) } }
 	}
 	w.swapchain = 0
-	w.present_sems, w.acquire_sems, w.present_fences, w.fence_used, w.views = {}, {}, {}, {}, {}
+	w.swapchain_format = .UNDEFINED
+	w.present_sems, w.acquire_sems, w.acquire_fences, w.acquire_fence_used = {}, {}, {}, {}
+	w.present_fences, w.fence_used, w.views = {}, {}, {}
 	w.image_count, w.acquired = 0, false
 	w.stale = true
 }
 
-// Presents of the device after which a retired swap chain without present fences goes (no maintenance 1: nothing says when its
+// Presents of the window after which a retired swap chain without present fences goes (no maintenance 1: nothing says when its
 // last present is done; every image of a swap chain has been presented and given back again by then), and after which one whose
 // fence never signals goes all the same (a present the engine refused may signal none).
 @(private) VK_RETIRED_PRESENTS :: 2 * VK_MAX_SWAP_IMAGES
 @(private) VK_RETIRED_PRESENTS_MAX :: 240
 
 // Frees the retired swap chains nothing uses any more: their last submit has run, and their presents are done (their fences have
-// signalled, or without fences enough presents came since). `all`: every one (the device idle, about to go: its fences waited for).
+// signalled, or without fences enough presents came since on that window). `all`: every one (the device idle, about to go: its
+// fences waited for). `surface`: every retired swap chain owned by that surface (before vkDestroySurfaceKHR).
 @(private)
-vk_retired_collect :: proc(v: ^Vk_State, all := false) {
+vk_retired_collect :: proc(v: ^Vk_State, all := false, surface: vk.SurfaceKHR = 0) {
 	for i := len(v.retired) - 1; i >= 0; i -= 1 {
 		ret := &v.retired[i]
+		if surface != 0 && ret.surface != surface { continue }
+		force := all || surface != 0
 		fenced := false
 		for u in ret.used { if u { fenced = true } }
-		free := all
+		free := force
 		if !free && ret.serial <= v.done {
-			since := v.presents - ret.presents
+			cur, alive := vk_window_presents(v, ret.window_id)
+			since := alive ? cur - ret.presents : VK_RETIRED_PRESENTS_MAX
 			if fenced {
 				free = true
 				for f, k in ret.fences { if ret.used[k] && vk.GetFenceStatus(v.device, f) != .SUCCESS { free = false } }
@@ -411,7 +464,7 @@ vk_retired_collect :: proc(v: ^Vk_State, all := false) {
 			}
 		}
 		if !free { continue }
-		if all {
+		if force {
 			for f, k in ret.fences { if ret.used[k] { fv := f; vk.WaitForFences(v.device, 1, &fv, true, vk_fence_wait_ns(v)) } }
 		}
 		for s in ret.sems { if s != 0 { vk.DestroySemaphore(v.device, s, nil) } }
@@ -422,17 +475,22 @@ vk_retired_collect :: proc(v: ^Vk_State, all := false) {
 	}
 }
 
-// The swap chain of a window and its semaphores, at once (the device idle: what they were used for has run; their present fences
-// are waited for first).
+// The swap chain of a window and its semaphores, at once (the device idle: what they were used for has run; their present and
+// acquire fences are waited for first).
 @(private)
-vk_swapchain_release :: proc(device: vk.Device, w: ^Vk_Window) {
-	for f, k in w.present_fences { if f != 0 && w.fence_used[k] { fv := f; vk.WaitForFences(device, 1, &fv, true, VK_FENCE_WAIT_NS) } }
-	for &f in w.present_fences { if f != 0 { vk.DestroyFence(device, f, nil); f = 0 } }
+vk_swapchain_release :: proc(v: ^Vk_State, w: ^Vk_Window) {
+	timeout := vk_fence_wait_ns(v)
+	for f, k in w.present_fences { if f != 0 && w.fence_used[k] { fv := f; vk.WaitForFences(v.device, 1, &fv, true, timeout) } }
+	for &f in w.present_fences { if f != 0 { vk.DestroyFence(v.device, f, nil); f = 0 } }
 	w.fence_used = {}
-	for &s in w.present_sems { if s != 0 { vk.DestroySemaphore(device, s, nil); s = 0 } }
-	for &s in w.acquire_sems { if s != 0 { vk.DestroySemaphore(device, s, nil); s = 0 } }
-	for &view in w.views { if view != 0 { vk.DestroyImageView(device, view, nil); view = 0 } }
-	if w.swapchain != 0 { vk.DestroySwapchainKHR(device, w.swapchain, nil); w.swapchain = 0 }
+	for f, k in w.acquire_fences { if f != 0 && w.acquire_fence_used[k] { fv := f; vk.WaitForFences(v.device, 1, &fv, true, timeout) } }
+	for &f in w.acquire_fences { if f != 0 { vk.DestroyFence(v.device, f, nil); f = 0 } }
+	w.acquire_fence_used = {}
+	for &s in w.present_sems { if s != 0 { vk.DestroySemaphore(v.device, s, nil); s = 0 } }
+	for &s in w.acquire_sems { if s != 0 { vk.DestroySemaphore(v.device, s, nil); s = 0 } }
+	for &view in w.views { if view != 0 { vk.DestroyImageView(v.device, view, nil); view = 0 } }
+	if w.swapchain != 0 { vk.DestroySwapchainKHR(v.device, w.swapchain, nil); w.swapchain = 0 }
+	w.swapchain_format = .UNDEFINED
 	w.image_count, w.acquired = 0, false
 	w.stale = true
 }
@@ -440,7 +498,7 @@ vk_swapchain_release :: proc(device: vk.Device, w: ^Vk_Window) {
 // An image of the swap chain for this frame, waiting for one (FIFO: the vblank). False: none now (out of date and not
 // remade, a hidden window, a device lost): the frame is skipped.
 @(private)
-vk_acquire :: proc(r: ^Renderer) -> bool {
+vk_acquire :: proc(r: ^Renderer, timeout_ns: u64 = VK_ACQUIRE_TIMEOUT_NS) -> bool {
 	v := &r.vk
 	if v.acquired { return true }
 	if r.lost || v.surface == 0 || fault_hit(.Acquire) { return false }
@@ -448,11 +506,24 @@ vk_acquire :: proc(r: ^Renderer) -> bool {
 		if (v.stale || v.swapchain == 0) && !vk_swapchain_make(r) { return false }
 		k := v.acquire_next
 		vk_serial_wait(r, v.acquire_serial[k])   // (the submit that last waited for this semaphore has run: it can be signalled again)
+		acq_fence: vk.Fence
+		if v.acquire_fences[k] != 0 {
+			if v.acquire_fence_used[k] {
+				if res := vk.WaitForFences(v.device, 1, &v.acquire_fences[k], true, vk_fence_wait_ns(v)); res != .SUCCESS {
+					vk_lost(r, "vkWaitForFences (acquire)", res)
+					return false
+				}
+				vk.ResetFences(v.device, 1, &v.acquire_fences[k])
+				v.acquire_fence_used[k] = false
+			}
+			acq_fence = v.acquire_fences[k]
+		}
 		index: u32
-		res := vk.AcquireNextImageKHR(v.device, v.swapchain, VK_ACQUIRE_TIMEOUT_NS, v.acquire_sems[k], 0, &index)
+		res := vk.AcquireNextImageKHR(v.device, v.swapchain, timeout_ns, v.acquire_sems[k], acq_fence, &index)
 		#partial switch res {
 		case .SUCCESS, .SUBOPTIMAL_KHR:
 			v.acquired, v.image, v.acquire_sem = true, index, k
+			if acq_fence != 0 { v.acquire_fence_used[k] = true }
 			v.acquire_next = (k + 1) % VK_ACQUIRE_SEMAPHORES
 			if res == .SUBOPTIMAL_KHR { v.stale = true }   // (presented as it is, then made again)
 			return true
@@ -469,8 +540,41 @@ vk_acquire :: proc(r: ^Renderer) -> bool {
 	return false
 }
 
+// Ensures the presentation engine has finished waiting on v.present_sems[v.image] from any prior present of this
+// image BEFORE vk_submit signals it again.
+@(private)
+vk_present_wait_before_submit :: proc(r: ^Renderer) -> bool {
+	v := &r.vk
+	if v.can_present_fence {
+		image := v.image
+		if v.fence_used[image] && v.present_fences[image] != 0 {
+			res := vk.WaitForFences(v.device, 1, &v.present_fences[image], true, vk_fence_wait_ns(v))
+			if res != .SUCCESS {
+				vk_lost(r, "vkWaitForFences (present)", res)
+				return false
+			}
+			vk.ResetFences(v.device, 1, &v.present_fences[image])
+			v.fence_used[image] = false
+		}
+	} else {
+		// Without swapchain_maintenance1, waiting on this acquire's fence proves the prior present of v.image finished
+		// waiting on v.present_sems[v.image].
+		k := v.acquire_sem
+		if v.acquire_fence_used[k] && v.acquire_fences[k] != 0 {
+			res := vk.WaitForFences(v.device, 1, &v.acquire_fences[k], true, vk_fence_wait_ns(v))
+			if res != .SUCCESS {
+				vk_lost(r, "vkWaitForFences (acquire)", res)
+				return false
+			}
+			vk.ResetFences(v.device, 1, &v.acquire_fences[k])
+			v.acquire_fence_used[k] = false
+		}
+	}
+	return true
+}
+
 // Records the drawing of the frame into the acquired image, which then goes to the presentation engine: a full-screen triangle
-// that loads each texel of the frame (mip.wgsl's ps_copy). Texels past the frame (an image larger than it) load as zero.
+// that loads each texel of the frame (mip.bento's ps_copy). Pixels outside min(r.size, v.swap_extent) are cleared.
 @(private)
 vk_draw_to_swap :: proc(r: ^Renderer) {
 	v := &r.vk
@@ -487,22 +591,29 @@ vk_draw_to_swap :: proc(r: ^Renderer) {
 	}
 	dep := vk.DependencyInfo{sType = .DEPENDENCY_INFO, imageMemoryBarrierCount = 1, pImageMemoryBarriers = &to_target}
 	vk.CmdPipelineBarrier2(cmd, &dep)
-	pipe := vk_copy_pipeline(r, v.swap_format)
+	pipe := vk_copy_pipeline(r, v.swapchain_format)
 	view := v.views[v.image]
 	if pipe != 0 && view != 0 && v.frame.view != 0 {
 		extent := vk.Extent2D{u32(v.swap_extent.x), u32(v.swap_extent.y)}
-		att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = view, imageLayout = .COLOR_ATTACHMENT_OPTIMAL, loadOp = .DONT_CARE, storeOp = .STORE}
+		// Clear the full swapchain image and clamp the copy draw to the valid frame region so shrinking never
+		// fetches stale pixels or out-of-bounds texels.
+		att := vk.RenderingAttachmentInfo{sType = .RENDERING_ATTACHMENT_INFO, imageView = view, imageLayout = .COLOR_ATTACHMENT_OPTIMAL, loadOp = .CLEAR, storeOp = .STORE}
+		att.clearValue.color = v.clear
 		info := vk.RenderingInfo{sType = .RENDERING_INFO, renderArea = {extent = extent}, layerCount = 1, colorAttachmentCount = 1, pColorAttachments = &att}
 		vk.CmdBeginRendering(cmd, &info)
-		vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
-		src := vk.DescriptorImageInfo{imageView = v.frame.view, imageLayout = .GENERAL}
-		write := vk_image_write(0, &src)
-		vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, v.pl_mip, 1, 1, &write)   // (ps_copy loads its texels: no sampler)
-		viewport := vk_viewport(int(extent.width), int(extent.height))
-		scissor := vk.Rect2D{extent = extent}
-		vk.CmdSetViewport(cmd, 0, 1, &viewport)
-		vk.CmdSetScissor(cmd, 0, 1, &scissor)
-		vk.CmdDraw(cmd, FULLSCREEN_VERTICES, 1, 0, 0)
+		copy_w := min(r.size.x, v.swap_extent.x, v.frame_size.x)
+		copy_h := min(r.size.y, v.swap_extent.y, v.frame_size.y)
+		if copy_w > 0 && copy_h > 0 {
+			vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
+			src := vk.DescriptorImageInfo{imageView = v.frame.view, imageLayout = .GENERAL}
+			write := vk_image_write(0, &src)
+			vk.CmdPushDescriptorSetKHR(cmd, .GRAPHICS, v.pl_mip, 1, 1, &write)   // (ps_copy loads its texels: no sampler)
+			viewport := vk_viewport(copy_w, copy_h)
+			scissor := vk.Rect2D{extent = {u32(copy_w), u32(copy_h)}}
+			vk.CmdSetViewport(cmd, 0, 1, &viewport)
+			vk.CmdSetScissor(cmd, 0, 1, &scissor)
+			vk.CmdDraw(cmd, FULLSCREEN_VERTICES, 1, 0, 0)
+		}
 		vk.CmdEndRendering(cmd)
 	}
 	to_present := vk.ImageMemoryBarrier2{
@@ -516,20 +627,16 @@ vk_draw_to_swap :: proc(r: ^Renderer) {
 	v.dirty = true
 }
 
-// The fence the present of `image` signals (swapchain maintenance 1), its last one waited for first: an image given back by the
-// swap chain has had its last present done, so the wait is at once. 0: presents carry no fence on this device.
+// Ensures an unsignalled fence exists for `image` (swapchain maintenance 1). The previous use of this fence was already
+// waited on and reset in vk_present_wait_before_submit before vk_submit. 0: presents carry no fence on this device.
 @(private)
-vk_present_fence :: proc(v: ^Vk_State, image: u32) -> vk.Fence {
+vk_present_fence_ensure :: proc(v: ^Vk_State, image: u32) -> vk.Fence {
 	if !v.can_present_fence { return 0 }
 	f := &v.present_fences[image]
 	if f^ == 0 {
 		info := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO}
 		if vk.CreateFence(v.device, &info, nil, f) != .SUCCESS { return 0 }
-	} else if v.fence_used[image] {
-		vk.WaitForFences(v.device, 1, f, true, vk_fence_wait_ns(v))
-		vk.ResetFences(v.device, 1, f)
 	}
-	v.fence_used[image] = true
 	return f^
 }
 
@@ -569,11 +676,22 @@ vk_present :: proc(r: ^Renderer, damage: Present_Damage) -> vk.Result {
 			v.presented_rects = n
 		}
 	}
-	fence := vk_present_fence(v, image)
+	fence := vk_present_fence_ensure(v, image)
 	fences := vk.SwapchainPresentFenceInfoKHR{sType = .SWAPCHAIN_PRESENT_FENCE_INFO_KHR, pNext = info.pNext, swapchainCount = 1, pFences = &fence}
 	if fence != 0 { info.pNext = &fences }
-	v.presents += 1
-	return vk.QueuePresentKHR(v.queue, &info)
+	v.window.presents += 1
+	res := vk.QueuePresentKHR(v.queue, &info)
+	if fence != 0 {
+		if res == .SUCCESS || res == .SUBOPTIMAL_KHR {
+			v.fence_used[image] = true
+		} else {
+			// A failed present may leave its fence unsignalled forever; discard it so the next wait does not hang.
+			vk.DestroyFence(v.device, v.present_fences[image], nil)
+			v.present_fences[image] = 0
+			v.fence_used[image] = false
+		}
+	}
+	return res
 }
 
 // The window's size changed: its frame is drawn in the top-left `size` of the frame image, made again only when `size` outgrows
@@ -602,17 +720,32 @@ vk_retarget :: proc(r: ^Renderer) {
 	if v.device == nil { return }
 	vk_garbage_sized(r, &v.frame)
 	vk_garbage_sized(r, &v.side)
-	if v.surface != 0 { _ = vk_window_formats(r) } else { vk_frame_formats(r, r.half_float_offscreen) }
-	vk_create_offscreen(r)
+	v.frame_size = {}
+	v.frame_ready, v.side_ready = false, false
+	if v.surface != 0 {
+		if why := vk_window_formats(r); why != "" {
+			fmt.eprintln("render: vulkan: retarget:", why)
+			r.lost = true
+			return
+		}
+	} else {
+		vk_frame_formats(r, r.half_float_offscreen)
+	}
+	if r.size.x > 0 && r.size.y > 0 && !vk_create_offscreen(r) {
+		fmt.eprintln("render: vulkan: retarget could not remake frame image")
+		r.lost = true
+	}
 	v.stale = true
 }
 
 // What a window has of the device, released (its surface stays: it is the instance's). The device is idle.
 @(private)
 vk_window_release_device_objects :: proc(v: ^Vk_State, w: ^Vk_Window) {
-	vk_swapchain_release(v.device, w)
+	vk_swapchain_release(v, w)
 	vk_texture_free(v, &w.frame)
 	vk_texture_free(v, &w.side)
+	vk_buffer_free(&w.capture_vbuf)
+	w.frame_size = {}
 	w.frame_ready, w.side_ready = false, false
 }
 
@@ -623,11 +756,16 @@ vk_window_close :: proc(r: ^Renderer) {
 	if v.device != nil {
 		vk_flush(r, wait = true)
 		vk.DeviceWaitIdle(v.device)
-		vk_swapchain_release(v.device, &v.window)
-		vk_garbage_texture(r, &v.frame)
-		vk_garbage_texture(r, &v.side)
+		vk_swapchain_release(v, &v.window)
+		// Retired swap chains referencing this surface must be destroyed before vkDestroySurfaceKHR.
+		if v.surface != 0 { vk_retired_collect(v, surface = v.surface) }
+		vk_texture_free(v, &v.frame)
+		vk_texture_free(v, &v.side)
+		vk_buffer_free(&v.capture_vbuf)
+		v.frame_size = {}
+		v.frame_ready, v.side_ready = false, false
 	}
-	if v.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, v.surface, nil); v.surface = 0 }
+	if v.surface != 0 && vk_process.instance != nil { vk.DestroySurfaceKHR(vk_process.instance, v.surface, nil); v.surface = 0 }
 }
 
 // A second window on the renderer's device (surface_init): its surface, frame image and swap chain, made in `s`.
@@ -652,6 +790,7 @@ vk_surface_init :: proc(r: ^Renderer, s: ^Surface, handles: platform.Surface_Han
 
 @(private)
 vk_surface_use :: proc(r: ^Renderer, s: ^Surface) {
+	defer vk_validation_flush()
 	if s.vk_backing == nil { return }
 	vk_surface_exchange(r, s)
 	vk_window_refresh(r)
@@ -664,6 +803,7 @@ vk_window_refresh :: proc(r: ^Renderer) {
 	if r.lost { return }
 	v := &r.vk
 	if r.swap_gen != r.device_generation {
+		capture_release_device_objects(&r.capture)
 		// (a window of before a rest: its surface went with the device. A hidden one waits for surface_remake)
 		if r.surface_handles.backend != .None && v.surface == 0 {
 			if r.hidden { return }
@@ -691,15 +831,20 @@ vk_window_refresh :: proc(r: ^Renderer) {
 
 @(private)
 vk_surface_destroy :: proc(r: ^Renderer, s: ^Surface) {
+	defer vk_validation_flush()
 	if s.vk_backing == nil { return }
+	// Always unlink and clean up CPU state even while resting (r.vk.device == nil) so r.vk.backings never holds a freed pointer.
+	vk_surface_exchange(r, s)
 	if r.vk.device != nil {
-		vk_surface_exchange(r, s)
 		vk_window_close(r)
-		capture_destroy(r)
-		present_destroy(r)
-		vk_surface_exchange(r, s)
-		for b, i in r.vk.backings { if b == s.vk_backing { unordered_remove(&r.vk.backings, i); break } }
+	} else if r.vk.surface != 0 && vk_process.instance != nil {
+		vk.DestroySurfaceKHR(vk_process.instance, r.vk.surface, nil)
+		r.vk.surface = 0
 	}
+	capture_destroy(r)
+	present_destroy(r)
+	vk_surface_exchange(r, s)
+	for b, i in r.vk.backings { if b == s.vk_backing { unordered_remove(&r.vk.backings, i); break } }
 	free(s.vk_backing)
 	s.vk_backing = nil
 }
@@ -707,18 +852,22 @@ vk_surface_destroy :: proc(r: ^Renderer, s: ^Surface) {
 // The current window leaves the screen (surface_drop): its swap chain and surface go before the native surface does.
 @(private)
 vk_surface_drop :: proc(r: ^Renderer) {
+	defer vk_validation_flush()
 	v := &r.vk
 	if v.device != nil {
 		vk_flush(r, wait = true)
 		vk.DeviceWaitIdle(v.device)
-		vk_swapchain_release(v.device, &v.window)
+		vk_swapchain_release(v, &v.window)
+		// Retired swap chains referencing this surface must be destroyed before vkDestroySurfaceKHR.
+		if v.surface != 0 { vk_retired_collect(v, surface = v.surface) }
 	}
-	if v.surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, v.surface, nil); v.surface = 0 }
+	if v.surface != 0 && vk_process.instance != nil { vk.DestroySurfaceKHR(vk_process.instance, v.surface, nil); v.surface = 0 }
 }
 
 // A surface on `handles` for the current window (surface_remake); its swap chain is made at the next frame.
 @(private)
 vk_surface_make_again :: proc(r: ^Renderer, handles: platform.Surface_Handles) {
+	defer vk_validation_flush()
 	vk_surface_drop(r)
 	r.surface_handles = handles
 	r.transparent = r.transparent_asked

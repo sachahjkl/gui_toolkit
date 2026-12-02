@@ -118,14 +118,24 @@ leave open:
 - **The present names the region** (`VK_KHR_incremental_present` when the device offers it): the compositor composes only it.
 - **The image is acquired at `frame_begin`**, before the frame reads its input: in FIFO the acquire paces the frames. An image a
   frame does not present (a region of nothing) stays acquired for the next one.
-- **Semaphores**: an acquire signals one of a ring, reused once the submit that waited for it has run; the submit signals the
-  image's own, which its present waits for.
-- **A swap chain made again is retired, never destroyed at once**: made with `oldSwapchain`, then the old one, its semaphores
-  and its present fences wait on the device's retired list until the last submit that used them has run and their presents
-  are done. A present carries a fence (swapchain maintenance 1, where offered) that says so; without one, a retired swap chain
-  goes `2 × VK_MAX_SWAP_IMAGES` presents later. `vkDeviceWaitIdle` is no answer: an idle queue says nothing of the presentation
-  engine, which may still wait for a present's semaphores (NVIDIA's Wayland WSI does, and lost the device when a resize destroyed
-  them). A swap chain is never made again while one of its images is acquired: that image is presented first.
+- **Semaphores and acquire fences**: an acquire signals both a semaphore and a fence from a ring; the semaphore is reused once the
+  submit that waited for it has run, and the fence ensures the presentation engine finished signalling before teardown. The submit
+  signals the image's own present semaphore, waited on by its present. Before `vk_submit` signals `present_sems[image]`, the backend
+  waits on that image's prior present fence (when `swapchain_maintenance1` is active) or on the acquire fence (without it) so a
+  present semaphore is never reused while an earlier present still waits on it. A failed present discards its fence instead of
+  leaving an unsignalled fence that would time out on teardown.
+- **A swap chain made again is retired, never destroyed at once**: made with `oldSwapchain`, tagged with its owning `surface` and
+  `window_id`, then the old one, its semaphores and its present fences wait on the device's retired list until the last submit that
+  used them has run and their presents are done. A present carries a fence (swapchain maintenance 1, where offered) that says so;
+  without one, a retired swap chain goes `2 × VK_MAX_SWAP_IMAGES` presents of its own window later (per-window `presents` counter,
+  used for outgrown sized images too so one busy window never collects another window's resources early). Before
+  `vkDestroySurfaceKHR`, every retired swap chain matching that surface is collected and destroyed. `vkDeviceWaitIdle` is no answer:
+  an idle queue says nothing of the presentation engine, which may still wait for a present's semaphores (NVIDIA's Wayland WSI does,
+  and lost the device when a resize destroyed them). A swap chain is never made again while one of its images is acquired: that
+  image is presented first.
+- **Per-window capture buffers**: each window's Vulkan capture host buffer (`capture_vbuf`) lives in `Vk_Window` and retires through
+  `Vk_Garbage`, so device teardown releases every window's capture buffer before `vkDestroyDevice` and an in-flight capture on device
+  loss is never freed while the copy command runs.
 - **Every command buffer starts with the global barrier**: on one queue, submission order orders the start of commands, not
   their memory, so a submit's first command waits for what the earlier ones wrote and read (synchronization validation).
 - **Present modes**: FIFO for vsync (a mailbox on Wayland, which the window paces on the compositor's word),
@@ -156,15 +166,18 @@ leave open:
 - **Application shaders**: a program's Bento module `app`, linked with `app.bento`'s `ps_app` ahead of time by Shokado (`odin run
   tools/shaders -- app <name> <file.bento> <dir>` writes `<name>.spv`, `<name>.dxil` and `<name>.sha256`), given as
   `App_Shader_Desc.spirv`, refused when the SHA-256 of its sources differs; the vertex stage is the frame's `vs_main`. Set 0 is the
-  frame's tables and the parameters' table (binding 10), a descriptor set of the slot's app pool for each draw; set 1 the four
-  textures (bindings 5 to 8), pushed; set 2 the samplers. One pipeline per target format and blend mode.
-- **The pipeline cache**: one `VkPipelineCache` per device, loaded when the device is made (on the thread that makes it: the
-  device made early's at a start), given to every pipeline. The file is `<cache>/gui_toolkit/vulkan/<uuid>-<vendor>-<device>-
+  frame's tables and the parameters' table (binding 10), allocated at most once per submit and reused across all app draws via
+  dynamic offsets; set 1 the four textures (bindings 5 to 8), pushed; set 2 the samplers. One pipeline per target format and blend
+  mode; destroyed app pipelines retire through `Vk_Garbage`.
+- **The pipeline cache**: one `VkPipelineCache` per device, loaded from disk only off the UI thread: synchronously when created on
+  the early-device worker, or asynchronously on a background thread and merged via `vkMergePipelineCaches` (when prewarm is idle)
+  when created on the UI thread. The file is `<cache>/gui_toolkit/vulkan/<uuid>-<vendor>-<device>-
   <driver>-<shaders>.bin` in the user's cache folder (`XDG_CACHE_HOME`): the toolkit's pipelines are the same in every program,
   and a cache is what may be deleted. `<uuid>` is the driver's `pipelineCacheUUID`; `<shaders>` hashes the embedded SPIR-V. The
   driver checks the blob's header again; a file it refuses is ignored. Written when new pipelines were made since the last write:
-  the blob is taken on the renderer's thread, the file written by a thread of its own (a temporary name, then renamed), joined
-  when the device goes. A test build keeps it in memory: tests write nothing in the person's folders.
+  the blob is taken on the renderer's thread (retrying on `VK_INCOMPLETE`), the file written by a self-cleaning worker thread (a
+  per-write unique temporary name, then renamed). Device teardown detaches background I/O without joining on the UI thread and skips
+  saving when the device is lost. A test build keeps it in memory: tests write nothing in the person's folders.
   Measured on house-desktop (RTX 4070 SUPER, driver 595.71, showcase in a headless sway, three starts each): the device made
   early is ready (device, shaders, the first frame's and the depth pass's pipelines) 2.06 to 2.10 s after it is asked for with
   no cache at all (NVIDIA's own disk cache off), 0.29 to 0.31 s with ours (1.26 MB); the first GPU picture 2.60 to 2.64 s, then
@@ -194,9 +207,10 @@ Vulkan is Linux's only renderer, and wgpu-native is gone from every system.
 - **The software device is named for what it is**: `init_offscreen(software = true)`, `preload_device(software = true)`,
   `Renderer.software` (WARP on Direct3D 11, lavapipe on Vulkan), where the option was named for WARP.
 - **Tests**: every Linux test runs on Vulkan under the validation layer, on lavapipe (`TOOLKIT_TEST_LAVAPIPE`); the offscreen pixel
-  packages, Windows-only before for WARP's sake, run on Linux too (`Step.offscreen`). `retained` stays out of Linux's run: two of
-  its tests fail on lavapipe as they did on wgpu (`Step.not_vulkan`). `tk desktop_tests` runs the windows of every Linux
-  backend on Vulkan. `tests/no_graphics` checks the sentence of a machine without Vulkan and a window drawn by lavapipe.
+  packages (including `retained`) and `lifecycle_faults` run on Linux too (`Step.offscreen`). Worker threads (`preload_device`,
+  `vk_prewarm`) transfer their validation messages back to the caller thread so validation errors there fail tests too.
+  `tk desktop_tests` runs the windows of every Linux backend on Vulkan. `tests/no_graphics` checks the sentence of a machine without
+  Vulkan and a window drawn by lavapipe.
 - **macOS** has no renderer that draws: it compiles the Vulkan backend (`-target:darwin_arm64` checks), with no Metal surface.
   A window there needs MoltenVK (ROADMAP).
 - **Windows** draws with the Vulkan backend too (`-define:TOOLKIT_RENDER=vulkan`): below.

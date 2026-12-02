@@ -7,8 +7,8 @@ package render
 RENDER_FAULTS :: #config(TOOLKIT_RENDER_FAULTS, false)
 
 Fault :: enum {
-	Create_Buffer,    // Direct3D 11: the instance buffer and the frame's tables refused
-	Map,              // Direct3D 11: a dynamic buffer of the frame not mapped
+	Create_Buffer,    // Direct3D 11 / Vulkan: a buffer allocation refused
+	Map,              // Direct3D 11 / Vulkan: a host-mapped buffer not mapped
 	Create_Device,    // recover: no device can be had
 	Create_Swapchain, // Direct3D 11: a window's swap chain refused
 	Acquire,          // Vulkan: the swap chain has no image to give (a hidden window)

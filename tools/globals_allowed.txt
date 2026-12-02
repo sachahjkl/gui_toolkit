@@ -500,6 +500,7 @@ render/shaders.odin SHADER_ENTRIES const  # a table
 render/shaders.odin SHADER_DXIL const  # a table
 render/vk_core.odin vk_process process  # the Vulkan loader and instance, one per process, made once (vk_process.once), then only read
 render/vk_core.odin vk_said thread  # the validation messages of this thread's Vulkan calls, said by its next flush
+render/vk_pipeline_cache.odin vk_cache_tmp_seq process  # unique suffix counter for temp pipeline cache files across concurrent renderers (atomic)
 site/command.odin IMAGES_KEEP_DEFAULT const  # the PNGs most sites keep, a table (images_default's slice)
 site/command.odin IMAGES_WIDTHS_DEFAULT const  # the narrower copies most sites want, a table (images_default's slice)
 testkit/crashsite/crashsite_linux.odin replaced test  # the signal handlers replaced, read by the crash handler

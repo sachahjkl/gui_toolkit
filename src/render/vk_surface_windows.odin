@@ -17,3 +17,16 @@ vk_surface_from_handles :: proc(h: platform.Surface_Handles) -> vk.SurfaceKHR {
 	if vk.CreateWin32SurfaceKHR(vk_process.instance, &info, nil, &s) != .SUCCESS { return 0 }
 	return s
 }
+
+// Whether the Vulkan instance has VK_KHR_win32_surface for windows on Windows.
+@(private)
+vk_platform_has_surface_ext :: proc() -> bool {
+	return vk_process.surfaces && vk_process.win32
+}
+
+// Whether queue family `family` on `pd` can present to Win32 windows (no HWND required).
+@(private)
+vk_queue_can_present :: proc(pd: vk.PhysicalDevice, family: u32) -> bool {
+	if vk.GetPhysicalDeviceWin32PresentationSupportKHR == nil { return true }
+	return bool(vk.GetPhysicalDeviceWin32PresentationSupportKHR(pd, family))
+}

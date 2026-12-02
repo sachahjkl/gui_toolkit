@@ -15,6 +15,7 @@ Vk_Prof :: struct {
 	pool:    vk.QueryPool,
 	count:   [GPU_QUERY_FRAMES]int,    // timestamps written in the slot (0: free)
 	frame:   [GPU_QUERY_FRAMES]int,    // the submit the slot measured (gpu_frame at the time)
+	serial:  [GPU_QUERY_FRAMES]u64,    // command buffer serial that recorded this slot (must be <= v.submitted before querying)
 	recs:    [GPU_QUERY_FRAMES][dynamic]Prof_Rec,
 	trunc:   [GPU_QUERY_FRAMES]bool,
 	slot:    int,                      // the slot being recorded (-1: none)
@@ -28,6 +29,7 @@ vkprof_init :: proc(r: ^Renderer) -> bool {
 	info := vk.QueryPoolCreateInfo{sType = .QUERY_POOL_CREATE_INFO, queryType = .TIMESTAMP, queryCount = GPU_QUERY_FRAMES * VKPROF_QUERIES}
 	if vk.CreateQueryPool(v.device, &info, nil, &v.pf.pool) != .SUCCESS { v.pf.pool = 0; return false }
 	v.pf.count = {}
+	v.pf.serial = {}
 	v.pf.slot = -1
 	return true
 }
@@ -43,23 +45,27 @@ vkprof_release :: proc(v: ^Vk_State) {
 @(private)
 vkprof_collect :: proc(r: ^Renderer) {
 	v := &r.vk
-	if v.pf.pool == 0 { return }
+	if v.pf.pool == 0 || r.lost { return }
 	data: [VKPROF_QUERIES]u64
+	mask := v.timestamp_mask
 	for slot in 0 ..< GPU_QUERY_FRAMES {
 		n := v.pf.count[slot]
-		if n < 2 || slot == v.pf.slot { continue }
+		// Skip unsubmitted slots: querying a slot whose command buffer has not been submitted is invalid in Vulkan.
+		if n < 2 || slot == v.pf.slot || v.pf.serial[slot] == 0 || v.pf.serial[slot] > v.submitted { continue }
 		res := vk.GetQueryPoolResults(v.device, v.pf.pool, u32(slot * VKPROF_QUERIES), u32(n), size_of(u64) * n, &data[0], size_of(u64), {._64})
 		if res == .NOT_READY { continue }
 		v.pf.count[slot] = 0
+		v.pf.serial[slot] = 0
 		if res != .SUCCESS { continue }
+		for i in 0 ..< n { data[i] &= mask }
 		frame := v.pf.frame[slot]
 		ms_per_tick := f64(v.timestamp_period) / NS_PER_MS
-		ms := f32(f64(data[n - 1] - data[0]) * ms_per_tick)
+		ms := data[n - 1] >= data[0] ? f32(f64(data[n - 1] - data[0]) * ms_per_tick) : 0
 		if frame >= r.gpu_last_frame - 1 {
 			r.gpu_last_ms = ms
 			r.gpu_last_frame = frame + 1
 		}
-		if r.prof.on {
+		if r.prof.on && (!r.prof.have || frame >= r.prof.last.frame) {
 			p := Gpu_Profile{frame = frame, total_ms = ms, truncated = v.pf.trunc[slot]}
 			prev := data[0]
 			for rec, i in v.pf.recs[slot] {
@@ -84,6 +90,7 @@ vkprof_begin :: proc(r: ^Renderer, cmd: vk.CommandBuffer) {
 	if v.pf.count[slot] != 0 { return }   // (its previous results are not read yet: this submit is not timed)
 	v.pf.slot = slot
 	v.pf.frame[slot] = r.gpu_frame
+	v.pf.serial[slot] = v.serial
 	v.pf.trunc[slot] = false
 	clear(&v.pf.recs[slot])
 	vk.CmdResetQueryPool(cmd, v.pf.pool, u32(slot * VKPROF_QUERIES), VKPROF_QUERIES)

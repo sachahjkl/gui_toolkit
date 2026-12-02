@@ -11,7 +11,7 @@ import "../platform"
 
 // The renderer has two backends behind one interface, chosen when the program is compiled:
 //   -define:TOOLKIT_RENDER=d3d11   Direct3D 11 (render.odin, frame.odin; the HLSL naga writes from the WGSL)   the default on Windows
-//   -define:TOOLKIT_RENDER=vulkan  Vulkan 1.3, our own (vk_*.odin; the SPIR-V naga writes from the WGSL)       every other system
+//   -define:TOOLKIT_RENDER=vulkan  Vulkan 1.3, our own (vk_*.odin; the SPIR-V Shokado writes from Bento)      every other system
 // (src/md/infrastructure/gpu-backends.md). The procedures below are the ones whose work depends on the backend; each calls its
 // d3d_* or vk_* implementation. Only the chosen one is compiled into the program (`when` is resolved at compile time).
 // Everything else in this package (the frame description, texture pools, retained heap bookkeeping, presentation statistics,

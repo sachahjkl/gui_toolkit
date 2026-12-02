@@ -21,8 +21,9 @@ Vk_Prewarm :: struct {
 	slug:    [len(VK_DEPTH_WANTS)]bool,
 	stages:  [len(VK_DEPTH_WANTS)]Vk_Stages,
 	blend:   [len(VK_DEPTH_WANTS)]vk.PipelineColorBlendAttachmentState,
-	n:       int,
-	done:    bool,   // atomic: the thread has made them all (a failure leaves its pipe 0)
+	n:          int,
+	validation: Vk_Said, // validation messages captured on the worker thread, merged on join
+	done:       bool,    // atomic: the thread has made them all (a failure leaves its pipe 0)
 }
 
 // Starts the thread when the depth pass of `format` lacks pipelines and none is running. Looks only, else.
@@ -47,6 +48,7 @@ vk_prewarm_depth :: proc(r: ^Renderer, format: vk.Format) {
 		for i in 0 ..< p.n {
 			p.jobs[i].pipe = vk_pipeline_make(p.device, p.cache, p.layout, p.stages[i], p.format, true, p.blend[i], p.jobs[i].depth)
 		}
+		p.validation = vk_validation_take()
 		sync.atomic_store(&p.done, true)
 	})
 }
@@ -67,6 +69,7 @@ vk_prewarm_drop :: proc(v: ^Vk_State) {
 	if p == nil { return }
 	thread.join(p.worker)
 	thread.destroy(p.worker)
+	vk_validation_merge(p.validation)
 	for i in 0 ..< p.n { if p.jobs[i].pipe != 0 { vk.DestroyPipeline(v.device, p.jobs[i].pipe, nil) } }
 	free(p)
 	v.prewarm = nil
@@ -78,6 +81,8 @@ vk_prewarm_adopt :: proc(r: ^Renderer) {
 	p := v.prewarm
 	thread.join(p.worker)
 	thread.destroy(p.worker)
+	vk_validation_merge(p.validation)
+	added := 0
 	for i in 0 ..< p.n {
 		key := p.jobs[i]
 		if key.pipe == 0 {
@@ -86,9 +91,16 @@ vk_prewarm_adopt :: proc(r: ^Renderer) {
 			v.prewarm_failed = true
 			continue
 		}
-		append(p.slug[i] ? &v.slug_pipes : &v.pipes, key)
+		list := p.slug[i] ? &v.slug_pipes : &v.pipes
+		// Avoid duplicating a pipeline if the main thread compiled the same key while prewarm was running.
+		if vk_pipe_find(list[:], key) != 0 {
+			vk.DestroyPipeline(v.device, key.pipe, nil)
+			continue
+		}
+		append(list, key)
+		added += 1
 	}
-	vk_cache_made(v, p.n)
+	if added > 0 { vk_cache_made(v, added) }
 	free(p)
 	v.prewarm = nil
 }

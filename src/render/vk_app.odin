@@ -10,7 +10,6 @@ import vk "vendor:vulkan"
 // a descriptor set of the slot's app pool for each draw; set 1 the four textures (bindings 5 to 8, texture(5..8)), pushed;
 // set 2 the samplers. One pipeline per target format, blend mode and depth mode, made when first drawn.
 
-@(private) VK_APP_SETS_PER_SLOT :: 256   // app draws one slot holds; past them a draw is skipped (said once)
 @(private) VK_APP_PARAMS_BINDING :: VK_TABLES_BINDINGS   // storage(8) of app.bento: set 0, after the frame's two constant buffers and eight tables
 @(private) VK_APP_FIRST_TEXTURE :: 5                      // texture(5..8) of app.bento: set 1
 
@@ -41,17 +40,18 @@ vk_app_layout :: proc(r: ^Renderer) -> bool {
 		textures[k] = {binding = u32(VK_APP_FIRST_TEXTURE + k), descriptorType = .SAMPLED_IMAGE, descriptorCount = 1, stageFlags = F}
 	}
 	tinfo := vk.DescriptorSetLayoutCreateInfo{sType = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO, flags = {.PUSH_DESCRIPTOR_KHR}, bindingCount = len(textures), pBindings = raw_data(textures[:])}
-	if vk.CreateDescriptorSetLayout(v.device, &tinfo, nil, &v.dsl_app_textures) != .SUCCESS { v.dsl_app_textures = 0; return false }
+	if vk.CreateDescriptorSetLayout(v.device, &tinfo, nil, &v.dsl_app_textures) != .SUCCESS { v.dsl_app_textures = 0; vk_app_layout_release(v); return false }
 	sets := [3]vk.DescriptorSetLayout{v.dsl_app, v.dsl_app_textures, v.dsl_samplers}
 	pl := vk.PipelineLayoutCreateInfo{sType = .PIPELINE_LAYOUT_CREATE_INFO, setLayoutCount = len(sets), pSetLayouts = raw_data(sets[:])}
-	if vk.CreatePipelineLayout(v.device, &pl, nil, &v.pl_app) != .SUCCESS { v.pl_app = 0; return false }
+	if vk.CreatePipelineLayout(v.device, &pl, nil, &v.pl_app) != .SUCCESS { v.pl_app = 0; vk_app_layout_release(v); return false }
+	// One app descriptor set per submit (reused across all app draws via dynamic offsets), matching slot.pool's submit budget.
 	sizes := [2]vk.DescriptorPoolSize{
-		{type = .UNIFORM_BUFFER_DYNAMIC, descriptorCount = 2 * VK_APP_SETS_PER_SLOT},
-		{type = .STORAGE_BUFFER, descriptorCount = (VK_TABLES_BINDINGS - 1) * VK_APP_SETS_PER_SLOT},
+		{type = .UNIFORM_BUFFER_DYNAMIC, descriptorCount = 2 * VK_SETS_PER_SLOT},
+		{type = .STORAGE_BUFFER, descriptorCount = (VK_TABLES_BINDINGS - 1) * VK_SETS_PER_SLOT},
 	}
 	for &s in v.slots {
-		dp := vk.DescriptorPoolCreateInfo{sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = VK_APP_SETS_PER_SLOT, poolSizeCount = len(sizes), pPoolSizes = raw_data(sizes[:])}
-		if vk.CreateDescriptorPool(v.device, &dp, nil, &s.app_pool) != .SUCCESS { s.app_pool = 0; return false }
+		dp := vk.DescriptorPoolCreateInfo{sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = VK_SETS_PER_SLOT, poolSizeCount = len(sizes), pPoolSizes = raw_data(sizes[:])}
+		if vk.CreateDescriptorPool(v.device, &dp, nil, &s.app_pool) != .SUCCESS { s.app_pool = 0; vk_app_layout_release(v); return false }
 	}
 	return true
 }
@@ -92,7 +92,8 @@ vk_app_shader_make :: proc(r: ^Renderer, d: ^App_Shader_Data) -> bool {
 vk_app_shader_release :: proc(r: ^Renderer, d: ^App_Shader_Data) {
 	v := &r.vk
 	if v.device != nil {
-		for p in d.vk_pipes { vk.DestroyPipeline(v.device, p.pipe, nil) }
+		// Retire pipelines through garbage so in-flight command buffers binding them finish before vkDestroyPipeline.
+		for p in d.vk_pipes { vk_garbage_pipeline(r, p.pipe) }
 		if d.vk_module != 0 { vk.DestroyShaderModule(v.device, d.vk_module, nil) }
 	}
 	delete(d.vk_pipes)
@@ -166,30 +167,31 @@ vk_draw_app :: proc(r: ^Renderer, s: ^Vk_Submit, b: Batch) {
 	if d == nil || d.vk_module == 0 || v.pl_app == 0 { return }
 	pipe := vk_app_pipeline(r, d, s.cur_format, a.blend, s.depth_mode)
 	if pipe == 0 { return }
-	slot := &v.slots[v.cur]
-	if slot.app_sets >= VK_APP_SETS_PER_SLOT {
-		if !s.app_full { s.app_full = true; vk_over_limit(v, "app shader draws", slot.app_sets, VK_APP_SETS_PER_SLOT) }
-		return
-	}
-	set: vk.DescriptorSet
-	alloc := vk.DescriptorSetAllocateInfo{sType = .DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = slot.app_pool, descriptorSetCount = 1, pSetLayouts = &v.dsl_app}
-	if vk.AllocateDescriptorSets(v.device, &alloc, &set) != .SUCCESS { return }
-	slot.app_sets += 1
-	buffers: [VK_TABLES_BINDINGS + 1]vk.DescriptorBufferInfo
-	copy(buffers[:], s.tables[:])
-	buffers[VK_TABLES_BINDINGS] = s.app_params
-	writes: [VK_TABLES_BINDINGS + 1]vk.WriteDescriptorSet
-	for i in 0 ..< len(writes) {
-		writes[i] = {
-			sType = .WRITE_DESCRIPTOR_SET, dstSet = set, dstBinding = u32(i), descriptorCount = 1,
-			descriptorType = i < 2 ? .UNIFORM_BUFFER_DYNAMIC : .STORAGE_BUFFER, pBufferInfo = &buffers[i],
+	if s.app_set == 0 {
+		slot := &v.slots[v.cur]
+		if slot.app_sets >= VK_SETS_PER_SLOT {
+			if !s.app_full { s.app_full = true; vk_over_limit(v, "app shader submits", slot.app_sets, VK_SETS_PER_SLOT) }
+			return
 		}
+		alloc := vk.DescriptorSetAllocateInfo{sType = .DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = slot.app_pool, descriptorSetCount = 1, pSetLayouts = &v.dsl_app}
+		if vk.AllocateDescriptorSets(v.device, &alloc, &s.app_set) != .SUCCESS { s.app_set = 0; return }
+		slot.app_sets += 1
+		buffers: [VK_TABLES_BINDINGS + 1]vk.DescriptorBufferInfo
+		copy(buffers[:], s.tables[:])
+		buffers[VK_TABLES_BINDINGS] = s.app_params
+		writes: [VK_TABLES_BINDINGS + 1]vk.WriteDescriptorSet
+		for i in 0 ..< len(writes) {
+			writes[i] = {
+				sType = .WRITE_DESCRIPTOR_SET, dstSet = s.app_set, dstBinding = u32(i), descriptorCount = 1,
+				descriptorType = i < 2 ? .UNIFORM_BUFFER_DYNAMIC : .STORAGE_BUFFER, pBufferInfo = &buffers[i],
+			}
+		}
+		vk.UpdateDescriptorSets(v.device, len(writes), raw_data(writes[:]), 0, nil)
 	}
-	vk.UpdateDescriptorSets(v.device, len(writes), raw_data(writes[:]), 0, nil)
 	if pipe != s.bound_pipe { s.bound_pipe = pipe; vk.CmdBindPipeline(s.cmd, .GRAPHICS, pipe) }
 	// (walk_bind wrote the batch's replay constants: the same offsets as the frame's set)
 	offs := [2]u32{s.g_off, s.replay_off[b.replay]}
-	vk.CmdBindDescriptorSets(s.cmd, .GRAPHICS, v.pl_app, 0, 1, &set, 2, raw_data(offs[:]))
+	vk.CmdBindDescriptorSets(s.cmd, .GRAPHICS, v.pl_app, 0, 1, &s.app_set, 2, raw_data(offs[:]))
 	images: [MAX_APP_TEXTURES]vk.DescriptorImageInfo
 	tex_writes: [MAX_APP_TEXTURES]vk.WriteDescriptorSet
 	for t, k in a.textures {

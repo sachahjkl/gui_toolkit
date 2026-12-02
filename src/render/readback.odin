@@ -100,6 +100,7 @@ readback_poll :: proc(r: ^Renderer, id: Readback_Id, allocator := context.alloca
 	if s.phase == .Failed { readback_release(r, id); return nil, {}, .Failed }
 	if s.phase == .Asked { return nil, {}, .Pending }
 	when USE_VULKAN {
+		defer vk_validation_flush()
 		if s.vbuf.buffer == 0 || r.lost { readback_release(r, id); return nil, {}, .Failed }
 		if !vk_serial_done(r, s.vserial) {
 			if r.lost { readback_release(r, id); return nil, {}, .Failed }

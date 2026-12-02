@@ -256,9 +256,7 @@ STEPS := []Step{
 	{name = "blend_space", offscreen = true},
 	{name = "gradients", offscreen = true},
 	{name = "shadows", offscreen = true},
-	// (not on Vulkan yet: page_reuse_makes_only_its_pictures_stale and replay_is_identical_to_direct_drawing fail on lavapipe,
-	// Linux's and Windows', as they did through WebGPU; it joins the Vulkan runs once they pass there)
-	{name = "retained", offscreen = true, not_vulkan = true},
+	{name = "retained", offscreen = true, text = true},
 	{name = "masks", offscreen = true},
 	{name = "gpufx", offscreen = true},
 	{name = "shaders", offscreen = true},

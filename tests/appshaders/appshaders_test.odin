@@ -380,3 +380,38 @@ mipmapped_data_texture_averages :: proc(t: ^testing.T) {
 	testing.expectf(t, abs(got[0] - want) <= 12, "a minified data texture is filtered through its mips: %v, want about %d", got, want)
 	render.destroy_texture(&f.r, tex)
 }
+
+// Destroying an application shader while a submitted frame still references its pipeline must defer vkDestroyPipeline.
+@(test)
+destroy_in_flight_app_shader_retires_pipeline_safely :: proc(t: ^testing.T) {
+	f: Fx
+	if !open(&f, .Linear) { when render.RENDER_BACKEND == "d3d11" { return } else { testing.fail_now(t, "no software device, or the app shader was refused") } }
+	defer close(&f)
+	begin(&f)
+	draw.app_shader(&f.dc, f.shader, BOX, {{0, 0, 0, 0}, {1, 0, 0, 1}})
+	draw.end_frame(&f.dc)
+	render.frame_end(&f.r)
+	// Destroy immediately before read_pixels / fence wait so the pipeline is still in flight on the GPU.
+	render.destroy_app_shader(&f.r, f.shader)
+	f.shader = 0
+	img := render.read_pixels(&f.r, context.temp_allocator)
+	testing.expectf(t, near(px(img, 20, 20), {255, 0, 0}), "in-flight draw completed: %v", px(img, 20, 20))
+}
+
+// More than 256 application-shader draws in a single submit share one descriptor set via dynamic offsets without dropping draws.
+@(test)
+more_than_256_app_draws_in_one_frame_all_render :: proc(t: ^testing.T) {
+	f: Fx
+	if !open(&f, .Linear) { when render.RENDER_BACKEND == "d3d11" { return } else { testing.fail_now(t, "no software device, or the app shader was refused") } }
+	defer close(&f)
+	begin(&f)
+	for i in 0 ..< 270 {
+		if i < 269 {
+			draw.app_shader(&f.dc, f.shader, {{0, 0}, {4, 4}}, {{0, 0, 0, 0}, {0, 0, 1, 1}})
+		} else {
+			draw.app_shader(&f.dc, f.shader, {{32, 32}, {56, 56}}, {{0, 0, 0, 0}, {0, 1, 0, 1}})
+		}
+	}
+	img := finish(&f)
+	testing.expectf(t, near(px(img, 44, 44), {0, 255, 0}), "270th app shader draw must render: %v", px(img, 44, 44))
+}

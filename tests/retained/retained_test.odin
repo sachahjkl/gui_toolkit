@@ -54,17 +54,19 @@ fill_image :: proc(r: ^render.Renderer, t: render.Texture) {
 
 // Everything a picture can hold: shapes, borders, soft shapes, text, an image, a gradient, a shadow, nested clips of
 // every kind, a nested rotated transform, an alpha.
+// `on_grid_text`: include small text on the pixel grid (in Slug mode, those runs use the coverage atlas while recording
+// at identity, whereas direct drawing under a rotated/skewed transform draws them from Slug outlines).
 @(private = "file")
-scene :: proc(f: ^Fx) {
+scene :: proc(f: ^Fx, on_grid_text := true) {
 	dc := &f.dc
 	draw.rect(dc, {{4, 4}, {60, 40}}, draw.hex(0x3b5bdbff), 8)
 	draw.rect(dc, {{4, 4}, {60, 40}}, draw.hex(0xf59f00ff), 8, 2)
 	draw.rect(dc, {{70, 6}, {120, 30}}, draw.hex(0x00000060), 6, 0, 4)
-	draw.text(dc, f.ui, 13, {8, 30}, draw.hex(0xffffffff), "Hello 123")
+	if on_grid_text { draw.text(dc, f.ui, 13, {8, 30}, draw.hex(0xffffffff), "Hello 123") }
 	draw.image(dc, f.tex, {{70, 40}, {102, 72}}, {}, draw.WHITE, 5)
 	// color glyphs (a color page: batches switch between gray and color pages) and shaped Arabic (system fallback)
 	draw.text(dc, f.ui, 14, {104, 54}, draw.hex(0x000000ff), "\U0001F600")
-	draw.text(dc, f.ui, 10, {103, 76}, draw.hex(0x101010ff), "\u0633\u0644\u0627\u0645")
+	if on_grid_text { draw.text(dc, f.ui, 10, {103, 76}, draw.hex(0x101010ff), "\u0633\u0644\u0627\u0645") }
 	draw.gradient(dc, {{4, 48}, {64, 72}}, draw.Gradient{kind = .Linear, start = {0, 0}, end = {60, 0},
 		stops = {{color = draw.hex(0xff0000ff), pos = 0}, {color = draw.hex(0x0000ffff), pos = 1}}}, {6, 6, 6, 6})
 	draw.box_shadow(dc, {{12, 84}, {40, 108}}, {4, 4, 4, 4}, 3, draw.hex(0x000000a0), {{10, 80}, {38, 104}}, {4, 4, 4, 4})
@@ -89,7 +91,7 @@ scene :: proc(f: ^Fx) {
 Mode :: enum { Direct, Replay }
 
 @(private = "file")
-frame :: proc(f: ^Fx, pic: ^draw.Picture, mode: Mode, m: draw.Affine, alpha: f32 = 1, outer_clip := false) -> []u8 {
+frame :: proc(f: ^Fx, pic: ^draw.Picture, mode: Mode, m: draw.Affine, alpha: f32 = 1, outer_clip := false, on_grid_text := true) -> []u8 {
 	draw.begin_frame(&f.dc, {N, N})
 	render.frame_begin(&f.r, {1, 1, 1, 1})
 	if outer_clip { draw.push_clip_rounded(&f.dc, {{10, 10}, {118, 118}}, {20, 20, 20, 20}) }
@@ -97,13 +99,13 @@ frame :: proc(f: ^Fx, pic: ^draw.Picture, mode: Mode, m: draw.Affine, alpha: f32
 	switch mode {
 	case .Direct:
 		draw.push_transform(&f.dc, m)
-		scene(f)
+		scene(f, on_grid_text)
 		draw.pop_transform(&f.dc)
 	case .Replay:
 		res := draw.replay(&f.dc, pic, m)
 		if res == .Stale {
 			draw.picture_begin(&f.dc, pic, draw.affine_scale_factor(m))
-			scene(f)
+			scene(f, on_grid_text)
 			draw.picture_end(&f.dc)
 			res = draw.replay(&f.dc, pic, m)
 		}
@@ -126,9 +128,9 @@ diff :: proc(a, b: []u8) -> (worst, count: int) {
 }
 
 @(private = "file")
-record :: proc(f: ^Fx, pic: ^draw.Picture) {
+record :: proc(f: ^Fx, pic: ^draw.Picture, on_grid_text := true) {
 	draw.picture_begin(&f.dc, pic)
-	scene(f)
+	scene(f, on_grid_text)
 	draw.picture_end(&f.dc)
 }
 
@@ -176,9 +178,19 @@ replay_is_identical_to_direct_drawing :: proc(t: ^testing.T) {
 			{"rotated", draw.affine_around(draw.affine_rotate(0.048), {64, 64}), 1, false, false},
 			{"skewed", draw.affine_skew(0.032, 0.016), 1, false, false},
 		}
+		// In Slug mode, small text recorded at identity uses the coverage atlas whereas direct drawing under a rotation
+		// or skew uses Slug outlines (a picture intentionally does not go stale on rotated replay; see
+		// text_in_moved_slots_replays_as_drawn). Record a second picture without those two on-grid text runs so rotated
+		// and skewed replays still compare shapes, images, color glyphs, clips, gradients, shadows, and nested Slug text.
+		pic_off: draw.Picture
+		defer draw.picture_destroy(&pic_off)
+		slug := f.fonts.settings.text_renderer == .Slug
+		if slug { record(&f, &pic_off, on_grid_text = false) }
 		for c in cases {
-			a := frame(&f, nil, .Direct, c.m, c.alpha, c.clip)
-			b := frame(&f, &pic, .Replay, c.m, c.alpha, c.clip)
+			use_off := !c.exact && slug
+			p := use_off ? &pic_off : &pic
+			a := frame(&f, nil, .Direct, c.m, c.alpha, c.clip, on_grid_text = !use_off)
+			b := frame(&f, p, .Replay, c.m, c.alpha, c.clip, on_grid_text = !use_off)
 			worst, count := diff(a, b)
 			if c.exact {
 				testing.expectf(t, worst == 0, "%v, %s: replay differs from direct drawing (%d bytes, worst %d)", space, c.name, count, worst)
@@ -229,7 +241,8 @@ page_reuse_makes_only_its_pictures_stale :: proc(t: ^testing.T) {
 	if !render.init_offscreen(&f.r, SIZE, software = true) { testing.fail_now(t, "no software device") }
 	st := font.DEFAULT_SETTINGS
 	st.page_size, st.max_gray_pages = 256, 2
-	st.text_renderer = .Atlas   // gray atlas pages are what this test reuses, whatever the build's default renderer
+	// Without a system bitmap rasterizer (Linux), Gray atlas pages are populated by the Slug coverage atlas (<= SLUG_ATLAS_MAX_PPEM).
+	st.text_renderer = font.SYSTEM_RASTERIZER ? .Atlas : .Slug
 	font.init(&f.fonts, st)
 	draw.init(&f.dc, &f.r, &f.fonts)
 	defer close(f)
@@ -244,7 +257,15 @@ page_reuse_makes_only_its_pictures_stale :: proc(t: ^testing.T) {
 	a, b: draw.Picture
 	defer { draw.picture_destroy(&a); draw.picture_destroy(&b) }
 	ALPHABET :: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	draw_b :: proc(f: ^Fx) { draw.text(&f.dc, f.ui, 120, {0, 100}, draw.hex(0x000000ff), "Wg") }
+	fill_text :: proc(f: ^Fx, sz: f32) {
+		alpha := ALPHABET
+		// Wrap chunks inside the N x N frame so slug_atlas viewport culling does not skip the tail of ALPHABET.
+		for off, row := 0, 0; off < len(alpha); off, row = off + 8, row + 1 {
+			end := min(off + 8, len(alpha))
+			draw.text(&f.dc, f.ui, sz, {2, f32(16 + (row % 5) * 22)}, draw.hex(0x000000ff), alpha[off:end])
+		}
+	}
+	draw_b :: proc(f: ^Fx) { draw.text(&f.dc, f.ui, font.SYSTEM_RASTERIZER ? 120 : font.SLUG_ATLAS_MAX_PPEM, {0, 100}, draw.hex(0x000000ff), "Wg") }
 	direct_b :: proc(f: ^Fx) -> []u8 {
 		draw.begin_frame(&f.dc, {N, N})
 		render.frame_begin(&f.r, {1, 1, 1, 1})
@@ -253,35 +274,48 @@ page_reuse_makes_only_its_pictures_stale :: proc(t: ^testing.T) {
 		render.frame_end(&f.r)
 		return render.read_pixels(&f.r, context.temp_allocator)
 	}
+	// Record inside a frame so slug_atlas_budget is initialized (begin_frame resets the per-frame budget).
+	draw.begin_frame(&f.dc, {N, N})
+	render.frame_begin(&f.r, {1, 1, 1, 1})
 	draw.picture_begin(&f.dc, &a)
 	draw.text(&f.dc, f.ui, 12, {4, 20}, draw.hex(0x000000ff), "Hello")
 	draw.picture_end(&f.dc)
+	draw.end_frame(&f.dc)
+	render.frame_end(&f.r)
 	// fill the first page until a second one is made
 	size: f32 = 20
-	for gray_pages(f) < 2 && size < 200 {
+	step: f32 = font.SYSTEM_RASTERIZER ? 1 : 0.5
+	limit: f32 = font.SYSTEM_RASTERIZER ? 200 : font.SLUG_ATLAS_MAX_PPEM
+	for gray_pages(f) < 2 && size <= limit {
 		draw.begin_frame(&f.dc, {N, N})
 		render.frame_begin(&f.r, {1, 1, 1, 1})
-		draw.text(&f.dc, f.ui, size, {0, 60}, draw.hex(0x000000ff), ALPHABET)
+		fill_text(f, size)
 		draw.end_frame(&f.dc)
 		render.frame_end(&f.r)
-		size += 1
+		size += step
 	}
 	testing.expect(t, gray_pages(f) == 2, "a second gray page")
-	// b: glyphs too tall for what is left of the first page
+	// b: glyphs too tall for what is left of the first page (fresh frame for a fresh slug_atlas_budget)
+	draw.begin_frame(&f.dc, {N, N})
+	render.frame_begin(&f.r, {1, 1, 1, 1})
 	draw.picture_begin(&f.dc, &b)
 	draw_b(f)
 	draw.picture_end(&f.dc)
+	draw.end_frame(&f.dc)
+	render.frame_end(&f.r)
+	testing.expect(t, len(a.pages) > 0 && len(b.pages) > 0, "a and b hold gray atlas pages")
 	for ra in a.pages { for rb in b.pages { testing.expect(t, ra.page != rb.page, "a and b on different pages") } }
 	// b is drawn every frame while other text fills the atlas: the page of a goes
 	evictions := font.atlas_evictions(&f.fonts)
-	for font.atlas_evictions(&f.fonts) == evictions && size < 400 {
+	evict_limit: f32 = font.SYSTEM_RASTERIZER ? 400 : font.SLUG_ATLAS_MAX_PPEM
+	for font.atlas_evictions(&f.fonts) == evictions && size <= evict_limit {
 		draw.begin_frame(&f.dc, {N, N})
 		render.frame_begin(&f.r, {1, 1, 1, 1})
 		testing.expect(t, draw.replay(&f.dc, &b, draw.AFFINE_IDENTITY) == .Drawn, "b drawn")
-		draw.text(&f.dc, f.ui, size, {0, 60}, draw.hex(0x000000ff), ALPHABET)
+		fill_text(f, size)
 		draw.end_frame(&f.dc)
 		render.frame_end(&f.r)
-		size += 1
+		size += step
 	}
 	testing.expect(t, font.atlas_evictions(&f.fonts) > evictions, "a page was reused")
 	testing.expect(t, draw.picture_stale(&f.dc, &a, draw.AFFINE_IDENTITY), "its page was reused: a is stale")
@@ -691,19 +725,37 @@ slot_text_atlas_raster_scale_offset_and_lcd_rotation :: proc(t: ^testing.T) {
 	worst, count := diff(direct, replayed)
 	testing.expectf(t, res == .Drawn && worst == 0, ".Atlas slot offset matches direct drawing (%d bytes, worst %d)", count, worst)
 
-	// 3. Picture recorded with LCD subpixel text must go stale under a rotated replay so RGB stripes are never drawn sideways.
+	// 3. Picture recorded with LCD subpixel text replays cleanly under rotation with averaged grayscale (no sideways RGB stripes).
 	if render.text_subpixel_supported(&f.r, f.fonts.settings.text_renderer == .Slug) {
 		st := f.fonts.settings
 		st.subpixel_text = .Rgb
 		font.set_settings(&f.fonts, st)
 		pic_lcd: draw.Picture
 		defer draw.picture_destroy(&pic_lcd)
+		draw.begin_frame(&f.dc, {N, N})
+		render.frame_begin(&f.r, {1, 1, 1, 1})
 		draw.picture_begin(&f.dc, &pic_lcd)
 		draw.push_transform(&f.dc, draw.affine_translate({8, 12}))
 		draw.text(&f.dc, f.ui, 13, {4, 18}, draw.hex(0x000000ff), "LCD text")
 		draw.pop_transform(&f.dc)
 		draw.picture_end(&f.dc)
+		draw.end_frame(&f.dc)
+		render.frame_end(&f.r)
+		rot := draw.affine_around(draw.affine_rotate(0.25), {64, 64})
 		testing.expect(t, !draw.picture_stale(&f.dc, &pic_lcd, draw.AFFINE_IDENTITY), "LCD picture valid on identity replay")
-		testing.expect(t, draw.picture_stale(&f.dc, &pic_lcd, draw.affine_around(draw.affine_rotate(0.25), {64, 64})), "LCD picture stale on rotated replay")
+		draw.begin_frame(&f.dc, {N, N})
+		render.frame_begin(&f.r, {1, 1, 1, 1})
+		rres := draw.replay(&f.dc, &pic_lcd, rot)
+		draw.end_frame(&f.dc)
+		render.frame_end(&f.r)
+		pxs := render.read_pixels(&f.r, context.temp_allocator)
+		tinted, ink_px := 0, 0
+		for i := 0; i + 3 < len(pxs); i += 4 {
+			if pxs[i] != pxs[i + 1] || pxs[i + 1] != pxs[i + 2] { tinted += 1 }
+			if pxs[i] < 240 { ink_px += 1 }
+		}
+		testing.expect(t, rres == .Drawn, "rotated LCD picture draws without going stale")
+		testing.expect_value(t, tinted, 0)
+		testing.expect(t, ink_px > 20, "rotated LCD picture draws visible grayscale ink")
 	}
 }

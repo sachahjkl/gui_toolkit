@@ -170,8 +170,8 @@ surface_drop :: proc(r: ^Renderer) {
 	r.hidden = true
 	when CPU_FIRST {
 		// (a window hidden before its device came, or while it rests: Wayland destroys its surface, so the stage's end
-		// must not make one on those handles; it waits for surface_remake's)
-		if r.cpu.active { r.surface_handles, r.cpu.init.surface = {}, {}; return }
+		// must not make one on those handles; it waits for surface_remake's. Update only the active window's handles.)
+		if r.cpu.active { r.surface_handles = {}; return }
 	}
 	when USE_VULKAN { vk_surface_drop(r) }
 }
@@ -182,7 +182,7 @@ surface_remake :: proc(r: ^Renderer, handles: platform.Surface_Handles) {
 	r.hidden = false
 	when CPU_FIRST {
 		// (no device yet, or at rest: the stage's end makes the surface on these handles, or the window's refresh after it)
-		if r.cpu.active { r.surface_handles, r.cpu.init.surface = handles, handles; return }
+		if r.cpu.active { r.surface_handles = handles; return }
 	}
 	when USE_VULKAN { vk_surface_make_again(r, handles) }
 }

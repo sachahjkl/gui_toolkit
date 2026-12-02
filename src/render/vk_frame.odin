@@ -35,6 +35,7 @@ Vk_Submit :: struct {
 	slug_ok:    bool,
 	timed:      bool,             // the submit writes timestamps (vk_profile.odin)
 	app_params: vk.DescriptorBufferInfo,   // the parameters of the frame's app draws (vk_app.odin)
+	app_set:    vk.DescriptorSet,          // set 0 for all app draws of this submit, reused with dynamic offsets
 	app_full:   bool,             // the slot's app sets ran out (said once)
 	target:     int,              // the target drawn into (0: the frame), for the step its rendering ends
 }
@@ -65,7 +66,7 @@ vk_frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
 vk_wait_for_frame :: proc(r: ^Renderer, timeout_ms := FRAME_WAIT_TIMEOUT_MS) -> bool {
 	if r.vk.surface == 0 { return true }
 	defer vk_validation_flush()
-	return vk_acquire(r)
+	return vk_acquire(r, u64(max(timeout_ms, 0)) * 1_000_000)
 }
 
 // The rectangles of the region cleared to the frame's clear colour, in the frame's format: to the byte what a clear of the whole
@@ -139,12 +140,24 @@ vk_frame_end :: proc(r: ^Renderer, vsync := true) {
 		if v.surface == 0 {
 			r.present.last_damage = present_damage_for(r, pc.allow_tearing)
 			r.present.presented_full = true
+		} else {
+			// The frame image now contains changes that were not presented; the next present must send the full image.
+			r.present.presented_full = false
 		}
 		vk_flush(r)
 		v.frame_ready = !r.lost
 		return
 	}
 	r.present.last_damage = present_damage_for(r, pc.allow_tearing)
+	// Wait for the prior present of v.image to finish using v.present_sems[v.image] BEFORE vk_submit signals it.
+	if !vk_present_wait_before_submit(r) {
+		v.acquired = false
+		r.present.presented_full = false
+		vk_advance(r)
+		vk_garbage_collect(v)
+		v.frame_ready = false
+		return
+	}
 	vk_draw_to_swap(r)
 	k := v.acquire_sem
 	v.acquire_serial[k] = v.serial
@@ -244,8 +257,9 @@ vk_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 		if !vk_depth_pipelines(r, v.view_format, false) { vk_prewarm_depth(r, v.view_format) }   // (a device made here, or after a loss)
 	}
 	depth := r.depth_asked || (window_depth && vk_depth_pipelines(r, v.view_format, false))
-	frame := depth && vk_ensure_depth(r, r.size) ? depth_plan_build(&r.depth, f) : f
-	if !depth { r.depth.active = false }
+	use_depth := depth && vk_ensure_depth(r, r.size)
+	frame := use_depth ? depth_plan_build(&r.depth, f) : f
+	if !use_depth { r.depth.active = false }
 	r.stats.opaque_insts = r.depth.opaque_count
 	// heaps no picture used yet are bound as a small placeholder: the shader declares them
 	for k in Heap_Kind { if r.heaps[k].vbuf.buffer == 0 && !vk_heap_grow(r, k, 1) { return } }
@@ -717,9 +731,10 @@ vk_capture_copy :: proc(r: ^Renderer) {
 	bpp := vk_texel_bytes(r.vk.view_format)
 	if r.lost || x1 <= x0 || y1 <= y0 || bpp == 0 { c.failed = true; return }
 	c.got = {x0, y0, x1 - x0, y1 - y0}
-	vk_buffer_free(&c.vbuf)
+	vk_garbage_buffer(r, &r.vk.capture_vbuf)
 	buf, ok := vk_copy_to_host(r, r.vk.frame.image, {i32(x0), i32(y0), i32(x1), i32(y1)}, bpp)
 	if !ok { c.failed = true; return }
-	c.vbuf, c.vserial, c.vformat, c.vrow = buf, r.vk.serial, r.vk.view_format, c.got[2] * bpp
+	r.vk.capture_vbuf = buf
+	c.vserial, c.vformat, c.vrow = r.vk.serial, r.vk.view_format, c.got[2] * bpp
 	c.pending = true
 }

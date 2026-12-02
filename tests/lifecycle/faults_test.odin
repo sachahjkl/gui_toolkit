@@ -62,8 +62,6 @@ red_in_the_middle :: proc(img: []u8) -> bool {
 	return len(img) > 0 && img[o] == 255 && img[o + 1] == 0 && img[o + 2] == 0
 }
 
-when render.USE_D3D11 {
-
 // Each call of a kind that a frame makes, refused in turn: the frame ends, and the next one draws.
 @(private = "file")
 each_call_fails :: proc(t: ^testing.T, kind: render.Fault, least: int) {
@@ -84,11 +82,14 @@ each_call_fails :: proc(t: ^testing.T, kind: render.Fault, least: int) {
 }
 
 @(test)
-a_buffer_refused_ends_the_frame :: proc(t: ^testing.T) { each_call_fails(t, .Create_Buffer, 5) }
+a_buffer_refused_ends_the_frame :: proc(t: ^testing.T) {
+	// Vulkan packs tables into one ring per slot and allocates heaps lazily, so fewer Create_Buffer calls occur than on D3D11.
+	each_call_fails(t, .Create_Buffer, render.USE_VULKAN ? 2 : 5)
+}
 
 @(test)
-a_buffer_not_mapped_ends_the_frame :: proc(t: ^testing.T) { each_call_fails(t, .Map, 6) }
-
-}   // when render.USE_D3D11
+a_buffer_not_mapped_ends_the_frame :: proc(t: ^testing.T) {
+	each_call_fails(t, .Map, render.USE_VULKAN ? 1 : 6)
+}
 
 }   // when render.RENDER_FAULTS

@@ -93,6 +93,7 @@ app_module_hash :: proc(app_bento: string, allocator := context.allocator) -> st
 // Registers an application shader. 0 when it cannot be had: the blob is missing, was built from other sources, or is refused by the device. Callers fall back to a drawing
 // of their own then (draw.app_shader draws nothing for shader 0 and says so).
 create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
+	when USE_VULKAN { defer vk_validation_flush() }
 	d := App_Shader_Data{name = strings.clone(desc.name), bento = desc.bento, spirv = desc.spirv, dxil = desc.dxil, hash = desc.hash}
 	ok: bool
 	// (the CPU stage has no device: its end makes it)
@@ -124,6 +125,7 @@ app_shader_ready :: proc(r: ^Renderer, s: App_Shader) -> bool {
 
 // Releases a shader of create_app_shader. The handle may be reused by a later one.
 destroy_app_shader :: proc(r: ^Renderer, s: App_Shader) {
+	when USE_VULKAN { defer vk_validation_flush() }
 	if int(s) <= 0 || int(s) >= len(r.apps) || !r.apps[int(s)].live { return }
 	d := &r.apps[int(s)]
 	when USE_VULKAN { vk_app_shader_release(r, d) } else { d3d_app_shader_release(d) }

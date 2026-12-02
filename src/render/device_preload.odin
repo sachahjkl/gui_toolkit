@@ -49,6 +49,7 @@ Device_Preload :: struct {
 	adapter_name:     [VK_ADAPTER_NAME_BYTES]u8,
 	adapter_name_len: int,
 	adapter_software: bool,
+	validation:       Vk_Said, // Vulkan validation messages captured on the preload thread, merged on join
 }
 
 // What the device made early has for an adapter (preload_adapter_wait).
@@ -117,6 +118,11 @@ release_preloaded_device :: proc() {
 	sync.guard(&preload.lock)
 	if sync.atomic_load(&preload.state) == .Not_Started { return }
 	join_worker()
+	when USE_VULKAN {
+		vk_validation_merge(preload.validation)
+		preload.validation = {}
+		defer vk_validation_flush()
+	}
 	discard_held()
 	sync.atomic_store(&preload.state, .Not_Started)
 }
@@ -129,11 +135,18 @@ take_preloaded_device :: proc(r: ^Renderer, software: bool) -> bool {
 	if sync.atomic_load(&preload.state) == .Not_Started { return false }
 	waited := time.tick_now()
 	join_worker()
+	when USE_VULKAN {
+		vk_validation_merge(preload.validation)
+		preload.validation = {}
+		defer vk_validation_flush()
+	}
 	state := sync.atomic_load(&preload.state)
 	took := state == .Ready && preload.software == software
 	if took {
 		when USE_VULKAN {
 			r.vk = preload.held.vk
+			r.software = preload.held.software
+			r.slug.failed = preload.held.slug.failed
 		} else {
 			r.device, r.ctx = preload.held.device, preload.held.ctx
 		}
@@ -156,7 +169,7 @@ make_preloaded_device :: proc() {
 	when USE_VULKAN {
 		// (the device, its shaders, and the pipelines of a window's first frame in the format it will have: a window's frame image
 		// is the renderer's own, BGRA8 in the blend space, so it is known before the window. On NVIDIA a pipeline is milliseconds)
-		ok = vk_process_open() && vk_create_device(&preload.held, preload.software)
+		ok = vk_process_open() && vk_create_device(&preload.held, preload.software, on_worker = true)
 		if ok {
 			v := &preload.held.vk
 			preload.adapter_name_len = copy(preload.adapter_name[:], vk_adapter_name(&preload.held))
@@ -164,13 +177,14 @@ make_preloaded_device :: proc() {
 		}
 		preload_adapter_say(ok ? .Vulkan : .None)
 		base.start_mark("render: device made early")
-		if ok && vk_make_shaders(&preload.held) {
+		if ok { ok = vk_make_shaders(&preload.held) }
+		if ok {
 			format: vk.Format = preload.space == .Srgb ? .B8G8R8A8_UNORM : .B8G8R8A8_SRGB
 			vk_instance_pipeline(&preload.held, format, false, false, false)
 			vk_instance_pipeline(&preload.held, format, false, true, false)
 			vk_depth_pipelines(&preload.held, format, true)
 		}
-		vk_validation_flush()
+		preload.validation = vk_validation_take()
 	} else {
 		ok = create_device(&preload.held, preload.software ? .WARP : .HARDWARE)
 	}

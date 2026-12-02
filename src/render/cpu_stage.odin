@@ -142,6 +142,7 @@ cpu_stage_end :: proc(r: ^Renderer) -> bool {
 		if r.cpu.failed { return false }
 		if r.hidden { return false }   // (not failed: it ends once the window is back, surface_remake)
 		in_ := r.cpu.init
+		in_.surface = r.surface_handles
 		size := r.size
 		return vk_cpu_stage_end(r, in_, size)
 	}

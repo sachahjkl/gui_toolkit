@@ -22,3 +22,14 @@ vk_surface_from_handles :: proc(h: platform.Surface_Handles) -> vk.SurfaceKHR {
 	}
 	return s
 }
+
+// Whether the Vulkan instance has a platform surface extension for windows on Linux.
+@(private)
+vk_platform_has_surface_ext :: proc() -> bool {
+	return vk_process.surfaces && (vk_process.wayland || vk_process.xcb)
+}
+
+// Presentation support for a Linux display is checked against the actual surface (vk_presents_to),
+// since Wayland/XCB queries require an open display connection.
+@(private)
+vk_queue_can_present :: proc(pd: vk.PhysicalDevice, family: u32) -> bool { return true }

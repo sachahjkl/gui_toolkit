@@ -48,7 +48,7 @@ profile_add_keeps_the_slowest_longest_first :: proc(t: ^testing.T) {
 @(test)
 frame_stats_and_gpu_profile_on_offscreen_frames :: proc(t: ^testing.T) {
 	r: Renderer
-	if !init_offscreen(&r, {64, 64}, software = true) { return }
+	if !init_offscreen(&r, {64, 64}, software = true) { testing.fail_now(t, "no software device") }
 	defer destroy(&r)
 	set_gpu_profile(&r, true)
 	insts := [2]Rect_Inst{
@@ -86,7 +86,7 @@ frame_stats_and_gpu_profile_on_offscreen_frames :: proc(t: ^testing.T) {
 profile_skips_cleanly_without_timestamp_feature :: proc(t: ^testing.T) {
 	when USE_VULKAN {
 		r: Renderer
-		if !init_offscreen(&r, {32, 32}, software = true) { return }
+		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
 		defer destroy(&r)
 		// Simulate a queue without timestamps: profiling must not issue invalid commands or drop the frame.
 		r.vk.can_timestamp = false
