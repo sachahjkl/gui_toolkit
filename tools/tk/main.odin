@@ -95,7 +95,7 @@ import "core:strings"
 import toolbox "../../src/toolbox"
 
 COMMANDS := []toolbox.Command {
-	{name = "build_native", usage = "[-features:text,mermaid,a11y,webp,pdf,filesearch] [-force]: the native library (native/gt) with the parts asked (none named: all of this system's) -> build/native, unless its stamp says it is up to date", checked = true, flags = {"features:", "force"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build_native(args)) }},
+	{name = "build_native", usage = "[-features:text,mermaid,a11y,webp,pdf,filesearch] [-profile:release|ci] [-force]: the native library (native/gt) with the parts asked (none named: all of this system's) -> build/native, unless its stamp says it is up to date", checked = true, flags = {"features:", "profile:", "force"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build_native(args)) }},
 	{name = "fetch_emoji", usage = "[-dest:dir] [-unicode]: Noto Color Emoji COLR v1 and OFL.txt -> build/emoji; -unicode: Unicode's emoji files too", checked = true, flags = {"dest:", "unicode"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_fetch_emoji(args)) }},
 	{name = "fetch_shokado", usage = "[-dest:dir]: Shokado, the shader compiler, its release for this system as pinned -> build/shokado", checked = true, flags = {"dest:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(fetch_shokado(toolbox.flag_value(args, "dest", join({toolkit_root(), SHOKADO_DEST})))) }},
 	{name = "fetch_d3d12", usage = "[-dest:dir] [-check] [-debug]: the Agility SDK (-> <dest>/D3D12) and WARP (-> <dest>) as pinned, default build/; -debug: also d3d12SDKLayers.dll; -check: only checks", checked = true, flags = {"dest:", "check", "debug"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(fetch_d3d12(toolbox.flag_value(args, "dest", join({toolkit_root(), "build"})), toolbox.has_flag(args, "check"), toolbox.has_flag(args, "debug"))) }},
@@ -111,7 +111,7 @@ COMMANDS := []toolbox.Command {
 	{name = "skills", usage = "[<out>] [-zip:file] [-check]: the agent skills of skills/ and their references, as an opencode catalog in <out>, a zip, or checked only", checked = true, flags = {"zip:", "check"}, positionals = -1, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_skills(args)) }},
 	{name = "js_test262", usage = "[-filter:text] [-stride:k] [-jobs:n]: test262 on gt:js with the native judge (tools/js_judge) -> build/test262", checked = true, flags = {"filter:", "stride:", "jobs:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_js_test262(args)) }},
 	{name = "release", usage = "<patch|minor|major|x.y.z> [-summary:text] [-no-push]: publishes a version of the toolkit (release.odin)", checked = true, flags = {"summary:", "no-push"}, positionals = 1, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_release(args)) }},
-	{name = "build", usage = "[example] [-debug]: an example (default fidget) -> build/<example>, optimized or with debug information", checked = true, flags = {"debug"}, positionals = -1, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build(args)) }},
+	{name = "build", usage = "[example] [-debug] [-fast]: an example (default fidget) -> build/<example>, optimized (-o:speed), fast (-o:minimal), or with debug information", checked = true, flags = {"debug", "fast"}, positionals = -1, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build(args)) }},
 	{name = "demos", usage = "[-out:dir]: Windows: the demo examples, each in <dir>/<example>-windows-x64.zip (default build/demos)", checked = true, flags = {"out:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_demos(args)) }},
 	{name = "file_picker_package", usage = "[-out:dir]: gt-file-picker packed for this system: gt-file-picker-windows-x64.zip or gt-file-picker-linux-x64.tar.gz (default build/release)", checked = true, flags = {"out:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_file_picker_package(args)) }},
 	{name = "site_docs", usage = "<site> <out>: every docs/*.md as a page of <out>/docs, docs/_nav.txt the menu", checked = true, positionals = 2, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_site_docs(args)) }},
@@ -127,7 +127,7 @@ COMMANDS := []toolbox.Command {
 	{name = "film", usage = "[name...] [-out:dir] [-list]: the toolkit's films (tools/film), the showcase driven as a person uses it -> build/films/<name>.mp4", run = proc(args: []string) -> cli.Exit { return toolbox.done(run_film(args)) }},
 	{name = "timeline_test", usage = "[-exe:file] [-out:dir] [-port:n] (0: a free one): the timelines of src/cdp against examples/whatsnew --headless", checked = true, flags = {"exe:", "out:", "port:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_timeline_test(args)) }},
 	{name = "doc_check", usage = "[--root folder] [--extra folder]...: the files, flags and names the documentation cites exist", run = proc(args: []string) -> cli.Exit { return toolbox.done(run_doc_check(args)) }},
-	{name = "ci", usage = ": what the CI checks on this system: odin check of every package, the examples, the tests", checked = true, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_ci(args)) }},
+	{name = "ci", usage = "[-checks] [-examples] [-jobs:n]: what the CI checks on this system: odin check of every package, the examples, the tests (-checks skips local test execution; -examples builds CI examples only)", checked = true, flags = {"checks", "examples", "jobs:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_ci(args)) }},
 	{name = "desktop_tests", usage = "[x11|randr|wayland]: Linux: the backends against real servers on a virtual desktop nobody sees", checked = true, positionals = -1, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_desktop_tests(args)) }},
 	{name = "render_bench", usage = "[-only:a,b] [-scale:1|2|both] [-frames:N] [-gpu]: headless render timings, instance counts and upload bytes on showcase and synthetic scenes at 1x and 2x", run = proc(args: []string) -> cli.Exit { return toolbox.done(run_render_bench(args)) }},
 }
@@ -184,7 +184,7 @@ find_file :: proc(dir, name, within: string) -> string {
 run_build_native :: proc(args: []string) -> string {
 	features, why := native_features(toolbox.flag_value(args, "features", NATIVE_DEFAULT))
 	if why != "" { return why }
-	return build_native_lib(toolkit_root(), features, toolbox.has_flag(args, "force"))
+	return build_native_lib(toolkit_root(), features, toolbox.has_flag(args, "force"), toolbox.flag_value(args, "profile"))
 }
 
 run_fetch_emoji :: proc(args: []string) -> string {

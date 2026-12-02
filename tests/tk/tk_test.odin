@@ -38,6 +38,10 @@ the_command_line :: proc(t: ^testing.T) {
 	testing.expect_value(t, line({"fetch_shokado", "-dest:build/x"}), "")
 	testing.expect_value(t, line({"fetch_d3d12", "-dest:build/x", "-check"}), "")
 	testing.expect_value(t, line({"fetch_d3d12", "-dest:build/x", "-check", "-debug"}), "")
+	testing.expect_value(t, line({"build_native", "-profile:ci", "-force"}), "")
+	testing.expect_value(t, line({"build", "hello", "-fast"}), "")
+	testing.expect_value(t, line({"ci", "-checks", "-jobs:4"}), "")
+	testing.expect_value(t, line({"ci", "-examples"}), "")
 	testing.expect_value(t, line({"crash_symbolize", "crash-20261113-170300-1.txt", "build/x-5F00000012345.map"}), "")
 	testing.expect(t, line({"crash_symbolize", "crash-20261113-170300-1.txt"}) != "", "a report and its symbols")
 	testing.expect_value(t, line({"demos", "-out:build/demos"}), "")
@@ -259,6 +263,20 @@ the_stamps_of_the_builds :: proc(t: ^testing.T) {
 	// a stamp PowerShell's Set-Content wrote ends with a line end
 	write(stamp, transmute([]byte)fmt.tprintf("%s\r\n", moved))
 	testing.expect(t, toolbox.stamp_holds(lib, stamp, moved))
+
+	// empty steps path hashes only the crate sources (matches flake.nix packages.native STAMP)
+	src_only, src_ok := tk.rust_stamp({crate}, "", "text")
+	testing.expect(t, src_ok && len(src_only) == 64 && src_only != moved)
+
+	// archive_symbol_members finds exact symbol definitions across Windows drive-letter and Unix paths
+	nm_sample := "D:\\a\\gui_toolkit\\build\\native\\gt_native.lib:panic_unwind-abc.rcgu.o:0000000000000000 T rust_eh_personality\n" +
+		"D:\\a\\gui_toolkit\\build\\native\\gt_native.lib:compiler_builtins-123.rcgu.o:0000000000000000 V DW.ref.rust_eh_personality\n" +
+		"D:\\a\\gui_toolkit\\build\\native\\gt_native.lib:panic_unwind-abc.rcgu.o:0000000000000010 T rust_eh_personality\n" +
+		"build/native/libgt_native.a:gt_native-xyz.rcgu.o:0000000000000000 T rust_eh_personality\n"
+	members := tk.archive_symbol_members(nm_sample, "rust_eh_personality")
+	testing.expect_value(t, len(members), 2)
+	testing.expect_value(t, members[0], "panic_unwind-abc.rcgu.o")
+	testing.expect_value(t, members[1], "gt_native-xyz.rcgu.o")
 }
 
 @(private = "file")

@@ -66,15 +66,10 @@ jobs:
         with:
           server-url: https://cache.froment.software
 
-      - uses: actions/cache@v6
-        with:
-          path: |
-            build/native
-          key: native-linux-nix-${{ hashFiles('native/**', 'flake.lock') }}
-
-      # (in the flake's shell, as the CI's Linux job: the pinned Odin, Rust for the native library, patchelf)
+      # (in the flake's shell, as the CI's Linux job: the pinned Odin, prebuilt native library from cache.froment.software, patchelf)
       - name: gt-file-picker (tk file_picker_package)
         run: |
+          export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
           nix develop --command sh -c '
             set -e
             mkdir -p build

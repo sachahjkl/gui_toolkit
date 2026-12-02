@@ -1,10 +1,13 @@
 name: CI
 
-# Three kinds of jobs, all in parallel (a push to master gives its verdict in about 6 minutes, 12 at most):
-#   build      CHANGELOG fragments, the examples, the shaders (SPIR-V and DXIL from Bento)
-#   tests      every test package (tools/run_tests: Direct3D 12 on WARP 1.0.22), native text, UI Automation, on a desktop of its own
-#   linux      odin check of every package for Linux and Windows, the examples built, the tests (tk ci: Vulkan on lavapipe,
-#              under the validation layer), the backends on a virtual desktop (tk desktop_tests)
+# Parallel CI pipeline:
+#   build          CHANGELOG fragments, docs, shaders (Shokado), parallel -o:minimal Windows examples, timelines, console launcher
+#   windows-prep   restores or builds Windows native lib (-profile:ci), emoji font, and D3D12+WARP runtime (saves caches before tests)
+#   windows-tests  4 balanced shards of tools/run_tests on Windows WARP 1.0.22 (Direct3D 12)
+#   linux-nix      builds and pushes .#odin, .#shokado, .#native, .#test-fonts, and devShell to cache.froment.software + nix flake check
+#   linux-checks   parallel odin check (Linux, Windows, wasm32, tools, apps), shaders, docs, parallel -o:minimal examples, cross-target checks
+#   linux-tests    4 balanced shards of tools/run_tests on Linux lavapipe under Vulkan validation
+#   linux-desktop  virtual desktop tests (X11, RandR, Wayland) under Vulkan validation
 on:
   push:
     branches: [master]
@@ -22,7 +25,7 @@ permissions:
 
 jobs:
   build:
-    name: Build (changelog, examples, shaders)
+    name: Build (changelog, examples, shaders, timelines)
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -30,23 +33,14 @@ jobs:
 
       - uses: ./.github/actions/setup-odin
 
-      # what the documentation names must exist
-      - name: Documentation (tk doc_check)
-        shell: pwsh
-        timeout-minutes: 3
-        run: New-Item -ItemType Directory -Force build | Out-Null; odin run tools/tk -vet -out:build/tk.exe -- doc_check
-
-      # a few seconds: every fragment of changelog.d is well formed and none was already released, ui/version.odin is
-      # the last published version (only `tk release` writes it). (tests/changelog tests the tool, with the other packages.)
-      - name: CHANGELOG fragments (tools/changelog)
-        timeout-minutes: 3
-        run: New-Item -ItemType Directory -Force build | Out-Null; odin run tools/changelog -vet -out:build/changelog.exe -- -check
-
-      - name: Build the examples
-        shell: cmd
-        timeout-minutes: 6
-        run: |
-          for %%e in (hello fidget todo smoke transforms effects docking) do (odin run tools/tk -out:build/tk.exe -- build %%e || exit /b 1)
+      - name: Cache Direct3D 12 runtime
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/D3D12
+            build/d3d10warp.dll
+            build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('tools/tk/d3d12_runtime.odin') }}
 
       - name: Cache Shokado (the Bento shader compiler)
         uses: actions/cache@v6
@@ -54,11 +48,32 @@ jobs:
           path: build/shokado
           key: shokado-windows-${{ hashFiles('tools/tk/shokado.odin') }}
 
+      - name: tools/tk
+        shell: pwsh
+        timeout-minutes: 3
+        run: New-Item -ItemType Directory -Force build | Out-Null; odin build tools/tk -vet -out:build/tk.exe
+
+      # what the documentation names must exist
+      - name: Documentation (tk doc_check)
+        shell: pwsh
+        timeout-minutes: 3
+        run: ./build/tk.exe doc_check
+
+      # a few seconds: every fragment of changelog.d is well formed and none was already released, ui/version.odin is
+      # the last published version (only `tk release` writes it). (tests/changelog tests the tool, with the other packages.)
+      - name: CHANGELOG fragments (tools/changelog)
+        timeout-minutes: 3
+        run: odin run tools/changelog -vet -out:build/changelog.exe -- -check
+
+      - name: Build the examples (parallel, -o:minimal)
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./build/tk.exe ci -examples -jobs:4
+
       - name: "Shaders (Shokado's SPIR-V and DXIL from the Bento)"
         shell: pwsh
         timeout-minutes: 8
         run: |
-          New-Item -ItemType Directory -Force build | Out-Null
           odin build tools/shaders -vet -out:build/shaders_tool.exe
           if ($LASTEXITCODE) { exit 1 }
           ./build/shaders_tool.exe -check
@@ -68,61 +83,12 @@ jobs:
           ./build/shaders_tool.exe app test tests/appshaders/test.bento tests/appshaders/shaders -check
           if ($LASTEXITCODE) { exit 1 }
 
-  tests:
-    name: Tests (no window; pixel tests on WARP)
-    runs-on: windows-2025
-    # (a cold native build, 30, and the tests, 20, fit)
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-odin
-
-      # the Rust library (the native library: text backend, AccessKit adapter, Mermaid, libwebp): its build skips when the
-      # STAMP next to the library matches the sources, so a stale restore only means a rebuild
-      - name: Cache the native library and the emoji font
-        uses: actions/cache@v6
-        with:
-          path: |
-            build/native/gt_native.lib
-            build/native/STAMP
-            build/emoji
-          key: native-${{ hashFiles('native/**', 'tools/tk/**') }}
-          restore-keys: native-
-
-      # (tools/tk: the toolkit's build and fetch commands, one Odin program)
-      - name: tools/tk
-        shell: pwsh
-        timeout-minutes: 3
-        run: New-Item -ItemType Directory -Force build | Out-Null; odin build tools/tk -vet -out:build/tk.exe
-
-      - name: "Emoji font (Noto Color Emoji COLR v1 and Unicode's emoji data, pinned by SHA-256, for tests/colr)"
-        shell: pwsh
-        timeout-minutes: 3
-        run: |
-          ./build/tk.exe fetch_emoji -unicode
-          if ($LASTEXITCODE) { exit 1 }
-
-      # fat LTO makes a cold build of the Rust libraries slow (the cache is saved only when the job succeeds: this step has its
-      # own, long limit so that a cold run can end and fill it; with the cache the step takes seconds)
-      - name: Native library (text backend, AccessKit adapter, Mermaid diagrams and WebP in one)
-        shell: pwsh
-        timeout-minutes: 30
-        run: |
-          ./build/tk.exe build_native
-          if ($LASTEXITCODE) { exit 1 }
-
-      # (20: on the WARP machine the tests took 13 of their 14 minutes by November 2026, and one run went past them)
-      - name: Tests (tools/run_tests)
-        timeout-minutes: 20
-        run: New-Item -ItemType Directory -Force build | Out-Null; odin run tools/run_tests -vet -out:build/run_tests.exe
-
       # the timelines of src/cdp against examples/whatsnew as a program of its own, over a real socket
       - name: The timelines (tk timeline_test)
         shell: pwsh
         timeout-minutes: 3
         run: |
-          odin build examples/whatsnew -vet -collection:gt=src -define:TOOLKIT_DEVTOOLS=true -define:GT_ELEVATED_UNRESTRICTED=true -out:build/whatsnew.exe
+          odin build examples/whatsnew -vet -o:minimal -collection:gt=src -define:TOOLKIT_DEVTOOLS=true -define:GT_ELEVATED_UNRESTRICTED=true -out:build/whatsnew.exe
           if ($LASTEXITCODE) { exit 1 }
           ./build/tk.exe timeline_test
           if ($LASTEXITCODE) { exit 1 }
@@ -144,24 +110,151 @@ jobs:
           if (-not (Select-String -Path build/tk.com -Pattern '(tk console launcher)' -SimpleMatch -Quiet)) { Write-Host 'the mark is not in tk.com'; exit 1 }
           exit 0   # (the step's code would be the last program's: tk.exe's 2 for the unknown command, on purpose)
 
+  # Prepares and saves the Windows native library (-profile:ci, no fat LTO), emoji font, and D3D12+WARP runtime once
+  # before the sharded test matrix runs. Warm runs hit all three caches in ~15 seconds without installing Odin.
+  windows-prep:
+    name: Windows prep (native lib, emoji, D3D12)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore native library cache
+        id: cache-native
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/native/gt_native.lib
+            build/native/STAMP
+          key: native-windows-ci-v1-${{ hashFiles('native/**', 'tools/tk/native.odin') }}
+
+      - name: Restore emoji font cache
+        id: cache-emoji
+        uses: actions/cache/restore@v6
+        with:
+          path: build/emoji
+          key: emoji-v1-${{ hashFiles('tools/tk/emoji.odin') }}
+
+      - name: Restore Direct3D 12 debug runtime cache
+        id: cache-d3d12
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/D3D12
+            build/d3d10warp.dll
+            build/LICENSE-WARP.txt
+          key: d3d12-windows-debug-v1-${{ hashFiles('tools/tk/d3d12_runtime.odin') }}
+
+      - name: Setup Odin and MSVC (on cache miss)
+        if: steps.cache-native.outputs.cache-hit != 'true' || steps.cache-emoji.outputs.cache-hit != 'true' || steps.cache-d3d12.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup-odin
+
+      - name: Build tools/tk (on cache miss)
+        if: steps.cache-native.outputs.cache-hit != 'true' || steps.cache-emoji.outputs.cache-hit != 'true' || steps.cache-d3d12.outputs.cache-hit != 'true'
+        shell: pwsh
+        timeout-minutes: 3
+        run: New-Item -ItemType Directory -Force build | Out-Null; odin build tools/tk -vet -out:build/tk.exe
+
+      - name: Fetch emoji font (on cache miss)
+        if: steps.cache-emoji.outputs.cache-hit != 'true'
+        shell: pwsh
+        timeout-minutes: 3
+        run: ./build/tk.exe fetch_emoji -unicode
+
+      - name: Save emoji font cache
+        if: steps.cache-emoji.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/emoji
+          key: emoji-v1-${{ hashFiles('tools/tk/emoji.odin') }}
+
+      - name: Fetch Direct3D 12 + WARP runtime (on cache miss)
+        if: steps.cache-d3d12.outputs.cache-hit != 'true'
+        shell: pwsh
+        timeout-minutes: 3
+        run: ./build/tk.exe fetch_d3d12 -debug
+
+      - name: Save Direct3D 12 debug runtime cache
+        if: steps.cache-d3d12.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/D3D12
+            build/d3d10warp.dll
+            build/LICENSE-WARP.txt
+          key: d3d12-windows-debug-v1-${{ hashFiles('tools/tk/d3d12_runtime.odin') }}
+
+      - name: Build native library (-profile:ci, on cache miss)
+        if: steps.cache-native.outputs.cache-hit != 'true'
+        shell: pwsh
+        timeout-minutes: 15
+        run: ./build/tk.exe build_native -profile:ci
+
+      - name: Save native library cache
+        if: steps.cache-native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/native/gt_native.lib
+            build/native/STAMP
+          key: native-windows-ci-v1-${{ hashFiles('native/**', 'tools/tk/native.odin') }}
+
+  tests:
+    name: Tests (WARP shard ${{ matrix.shard }}/4)
+    needs: [windows-prep]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-odin
+
+      - name: Restore native library cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/native/gt_native.lib
+            build/native/STAMP
+          key: native-windows-ci-v1-${{ hashFiles('native/**', 'tools/tk/native.odin') }}
+
+      - name: Restore emoji font cache
+        uses: actions/cache/restore@v6
+        with:
+          path: build/emoji
+          key: emoji-v1-${{ hashFiles('tools/tk/emoji.odin') }}
+
+      - name: Restore Direct3D 12 debug runtime cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/D3D12
+            build/d3d10warp.dll
+            build/LICENSE-WARP.txt
+          key: d3d12-windows-debug-v1-${{ hashFiles('tools/tk/d3d12_runtime.odin') }}
+
+      - name: Tests (tools/run_tests shard ${{ matrix.shard }}/4)
+        timeout-minutes: 12
+        run: New-Item -ItemType Directory -Force build | Out-Null; odin run tools/run_tests -vet -out:build/run_tests.exe -- -shard:${{ matrix.shard }}/4 -jobs:4
+
       # what a test leaves when it fails: the frame, the tree of boxes, a page that differs from its reference image
       - name: Keep what failed tests left
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: session-images
+          name: session-images-win-${{ matrix.shard }}
           path: build/session
           if-no-files-found: ignore
 
-  # Linux: odin check -vet of every package, the examples built (native text, Vulkan), the tests that need no window (tk ci:
-  # Vulkan on lavapipe, under the validation layer), the backends on a virtual desktop (tk desktop_tests). In the flake's development shell (nix
-  # develop), as on a developer's machine: Odin, Rust, Mesa, Xorg, sway and the rest from the NixOS cache, no distribution's
-  # package mirror in the way (Ubuntu's DNS failed for hours). On the runner itself: Xorg starts through sudo, sway will not
-  # start as root.
-  linux:
-    name: Linux (check, examples, tests)
+  # Builds and pushes all Linux Nix artifacts (.#odin, .#shokado, .#native, .#test-fonts, and devShell) to
+  # https://cache.froment.software so both downstream Linux CI jobs here and downstream repositories pull them in seconds.
+  linux-nix:
+    name: Linux Nix cache & flake check
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -170,14 +263,54 @@ jobs:
         with:
           server-url: https://cache.froment.software
 
-      - uses: actions/cache@v6
+      - name: Build and push flake packages and devShell
+        run: |
+          nix build --no-link .#odin .#shokado .#native .#test-fonts
+          nix develop --command true
+          nix flake check
+
+  linux-checks:
+    name: Linux (checks, examples, cross-checks)
+    needs: [linux-nix]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: Mic92/niks3-action@v1
         with:
-          path: |
-            build/native
-          key: native-linux-nix-${{ hashFiles('native/**', 'flake.lock') }}
+          server-url: https://cache.froment.software
+
+      - name: Checks, examples, and cross-target checks (tk ci -checks)
+        run: |
+          export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
+          export FONTCONFIG_FILE="$(nix build --no-link --print-out-paths .#test-fonts)"
+          nix develop --command sh -c '
+            set -e
+            mkdir -p build
+            odin run tools/tk -vet -out:build/tk -- ci -checks -jobs:4
+          '
+
+  linux-tests:
+    name: Linux tests (lavapipe shard ${{ matrix.shard }}/4)
+    needs: [linux-nix]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: Mic92/niks3-action@v1
+        with:
+          server-url: https://cache.froment.software
 
       # (the shell's dbus reads its session bus's configuration where NixOS keeps it, /etc/dbus-1, which this runner does not
-      # have: a session bus of its own for sway's dbus-run-session)
+      # have: a session bus of its own for sway's dbus-run-session and dbus/notify tests)
       - name: dbus's session configuration
         run: |
           sudo mkdir -p /etc/dbus-1
@@ -196,18 +329,57 @@ jobs:
           </busconfig>
           EOF
 
-      # (Vulkan's drivers are in /run/opengl-driver on NixOS: here, Mesa's software one from the flake's nixpkgs)
-      - name: lavapipe
+      - name: Linux tests (tools/run_tests shard ${{ matrix.shard }}/4)
         run: |
-          mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa | head -1)"
-          echo "VK_DRIVER_FILES=$(find "$mesa" -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
-
-      - name: Check, examples, tests (tk ci), the virtual desktop (tk desktop_tests)
-        run: |
+          export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
           export FONTCONFIG_FILE="$(nix build --no-link --print-out-paths .#test-fonts)"
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            odin run tools/tk -vet -out:build/tk -- ci
+            export VK_DRIVER_FILES="$TOOLKIT_TEST_LAVAPIPE"
+            odin build tools/tk -out:build/tk
+            ./build/tk build_native
+            odin run tools/run_tests -vet -out:build/run_tests -- -shard:${{ matrix.shard }}/4 -jobs:4
+          '
+
+  linux-desktop:
+    name: Linux virtual desktop (x11, randr, wayland)
+    needs: [linux-nix]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: Mic92/niks3-action@v1
+        with:
+          server-url: https://cache.froment.software
+
+      - name: dbus's session configuration
+        run: |
+          sudo mkdir -p /etc/dbus-1
+          sudo tee /etc/dbus-1/session.conf >/dev/null <<'EOF'
+          <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+           "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+          <busconfig>
+            <type>session</type>
+            <listen>unix:tmpdir=/tmp</listen>
+            <auth>EXTERNAL</auth>
+            <policy context="default">
+              <allow send_destination="*" eavesdrop="true"/>
+              <allow eavesdrop="true"/>
+              <allow own="*"/>
+            </policy>
+          </busconfig>
+          EOF
+
+      - name: Virtual desktop tests (tk desktop_tests)
+        run: |
+          export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
+          export FONTCONFIG_FILE="$(nix build --no-link --print-out-paths .#test-fonts)"
+          nix develop --command sh -c '
+            set -e
+            mkdir -p build
+            export VK_DRIVER_FILES="$TOOLKIT_TEST_LAVAPIPE"
             XORG="sudo $(command -v Xorg)" timeout 480 odin run tools/tk -out:build/tk -- desktop_tests
           '

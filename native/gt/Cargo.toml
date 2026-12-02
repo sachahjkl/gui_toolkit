@@ -39,6 +39,12 @@ debug = false
 panic = "unwind"   # every entry point of every part catches panics: a part that fails is a thing not shown, not a dead app
 incremental = false
 
+# Fast profile for CI and development builds: keeps optimizations without fat LTO or single-unit codegen.
+[profile.ci]
+inherits = "release"
+lto = false
+codegen-units = 16
+
 # (a diagram takes milliseconds; the size of Mermaid's code is what every program that draws one pays)
 [profile.release.package.merman]
 opt-level = "s"

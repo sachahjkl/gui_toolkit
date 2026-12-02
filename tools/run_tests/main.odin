@@ -55,6 +55,8 @@ Step :: struct {
 	// left out of a Vulkan run (Linux's, Windows' with -define:TOOLKIT_RENDER=vulkan): it runs when named
 	not_vulkan: bool,
 	cpu_stage: bool,            // needs render's CPU stage (CPU_FIRST): Linux, and Windows on Direct3D 12
+	splits:  int,               // >1: automatically split @(test) procs into N parallel sub-steps via ODIN_TEST_NAMES
+	weight:  int,               // relative runtime weight (0 -> default 5) for LPT scheduling and balanced -shard:I/N
 }
 
 STEPS := []Step{
@@ -91,7 +93,7 @@ STEPS := []Step{
 	{name = "rpc_pkg", path = "src/rpc", oses = EVERYWHERE},   // (framing, messages, the tail: pure)
 	{name = "http", path = "src/http", oses = EVERYWHERE},
 	{name = "secrets", path = "src/secrets", oses = EVERYWHERE},   // (Linux: the round trip only where a Secret Service answers)
-	{name = "toolbox", path = "src/toolbox", oses = EVERYWHERE},
+	{name = "toolbox", path = "src/toolbox", oses = EVERYWHERE, weight = 40},
 	{name = "release", path = "src/release", oses = EVERYWHERE},
 	{name = "update", path = "src/update", oses = EVERYWHERE},
 	{name = "licence", path = "src/licence", oses = EVERYWHERE},
@@ -114,7 +116,7 @@ STEPS := []Step{
 	{name = "js_regexp", path = "src/js/regexp", oses = EVERYWHERE},
 	{name = "js", oses = EVERYWHERE},
 	// (gt:plugins: an endless handler chosen in a headless window's palette, Stop, the states; one window at a time)
-	{name = "plugins", one = true, oses = EVERYWHERE, text = true},
+	{name = "plugins", one = true, oses = EVERYWHERE, text = true, weight = 51},
 	{name = "term", one = true, oses = EVERYWHERE, text = true},   // (the terminal widget on a screen of its own; its rows drawn in a session)
 	{name = "remote", oses = EVERYWHERE},
 	{name = "deferred", oses = EVERYWHERE},
@@ -180,11 +182,11 @@ STEPS := []Step{
 	{name = "post", one = true, oses = EVERYWHERE, text = true},
 	{name = "drag_autoscroll", one = true, oses = EVERYWHERE, text = true},
 	{name = "text_selection", one = true, oses = EVERYWHERE, text = true},
-	{name = "machines", one = true},
+	{name = "machines", one = true, weight = 63},
 	{name = "panes", one = true},
 	{name = "docking", one = true},
 	{name = "tab_out", one = true, oses = EVERYWHERE, text = true},   // (its bar is built with no device: no pixel is read)
-	{name = "views", one = true, oses = EVERYWHERE, text = true},
+	{name = "views", one = true, oses = EVERYWHERE, text = true, splits = 2, weight = 75},
 	// (a process of its own: in views', its session left Windows' WARP so that a later test crashed or hung)
 	{name = "view_size", one = true, oses = EVERYWHERE, text = true},
 	{name = "keyboard", one = true},
@@ -194,11 +196,11 @@ STEPS := []Step{
 	{name = "status_line", one = true, oses = EVERYWHERE, text = true},   // (ui.Status_Line on the session's clock)
 	{name = "states", one = true, oses = EVERYWHERE, text = true},
 	{name = "stepper", one = true, oses = EVERYWHERE, text = true},
-	{name = "debug", one = true, oses = EVERYWHERE, text = true},   // (gt:debug: the debug panel, the dense drag field)
+	{name = "debug", one = true, oses = EVERYWHERE, text = true, weight = 61},   // (gt:debug: the debug panel, the dense drag field)
 	{name = "chrome", oses = EVERYWHERE},
 	{name = "ui_robust", one = true},
 	{name = "a11y", one = true},
-	{name = "a11y_uia", path = "tests/a11y", one = true, defines = {"A11Y_ACCESSKIT=true"}, need = .Native_Lib},
+	{name = "a11y_uia", path = "tests/a11y", one = true, defines = {"A11Y_ACCESSKIT=true"}, need = .Native_Lib, weight = 21},
 	{name = "devtools"},
 	{name = "devtools_unit", path = "src/devtools"},
 	// the interface with real frames and input: testkit/session
@@ -206,40 +208,40 @@ STEPS := []Step{
 	{name = "pictures", one = true, oses = EVERYWHERE, text = true},
 	// (the check of what waits on the system in a frame: compiled in, as a program's tests have it)
 	{name = "session_blocking", path = "tests/session", one = true, oses = EVERYWHERE, text = true, defines = {"TOOLKIT_BLOCKING_CHECK=true", "ODIN_TEST_NAMES=session_test.a_frame_that_waits_on_the_system_is_counted"}},
-	{name = "data_views", one = true, oses = EVERYWHERE, text = true},
-	{name = "file_browser", one = true, oses = EVERYWHERE, text = true},
+	{name = "data_views", one = true, oses = EVERYWHERE, text = true, weight = 43},
+	{name = "file_browser", one = true, oses = EVERYWHERE, text = true, weight = 26},
 	{name = "path_bar", one = true, oses = EVERYWHERE, text = true},
-	{name = "tree", one = true, oses = EVERYWHERE, text = true},
-	{name = "mark_editor", one = true, oses = EVERYWHERE, text = true},
-	{name = "font_picker", one = true, oses = EVERYWHERE, text = true},
+	{name = "tree", one = true, oses = EVERYWHERE, text = true, weight = 44},
+	{name = "mark_editor", one = true, oses = EVERYWHERE, text = true, weight = 15},
+	{name = "font_picker", one = true, oses = EVERYWHERE, text = true, weight = 19},
 	{name = "diff", one = true, oses = EVERYWHERE, text = true},
-	{name = "prefs_page", one = true, oses = EVERYWHERE, text = true},
-	{name = "licence_card", one = true, oses = EVERYWHERE, text = true},
-	{name = "setup", one = true, oses = EVERYWHERE, text = true},
-	{name = "scenarios", one = true, oses = EVERYWHERE, text = true},
+	{name = "prefs_page", one = true, oses = EVERYWHERE, text = true, splits = 3, weight = 65},
+	{name = "licence_card", one = true, oses = EVERYWHERE, text = true, splits = 2, weight = 50},
+	{name = "setup", one = true, oses = EVERYWHERE, text = true, weight = 41},
+	{name = "scenarios", one = true, oses = EVERYWHERE, text = true, splits = 4, weight = 65},
 	// (ui.node_graph and tooltip_near: a process of their own, each frame of a graph is half a second on WARP)
-	{name = "node_graph", one = true, oses = EVERYWHERE, text = true},
+	{name = "node_graph", one = true, oses = EVERYWHERE, text = true, weight = 42},
 	{name = "cli", oses = EVERYWHERE},
 	{name = "prewarm", oses = EVERYWHERE},
-	{name = "edged", one = true, oses = EVERYWHERE, text = true},   // (the edged finish, Kernel, the dashboard's pieces: a process of their own)
-	{name = "theme_look", one = true, oses = EVERYWHERE, text = true},   // (a theme's look beside its colours: its values reach the drawing)
+	{name = "edged", one = true, oses = EVERYWHERE, text = true, weight = 20},   // (the edged finish, Kernel, the dashboard's pieces: a process of their own)
+	{name = "theme_look", one = true, oses = EVERYWHERE, text = true, weight = 22},   // (a theme's look beside its colours: its values reach the drawing)
 	{name = "system_title", one = true, oses = EVERYWHERE, text = true},   // (the system's title bar: a process of its own, the scenarios' is full)
 	{name = "resize_grip", one = true, oses = EVERYWHERE, text = true},   // (a dialog's grips and corner control: a process of its own, the scenarios' is full)
 	// (ui.tween and ui.swap: a process of its own: the scenarios took 400 s of their 420 with them)
 	{name = "transitions", one = true, oses = EVERYWHERE, text = true},
 	// (automatic partial redraw: every partial frame drawn whole on the side too, and compared)
-	{name = "partial_redraw", one = true, oses = EVERYWHERE, text = true},
+	{name = "partial_redraw", one = true, oses = EVERYWHERE, text = true, weight = 82},
 	// (what covers a change: a process of its own; its quiet buttons in every finish are one test per finish, in a process
 	// per format so that each stays well under WARP's 5-minute limit)
-	{name = "partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.a_change_under_a_dialog_redraws_the_dialog_over_it,partial_redraw_layers_test.text_that_changes_under_an_internal_window_stays_under_it,partial_redraw_layers_test.a_table_with_code_in_striped_rows_is_exact_and_opaque,partial_redraw_layers_test.framed_panels_and_a_dialog_over_them_stay_opaque,partial_redraw_layers_test.an_unseen_dialog_redraws_nothing,partial_redraw_layers_test.the_palette_redraws_nothing_before_it_shows"}},
-	{name = "partial_redraw_buttons", path = "tests/partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_flat,partial_redraw_layers_test.quiet_buttons_gradient,partial_redraw_layers_test.quiet_buttons_glass,partial_redraw_layers_test.quiet_buttons_machined,partial_redraw_layers_test.quiet_buttons_edged"}},
-	{name = "partial_redraw_buttons_half", path = "tests/partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_half_flat,partial_redraw_layers_test.quiet_buttons_half_gradient,partial_redraw_layers_test.quiet_buttons_half_glass,partial_redraw_layers_test.quiet_buttons_half_machined,partial_redraw_layers_test.quiet_buttons_half_edged"}},
-	{name = "examples", one = true, oses = EVERYWHERE, text = true},
+	{name = "partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, weight = 79, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.a_change_under_a_dialog_redraws_the_dialog_over_it,partial_redraw_layers_test.text_that_changes_under_an_internal_window_stays_under_it,partial_redraw_layers_test.a_table_with_code_in_striped_rows_is_exact_and_opaque,partial_redraw_layers_test.framed_panels_and_a_dialog_over_them_stay_opaque,partial_redraw_layers_test.an_unseen_dialog_redraws_nothing,partial_redraw_layers_test.the_palette_redraws_nothing_before_it_shows"}},
+	{name = "partial_redraw_buttons", path = "tests/partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, weight = 59, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_flat,partial_redraw_layers_test.quiet_buttons_gradient,partial_redraw_layers_test.quiet_buttons_glass,partial_redraw_layers_test.quiet_buttons_machined,partial_redraw_layers_test.quiet_buttons_edged"}},
+	{name = "partial_redraw_buttons_half", path = "tests/partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, weight = 59, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_half_flat,partial_redraw_layers_test.quiet_buttons_half_gradient,partial_redraw_layers_test.quiet_buttons_half_glass,partial_redraw_layers_test.quiet_buttons_half_machined,partial_redraw_layers_test.quiet_buttons_half_edged"}},
+	{name = "examples", one = true, oses = EVERYWHERE, text = true, splits = 3, weight = 75},
 	// (each frame also drawn whole on the side: a partial frame must match it byte for byte; a difference ends the program with 1)
-	{name = "examples_damage", path = "tests/examples", one = true, defines = {"TOOLKIT_DAMAGE_CHECK=true", "ODIN_TEST_NAMES=examples_test.whatsnew_pages_look_like_their_images,examples_test.whatsnew_lazy_column_after_a_wheel_burst,examples_test.fidget_controls_by_the_mouse,examples_test.fidget_editor_undo_and_redo"}},
+	{name = "examples_damage", path = "tests/examples", one = true, weight = 42, defines = {"TOOLKIT_DAMAGE_CHECK=true", "ODIN_TEST_NAMES=examples_test.whatsnew_pages_look_like_their_images,examples_test.whatsnew_lazy_column_after_a_wheel_burst,examples_test.fidget_controls_by_the_mouse,examples_test.fidget_editor_undo_and_redo"}},
 	// real windows, hidden, on the runner's own desktop
 	{name = "window"},
-	{name = "host", one = true, oses = EVERYWHERE, text = true},   // (Linux: its windows without a screen; those of the system are host_test_windows.odin's)
+	{name = "host", one = true, oses = EVERYWHERE, text = true, weight = 37},   // (Linux: its windows without a screen; those of the system are host_test_windows.odin's)
 	{name = "film", one = true, oses = EVERYWHERE, text = true},   // (a headless window filmed; with no ffmpeg on the PATH, no film is made)
 	// (Linux: a child in a headless sway whose Vulkan has no driver, sway from the flake; Windows: render's faults refuse
 	// the graphics devices)
@@ -249,24 +251,24 @@ STEPS := []Step{
 	// pixels
 	// (Linux: Vulkan on lavapipe; its window tests run where the test desktop gives a window)
 	{name = "lifecycle", oses = EVERYWHERE},
-	{name = "lifecycle_faults", path = "tests/lifecycle", defines = {"TOOLKIT_RENDER_FAULTS=true"}, oses = EVERYWHERE},
+	{name = "lifecycle_faults", path = "tests/lifecycle", defines = {"TOOLKIT_RENDER_FAULTS=true"}, oses = EVERYWHERE, weight = 25},
 	{name = "canvas"},
-	{name = "layers", offscreen = true},
-	{name = "planes", offscreen = true},
-	{name = "effects", offscreen = true},
-	{name = "blend_space", offscreen = true},
+	{name = "layers", offscreen = true, weight = 45},
+	{name = "planes", offscreen = true, weight = 30},
+	{name = "effects", offscreen = true, weight = 31},
+	{name = "blend_space", offscreen = true, weight = 15},
 	{name = "gradients", offscreen = true},
-	{name = "shadows", offscreen = true},
-	{name = "retained", offscreen = true, text = true},
-	{name = "masks", offscreen = true},
-	{name = "gpufx", offscreen = true},
+	{name = "shadows", offscreen = true, weight = 36},
+	{name = "retained", offscreen = true, text = true, weight = 15},
+	{name = "masks", offscreen = true, weight = 15},
+	{name = "gpufx", offscreen = true, weight = 34},
 	{name = "shaders", offscreen = true},
 	{name = "appshaders", offscreen = true},
 	{name = "video", offscreen = true},
 	{name = "textures", offscreen = true},
 	// (one test at a time: the device made early is the process's, and another test's init_offscreen would take it)
 	{name = "render_pkg", path = "src/render", one = true, oses = EVERYWHERE},
-	{name = "cpu_first", one = true, oses = EVERYWHERE, text = true, cpu_stage = true},   // (the CPU stage's rasteriser against the GPU)
+	{name = "cpu_first", one = true, oses = EVERYWHERE, text = true, cpu_stage = true, weight = 20},   // (the CPU stage's rasteriser against the GPU)
 	{name = "rest", one = true, oses = EVERYWHERE, text = true, cpu_stage = true},   // (the device at rest: the CPU stage's)
 	{name = "isolation", oses = LINUX_ONLY},   // (a test process reaches neither the person's display, bus nor graphics card)
 	// text
@@ -319,12 +321,14 @@ THIS_OS :: Os.Windows when ODIN_OS == .Windows else Os.Linux
 EXE_SUFFIX :: ".exe" when ODIN_OS == .Windows else ""
 
 Run_Options :: struct {
-	only:    [dynamic]string,
-	defines: [dynamic]string,
-	jobs:    int,
-	limit:   int,
-	list:    bool,
-	check:   string,     // -check:<target>: every step of that system checked for it, nothing run
+	only:        [dynamic]string,
+	defines:     [dynamic]string,
+	jobs:        int,
+	limit:       int,
+	list:        bool,
+	check:       string,     // -check:<target>: every step of that system checked for it, nothing run
+	shard_index: int,        // -shard:<I>/<N>: 1-based shard index (0: no sharding)
+	shard_total: int,        // total shard count
 }
 
 Result :: struct {
@@ -354,6 +358,16 @@ main :: proc() {
 		case strings.has_prefix(a, "-jobs:"): o.jobs, _ = strconv.parse_int(a[len("-jobs:"):])
 		case strings.has_prefix(a, "-check:"): o.check = a[len("-check:"):]
 		case strings.has_prefix(a, "-timeout:"): o.limit, _ = strconv.parse_int(a[len("-timeout:"):])
+		case strings.has_prefix(a, "-shard:"):
+			spec := a[len("-shard:"):]
+			slash := strings.index_byte(spec, '/')
+			idx, ok1 := strconv.parse_int(slash > 0 ? spec[:slash] : "")
+			tot, ok2 := strconv.parse_int(slash > 0 ? spec[slash + 1:] : "")
+			if !ok1 || !ok2 || tot < 1 || idx < 1 || idx > tot {
+				fmt.eprintfln("bad -shard:%s (expected I/N with 1 <= I <= N)", spec)
+				os.exit(2)
+			}
+			o.shard_index, o.shard_total = idx, tot
 		case strings.has_prefix(a, "-"):
 			fmt.eprintfln("unknown flag %s", a)
 			os.exit(2)
@@ -395,7 +409,134 @@ on_vulkan :: proc(o: ^Run_Options) -> bool {
 	return THIS_OS == .Linux || slice.contains(o.defines[:], "TOOLKIT_RENDER=vulkan")
 }
 
-// The steps asked for, on this system.
+// Relative weight of a step for LPT scheduling and balanced sharding.
+step_weight :: proc(s: ^Step) -> int {
+	return s.weight > 0 ? s.weight : 5
+}
+
+// Whether an Odin source file compiles on `target_os`, checking filename OS suffixes and leading `#+build` tags.
+file_matches_os :: proc(name, text: string, target_os: Os) -> bool {
+	if strings.has_suffix(name, "_windows.odin") && target_os != .Windows { return false }
+	if (strings.has_suffix(name, "_linux.odin") || strings.has_suffix(name, "_unix.odin")) && target_os != .Linux { return false }
+	for suffix in ([?]string{"_darwin.odin", "_freebsd.odin", "_openbsd.odin", "_netbsd.odin", "_wasm.odin", "_js.odin"}) {
+		if strings.has_suffix(name, suffix) { return false }
+	}
+	rest := text
+	for raw in strings.split_lines_iterator(&rest) {
+		line := strings.trim_space(raw)
+		if line == "" { continue }
+		if !strings.has_prefix(line, "#+") { break }
+		if !strings.has_prefix(line, "#+build ") { continue }
+		tags := strings.fields(line[len("#+build "):], context.temp_allocator)
+		has_win, has_not_win, has_lin, has_not_lin, has_other := false, false, false, false, false
+		for tag in tags {
+			t := strings.trim_right(tag, ",")
+			switch t {
+			case "windows":  has_win = true
+			case "!windows": has_not_win = true
+			case "linux":    has_lin = true
+			case "!linux":   has_not_lin = true
+			case "darwin", "freebsd", "openbsd", "netbsd", "wasm32", "wasm64p32", "js": has_other = true
+			}
+		}
+		if has_not_win && target_os == .Windows { return false }
+		if has_not_lin && target_os == .Linux { return false }
+		if (has_win || has_lin || has_other) {
+			matched := (has_win && target_os == .Windows) || (has_lin && target_os == .Linux)
+			if !matched { return false }
+		}
+	}
+	return true
+}
+
+// Whether a line has an `@(test)` attribute (alone or with other attributes like `@(test, ...)`).
+is_test_attr_line :: proc(line: string) -> bool {
+	if !strings.has_prefix(line, "@(") { return false }
+	close := strings.index_byte(line, ')')
+	if close < 0 { return false }
+	inner := line[2:close]
+	for part in strings.split_iterator(&inner, ",") {
+		if strings.trim_space(part) == "test" { return true }
+	}
+	return false
+}
+
+// Discovers all `@(test)` procedure names (`pkg.proc_name`) in `dir` matching `target_os`, in deterministic sorted order.
+discover_tests :: proc(dir: string, target_os: Os) -> []string {
+	entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
+	if err != nil { return nil }
+	files := make([dynamic]string, context.temp_allocator)
+	for e in entries {
+		if e.type != .Directory && strings.has_suffix(e.name, ".odin") {
+			append(&files, strings.clone(e.name, context.temp_allocator))
+		}
+	}
+	slice.sort(files[:])
+	out := make([dynamic]string)
+	for name in files {
+		full := fmt.tprintf("%s/%s", dir, name)
+		data, rerr := os.read_entire_file(full, context.temp_allocator)
+		if rerr != nil { continue }
+		text := string(data)
+		if !file_matches_os(name, text, target_os) { continue }
+		pkg := ""
+		rest := text
+		for raw in strings.split_lines_iterator(&rest) {
+			l := strings.trim_space(raw)
+			if strings.has_prefix(l, "package ") {
+				fields := strings.fields(l, context.temp_allocator)
+				if len(fields) >= 2 { pkg = fields[1]; break }
+			}
+		}
+		if pkg == "" { continue }
+		saw_test := false
+		rest = text
+		for raw in strings.split_lines_iterator(&rest) {
+			l := strings.trim_space(raw)
+			if l == "" || strings.has_prefix(l, "//") { continue }
+			if is_test_attr_line(l) {
+				saw_test = true
+				continue
+			}
+			if !saw_test { continue }
+			if strings.has_prefix(l, "@") { continue }
+			if sep := strings.index(l, "::"); sep > 0 {
+				ident := strings.trim_space(l[:sep])
+				if ident != "" { append(&out, fmt.aprintf("%s.%s", pkg, ident)) }
+			}
+			saw_test = false
+		}
+	}
+	return out[:]
+}
+
+// Splits `s` into `s.splits` sub-steps via round-robin partitioning of discovered `@(test)` names.
+expand_split_step :: proc(s: ^Step, target_os: Os) -> []^Step {
+	tests := discover_tests(s.path, target_os)
+	if len(tests) < 2 {
+		one := make([]^Step, 1)
+		one[0] = s
+		return one
+	}
+	n := min(s.splits, len(tests))
+	buckets := make([][dynamic]string, n, context.temp_allocator)
+	for t, i in tests { append(&buckets[i % n], t) }
+	out := make([]^Step, n)
+	for b in 0 ..< n {
+		sub := new(Step)
+		sub^ = s^
+		sub.name = fmt.aprintf("%s_%d", s.name, b + 1)
+		sub.splits = 0
+		defs := make([dynamic]string, 0, len(s.defines) + 1)
+		for d in s.defines { append(&defs, d) }
+		append(&defs, fmt.aprintf("ODIN_TEST_NAMES=%s", strings.join(buckets[b][:], ",", context.temp_allocator)))
+		sub.defines = defs[:]
+		out[b] = sub
+	}
+	return out
+}
+
+// The steps asked for, on this system, expanded, weight-sorted (longest first), and optionally sharded.
 choose :: proc(o: ^Run_Options) -> []^Step {
 	out: [dynamic]^Step
 	for &s in STEPS {
@@ -411,12 +552,39 @@ choose :: proc(o: ^Run_Options) -> []^Step {
 		}
 		if s.kind != .Test && THIS_OS == .Linux { continue }   // (what compiles for Linux is the Linux job's own check: tk ci)
 		if THIS_OS not_in oses && !(THIS_OS == .Linux && s.offscreen) { continue }
-		if len(o.only) > 0 && !slice.contains(o.only[:], s.name) { continue }
 		if on_vulkan(o) && s.not_vulkan && len(o.only) == 0 { continue }
 		if s.cpu_stage && THIS_OS == .Windows && on_vulkan(o) { continue }   // (Windows' stage is Direct3D 12's)
+		if s.splits > 1 && s.kind == .Test {
+			base_selected := len(o.only) == 0 || slice.contains(o.only[:], s.name)
+			for sub in expand_split_step(&s, THIS_OS) {
+				if base_selected || slice.contains(o.only[:], sub.name) { append(&out, sub) }
+			}
+			continue
+		}
+		if len(o.only) > 0 && !slice.contains(o.only[:], s.name) { continue }
 		append(&out, &s)
 	}
-	return out[:]
+	// Longest Processing Time (LPT) first: eliminates straggler tails and enables greedy balanced sharding.
+	slice.sort_by(out[:], proc(a, b: ^Step) -> bool {
+		wa, wb := step_weight(a), step_weight(b)
+		if wa != wb { return wa > wb }
+		return a.name < b.name
+	})
+	if o.shard_total <= 1 { return out[:] }
+	loads := make([]int, o.shard_total, context.temp_allocator)
+	sharded: [dynamic]^Step
+	for s in out {
+		best := 0
+		for k in 1 ..< o.shard_total {
+			if loads[k] < loads[best] { best = k }
+		}
+		loads[best] += step_weight(s)
+		if best == o.shard_index - 1 { append(&sharded, s) }
+	}
+	if !o.list {
+		fmt.printfln("shard %d/%d: %d steps (weight %d)", o.shard_index, o.shard_total, len(sharded), loads[o.shard_index - 1])
+	}
+	return sharded[:]
 }
 
 worker :: proc(p: ^Pool) {

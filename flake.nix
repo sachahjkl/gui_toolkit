@@ -71,6 +71,51 @@
       '';
     };
 
+    # The toolkit's one native static library (native/gt: text, mermaid, webp, pdf, filesearch, jpeg) as its own derivation.
+    # Source is restricted to ./native via lib.fileset so Odin, shader, doc, or tool edits never invalidate this build.
+    # Downstream flakes importing gui_toolkit reuse $out/lib/libgt_native.a straight from cache.froment.software.
+    native = pkgs.stdenv.mkDerivation {
+      pname = "gt-native";
+      version = "0.1.0";
+      src = lib.fileset.toSource {
+        root = ./.;
+        fileset = ./native;
+      };
+      cargoRoot = "native/gt";
+      cargoDeps = pkgs.rustPlatform.importCargoLock {
+        lockFile = ./native/gt/Cargo.lock;
+      };
+      nativeBuildInputs = [
+        pkgs.cargo
+        pkgs.rustc
+        pkgs.rustPlatform.cargoSetupHook
+      ];
+      buildPhase = ''
+        runHook preBuild
+        cargo build --release --offline --locked --lib \
+          --manifest-path native/gt/Cargo.toml \
+          --target-dir target \
+          --no-default-features \
+          --features text,mermaid,webp,pdf,filesearch,jpeg
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        mkdir -p $out/lib
+        cp target/release/libgt_native.a $out/lib/libgt_native.a
+        {
+          for c in native/gt native/text native/mermaid native/a11y native/webp native/pdf native/filesearch native/jpeg; do
+            printf '%s\n' "$c/Cargo.toml" "$c/Cargo.lock"
+            find "$c/src" -type f
+          done | LC_ALL=C sort | while IFS= read -r f; do
+            cat "$f"
+          done
+          printf '%s' "text,mermaid,webp,pdf,filesearch,jpeg"
+        } | sha256sum | awk '{print $1}' > $out/lib/STAMP
+        runHook postInstall
+      '';
+    };
+
     # What the examples and the tests open with dlopen.
     runtime = with pkgs; [
       vulkan-loader
@@ -116,7 +161,7 @@
     };
   in {
     packages.${system} = {
-      inherit odin shokado;
+      inherit odin shokado native;
       # the fonts the tests find, whatever the machine has (CI: FONTCONFIG_FILE=$(nix build .#test-fonts ...)): the text and
       # the color glyphs' tests look for these
       test-fonts = pkgs.makeFontsConf {fontDirectories = with pkgs; [dejavu_fonts noto-fonts-color-emoji];};
