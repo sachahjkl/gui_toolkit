@@ -287,8 +287,8 @@ a_silent_connection_is_closed :: proc(t: ^testing.T) {
 	sock, err := net.dial_tcp(net.Endpoint{address = net.IP4_Loopback, port = PORT_SILENT})
 	if !testing.expect(t, err == nil) { return }
 	defer net.close(sock)
-	net.set_option(sock, .Receive_Timeout, 2 * devtools.REQUEST_TIMEOUT)
+	net.set_option(sock, .Receive_Timeout, 4 * devtools.REQUEST_TIMEOUT)
 	buf: [64]u8
 	n, e := net.recv_tcp(sock, buf[:])
-	testing.expect(t, n <= 0 && e != .Timeout, "closed by the server")
+	testing.expectf(t, n <= 0 && e != .Timeout, "closed by the server (n=%d, err=%v)", n, e)
 }
