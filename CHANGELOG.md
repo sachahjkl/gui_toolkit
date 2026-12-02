@@ -5,6 +5,12 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.375.0] - 2026-12-02 22:31
+
+### Changed
+- **Linux linker dead-code stripping (`-Wl,--gc-sections`)**: `toolbox.LINUX_LINK` now passes `-Wl,--gc-sections` alongside `-Wl,--allow-multiple-definition` so Linux binaries linking the all-features prebuilt `libgt_native.a` strip unused native crates just like MSVC `/OPT:REF` on Windows.
+- **Settings descriptions in hover tooltips**: `prefs_page` now keeps setting rows to a single line with the setting name and its control, showing the setting description (and any restart note) in a wrapped hover tooltip after `Feel.tooltip_delay_ms` (and exposing it to screen readers via the title's accessibility description) instead of rendering it inline under every row. Locked settings still show only their brief policy or command-line lock reason inline, and search continues to match descriptions. Added `ui.hovered_box_for(b)` for delayed hover tooltips on non-clickable boxes and widened `ui.TOOLTIP_MAX_WIDTH_EM` to `28`.
+
 ## [0.374.0] - 2026-12-02 21:22
 
 ### Added
@@ -5527,6 +5533,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.375.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.375.0
 [0.374.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.374.0
 [0.373.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.373.0
 [0.372.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.372.0
