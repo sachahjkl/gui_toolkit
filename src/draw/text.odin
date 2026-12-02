@@ -307,10 +307,7 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 				if c.rec == nil && (dst[2] <= cl.min.x || dst[0] >= cl.max.x || dst[3] <= cl.min.y || dst[1] >= cl.max.y) { continue }
 				tex := glyph_texture(c, int(img.page))
 				if tex == 0 { continue }
-				if c.rec != nil {
-					picture_note_page(c.rec, img)
-					if img.lcd { picture_note_lcd(c, xf.gpu) }
-				}
+				if c.rec != nil { picture_note_page(c.rec, img) }
 				use_glyph_tex(c, tex, img.lcd)
 				append(&c.insts, render.Rect_Inst{
 					dst = dst - {home.x, home.y, home.x, home.y}, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
@@ -320,10 +317,7 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 				// (the frame's sample budget is spent: drawn from its outline this time, at the pen the atlas glyph has, so
 				// that a picture recorded now draws what direct drawing draws once the glyph is cached)
 				sg := items[i].slug
-				if c.rec != nil {
-					picture_note_slug(c.rec, sg)
-					if lcd_side != 0 { picture_note_lcd(c, xf.gpu) }
-				}
+				if c.rec != nil { picture_note_slug(c.rec, sg) }
 				ix, sub := font.subpixel(c.fonts, pos.x + o.x + g.x)
 				pen := ix + f32(sub) / f32(c.fonts.settings.subpixel_steps)
 				if xf.simple {
@@ -341,10 +335,7 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 				if c.rec == nil && (dst[2] <= cl.min.x || dst[0] >= cl.max.x || dst[3] <= cl.min.y || dst[1] >= cl.max.y) { continue }
 				tex := glyph_texture(c, int(img.page))
 				if tex == 0 { continue }
-				if c.rec != nil {
-					picture_note_page(c.rec, img)
-					if img.lcd { picture_note_lcd(c, xf.gpu) }
-				}
+				if c.rec != nil { picture_note_page(c.rec, img) }
 				if img.color {
 					r := Rect{{(dst[0] - o.x) / sc, (dst[1] - o.y) / sc}, {(dst[2] - o.x) / sc, (dst[3] - o.y) / sc}}
 					image_inst(c, tex, r, img.uv, {1, 1, 1, color.a}, {}, texture_flags(c, tex))
@@ -388,10 +379,7 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 			// whole pixel (of the screen when baked, else of the local space at the 1:1 scale) as the bitmaps' is.
 			if sg := slugs[i]; sg.kind != .Atlas {
 				if sg.kind == .Curves {
-					if c.rec != nil {
-						picture_note_slug(c.rec, sg)
-						if xf.simple && lcd_side != 0 { picture_note_lcd(c, xf.gpu) }
-					}
+					if c.rec != nil { picture_note_slug(c.rec, sg) }
 					if xf.simple {
 						oy := ly * sc + o.y
 						slug_inst(c, sg, lx * sc + o.x, math.round(oy), size * sc, col, 0, shape, size * sc, lcd_side)
@@ -439,10 +427,7 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 		}
 		tex := glyph_texture(c, int(img.page))
 		if tex == 0 { continue }
-		if c.rec != nil {
-			picture_note_page(c.rec, img)
-			if img.lcd { picture_note_lcd(c, xf.gpu) }
-		}
+		if c.rec != nil { picture_note_page(c.rec, img) }
 		if img.color {
 			// an image of the color page: image_inst applies the transform, so give it local units
 			r := Rect{{dst[0], dst[1]}, {dst[2], dst[3]}}
