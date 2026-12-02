@@ -72,7 +72,7 @@ wait_for :: proc(c: ^uia.Client, root: ^uia.Element, cond: proc(c: ^uia.Client, 
 	start := time.tick_now()
 	for time.duration_seconds(time.tick_since(start)) < 10 {
 		if cond(c, root) { return true }
-		thread.yield()
+		time.sleep(1 * time.Millisecond)
 	}
 	return false
 }
@@ -241,7 +241,10 @@ read_by_ui_automation :: proc(t: ^testing.T) {
 	updates, refused, _ := ui.a11y_stats(&f.s)
 	log_lines := strings.join(sh.dump[:], "\n", context.temp_allocator)
 	testing.expectf(t, len(sh.steps) > 0, "the client ran (%d frames)", frames)
-	for s in sh.steps { testing.expectf(t, strings.has_prefix(s, "ok"), "%s\nthe elements:\n%s", s, log_lines) }
+	for s in sh.steps {
+		testing.expectf(t, strings.has_prefix(s, "ok"), "%s (w.focused=%v ui.focus=%v tree.focus=%d updates=%d frames=%d)\nthe elements:\n%s",
+			s, w.focused, ui.focus_key(), ui.a11y_tree(&f.s).focus, updates, frames, log_lines)
+	}
 	when #config(A11Y_TEST_VERBOSE, false) { fmt.printf("%d frames\n%s\n\n%s\n", frames, strings.join(sh.steps[:], "\n", context.temp_allocator), log_lines) }
 	testing.expect(t, updates > 0, "updates went to the adapter")
 	testing.expect_value(t, refused, 0)

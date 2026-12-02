@@ -262,7 +262,7 @@ STEPS := []Step{
 	{name = "shadows", offscreen = true, weight = 36},
 	{name = "retained", offscreen = true, text = true, weight = 15},
 	{name = "masks", offscreen = true, weight = 15},
-	{name = "gpufx", offscreen = true, weight = 34},
+	{name = "gpufx", offscreen = true, weight = 90},
 	{name = "shaders", offscreen = true},
 	{name = "appshaders", offscreen = true},
 	{name = "video", offscreen = true},

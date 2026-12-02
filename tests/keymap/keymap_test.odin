@@ -431,6 +431,7 @@ settle :: proc(t: ^testing.T, f: ^Fx, r: ^Run, loc := #caller_location) {
 		frame(f, nil, run_build, r)
 		if r.pal.pending == 0 { break }
 		if time.tick_since(start) > SETTLE_BOUND { testing.fail_now(t, "the palette's ranking did not come", loc) }
+		time.sleep(1 * time.Millisecond)
 	}
 	frame(f, nil, run_build, r)
 }
