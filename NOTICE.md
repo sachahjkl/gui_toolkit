@@ -96,11 +96,12 @@ Apache-2.0), `foldhash` (Zlib), and the build-time crates `syn`, `quote`, `proc-
 Apache-2.0) and `unicode-ident` ((MIT or Apache-2.0) and Unicode-3.0). Exact versions and SHA-256 in
 `native/a11y/Cargo.lock`.
 
-## Shokado (the shader compiler, at build time)
+## Shokado (shader compiler and standard library)
 
-The renderer's SPIR-V and DXIL (`src/render/shaders/`) are compiled from its Bento sources by Shokado 0.1.0-alpha
-(<https://shokado.org>), built from its source release by the flake or fetched by `tools/tk fetch_shokado`. No part of Shokado is
-in an executable. Shokado is MIT licensed:
+The renderer and application SPIR-V and DXIL blobs (`src/render/shaders/`, `src/ui/shaders/`, `tests/appshaders/shaders/`)
+are compiled from Bento sources by Shokado 0.1.0-alpha (<https://shokado.org>), built from its source release by the flake or
+fetched by `tools/tk fetch_shokado`. The compiler tools run at build time only, while each compiled shader blob links code from
+Shokado's MIT-licensed standard library (`std.sbc`), which is embedded in executables with those blobs. Shokado is MIT licensed:
 
     Copyright © 2026 Dale Weiler
 
@@ -123,10 +124,13 @@ COPYRIGHT file gives them.
 
 ## The Direct3D 12 runtime (optional, shipped beside a Windows program)
 
-`tools/tk fetch_d3d12` puts the Agility SDK's `D3D12Core.dll` and `d3d12SDKLayers.dll` (NuGet `Microsoft.Direct3D.D3D12` 1.620.2)
-and WARP's `d3d10warp.dll` (NuGet `Microsoft.Direct3D.WARP` 1.0.23) beside a program, with each package's licence
-(`D3D12/LICENSE-Agility-SDK.txt`, `LICENSE-WARP.txt`). They are Microsoft's, under the Microsoft Software License Terms of
-each package: their "distributable code" may be shipped with an application that adds significant primary functionality, under
-the terms' distribution requirements (among them, end users agree to terms that protect the code and Microsoft at least as
-much as these terms). A program that ships them ships the two licence files with them.
+`tools/tk fetch_d3d12` puts the Agility SDK's `D3D12Core.dll` (NuGet `Microsoft.Direct3D.D3D12` 1.620.2) and WARP's
+`d3d10warp.dll` (NuGet `Microsoft.Direct3D.WARP` 1.0.23) beside a program, with each package's licence
+(`D3D12/LICENSE-Agility-SDK.txt`, `LICENSE-WARP.txt`). Passing `-debug` also fetches `d3d12SDKLayers.dll`, which is
+development-only and must not be shipped to end users.
+
+Both packages are governed by Microsoft Software License Terms, which carry end-user licence obligations: their
+"distributable code" can be shipped only with an application that adds significant primary functionality, the licence
+files must accompany the binaries, and end users must agree to terms that protect Microsoft and the code at least as
+much as Microsoft's terms.
 

@@ -90,7 +90,8 @@ fn foil_glitter(g: f32x2, P: f32x3, lp: f32x3, V: f32x3, weight: f32) -> f32x3 {
 	let L = d * std::inverse_sqrt(std::max(std::dot(d, d), 1e-4));
 	let R = std::reflect(-L, fn_);
 	let s = std::pow(std::max(std::dot(R, V), 0.0), 140.0);
-	let disc = std::smoothstep(0.46, 0.2, std::length(f));
+	// SPIR-V SmoothStep is undefined when edge0 >= edge1, so invert an ascending smoothstep.
+	let disc = 1.0 - std::smoothstep(0.2, 0.46, std::length(f));
 	let att = 1.0 / (1.0 + std::dot(d, d) * 3.0);
 	return foil_film(h.y * 2.0 + 0.1) * (present * s * disc * att * weight * 5.0);
 }

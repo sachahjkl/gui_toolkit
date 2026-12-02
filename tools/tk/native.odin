@@ -34,9 +34,9 @@ RUST_STAMP :: "STAMP"
 BUILD_STEPS_SOURCE :: #file
 BYTES_PER_MB :: 1024 * 1024
 
-// SHA-256 of tools/wgsl2hlsl/Cargo.lock (naga 29.0.4 with its HLSL and SPIR-V writers, and their dependencies): the shaders the
+// SHA-256 of tools/wgsl2hlsl/Cargo.lock (naga 29.0.4 with its HLSL writer and dependencies): the Direct3D 11 shaders the
 // toolkit embeds come from the translator that was reviewed. Update it with the lock file when naga is moved on purpose.
-NAGA_LOCK_SHA256 :: "ceecf80765df380ff1c538bd1efd058be033a1e5dda784221609a63f2e90c988"
+NAGA_LOCK_SHA256 :: "04ee5ed81addbb30903d1b79ce3b1080d810f2a8465ed37fe7842fc3eb8a06ad"
 NAGA_CRATE :: "tools/wgsl2hlsl"
 NAGA_OUT :: "build/naga"
 NAGA_EXE :: "wgsl2hlsl.exe" when ODIN_OS == .Windows else "wgsl2hlsl"

@@ -60,22 +60,34 @@ App_Shader_Data :: struct {
 	live:   bool,
 }
 
-// What an application shader's blobs are written from: Shokado's version, the toolkit's rect.bento and app.bento, the
+// What an application shader's blobs are written from: Shokado's version, skd-llc flags, rect.bento, app.bento, and the
 // application's module.
-app_module_source :: proc(app_bento: string, allocator := context.allocator) -> string {
-	b := make([dynamic]u8, allocator)
-	for s in ([]string{SHOKADO_VERSION, BENTO[.Rect].text, BENTO[.App].text, app_bento}) {
-		append(&b, s)
-		append(&b, '\n')
+app_module_source_texts :: proc(rect_bento, app_entry_bento, app_bento: string, allocator := context.allocator) -> string {
+	b := strings.builder_make(allocator)
+	write_shokado_flags(&b)
+	for s in ([]string{rect_bento, app_entry_bento, app_bento}) {
+		strings.write_byte(&b, '\n')
+		strings.write_string(&b, s)
 	}
-	return string(b[:])
+	strings.write_byte(&b, '\n')
+	return strings.to_string(b)
+}
+
+// What an application shader's blobs are written from using the toolkit's embedded rect.bento and app.bento.
+app_module_source :: proc(app_bento: string, allocator := context.allocator) -> string {
+	return app_module_source_texts(BENTO[.Rect].text, BENTO[.App].text, app_bento, allocator)
+}
+
+// The SHA-256 of app_module_source_texts, in hex (tools/shaders hashes the sources read from disk).
+app_module_hash_sources :: proc(rect_bento, app_entry_bento, app_bento: string, allocator := context.allocator) -> string {
+	src := app_module_source_texts(rect_bento, app_entry_bento, app_bento, context.temp_allocator)
+	digest := hash.hash_string(.SHA256, src, context.temp_allocator)
+	return string(hex.encode(digest, allocator))
 }
 
 // The SHA-256 of app_module_source(app_bento), in hex: what the blobs of the shader record.
 app_module_hash :: proc(app_bento: string, allocator := context.allocator) -> string {
-	src := app_module_source(app_bento, context.temp_allocator)
-	digest := hash.hash_string(.SHA256, src, context.temp_allocator)
-	return string(hex.encode(digest, allocator))
+	return app_module_hash_sources(BENTO[.Rect].text, BENTO[.App].text, app_bento, allocator)
 }
 
 // Registers an application shader. 0 when it cannot be had: the blob is missing, was built from other sources, or is refused by the device. Callers fall back to a drawing

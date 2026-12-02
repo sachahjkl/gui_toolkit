@@ -9,7 +9,7 @@ publish = false
 license = "MIT"
 
 [dependencies]
-naga = { version = "=29.0.4", default-features = false, features = ["wgsl-in", "hlsl-out", "spv-out"] }
+naga = { version = "=29.0.4", default-features = false, features = ["wgsl-in", "hlsl-out"] }
 
 [profile.release]
 opt-level = 2

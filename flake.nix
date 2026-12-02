@@ -1,5 +1,5 @@
 {
-  # The toolkit's development on Linux: the pinned Odin, Rust for the native text backend and the shader translator,
+  # The toolkit's development on Linux: the pinned Odin, Shokado for the shaders, Rust for the native library,
   # the libraries the examples open, and what tk desktop_tests starts (Xvfb, openbox, Xorg's dummy driver, sway).
   #   nix develop                          then: odin run tools/tk -- ci (or build, desktop_tests, release)
   # git and gh are the system's (gh with its own login).
@@ -49,7 +49,7 @@
 
     # Shokado, the shader compiler (src/md/infrastructure/shaders.md): bto-c, skd-link and skd-llc on PATH, and the standard
     # library's bytecode in share/shokado (the shell's SHOKADO_STD). One C library with no dependencies, built from its source
-    # release; tools/tk fetch_shokado pins the same release's Windows build.
+    # release; tools/tk fetch_shokado pins the same release's x86_64 Linux and Windows builds.
     # (PIN_GLIBC: the release build pins glibc's symbol versions with a Python script, for binaries that run on any
     # distribution; a Nix build runs on its own glibc.)
     shokado = pkgs.stdenv.mkDerivation {
@@ -58,7 +58,7 @@
       src = pkgs.fetchFromGitHub {
         owner = "shokado";
         repo = "shokado";
-        rev = "0.1.0-alpha";
+        tag = "0.1.0-alpha";
         hash = "sha256-IxhxzMkg2C14SkWewXKm2UJGTkAOFkrQe2LqRiq/nuk=";
       };
       makeFlags = ["RELEASE=1" "PIN_GLIBC=true"];
@@ -129,7 +129,8 @@
       # loads the shell's glibc through LD_LIBRARY_PATH and stops)
       # (libwebp: cwebp, which tk screenshots and tk site_build make the site's pictures light with)
       # (patchelf: tk file_picker_package gives the Linux release's binary the system's interpreter)
-      packages = [odin shokado] ++ (with pkgs; [cargo rustc dbus curl libwebp patchelf]) ++ desktops ++ preCommitCheck.enabledPackages;
+      # (unzip: tk fetch_shokado and tk fetch_d3d12 unpack pinned zip archives)
+      packages = [odin shokado] ++ (with pkgs; [cargo rustc dbus curl libwebp patchelf unzip]) ++ desktops ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       # (nix develop clears LD_LIBRARY_PATH when it is an attribute)
       shellHook =

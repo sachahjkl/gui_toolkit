@@ -6,9 +6,10 @@ import "core:strconv"
 import "core:strings"
 import toolbox "../../src/toolbox"
 
-// The Direct3D 12 runtime a program ships beside its executable: the Agility SDK's D3D12Core.dll (and its debug layer,
-// d3d12SDKLayers.dll) in <dest>/D3D12, where the program's D3D12SDKPath export points, and WARP's d3d10warp.dll in <dest>, each
-// package's licence beside its files (Microsoft's terms for the distributable code: NOTICE.md).
+// The Direct3D 12 runtime a program ships beside its executable: the Agility SDK's D3D12Core.dll in <dest>/D3D12 (where the
+// program's D3D12SDKPath export points) and WARP's d3d10warp.dll in <dest>, each package's licence beside its files (Microsoft's
+// terms for the distributable code: NOTICE.md). The debug layer (d3d12SDKLayers.dll) is development-only and is fetched or
+// checked only when -debug is passed.
 // The DXIL Shokado writes is Shader Model 6.9 (src/md/infrastructure/shaders.md): the Windows that a program meets has an
 // older runtime, and the WARP of Windows stops at 6.8. Agility SDK 1.619 and WARP 1.0.18 are the first with 6.9.
 AGILITY_VERSION :: "1.620.2"
@@ -16,8 +17,12 @@ AGILITY_SDK_VERSION :: 620    // what the program exports as D3D12SDKVersion
 AGILITY_MIN_SDK_VERSION :: 619
 AGILITY_DIR :: "D3D12"
 @(rodata) AGILITY_NUPKG := Pinned{"microsoft.direct3d.d3d12.1.620.2.nupkg", "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg", "70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc"}
+// Retail redistributable runtime; shipped beside a Windows program.
 @(rodata) AGILITY_FILES := [?]Pinned {
 	{name = "D3D12Core.dll", sha256 = "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313a3aeaa0"},
+}
+// Development-only debug layer; must not be required in retail checks or shipped to end users.
+@(rodata) AGILITY_DEBUG_FILES := [?]Pinned {
 	{name = "d3d12SDKLayers.dll", sha256 = "3140822f550003d322b0a0681e0c40af7364c561296a1d7eeb96b3258c9cd32d"},
 }
 // (the package's licence, at its root, put beside the DLLs under this name)
@@ -33,10 +38,16 @@ D3D12_ARCH :: "x64"
 NUPKG_BIN :: "build/native/bin"
 D3D12_EXTRACT :: "d3d12-extract"
 
-// Why the runtime in `dest` is not the pinned one ("": every file is there with its SHA-256).
-d3d12_runtime_check :: proc(dest: string) -> string {
+// Why the runtime in `dest` is not the pinned one ("": every required file is there with its SHA-256). `debug` also checks
+// the development-only d3d12SDKLayers.dll.
+d3d12_runtime_check :: proc(dest: string, debug := false) -> string {
 	for f in AGILITY_FILES {
 		if why := pinned_file_check(join({dest, AGILITY_DIR, f.name}), f.sha256); why != "" { return why }
+	}
+	if debug {
+		for f in AGILITY_DEBUG_FILES {
+			if why := pinned_file_check(join({dest, AGILITY_DIR, f.name}), f.sha256); why != "" { return why }
+		}
 	}
 	if why := pinned_file_check(join({dest, AGILITY_DIR, AGILITY_LICENCE.url}), AGILITY_LICENCE.sha256); why != "" { return why }
 	for f in WARP_FILES {
@@ -46,18 +57,21 @@ d3d12_runtime_check :: proc(dest: string) -> string {
 }
 
 // The two packages into `dest` (default build/, beside the examples), unless they are there as pinned. `check`: only says
-// whether they are.
-fetch_d3d12 :: proc(dest: string, check := false) -> string {
-	if why := d3d12_runtime_check(dest); why == "" {
+// whether they are; `debug`: also fetches/checks d3d12SDKLayers.dll (development-only).
+fetch_d3d12 :: proc(dest: string, check := false, debug := false) -> string {
+	if why := d3d12_runtime_check(dest, debug); why == "" {
 		fmt.printfln("Agility SDK %s and WARP %s: %s is as pinned", AGILITY_VERSION, WARP_VERSION, dest)
 		return ""
 	} else if check {
 		return why
 	}
-	if why := unpack_nupkg(AGILITY_NUPKG, AGILITY_FILES[:], AGILITY_LICENCE, join({dest, AGILITY_DIR})); why != "" { return why }
+	agility := make([dynamic]Pinned, 0, len(AGILITY_FILES) + len(AGILITY_DEBUG_FILES), context.temp_allocator)
+	append(&agility, ..AGILITY_FILES[:])
+	if debug { append(&agility, ..AGILITY_DEBUG_FILES[:]) }
+	if why := unpack_nupkg(AGILITY_NUPKG, agility[:], AGILITY_LICENCE, join({dest, AGILITY_DIR})); why != "" { return why }
 	if why := unpack_nupkg(WARP_NUPKG, WARP_FILES[:], WARP_LICENCE, dest); why != "" { return why }
 	fmt.printfln("Agility SDK %s (D3D12SDKVersion %d) in %s, WARP %s in %s", AGILITY_VERSION, AGILITY_SDK_VERSION, join({dest, AGILITY_DIR}), WARP_VERSION, dest)
-	return d3d12_runtime_check(dest)
+	return d3d12_runtime_check(dest, debug)
 }
 
 // Whether version `a` ("1.0.23") is at least `b`, part by part.
@@ -81,29 +95,25 @@ pinned_file_check :: proc(path, sha256: string) -> string {
 }
 
 // A NuGet package is a zip: its x64 files and its licence (`licence`: the member, the name it is given in `url`) into
-// `dest`, each checked against its SHA-256.
+// `dest`, each checked against its SHA-256 and installed atomically.
 @(private = "file")
 unpack_nupkg :: proc(pkg: Pinned, files: []Pinned, licence: Pinned, dest: string) -> string {
 	zip := join({temp_folder(), fmt.tprintf("%s.zip", pkg.name)})
 	if why := toolbox.download_pinned(pkg.url, zip, pkg.sha256); why != "" { return why }
-	x := join({temp_folder(), D3D12_EXTRACT})
-	_ = os.remove_all(x)
-	_ = os.make_directory_all(x)
-	defer { _ = os.remove_all(x) }
+	x, xerr := unique_temp_dir(D3D12_EXTRACT)
+	if xerr != nil { return fmt.tprintf("cannot create temp dir %s: %v", x, xerr) }
+	defer _ = os.remove_all(x)
 	// (only the files asked: the packages also hold their symbols, ten times the size)
 	members := make([dynamic]string, context.temp_allocator)
 	for f in files { append(&members, fmt.tprintf("%s/%s/%s", NUPKG_BIN, D3D12_ARCH, f.name)) }
 	append(&members, licence.name)
 	if !unzip(zip, x, ..members[:]) { return fmt.tprintf("%s cannot be unpacked", pkg.name) }
-	_ = os.make_directory_all(dest)
+	if err := os.make_directory_all(dest); err != nil && err != .Exist { return fmt.tprintf("cannot create %s: %v", dest, err) }
 	for f in files {
 		src := find_file(x, f.name, D3D12_ARCH)
 		if src == "" { return fmt.tprintf("%s (%s) is not in %s", f.name, D3D12_ARCH, pkg.name) }
-		if got, _ := toolbox.sha256_file(src); got != f.sha256 { return fmt.tprintf("%s from %s does not match its pinned SHA-256 (%s)", f.name, pkg.name, got) }
-		if os.copy_file(join({dest, f.name}), src) != nil { return fmt.tprintf("%s cannot be written", join({dest, f.name})) }
+		if why := install_pinned_file(src, join({dest, f.name}), f.sha256); why != "" { return why }
 	}
 	src := join({x, licence.name})
-	if got, _ := toolbox.sha256_file(src); got != licence.sha256 { return fmt.tprintf("%s of %s does not match its pinned SHA-256 (%s)", licence.name, pkg.name, got) }
-	if os.copy_file(join({dest, licence.url}), src) != nil { return fmt.tprintf("%s cannot be written", join({dest, licence.url})) }
-	return ""
+	return install_pinned_file(src, join({dest, licence.url}), licence.sha256)
 }

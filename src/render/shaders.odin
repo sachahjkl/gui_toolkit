@@ -143,6 +143,9 @@ SHADERS := [Shader_Id]Shader_Desc{
 // (bento_hash). tests/shaders fails when a source changed and the blobs were not written again. No shader compiler runs in a
 // program.
 SHOKADO_VERSION :: "0.1.0-alpha"
+// Flags passed to skd-llc when generating SPIR-V and DXIL: hashed with the sources so a flag change invalidates existing blobs.
+SHOKADO_SPIRV_FLAGS :: []string{"--opt", "--target=spirv", "--env=vulkan1.3"}
+SHOKADO_DXIL_FLAGS :: []string{"--opt", "--target=dxil"}
 
 // A Bento file: a module others import (`module` names it), or a file of entry points.
 Bento_File :: enum u8 { Rect, Slug, Frame, Filter, Mip, Video, Canvas, App }
@@ -226,18 +229,39 @@ when ODIN_OS == .Windows {
 // What render/shaders/bento.sha256 says: the SHA-256 the blobs were written from.
 BENTO_BLOBS_HASH :: #load("shaders/bento.sha256", string)
 
-// The SHA-256 (hex) of every Bento source of the renderer, in BENTO's order, and of Shokado's version: what the blobs come from.
-bento_hash :: proc(allocator := context.allocator) -> string {
+// Writes Shokado's version and skd-llc flags into a hash builder so renderer and app hashes record the exact codegen settings.
+@(private)
+write_shokado_flags :: proc(b: ^strings.Builder) {
+	strings.write_string(b, SHOKADO_VERSION)
+	for flag in SHOKADO_SPIRV_FLAGS {
+		strings.write_byte(b, '\n')
+		strings.write_string(b, flag)
+	}
+	for flag in SHOKADO_DXIL_FLAGS {
+		strings.write_byte(b, '\n')
+		strings.write_string(b, flag)
+	}
+}
+
+// The SHA-256 (hex) of Shokado's version, skd-llc flags, and every renderer Bento source in BENTO's order.
+bento_hash_sources :: proc(texts: [Bento_File]string, allocator := context.allocator) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, SHOKADO_VERSION)
-	for d in BENTO {
+	write_shokado_flags(&b)
+	for d, f in BENTO {
 		strings.write_byte(&b, '\n')
 		strings.write_string(&b, d.path)
 		strings.write_byte(&b, '\n')
-		strings.write_string(&b, d.text)
+		strings.write_string(&b, texts[f])
 	}
 	digest := hash.hash_string(.SHA256, strings.to_string(b), context.temp_allocator)
 	return string(hex.encode(digest, allocator))
+}
+
+// The SHA-256 (hex) of every embedded Bento source of the renderer, in BENTO's order, with Shokado's version and skd-llc flags.
+bento_hash :: proc(allocator := context.allocator) -> string {
+	texts: [Bento_File]string
+	for d, f in BENTO { texts[f] = d.text }
+	return bento_hash_sources(texts, allocator)
 }
 
 // The Direct3D compilation of these shaders (compile_hlsl, shader_compile, shader_code, shader_code_done) lives in

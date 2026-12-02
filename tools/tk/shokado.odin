@@ -2,6 +2,7 @@ package tk
 
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:strings"
 import toolbox "../../src/toolbox"
 
@@ -14,8 +15,10 @@ SHOKADO_STD_ENV :: "SHOKADO_STD"
 SHOKADO_EXTRACT :: "shokado-extract"
 SHOKADO_VERSION_FILE :: "VERSION"
 SHOKADO_STD_FILE :: "std.sbc"
+SHOKADO_TOOL_MODE :: os.Permissions_Read_All + os.Permissions_Execute_All + {.Write_User}
 
-when ODIN_OS == .Windows {
+when ODIN_OS == .Windows && ODIN_ARCH == .amd64 {
+	SHOKADO_SUPPORTED :: true
 	@(rodata) SHOKADO_ZIP := Pinned{"shokado-0.1.0-alpha-x86_64-windows.zip", "https://github.com/user-attachments/files/35647123/shokado-0.1.0-alpha-x86_64-windows.zip", "81730369f3741247668efe690a8b26d309af23b9a836b45027469d94fa12536b"}
 	SHOKADO_EXE :: ".exe"
 	@(rodata) SHOKADO_FILES := [?]Pinned {
@@ -26,7 +29,8 @@ when ODIN_OS == .Windows {
 		{name = "COPYRIGHT", sha256 = "7677f89f2074cd81c7dc23f8cd9e3ce63b300ecfce8aed1c6f6a56af11f00e0c"},
 		{name = "VERSION", sha256 = "60ed669ba94172c5f8a7e60859a7ebba4157ddf66ae713b7ea60d3dd258479c2"},
 	}
-} else {
+} else when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
+	SHOKADO_SUPPORTED :: true
 	@(rodata) SHOKADO_ZIP := Pinned{"shokado-0.1.0-alpha-x86_64-linux.zip", "https://github.com/user-attachments/files/35647124/shokado-0.1.0-alpha-x86_64-linux.zip", "b7603256257717f74fcf724f567c3140f8938acbc54657b3368e46883a11d012"}
 	SHOKADO_EXE :: ""
 	@(rodata) SHOKADO_FILES := [?]Pinned {
@@ -37,6 +41,12 @@ when ODIN_OS == .Windows {
 		{name = "COPYRIGHT", sha256 = "7677f89f2074cd81c7dc23f8cd9e3ce63b300ecfce8aed1c6f6a56af11f00e0c"},
 		{name = "VERSION", sha256 = "60ed669ba94172c5f8a7e60859a7ebba4157ddf66ae713b7ea60d3dd258479c2"},
 	}
+} else {
+	// Reject unsupported OS/arch instead of silently downloading Linux x86_64 binaries on macOS or ARM64.
+	SHOKADO_SUPPORTED :: false
+	@(rodata) SHOKADO_ZIP := Pinned{}
+	SHOKADO_EXE :: ""
+	@(rodata) SHOKADO_FILES := [0]Pinned{}
 }
 
 // The three tools and the standard library's bytecode.
@@ -45,20 +55,38 @@ Shokado :: struct {
 	std:                         string,   // std.sbc
 }
 
+// Resolves Shokado from a SHOKADO_STD path and a PATH string: verifies std exists, checks VERSION, and prefers
+// <std_dir>/../../bin (and <std_dir>) ahead of PATH so tools match the exact installation named by SHOKADO_STD.
+shokado_from_std :: proc(std, path_env: string) -> (s: Shokado, why: string) {
+	if !os.is_file(std) {
+		return {}, fmt.tprintf("%s=%q does not exist or is not a file", SHOKADO_STD_ENV, std)
+	}
+	std_dir := dir_of_file(std)
+	version, ok := read_text(join({std_dir, SHOKADO_VERSION_FILE}))
+	if !ok || strings.trim_space(version) != SHOKADO_VERSION {
+		return {}, fmt.tprintf("%s is not Shokado %s (its VERSION says %q)", std, SHOKADO_VERSION, strings.trim_space(version))
+	}
+	sibling_bin, _ := filepath.clean(join({std_dir, "..", "..", "bin"}), context.temp_allocator)
+	tools: [3]string
+	for name, i in ([3]string{"bto-c", "skd-link", "skd-llc"}) {
+		exe_name := fmt.tprintf("%s%s", name, SHOKADO_EXE)
+		if cand := join({sibling_bin, exe_name}); is_executable(cand) {
+			tools[i] = cand
+		} else if cand2 := join({std_dir, exe_name}); is_executable(cand2) {
+			tools[i] = cand2
+		} else {
+			tools[i] = on_path(exe_name, path_env)
+		}
+		if tools[i] == "" { return {}, fmt.tprintf("%s is not beside %s or on the PATH", name, std) }
+	}
+	return {tools[0], tools[1], tools[2], std}, ""
+}
+
 // Shokado as tools/shaders runs it: the Nix shell's when SHOKADO_STD is set (its VERSION must be SHOKADO_VERSION), else the
 // pinned release in <root>/build/shokado, fetched when it is not there as pinned.
 shokado_find :: proc(root: string) -> (s: Shokado, why: string) {
 	if std := os.get_env(SHOKADO_STD_ENV, context.temp_allocator); std != "" {
-		version, ok := read_text(join({dir_of_file(std), SHOKADO_VERSION_FILE}))
-		if !ok || strings.trim_space(version) != SHOKADO_VERSION {
-			return {}, fmt.tprintf("%s is not Shokado %s (its VERSION says %q)", std, SHOKADO_VERSION, strings.trim_space(version))
-		}
-		tools: [3]string
-		for name, i in ([3]string{"bto-c", "skd-link", "skd-llc"}) {
-			tools[i] = on_path(fmt.tprintf("%s%s", name, SHOKADO_EXE))
-			if tools[i] == "" { return {}, fmt.tprintf("%s is not on the PATH (the Nix shell has it)", name) }
-		}
-		return {tools[0], tools[1], tools[2], std}, ""
+		return shokado_from_std(std, os.get_env("PATH", context.temp_allocator))
 	}
 	dest := join({root, SHOKADO_DEST})
 	if why = fetch_shokado(dest, quiet = true); why != "" { return }
@@ -68,49 +96,75 @@ shokado_find :: proc(root: string) -> (s: Shokado, why: string) {
 
 // The release for this system in `dest`, each file checked against its SHA-256. Nothing is downloaded when they are there.
 fetch_shokado :: proc(dest: string, quiet := false) -> string {
-	if files_as_pinned(dest, SHOKADO_FILES[:]) {
-		if !quiet { fmt.printfln("Shokado %s: %s is as pinned", SHOKADO_VERSION, dest) }
+	when !SHOKADO_SUPPORTED {
+		_ = dest
+		_ = quiet
+		return fmt.tprintf("no pinned Shokado build for %v/%v (build Shokado locally and set %s)", ODIN_OS, ODIN_ARCH, SHOKADO_STD_ENV)
+	} else {
+		if files_as_pinned(dest, SHOKADO_FILES[:]) {
+			if !quiet { fmt.printfln("Shokado %s: %s is as pinned", SHOKADO_VERSION, dest) }
+			return ""
+		}
+		zip := join({temp_folder(), SHOKADO_ZIP.name})
+		if why := toolbox.download_pinned(SHOKADO_ZIP.url, zip, SHOKADO_ZIP.sha256); why != "" { return why }
+		x, xerr := unique_temp_dir(SHOKADO_EXTRACT)
+		if xerr != nil { return fmt.tprintf("cannot create temp dir %s: %v", x, xerr) }
+		defer _ = os.remove_all(x)
+		if !unzip(zip, x) { return "the Shokado archive cannot be unpacked" }
+		if err := os.make_directory_all(dest); err != nil && err != .Exist { return fmt.tprintf("cannot create %s: %v", dest, err) }
+		for f in SHOKADO_FILES {
+			src := find_file(x, f.name, "")
+			if src == "" { return fmt.tprintf("%s is not in the Shokado archive", f.name) }
+			out := join({dest, f.name})
+			if why := install_pinned_file(src, out, f.sha256, executable = is_shokado_tool(f.name)); why != "" { return why }
+		}
+		fmt.printfln("Shokado %s installed in %s", SHOKADO_VERSION, dest)
 		return ""
 	}
-	zip := join({temp_folder(), SHOKADO_ZIP.name})
-	if why := toolbox.download_pinned(SHOKADO_ZIP.url, zip, SHOKADO_ZIP.sha256); why != "" { return why }
-	x := join({temp_folder(), SHOKADO_EXTRACT})
-	_ = os.remove_all(x)
-	_ = os.make_directory_all(x)
-	defer { _ = os.remove_all(x) }
-	if !unzip(zip, x) { return "the Shokado archive cannot be unpacked" }
-	_ = os.make_directory_all(dest)
-	for f in SHOKADO_FILES {
-		src := find_file(x, f.name, "")
-		if src == "" { return fmt.tprintf("%s is not in the Shokado archive", f.name) }
-		if got, _ := toolbox.sha256_file(src); got != f.sha256 { return fmt.tprintf("%s from the archive does not match its pinned SHA-256 (%s)", f.name, got) }
-		out := join({dest, f.name})
-		if os.copy_file(out, src) != nil { return fmt.tprintf("%s cannot be written", out) }
-		// (the archive's modes are not kept by the copy: the three tools are made runnable again)
-		when ODIN_OS != .Windows {
-			if strings.has_prefix(f.name, "bto-") || strings.has_prefix(f.name, "skd-") { _ = os.chmod(out, os.Permissions_Read_All + os.Permissions_Execute_All + {.Write_User}) }
-		}
-	}
-	fmt.printfln("Shokado %s installed in %s", SHOKADO_VERSION, dest)
-	return ""
 }
 
-// Every file of `files` in `dir`, with its pinned SHA-256.
+@(private = "file")
+is_shokado_tool :: proc(name: string) -> bool {
+	return strings.has_prefix(name, "bto-") || strings.has_prefix(name, "skd-")
+}
+
+// Every file of `files` in `dir`, with its pinned SHA-256 (and on Unix, executable permission on tool binaries, restored if lost).
 files_as_pinned :: proc(dir: string, files: []Pinned) -> bool {
 	for f in files {
-		if sum, ok := toolbox.sha256_file(join({dir, f.name})); !ok || sum != f.sha256 { return false }
+		path := join({dir, f.name})
+		if sum, ok := toolbox.sha256_file(path); !ok || sum != f.sha256 { return false }
+		when ODIN_OS != .Windows {
+			if is_shokado_tool(f.name) {
+				fi, err := os.stat(path, context.temp_allocator)
+				if err != nil || fi.type != .Regular { return false }
+				if .Execute_User not_in fi.mode {
+					if os.chmod(path, SHOKADO_TOOL_MODE) != nil { return false }
+				}
+			}
+		}
 	}
 	return true
 }
 
-// The first file `name` in a folder of PATH ("": none).
+// Whether `path` resolves to a regular file (and has execute permission on Unix).
 @(private = "file")
-on_path :: proc(name: string) -> string {
+is_executable :: proc(path: string) -> bool {
+	fi, err := os.stat(path, context.temp_allocator)
+	if err != nil || fi.type != .Regular { return false }
+	when ODIN_OS != .Windows {
+		return fi.mode & os.Permissions_Execute_All != {}
+	}
+	return true
+}
+
+// The first executable regular file `name` in a folder of `path_env` ("": none).
+@(private = "file")
+on_path :: proc(name, path_env: string) -> string {
 	sep :: ";" when ODIN_OS == .Windows else ":"
-	for dir in strings.split(os.get_env("PATH", context.temp_allocator), sep, context.temp_allocator) {
+	for dir in strings.split(path_env, sep, context.temp_allocator) {
 		if dir == "" { continue }
 		path := join({dir, name})
-		if os.exists(path) { return path }
+		if is_executable(path) { return path }
 	}
 	return ""
 }

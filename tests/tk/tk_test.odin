@@ -37,6 +37,7 @@ the_command_line :: proc(t: ^testing.T) {
 	testing.expect_value(t, line({"ppm_diff", "a.ppm", "b.ppm", "-tolerance:5"}), "")
 	testing.expect_value(t, line({"fetch_shokado", "-dest:build/x"}), "")
 	testing.expect_value(t, line({"fetch_d3d12", "-dest:build/x", "-check"}), "")
+	testing.expect_value(t, line({"fetch_d3d12", "-dest:build/x", "-check", "-debug"}), "")
 	testing.expect_value(t, line({"crash_symbolize", "crash-20261113-170300-1.txt", "build/x-5F00000012345.map"}), "")
 	testing.expect(t, line({"crash_symbolize", "crash-20261113-170300-1.txt"}) != "", "a report and its symbols")
 	testing.expect_value(t, line({"demos", "-out:build/demos"}), "")
@@ -157,7 +158,11 @@ the_d3d12_runtime :: proc(t: ^testing.T) {
 	testing.expect(t, strings.has_prefix(tk.AGILITY_VERSION, fmt.tprintf("1.%d.", tk.AGILITY_SDK_VERSION)), "D3D12SDKVersion is the package's minor version")
 	testing.expect(t, tk.version_at_least(tk.WARP_VERSION, tk.WARP_MIN_VERSION), "WARP 1.0.18 or later: Shader Model 6.9")
 	testing.expect(t, tk.version_at_least("1.0.18", "1.0.18") && tk.version_at_least("1.1", "1.0.23") && !tk.version_at_least("1.0.9", "1.0.18"))
-	for f in tk.AGILITY_FILES { testing.expectf(t, strings.contains(tk.AGILITY_NUPKG.name, tk.AGILITY_VERSION) && len(f.sha256) == 64, "%s pinned", f.name) }
+	for f in tk.AGILITY_FILES {
+		testing.expectf(t, strings.contains(tk.AGILITY_NUPKG.name, tk.AGILITY_VERSION) && len(f.sha256) == 64, "%s pinned", f.name)
+		testing.expect(t, f.name != "d3d12SDKLayers.dll", "debug layer is excluded from retail AGILITY_FILES")
+	}
+	for f in tk.AGILITY_DEBUG_FILES { testing.expectf(t, len(f.sha256) == 64, "%s pinned", f.name) }
 	for f in tk.WARP_FILES { testing.expectf(t, strings.contains(tk.WARP_NUPKG.name, tk.WARP_VERSION) && len(f.sha256) == 64, "%s pinned", f.name) }
 
 	dir := testkit.temp_folder(t, "tk-d3d12")
@@ -168,6 +173,60 @@ the_d3d12_runtime :: proc(t: ^testing.T) {
 	why = tk.d3d12_runtime_check(dir)
 	testing.expectf(t, strings.contains(why, "D3D12Core.dll is not the pinned one"), "another file of that name: %s", why)
 	testing.expect(t, tk.fetch_d3d12(dir, check = true) != "", "-check downloads nothing and says why")
+	testing.expect(t, tk.fetch_d3d12(dir, check = true, debug = true) != "", "-check -debug downloads nothing and says why")
+}
+
+// Shokado lookup via SHOKADO_STD checks std.sbc exists, resolves <std_dir>/../../bin before PATH, ignores directories and
+// non-executable files on PATH, and restores +x in files_as_pinned on Unix.
+@(test)
+shokado_lookup_and_permissions :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "tk-shokado")
+	share := fmt.tprintf("%s/share/shokado", dir)
+	bin := fmt.tprintf("%s/bin", dir)
+	fake_path := fmt.tprintf("%s/fake_path", dir)
+	_ = os.make_directory_all(share)
+	_ = os.make_directory_all(bin)
+	_ = os.make_directory_all(fmt.tprintf("%s/bto-c%s", fake_path, tk.SHOKADO_EXE))   // directory on PATH must be ignored
+	write(fmt.tprintf("%s/VERSION", share), transmute([]byte)string(tk.SHOKADO_VERSION))
+	std := fmt.tprintf("%s/std.sbc", share)
+
+	// Missing std.sbc must be rejected even if VERSION exists.
+	_, why := tk.shokado_from_std(std, fake_path)
+	testing.expect(t, why != "", "missing std.sbc is refused")
+
+	// Present std.sbc with only a directory named bto-c on PATH must still fail.
+	write(std, transmute([]byte)string("std"))
+	_, why_dir := tk.shokado_from_std(std, fake_path)
+	testing.expect(t, why_dir != "", "a directory named bto-c on PATH is ignored")
+
+	// With sibling bin/ tools present alongside another PATH entry, sibling bin/ wins.
+	other_path := fmt.tprintf("%s/other_path", dir)
+	_ = os.make_directory_all(other_path)
+	for name in ([3]string{"bto-c", "skd-link", "skd-llc"}) {
+		for folder in ([2]string{bin, other_path}) {
+			p := fmt.tprintf("%s/%s%s", folder, name, tk.SHOKADO_EXE)
+			write(p, transmute([]byte)string("bin"))
+			when ODIN_OS != .Windows { _ = os.chmod(p, tk.SHOKADO_TOOL_MODE) }
+		}
+	}
+	found, why2 := tk.shokado_from_std(std, other_path)
+	testing.expect_value(t, why2, "")
+	testing.expect(t, strings.has_prefix(found.compiler, bin), fmt.tprintf("expected sibling bin %s, got %s", bin, found.compiler))
+	testing.expect_value(t, found.std, std)
+
+	// On Unix, files_as_pinned restores +x if a cached tool binary lost execute bits.
+	when ODIN_OS != .Windows {
+		cached := fmt.tprintf("%s/cached", dir)
+		_ = os.make_directory_all(cached)
+		tool := fmt.tprintf("%s/bto-c", cached)
+		write(tool, transmute([]byte)string("tool-bytes"))
+		_ = os.chmod(tool, {.Read_User, .Write_User})
+		sum := toolbox.sha256_hex(transmute([]byte)string("tool-bytes"))
+		pinned := [1]tk.Pinned{{name = "bto-c", sha256 = sum}}
+		testing.expect(t, tk.files_as_pinned(cached, pinned[:]), "files_as_pinned restores missing +x")
+		fi, serr := os.stat(tool, context.temp_allocator)
+		testing.expect(t, serr == nil && .Execute_User in fi.mode, "bto-c is executable after files_as_pinned")
+	}
 }
 
 @(test)

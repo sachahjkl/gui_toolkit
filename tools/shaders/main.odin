@@ -18,23 +18,43 @@ import "core:strings"
 import tk "../tk"
 
 main :: proc() {
+	// Parse and validate arguments before resolving Shokado so bad flags fail fast without downloading or overwriting blobs.
+	is_app := len(os.args) > 1 && os.args[1] == "app"
+	name, file, dir: string
+	check: bool
+	if is_app {
+		name, file, dir, check = app_args()
+	} else {
+		check = renderer_args()
+	}
 	root := toolkit_root()
 	shokado, why := tk.shokado_find(root)
 	if why != "" {
 		fmt.eprintln("shaders:", why)
 		os.exit(1)
 	}
-	if len(os.args) > 1 && os.args[1] == "app" {
-		name, file, dir, check := app_args()
+	if is_app {
 		stale := write_app(root, shokado, name, file, dir, check)
 		if stale == 0 { fmt.printfln("%s up to date", name) }
 		if check && stale > 0 { os.exit(1) }
 		return
 	}
-	check := len(os.args) > 1 && os.args[1] == "-check"
 	stale := write_renderer(root, shokado, check) + write_d3d11(root, check)
 	if check && stale > 0 { os.exit(1) }
 	if !check && stale > 0 { fmt.println("(the written files are embedded when the toolkit is built again: run this once more to see them up to date)") }
+}
+
+usage :: proc() -> ! {
+	fmt.eprintln("usage: odin run tools/shaders [-- -check]")
+	fmt.eprintln("       odin run tools/shaders -- app <name> <file.bento> <dir> [-check]")
+	os.exit(2)
+}
+
+renderer_args :: proc() -> (check: bool) {
+	if len(os.args) == 1 { return false }
+	if len(os.args) == 2 && os.args[1] == "-check" { return true }
+	fmt.eprintfln("shaders: unrecognized argument(s): %s", strings.join(os.args[1:], " ", context.temp_allocator))
+	usage()
 }
 
 toolkit_root :: proc() -> string {
@@ -47,11 +67,17 @@ toolkit_root :: proc() -> string {
 app_args :: proc() -> (name, file, dir: string, check: bool) {
 	pos: [dynamic]string
 	for a in os.args[2:] {
-		if a == "-check" { check = true } else { append(&pos, a) }
+		if a == "-check" {
+			check = true
+		} else if strings.has_prefix(a, "-") {
+			fmt.eprintfln("shaders: unrecognized flag: %s", a)
+			usage()
+		} else {
+			append(&pos, a)
+		}
 	}
 	if len(pos) != 3 {
-		fmt.eprintln("usage: odin run tools/shaders -- app <name> <file.bento> <dir> [-check]")
-		os.exit(2)
+		usage()
 	}
 	name = strings.clone(pos[0], context.temp_allocator)
 	file, _ = filepath.abs(pos[1], context.temp_allocator)

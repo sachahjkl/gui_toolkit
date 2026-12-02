@@ -5,31 +5,41 @@ import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
+import "core:time"
+import "../fsx"
 
 // How often and how far apart curl tries a failed download again (--retry, --retry-delay in seconds): GitHub's release downloads
 // answer 503 and 504 at times, and the SHA-256 says whether what came is the file.
 DOWNLOAD_RETRIES :: "5"
 DOWNLOAD_RETRY_DELAY_S :: "10"
 
-// `path` as pinned: kept when its SHA-256 is `sha256`, else downloaded from `url` (curl, with retries; a file of a GitHub release
-// through GitHub's API when its download fails) and checked. A file that does not match is removed. `log`: where curl's output
-// and the lines said go ("": this process's output); `quiet`: no line but curl's errors. Returns "" when the file is there and
-// as pinned, else why not.
+// `path` as pinned: kept when its SHA-256 is `sha256`, else downloaded from `url` into a sibling temp file (curl, with retries;
+// a file of a GitHub release through GitHub's API when its download fails), verified, and atomically renamed into place. A temp
+// file that does not match is removed. `log`: where curl's output and the lines said go ("": this process's output); `quiet`: no
+// line but curl's errors. Returns "" when the file is there and as pinned, else why not.
 download_pinned :: proc(url, path, sha256: string, log := "", quiet := false) -> (why: string) {
 	if got, ok := sha256_file(path); ok && got == sha256 { return "" }
-	if dir := filepath.dir(path); dir != "" && !os.is_dir(dir) { _ = os.make_directory_all(dir) }
+	if dir := filepath.dir(path); dir != "" && !os.is_dir(dir) {
+		if err := os.make_directory_all(dir); err != nil && err != .Exist {
+			return fmt.tprintf("cannot create %s: %v", dir, err)
+		}
+	}
 	if !quiet { say(log, fmt.tprintfln("downloading %s", url)) }
+	// Download to a per-process sibling temp file so concurrent readers never observe partial or unverified bytes at `path`.
+	tmp := fmt.tprintf("%s.%d.%d.tmp", path, os.get_pid(), time.tick_now()._nsec)
+	defer _ = os.remove(tmp)
 	curl := system_program("curl")
-	fetched := run({curl, "-fsSL", "--retry", DOWNLOAD_RETRIES, "--retry-delay", DOWNLOAD_RETRY_DELAY_S, "--retry-all-errors", "-o", path, url}, {log = log})
-	if !fetched { fetched = download_through_api(url, path, log, quiet) }
+	fetched := run({curl, "-fsSL", "--retry", DOWNLOAD_RETRIES, "--retry-delay", DOWNLOAD_RETRY_DELAY_S, "--retry-all-errors", "-o", tmp, url}, {log = log})
+	if !fetched { fetched = download_through_api(url, tmp, log, quiet) }
 	if !fetched {
-		_ = os.remove(path)
 		return fmt.tprintf("downloading %s failed", url)
 	}
-	got, _ := sha256_file(path)
+	got, _ := sha256_file(tmp)
 	if got != sha256 {
-		_ = os.remove(path)
 		return fmt.tprintf("%s: SHA-256 mismatch (%s, expected %s)", filepath.base(path), got, sha256)
+	}
+	if !fsx.replace(tmp, path, false) {
+		return fmt.tprintf("cannot replace %s", path)
 	}
 	return ""
 }

@@ -188,6 +188,15 @@ a_pinned_file :: proc(t: ^testing.T) {
 	why := download_pinned(file_url(src), bad, ABC_SHA256, quiet = true)
 	testing.expect(t, strings.contains(why, "SHA-256 mismatch"), why)
 	testing.expect(t, !os.exists(bad), "the file that does not match is gone")
+	// No sibling .tmp file is left behind after a mismatch, and an existing file is preserved on failed re-download.
+	entries, _ := os.read_all_directory_by_path(dir, context.temp_allocator)
+	for e in entries { testing.expectf(t, !strings.has_suffix(e.name, ".tmp"), "stray temp file left behind: %s", e.name) }
+	keep := fmt.tprintf("%s/keep.txt", dir)
+	_ = os.write_entire_file(keep, transmute([]byte)string("keep-old"))
+	why = download_pinned(file_url(src), keep, ABC_SHA256, quiet = true)
+	testing.expect(t, strings.contains(why, "SHA-256 mismatch"), why)
+	kept, _ := os.read_entire_file(keep, context.temp_allocator)
+	testing.expect_value(t, string(kept), "keep-old")
 }
 
 // What GitHub's API says of a release: the id of the asset by its name, whatever the order, as an integer or a float.

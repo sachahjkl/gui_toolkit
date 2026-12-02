@@ -26,7 +26,13 @@ jobs:
           New-Item -ItemType Directory -Force build | Out-Null
           odin run tools/tk -vet -out:build/tk.exe -- build_naga
           if ($LASTEXITCODE) { exit 1 }
-          odin run tools/shaders -vet -out:build/shaders_tool.exe
+          odin build tools/shaders -vet -out:build/shaders_tool.exe
+          if ($LASTEXITCODE) { exit 1 }
+          ./build/shaders_tool.exe
+          if ($LASTEXITCODE) { exit 1 }
+          ./build/shaders_tool.exe app licence_card src/ui/licence_card.bento src/ui/shaders
+          if ($LASTEXITCODE) { exit 1 }
+          ./build/shaders_tool.exe app test tests/appshaders/test.bento tests/appshaders/shaders
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Commit what changed

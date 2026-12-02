@@ -54,8 +54,8 @@ compiler runs in the build: no naga, no DXC, no FXC.
   header. In the Nix shell the tools come from the flake, built from the source release. Elsewhere `tk fetch_shokado` unpacks the
   same release's build, pinned by SHA-256. The output is byte-identical between the two (checked: SPIR-V and DXIL of
   `frame.bento` from the Linux build and from the Windows release), so `-check` gives one answer on every system.
-- **Fingerprints.** `render/shaders/bento.sha256` is the SHA-256 of the Bento sources and of Shokado's version
-  (`render.bento_hash`): tests/shaders fails when a source changed and the blobs were not written again. An application shader
+- **Fingerprints.** `render/shaders/bento.sha256` is the SHA-256 of the Bento sources, Shokado's version, and the `skd-llc`
+  flags (`render.bento_hash`): tests/shaders fails when a source or flag changed and the blobs were not written again. An application shader
   keeps its checked fingerprint: `create_app_shader` refuses a blob built from other sources, the toolkit's `rect.bento` and
   `app.bento` included.
 - **Direct3D 11 keeps its WGSL** (naga's HLSL, FXC's DXBC, Windows only) until Direct3D 12 replaces it. It draws no

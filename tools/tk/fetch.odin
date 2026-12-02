@@ -3,6 +3,9 @@ package tk
 
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
+import "core:time"
+import fsx "../../src/fsx"
 import toolbox "../../src/toolbox"
 
 Pinned :: struct {
@@ -46,6 +49,39 @@ Emoji_Options :: struct {
 temp_folder :: proc() -> string {
 	t, _ := os.temp_directory(context.temp_allocator)
 	return t
+}
+
+// Creates a per-process unique temporary directory under the system temp folder so concurrent runs never collide.
+unique_temp_dir :: proc(prefix: string) -> (dir: string, err: os.Error) {
+	dir = join({temp_folder(), fmt.tprintf("%s-%d-%d", prefix, os.get_pid(), time.tick_now()._nsec)})
+	err = os.make_directory_all(dir)
+	if err == .Exist { err = nil }
+	return
+}
+
+// Copies `src` to a sibling temp file in `dst`'s folder, verifies SHA-256, sets +x on Unix when requested, and renames into place.
+install_pinned_file :: proc(src, dst, sha256: string, executable := false) -> string {
+	tmp := fmt.tprintf("%s.%d.%d.tmp", dst, os.get_pid(), time.tick_now()._nsec)
+	defer _ = os.remove(tmp)
+	if err := os.copy_file(tmp, src); err != nil {
+		return fmt.tprintf("%s cannot be written: %v", dst, err)
+	}
+	if got, ok := toolbox.sha256_file(tmp); !ok || got != sha256 {
+		return fmt.tprintf("%s does not match its pinned SHA-256 (%s)", filepath.base(dst), got)
+	}
+	when ODIN_OS != .Windows {
+		if executable {
+			if err := os.chmod(tmp, SHOKADO_TOOL_MODE); err != nil {
+				return fmt.tprintf("%s cannot be made executable: %v", dst, err)
+			}
+		}
+	} else {
+		_ = executable
+	}
+	if !fsx.replace(tmp, dst, false) {
+		return fmt.tprintf("%s cannot be replaced", dst)
+	}
+	return ""
 }
 
 fetch_emoji :: proc(o: Emoji_Options) -> string {

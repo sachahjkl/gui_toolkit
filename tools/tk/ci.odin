@@ -172,6 +172,12 @@ run_ci :: proc(args: []string) -> string {
 			append(&failed, fmt.tprintf("check %s (windows, vulkan)", p))
 		}
 	}
+	if toolbox.odin_check(join({root, "tools", "shaders"}), "windows_amd64", {"-define:TOOLKIT_RENDER=vulkan", gt_collection(root)}) {
+		fmt.printfln("check ok   tools/shaders (windows, vulkan)")
+	} else {
+		fmt.printfln("check FAIL tools/shaders (windows, vulkan)")
+		append(&failed, "check tools/shaders (windows, vulkan)")
+	}
 	when ODIN_OS != .Windows {
 		// (the Windows code, which only a Windows job compiled before: every package checked for it from here)
 		for p in packages {
@@ -226,6 +232,16 @@ run_ci :: proc(args: []string) -> string {
 	// (the skills as the release and the site will publish them: a reference renamed in docs/, or a level the skill no
 	// longer names, fails here and not in the Release workflow)
 	if why := run_skills({"-check"}); why != "" { append(&failed, fmt.tprintf("skills: %s", why)) }
+	// (the renderer and app shaders as Shokado compiles them from the Bento sources on disk)
+	_ = os.make_directory_all(join({root, "build"}))
+	shaders_exe := join({root, "build", fmt.tprintf("shaders_tool%s", EXE)})
+	if !toolbox.run({"odin", "build", join({root, "tools", "shaders"}), "-vet", fmt.tprintf("-out:%s", shaders_exe)}, {dir = root}) {
+		append(&failed, "build tools/shaders")
+	} else {
+		if !toolbox.run({shaders_exe, "-check"}, {dir = root}) { append(&failed, "shaders -check") }
+		if !toolbox.run({shaders_exe, "app", "licence_card", "src/ui/licence_card.bento", "src/ui/shaders", "-check"}, {dir = root}) { append(&failed, "shaders app licence_card -check") }
+		if !toolbox.run({shaders_exe, "app", "test", "tests/appshaders/test.bento", "tests/appshaders/shaders", "-check"}, {dir = root}) { append(&failed, "shaders app test -check") }
+	}
 	// (the GitHub job's Documentation step: without it here, a name the docs lost passed locally and failed there)
 	if problems, why := doc_check(root, nil); why != "" {
 		append(&failed, fmt.tprintf("doc_check: %s", why))

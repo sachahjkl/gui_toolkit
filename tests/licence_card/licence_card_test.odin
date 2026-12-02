@@ -99,6 +99,25 @@ a_picture_per_finish_on_a_dark_theme :: proc(t: ^testing.T) { pictures(t, false)
 @(test)
 a_picture_per_finish_on_a_light_theme :: proc(t: ^testing.T) { pictures(t, true) }
 
+// Executes licence_card.spv (front foil + seal) on Vulkan, including software lavapipe in CI, so a broken or stale
+// shader blob fails the test suite instead of silently falling back to the flat card.
+@(test)
+the_foil_shader_draws_on_vulkan :: proc(t: ^testing.T) {
+	when !render.USE_VULKAN { return }
+	sc := Scene{card = SAMPLE}
+	s := session.start(t, {size = {640, 520}, user = &sc, build = scene_build})
+	wait_settled(s)
+	testing.expect(t, look(s).shaded, "licence_card.spv compiles and draws on Vulkan (including lavapipe)")
+	shaded_img := session.capture(s)
+	shaded_copy := slice.clone(shaded_img.rgba, context.temp_allocator)
+	ui.set_licence_card_flat(s.state, true)
+	session.frames(s, 2)
+	wait_settled(s)
+	testing.expect(t, !look(s).shaded, "flat mode disables the foil shader")
+	flat_img := session.capture(s)
+	testing.expect(t, !slice.equal(shaded_copy, flat_img.rgba), "the foil shader output differs from the flat card")
+}
+
 // The design's single test: a card shown for a minute with the pointer elsewhere asks for no frame after its sweep, nor after
 // the ease that brings the tilt back.
 @(test)
@@ -286,7 +305,11 @@ the_engraved_code_scans_at_its_angle_alone :: proc(t: ^testing.T) {
 	// rasterizer draws it in a few seconds, so Linux scans it)
 	if ODIN_OS == .Windows && render.adapter_info(s.renderer).software { return }
 	wait_settled(s)
-	if !look(s).shaded { return }
+	when render.USE_VULKAN {
+		if !testing.expect(t, look(s).shaded, "licence_card.spv compiles and draws the back on Vulkan") { return }
+	} else {
+		if !look(s).shaded { return }
+	}
 	scale := s.state.scale > 0 ? s.state.scale : 1
 	session.click(s, "licence_turn")
 	b := session.get(s, "licence_card")
