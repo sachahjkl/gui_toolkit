@@ -39,6 +39,8 @@ the_command_line :: proc(t: ^testing.T) {
 	testing.expect_value(t, line({"fetch_d3d12", "-dest:build/x", "-check"}), "")
 	testing.expect_value(t, line({"fetch_d3d12", "-dest:build/x", "-check", "-debug"}), "")
 	testing.expect_value(t, line({"build_native", "-profile:ci", "-force"}), "")
+	testing.expect_value(t, line({"build_native", "-features:text,mermaid", "-fallback-profile:ci"}), "")
+	testing.expect_value(t, line({"native_package", "-out:build/release", "-pack-only"}), "")
 	testing.expect_value(t, line({"build", "hello", "-fast"}), "")
 	testing.expect_value(t, line({"ci", "-checks", "-jobs:4"}), "")
 	testing.expect_value(t, line({"ci", "-examples"}), "")
@@ -277,6 +279,53 @@ the_stamps_of_the_builds :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(members), 2)
 	testing.expect_value(t, members[0], "panic_unwind-abc.rcgu.o")
 	testing.expect_value(t, members[1], "gt_native-xyz.rcgu.o")
+
+	// parse_sha256_line accepts standard sha256sum output and bare uppercase/lowercase hashes, and rejects bad text
+	hex64 := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	got_sha, sha_ok := tk.parse_sha256_line(fmt.tprintf("%s  gt-native-linux-x64.tar.gz\n", strings.to_upper(hex64, context.temp_allocator)))
+	testing.expect(t, sha_ok && got_sha == hex64)
+	_, bad_len := tk.parse_sha256_line("012345")
+	testing.expect(t, !bad_len)
+	_, bad_hex := tk.parse_sha256_line("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")
+	testing.expect(t, !bad_hex)
+
+	// prebuilt_dir_match checks both <dir>/lib/<lib> (Nix layout) and <dir>/<lib> (flat archive layout)
+	nix_dir := fmt.tprintf("%s/nix_prebuilt", dir)
+	_ = os.make_directory_all(fmt.tprintf("%s/lib", nix_dir))
+	write(fmt.tprintf("%s/lib/libgt_native.a", nix_dir), {7, 8, 9})
+	write(fmt.tprintf("%s/lib/STAMP", nix_dir), transmute([]byte)fmt.tprintf("%s\n", src_only))
+	found_lib, found_ok := tk.prebuilt_dir_match(nix_dir, "libgt_native.a", src_only)
+	testing.expect(t, found_ok && strings.has_suffix(found_lib, "libgt_native.a"))
+	_, wrong_ok := tk.prebuilt_dir_match(nix_dir, "libgt_native.a", moved)
+	testing.expect(t, !wrong_ok, "mismatched STAMP must be rejected")
+
+	// install_verified_native_archive verifies archive SHA-256 and extracted STAMP before installing
+	stage := fmt.tprintf("%s/stage", dir)
+	_ = os.make_directory_all(stage)
+	write(fmt.tprintf("%s/libgt_native.a", stage), {1, 2, 3, 4})
+	write(fmt.tprintf("%s/STAMP", stage), transmute([]byte)fmt.tprintf("%s\n", src_only))
+	arc := fmt.tprintf("%s/test.tar.gz", dir)
+	packed := toolbox.run({toolbox.system_program("tar"), "-czf", arc, "-C", stage, "libgt_native.a", "STAMP"})
+	testing.expect(t, packed, "tar creates test archive")
+	arc_sha, arc_sha_ok := toolbox.sha256_file(arc)
+	testing.expect(t, arc_sha_ok)
+
+	out_dir := fmt.tprintf("%s/out_native", dir)
+	out_lib := fmt.tprintf("%s/libgt_native.a", out_dir)
+	out_stamp := fmt.tprintf("%s/STAMP", out_dir)
+	// Wrong archive SHA-256 is refused and installs nothing
+	why_bad_sha := tk.install_verified_native_archive(arc, hex64, src_only, "libgt_native.a", out_dir, out_lib, out_stamp, moved)
+	testing.expect(t, strings.contains(why_bad_sha, "SHA-256 mismatch"), why_bad_sha)
+	testing.expect(t, !os.exists(out_lib))
+	// Right SHA-256 but mismatched STAMP (e.g. local native/ edit) is refused and installs nothing
+	why_bad_stamp := tk.install_verified_native_archive(arc, arc_sha, moved, "libgt_native.a", out_dir, out_lib, out_stamp, moved)
+	testing.expect(t, strings.contains(why_bad_stamp, "STAMP mismatch"), why_bad_stamp)
+	testing.expect(t, !os.exists(out_lib))
+	// Right SHA-256 and matching STAMP installs library and writes stamp
+	why_ok := tk.install_verified_native_archive(arc, arc_sha, src_only, "libgt_native.a", out_dir, out_lib, out_stamp, moved)
+	testing.expect_value(t, why_ok, "")
+	testing.expect(t, slice.equal(read(out_lib), []byte{1, 2, 3, 4}))
+	testing.expect(t, toolbox.stamp_holds(out_lib, out_stamp, moved))
 }
 
 @(private = "file")

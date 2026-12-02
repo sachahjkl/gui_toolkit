@@ -234,6 +234,7 @@ odin_check_cmd :: proc(pkg, target: string, extra: []string, allocator := contex
 run_ci :: proc(args: []string) -> string {
 	root := toolkit_root()
 	checks_only := toolbox.has_flag(args, "checks")
+	no_cross_checks := toolbox.has_flag(args, "no-cross-checks")
 	examples_only := toolbox.has_flag(args, "examples")
 	jobs_flag, jwhy := toolbox.int_flag(args, "jobs", 0)
 	if jwhy != "" { return jwhy }
@@ -394,26 +395,30 @@ run_ci :: proc(args: []string) -> string {
 	}
 	run_ci_tasks(build_tasks[:], jobs, &failed)
 
-	run_tests_exe := join({root, "build", fmt.tprintf("run_tests%s", EXE)})
-	if !toolbox.run({"odin", "build", join({root, "tools", "run_tests"}), "-vet", fmt.tprintf("-out:%s", run_tests_exe)}, {dir = root}) {
-		append(&failed, "build tools/run_tests")
-	} else {
-		jobs_arg := fmt.tprintf("-jobs:%d", jobs)
-		if !checks_only {
-			if !toolbox.run({run_tests_exe, jobs_arg}, {dir = root}) {
-				append(&failed, "tools/run_tests")
+	if !checks_only || !no_cross_checks {
+		run_tests_exe := join({root, "build", fmt.tprintf("run_tests%s", EXE)})
+		if !toolbox.run({"odin", "build", join({root, "tools", "run_tests"}), "-vet", fmt.tprintf("-out:%s", run_tests_exe)}, {dir = root}) {
+			append(&failed, "build tools/run_tests")
+		} else {
+			jobs_arg := fmt.tprintf("-jobs:%d", jobs)
+			if !checks_only {
+				if !toolbox.run({run_tests_exe, jobs_arg}, {dir = root}) {
+					append(&failed, "tools/run_tests")
+				}
 			}
-		}
-		when ODIN_OS != .Windows {
-			// (the Windows tests and programs, compiled for Windows from here: their own defines, nothing run)
-			if !toolbox.run({run_tests_exe, "-check:windows_amd64", jobs_arg}, {dir = root}) {
-				append(&failed, "tools/run_tests -check:windows_amd64")
+			if !no_cross_checks {
+				when ODIN_OS != .Windows {
+					// (the Windows tests and programs, compiled for Windows from here: their own defines, nothing run)
+					if !toolbox.run({run_tests_exe, "-check:windows_amd64", jobs_arg}, {dir = root}) {
+						append(&failed, "tools/run_tests -check:windows_amd64")
+					}
+				}
+				// (macOS: every package that names it compiled for it, nothing run: the platforms stay pluggable, no portable file
+				// grows a system's code unseen)
+				if !toolbox.run({run_tests_exe, "-check:darwin_arm64", jobs_arg}, {dir = root}) {
+					append(&failed, "tools/run_tests -check:darwin_arm64")
+				}
 			}
-		}
-		// (macOS: every package that names it compiled for it, nothing run: the platforms stay pluggable, no portable file
-		// grows a system's code unseen)
-		if !toolbox.run({run_tests_exe, "-check:darwin_arm64", jobs_arg}, {dir = root}) {
-			append(&failed, "tools/run_tests -check:darwin_arm64")
 		}
 	}
 	if len(failed) > 0 { return fmt.tprintf("failed: %s", strings.join(failed[:], ", ", context.temp_allocator)) }

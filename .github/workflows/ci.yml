@@ -126,7 +126,7 @@ jobs:
           path: |
             build/native/gt_native.lib
             build/native/STAMP
-          key: native-windows-ci-v1-${{ hashFiles('native/**', 'tools/tk/native.odin') }}
+          key: native-windows-ci-v2-${{ hashFiles('native/**') }}
 
       - name: Restore emoji font cache
         id: cache-emoji
@@ -197,7 +197,7 @@ jobs:
           path: |
             build/native/gt_native.lib
             build/native/STAMP
-          key: native-windows-ci-v1-${{ hashFiles('native/**', 'tools/tk/native.odin') }}
+          key: native-windows-ci-v2-${{ hashFiles('native/**') }}
 
   tests:
     name: Tests (WARP shard ${{ matrix.shard }}/4)
@@ -219,7 +219,7 @@ jobs:
           path: |
             build/native/gt_native.lib
             build/native/STAMP
-          key: native-windows-ci-v1-${{ hashFiles('native/**', 'tools/tk/native.odin') }}
+          key: native-windows-ci-v2-${{ hashFiles('native/**') }}
 
       - name: Restore emoji font cache
         uses: actions/cache/restore@v6
@@ -270,7 +270,7 @@ jobs:
           nix flake check
 
   linux-checks:
-    name: Linux (checks, examples, cross-checks)
+    name: Linux (checks & examples)
     needs: [linux-nix]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -282,14 +282,37 @@ jobs:
         with:
           server-url: https://cache.froment.software
 
-      - name: Checks, examples, and cross-target checks (tk ci -checks)
+      - name: Checks and examples (tk ci -checks -no-cross-checks)
         run: |
           export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
           export FONTCONFIG_FILE="$(nix build --no-link --print-out-paths .#test-fonts)"
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            odin run tools/tk -vet -out:build/tk -- ci -checks -jobs:4
+            odin run tools/tk -vet -out:build/tk -- ci -checks -no-cross-checks -jobs:4
+          '
+
+  linux-cross-checks:
+    name: Linux (cross-target test checks)
+    needs: [linux-nix]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: Mic92/niks3-action@v1
+        with:
+          server-url: https://cache.froment.software
+
+      - name: Cross-target test checks (windows_amd64 & darwin_arm64)
+        run: |
+          nix develop --command sh -c '
+            set -e
+            mkdir -p build
+            odin build tools/run_tests -vet -out:build/run_tests
+            ./build/run_tests -check:windows_amd64 -jobs:4
+            ./build/run_tests -check:darwin_arm64 -jobs:4
           '
 
   linux-tests:

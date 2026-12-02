@@ -57,6 +57,7 @@ Step :: struct {
 	cpu_stage: bool,            // needs render's CPU stage (CPU_FIRST): Linux, and Windows on Direct3D 12
 	splits:  int,               // >1: automatically split @(test) procs into N parallel sub-steps via ODIN_TEST_NAMES
 	weight:  int,               // relative runtime weight (0 -> default 5) for LPT scheduling and balanced -shard:I/N
+	solo:    bool,              // runs alone after the parallel worker pool (e.g. UIA tests that require exclusive desktop focus)
 }
 
 STEPS := []Step{
@@ -200,7 +201,7 @@ STEPS := []Step{
 	{name = "chrome", oses = EVERYWHERE},
 	{name = "ui_robust", one = true},
 	{name = "a11y", one = true},
-	{name = "a11y_uia", path = "tests/a11y", one = true, defines = {"A11Y_ACCESSKIT=true"}, need = .Native_Lib, weight = 21},
+	{name = "a11y_uia", path = "tests/a11y", one = true, defines = {"A11Y_ACCESSKIT=true"}, need = .Native_Lib, weight = 35, solo = true},
 	{name = "devtools"},
 	{name = "devtools_unit", path = "src/devtools"},
 	// the interface with real frames and input: testkit/session
@@ -215,10 +216,10 @@ STEPS := []Step{
 	{name = "mark_editor", one = true, oses = EVERYWHERE, text = true, weight = 15},
 	{name = "font_picker", one = true, oses = EVERYWHERE, text = true, weight = 19},
 	{name = "diff", one = true, oses = EVERYWHERE, text = true},
-	{name = "prefs_page", one = true, oses = EVERYWHERE, text = true, splits = 3, weight = 65},
-	{name = "licence_card", one = true, oses = EVERYWHERE, text = true, splits = 2, weight = 50},
-	{name = "setup", one = true, oses = EVERYWHERE, text = true, weight = 41},
-	{name = "scenarios", one = true, oses = EVERYWHERE, text = true, splits = 4, weight = 65},
+	{name = "prefs_page", one = true, oses = EVERYWHERE, text = true, splits = 3, weight = 80},
+	{name = "licence_card", one = true, oses = EVERYWHERE, text = true, splits = 2, weight = 55},
+	{name = "setup", one = true, oses = EVERYWHERE, text = true, weight = 50},
+	{name = "scenarios", one = true, oses = EVERYWHERE, text = true, splits = 5, weight = 65},
 	// (ui.node_graph and tooltip_near: a process of their own, each frame of a graph is half a second on WARP)
 	{name = "node_graph", one = true, oses = EVERYWHERE, text = true, weight = 42},
 	{name = "cli", oses = EVERYWHERE},
@@ -230,13 +231,13 @@ STEPS := []Step{
 	// (ui.tween and ui.swap: a process of its own: the scenarios took 400 s of their 420 with them)
 	{name = "transitions", one = true, oses = EVERYWHERE, text = true},
 	// (automatic partial redraw: every partial frame drawn whole on the side too, and compared)
-	{name = "partial_redraw", one = true, oses = EVERYWHERE, text = true, weight = 82},
+	{name = "partial_redraw", one = true, oses = EVERYWHERE, text = true, splits = 2, weight = 75},
 	// (what covers a change: a process of its own; its quiet buttons in every finish are one test per finish, in a process
 	// per format so that each stays well under WARP's 5-minute limit)
-	{name = "partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, weight = 79, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.a_change_under_a_dialog_redraws_the_dialog_over_it,partial_redraw_layers_test.text_that_changes_under_an_internal_window_stays_under_it,partial_redraw_layers_test.a_table_with_code_in_striped_rows_is_exact_and_opaque,partial_redraw_layers_test.framed_panels_and_a_dialog_over_them_stay_opaque,partial_redraw_layers_test.an_unseen_dialog_redraws_nothing,partial_redraw_layers_test.the_palette_redraws_nothing_before_it_shows"}},
-	{name = "partial_redraw_buttons", path = "tests/partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, weight = 59, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_flat,partial_redraw_layers_test.quiet_buttons_gradient,partial_redraw_layers_test.quiet_buttons_glass,partial_redraw_layers_test.quiet_buttons_machined,partial_redraw_layers_test.quiet_buttons_edged"}},
-	{name = "partial_redraw_buttons_half", path = "tests/partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, weight = 59, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_half_flat,partial_redraw_layers_test.quiet_buttons_half_gradient,partial_redraw_layers_test.quiet_buttons_half_glass,partial_redraw_layers_test.quiet_buttons_half_machined,partial_redraw_layers_test.quiet_buttons_half_edged"}},
-	{name = "examples", one = true, oses = EVERYWHERE, text = true, splits = 3, weight = 75},
+	{name = "partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, weight = 75, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.a_change_under_a_dialog_redraws_the_dialog_over_it,partial_redraw_layers_test.text_that_changes_under_an_internal_window_stays_under_it,partial_redraw_layers_test.a_table_with_code_in_striped_rows_is_exact_and_opaque,partial_redraw_layers_test.framed_panels_and_a_dialog_over_them_stay_opaque,partial_redraw_layers_test.an_unseen_dialog_redraws_nothing,partial_redraw_layers_test.the_palette_redraws_nothing_before_it_shows"}},
+	{name = "partial_redraw_buttons", path = "tests/partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, weight = 95, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_flat,partial_redraw_layers_test.quiet_buttons_gradient,partial_redraw_layers_test.quiet_buttons_glass,partial_redraw_layers_test.quiet_buttons_machined,partial_redraw_layers_test.quiet_buttons_edged"}},
+	{name = "partial_redraw_buttons_half", path = "tests/partial_redraw_layers", one = true, oses = EVERYWHERE, text = true, weight = 95, defines = {"ODIN_TEST_NAMES=partial_redraw_layers_test.quiet_buttons_half_flat,partial_redraw_layers_test.quiet_buttons_half_gradient,partial_redraw_layers_test.quiet_buttons_half_glass,partial_redraw_layers_test.quiet_buttons_half_machined,partial_redraw_layers_test.quiet_buttons_half_edged"}},
+	{name = "examples", one = true, oses = EVERYWHERE, text = true, splits = 3, weight = 80},
 	// (each frame also drawn whole on the side: a partial frame must match it byte for byte; a difference ends the program with 1)
 	{name = "examples_damage", path = "tests/examples", one = true, weight = 42, defines = {"TOOLKIT_DAMAGE_CHECK=true", "ODIN_TEST_NAMES=examples_test.whatsnew_pages_look_like_their_images,examples_test.whatsnew_lazy_column_after_a_wheel_burst,examples_test.fidget_controls_by_the_mouse,examples_test.fidget_editor_undo_and_redo"}},
 	// real windows, hidden, on the runner's own desktop
@@ -253,9 +254,9 @@ STEPS := []Step{
 	{name = "lifecycle", oses = EVERYWHERE},
 	{name = "lifecycle_faults", path = "tests/lifecycle", defines = {"TOOLKIT_RENDER_FAULTS=true"}, oses = EVERYWHERE, weight = 25},
 	{name = "canvas"},
-	{name = "layers", offscreen = true, weight = 45},
+	{name = "layers", offscreen = true, weight = 80},
 	{name = "planes", offscreen = true, weight = 30},
-	{name = "effects", offscreen = true, weight = 31},
+	{name = "effects", offscreen = true, weight = 75},
 	{name = "blend_space", offscreen = true, weight = 15},
 	{name = "gradients", offscreen = true},
 	{name = "shadows", offscreen = true, weight = 36},
@@ -386,21 +387,39 @@ main :: proc() {
 		here, _ := os.get_working_directory(context.temp_allocator)
 		if !d3d12_runtime_prepare(here) { os.exit(2) }
 	}
-	pool := Pool{steps = chosen, results = make([]Result, len(chosen)), o = &o}
-	jobs := o.jobs > 0 ? o.jobs : clamp(os.get_processor_core_count() * 3 / 4, 1, MAX_JOBS)
+	parallel_steps := make([dynamic]^Step, 0, len(chosen))
+	solo_steps := make([dynamic]^Step)
+	for s in chosen {
+		if s.solo && o.check == "" {
+			append(&solo_steps, s)
+		} else {
+			append(&parallel_steps, s)
+		}
+	}
 	began := time.tick_now()
-	workers := make([]^thread.Thread, jobs)
-	for &w in workers { w = thread.create_and_start_with_poly_data(&pool, worker) }
-	for w in workers { thread.join(w) }
+	all_results := make([dynamic]Result, 0, len(chosen))
+	if len(parallel_steps) > 0 {
+		pool := Pool{steps = parallel_steps[:], results = make([]Result, len(parallel_steps)), o = &o}
+		jobs := o.jobs > 0 ? o.jobs : clamp(os.get_processor_core_count() * 3 / 4, 1, MAX_JOBS)
+		workers := make([]^thread.Thread, min(jobs, len(parallel_steps)))
+		for &w in workers { w = thread.create_and_start_with_poly_data(&pool, worker) }
+		for w in workers { thread.join(w) }
+		for r in pool.results { append(&all_results, r) }
+	}
+	if len(solo_steps) > 0 {
+		solo_pool := Pool{steps = solo_steps[:], results = make([]Result, len(solo_steps)), o = &o}
+		worker(&solo_pool)
+		for r in solo_pool.results { append(&all_results, r) }
+	}
 	failed, skipped := 0, 0
-	slice.sort_by(pool.results, proc(a, b: Result) -> bool { return a.seconds > b.seconds })
+	slice.sort_by(all_results[:], proc(a, b: Result) -> bool { return a.seconds > b.seconds })
 	fmt.println("\nthe slowest:")
-	for r, i in pool.results { if i < 8 && r.skipped == "" { fmt.printfln("  %6s s  %s", fmt.tprintf("%.1f", r.seconds), r.step.name) } }
-	for r in pool.results {
+	for r, i in all_results { if i < 8 && r.skipped == "" { fmt.printfln("  %6s s  %s", fmt.tprintf("%.1f", r.seconds), r.step.name) } }
+	for r in all_results {
 		if r.skipped != "" { skipped += 1; continue }
 		if !r.ok { failed += 1; fmt.printfln("FAIL %s: %s", r.step.name, r.why) }
 	}
-	fmt.printfln("%d steps, %d failed, %d skipped, in %.0f s", len(pool.results), failed, skipped, time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("%d steps, %d failed, %d skipped, in %.0f s", len(all_results), failed, skipped, time.duration_seconds(time.tick_since(began)))
 	os.exit(failed > 0 ? 1 : 0)
 }
 

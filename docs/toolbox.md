@@ -411,7 +411,13 @@ returned, then `check` read freed lists and crashed).
   -features:...`), by the toolkit's own tool in the project's checkout of it (nothing when the library is up to date or
   there is no part), the Lucide subset with `Lucide_Subset` (`lucide_subset`, [lucide.md](lucide.md)), and last, on
   Windows, the thumbnail provider (`build_thumbnailer(p, release)`). `build_native(p, release = true)`: what it builds
-  is optimised too (`program_build` passes it for a release).
+  is optimised too (`program_build` passes it for a release). To avoid rebuilding Rust in downstream CI and dev builds,
+  `tk build_native` resolves the library in order: (1) `GT_NATIVE_PREBUILT` (a Nix store path such as
+  `gui_toolkit.packages.x86_64-linux.native`) when its `STAMP` matches `native/`, (2) existing `build/native/` when its
+  `STAMP` matches, (3) the prebuilt GitHub Release archive `gt-native-<os>-x64.<ext>` for the checkout's `ui.VERSION`
+  after verifying `.sha256` and the extracted `STAMP` (skipped when `GT_NATIVE_BUILD_LOCAL=1` is set), and (4) local
+  `cargo build` (`-profile:ci` without fat LTO when `release = false`, full release fat LTO when `release = true`; see
+  [src/md/infrastructure/native-library.md](../src/md/infrastructure/native-library.md)).
 - `native_parts(p, target)` is the parts of the toolkit's native library a program built for `target` links: `text`
   off Windows, or with `Native_Text`; `a11y` on Windows with `Accessibility`; `mermaid` with `Mermaid`; `webp` with
   `Webp`; `pdf` with `Pdf`. None with `native_carried`: the program's own Rust library carries them, and

@@ -1,11 +1,12 @@
 name: Release
 
-# The programs of a release: when `tk release` publishes a GitHub release, the examples meant to be shown
+# The programs and native library of a release: when `tk release` publishes a GitHub release, the examples meant to be shown
 # (tools/tk/demos.odin) are built for Windows x64 from its tag and attached to it, one zip each (tk demos), with
-# gt-runtime-windows-x64.zip and gt-skills.zip, the agent skills with that tag's references (tools/tk/skills.odin); and
+# gt-runtime-windows-x64.zip and gt-skills.zip, the agent skills with that tag's references (tools/tk/skills.odin);
 # gt-file-picker for Windows and Linux (tk file_picker_package: gt-file-picker-windows-x64.zip,
-# gt-file-picker-linux-x64.tar.gz). A manual run with a tag attaches them to a release that is already out (one published
-# before this workflow, or a failed run).
+# gt-file-picker-linux-x64.tar.gz); and prebuilt gt_native static libraries with their canonical source STAMP and SHA-256
+# (gt-native-windows-x64.zip, gt-native-linux-x64.tar.gz compiled in debian:bookworm for glibc 2.36 compatibility).
+# A manual run with a tag attaches them to a release that is already out (one published before this workflow, or a failed run).
 on:
   release:
     types: [published]
@@ -52,10 +53,89 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: gh release upload $env:TAG (Get-ChildItem build/demos/*.zip).FullName --clobber
 
+  native-windows:
+    name: gt_native (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - uses: ./.github/actions/setup-odin
+
+      - name: Build and package gt-native-windows-x64.zip (full release profile)
+        shell: pwsh
+        timeout-minutes: 30
+        env:
+          GT_NATIVE_BUILD_LOCAL: "1"
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          odin build tools/tk -vet -out:build/tk.exe
+          if ($LASTEXITCODE) { exit 1 }
+          ./build/tk.exe native_package -out:build/release
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Attach to release
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload $env:TAG build/release/gt-native-windows-x64.zip build/release/gt-native-windows-x64.zip.sha256 --clobber
+
+  native-linux:
+    name: gt_native (Linux x64, glibc 2.36)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: Mic92/niks3-action@v1
+        with:
+          server-url: https://cache.froment.software
+
+      # Build inside debian:bookworm (glibc 2.36) so the static archive links on Ubuntu 22.04+, Debian 12+, NixOS, Arch, and Fedora.
+      - name: Build libgt_native.a in debian:bookworm (glibc 2.36, full release profile)
+        timeout-minutes: 20
+        run: |
+          mkdir -p build/native
+          docker run --rm -v "$PWD:/work" -w /work -e GT_NATIVE_BUILD_LOCAL=1 debian:bookworm bash -euo pipefail -c '
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates build-essential
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+            export PATH="$HOME/.cargo/bin:$PATH"
+            cargo build --release --locked --lib \
+              --manifest-path native/gt/Cargo.toml \
+              --target-dir build/native/target \
+              --no-default-features \
+              --features text,mermaid,webp,pdf,filesearch,jpeg
+            cp build/native/target/release/libgt_native.a build/native/libgt_native.a
+          '
+
+      - name: Package gt-native-linux-x64.tar.gz and .sha256
+        run: |
+          nix develop --command sh -c '
+            set -e
+            mkdir -p build
+            odin build tools/tk -vet -out:build/tk
+            ./build/tk native_package -pack-only -out:build/release
+          '
+
+      - name: Attach to release
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" build/release/gt-native-linux-x64.tar.gz build/release/gt-native-linux-x64.tar.gz.sha256 --clobber
+
   file-picker-linux:
     name: gt-file-picker (Linux x64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:

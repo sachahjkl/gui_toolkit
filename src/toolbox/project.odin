@@ -290,7 +290,10 @@ build_native :: proc(p: Project, release := false) -> bool {
 		if !run({"odin", "build", "tools/tk", fmt.tprintf("-out:%s", tk)}, {dir = gt, echo = true}) { return false }
 		if len(parts) > 0 {
 			features := fmt.tprintf("-features:%s", strings.join(parts, ",", context.temp_allocator))
-			if !run({tk, "build_native", features}, {dir = gt, echo = true}) { return false }
+			cmd := make([dynamic]string, 0, 4, context.temp_allocator)
+			append(&cmd, tk, "build_native", features)
+			if !release { append(&cmd, "-fallback-profile:ci") }
+			if !run(cmd[:], {dir = gt, echo = true}) { return false }
 		}
 		if ODIN_OS == .Windows && !run({tk, "fetch_d3d12"}, {dir = gt, echo = true}) { return false }
 	}
