@@ -35,6 +35,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import base "../base"
 import i18n "../i18n"
 import signing "../signing"
@@ -379,19 +380,60 @@ check_binary :: proc(m: Manifest, data: []byte) -> Error {
 	return .None
 }
 
-// `exe` (the running program) becomes the program of `data`, checked against `m` first: written beside it as <exe>.update, read
-// back and checked again, then put in its place. On Windows a running program can be renamed, not overwritten: it goes aside as
-// <exe>.old (remove_leftovers deletes it at the next start), and if the new one cannot take its name it comes back. On Linux the
-// new file is made executable and renamed over it: the running process keeps its open file. A failure leaves the program as it was.
+// `exe` (the running program) becomes the program of `data`, checked against `m` first: written beside it as <exe>.update
+// and flushed to disk (FlushFileBuffers / fsync) before close, read back and checked again, then put in its place.
+// On Windows a running program can be renamed, not overwritten: it goes aside as <exe>.old (remove_leftovers deletes it
+// at the next start), and if the new one cannot take its name it comes back. On Linux the new file is made executable
+// and renamed over it: the running process keeps its open file. A failure leaves the program as it was.
 place :: proc(exe: string, data: []byte, m: Manifest) -> Error {
+	return place_with_stop(exe, data, m, nil)
+}
+
+@(private = "file") PLACE_WRITE_CHUNK :: 256 * 1024
+
+// Same as `place`, polling `stop` (atomic) between chunks so an exiting process closes and deletes
+// any partial `<exe>.update` cleanly before process teardown instead of leaving an open handle.
+@(private)
+place_with_stop :: proc(exe: string, data: []byte, m: Manifest, stop: ^bool) -> Error {
 	if base.restricted() { return .Refused }   // (never a program written by an administrator's process: base.restricted)
 	if e := check_binary(m, data); e != .None { return e }
 	if !is_program(data, m.platform) || m.platform != PLATFORM { return .Not_A_Program }
 	next := fmt.tprintf("%s.update", exe)
-	if os.write_entire_file(next, data) != nil { _ = os.remove(next); return .Not_Written }
+	if !write_binary_flushed(next, data, stop) {
+		_ = os.remove(next)
+		return .Not_Written
+	}
+	if stop != nil && sync.atomic_load(stop) {
+		_ = os.remove(next)
+		return .Not_Written
+	}
 	back, err := os.read_entire_file(next, context.temp_allocator)
 	if err != nil || check_binary(m, back) != .None { _ = os.remove(next); return .Not_Written_Whole }
+	if stop != nil && sync.atomic_load(stop) {
+		_ = os.remove(next)
+		return .Not_Written
+	}
 	return swap_in(exe, next)   // (update_windows.odin, update_unix.odin)
+}
+
+@(private = "file")
+write_binary_flushed :: proc(path: string, data: []byte, stop: ^bool) -> bool {
+	f, err := os.open(path, {.Write, .Create, .Trunc})
+	if err != nil { return false }
+	ok := true
+	at := 0
+	for at < len(data) {
+		if stop != nil && sync.atomic_load(stop) { ok = false; break }
+		end := min(at + PLACE_WRITE_CHUNK, len(data))
+		n, werr := os.write(f, data[at:end])
+		if werr != nil || n <= 0 { ok = false; break }
+		at += n
+	}
+	// Flush buffers (FlushFileBuffers on Windows, fsync on POSIX) before close so the next launch
+	// does not stall waiting on dirty cache pages during image mapping.
+	if ok && os.sync(f) != nil { ok = false }
+	if os.close(f) != nil { ok = false }
+	return ok
 }
 
 // What an update left beside `exe`: the program it replaced (Windows: <exe>.old) and a new one never put in place (<exe>.update).

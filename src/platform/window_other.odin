@@ -63,6 +63,7 @@ is_maximized :: proc(w: ^Window) -> bool { return false }
 is_minimized :: proc(w: ^Window) -> bool { return false }
 is_integrated_title :: proc(w: ^Window) -> bool { return false }
 is_window_visible :: proc(w: ^Window) -> bool { return false }
+is_window_occluded :: proc(w: ^Window) -> bool { return false }
 can_hide_windows :: proc() -> bool { return false }
 system_menu_available :: proc(w: ^Window) -> bool { return false }
 system_title_available :: proc(w: ^Window) -> bool { return false }

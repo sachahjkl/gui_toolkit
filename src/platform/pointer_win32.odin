@@ -70,7 +70,7 @@ mouse_emulated_by :: proc() -> Pointer_Info {
 pointer_gone :: proc(w: ^Window, msg: win.UINT, id: u32) {
 	if msg != win.WM_POINTERUP && msg != win.WM_POINTERCAPTURECHANGED { return }
 	if !pointer_state_up(&w.pointers, id) { return }
-	append(&w.events, Event{kind = .Pointer_Cancel, mods = current_mods(), pointer = {id = id}, stamp = time.tick_now()})
+	append(&w.events, Event{kind = .Pointer_Cancel, mods = current_mods(w), pointer = {id = id}, stamp = time.tick_now()})
 }
 
 @(private)
@@ -106,7 +106,7 @@ pointer_message :: proc(w: ^Window, msg: win.UINT, wparam: win.WPARAM) {
 	_, pi.measured = measured.?
 	pt := info.ptPixelLocation
 	win.ScreenToClient(w.hwnd, &pt)
-	e := Event{pos = {f32(pt.x), f32(pt.y)}, mods = current_mods(), pointer = pi, stamp = time.tick_now()}
+	e := Event{pos = {f32(pt.x), f32(pt.y)}, mods = current_mods(w), pointer = pi, stamp = time.tick_now()}
 	switch msg {
 	case win.WM_POINTERDOWN:
 		pointer_state_down(&w.pointers, id)

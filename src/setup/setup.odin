@@ -278,7 +278,9 @@ install_system :: proc(o: Setup_Options, desktop_shortcut: bool, choices: []bool
 	if r.error == .Not_Allowed { return false, fmt.tprintf(i18n.tr("Nothing was installed: %s"), failure(r)) }
 	if r.error != .None { return false, failure(r) }
 	if rr := person_half_write(o, desktop_shortcut, choices, .System); rr.error != .None { return false, failure(rr) }
-	return true, join({integration.install_dir, desktop.exe_name_of(integration.identity)})
+	exe := join({integration.install_dir, desktop.exe_name_of(integration.identity)})
+	_ = process.warm_defender(exe)
+	return true, exe
 }
 
 // The machine half of a system install: in this process on a test's machine root, else the elevated verb started
@@ -313,6 +315,7 @@ install_user :: proc(o: Setup_Options, desktop_shortcut: bool, choices: []bool, 
 	integration.desktop_shortcut = desktop_shortcut
 	if r := desktop.install(&integration); r.error != .None { return false, failure(r) }
 	if rr := desktop.record_install(&integration, integration.install_dir, o.version); rr.error != .None { return false, failure(rr) }
+	_ = process.warm_defender(integration.exe)
 	return true, integration.exe
 }
 
@@ -410,16 +413,55 @@ remove_later :: proc(o: Setup_Options, files: []string) -> bool {
 
 // Starts the installed copy (after an install from a downloaded copy, after an update, on Restart). The new process may
 // take the foreground: its first window comes in front of the others with the keyboard, as the one it replaces was.
+// Keeps the child's working directory outside the install directory (so Windows never pins it open against future
+// update folder renames) and strips installer-only __COMPAT_LAYER=DetectorsAppHealth while preserving user tokens.
 launch :: proc(exe: string, args: []string = nil) -> bool {
+	cur_dir, _ := os.get_working_directory(context.temp_allocator)
+	home_dir := os.get_env("USERPROFILE", context.temp_allocator)
+	if home_dir == "" { home_dir = os.get_env("HOME", context.temp_allocator) }
+	tmp_dir, _ := os.temp_dir(context.temp_allocator)
+	wd := launch_working_dir(exe, cur_dir, home_dir, tmp_dir)
+
 	cmd := make([dynamic]string, context.temp_allocator)
 	append(&cmd, exe)
-	append(&cmd, ..args)
-	p, err := process.start({command = cmd[:], working_dir = filepath.dir(exe)})
+	for a in args {
+		// Resolve existing relative CLI paths against the original CWD before switching to `wd`.
+		if cur_dir != "" && wd != cur_dir && len(a) > 0 && a[0] != '-' && !filepath.is_abs(a) {
+			if joined, jerr := filepath.join({cur_dir, a}, context.temp_allocator); jerr == nil && os.exists(joined) {
+				append(&cmd, joined)
+				continue
+			}
+		}
+		append(&cmd, a)
+	}
+	env, env_err := os.environ(context.temp_allocator)
+	child_env: []string
+	if env_err == nil {
+		child_env = process.env_strip_compat_token(env, allocator = context.temp_allocator)
+	}
+	p, err := process.start({command = cmd[:], working_dir = wd, env = child_env})
 	if err != nil { return false }
 	// (Windows: this process had the user's last input, the click on Restart, but its window is gone: without this grant
 	// the new window would open behind the others, its taskbar button flashing)
 	foreground_allow(p.pid)
 	return true
+}
+
+// Picks a working directory for a launched copy that is never the install folder or inside it.
+// Prefers `home_dir`, then `current_dir`, then the install folder's parent, then `temp_dir`. Pure.
+@(private)
+launch_working_dir :: proc(exe, current_dir, home_dir, temp_dir: string) -> string {
+	install_dir := process.parent_dir(exe)
+	outside :: proc(cand, install: string) -> bool {
+		if cand == "" { return false }
+		if install == "" { return true }
+		return !desktop.same_path(cand, install) && !desktop.is_inside(cand, install)
+	}
+	if outside(home_dir, install_dir) { return home_dir }
+	if outside(current_dir, install_dir) { return current_dir }
+	if parent := process.parent_dir(install_dir); outside(parent, install_dir) { return parent }
+	if outside(temp_dir, install_dir) { return temp_dir }
+	return ""
 }
 
 // "0.5.6" before "0.6.0", number by number (a version that does not read as one is not older: nothing to offer).

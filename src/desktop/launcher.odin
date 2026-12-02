@@ -14,6 +14,7 @@ package tk_desktop
 
 import "core:os"
 import "core:strings"
+import "../fsx"
 
 @(private = "file") LAUNCHER_MAX_BYTES :: 16 << 20   // (a file larger than any launcher is not read to be searched)
 
@@ -76,7 +77,9 @@ write_in_use :: proc(path: string, bytes: []byte) -> Result {
 	had := os.exists(path)
 	fresh := strings.concatenate({path, ".new"}, context.temp_allocator)
 	old := strings.concatenate({path, OLD_SUFFIX}, context.temp_allocator)
-	if err := os.write_entire_file(fresh, bytes); err != nil {
+	parts := [1][]byte{bytes}
+	// Flush binary buffers (FlushFileBuffers on Windows) before close/rename so immediate launches do not stall.
+	if !fsx.write_parts(fresh, parts[:], flush = true) {
 		_ = os.remove(fresh)
 		return {.Io, strings.concatenate({"cannot write ", fresh}, context.temp_allocator)}
 	}

@@ -1,0 +1,3 @@
+type: Fixed
+
+**Windows install and update handoff**: installed and updated executables, console launchers, and thumbnail DLLs flush via `FlushFileBuffers` before close/rename; `setup.launch`, deferred uninstall cleanup, and elevated install helpers keep their working directory outside the install folder so future update renames are not blocked; `setup.launch` strips installer-only `__COMPAT_LAYER=DetectorsAppHealth` while keeping user compatibility layers; `update.updater_stop` closes and removes any in-flight `<exe>.update` write cleanly before process exit without blocking `update.status` on disk I/O.

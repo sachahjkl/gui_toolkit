@@ -297,6 +297,7 @@ Window :: struct {
 	clip_request_id: u64,   // the id of the last clipboard_request
 	taskbar:      Taskbar_State,   // what its taskbar button shows (taskbar.odin)
 	taskbar_offscreen_entry: bool, // an offscreen window's launcher entry goes to the bus (taskbar_offscreen_entry: tests)
+	woken:        bool,            // platform.wake arrived since the last frame (distinguishes app wakes from WinEvents while occluded)
 }
 
 // `fn(w, user)` runs when `w` is destroyed, before it is freed (nil: nothing). One per window: returns what was there. For
@@ -508,6 +509,14 @@ set_offscreen_dpi :: proc(w: ^Window, dpi: int) {
 take_paint_request :: proc(w: ^Window) -> bool {
 	r := w.paint_requested
 	w.paint_requested = false
+	return r
+}
+
+// True once after an explicit wake (platform.wake / ui.post) arrived on this window.
+take_wake :: proc(w: ^Window) -> bool {
+	if w == nil { return false }
+	r := w.woken
+	w.woken = false
 	return r
 }
 

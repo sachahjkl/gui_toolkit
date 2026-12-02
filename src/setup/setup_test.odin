@@ -187,3 +187,17 @@ a_box_of_the_machine_needs_everyone :: proc(t: ^testing.T) {
 		testing.expect(t, choice_possible(tm, .User), "no such part here: the program shows no box")
 	}
 }
+
+@(test)
+launch_working_dir_never_pins_install_dir :: proc(t: ^testing.T) {
+	exe := "/home/user/.local/opt/app/app"
+	// Prefers home dir when outside install dir.
+	testing.expect_value(t, launch_working_dir(exe, "/home/user/.local/opt/app", "/home/user", "/tmp"), "/home/user")
+	// Never picks current_dir when it is the install dir or a subfolder inside it.
+	testing.expect_value(t, launch_working_dir(exe, "/home/user/.local/opt/app", "", "/tmp"), "/home/user/.local/opt")
+	testing.expect_value(t, launch_working_dir(exe, "/home/user/.local/opt/app/sub", "", "/tmp"), "/home/user/.local/opt")
+	// Falls back to current_dir when home is empty and current_dir is outside install dir.
+	testing.expect_value(t, launch_working_dir(exe, "/work/project", "", "/tmp"), "/work/project")
+	// Falls back to parent / temp when home is inside install dir.
+	testing.expect_value(t, launch_working_dir(exe, "/home/user/.local/opt/app", "/home/user/.local/opt/app/profile", "/tmp"), "/home/user/.local/opt")
+}

@@ -263,7 +263,7 @@ files_install :: proc(plan: Install_Plan) -> Result {
 	}
 	text := manifest_text(plan, files[:])
 	manifest := fsx.path_join(plan.dir, plan.identity.manifest_name)
-	if err := os.write_entire_file(manifest, text); err != nil { return {.Io, strings.concatenate({"cannot write ", manifest}, context.temp_allocator)} }
+	if !fsx.write_atomic(manifest, transmute([]u8)text, {flush = true}) { return {.Io, strings.concatenate({"cannot write ", manifest}, context.temp_allocator)} }
 	return {}
 }
 
@@ -286,13 +286,14 @@ place_tree :: proc(src_dir, dst_dir, rel: string, files: ^[dynamic]string) -> Re
 	return {}
 }
 
-// `dst` becomes a copy of `src`: written beside it and renamed over it, the old one kept as `.old` meanwhile.
+// `dst` becomes a copy of `src`: written beside it, flushed to disk (FlushFileBuffers / fsync)
+// before close so launching immediately does not stall on dirty cache pages, then renamed over it.
 @(private)
 place_file :: proc(src, dst: string) -> Result {
 	if same_path(src, dst) { return {} }   // installing into the folder the program already is in
 	if !ensure_dir(process.parent_dir(dst)) { return {.Io, strings.concatenate({"cannot create the folder of ", dst}, context.temp_allocator)} }
 	fresh := strings.concatenate({dst, ".new"}, context.temp_allocator)
-	if err := os.copy_file(fresh, src); err != nil {
+	if !copy_file_flushed(src, fresh) {
 		_ = os.remove(fresh)
 		return {.Io, strings.concatenate({"cannot copy ", src, " to ", fresh}, context.temp_allocator)}
 	}
@@ -312,6 +313,45 @@ place_file :: proc(src, dst: string) -> Result {
 	}
 	if had { _ = os.remove(old) }   // gone at once unless a running program holds it; clean_old gets it later
 	return {}
+}
+
+// Copies `src` to `dst` in chunks, preserving file permissions and flushing buffers (FlushFileBuffers
+// on Windows, fsync on POSIX) before closing the handle.
+@(private = "file")
+copy_file_flushed :: proc(src, dst: string) -> bool {
+	in_f, in_err := os.open(src, {.Read})
+	if in_err != nil { return false }
+	defer os.close(in_f)
+
+	perm := os.Permissions_Default_File
+	if fi, serr := os.fstat(in_f, context.temp_allocator); serr == nil {
+		perm = fi.mode
+	}
+	out_f, out_err := os.open(dst, {.Write, .Create, .Trunc}, perm)
+	if out_err != nil { return false }
+
+	buf: [64 * 1024]u8
+	ok := true
+	for {
+		n, rerr := os.read(in_f, buf[:])
+		if n > 0 {
+			written := 0
+			for written < n {
+				w, werr := os.write(out_f, buf[written:n])
+				if werr != nil || w <= 0 { ok = false; break }
+				written += w
+			}
+			if !ok { break }
+		}
+		if rerr != nil {
+			if rerr != .EOF { ok = false }
+			break
+		}
+		if n == 0 { break }
+	}
+	if ok && os.sync(out_f) != nil { ok = false }
+	if os.close(out_f) != nil { ok = false }
+	return ok
 }
 
 // Removes the `.old` files an earlier replacement left in `dir` (those of the manifest's files only).

@@ -45,6 +45,29 @@ rect_on_work :: proc(r, from, to: [4]int) -> [4]int {
 	return fit_rect_to_work(moved, to)
 }
 
+// Like rect_on_work, but scales the window size from `from_dpi` to `to_dpi` before placing it on
+// `to` so a window moving across mixed-DPI monitors stays proportionally positioned and never
+// overflows or gets clamped into a corner when WM_DPICHANGED arrives. Pure.
+rect_on_work_dpi :: proc(r, from, to: [4]int, from_dpi, to_dpi: u32) -> [4]int {
+	scaled := r
+	if from_dpi > 0 && to_dpi > 0 && from_dpi != to_dpi {
+		k := f64(to_dpi) / f64(from_dpi)
+		scaled[2] = max(int(f64(r[2]) * k + 0.5), 1)
+		scaled[3] = max(int(f64(r[3]) * k + 0.5), 1)
+	}
+	at :: proc(pos, from_origin, from_size, old_size, to_origin, to_size, new_size: int) -> int {
+		room := from_size - old_size
+		share := room > 0 ? clamp(f64(pos - from_origin) / f64(room), 0, 1) : 0
+		return to_origin + int(share * f64(max(to_size - new_size, 0)) + 0.5)
+	}
+	moved := [4]int{
+		at(r[0], from[0], from[2], r[2], to[0], to[2], scaled[2]),
+		at(r[1], from[1], from[3], r[3], to[1], to[3], scaled[3]),
+		scaled[2], scaled[3],
+	}
+	return fit_rect_to_work(moved, to)
+}
+
 // A rectangle of WINDOWPLACEMENT (workspace coordinates: relative to the work area, for a window that is no tool window)
 // on the screen: the work area of the monitor starts at `work`, the monitor at `monitor`. A taskbar along the left or top
 // edge is what makes them differ. Pure.

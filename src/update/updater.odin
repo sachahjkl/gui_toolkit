@@ -116,6 +116,9 @@ Updater :: struct {
 	want_asked: bool,             // the check or install wanted was asked by the user
 	next_check: time.Time,
 	stopped:   bool,
+	stop_flag: bool,              // atomic mirror of stopped: polled unlocked while writing <exe>.update
+	placing:   bool,              // true while place_with_stop has <exe>.update open on disk
+	place_done: sync.Cond,        // signalled when placing clears so updater_stop waits before exit
 	holders:   int,               // the program and the thread: the last one frees it
 }
 
@@ -159,12 +162,26 @@ updater_start :: proc(o: Updater_Options) -> ^Updater {
 	return u
 }
 
-// Stops the updater: no news after it returns. A download under way ends on its own (nothing is put in place after the stop).
+// How long updater_stop waits for an in-flight <exe>.update file write to close and clean up before exit.
+@(private = "file") STOP_PLACE_WAIT :: 5 * time.Second
+
+// Stops the updater: no news after it returns. If a partial binary write is currently open on disk,
+// waits (bounded) for it to close and remove `<exe>.update` so kernel process teardown never sweeps
+// a half-written executable handle.
 updater_stop :: proc(u: ^Updater) {
 	if u == nil { return }
 	sync.lock(&u.mutex)
 	u.stopped = true
+	sync.atomic_store(&u.stop_flag, true)
 	sync.cond_signal(&u.cond)
+	if u.placing {
+		deadline := time.time_add(time.now(), STOP_PLACE_WAIT)
+		for u.placing {
+			left := time.diff(time.now(), deadline)
+			if left <= 0 { break }
+			_ = sync.cond_wait_with_timeout(&u.place_done, &u.mutex, left)
+		}
+	}
 	updater_release(u)   // (unlocks)
 }
 
@@ -434,7 +451,21 @@ updater_install :: proc(u: ^Updater, asked: bool) {
 	data := d.data[:]
 	sync.lock(&u.mutex)
 	if why == "" && !u.stopped {
-		if e := place(o.exe, data, m); e != .None { why = error_text(e) }
+		// Release u.mutex while writing/flushing/swapping on disk so update.status() on the UI thread never blocks.
+		u.placing = true
+		sync.unlock(&u.mutex)
+		place_err := place_with_stop(o.exe, data, m, &u.stop_flag)
+		sync.lock(&u.mutex)
+		u.placing = false
+		sync.cond_broadcast(&u.place_done)
+		if place_err != .None {
+			why = u.stopped ? i18n.tr("stopped") : error_text(place_err)
+		} else if !u.stopped {
+			// Warm Windows Defender on the freshly swapped binary off the UI thread and without holding u.mutex.
+			sync.unlock(&u.mutex)
+			_ = process.warm_defender(o.exe)
+			sync.lock(&u.mutex)
+		}
 	} else if why == "" {
 		why = i18n.tr("stopped")
 	}

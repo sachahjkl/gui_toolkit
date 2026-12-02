@@ -752,8 +752,9 @@ Win_Stream :: struct {
 	use_wgc: bool,
 	monitor: u64,      // the output's id (an output, a region): looked up at each frame, the list may be read again
 	origin:  [2]i32,   // where a Windows.Graphics.Capture frame is on the desktop, logical, as at the start
-	scale:   f32,
-	losses:  int,      // duplications lost in a row
+	scale:          f32,
+	losses:         int,      // duplications lost in a row
+	timer_high_res: bool,     // timeBeginPeriod(1) active for this recording stream's sub-16 ms pacer sleeps
 }
 
 @(private = "file") DUPLICATION_LOSSES_MAX :: 3
@@ -785,6 +786,7 @@ platform_stream_open :: proc(s: ^Session, st: ^Stream) -> (err: Error) {
 		ws.origin, ws.scale = {logical.x, logical.y}, m.scale
 		if err = wgc_stream_open(&impl.window_capture, &ws.wgc, handle, nil, st.options.cursor); err != .None { return }
 		ws.use_wgc = true
+		ws.timer_high_res = win.timeBeginPeriod(1) == 0
 		st.cursor = st.options.cursor
 		st.impl = ws
 		return .None
@@ -802,6 +804,8 @@ platform_stream_open :: proc(s: ^Session, st: ^Stream) -> (err: Error) {
 		if m.duplication.duplication == nil && !duplication_open(impl, m) { return .Unsupported }
 		st.cursor = false
 	}
+	// Scope 1 ms timer resolution strictly to active capture streams so pacer sleeps (< 16 ms) do not quantize to 15.6 ms.
+	ws.timer_high_res = win.timeBeginPeriod(1) == 0
 	st.impl = ws
 	return .None
 }
@@ -820,6 +824,10 @@ platform_stream_close :: proc(st: ^Stream) {
 	ws := (^Win_Stream)(st.impl)
 	if ws == nil { return }
 	if ws.use_wgc { wgc_stream_close(&ws.wgc) }
+	if ws.timer_high_res {
+		_ = win.timeEndPeriod(1)
+		ws.timer_high_res = false
+	}
 	free(ws, st.allocator)
 	st.impl = nil
 }

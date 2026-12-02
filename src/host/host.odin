@@ -421,7 +421,8 @@ host_frame :: proc(h: ^Host, inner := false) {
 		platform.frame_shown_forget(h.win)
 		pending = false
 	}
-	shown := !pending
+	was_occluded := platform.is_window_occluded(h.win)
+	shown := !pending && !was_occluded
 	at_once := shown ? host_pace(h, inner) : false
 	if h.paced && !inner { host_steps(h) }
 	h.rested = h.slept
@@ -442,8 +443,21 @@ host_frame :: proc(h: ^Host, inner := false) {
 		shown = true
 	}
 	// (this frame is the repaint the system asked for: a request left would end every wait, and the loop would never sleep)
-	_ = platform.take_paint_request(h.win)
+	paint_req := platform.take_paint_request(h.win)
+	woken := platform.take_wake(h.win)
 	if platform.is_closed(h.win) { return }
+	occluded := platform.is_window_occluded(h.win)
+	if occluded {
+		shown = false
+	} else if !pending {
+		shown = true
+	}
+	// Another window moving over us fires a WinEvent that wakes WaitMessage: if we stayed fully occluded
+	// with no input, explicit wake, paint request, or pending capture, skip building and drawing to stay at ~0% CPU.
+	if was_occluded && occluded && !inner && len(events) == 0 && !woken && !paint_req && !render.capture_pending(&h.shared.r) {
+		free_all(context.temp_allocator)
+		return
+	}
 	ui.use(&h.state)   // (a frame of another window may have run in that call)
 	host_picture(h, events, read_at, at_once, shown)
 	if h.after_frame != nil { h.after_frame(h) }
@@ -807,6 +821,8 @@ hosts_due :: proc(hosts: []^Host) -> (now: bool, wake_ms: int) {
 		h.word_due = false   // (as of this look: an early answer below leaves no stale one)
 		if host_done(h) { continue }
 		if host_close_waits(h) || platform.events_waiting(h.win) { return true, 0 }
+		// Fully occluded, minimized, or hidden windows do not tick animations or timers until uncovered (unless a capture waits).
+		if platform.is_window_occluded(h.win) && !render.capture_pending(&h.shared.r) { continue }
 		// (its last picture not shown yet: what moves or settles waits for the compositor's word, which wakes the loop; a
 		// timer still wakes it: the word may never come, on a hidden workspace or an output with nothing else to draw,
 		// and the program's own work (a sample) goes on, its picture held)

@@ -72,10 +72,16 @@ the rule both derive the id with: each in PascalCase of ASCII letters and digits
 `opencode native`: `FromentSoftware.OpencodeNative`).
 
 **State** — `minimize`, `toggle_maximize`, `set_fullscreen`, `request_close`, `is_maximized`, `is_minimized`,
-`is_fullscreen`, `set_integrated_title` / `is_integrated_title`, `system_title_available`, `set_chrome_regions`, `show_system_menu`,
+`is_fullscreen`, `is_window_visible`, `is_window_occluded`, `set_integrated_title` / `is_integrated_title`, `system_title_available`, `set_chrome_regions`, `show_system_menu`,
 `set_caption_menu_app`, `system_menu_available`,
 `needs_top_border`, `needs_frame_outline`, `resize_border`, `set_backdrop`, `set_square_corners`, `set_border_color`, `set_dark_title`,
 `set_offscreen_dpi`, `set_offscreen_active`.
+On Windows, `is_window_occluded` detects hidden, minimized, DWM-cloaked, and z-order-covered windows via
+`SetWinEventHook` and an opaque rectangle-union walk (`Occlusion_Rect`, `occlusion_rect_covered`,
+`occlusion_rect_empty`, `occlusion_rect_contains`, `occlusion_rect_intersects`, `occlusion_rect_inset`,
+`occlusion_hook_register`, `occlusion_hook_unregister`), pausing animations in `gt:host` while covered and waking
+immediately when uncovered. AltGr on European Windows keyboard layouts is filtered (`AltGr_State`, `AltGr_Key`,
+`Key_Mod_State`, `altgr_reset`, `altgr_step`, `altgr_filter_mods`) so Right Alt does not report `Ctrl+Alt`.
 
 **Where it is** — `window_output_name(w)`: the monitor the window is on, by the name `gt:capture` gives outputs
 ("DP-2", "\\\\.\\DISPLAY1"). Wayland says it with `wl_surface.enter`, after the window's first picture; two monitors of the
@@ -84,14 +90,14 @@ same size are told apart by it, where a window's size cannot. "" before then, an
 **An offscreen window's machine** (`virtual.odin`) — `virtual_screen_set`, `virtual_screen`: the screen `monitor_size` and `display_info` answer for it; its input comes through `inject_event`, its cursor is `w.cursor`, its clipboard the process's store: nothing of the machine it runs on is read or written.
 
 **Loop** — `poll_events` (re-entrancy safe; drops what the last call returned, keeps what came since), `wait_event`,
-`wait_handle` (waits on a handle while taking input; `render.wait_frame_slot` uses it for the frame-latency object), `take_paint_request`, `pump_stats`, `wake`,
+`wait_handle` (waits on a handle while taking input; `render.wait_frame_slot` uses it for the frame-latency object), `take_paint_request`, `take_wake`, `pump_stats`, `wake`,
 `wake_handle` / `wake_signal` (a thread-safe wake handle for offscreen windows), `inject_event`.
 
 **Placement** — `outer_rect`, `client_origin`, `move_window`, `get_placement`, `set_placement`. `positions_known(w)`:
 whether the system gives this window its place and the pointer's on the screen (Windows, X11, offscreen: yes; Wayland:
 no), asked at run time.
 `move_to_active_monitor(w, follow)` puts a window on the monitor the user works on, at the same place of its work area
-(`rect_on_work`): with `.Pointer` (the default) the monitor under the pointer, with `.Focus` the one of the window in front
+(`rect_on_work`, `rect_on_work_dpi` for mixed-DPI monitors): with `.Pointer` (the default) the monitor under the pointer, with `.Focus` the one of the window in front
 (the pointer's when there is none; `active_monitor_parse` reads "pointer" or "focus"): a program called up by a shortcut or a
 notification area icon calls it before it shows its window. Windows; elsewhere the system places what it shows.
 

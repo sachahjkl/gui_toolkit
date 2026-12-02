@@ -67,6 +67,10 @@ Native_Window :: struct {
 	off_event:      win.HANDLE,
 	off_state:      Off_State,      // emulated window state (normal / minimized / maximized / fullscreen)
 	off_place:      [4]int,         // emulated outer rectangle (left, top, width, height): what getBounds reports
+	altgr:           AltGr_State,    // filters synthetic Left Ctrl + Right Alt on AltGr layouts (altgr.odin)
+	shown_once:      bool,           // true after first show_window/hide_window/open_overlay (unshown first-frame windows are not occluded)
+	occluded:        bool,           // cached result of z-order / visibility / cloak check (occlusion_win32.odin)
+	occlusion_dirty: bool,           // true until is_window_occluded re-evaluates z-order
 }
 
 // The emulated state of an offscreen window.
@@ -91,6 +95,7 @@ MODAL_FRAME_MS :: 16
 @(private = "file") WINDOW_MIN_HEIGHT_PX :: 240
 @(private = "file") WHEEL_NOTCH_UNITS :: 120         // WHEEL_DELTA
 @(private = "file") KEYDOWN_WAS_DOWN_BIT :: 1 << 30  // lParam of WM_KEYDOWN: the key was already down (auto-repeat)
+@(private = "file") KEY_EXTENDED_BIT     :: 1 << 24  // lParam of WM_KEY*: Right Ctrl / Right Alt / nav keys
 @(private = "file") SURROGATE_HIGH_FIRST :: 0xD800
 @(private = "file") SURROGATE_LOW_FIRST :: 0xDC00
 @(private = "file") SURROGATE_LOW_END :: 0xE000
@@ -155,6 +160,7 @@ open_window :: proc(title: string, size: [2]int, user: rawptr = nil, on_frame: p
 		return nil
 	}
 	taskbar_listen(w)
+	occlusion_attach(w)
 	return open_window_sized(w, size)
 }
 
@@ -458,10 +464,14 @@ show_window :: proc(w: ^Window) {
 		} else {
 			win.ShowWindow(w.hwnd, win.SW_SHOWNOACTIVATE)
 		}
+		w.shown_once = true
+		w.occlusion_dirty = true
 		return
 	}
 	win.ShowWindow(w.hwnd, w.want_maximized ? win.SW_SHOWMAXIMIZED : win.SW_SHOW)
 	w.want_maximized = false
+	w.shown_once = true
+	w.occlusion_dirty = true
 	win.SetForegroundWindow(w.hwnd)
 }
 
@@ -469,6 +479,8 @@ show_window :: proc(w: ^Window) {
 // as on Linux, where a hidden window's frame would wait for a screen. A no-op for an offscreen window.
 hide_window :: proc(w: ^Window) {
 	if w.offscreen { return }
+	w.shown_once = true
+	w.occlusion_dirty = true
 	win.ShowWindow(w.hwnd, win.SW_HIDE)   // (a DXGI swap chain survives it: shown_again stays)
 }
 
@@ -598,7 +610,11 @@ destroy_window :: proc(w: ^Window) {
 	a11y_detach(w)
 	native_shield_destroy(w)
 	drop_pixels(w)
+	occlusion_detach(w)
 	if w.hwnd != nil {
+		// Disarm any active modal frame timer before detaching GWLP_USERDATA so DestroyWindow never leaves it armed.
+		if w.modal > 0 { win.KillTimer(w.hwnd, TIMER_MODAL_FRAME) }
+		w.modal, w.sizemove = 0, 0
 		win.SetWindowLongPtrW(w.hwnd, win.GWLP_USERDATA, 0)   // the window procedure no longer reaches w
 		win.DestroyWindow(w.hwnd)
 		w.hwnd = nil
@@ -882,11 +898,43 @@ update_client_size :: proc(w: ^Window) {
 }
 
 @(private)
-current_mods :: proc() -> (m: Modifiers) {
-	if win.GetKeyState(win.VK_CONTROL) < 0 { m += {.Ctrl} }
-	if win.GetKeyState(win.VK_SHIFT) < 0   { m += {.Shift} }
-	if win.GetKeyState(win.VK_MENU) < 0    { m += {.Alt} }
-	return
+current_mods :: proc(w: ^Window = nil) -> Modifiers {
+	k := Key_Mod_State{
+		lctrl  = win.GetKeyState(win.VK_LCONTROL) < 0,
+		rctrl  = win.GetKeyState(win.VK_RCONTROL) < 0,
+		lshift = win.GetKeyState(win.VK_LSHIFT) < 0,
+		rshift = win.GetKeyState(win.VK_RSHIFT) < 0,
+		lalt   = win.GetKeyState(win.VK_LMENU) < 0,
+		ralt   = win.GetKeyState(win.VK_RMENU) < 0,
+	}
+	state := w != nil ? w.altgr : AltGr_State{}
+	return altgr_filter_mods(state, k)
+}
+
+// Wheel messages carry MK_CONTROL / MK_SHIFT as of message time; AltGr must still not appear as Ctrl+Alt.
+@(private)
+wheel_mods :: proc(w: ^Window, wparam: win.WPARAM) -> Modifiers {
+	m := current_mods(w)
+	if (wparam & MK_SHIFT) != 0 { m += {.Shift} }
+	// If Ctrl was held at wheel time and AltGr is not suppressing synthetic Left Ctrl, keep .Ctrl.
+	if (wparam & MK_CONTROL) != 0 {
+		state := w != nil ? w.altgr : AltGr_State{}
+		if !state.altgr_down || state.lctrl_physical || win.GetKeyState(win.VK_RCONTROL) < 0 {
+			m += {.Ctrl}
+		}
+	}
+	return m
+}
+
+// True when a non-extended VK_CONTROL message is immediately followed in the thread queue by an
+// extended VK_MENU (Right Alt) message with the same direction and timestamp: Windows' synthetic AltGr prefix.
+@(private = "file")
+altgr_paired_rmenu :: proc(hwnd: win.HWND, down: bool) -> bool {
+	next: win.MSG
+	if !win.PeekMessageW(&next, hwnd, win.WM_KEYFIRST, win.WM_KEYLAST, win.PM_NOREMOVE) { return false }
+	same_dir := down ? (next.message == win.WM_KEYDOWN || next.message == win.WM_SYSKEYDOWN) : (next.message == win.WM_KEYUP || next.message == win.WM_SYSKEYUP)
+	if !same_dir || next.wParam != win.VK_MENU || (next.lParam & KEY_EXTENDED_BIT) == 0 { return false }
+	return next.time == u32(GetMessageTime())
 }
 
 @(private)
@@ -936,14 +984,14 @@ button_down :: proc(w: ^Window, b: Mouse_Button, pos: [2]f32) {
 	if w.overlay && win.GetForegroundWindow() != w.hwnd { win.SetForegroundWindow(w.hwnd) }
 	if win.GetCapture() != w.hwnd { win.SetCapture(w.hwnd) }
 	w.buttons_down += {b}
-	append(&w.events, Event{kind = .Mouse_Press, button = b, pos = pos, mods = current_mods(), stamp = time.tick_now(), buttons = w.buttons_down, emulated = mouse_emulated(), pointer = mouse_emulated_by()})
+	append(&w.events, Event{kind = .Mouse_Press, button = b, pos = pos, mods = current_mods(w), stamp = time.tick_now(), buttons = w.buttons_down, emulated = mouse_emulated(), pointer = mouse_emulated_by()})
 }
 
 @(private)
 button_up :: proc(w: ^Window, b: Mouse_Button, pos: [2]f32) {
 	if !button_changes(w, b, false) { return }
 	if w.buttons_down == {} { win.ReleaseCapture() }
-	append(&w.events, Event{kind = .Mouse_Release, button = b, pos = pos, mods = current_mods(), stamp = time.tick_now(), buttons = w.buttons_down, emulated = mouse_emulated(), pointer = mouse_emulated_by()})
+	append(&w.events, Event{kind = .Mouse_Release, button = b, pos = pos, mods = current_mods(w), stamp = time.tick_now(), buttons = w.buttons_down, emulated = mouse_emulated(), pointer = mouse_emulated_by()})
 }
 
 @(private)
@@ -982,12 +1030,19 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 	}
 
 	switch msg {
+	case win.WM_NULL:
+		w.woken = true
+		return 0
+
 	case win.WM_CLOSE:
 		w.closed = true
 		push(w, {kind = .Close})
 		return 0
 
 	case win.WM_DESTROY:
+		if w.modal > 0 { win.KillTimer(hwnd, TIMER_MODAL_FRAME) }
+		w.modal, w.sizemove = 0, 0
+		occlusion_detach(w)
 		return 0
 
 	case win.WM_HOTKEY:
@@ -1001,13 +1056,15 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 	case win.WM_KILLFOCUS:
 		w.focused = false
 		w.high_surrogate = 0   // (its other half went elsewhere)
-		keys_released(w, current_mods())
+		altgr_reset(&w.altgr)
+		keys_released(w, current_mods(w))
 		a11y_window_focus(w, false)
 
 	case win.WM_GETOBJECT:
 		if r, ok := a11y_wm_getobject(w, wparam, lparam); ok { return r }
 
 	case win.WM_ACTIVATE:
+		w.occlusion_dirty = true
 		active := win.LOWORD(u32(wparam)) != win.WA_INACTIVE
 		if active != w.active {
 			w.active = active
@@ -1056,7 +1113,7 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 				win.TrackMouseEvent(&tme)
 				w.nc_tracking = true
 			}
-			push(w, {kind = .Mouse_Move, pos = screen_to_client(hwnd, lparam), mods = current_mods()})
+			push(w, {kind = .Mouse_Move, pos = screen_to_client(hwnd, lparam), mods = current_mods(w)})
 			if is_caption_button(wparam) { return 0 }
 		}
 	case win.WM_NCMOUSELEAVE:
@@ -1161,15 +1218,22 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 			pt: win.POINT
 			win.GetCursorPos(&pt)
 			win.ScreenToClient(hwnd, &pt)
-			buttons_released(w, {f32(pt.x), f32(pt.y)}, current_mods())
+			buttons_released(w, {f32(pt.x), f32(pt.y)}, current_mods(w))
 		}
 
 	case win.WM_DPICHANGED:
 		w.display_stale = true
+		w.occlusion_dirty = true
 		w.dpi_scale = f32(win.HIWORD(u32(wparam))) / DPI_BASE
 		// (an overlay's size is its monitor's, which overlay_move sets: the system's suggestion, its old size scaled,
-		// would cut it or spill it onto the next monitor)
-		if !w.overlay {
+		// would cut it or spill it onto the next monitor; a fullscreen window likewise fills its current monitor)
+		if w.fullscreen {
+			mi := win.MONITORINFO{cbSize = size_of(win.MONITORINFO)}
+			if win.GetMonitorInfoW(win.MonitorFromWindow(hwnd, .MONITOR_DEFAULTTONEAREST), &mi) {
+				mr := mi.rcMonitor
+				win.SetWindowPos(hwnd, nil, mr.left, mr.top, mr.right - mr.left, mr.bottom - mr.top, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+			}
+		} else if !w.overlay {
 			r := cast(^win.RECT)uintptr(lparam)
 			win.SetWindowPos(hwnd, nil, r.left, r.top, r.right - r.left, r.bottom - r.top, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
 		}
@@ -1181,16 +1245,19 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 		return 1
 
 	case win.WM_MOVE:
+		w.occlusion_dirty = true
 		native_shield_sync(w)
 		pixels_sync(w)
 
 	case win.WM_SHOWWINDOW:
+		w.occlusion_dirty = true
 		native_shield_sync(w, wparam != 0)
 		pixels_sync(w, wparam != 0)
 
 	case win.WM_SIZE:
 		// only record the size: CS_HREDRAW|CS_VREDRAW invalidate the window, and WM_PAINT (which follows at once,
 		// also inside the live-resize loop) renders. Rendering here too meant two presents per resize step.
+		w.occlusion_dirty = true
 		update_client_size(w)
 		native_shield_sync(w)
 		pixels_sync(w)
@@ -1218,21 +1285,29 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 		return 0
 
 	case win.WM_KEYDOWN, win.WM_SYSKEYDOWN:
+		ext := (lparam & KEY_EXTENDED_BIT) != 0
+		ag_key: AltGr_Key = wparam == win.VK_CONTROL ? .Control : (wparam == win.VK_MENU ? .Menu : .Other)
+		paired := ag_key == .Control && !ext && altgr_paired_rmenu(hwnd, true)
+		if altgr_step(&w.altgr, ag_key, true, ext, paired) { return 0 }
 		key := key_from_vk(wparam)
-		if key != .None && key_changes(w, key, true) { push(w, {kind = .Key_Press, key = key, mods = current_mods(), repeat = (lparam & KEYDOWN_WAS_DOWN_BIT) != 0, super = super_held()}) }
+		if key != .None && key_changes(w, key, true) { push(w, {kind = .Key_Press, key = key, mods = current_mods(w), repeat = (lparam & KEYDOWN_WAS_DOWN_BIT) != 0, super = super_held()}) }
 		// a key Key does not name: its character on the layout, with no modifier (the high bit: a dead key)
 		if key == .None && (lparam & KEYDOWN_WAS_DOWN_BIT) == 0 {
 			if ch := MapVirtualKeyW(u32(wparam), MAPVK_VK_TO_CHAR) & 0x7FFF_FFFF; ch > ' ' && ch != 0x7F {
-				push(w, {kind = .Key_Press, char = unicode_lower(rune(ch)), mods = current_mods(), super = super_held()})
+				push(w, {kind = .Key_Press, char = unicode_lower(rune(ch)), mods = current_mods(w), super = super_held()})
 			}
 		}
 		// no menu-bar beep on Alt+key; Alt+F4 closes, Alt+Space opens the system menu
 		if msg == win.WM_SYSKEYDOWN && key != .None && wparam != win.VK_F4 && wparam != win.VK_SPACE { return 0 }
 	case win.WM_KEYUP, win.WM_SYSKEYUP:
+		ext := (lparam & KEY_EXTENDED_BIT) != 0
+		ag_key: AltGr_Key = wparam == win.VK_CONTROL ? .Control : (wparam == win.VK_MENU ? .Menu : .Other)
+		paired := ag_key == .Control && !ext && altgr_paired_rmenu(hwnd, false)
+		if altgr_step(&w.altgr, ag_key, false, ext, paired) { return 0 }
 		key := key_from_vk(wparam)
 		// (Print Screen sends no WM_KEYDOWN: its release is its press too)
-		if key == .Print { push(w, {kind = .Key_Press, key = key, mods = current_mods(), super = super_held()}) }
-		if key != .None && key_changes(w, key, false) { push(w, {kind = .Key_Release, key = key, mods = current_mods()}) }
+		if key == .Print { push(w, {kind = .Key_Press, key = key, mods = current_mods(w), super = super_held()}) }
+		if key != .None && key_changes(w, key, false) { push(w, {kind = .Key_Release, key = key, mods = current_mods(w)}) }
 
 	case win.WM_SYSCOMMAND:
 		// Alt or F10 let go alone, and Alt+letter, ask for the system's menu mode: a loop that would take the next keys
@@ -1251,7 +1326,7 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 			out: [2]rune
 			if utf16.decode(out[:], pair[:]) > 0 { r = out[0] }
 		}
-		if r >= RUNE_FIRST_PRINTABLE && r != RUNE_DEL { push(w, {kind = .Text, text = r, mods = current_mods()}) }
+		if r >= RUNE_FIRST_PRINTABLE && r != RUNE_DEL { push(w, {kind = .Text, text = r, mods = current_mods(w)}) }
 		return 0
 
 	case win.WM_MOUSEMOVE:
@@ -1260,7 +1335,7 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 			win.TrackMouseEvent(&tme)
 			w.tracking_mouse = true
 		}
-		push(w, {kind = .Mouse_Move, pos = mouse_pos(lparam), mods = current_mods(), buttons = w.buttons_down, emulated = mouse_emulated(), pointer = mouse_emulated_by()})
+		push(w, {kind = .Mouse_Move, pos = mouse_pos(lparam), mods = current_mods(w), buttons = w.buttons_down, emulated = mouse_emulated(), pointer = mouse_emulated_by()})
 	case win.WM_MOUSELEAVE:
 		w.tracking_mouse = false
 		// into the app's own title bar or frame, or onto its native input shield: moves continue there
@@ -1287,12 +1362,7 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 		notches := f32(units) / WHEEL_NOTCH_UNITS
 		pt := win.POINT{win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)}
 		win.ScreenToClient(hwnd, &pt)
-		// modifiers as they were when the wheel moved (the MK_* flags travel with the message)
-		mods: Modifiers
-		if (wparam & MK_CONTROL) != 0 { mods += {.Ctrl} }
-		if (wparam & MK_SHIFT) != 0 { mods += {.Shift} }
-		if win.GetKeyState(win.VK_MENU) < 0 { mods += {.Alt} }
-		e := Event{kind = .Scroll, pos = {f32(pt.x), f32(pt.y)}, mods = mods}
+		e := Event{kind = .Scroll, pos = {f32(pt.x), f32(pt.y)}, mods = wheel_mods(w, wparam)}
 		// (Windows does not say what made it: a precision touchpad sends parts of a notch, a plain wheel whole ones)
 		if units % WHEEL_NOTCH_UNITS != 0 { e.scroll_source = .Finger }
 		if msg == win.WM_MOUSEWHEEL { e.delta.y = -notches } else { e.delta.x = notches }
@@ -1310,7 +1380,10 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 
 foreign import user32_map "system:User32.lib"
 @(default_calling_convention = "system", private = "file")
-foreign user32_map { MapVirtualKeyW :: proc(code: u32, map_type: u32) -> u32 --- }
+foreign user32_map {
+	MapVirtualKeyW :: proc(code: u32, map_type: u32) -> u32 ---
+	GetMessageTime :: proc() -> win.LONG ---
+}
 @(private = "file") MAPVK_VK_TO_CHAR :: 2
 
 // (MapVirtualKeyW gives a letter in capitals: the key types it in small letters without Shift)

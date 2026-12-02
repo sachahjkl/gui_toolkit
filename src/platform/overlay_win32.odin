@@ -60,6 +60,7 @@ open_overlay :: proc(title: string, area: [4]int, keyboard := Overlay_Keyboard.O
 	dpi := win.GetDpiForWindow(w.hwnd)
 	w.dpi_scale = dpi > 0 ? f32(dpi) / DPI_BASE : 1
 	update_client_size(w)
+	occlusion_attach(w)
 	a11y_attach(w)   // (before the window is shown, as open_window)
 	if keyboard == .Exclusive {
 		win.ShowWindow(w.hwnd, win.SW_SHOW)
@@ -67,6 +68,7 @@ open_overlay :: proc(title: string, area: [4]int, keyboard := Overlay_Keyboard.O
 	} else {
 		win.ShowWindow(w.hwnd, win.SW_SHOWNOACTIVATE)
 	}
+	w.shown_once = true
 	return w
 }
 
@@ -101,6 +103,7 @@ overlay_move :: proc(w: ^Window, area: [4]int) -> bool {
 	dpi := win.GetDpiForWindow(w.hwnd)
 	if dpi > 0 { w.dpi_scale = f32(dpi) / DPI_BASE }
 	w.display_stale = true
+	w.occlusion_dirty = true
 	update_client_size(w)
 	return true
 }

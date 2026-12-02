@@ -46,3 +46,15 @@ first `wl_output` bound, whatever output the window was on.
   fault was Wayland's.
 - Refused: asking for a repaint at every word (the window at rest drawn at every refresh); a timer at one refresh (the
   compositor's pace is the one to follow, and it may hold the word for a hidden window).
+
+## Windows occlusion
+
+Win32 has no general message saying another ordinary window completely covers an HWND (DXGI occlusion covers
+full-screen flip transitions only). `platform.is_window_occluded` installs out-of-context `SetWinEventHook` hooks per
+UI thread (while at least one real window is open, unhooked when the last closes) to mark windows dirty on desktop
+foreground, move/size, show/hide, reorder, minimize, and DWM cloak events. On demand, it walks visible non-cloaked
+opaque top-level windows above the HWND (bounded to 128 steps and 32 rects, skipping transparent, tool, no-redirection,
+non-opaque layered, and complex-region windows, and insetting non-maximized Windows 11 windows for rounded corners) and
+tests exact rectangle-union coverage (`occlusion_rect_covered`). While occluded, `hosts_due` pauses animation and timer
+wakes and `host_frame` skips building/drawing on unrelated WinEvents; uncovering sets `paint_requested` and resumes
+immediately.

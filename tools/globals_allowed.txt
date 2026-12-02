@@ -310,6 +310,7 @@ platform/platform.odin gdi_presents_mode process  # whether Windows windows keep
 platform/platform_linux.odin app_id const  # the program's id on the desktop, set once at start before the first window opens
 platform/platform_linux.odin pumping thread  # the windows of this thread inside poll_events
 platform/platform_win32.odin pumping thread  # the windows of this thread inside poll_events
+platform/occlusion_win32.odin occlusion_thread thread  # this thread's WinEvent hooks and tracked real windows for occlusion detection
 platform/platform_win32.odin os_build process  # the Windows build number (atomic: every thread writes the same)
 platform/platform_win32.odin scheme_dark process  # the light / dark preference last read (atomic: WM_SETTINGCHANGE reads it again)
 platform/platform_win32.odin window_class process  # the window class, registered once for the process (sync.Once)

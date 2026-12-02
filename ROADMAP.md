@@ -275,6 +275,9 @@
   (`sandbox_spawn`; its pipes inherited, nothing else); macOS, the profile of `sandbox_init` once the toolkit builds
   there. Each is done when `tests/plugins/sandbox_test.odin` sees "escaped: none" there. Intent:
   [src/md/features/plugins.md](src/md/features/plugins.md), "As built: the sandbox".
+- **Binary delta updates.** Releases ship a signed binary patch alongside the full executable so `gt:update` downloads
+  only the changed bytes between versions and reconstructs the verified target binary locally, cutting update download
+  size and wait time on slow connections. Intent: [src/md/features/updates.md](src/md/features/updates.md).
 
 ## Maybe
 

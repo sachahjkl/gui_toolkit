@@ -96,7 +96,8 @@ windows_cleanup_later :: proc(o: ^Integration_Options, files: []string, folder: 
 	si := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW), dwFlags = win.STARTF_USESHOWWINDOW, wShowWindow = u16(win.SW_HIDE)}
 	pi: win.PROCESS_INFORMATION
 	flags := win.DWORD(win.CREATE_NO_WINDOW)   // (a hidden console of its own: the tools it runs inherit it and show nothing)
-	if !win.CreateProcessW(win.utf8_to_wstring(shell, context.temp_allocator), cstring16(raw_data(cmd)), nil, nil, false, flags, nil, nil, &si, &pi) { return false }
+	// Set CWD to the temp folder so cmd.exe never inherits or pins the install directory it is removing.
+	if !win.CreateProcessW(win.utf8_to_wstring(shell, context.temp_allocator), cstring16(raw_data(cmd)), nil, nil, false, flags, nil, win.utf8_to_wstring(tmp, context.temp_allocator), &si, &pi) { return false }
 	win.CloseHandle(pi.hThread)
 	win.CloseHandle(pi.hProcess)
 	return true

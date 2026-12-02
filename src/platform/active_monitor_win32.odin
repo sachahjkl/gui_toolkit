@@ -23,12 +23,19 @@ move_to_active_monitor :: proc(w: ^Window, follow := Active_Monitor.Pointer) -> 
 	to_mi := win.MONITORINFO{cbSize = size_of(win.MONITORINFO)}
 	if !win.GetMonitorInfoW(current, &from_mi) || !win.GetMonitorInfoW(target, &to_mi) { return false }
 	work :: proc(r: win.RECT) -> [4]int { return {int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)} }
-	r := rect_on_work(outer_rect(w), work(from_mi.rcWork), work(to_mi.rcWork))
-	// (the position alone: a monitor of another DPI resizes the window for itself, WM_DPICHANGED; then fitted again there)
-	win.SetWindowPos(w.hwnd, nil, i32(r[0]), i32(r[1]), 0, 0, win.SWP_NOZORDER | win.SWP_NOACTIVATE | win.SWP_NOSIZE)
-	if now := outer_rect(w); fit_rect_to_work(now, work(to_mi.rcWork)) != now {
-		f := fit_rect_to_work(now, work(to_mi.rcWork))
-		win.SetWindowPos(w.hwnd, nil, i32(f[0]), i32(f[1]), i32(f[2]), i32(f[3]), win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+	from_dpi, to_dpi, dummy: u32
+	if win.GetDpiForMonitor(current, .MDT_EFFECTIVE_DPI, &from_dpi, &dummy) < 0 { from_dpi = DPI_BASE }
+	if win.GetDpiForMonitor(target, .MDT_EFFECTIVE_DPI, &to_dpi, &dummy) < 0 { to_dpi = from_dpi }
+	r := rect_on_work_dpi(outer_rect(w), work(from_mi.rcWork), work(to_mi.rcWork), from_dpi, to_dpi)
+	// Place at the target monitor's physical bounds directly so mixed-DPI WM_DPICHANGED does not
+	// rescale an already-positioned rect or blow up a hidden window before ShowWindow.
+	win.SetWindowPos(w.hwnd, nil, i32(r[0]), i32(r[1]), i32(r[2]), i32(r[3]), win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+	if now := outer_rect(w); now != r {
+		win.SetWindowPos(w.hwnd, nil, i32(r[0]), i32(r[1]), i32(r[2]), i32(r[3]), win.SWP_NOZORDER | win.SWP_NOACTIVATE)
 	}
+	if dpi := win.GetDpiForWindow(w.hwnd); dpi > 0 { w.dpi_scale = f32(dpi) / DPI_BASE }
+	w.display_stale = true
+	w.occlusion_dirty = true
+	update_client_size(w)
 	return true
 }

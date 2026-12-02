@@ -8,7 +8,6 @@ import "core:fmt"
 import "core:strings"
 import win "core:sys/windows"
 import i18n "../i18n"
-import "../process"
 
 @(private = "file") POLICIES_KEY :: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`
 
@@ -91,6 +90,8 @@ remove_at_restart :: proc(path: string) {
 // on a standard account) and waits for it.
 machine_elevate :: proc(o: ^Integration_Options, exe: string, arguments: []string) -> Result {
 	params := strings.join(arguments, " ", context.temp_allocator)
+	// Keep the elevated helper's CWD outside the install folder so uninstall can delete or rename it cleanly.
+	cwd := strings.trim_right(system_file("", .System), "\\/")
 	info := win.SHELLEXECUTEINFOW{
 		cbSize = size_of(win.SHELLEXECUTEINFOW),
 		fMask = win.SEE_MASK_NOCLOSEPROCESS | win.SEE_MASK_NOASYNC | win.SEE_MASK_FLAG_NO_UI,
@@ -98,7 +99,7 @@ machine_elevate :: proc(o: ^Integration_Options, exe: string, arguments: []strin
 		lpVerb = win.L("runas"),
 		lpFile = wide(exe),
 		lpParameters = wide(params),
-		lpDirectory = wide(process.parent_dir(exe)),
+		lpDirectory = cwd != "" ? wide(cwd) : nil,
 		nShow = win.SW_HIDE,
 	}
 	if !win.ShellExecuteExW(&info) {

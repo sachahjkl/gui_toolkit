@@ -39,6 +39,9 @@ every child; do not call `os.process_start`, `os.process_exec` or `os.pipe` for 
 | `run(command, Run_Options{dir, env, input}, allocator) -> Ran` | starts it and waits for its end. Its standard output and error are read at once (neither blocks the other) and `input` is written on a thread of its own, then closed ("": the null device). `env` is its whole environment (nil: this process's) |
 | `ran_destroy(&r, allocator)` | frees `r.stdout` and `r.stderr` |
 | `pipe() -> (r, w: ^os.File, os.Error)` | a pipe whose ends no child inherits until `start` gives one to a child |
+| `warm_defender(exe) -> bool` | Windows: spawns `exe` with `CREATE_SUSPENDED \| CREATE_NO_WINDOW` and terminates it immediately so Defender's image scan runs on an install/update worker instead of stalling the next launch (blocking; no-op elsewhere or when elevated) |
+| `strip_compat_layer_value(value, token) -> string` | strips one whitespace-delimited token (default `INSTALLER_COMPAT_TOKEN`, `"DetectorsAppHealth"`) ASCII case-insensitively from a `__COMPAT_LAYER` value while keeping other tokens |
+| `env_strip_compat_token(env, token) -> []string` | strips `token` from `__COMPAT_LAYER` in an environment slice, omitting `__COMPAT_LAYER` when empty and keeping user layers intact |
 
 | `Ran` | |
 |---|---|

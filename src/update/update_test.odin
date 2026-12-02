@@ -430,3 +430,25 @@ an_update_takes_the_place_of_the_program :: proc(t: ^testing.T) {
 	back2, _ := os.read_entire_file_from_path(exe, context.temp_allocator)
 	testing.expect(t, string(back2) == string(data), "the program is untouched")
 }
+
+// Stopping while writing an update closes and removes `<exe>.update` immediately without touching the running binary.
+@(test)
+stopped_place_cleans_up_partial_file :: proc(t: ^testing.T) {
+	if PLATFORM == "" { return }
+	dir := fmt.tprintf("%s/tk_update_stop_%d", fsx.temp_dir(context.temp_allocator), os.get_pid())
+	_ = fsx.remove_tree(dir)
+	_ = os.make_directory_all(dir)
+	defer fsx.remove_tree(dir)
+	exe := fmt.tprintf("%s/app", dir)
+	_ = os.write_entire_file(exe, "running program")
+
+	data := test_file(MIN_BINARY)
+	copy(data, PLATFORM == PLATFORM_WINDOWS_X64 ? "MZ" : "\x7fELF")
+	m := test_manifest("1.2.5", data)
+	m.platform = PLATFORM
+	stop := true
+	testing.expect_value(t, place_with_stop(exe, data, m, &stop), Error.Not_Written)
+	testing.expect(t, !os.exists(fmt.tprintf("%s.update", exe)), "partial .update file is removed on stop")
+	back, _ := os.read_entire_file_from_path(exe, context.temp_allocator)
+	testing.expect_value(t, string(back), "running program")
+}

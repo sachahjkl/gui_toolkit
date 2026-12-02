@@ -35,6 +35,14 @@ them are `prefs_page`'s already, and `update` stays a package with no interface.
 
 - **A product that changes its name** keeps its earlier feed, so an install several versions late still arrives:
   [identity-change.md](identity-change.md#the-updates-of-an-install-several-versions-late).
+- **Windows binary writes flush before rename, warm Defender off the UI thread, and close cleanly on stop.** Every
+  installed or updated executable, launcher, and thumbnail DLL flushes (`FlushFileBuffers` / `os.sync`) before close so
+  immediate launches do not stall on dirty cache pages. After install or update completes on a worker thread,
+  `process.warm_defender` spawns the new `.exe` with `CREATE_SUSPENDED | CREATE_NO_WINDOW` and terminates it so
+  Defender scans the image off the next click. `updater_stop` sets an atomic stop flag polled between write chunks and
+  waits (bounded) for any open `<exe>.update` write to close and delete before process exit. `setup.launch` keeps the
+  child's working directory outside the install folder and strips only the installer-added
+  `__COMPAT_LAYER=DetectorsAppHealth` token while keeping user compatibility layers.
 
 ## Refused
 

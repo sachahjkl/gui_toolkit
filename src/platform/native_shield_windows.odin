@@ -174,7 +174,7 @@ native_shield_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.
 		append(&w.events, Event{
 			kind     = .Mouse_Move,
 			pos      = to_owner(hwnd, w.hwnd, lparam),
-			mods     = current_mods(),
+			mods     = current_mods(w),
 			stamp    = time.tick_now(),
 			buttons  = w.buttons_down,
 			emulated = mouse_emulated(),
@@ -205,11 +205,7 @@ native_shield_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.
 		notches := f32(units) / SHIELD_WHEEL_NOTCH_UNITS
 		pt := win.POINT{win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)}
 		win.ScreenToClient(w.hwnd, &pt)
-		mods: Modifiers
-		if (wparam & MK_CONTROL) != 0 { mods += {.Ctrl} }
-		if (wparam & MK_SHIFT) != 0 { mods += {.Shift} }
-		if win.GetKeyState(win.VK_MENU) < 0 { mods += {.Alt} }
-		e := Event{kind = .Scroll, pos = {f32(pt.x), f32(pt.y)}, mods = mods, stamp = time.tick_now()}
+		e := Event{kind = .Scroll, pos = {f32(pt.x), f32(pt.y)}, mods = wheel_mods(w, wparam), stamp = time.tick_now()}
 		if units % SHIELD_WHEEL_NOTCH_UNITS != 0 { e.scroll_source = .Finger }
 		if msg == win.WM_MOUSEWHEEL { e.delta.y = -notches } else { e.delta.x = notches }
 		append(&w.events, e)
