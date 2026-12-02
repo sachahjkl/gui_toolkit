@@ -685,9 +685,9 @@ vk_present :: proc(r: ^Renderer, damage: Present_Damage) -> vk.Result {
 		if res == .SUCCESS || res == .SUBOPTIMAL_KHR {
 			v.fence_used[image] = true
 		} else {
-			// A failed present may leave its fence unsignalled forever; discard it so the next wait does not hang.
-			vk.DestroyFence(v.device, v.present_fences[image], nil)
-			v.present_fences[image] = 0
+			// A failed present may still reference its fence on v.queue (VUID-vkDestroyFence-fence-01120)
+			// or leave it unsignalled forever; retire it via Vk_Garbage so the next present uses a fresh fence.
+			vk_garbage_fence(r, &v.present_fences[image])
 			v.fence_used[image] = false
 		}
 	}

@@ -10,6 +10,7 @@ import "core:encoding/endian"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 import "core:testing"
@@ -209,7 +210,9 @@ shokado_lookup_and_permissions :: proc(t: ^testing.T) {
 	}
 	found, why2 := tk.shokado_from_std(std, other_path)
 	testing.expect_value(t, why2, "")
-	testing.expect(t, strings.has_prefix(found.compiler, bin), fmt.tprintf("expected sibling bin %s, got %s", bin, found.compiler))
+	got_bin, _ := filepath.clean(filepath.dir(found.compiler), context.temp_allocator)
+	want_bin, _ := filepath.clean(bin, context.temp_allocator)
+	testing.expect(t, got_bin == want_bin, fmt.tprintf("expected sibling bin %s, got %s", want_bin, found.compiler))
 	testing.expect_value(t, found.std, std)
 
 	// On Unix, files_as_pinned restores +x if a cached tool binary lost execute bits.

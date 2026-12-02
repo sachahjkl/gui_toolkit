@@ -90,6 +90,7 @@ Vk_Garbage :: struct {
 	texture:   Vk_Texture,
 	view:      vk.ImageView,
 	pipeline:  vk.Pipeline,
+	fence:     vk.Fence,
 }
 
 // A frame in flight: its command buffer, its fence, its upload ring and its pool of descriptor sets.
@@ -904,6 +905,18 @@ vk_garbage_pipeline :: proc(r: ^Renderer, pipe: vk.Pipeline) {
 	if pipe != 0 { append(&r.vk.garbage, Vk_Garbage{serial = vk_garbage_serial(&r.vk), pipeline = pipe}) }
 }
 
+// Retires a present fence whose vkQueuePresentKHR failed (it may still be referenced by v.queue, VUID-vkDestroyFence-fence-01120).
+@(private)
+vk_garbage_fence :: proc(r: ^Renderer, f: ^vk.Fence) {
+	v := &r.vk
+	if f^ != 0 {
+		wid := v.surface != 0 ? vk_window_id(v, &v.window) : 0
+		need := v.surface != 0 ? v.window.presents + VK_RETIRED_PRESENTS_MAX : 0
+		append(&v.garbage, Vk_Garbage{serial = vk_garbage_serial(v), window_id = wid, presents = need, fence = f^})
+	}
+	f^ = 0
+}
+
 // Frees what waited for serials that have completed (`all`: everything, the device idle).
 @(private)
 vk_garbage_collect :: proc(v: ^Vk_State, all := false) {
@@ -911,7 +924,11 @@ vk_garbage_collect :: proc(v: ^Vk_State, all := false) {
 		g := &v.garbage[i]
 		if !all {
 			if g.serial > v.done { continue }
-			if g.presents > 0 {
+			if g.fence != 0 {
+				if vk.GetFenceStatus(v.device, g.fence) != .SUCCESS {
+					if cur, alive := vk_window_presents(v, g.window_id); alive && cur < g.presents { continue }
+				}
+			} else if g.presents > 0 {
 				if cur, alive := vk_window_presents(v, g.window_id); alive && cur < g.presents { continue }
 			}
 		}
@@ -919,6 +936,7 @@ vk_garbage_collect :: proc(v: ^Vk_State, all := false) {
 		vk_texture_free(v, &g.texture)
 		if g.view != 0 { vk.DestroyImageView(v.device, g.view, nil) }
 		if g.pipeline != 0 { vk.DestroyPipeline(v.device, g.pipeline, nil) }
+		if g.fence != 0 { vk.DestroyFence(v.device, g.fence, nil) }
 		unordered_remove(&v.garbage, i)
 	}
 	// (the retired swap chains: they wait for their presents too)

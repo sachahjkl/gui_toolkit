@@ -387,11 +387,10 @@ is_window_visible :: proc(w: ^Window) -> bool {
 	return !w.closed && w.show != .Hidden && w.show != .Minimized
 }
 
-// Whether the window cannot currently be seen on screen (hidden or minimized; Wayland compositor occlusion is
-// reported separately via frame_shown_pending). Offscreen windows are never occluded.
+// Linux desktop occlusion is not tracked via z-order walks (Wayland reports compositor occlusion via
+// frame_shown_pending, and unshown windows before their first show_window still render their first frame).
 is_window_occluded :: proc(w: ^Window) -> bool {
-	if w == nil || w.offscreen { return false }
-	return w.show == .Hidden || w.show == .Minimized
+	return false
 }
 
 // The native handles a renderer makes a Vulkan surface from (neutral; see Surface_Handles). An offscreen window has none.
