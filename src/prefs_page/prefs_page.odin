@@ -940,8 +940,9 @@ setting_line :: proc(p: ^Page, prefs: ^config.Prefs, o: Page_Options, name: stri
 	setting(p, prefs, o, name, ui.font_size())
 }
 
-// A preference's line: its title and its description, its control, a reset button while it is not at its default, a
-// carved line above it when a line of its group came before. Nothing when a search hides it; the page's title before its first match in a search.
+// A preference's line: its title (with its description in a hover tooltip), its control, a reset button while it is not
+// at its default, a carved line above it when a line of its group came before. Nothing when a search hides it; the page's
+// title before its first match in a search.
 @(private = "file")
 setting :: proc(p: ^Page, prefs: ^config.Prefs, o: Page_Options, name: string, em: f32) {
 	show, heading := config.search_shows(&p.search, prefs, name)
@@ -970,27 +971,7 @@ setting :: proc(p: ^Page, prefs: ^config.Prefs, o: Page_Options, name: string, e
 		under := false   // the control goes under the words (a wide choice, the program's own)
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
 		if ui.row(.Center, id = "###line") {
-			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
-			if ui.column(id = "###words") {
-				// (a search: its words lit in the title and the description)
-				query := ui.line_edit_string(&p.query)
-				title := config.title_of(e.def)
-				ui.next({width = ui.fill(), height = ui.px(em * 1.5), font_size = math.round(em * 0.92), text_pad = 0})
-				ui.matched_label("###t", title, ui.word_ranges(title, query))
-				// (a setting whose title says it all has no description: no empty line under it)
-				if note := note_of(e); note != "" {
-					if ui.tags("weak") {
-						ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
-						if ranges := ui.word_ranges(note, query); len(ranges) > 0 {
-							runs := make([dynamic]ui.Rich_Run, context.temp_allocator)
-							ui.match_runs(note, ranges, {}, &runs)
-							ui.rich_paragraph("###d", runs[:])
-						} else {
-							ui.paragraph(fmt.tprintf("%s###d", note))
-						}
-					}
-				}
-			}
+			setting_words(config.title_of(e.def), ui.line_edit_string(&p.query), note_of(e), lock_note_of(e), em)
 			ui.space(ui.CONTROL_GAP)
 			if !locked && differs_from_default(prefs, name) {
 				if reset_button(o, em) { reset(p, prefs, o, name) }
@@ -1054,15 +1035,46 @@ setting :: proc(p: ^Page, prefs: ^config.Prefs, o: Page_Options, name: string, e
 	}
 }
 
+// A setting row's left column: its title (with search matches lit), a delayed hover tooltip carrying its full
+// description, the description exposed to screen readers on the title box, and only the brief lock reason inline when
+// a policy or command-line flag disables the control.
+@(private)
+setting_words :: proc(title, query, tip, lock_note: string, em: f32) {
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
+	if ui.column(id = "###words") {
+		ui.next({width = ui.fill(), height = ui.px(em * 1.5), font_size = math.round(em * 0.92), text_pad = 0})
+		tb := ui.matched_label("###t", title, ui.word_ranges(title, query))
+		if tip != "" {
+			ui.a11y_default(tb, {description = tip})
+			if ui.hovered_box_for(tb) {
+				if ui.tooltip() { ui.tooltip_text(tip) }
+			}
+		}
+		if lock_note != "" {
+			if ui.tags("weak") {
+				ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
+				ui.paragraph(fmt.tprintf("%s###lock", lock_note))
+			}
+		}
+	}
+}
+
+// Brief inline reason when a setting is locked by policy or command line, else empty.
+@(private = "file")
+lock_note_of :: proc(e: ^config.Entry) -> string {
+	#partial switch e.source {
+	case .Command_Line: return i18n.tr("Set on the command line for this run.")
+	case .Policy:       return i18n.tr("Locked by a policy.")
+	}
+	return ""
+}
+
 // The description, and what the reader must know besides: a value the command line or a policy sets, a restart.
 @(private = "file")
 note_of :: proc(e: ^config.Entry) -> string {
 	parts := make([dynamic]string, context.temp_allocator)
-	append(&parts, config.description_of(e.def))
-	#partial switch e.source {
-	case .Command_Line: append(&parts, i18n.tr("Set on the command line for this run."))
-	case .Policy:       append(&parts, i18n.tr("Locked by a policy."))
-	}
+	if desc := config.description_of(e.def); desc != "" { append(&parts, desc) }
+	if reason := lock_note_of(e); reason != "" { append(&parts, reason) }
 	if e.def.restart { append(&parts, i18n.tr("Takes effect at the next start.")) }
 	return strings.join(parts[:], " ", context.temp_allocator)
 }

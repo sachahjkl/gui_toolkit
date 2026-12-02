@@ -1,0 +1,3 @@
+type: Changed
+
+**Settings descriptions in hover tooltips**: `prefs_page` now keeps setting rows to a single line with the setting name and its control, showing the setting description (and any restart note) in a wrapped hover tooltip after `Feel.tooltip_delay_ms` (and exposing it to screen readers via the title's accessibility description) instead of rendering it inline under every row. Locked settings still show only their brief policy or command-line lock reason inline, and search continues to match descriptions. Added `ui.hovered_box_for(b)` for delayed hover tooltips on non-clickable boxes and widened `ui.TOOLTIP_MAX_WIDTH_EM` to `28`.

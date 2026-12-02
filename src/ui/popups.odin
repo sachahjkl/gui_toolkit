@@ -69,7 +69,7 @@ import "../platform"
 @(private = "file") TOOLTIP_BELOW_EM :: Vec2{0.8, 1.4}
 TOOLTIP_ABOVE_EM :: 0.5
 // tooltip_text wraps its lines past this width.
-TOOLTIP_MAX_WIDTH_EM :: 24
+TOOLTIP_MAX_WIDTH_EM :: 28
 
 // A small weak title above a group of items (not an item: the keyboard skips it).
 menu_heading :: proc(text: string) {
@@ -1209,6 +1209,24 @@ hovered_for :: proc(sig: Signal) -> bool {
 	waited := s.time_ms - s.hover_since_ms
 	if waited >= delay { return true }
 	wake_within(s, max(1, int(delay - waited) + WAKE_MARGIN_MS))
+	return false
+}
+
+@(private = "file") BOX_TIP_SALT :: 0x7176
+
+// True once the pointer has rested on `b` (not covered by a floating layer, no button held) for Feel.tooltip_delay_ms,
+// asking the loop for a timed wake while waiting. For non-clickable boxes such as labels that hovered_for does not see.
+hovered_box_for :: proc(b: ^Box) -> bool {
+	s := gs()
+	if b == nil { return false }
+	key := key_from_u64(b.key, BOX_TIP_SALT)
+	if s.active_key[.Left] != 0 || !pointer_on(b) {
+		delete_key(&s.timers, key)
+		return false
+	}
+	if _, waiting := s.timers[key]; !waiting { timer_set(key, f64(s.feel.tooltip_delay_ms)) }
+	if timer_due(key) { return true }
+	if t, ok := s.timers[key]; ok { wake_within(s, max(1, int(t.next_ms - s.time_ms) + WAKE_MARGIN_MS)) }
 	return false
 }
 

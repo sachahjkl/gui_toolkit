@@ -181,9 +181,12 @@ What the program applies itself:
   (`SIDEBAR_FOLD_PREF`, `ui.side_fold_format`).
 - On the right, in what the sidebar leaves (never wider: a page's wide row wraps or scrolls in it, as in a dialog
   narrower than the page's natural width): the page's title, then a line per preference, in the order the program registered them: its title
-  (`config.title_of`) and its description (with "Locked by a policy", "Set on the command line for this run" or "Takes
-  effect at the next start" when it applies) on the left, its control on the right, a reset button while the user's
-  value differs from the default; a carved line between two lines of a group, none under the last.
+  (`config.title_of`) on the left, its control on the right, a reset button while the user's
+  value differs from the default; a carved line between two lines of a group, none under the last. Resting the pointer on
+  the setting title (`Feel.tooltip_delay_ms`) opens a wrapped tooltip with its description (plus "Locked by a policy.",
+  "Set on the command line for this run.", or "Takes effect at the next start." when applicable), and the same text is
+  exposed as the title's accessibility description. Only a locked setting (policy or command line) shows its brief lock
+  reason inline under the title so the disabled control explains itself.
 - The preferences of an inner group (`appearance.text` in Appearance) follow those of the page's own group, under the
   group's title (`config.group_title`). The advanced ones (`Def.advanced`) of the page come last, under **Advanced**,
   folded until a click (`ui.accordion`; the page keeps it open while it lives). The fold is only on a page that has
@@ -193,7 +196,7 @@ What the program applies itself:
   its title, in the weak text, that says it.
 - While a search is typed (title, name, description, tags or a group's title: `config.matches`): what matches in every
   page, the advanced ones too, under each page's title.
-- Nothing goes past the window or is cut: the descriptions wrap; a control that would leave its words less than 12 ems
+- Nothing goes past the window or is cut: description tooltips wrap; a control that would leave its words less than 12 ems
   goes under them, as wide as the line; the page scrolls.
 
 The controls come from the value, never from a name: one table, `control_of(def, choices, themes, custom) -> Control`,

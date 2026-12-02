@@ -519,8 +519,8 @@ a_setting_from_the_palette_goes_when_the_settings_close :: proc(t: ^testing.T) {
 	prefs_page.show(&app.page, &app.prefs, {pages = PAGES[:]}, "look.style")
 	app.closed = false
 	session.frames(s, 2)
-	testing.expect(t, session.find_text(s, "How surfaces are drawn.") != nil, "opened on the one chosen")
-	testing.expect(t, session.find_text(s, "Keep a cache of the responses.") == nil, "alone")
+	testing.expect(t, session.find(s, "set_look.style") != nil, "opened on the one chosen")
+	testing.expect(t, session.find(s, "set_net.cache") == nil, "alone")
 	app.closed = true
 	session.frames(s, 2)
 	prefs_page.focus_search(&app.page)
@@ -528,7 +528,7 @@ a_setting_from_the_palette_goes_when_the_settings_close :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	testing.expect_value(t, ui.line_edit_string(&app.page.query), "")
 	testing.expect_value(t, app.page.current, "")   // (the page the person had: the first)
-	testing.expect(t, session.find_text(s, "Keep a cache of the responses.") != nil, "the first page, whole")
+	testing.expect(t, session.find(s, "set_net.cache") != nil, "the first page, whole")
 
 	// (the person's own search: kept across a close)
 	session.type_text(s, "surfaces")
@@ -558,14 +558,18 @@ slice_has :: proc(xs: []string, x: string) -> bool {
 	return false
 }
 
-// A search lights its words in the titles and the descriptions: the description is drawn as runs then.
+// A search lights its words in the title (drawn as rich runs) and still matches words that appear only in the description.
 @(test)
 a_search_lights_its_words :: proc(t: ^testing.T) {
 	app: App
 	defer app_end(&app)
 	s := app_start(t, &app, "cache")
 	session.frames(s, 2)
-	testing.expect(t, session.find(s, "d") != nil, "its runs")
+	row := session.find(s, "set_net.cache")
+	if !testing.expect(t, row != nil, "matching row shows") { return }
+	title := session.find(s, "t", within = row)
+	testing.expect(t, title != nil && title.custom != nil && ui.box_text(title) == "Cache", "title drawn as rich runs for match highlight")
+	testing.expect(t, session.find(s, "d", within = row) == nil, "no inline description box")
 }
 
 // The program's version, at the bottom of the pages.
@@ -766,4 +770,118 @@ no_badge_with_nothing_to_do :: proc(t: ^testing.T) {
 	s := app_start(t, &app)
 	_ = s
 	testing.expect(t, prefs_page.update_badge(app.updater, nil, nil) == nil)
+}
+
+// Setting descriptions are shown in a delayed, wrapped hover tooltip over the setting title and exposed to screen readers,
+// never inline under the setting name. Settings without a description show no tooltip.
+@(test)
+description_shows_in_delayed_hover_tooltip_not_inline :: proc(t: ^testing.T) {
+	TIP_DEFS := [?]config.Def{
+		{
+			name = "net.long",
+			title = "Long description",
+			description = "A deliberately long setting description that wraps across multiple lines inside the hover tooltip rather than overflowing onto a single wide line.",
+			kind = .Bool,
+			default = {b = true},
+			restart = true,
+		},
+		{name = "net.bare", title = "Bare setting", description = "", kind = .Bool, default = {b = false}},
+	}
+	app: App
+	app.prefs = config.prefs_make()
+	config.register(&app.prefs, TIP_DEFS[:])
+	defer app_end(&app)
+	s := session.start(t, {size = {1200, 700}, build = app_build, user = &app})
+	delay := f64(ui.feel(s.state).tooltip_delay_ms)
+
+	long_row := session.find(s, "set_net.long")
+	bare_row := session.find(s, "set_net.bare")
+	if !testing.expect(t, long_row != nil && bare_row != nil, "both rows shown") { return }
+
+	// No inline description or restart text under the title.
+	testing.expect(t, session.find(s, "d", within = long_row) == nil, "no inline ###d box")
+	testing.expect(t, session.find(s, "lock", within = long_row) == nil, "unlocked setting has no ###lock box")
+	testing.expect(t, session.find_text(s, "deliberately long") == nil, "description not rendered inline")
+	testing.expect(t, session.find_text(s, "Takes effect at the next start.") == nil, "restart note not rendered inline")
+
+	long_title := session.find(s, "t", within = long_row)
+	bare_title := session.find(s, "t", within = bare_row)
+	if !testing.expect(t, long_title != nil && bare_title != nil, "both titles exist") { return }
+
+	// Accessibility description carries the full note on the title box.
+	want_tip := "A deliberately long setting description that wraps across multiple lines inside the hover tooltip rather than overflowing onto a single wide line. Takes effect at the next start."
+	if testing.expect(t, long_title.a11y != nil, "title has a11y metadata") {
+		testing.expect_value(t, long_title.a11y.description, want_tip)
+	}
+
+	// Hovering does NOT show the tooltip immediately (must wait Feel.tooltip_delay_ms).
+	session.move(s, session.center(long_title))
+	session.advance(s, delay * 0.5)
+	testing.expect(t, session.find(s, "tooltip_text") == nil, "no tooltip before tooltip_delay_ms")
+
+	// After resting past Feel.tooltip_delay_ms, the wrapped tooltip opens with the full note.
+	session.advance(s, delay)
+	session.frames(s, 2)
+	tip := session.find(s, "tooltip_text")
+	if !testing.expect(t, tip != nil, "tooltip opens after tooltip_delay_ms") { return }
+	testing.expect_value(t, ui.box_text(tip), want_tip)
+	em := ui.font_size()
+	tip_w := tip.rect.max.x - tip.rect.min.x
+	tip_h := tip.rect.max.y - tip.rect.min.y
+	testing.expectf(t, tip_w <= ui.TOOLTIP_MAX_WIDTH_EM * em + 2, "tooltip width %.1f clamped to %.1f", tip_w, ui.TOOLTIP_MAX_WIDTH_EM * em)
+	testing.expectf(t, tip_h > em * 2, "long tooltip wraps across multiple lines (h=%.1f, em=%.1f)", tip_h, em)
+
+	// Leaving hides the tooltip.
+	session.leave(s)
+	testing.expect(t, session.find(s, "tooltip_text") == nil, "tooltip closes when pointer leaves")
+
+	// Hovering a setting with an empty description never opens a tooltip.
+	session.move(s, session.center(bare_title))
+	session.advance(s, delay * 2)
+	testing.expect(t, session.find(s, "tooltip_text") == nil, "no tooltip when description is empty")
+}
+
+// Locked settings (policy or command line) show only their brief lock reason inline so the disabled control explains why,
+// while the hover tooltip carries the full description and lock reason.
+@(test)
+locked_setting_shows_brief_lock_reason_inline_only :: proc(t: ^testing.T) {
+	LOCK_DEFS := [?]config.Def{
+		{name = "net.pol", title = "Policy option", description = "Policy option detailed description.", kind = .Bool, default = {b = false}},
+		{name = "net.cli", title = "Flag option", description = "Command-line option detailed description.", kind = .Bool, default = {b = false}},
+	}
+	app: App
+	app.prefs = config.prefs_make()
+	config.register(&app.prefs, LOCK_DEFS[:])
+	_ = config.set_from_string(&app.prefs, "net.pol", "true", .Policy)
+	_ = config.set_from_string(&app.prefs, "net.cli", "true", .Command_Line)
+	defer app_end(&app)
+	s := session.start(t, {size = {1200, 700}, build = app_build, user = &app})
+	delay := f64(ui.feel(s.state).tooltip_delay_ms)
+
+	pol_row := session.find(s, "set_net.pol")
+	cli_row := session.find(s, "set_net.cli")
+	if !testing.expect(t, pol_row != nil && cli_row != nil, "both locked rows shown") { return }
+
+	// Brief lock reason is visible inline; the description itself is not.
+	testing.expect(t, session.find(s, "d", within = pol_row) == nil, "no ###d box on policy row")
+	pol_lock := session.find(s, "lock", within = pol_row)
+	cli_lock := session.find(s, "lock", within = cli_row)
+	if testing.expect(t, pol_lock != nil, "policy lock reason inline") {
+		testing.expect_value(t, ui.box_text(pol_lock), "Locked by a policy.")
+	}
+	if testing.expect(t, cli_lock != nil, "CLI lock reason inline") {
+		testing.expect_value(t, ui.box_text(cli_lock), "Set on the command line for this run.")
+	}
+	testing.expect(t, session.find_text(s, "detailed description") == nil, "descriptions stay out of inline rows")
+
+	// Hovering the locked setting's title shows the full description plus lock reason.
+	pol_title := session.find(s, "t", within = pol_row)
+	if !testing.expect(t, pol_title != nil, "policy title exists") { return }
+	session.move(s, session.center(pol_title))
+	session.advance(s, delay * 1.5)
+	session.frames(s, 2)
+	tip := session.find(s, "tooltip_text")
+	if testing.expect(t, tip != nil, "locked setting tooltip opens") {
+		testing.expect_value(t, ui.box_text(tip), "Policy option detailed description. Locked by a policy.")
+	}
 }

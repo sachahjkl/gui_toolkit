@@ -6,7 +6,6 @@ package tk_prefs_page
 // segmented choice.
 
 import "core:fmt"
-import "core:math"
 import i18n "../i18n"
 import "../ui"
 
@@ -46,15 +45,7 @@ panel_line :: proc(p: ^Page, o: Page_Options, edge: ui.View_Edge, em: f32) {
 		ui.space(ui.ROW_PAD)
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
 		if ui.row(.Center, id = "###line") {
-			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
-			if ui.column(id = "###words") {
-				ui.next({width = ui.fill(), height = ui.px(em * 1.5), font_size = math.round(em * 0.92), text_pad = 0})
-				ui.label(fmt.tprintf("%s###t", title))
-				if ui.tags("weak") {
-					ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
-					ui.paragraph(fmt.tprintf("%s###d", note))
-				}
-			}
+			setting_words(title, "", note, "", em)
 			ui.space(ui.CONTROL_GAP)
 			if chosen {
 				if reset_button(o, em) { ui.views_space_set_span(o.views, "", edge, nil) }
