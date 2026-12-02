@@ -47,12 +47,18 @@ codegen-units = 16
 
 # (a diagram takes milliseconds; the size of Mermaid's code is what every program that draws one pays)
 [profile.release.package.merman]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.merman-core]
-opt-level = "s"
+opt-level = "z"
+[profile.release.package.merman-model]
+opt-level = "z"
 [profile.release.package.merman-render]
-opt-level = "s"
+opt-level = "z"
+[profile.release.package.merman-markup]
+opt-level = "z"
+[profile.release.package.merman-theme-contract]
+opt-level = "z"
 [profile.release.package.dugong]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.gt_mermaid]
-opt-level = "s"
+opt-level = "z"

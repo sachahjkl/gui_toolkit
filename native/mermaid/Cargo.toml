@@ -15,10 +15,23 @@ crate-type = ["staticlib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
-merman = { version = "=0.11.0" }
+merman = { version = "=0.11.0", default-features = false, features = [
+    "svg",
+    "diagram-flowchart",
+    "diagram-sequence",
+    "diagram-class",
+    "diagram-state",
+    "diagram-er",
+    "diagram-gantt",
+    "diagram-pie",
+    "diagram-mindmap",
+    "diagram-timeline",
+    "diagram-git-graph",
+    "diagram-xychart",
+] }
 
 [profile.release]
-opt-level = "s"     # (a diagram takes milliseconds; the library's size is what every program pays)
+opt-level = "z"     # (a diagram takes milliseconds; the library's size is what every program pays)
 codegen-units = 1
 lto = "fat"
 debug = false
