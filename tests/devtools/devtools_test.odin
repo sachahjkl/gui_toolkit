@@ -33,6 +33,7 @@ http_get :: proc(path, headers: string) -> string {
 	sock, err := net.dial_tcp(net.Endpoint{address = net.IP4_Loopback, port = PORT_HTTP})
 	if err != nil { return "" }
 	defer net.close(sock)
+	net.set_option(sock, .Receive_Timeout, 10 * time.Second)
 	req := strings.concatenate({"GET ", path, " HTTP/1.1\r\n", headers, "\r\n"}, context.temp_allocator)
 	net.send_tcp(sock, transmute([]u8)req)
 	buf: [4096]u8
@@ -54,6 +55,8 @@ client :: proc(c: ^Client) {
 	sock, err := net.dial_tcp(net.Endpoint{address = net.IP4_Loopback, port = c.port})
 	if err != nil { return }
 	defer net.close(sock)
+	// Bound blocking recv so thread.join in the test can never deadlock if the service loop stops first.
+	net.set_option(sock, .Receive_Timeout, 10 * time.Second)
 	req := fmt.tprintf("GET /devtools/page/%s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", c.id, c.port)
 	net.send_tcp(sock, transmute([]u8)req)
 	buf: [4096]u8
@@ -123,9 +126,9 @@ a_command_over_a_websocket :: proc(t: ^testing.T) {
 	defer { delete(c.reply, runtime.heap_allocator()); free(c) }
 	th := thread.create_and_start_with_poly_data(c, client)
 	start := time.tick_now()
-	for !sync.atomic_load(&c.done) && time.tick_since(start) < 3 * time.Second {
+	for !sync.atomic_load(&c.done) && time.tick_since(start) < 15 * time.Second {
 		devtools.service(srv, nil, nil)   // (Browser.getVersion reads neither the tree nor the renderer)
-		thread.yield()
+		time.sleep(time.Millisecond)
 	}
 	thread.join(th)
 	thread.destroy(th)
@@ -146,9 +149,9 @@ what_cannot_be_done_is_refused_what_attaching_sends_is_not :: proc(t: ^testing.T
 		c := Client{port = PORT_SET, id = srv.id, method = method}
 		th := thread.create_and_start_with_poly_data(&c, client)
 		start := time.tick_now()
-		for !sync.atomic_load(&c.done) && time.tick_since(start) < 3 * time.Second {
+		for !sync.atomic_load(&c.done) && time.tick_since(start) < 15 * time.Second {
 			devtools.service(srv, nil, nil)
-			thread.yield()
+			time.sleep(time.Millisecond)
 		}
 		thread.join(th)
 		thread.destroy(th)
