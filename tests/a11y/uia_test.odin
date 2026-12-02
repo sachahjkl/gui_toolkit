@@ -10,6 +10,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
+import win "core:sys/windows"
 import "core:testing"
 import "core:thread"
 import "core:time"
@@ -23,6 +24,7 @@ _ :: testkit
 _ :: fmt
 _ :: strings
 _ :: sync
+_ :: win
 _ :: testing
 _ :: thread
 _ :: time
@@ -31,6 +33,12 @@ _ :: uia
 _ :: ui
 
 when #config(A11Y_ACCESSKIT, false) {
+
+foreign import user32_uia_test "system:User32.lib"
+@(default_calling_convention = "system", private = "file")
+foreign user32_uia_test {
+	SetFocus :: proc(hwnd: win.HWND) -> win.HWND ---
+}
 
 Uia_App :: struct {
 	using app: App,
@@ -215,6 +223,9 @@ read_by_ui_automation :: proc(t: ^testing.T) {
 	w := platform.open_window("a11y test", {700, 700})
 	if !testing.expect(t, w != nil, "a window") { return }
 	defer platform.destroy_window(w)
+	// Give the hidden window keyboard focus on its own thread without showing it, so AccessKit sees host focus
+	// regardless of desktop foreground lock or non-interactive session state.
+	SetFocus(w.hwnd)
 	sh := Uia_Shared{hwnd = rawptr(w.hwnd), allocator = context.allocator}
 	defer {
 		for s in sh.steps { delete(s) }

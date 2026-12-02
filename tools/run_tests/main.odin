@@ -201,7 +201,7 @@ STEPS := []Step{
 	{name = "chrome", oses = EVERYWHERE},
 	{name = "ui_robust", one = true},
 	{name = "a11y", one = true},
-	{name = "a11y_uia", path = "tests/a11y", one = true, defines = {"A11Y_ACCESSKIT=true"}, need = .Native_Lib, weight = 35, solo = true},
+	{name = "a11y_uia", path = "tests/a11y", one = true, defines = {"A11Y_ACCESSKIT=true"}, need = .Native_Lib, weight = 80, solo = true},
 	{name = "devtools"},
 	{name = "devtools_unit", path = "src/devtools"},
 	// the interface with real frames and input: testkit/session
