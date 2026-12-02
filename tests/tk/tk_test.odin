@@ -282,7 +282,8 @@ the_stamps_of_the_builds :: proc(t: ^testing.T) {
 
 	// parse_sha256_line accepts standard sha256sum output and bare uppercase/lowercase hashes, and rejects bad text
 	hex64 := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	got_sha, sha_ok := tk.parse_sha256_line(fmt.tprintf("%s  gt-native-linux-x64.tar.gz\n", strings.to_upper(hex64, context.temp_allocator)))
+	hex64_upper := "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+	got_sha, sha_ok := tk.parse_sha256_line(fmt.tprintf("%s  gt-native-linux-x64.tar.gz\n", hex64_upper))
 	testing.expect(t, sha_ok && got_sha == hex64)
 	_, bad_len := tk.parse_sha256_line("012345")
 	testing.expect(t, !bad_len)

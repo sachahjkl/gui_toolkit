@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import ascii "../../src/ascii"
 import toolbox "../../src/toolbox"
 @(require) import "core:time"   // (the build's timing is Windows')
 
@@ -87,7 +88,7 @@ native_profile :: proc(profile: string, fallback := "") -> string {
 parse_sha256_line :: proc(text: string) -> (sha: string, ok: bool) {
 	fields := strings.fields(strings.trim_space(text), context.temp_allocator)
 	if len(fields) == 0 || len(fields[0]) != 64 { return "", false }
-	out := strings.to_lower(fields[0], context.temp_allocator)
+	out := ascii.lower(fields[0], context.temp_allocator)
 	for b in transmute([]u8)out {
 		is_hex := (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
 		if !is_hex { return "", false }

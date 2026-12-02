@@ -398,6 +398,12 @@ main :: proc() {
 	}
 	began := time.tick_now()
 	all_results := make([dynamic]Result, 0, len(chosen))
+	// Run solo steps (e.g. Windows UIA focus tests) FIRST on the pristine hidden desktop before any other test opens a window.
+	if len(solo_steps) > 0 {
+		solo_pool := Pool{steps = solo_steps[:], results = make([]Result, len(solo_steps)), o = &o}
+		worker(&solo_pool)
+		for r in solo_pool.results { append(&all_results, r) }
+	}
 	if len(parallel_steps) > 0 {
 		pool := Pool{steps = parallel_steps[:], results = make([]Result, len(parallel_steps)), o = &o}
 		jobs := o.jobs > 0 ? o.jobs : clamp(os.get_processor_core_count() * 3 / 4, 1, MAX_JOBS)
@@ -405,11 +411,6 @@ main :: proc() {
 		for &w in workers { w = thread.create_and_start_with_poly_data(&pool, worker) }
 		for w in workers { thread.join(w) }
 		for r in pool.results { append(&all_results, r) }
-	}
-	if len(solo_steps) > 0 {
-		solo_pool := Pool{steps = solo_steps[:], results = make([]Result, len(solo_steps)), o = &o}
-		worker(&solo_pool)
-		for r in solo_pool.results { append(&all_results, r) }
 	}
 	failed, skipped := 0, 0
 	slice.sort_by(all_results[:], proc(a, b: Result) -> bool { return a.seconds > b.seconds })
