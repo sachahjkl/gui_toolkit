@@ -686,7 +686,7 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 		if s.one { append(&cmd, "-define:ODIN_TEST_THREADS=1") }
 		when ODIN_OS == .Linux {
 			if !s.one { append(&cmd, "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true") }
-			if s.text { append(&cmd, "-extra-linker-flags:-Wl,--allow-multiple-definition") }
+			if s.text { append(&cmd, toolbox.LINUX_LINK_FLAG) }
 		}
 	case .Build:
 		append(&cmd, "odin", "build", s.path, "-vet", fmt.tprintf("-out:%s", exe))

@@ -11,8 +11,9 @@ import "core:strings"
 import "../platform"
 
 // What a program of the toolkit links on Linux: the native text backend and a program's own Rust library (Project.crates) both
-// carry Rust's standard library, whose few unmangled symbols are the same code.
-LINUX_LINK      :: "-Wl,--allow-multiple-definition"
+// carry Rust's standard library, whose few unmangled symbols are the same code; --gc-sections drops unreferenced sections from
+// the all-features prebuilt libgt_native.a (matching MSVC /OPT:REF on Windows).
+LINUX_LINK      :: "-Wl,--allow-multiple-definition -Wl,--gc-sections"
 LINUX_LINK_FLAG :: "-extra-linker-flags:" + LINUX_LINK
 // Windows: the C runtime linked in, as Odin links its own (Link.static_vcruntime).
 WINDOWS_STATIC_VCRUNTIME :: "/NODEFAULTLIB:vcruntime.lib /DEFAULTLIB:libvcruntime.lib"

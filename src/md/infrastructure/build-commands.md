@@ -53,7 +53,8 @@ papier, classeur, inspecteur and cliche build as they did.
   a program that links a part inside its own Rust library). They go to `check` too, and to the check of another
   system, because a define changes what compiles. `linux_defines` stays for the defines of one system.
 - **`Project.link`**: what the linker gets. Odin keeps only the last `-extra-linker-flags`, so `linker_flag(p, target,
-  verb, release)` makes the one flag of a command from every source: Linux's `--allow-multiple-definition` (always),
+  verb, release)` makes the one flag of a command from every source: Linux's `--allow-multiple-definition` and
+  `--gc-sections` (always, stripping unused crates from the all-features prebuilt `libgt_native.a` to match MSVC `/OPT:REF`),
   Linux's `-s` in a release with `strip` (the symbol table is a quarter of the file, and a panic says its place from
   `#caller_location`), Windows' static C runtime with `static_vcruntime` (no `vcruntime140.dll` to ship). A flag that
   each source appended would lose all but one in silence. `check` links nothing and gets none.

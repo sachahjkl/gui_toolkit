@@ -397,8 +397,9 @@ returned, then `check` read freed lists and crashed).
   <collections> -vet`, the defines of the features, `defines`, on Windows `windows_flags`, on Linux `linux_defines`, the
   linker flag (`linker_flag`), then `extra`. `pkg` `""`: the program's. `release`: the command of a release build.
 - `linker_flag(p, target, verb, release)` is the one `-extra-linker-flags` of a command for `target` (`""`: none). Odin
-  keeps only the last such flag, so every source goes in this one: on Linux `LINUX_LINK` (the native text backend and
-  a program's own Rust library carry the same Rust standard library; `LINUX_LINK_FLAG` is its flag alone) and, in a release with
+  keeps only the last such flag, so every source goes in this one: on Linux `LINUX_LINK` (`--allow-multiple-definition` for
+  duplicate Rust standard library symbols and `--gc-sections` so unused crates in prebuilt `libgt_native.a` are stripped;
+  `LINUX_LINK_FLAG` is its flag alone) and, in a release with
   `link.strip`, `-s`; on Windows `WINDOWS_STATIC_VCRUNTIME` with `link.static_vcruntime` and `WINDOWS_FORCE_MULTIPLE` with `link.force_multiple`. `check` gets none.
 - `windows_flags(p, linked)` is what `build_windows` made, for a Windows odin command: the console launcher
   (`-define:GT_CONSOLE_LAUNCHER=<file>` and `GT_CONSOLE_LAUNCHER_MARK`: gt:desktop embeds it and writes it with the PATH

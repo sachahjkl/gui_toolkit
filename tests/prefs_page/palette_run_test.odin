@@ -666,10 +666,11 @@ shift_enter_goes_to_a_setting :: proc(t: ^testing.T) {
 		img := session.capture(s)
 		out := math.round(f32(line.font_size * ui.ACT_LIGHT_OUTSET))
 		y := int((line.rect.min.y + line.rect.max.y) / 2)
+		y_pad := int(line.rect.min.y) + 2   // inside ROW_PAD above the single-line title so we sample wash, not glyphs
 		ring := session.pixel(img, int(line.rect.min.x - out) + 1, y)
 		page := session.pixel(img, int(line.rect.min.x - out) - 12, y)
-		edge := session.pixel(img, int(line.rect.min.x) + 1, y)       // (the wash, not a ring: the same as further in)
-		further := session.pixel(img, int(line.rect.min.x) + 6, y)
+		edge := session.pixel(img, int(line.rect.min.x) + 1, y_pad)       // (the wash, not a ring: the same as further in)
+		further := session.pixel(img, int(line.rect.min.x) + 6, y_pad)
 		testing.expectf(t, !session.near(ring, page, 12), "the ring outside the line: %v against the page's %v", ring, page)
 		testing.expectf(t, session.near(edge, further, 6), "no ring on the line's own edge: %v against %v", edge, further)
 	}

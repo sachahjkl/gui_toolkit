@@ -266,7 +266,7 @@ export_and_import :: proc(t: ^testing.T) {
 	data, ok := fsx.read_all(json, context.temp_allocator)
 	testing.expect(t, ok && strings.contains(string(data), `"appearance.density": 0.8`), string(data))
 	prefs_page.export_to(&c.page, own, .Own)
-	session.wait_until(s, own, proc(s: ^session.Session, path: string) -> bool { return os.exists(path) }, "our own file")
+	session.wait_until(s, &c, proc(s: ^session.Session, c: ^Common) -> bool { return strings.has_prefix(c.page.note, "Exported") && strings.contains(c.page.note, "settings.txt") }, "our own file")
 	config.reset(&c.prefs, "appearance.density")
 	testing.expect_value(t, ui.density(s.state), f32(1))
 	prefs_page.import_from(&c.page, own)
