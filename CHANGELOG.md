@@ -5,6 +5,14 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.374.0] - 2026-12-02 21:22
+
+### Added
+- **Prebuilt `gt_native` release archives and Nix native package**: `flake.nix` now exports `packages.x86_64-linux.native` (pushed to `cache.froment.software`), releases publish verified `gt-native-windows-x64.zip` and `gt-native-linux-x64.tar.gz` (glibc 2.36) archives with `.sha256` and source `STAMP`, and `tk build_native` / `toolbox.build_native` resolve `GT_NATIVE_PREBUILT`, local `STAMP`, or the matching release archive before falling back to local Cargo builds (using non-LTO `profile.ci` for non-release builds; set `GT_NATIVE_BUILD_LOCAL=1` to force local compilation).
+
+### Changed
+- **Smaller Mermaid builds**: `gt_mermaid` now compiles only `merman`'s `svg` renderer and the 11 standard Mermaid diagram families (`flowchart`, `sequence`, `class`, `state`, `er`, `gantt`, `pie`, `mindmap`, `timeline`, `git-graph`, `xychart`) with `opt-level = "z"`, dropping the extra diagram families and Cytoscape/ELK layout engines to shrink `libgt_native.a` by ~15.8 MiB (-21%).
+
 ## [0.373.0] - 2026-12-02 14:28
 
 ### Added
@@ -5519,6 +5527,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.374.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.374.0
 [0.373.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.373.0
 [0.372.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.372.0
 [0.371.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.371.0
