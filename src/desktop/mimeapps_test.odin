@@ -47,3 +47,13 @@ mimeapps_added_line :: proc(t: ^testing.T) {
 	testing.expect_value(t, text, "[Default Applications]\ntext/plain=gedit.desktop\n[Added Associations]\ntext/plain=viewer.desktop;pad.desktop;\n")
 	testing.expect_value(t, mimeapps_default(text, "text/plain"), "gedit.desktop")
 }
+
+// Removing an id from [Removed Associations] keeps the other ids and drops the line when empty.
+@(test)
+mimeapps_removed_line :: proc(t: ^testing.T) {
+	person := "[Removed Associations]\ntext/plain=viewer.desktop;other.desktop;\n"
+	text := mimeapps_with_id(person, "[Removed Associations]", "text/plain", "viewer.desktop", false)
+	testing.expect_value(t, text, "[Removed Associations]\ntext/plain=other.desktop;\n")
+	empty := mimeapps_with_id(text, "[Removed Associations]", "text/plain", "other.desktop", false)
+	testing.expect_value(t, empty, "[Removed Associations]\n")
+}

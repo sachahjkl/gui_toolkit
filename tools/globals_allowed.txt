@@ -468,6 +468,7 @@ qr/qr.odin ECC_PER_BLOCK const  # a table of ISO/IEC 18004 (table 9)
 qr/qr.odin ECC_BLOCKS const  # a table of ISO/IEC 18004 (table 9)
 qr/qr_test.odin CAPACITY test
 render/api.odin renderer_ids process  # the renderers' ids, unique in the process (atomic)
+render/api.odin live_renderers process  # the ids of renderers not yet destroyed, so kept_release avoids freed pointers (locked: live_renderers.lock)
 render/api.odin render_trace.state process  # a switch of the environment, read once (atomic)
 render/trace.odin trace_from process  # the last trigger of the program's trace (atomic: a worker's note reads it)
 render/trace.odin trace_last process  # the last step of that trace (atomic)

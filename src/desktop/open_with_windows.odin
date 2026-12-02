@@ -152,11 +152,13 @@ handlers_for_file_native :: proc(path: string, allocator: runtime.Allocator) -> 
 }
 
 @(private)
-open_with_dialog_native :: proc(path: string) -> bool {
-	c := com_enter()
-	defer com_leave(c)
+open_with_dialog_native :: proc(path: string, owner: rawptr) -> bool {
+	// SHOpenWithDialog requires an STA apartment; bail out if this thread is already initialized as MTA.
+	hr := win.CoInitializeEx(nil, .APARTMENTTHREADED)
+	if hr < 0 { return false }
+	defer win.CoUninitialize()
 	info := Open_As_Info{file = wide(path), flags = OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_EXEC}
-	return SHOpenWithDialog(nil, &info) >= 0
+	return SHOpenWithDialog(win.HWND(owner), &info) >= 0
 }
 
 // Windows chooses in its own dialog (open_with_dialog): no list of every application, no default written here.
@@ -165,6 +167,9 @@ applications_native :: proc(allocator: runtime.Allocator) -> []Handler { return 
 
 @(private)
 set_default_handler_native :: proc(path, id: string) -> bool { return false }
+
+@(private)
+can_set_default_handler_native :: proc(path: string) -> bool { return false }
 
 @(private)
 open_with_native :: proc(path: string, id: string) -> bool {

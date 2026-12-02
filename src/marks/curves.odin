@@ -185,20 +185,21 @@ polyline_length :: proc(pts: []Vec) -> f32 {
 polyline_trim :: proc(pts: []Vec, from_start, from_end: f32, allocator := context.allocator) -> []Vec {
 	if len(pts) < 2 { return nil }
 	total := polyline_length(pts)
-	lo, hi := from_start, total - from_end
+	lo, hi := max(from_start, 0), total - max(from_end, 0)
+	if hi <= lo { return nil }
 	out := make([dynamic]Vec, 0, len(pts), allocator)
-	if hi <= lo { return out[:] }
 	at: f32
 	for i in 1 ..< len(pts) {
 		p, q := pts[i - 1], pts[i]
 		l := length(q - p)
 		next := at + l
-		if next >= lo && at <= hi && l > 0 {
+		// Strict bounds (next > lo && at < hi) avoid duplicating vertices when lo == next or at == hi.
+		if next > lo && at < hi && l > 0 {
 			if len(out) == 0 { append(&out, p + (q - p) * (max(lo - at, 0) / l)) }
 			if next <= hi { append(&out, q) } else { append(&out, p + (q - p) * ((hi - at) / l)) }
 		}
 		at = next
-		if at > hi { break }
+		if at >= hi { break }
 	}
 	return out[:]
 }

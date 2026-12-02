@@ -254,17 +254,24 @@ Swatch_Draw :: struct { c: Srgba }
 @(private = "file")
 swatch_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	d := (^Swatch_Draw)(user)
-	// (cut to the swatch's round corners: the checker under it, square, showed white at them)
 	rr := box_drawn_radius(gs(), b)
-	// (in sRGB values: a colour not opaque over the checkerboard as CSS shows it, as the bars show it)
-	layer, interp := srgb_layer(dc, b.rect)
-	if layer {
-		draw.push_clip_rounded(dc, b.rect, {rr, rr, rr, rr})
-		checker_draw(dc, b.rect, b.font_size)
+	if d.c.a < 1 {
+		// Translucent colour over checkerboard composites in sRGB so it matches CSS and the bars.
+		// (cut to the swatch's round corners: the checker under it, square, showed white at them)
+		layer, interp := srgb_layer(dc, b.rect)
+		if layer {
+			draw.push_clip_rounded(dc, b.rect, {rr, rr, rr, rr})
+			checker_draw(dc, b.rect, b.font_size)
+			draw.rect(dc, b.rect, draw.srgb(d.c.r, d.c.g, d.c.b, d.c.a), rr)
+			draw.pop_clip(dc)
+		}
+		srgb_layer_end(dc, interp)
+	} else {
+		// Opaque swatch performs no alpha compositing over the checkerboard: draw directly without an offscreen layer.
+		interp := draw.set_interpolation(dc, .Srgb)
 		draw.rect(dc, b.rect, draw.srgb(d.c.r, d.c.g, d.c.b, d.c.a), rr)
-		draw.pop_clip(dc)
+		draw.set_interpolation(dc, interp)
 	}
-	srgb_layer_end(dc, interp)
 }
 
 // `text` false: no format switch and no text field (a caller whose own field holds the colour's text). `look`: the

@@ -911,14 +911,17 @@ curved_and_freehand_arrows_are_kept_whole :: proc(t: ^testing.T) {
 	testing.expect(t, in_.shapes[0].bend != {} && len(in_.shapes[1].points) == len(m.doc.shapes[1].points))
 	testing.expect(t, raw_data(in_.shapes[1].points) != raw_data(m.doc.shapes[1].points))   // (a copy, not shared)
 	testing.expect_value(t, len(in_.shapes[0].curve), len(m.doc.shapes[0].curve))
-	// (all undone, all redone: the same shapes)
+	// (all undone, all redone: the same shapes; snapshots omit derived arrow curves and snapshot_restore rebuilds them)
+	orig_lens := make([]int, len(m.doc.shapes), context.temp_allocator)
+	for s, i in m.doc.shapes { orig_lens[i] = len(s.curve) }
 	before := snapshot_take(&m.doc)
 	defer snapshot_free(&before)
+	for s in before.shapes { testing.expect_value(t, len(s.curve), 0) }
 	for undo(&m) {}
 	testing.expect_value(t, len(m.doc.shapes), 0)
 	for redo(&m) {}
 	testing.expect(t, shapes_equal(before.shapes, m.doc.shapes[:]))
-	for s, i in m.doc.shapes { testing.expect_value(t, len(s.curve), len(before.shapes[i].curve)) }
+	for s, i in m.doc.shapes { testing.expect_value(t, len(s.curve), orig_lens[i]) }
 	// (a bent arrow differs from a straight one: the bend alone is an undo step)
 	testing.expect(t, select_all(&m))
 	testing.expect(t, duplicate(&m))
@@ -947,4 +950,36 @@ flatten_paints_a_bent_arrow :: proc(t: ^testing.T) {
 	testing.expect_value(t, pixel(out, 200, 100, 80), [4]u8{255, 255, 255, 255})      // (the chord's middle)
 	testing.expect_value(t, pixel(out, 200, 60, 80), [4]u8{255, 255, 255, 255})
 	testing.expect_value(t, pixel(out, 200, 173, 72), [4]u8{0xE5, 0x39, 0x35, 255})   // (the head, along the end tangent)
+}
+
+// polyline_trim must not duplicate vertices at segment boundaries (lo == next or at == hi) and must return nil when hi <= lo.
+@(test)
+polyline_trim_boundaries_and_empty :: proc(t: ^testing.T) {
+	pts := [?]Vec{{0, 0}, {10, 0}, {20, 0}, {30, 0}}
+
+	// lo == next (at vertex 10) and hi == 20 (at vertex 20): exact [{10,0}, {20,0}] with no duplicates.
+	mid := polyline_trim(pts[:], 10, 10, context.temp_allocator)
+	testing.expect_value(t, len(mid), 2)
+	if len(mid) == 2 {
+		testing.expect_value(t, mid[0], Vec{10, 0})
+		testing.expect_value(t, mid[1], Vec{20, 0})
+	}
+
+	// hi <= lo returns nil without allocating.
+	empty := polyline_trim(pts[:], 15, 15, context.temp_allocator)
+	testing.expect(t, empty == nil, "hi == lo returns nil")
+	over := polyline_trim(pts[:], 20, 20, context.temp_allocator)
+	testing.expect(t, over == nil, "hi < lo returns nil")
+
+	// Arrow with heads == .None bypasses polyline_trim and produces figures cleanly.
+	doc := Doc{size = {200, 100}, scale = 1}
+	sh := Shape{kind = .Arrow, a = {10, 50}, b = {110, 50}, style = {color = 0xff0000, width = 2, heads = .None}}
+	arrow_trace(&sh)
+	defer shape_free(&sh)
+	figs := make([dynamic]Figure, context.temp_allocator)
+	figures(&doc, &sh, &figs, context.temp_allocator)
+	testing.expect_value(t, len(figs), 1)
+	if len(figs) == 1 {
+		testing.expect_value(t, raw_data(figs[0].points), raw_data(sh.curve))
+	}
 }

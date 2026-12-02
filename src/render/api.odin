@@ -1,5 +1,6 @@
 package render
 
+import "base:runtime"
 import "core:fmt"
 import "core:os"
 @(require) import "core:strings"   // (Vulkan's adapter_info)
@@ -68,7 +69,7 @@ init :: proc(r: ^Renderer, surface: platform.Surface_Handles, size: [2]int, tran
 	} else {
 		ok = d3d_init(r, surface, size, transparent, space, under_children)
 	}
-	if ok { r.id = sync.atomic_add(&renderer_ids, 1) + 1; cpu_shadow_start(r) } else { init_release(r) }
+	if ok { r.id = renderer_live_alloc(); cpu_shadow_start(r) } else { init_release(r) }
 	return ok
 }
 
@@ -110,14 +111,50 @@ set_under_children :: proc(r: ^Renderer, on: bool) {
 
 @(private) renderer_ids: u64
 
+// Live renderer ids: kept_release checks this before dereferencing a stored ^Renderer that may have been freed.
+@(private = "file")
+Live_Renderers :: struct {
+	lock: sync.Mutex,
+	ids:  map[u64]bool,
+}
+
+@(private = "file") live_renderers: Live_Renderers
+
+@(private)
+renderer_live_alloc :: proc() -> u64 {
+	id := sync.atomic_add(&renderer_ids, 1) + 1
+	sync.mutex_guard(&live_renderers.lock)
+	if live_renderers.ids.allocator.procedure == nil {
+		live_renderers.ids = make(map[u64]bool, runtime.heap_allocator())
+	}
+	live_renderers.ids[id] = true
+	return id
+}
+
+@(private)
+renderer_live_remove :: proc(id: u64) {
+	if id == 0 { return }
+	sync.mutex_guard(&live_renderers.lock)
+	if live_renderers.ids != nil { delete_key(&live_renderers.ids, id) }
+}
+
+@(private)
+renderer_live :: proc(id: u64) -> bool {
+	if id == 0 { return false }
+	sync.mutex_guard(&live_renderers.lock)
+	return id in live_renderers.ids
+}
+
 // A number no other renderer of this process has had (a renderer destroyed and made again at the same address is another one):
 // what caches of GPU objects keyed by renderer compare, together with `device_generation` (a device recovered keeps the id and
 // loses its textures' contents).
 renderer_id :: proc(r: ^Renderer) -> u64 { return r.id }
 
 destroy :: proc(r: ^Renderer) {
+	renderer_live_remove(r.id)
 	cpu_stage_destroy(r)
 	when USE_VULKAN { vk_destroy(r) } else { d3d_destroy(r) }
+	r.id = 0
 	when DAMAGE_CHECK { damage_check_report() }
 }
 
@@ -129,7 +166,7 @@ init_offscreen :: proc(r: ^Renderer, size: [2]int, software := false, space := B
 	r.half_float_offscreen = half_float
 	ok: bool
 	when USE_VULKAN { ok = vk_init_offscreen(r, size, software, space) } else { ok = d3d_init_offscreen(r, size, software, space) }
-	if ok { r.id = sync.atomic_add(&renderer_ids, 1) + 1; cpu_shadow_start(r) } else { init_release(r) }
+	if ok { r.id = renderer_live_alloc(); cpu_shadow_start(r) } else { init_release(r) }
 	return ok
 }
 

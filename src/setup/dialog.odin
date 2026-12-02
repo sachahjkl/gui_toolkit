@@ -93,10 +93,11 @@ Event :: enum u8 {
 }
 
 // The program's mark beside its name (a texture of the program's renderer, and its size in pixels).
+// Single ownership: keep one owner for `pixels` and call `logo_destroy` only after no `Dialog` references it.
 Logo :: struct {
 	texture: render.Texture,
 	size:    [2]f32,
-	pixels:  ^Logo_Pixels,   // logo_make's: what a new device takes again (a copy of the Logo shares them)
+	pixels:  ^Logo_Pixels,   // logo_make's: what a new device takes again (single owner; freed by logo_destroy)
 }
 
 // A mark's decoded pixels and their texture, uploaded again after a new device (render.Kept_Texture).
@@ -157,13 +158,19 @@ set_vendor_mark :: proc(d: ^Dialog, mark: Maybe(Logo)) {
 }
 
 // A mark made from a PNG file's bytes (a program's #load) as a texture of `r`, `size` pixels on screen ({}: the
-// image's own). ok = false: the bytes are no PNG. logo_destroy frees it, before the window's renderer goes.
+// image's own). ok = false: the bytes are no PNG or the renderer refused the texture. logo_destroy frees it, after no
+// Dialog references it and before the window's renderer goes.
 logo_make :: proc(r: ^render.Renderer, file: []u8, size: [2]f32 = {}) -> (l: Logo, ok: bool) {
 	img := platform.clipboard_image_decode("image/png", file, context.temp_allocator) or_return
 	heap := runtime.heap_allocator()
 	p := new(Logo_Pixels, heap)
 	p.rgba, p.w, p.h = slice.clone(img.rgba, heap), img.size.x, img.size.y
 	l.texture = render.kept_texture(r, &p.kept, p.rgba, p.w, p.h)
+	if l.texture == 0 {
+		delete(p.rgba, heap)
+		free(p, heap)
+		return {}, false
+	}
 	l.pixels = p
 	l.size = size != {} ? size : {f32(img.size.x), f32(img.size.y)}
 	return l, true

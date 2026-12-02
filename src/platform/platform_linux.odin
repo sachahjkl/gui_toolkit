@@ -598,13 +598,18 @@ poll_events :: proc(w: ^Window, wait: bool, timeout_ms := 0) -> []Event {
 	if w.in_poll { return nil }
 	w.in_poll = true
 	pumping += 1
-	defer { w.in_poll = false; pumping -= 1 }
+	defer {
+		w.in_poll = false
+		pumping -= 1
+		if wait { wait_deadline_run() }
+	}
 
 	if !w.keep_events { drop_returned(w) }
 	w.keep_events = false
+	limit := wait ? wait_deadline_bound(timeout_ms) : timeout_ms
 
 	if w.offscreen {
-		if wait && len(w.events) == 0 && len(w.injected) == 0 { off_wait(w, timeout_ms) }
+		if wait && len(w.events) == 0 && len(w.injected) == 0 { off_wait(w, limit) }
 		// (notifications, portals: an offscreen window hears the buses its wait watched, as a shown one does)
 		dbus_pump()
 		a11y_pump(w)
@@ -614,8 +619,8 @@ poll_events :: proc(w: ^Window, wait: bool, timeout_ms := 0) -> []Event {
 	}
 
 	switch w.backend {
-	case .Wayland: wl_pump(w, wait, timeout_ms)
-	case .X11:     x11_pump(w, wait, timeout_ms)
+	case .Wayland: wl_pump(w, wait, limit)
+	case .X11:     x11_pump(w, wait, limit)
 	case .None:
 	}
 	a11y_pump(w)

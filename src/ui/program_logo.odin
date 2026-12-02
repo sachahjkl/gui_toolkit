@@ -71,11 +71,15 @@ logo_draw_in :: proc(s: ^State, dc: ^draw.Context, r: Rect, radius: f32) -> bool
 	if len(l.sizes) == 0 || dc == nil || dc.renderer == nil { return false }
 	want := max(r.max.x - r.min.x, r.max.y - r.min.y)
 	// (a picture within LOGO_NATIVE_SHARE of the box is drawn at its own pixels: resampled by a small factor with no
-	// mipmaps, 32 px drawn at 17 px or 16 px at 20 px, a logo blurs)
+	// mipmaps, 32 px drawn at 17 px or 16 px at 20 px, a logo blurs; pick the closest size within that share)
 	pick, native := -1, false
+	best_diff := max(f32)
 	for z, i in l.sizes {
 		if z.kept.refused { continue }
-		if abs(f32(max(z.side.x, z.side.y)) - want) <= want * LOGO_NATIVE_SHARE { pick, native = i, true; break }
+		diff := abs(f32(max(z.side.x, z.side.y)) - want)
+		if diff <= want * LOGO_NATIVE_SHARE && diff < best_diff {
+			pick, native, best_diff = i, true, diff
+		}
 	}
 	// (else the smallest picture that covers the box in pixels: a 256 px logo drawn at 24 px with no mipmaps shimmers)
 	if !native {

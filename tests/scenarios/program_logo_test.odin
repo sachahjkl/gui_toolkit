@@ -65,3 +65,32 @@ the_program_s_logo_is_drawn_once_decoded :: proc(t: ^testing.T) {
 	c := session.pixel(img, int(b.rect.min.x) + 20, int(b.rect.min.y) + 20)
 	testing.expectf(t, c.r > 200 && c.g < 60, "the 64 px picture drawn in the 40 px box: %v", c)
 }
+
+// Given multiple sizes within LOGO_NATIVE_SHARE (e.g. [16, 20, 32] for a 20 px box), ui.logo must pick the closest size (20),
+// not the first match (16).
+@(test)
+closest_native_logo_size_is_picked :: proc(t: ^testing.T) {
+	App3 :: struct { files: [3][]u8, set: bool }
+	app := App3{
+		files = {
+			logo_png(16, {1, 0, 0, 1}),   // red: within 25% of 20 (|16-20| = 4 <= 5), NOT closest
+			logo_png(20, {0, 1, 0, 1}),   // green: exact 20 px match
+			logo_png(32, {0, 0, 1, 1}),   // blue
+		},
+	}
+	s := session.start(t, {size = {200, 100}, user = &app, build = proc(s: ^session.Session) {
+		app := (^App3)(s.user)
+		if !app.set { ui.set_logo(s.state, app.files[:]); app.set = true }
+		ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
+		if ui.row(id = "###r") {
+			ui.space(10)
+			ui.logo("logo20", 20)
+		}
+	}})
+	b := session.get(s, "logo20")
+	session.wait_until(s, proc(s: ^session.Session) -> bool { return ui.logo_ready(s.state) }, "the logo decoded")
+	session.frames(s, 2)
+	img := session.capture(s)
+	c := session.pixel(img, int(b.rect.min.x) + 10, int(b.rect.min.y) + 10)
+	testing.expectf(t, c.g > 200 && c.r < 60 && c.b < 60, "exact 20 px green logo picked over 16 px red: %v", c)
+}

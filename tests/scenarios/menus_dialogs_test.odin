@@ -407,3 +407,84 @@ a_text_area_has_the_field_menu :: proc(t: ^testing.T) { unwatched.run(t, proc(t:
 	session.key(s, .Z, {.Ctrl})
 	testing.expect_value(t, ui.text_edit_string(&r.area), "one\ntwo")
 }) }
+
+// A flush splitter sitting behind a popup menu or modal dialog must never steal clicks through the overlay,
+// while still winning its grab band over adjacent panes when uncovered.
+@(test)
+flush_splitter_does_not_steal_clicks_through_overlays :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	Run :: struct {
+		left_w:         f32,
+		open_menu:      bool,
+		open_modal:     bool,
+		menu_clicked:   bool,
+		pane_b_clicked: bool,
+		split_pressed:  bool,
+	}
+	r := Run{left_w = 400}
+	s := session.start(t, {size = MD_WINDOW, user = &r, no_renderer = true, build = proc(s: ^session.Session) {
+		r := (^Run)(s.user)
+		// Place the flush splitter directly under s.root alongside the panes so overlays share its parent.
+		s.state.root.layout_axis = .X
+		ui.next({width = ui.px(r.left_w), height = ui.fill()})
+		_ = ui.button("###pane_a", "A")
+		sp := ui.splitter("###flush_split", .X, &r.left_w, 100, 700, {flush = true, thickness = 12})
+		if sp.pressed { r.split_pressed = true }
+		ui.next({width = ui.fill(), height = ui.fill()})
+		if ui.button("###pane_b", "B").clicked { r.pane_b_clicked = true }
+		if r.open_menu {
+			r.open_menu = false
+			ui.menu_open("cover_menu", ui.Vec2{360, 100})
+		}
+		if ui.menu("cover_menu", 120) {
+			if ui.menu_item("Overlay Item").clicked { r.menu_clicked = true }
+		}
+		if r.open_modal {
+			r.open_modal = false
+			ui.confirm_open("cover_modal", {title = "Overlay modal?", act = "Confirm"})
+		}
+		_ = ui.confirm_answer("cover_modal")
+	}})
+	session.frames(s, 2)
+	sp := session.find(s, "flush_split")
+	if !testing.expect(t, sp != nil, "flush splitter exists") { return }
+	testing.expect(t, sp.hit_outset > 0, "flush splitter has hit_outset")
+
+	// 1. Open popup menu directly over the splitter's x position and click on the menu item right over the splitter.
+	r.open_menu = true
+	session.frames(s, 3)
+	item := session.find_text(s, "Overlay Item")
+	if !testing.expect(t, item != nil, "menu item exists") { return }
+	over_menu := ui.Vec2{sp.rect.min.x, (item.rect.min.y + item.rect.max.y) * 0.5}
+	session.move(s, over_menu)
+	session.frame(s)
+	testing.expect(t, s.state.front_key != sp.key, "front_key over menu is not the splitter behind it")
+	session.click_at(s, over_menu)
+	session.frames(s, 2)
+	testing.expect(t, r.menu_clicked, "menu item received click over flush splitter")
+	testing.expect(t, !r.split_pressed, "flush splitter did not steal click through menu")
+
+	// 2. Open centered modal dialog directly over the splitter at x = 400 and click over the splitter's band.
+	r.open_modal = true
+	session.frames(s, 4)
+	confirm_btn := session.find_text(s, "Confirm")
+	testing.expect(t, confirm_btn != nil, "modal confirm button built")
+	over_modal := ui.Vec2{sp.rect.min.x, f32(MD_WINDOW.y) * 0.5}
+	session.move(s, over_modal)
+	session.frame(s)
+	testing.expect(t, s.state.front_key != sp.key, "front_key over modal is not the splitter behind it")
+	session.click_at(s, over_modal)
+	session.frames(s, 2)
+	testing.expect(t, !r.split_pressed, "flush splitter did not steal click through modal")
+	session.key(s, .Escape)
+	session.frames(s, 2)
+
+	// 3. With no overlay open, clicking 2px inside pane_b (within the splitter's grab band) still hits the splitter.
+	grab_pt := ui.Vec2{sp.rect.max.x + 2, f32(MD_WINDOW.y) * 0.5}
+	session.move(s, grab_pt)
+	session.frame(s)
+	testing.expect_value(t, s.state.front_key, sp.key)
+	session.click_at(s, grab_pt)
+	session.frames(s, 2)
+	testing.expect(t, r.split_pressed, "uncovered flush splitter still captures its grab band")
+	testing.expect(t, !r.pane_b_clicked, "adjacent pane_b did not steal splitter grab band")
+}) }

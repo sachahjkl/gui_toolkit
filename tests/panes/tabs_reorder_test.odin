@@ -62,15 +62,21 @@ stop :: proc(r: ^Tx) {
 }
 
 // The tabs' boxes as drawn in the last build, by index (their place for a screen reader: the tab lifted over the others
-// is last in the tree).
+// is last in the tabs container).
 @(private = "file")
 tabs_of :: proc(r: ^Tx) -> (out: [8]^ui.Box) {
+	walk :: proc(b: ^ui.Box, n: int, out: ^[8]^ui.Box) {
+		for c := b.first; c != nil; c = c.next {
+			if .Clickable in c.flags && c.a11y != nil && c.a11y.role == .Tab {
+				if i := c.a11y.position - 1; i >= 0 && i < n { out[i] = c }
+			} else {
+				walk(c, n, out)
+			}
+		}
+	}
 	v := ui.box_from_key(r.view)
 	if v == nil { return }
-	for c := v.first; c != nil; c = c.next {
-		if .Clickable not_in c.flags || c.a11y == nil { continue }
-		if i := c.a11y.position - 1; i >= 0 && i < r.n { out[i] = c }
-	}
+	walk(v, r.n, &out)
 	return
 }
 
@@ -267,4 +273,65 @@ tabs_reorder_edge_scroll :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.moved.from, 0)
 	testing.expect(t, r.moved.to >= 5, "let go among the last tabs")
 	testing.expect_value(t, r.labels[r.moved.to], "Alpha")
+}
+
+// Keyboard reorder must move .Focusable, s.focus_order, and a11y.selected in the same frame;
+// shrinking the tab count while a tab is lifted clears stale s.tab_lifted;
+// adding a tab mid-drag must still suppress click on release.
+@(test)
+tabs_reorder_keyboard_focus_a11y_stale_lifted_and_mid_drag_click :: proc(t: ^testing.T) {
+	r := new(Tx)
+	defer free(r)
+	start(r, {"One", "Two", "Six"})
+	defer stop(r)
+
+	// 1. Keyboard Ctrl+Shift+Right: .Focusable, focus_order, and a11y.selected must update on the move frame.
+	at := mid(tabs_of(r)[0])
+	press(r, at)
+	release(r, at)
+	build(r, {{kind = .Key_Press, key = .Right, mods = {.Ctrl, .Shift}}})
+	testing.expect_value(t, r.moved, ui.Tab_Move{0, 1})
+	testing.expect_value(t, r.sel, 1)
+	tabs := tabs_of(r)
+	testing.expect(t, .Focusable not_in tabs[0].flags, "old index no longer Focusable")
+	testing.expect(t, .Focusable in tabs[1].flags, "new index is Focusable")
+	testing.expect(t, tabs[0].a11y.selected == false && tabs[1].a11y.selected == true, "a11y.selected follows moved tab")
+	in_order := false
+	old_in_order := false
+	for e in r.s.focus_order {
+		if e.key == tabs[1].key { in_order = true }
+		if e.key == tabs[0].key { old_in_order = true }
+	}
+	testing.expect(t, in_order && !old_in_order, "focus_order updated to moved tab")
+
+	// 2. Stale s.tab_lifted cleared when the lifted tab is removed.
+	r.animated = true
+	tabs = tabs_of(r)
+	w := tabs[2].rect.max.x - tabs[2].rect.min.x
+	_ = drag(r, 2, -w * 0.6, let_go = false)
+	testing.expect_value(t, r.s.tab_lifted, tabs_of(r)[2].key)
+	// Shrink tab list so tab 2 is no longer built: end_build must clear s.tab_lifted.
+	r.n = 2
+	r.sel = 0
+	build(r)
+	testing.expect_value(t, r.s.tab_lifted, ui.Key(0))
+	build(r, {{kind = .Mouse_Release, pos = {0, 0}, button = .Left}})
+	r.animated = false
+
+	// 3. Mid-drag tab add forces !r.on, yet releasing over the dragged tab must NOT trigger a click.
+	r.labels[0], r.labels[1], r.labels[2] = "One", "Two", "Six"
+	r.n = 3
+	r.sel = 0
+	r.changes = 0
+	build(r)
+	build(r)
+	tab1_mid := mid(tabs_of(r)[1])
+	_ = drag(r, 1, 24, let_go = false)
+	// Add a 4th tab mid-drag (makes !r.on), keep holding one frame, then release directly over tab 1.
+	r.labels[3] = "Ten"
+	r.n = 4
+	move(r, tab1_mid)
+	release(r, tab1_mid)
+	testing.expect_value(t, r.changes, 0)
+	testing.expect_value(t, r.sel, 0)
 }

@@ -98,9 +98,10 @@ hue_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	r := b.rect
 	long := d.horizontal ? r.max.x - r.min.x : r.max.y - r.min.y
 	rr := box_drawn_radius(gs(), b)
-	layer, interp := srgb_layer(dc, r)
-	if layer { hue_bands(dc, r, long, rr, d.horizontal) }
-	srgb_layer_end(dc, interp)
+	// Opaque bands perform no alpha compositing; switch interpolation directly without an offscreen layer.
+	interp := draw.set_interpolation(dc, .Srgb)
+	hue_bands(dc, r, long, rr, d.horizontal)
+	draw.set_interpolation(dc, interp)
 	bar_marker(dc, r, d.hue, d.horizontal)
 }
 
@@ -273,16 +274,22 @@ color_bar_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 	d := (^Color_Bar_Draw)(user)
 	r := b.rect
 	rr := box_drawn_radius(gs(), b)
-	layer, interp := srgb_layer(dc, r)
-	if layer {
-		if d.checker {
+	grad := draw.Gradient{kind = .Linear, space = .Srgb, start = {0, 0}, end = {r.max.x - r.min.x, 0}, stops = d.stops}
+	if d.checker {
+		layer, interp := srgb_layer(dc, r)
+		if layer {
 			draw.push_clip_rounded(dc, r, {rr, rr, rr, rr})
 			checker_draw(dc, r, b.font_size)
 			draw.pop_clip(dc)
+			draw.gradient(dc, r, grad, {rr, rr, rr, rr})
 		}
-		draw.gradient(dc, r, {kind = .Linear, space = .Srgb, start = {0, 0}, end = {r.max.x - r.min.x, 0}, stops = d.stops}, {rr, rr, rr, rr})
+		srgb_layer_end(dc, interp)
+	} else {
+		// Opaque gradient needs no sRGB offscreen compositing layer.
+		interp := draw.set_interpolation(dc, .Srgb)
+		draw.gradient(dc, r, grad, {rr, rr, rr, rr})
+		draw.set_interpolation(dc, interp)
 	}
-	srgb_layer_end(dc, interp)
 	bar_marker(dc, r, d.t, true)
 }
 

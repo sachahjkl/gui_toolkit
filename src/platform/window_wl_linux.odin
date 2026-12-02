@@ -311,8 +311,9 @@ registry_global :: proc "c" (data: rawptr, registry: Wl_Proxy, name: u32, iface:
 	}
 	switch s {
 	case "wl_compositor":
-		// (no more than the library knows: an event it has no entry for ends the connection)
-		wlc.compositor = bind(name, wl.compositor_interface, min(WL_COMPOSITOR_VERSION, u32(max(wl.compositor_interface.version, 1))), version)
+		// Cap against both wl_compositor and wl_surface interface versions known to libwayland: an unknown event ends the connection.
+		lib_ver := u32(max(min(wl.compositor_interface.version, wl.surface_interface.version), 1))
+		wlc.compositor = bind(name, wl.compositor_interface, min(WL_COMPOSITOR_VERSION, lib_ver), version)
 	case "wl_shm":        wlc.shm = bind(name, wl.shm_interface, 1, version)
 	case "wl_output":
 		// (each one, for an overlay's choice of output; the first one gives the scale of the windows)
@@ -1000,8 +1001,10 @@ wl_open :: proc(w: ^Window, title: string, size: [2]int, transparent: bool) -> b
 // again (wl_hide destroyed them).
 @(private)
 wl_surface_make :: proc(w: ^Window, st: ^Wl_Window_State, role: bool) -> bool {
-	st.presented, st.output, st.buffer_scale_hint = false, 0, 0
+	// Reset scale_given on hide/show so wl_surface_enter and wl_surface_buffer_scale can update scale on the new output.
+	st.presented, st.output, st.buffer_scale_hint, st.scale_given = false, 0, 0, false
 	st.entered = {}
+	if !st.overlay { w.dpi_scale = wl_scale_guess(w, st) }
 	w.display_stale = true   // (a new surface is on no output until its enter)
 	st.surface = wl.proxy_marshal_flags(wlc.compositor, WL_COMPOSITOR_CREATE_SURFACE, wl.surface_interface, wl.proxy_get_version(wlc.compositor), 0, nil)
 	if st.surface == nil { return false }

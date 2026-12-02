@@ -643,3 +643,67 @@ device_loss_recovers :: proc(t: ^testing.T) {
 		testing.expect(t, pic.version == version, "replayed without recording")
 	}
 }
+
+// Recording at raster_scale in [0.9, 1.1] != 1 (e.g. 1.05) must not cause an infinite stale loop on unit replay;
+// .Atlas glyphs inside a translated slot must snap with the slot offset like .Hit; LCD pictures must go stale on rotation.
+@(test)
+slot_text_atlas_raster_scale_offset_and_lcd_rotation :: proc(t: ^testing.T) {
+	f: Fx
+	if !open(&f, .Srgb) { testing.fail_now(t, "no software device, or no font") }
+	defer close(&f)
+
+	// 1. raster_scale = 1.05 must not go stale on unit/translated replay.
+	pic: draw.Picture
+	defer draw.picture_destroy(&pic)
+	draw.picture_begin(&f.dc, &pic, 1.05)
+	draw.push_transform(&f.dc, draw.affine_translate({10, 20}))
+	draw.text(&f.dc, f.ui, 13, {4, 18}, draw.hex(0xffffffff), "Hello 105")
+	draw.pop_transform(&f.dc)
+	draw.picture_end(&f.dc)
+	testing.expect(t, !draw.picture_stale(&f.dc, &pic, draw.AFFINE_IDENTITY), "raster_scale 1.05 not stale on identity replay")
+	testing.expect(t, !draw.picture_stale(&f.dc, &pic, draw.affine_translate({5, 7})), "raster_scale 1.05 not stale on translated replay")
+
+	// 2. .Atlas glyph (color emoji) in a translated slot with fractional offset must snap consistently with direct drawing.
+	pic_atlas: draw.Picture
+	defer draw.picture_destroy(&pic_atlas)
+	draw_emoji :: proc(f: ^Fx) {
+		draw.push_transform(&f.dc, draw.affine_translate({10.4, 20.4}))
+		draw.text(&f.dc, f.ui, 14, {0.3, 14.3}, draw.hex(0xffffffff), "\U0001F600")
+		draw.pop_transform(&f.dc)
+	}
+	// Warm up direct drawing first so atlas page exists, then record and compare pixels.
+	draw.begin_frame(&f.dc, {N, N})
+	render.frame_begin(&f.r, {1, 1, 1, 1})
+	draw_emoji(&f)
+	draw.end_frame(&f.dc)
+	render.frame_end(&f.r)
+	direct := render.read_pixels(&f.r, context.temp_allocator)
+
+	draw.picture_begin(&f.dc, &pic_atlas)
+	draw_emoji(&f)
+	draw.picture_end(&f.dc)
+	draw.begin_frame(&f.dc, {N, N})
+	render.frame_begin(&f.r, {1, 1, 1, 1})
+	res := draw.replay(&f.dc, &pic_atlas, draw.AFFINE_IDENTITY)
+	draw.end_frame(&f.dc)
+	render.frame_end(&f.r)
+	replayed := render.read_pixels(&f.r, context.temp_allocator)
+	worst, count := diff(direct, replayed)
+	testing.expectf(t, res == .Drawn && worst == 0, ".Atlas slot offset matches direct drawing (%d bytes, worst %d)", count, worst)
+
+	// 3. Picture recorded with LCD subpixel text must go stale under a rotated replay so RGB stripes are never drawn sideways.
+	if render.text_subpixel_supported(&f.r, f.fonts.settings.text_renderer == .Slug) {
+		st := f.fonts.settings
+		st.subpixel_text = .Rgb
+		font.set_settings(&f.fonts, st)
+		pic_lcd: draw.Picture
+		defer draw.picture_destroy(&pic_lcd)
+		draw.picture_begin(&f.dc, &pic_lcd)
+		draw.push_transform(&f.dc, draw.affine_translate({8, 12}))
+		draw.text(&f.dc, f.ui, 13, {4, 18}, draw.hex(0x000000ff), "LCD text")
+		draw.pop_transform(&f.dc)
+		draw.picture_end(&f.dc)
+		testing.expect(t, !draw.picture_stale(&f.dc, &pic_lcd, draw.AFFINE_IDENTITY), "LCD picture valid on identity replay")
+		testing.expect(t, draw.picture_stale(&f.dc, &pic_lcd, draw.affine_around(draw.affine_rotate(0.25), {64, 64})), "LCD picture stale on rotated replay")
+	}
+}

@@ -239,15 +239,18 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 	stripes := c.fonts.settings.subpixel_text
 	lcd := stripes != .Off && render.text_subpixel_supported(c.renderer, slug)
 	lcd_bitmaps := lcd && !slug && baked && !capped
-	lcd_side: f32 = !lcd || !slug || !xf.simple ? 0 : (stripes == .Bgr ? -1 : 1)
 	// Small static text on the pixel grid in Slug mode draws from cached Gray coverage pages (KIND_GLYPH) rasterized with
 	// the exact Slug formula; large, zoomed, rotated, skewed, or animated-scale text stays Slug. On the grid: a translation
 	// at unit scale of the screen, or of a picture's space at its own scale. A picture's slot that only moves its text (a
 	// column, a scrolled box) is on the grid too: its text takes the path direct drawing takes, and the picture goes stale
 	// when the slot leaves the grid or comes back to it (picture_stale), so that both stay the same.
-	on_grid := on_pixel_grid(xf.m) && (c.rec == nil || c.raster_scale == 1)
+	unit_raster := abs(c.raster_scale - 1) <= PIXEL_GRID_SCALE_TOLERANCE
+	on_grid := on_pixel_grid(xf.m) && (c.rec == nil || unit_raster)
 	small := slug && size <= font.SLUG_ATLAS_MAX_PPEM && k == 1
-	if c.rec != nil && small { picture_note_grid(c, xf.gpu, on_grid) }
+	// Only record grid state at unit raster_scale: a picture recorded with raster_scale in [0.9, 1.1] != 1 has k == 1
+	// but intentionally skips the grid atlas and must not go stale on every unit-scale replay.
+	if c.rec != nil && small && unit_raster { picture_note_grid(c, xf.gpu, on_grid) }
+	lcd_side: f32 = !lcd || !slug || !(xf.simple || on_grid) ? 0 : (stripes == .Bgr ? -1 : 1)
 	use_slug_atlas := small && on_grid && !c.renderer.slug.failed && (!lcd || render.text_subpixel_supported(c.renderer, false))
 	// the text color as color glyphs with text-color layers are drawn in it (sRGB; the alpha is the image's tint)
 	enc :: #force_inline proc(v: f32) -> u8 { return u8(clamp(render.linear_to_srgb(clamp(v, 0, 1)) * 255 + 0.5, 0, 255)) }
@@ -278,7 +281,8 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 			reqs := make([]font.Glyph_Request, n, context.temp_allocator)
 			for g, i in glyphs {
 				if items[i].kind != .Atlas { continue }
-				lx := pos.x + g.x
+				// Snap with slot translation (+ o.x) so .Atlas aligns on the same pixel grid as .Hit.
+				lx := pos.x + o.x + g.x
 				sub := 0
 				pens[i], sub = font.subpixel(c.fonts, lx)
 				reqs[i] = {g.face, g.id, u8(sub), false}
@@ -303,7 +307,10 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 				if c.rec == nil && (dst[2] <= cl.min.x || dst[0] >= cl.max.x || dst[3] <= cl.min.y || dst[1] >= cl.max.y) { continue }
 				tex := glyph_texture(c, int(img.page))
 				if tex == 0 { continue }
-				if c.rec != nil { picture_note_page(c.rec, img) }
+				if c.rec != nil {
+					picture_note_page(c.rec, img)
+					if img.lcd { picture_note_lcd(c, xf.gpu) }
+				}
 				use_glyph_tex(c, tex, img.lcd)
 				append(&c.insts, render.Rect_Inst{
 					dst = dst - {home.x, home.y, home.x, home.y}, src = img.uv, colors = {col, col, col, col}, use_tex = render.KIND_GLYPH, soft = 1,
@@ -313,25 +320,31 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 				// (the frame's sample budget is spent: drawn from its outline this time, at the pen the atlas glyph has, so
 				// that a picture recorded now draws what direct drawing draws once the glyph is cached)
 				sg := items[i].slug
-				if c.rec != nil { picture_note_slug(c.rec, sg) }
+				if c.rec != nil {
+					picture_note_slug(c.rec, sg)
+					if lcd_side != 0 { picture_note_lcd(c, xf.gpu) }
+				}
 				ix, sub := font.subpixel(c.fonts, pos.x + o.x + g.x)
 				pen := ix + f32(sub) / f32(c.fonts.settings.subpixel_steps)
 				if xf.simple {
 					slug_inst(c, sg, pen, math.round(ly * sc + o.y), size * sc, col, 0, shape, size * sc, lcd_side)
 				} else {
-					slug_inst(c, sg, pen - o.x, math.round(ly + o.y) - o.y, size, col, gpu, shape, size)
+					slug_inst(c, sg, pen - o.x, math.round(ly + o.y) - o.y, size, col, gpu, shape, size, lcd_side)
 				}
 			case .Atlas:
 				if c.rec != nil && !noted { picture_note_text(c, xf.gpu, sf); noted = true }
 				img := imgs[i]
 				if img.page < 0 { glyph_missing(c, img, ready); continue }
 				x0 := pens[i] + img.offset.x
-				y0 := math.round(ly) + img.offset.y
-				dst := [4]f32{x0 * sc + o.x, y0 * sc + o.y, (x0 + img.size.x) * sc + o.x, (y0 + img.size.y) * sc + o.y}
+				y0 := math.round(ly + o.y) + img.offset.y
+				dst := [4]f32{x0, y0, x0 + img.size.x, y0 + img.size.y}
 				if c.rec == nil && (dst[2] <= cl.min.x || dst[0] >= cl.max.x || dst[3] <= cl.min.y || dst[1] >= cl.max.y) { continue }
 				tex := glyph_texture(c, int(img.page))
 				if tex == 0 { continue }
-				if c.rec != nil { picture_note_page(c.rec, img) }
+				if c.rec != nil {
+					picture_note_page(c.rec, img)
+					if img.lcd { picture_note_lcd(c, xf.gpu) }
+				}
 				if img.color {
 					r := Rect{{(dst[0] - o.x) / sc, (dst[1] - o.y) / sc}, {(dst[2] - o.x) / sc, (dst[3] - o.y) / sc}}
 					image_inst(c, tex, r, img.uv, {1, 1, 1, color.a}, {}, texture_flags(c, tex))
@@ -375,7 +388,10 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 			// whole pixel (of the screen when baked, else of the local space at the 1:1 scale) as the bitmaps' is.
 			if sg := slugs[i]; sg.kind != .Atlas {
 				if sg.kind == .Curves {
-					if c.rec != nil { picture_note_slug(c.rec, sg) }
+					if c.rec != nil {
+						picture_note_slug(c.rec, sg)
+						if xf.simple && lcd_side != 0 { picture_note_lcd(c, xf.gpu) }
+					}
 					if xf.simple {
 						oy := ly * sc + o.y
 						slug_inst(c, sg, lx * sc + o.x, math.round(oy), size * sc, col, 0, shape, size * sc, lcd_side)
@@ -423,7 +439,10 @@ glyph_run :: proc(c: ^Context, size: f32, pos: Vec2, color: Color, glyphs: []fon
 		}
 		tex := glyph_texture(c, int(img.page))
 		if tex == 0 { continue }
-		if c.rec != nil { picture_note_page(c.rec, img) }
+		if c.rec != nil {
+			picture_note_page(c.rec, img)
+			if img.lcd { picture_note_lcd(c, xf.gpu) }
+		}
 		if img.color {
 			// an image of the color page: image_inst applies the transform, so give it local units
 			r := Rect{{dst[0], dst[1]}, {dst[2], dst[3]}}

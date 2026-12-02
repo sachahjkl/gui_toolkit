@@ -13,6 +13,7 @@ import "core:testing"
 import exif "gt:exif"
 import image "gt:image"
 import "gt:png"
+import "gt:render"
 import "gt:testkit"
 import "gt:testkit/session"
 import "gt:ui"
@@ -324,4 +325,34 @@ a_turned_photo_and_a_drawing_make_their_thumbnails :: proc(t: ^testing.T) {
 		testing.expect_value(t, [4]u8{left[0], left[1], left[2], left[3]}, [4]u8{0, 255, 0, 255})
 		testing.expect_value(t, right[3], 0)
 	}
+}
+
+// A thumbnail texture uploaded on renderer r1 must not be sampled on a different renderer r2: thumb_draw clears the
+// cache and marks the drawn box's State (not global current) for another frame.
+@(test)
+thumb_draw_clears_cache_on_renderer_mismatch :: proc(t: ^testing.T) {
+	app := Thumbs_App{first = 0, last = 1}
+	ui.thumb_cache_init(&app.c, {asks = 1})
+	defer thumbs_destroy(&app)
+	s := session.start(t, {size = {200, 120}, build = thumbs_build, user = &app})
+	session.frame(s)
+	if !testing.expect_value(t, len(app.asked), 1) { return }
+	px := [16]u8{255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255}
+	ui.thumb_cache_answer(&app.c, app.asked[0].ticket, px[:], 2, 2)
+	// First rendered frame uploads the thumbnail texture on s.renderer.
+	session.frame(s)
+	k := ui.thumb_key("/pictures/f0.png", 100, 7)
+	th := app.c.entries[k]
+	if !testing.expect(t, th != nil && th.texture != 0, "thumbnail texture uploaded") { return }
+
+	// Point the entry's renderer at another renderer instance and redraw: thumb_draw must detect the mismatch,
+	// request a cache clear, and flag s.state.anim_busy without relying on global current.
+	other: render.Renderer
+	th.renderer = &other
+	s.state.anim_busy = false
+	session.frame(s)
+	testing.expect(t, app.c.clear_due, "cache clear queued on renderer mismatch")
+	testing.expect(t, s.state.anim_busy, "owning state flagged for redraw")
+	// Restore before cleanup so thumb_free destroys the texture on the real renderer.
+	th.renderer = s.renderer
 }

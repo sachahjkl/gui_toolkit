@@ -127,7 +127,7 @@ cpu_stage_begin :: proc(r: ^Renderer, w: ^platform.Window, surface: platform.Sur
 		r.corner_smoothing = 1
 		r.blur_sigma_limit = DEFAULT_BLUR_SIGMA_LIMIT
 		r.text = text_rendering_default(space)
-		r.id = sync.atomic_add(&renderer_ids, 1) + 1
+		r.id = renderer_live_alloc()
 		base.start_mark("render: CPU stage")
 		return true
 	}

@@ -7,6 +7,8 @@ import "core:time"
 // between two frames (the frame gate Idle). A program whose windows are all hidden waits on a window the toolkit does not
 // drive (a tray program's anchor): the host still gets its time this way, with no thread of its own.
 
+@(private = "file") WAIT_DEADLINES_MAX :: 32
+
 @(private)
 Wait_Deadline :: struct {
 	at:   time.Tick,
@@ -14,38 +16,97 @@ Wait_Deadline :: struct {
 	user: rawptr,
 }
 
-@(private = "file", thread_local) thread_deadline: Wait_Deadline
+@(private = "file")
+Wait_Deadlines :: struct {
+	items: [WAIT_DEADLINES_MAX]Wait_Deadline,
+	count: int,
+}
 
-// `call(user)` once this thread's waits have gone on `after_ms` from now (the one set before is replaced).
+@(private = "file", thread_local) thread_deadline: Wait_Deadlines
+
+// `call(user)` once this thread's waits have gone on `after_ms` from now. Keyed by `user`: replaces any prior
+// deadline for the same `user`, while keeping deadlines of other callers on this thread intact.
 wait_deadline_set :: proc(after_ms: int, call: proc(user: rawptr), user: rawptr) {
-	thread_deadline = {at = time.tick_add(time.tick_now(), time.Duration(max(after_ms, 0)) * time.Millisecond), call = call, user = user}
+	if call == nil {
+		wait_deadline_clear(user)
+		return
+	}
+	at := time.tick_add(time.tick_now(), time.Duration(max(after_ms, 0)) * time.Millisecond)
+	d := &thread_deadline
+	for i in 0 ..< d.count {
+		if d.items[i].user == user {
+			d.items[i] = {at = at, call = call, user = user}
+			return
+		}
+	}
+	if d.count < len(d.items) {
+		d.items[d.count] = {at = at, call = call, user = user}
+		d.count += 1
+	}
 }
 
-// The deadline set with `user` goes: its procedure will not be called. One set with another user stays.
+// The deadline set with `user` goes: its procedure will not be called. Deadlines of other users stay.
 wait_deadline_clear :: proc(user: rawptr) {
-	if thread_deadline.call != nil && thread_deadline.user == user { thread_deadline = {} }
+	d := &thread_deadline
+	for i in 0 ..< d.count {
+		if d.items[i].user == user {
+			d.count -= 1
+			d.items[i] = d.items[d.count]
+			d.items[d.count] = {}
+			return
+		}
+	}
 }
 
-// Whether a deadline is set on this thread.
-wait_deadline_pending :: proc() -> bool { return thread_deadline.call != nil }
+// Whether any deadline is set on this thread.
+wait_deadline_pending :: proc() -> bool { return thread_deadline.count > 0 }
 
-// A wait's time limit (0: none) bounded by the deadline: at least 1 ms, so a deadline just past is called by this wait.
+// A wait's time limit (0: none) bounded by the earliest deadline on this thread: at least 1 ms, so a deadline just
+// past is called by this wait. Returns `timeout_ms` unchanged while a frame is in progress (frame_gate != .Idle)
+// because wait_deadline_run cannot fire until .Idle, avoiding a 1 ms busy-spin.
 @(private)
 wait_deadline_bound :: proc(timeout_ms: int) -> int {
 	d := &thread_deadline
-	if d.call == nil { return timeout_ms }
-	left := int(time.duration_milliseconds(time.tick_diff(time.tick_now(), d.at)) + 0.999)
+	if d.count == 0 || frame_gate().stage != .Idle { return timeout_ms }
+	earliest := d.items[0].at
+	for i in 1 ..< d.count {
+		if time.tick_diff(d.items[i].at, earliest) > 0 { earliest = d.items[i].at }
+	}
+	left := int(time.duration_milliseconds(time.tick_diff(time.tick_now(), earliest)) + 0.999)
 	left = max(left, 1)
 	return timeout_ms > 0 ? min(timeout_ms, left) : left
 }
 
-// After a wait: the deadline's procedure, when it is past and no frame is under way.
+// After a wait: invokes every deadline whose time is past, when no frame is under way.
 @(private)
 wait_deadline_run :: proc() {
 	d := &thread_deadline
-	if d.call == nil || time.tick_diff(d.at, time.tick_now()) < 0 { return }
-	if frame_gate().stage != .Idle { return }
-	call, user := d.call, d.user
-	d^ = {}
-	call(user)
+	if d.count == 0 || frame_gate().stage != .Idle { return }
+	now := time.tick_now()
+	due: [WAIT_DEADLINES_MAX]Wait_Deadline
+	due_n := 0
+	for i := 0; i < d.count; {
+		if time.tick_diff(d.items[i].at, now) >= 0 {
+			due[due_n] = d.items[i]
+			due_n += 1
+			d.count -= 1
+			d.items[i] = d.items[d.count]
+			d.items[d.count] = {}
+		} else {
+			i += 1
+		}
+	}
+	for j in 0 ..< due_n {
+		if frame_gate().stage != .Idle {
+			// Put remaining due entries back so they run once the frame ends.
+			for k in j ..< due_n {
+				if d.count < len(d.items) {
+					d.items[d.count] = due[k]
+					d.count += 1
+				}
+			}
+			break
+		}
+		due[j].call(due[j].user)
+	}
 }

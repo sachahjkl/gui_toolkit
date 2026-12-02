@@ -31,22 +31,23 @@ Tabs_Reorder :: struct {
 @(private = "file")
 tabs_shift_key :: proc(k: Key) -> Key { return key_from_string(k, "###tab_shift") }
 
-// Before the tabs are built (in the strip's view): their places by the last layout, the tab held, its slot, Escape,
-// the edge scroll, and each tab's offset.
+// Before the tabs are built (in the tabs container inside `view`): their places by the last layout, the tab held, its
+// slot, Escape, the edge scroll, and each tab's offset.
 @(private)
-tabs_reorder_start :: proc(id: string, n: int) -> (r: Tabs_Reorder) {
+tabs_reorder_start :: proc(id: string, n: int, view: ^Box) -> (r: Tabs_Reorder) {
 	s := gs()
 	a := frame_allocator()
-	r.view, r.held = parent_box(), -1
+	items_box := parent_box()
+	r.view, r.held = view, -1
 	r.keys = make([]Key, n, a)
 	r.xs, r.ws, r.shift = make([]f32, n, a), make([]f32, n, a), make([]f32, n, a)
-	// (the key tab_box gives index i's box, before it is built: tabs_ex's id for it, under the view)
-	for i in 0 ..< n { r.keys[i] = key_from_string(r.view.key, fmt.tprintf("%s_%d", id, i)) }
+	// (the key tab_box gives index i's box, before it is built: tabs_ex's id for it, under the tabs container)
+	for i in 0 ..< n { r.keys[i] = key_from_string(items_box.key, fmt.tprintf("%s_%d", id, i)) }
 	r.on = n > 0
 	for k, i in r.keys {
 		b := s.boxes[k]
 		if b == nil || b.last_build + 1 != s.build_index { r.on = false; break }
-		r.xs[i], r.ws[i] = b.rel_pos.x, b.size.x
+		r.xs[i], r.ws[i] = items_box.rel_pos.x + b.rel_pos.x, b.size.x
 	}
 	if !r.on { return }
 	if n > 1 { r.gap = max(0, r.xs[1] - r.xs[0] - r.ws[0]) }
@@ -118,10 +119,19 @@ tabs_reorder_place :: proc(r: ^Tabs_Reorder, i: int, b: ^Box) {
 }
 
 // Tab `i`'s signal: a press that moves along the strip past the system's threshold starts its drag. Whether its
-// click is a click: a release that ends a drag is not one.
+// click is a click: a release that ends a drag is not one, even when `!r.on` (mid-drag tab add/remove).
 @(private)
-tabs_reorder_signal :: proc(r: ^Tabs_Reorder, i: int, sig: Signal) -> (click: bool) {
+tabs_reorder_signal :: proc(r: ^Tabs_Reorder, i: int, b: ^Box, sig: Signal) -> (click: bool) {
 	if r.held == i { return false }
+	if reorder_dragged(b.key) {
+		// Keep reorder_last alive while !r.on so a release on a later frame still suppresses the click.
+		if !r.on {
+			s := gs()
+			s.reorder_last = {item = b.key, build = s.build_index, cancelled = true}
+		}
+		return false
+	}
+	if _, _, ended := reorder_released(b.key); ended { return false }
 	if r.on && r.held < 0 && sig.dragging {
 		th := platform.drag_threshold(gs().window).x
 		reorder_begin(r.keys[i], reorder_moved(sig.drag_delta, .X, false), th, r.pointer - sig.drag_delta.x, r.xs[i])

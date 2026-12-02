@@ -211,6 +211,11 @@ hit_test :: proc(s: ^State, p: Vec2) -> Key {
 	return hit_test_box(s.root, p, s.root.rect)
 }
 
+@(private = "file")
+box_is_floating :: proc(b: ^Box) -> bool {
+	return .Floating_X in b.flags || .Floating_Y in b.flags
+}
+
 @(private)
 hit_test_box :: proc(b: ^Box, p: Vec2, clip: Rect) -> Key {
 	if !(p.x >= clip.min.x && p.x < clip.max.x && p.y >= clip.min.y && p.y < clip.max.y) { return 0 }
@@ -223,13 +228,28 @@ hit_test_box :: proc(b: ^Box, p: Vec2, clip: Rect) -> Key {
 	if .Clip in b.flags {
 		child_clip = Rect{{max(clip.min.x, b.rect.min.x), max(clip.min.y, b.rect.min.y)}, {min(clip.max.x, b.rect.max.x), min(clip.max.y, b.rect.max.y)}}
 	}
-	// (a handle grabbed wider than it is drawn, a flush splitter's hairline, takes its band over its siblings: the pane
-	// built after it, its header clickable to the edge, took the press a pixel off the line)
-	for c := b.last; c != nil; c = c.prev {
-		if c.hit_outset > 0 && .Clickable in c.flags && .Disabled not_in c.flags && box_contains(c, p) && draw.rect_contains(child_clip, p) { return c.key }
-	}
-	for c := b.last; c != nil; c = c.prev {
-		if k := hit_test_box(c, p, child_clip); k != 0 { return k }
+	// Walk children in reverse paint order. Floating siblings (modals, menus, popups, tooltips) always beat earlier
+	// flow siblings. Within each contiguous run of non-floating siblings, hit_outset > 0 handles (flush splitters)
+	// claim their grab band ahead of adjacent panes, recursing into their own children if any.
+	for c := b.last; c != nil; {
+		if box_is_floating(c) {
+			if k := hit_test_box(c, p, child_clip); k != 0 { return k }
+			c = c.prev
+			continue
+		}
+		run_end := c.prev
+		for run_end != nil && !box_is_floating(run_end) { run_end = run_end.prev }
+		for h := c; h != run_end; h = h.prev {
+			if h.hit_outset > 0 {
+				if k := hit_test_box(h, p, child_clip); k != 0 { return k }
+			}
+		}
+		for x := c; x != run_end; x = x.prev {
+			if x.hit_outset <= 0 {
+				if k := hit_test_box(x, p, child_clip); k != 0 { return k }
+			}
+		}
+		c = run_end
 	}
 	// (a cut text's ellipsis, over whatever holds it: text_reveal.odin)
 	if b.ellipsis != {} && .Draw_Text in b.flags && .Disabled not_in b.flags && draw.rect_contains(b.ellipsis, p) {
@@ -250,8 +270,26 @@ front_test_box :: proc(b: ^Box, p: Vec2, clip: Rect) -> Key {
 	if .Clip in b.flags {
 		child_clip = Rect{{max(clip.min.x, b.rect.min.x), max(clip.min.y, b.rect.min.y)}, {min(clip.max.x, b.rect.max.x), min(clip.max.y, b.rect.max.y)}}
 	}
-	for c := b.last; c != nil; c = c.prev {
-		if k := front_test_box(c, p, child_clip); k != 0 { return k }
+	// Mirror hit_test_box so front_key / pointer_on agree with hit testing for floating overlays and flush splitters.
+	for c := b.last; c != nil; {
+		if box_is_floating(c) {
+			if k := front_test_box(c, p, child_clip); k != 0 { return k }
+			c = c.prev
+			continue
+		}
+		run_end := c.prev
+		for run_end != nil && !box_is_floating(run_end) { run_end = run_end.prev }
+		for h := c; h != run_end; h = h.prev {
+			if h.hit_outset > 0 {
+				if k := front_test_box(h, p, child_clip); k != 0 { return k }
+			}
+		}
+		for x := c; x != run_end; x = x.prev {
+			if x.hit_outset <= 0 {
+				if k := front_test_box(x, p, child_clip); k != 0 { return k }
+			}
+		}
+		c = run_end
 	}
 	solid := .Clickable in b.flags || .Draw_Background in b.flags || .Plate in b.flags
 	if solid && box_contains(b, p) { return b.key }

@@ -334,3 +334,81 @@ wayland_first_buffer_scale_of_the_output_named :: proc(t: ^testing.T) {
 	c = run_fake_scale(t, {outputs = two, compositor_version = 4, enter = {2, 0, 0, 0}}, 2)
 	if testing.expect_value(t, c.opened, 2) { testing.expect_value(t, c.first[1], scaled(1.875)) }
 }
+
+// Hiding a window that received preferred_scale on output 1 (1x) and showing it again on output 2 (1.875x) must reset
+// st.scale_given in wl_surface_make so wl_surface_enter updates dpi_scale before the first buffer.
+@(test)
+wayland_hide_show_resets_scale_given :: proc(t: ^testing.T) {
+	if !wayland_lib().ok { return }
+	sync.mutex_guard(&env_lock)
+	path := fmt.tprintf("/tmp/gt_scale_res_%d", posix.getpid())
+	cpath := strings.clone_to_cstring(path, context.temp_allocator)
+	posix.unlink(cpath)
+	defer posix.unlink(cpath)
+
+	sock := posix.socket(.UNIX, .STREAM)
+	if !testing.expect(t, sock >= 0, "unix socket created") { return }
+	defer posix.close(sock)
+	addr: posix.sockaddr_un
+	addr.sun_family = .UNIX
+	copy(addr.sun_path[:], path)
+	if !testing.expect(t, posix.bind(sock, (^posix.sockaddr)(&addr), size_of(addr)) == .OK, "unix socket bound") { return }
+	if !testing.expect(t, posix.listen(sock, 2) == .OK, "unix socket listening") { return }
+
+	two := []Fake_Scale_Output{SCREEN_1440P, SCREEN_4K}
+	srv := Fake_Scale_Server{listener = sock, setup = {outputs = two, compositor_version = 4, enter = {1, 2, 0, 0}, preferred = 120}}
+	server := thread.create_and_start_with_data(&srv, fake_scale_server_proc)
+
+	old_wl := posix.getenv("WAYLAND_DISPLAY")
+	old_copy := old_wl != nil ? strings.clone(string(old_wl), context.temp_allocator) : ""
+	had_old := old_wl != nil
+	posix.setenv("WAYLAND_DISPLAY", cpath, true)
+	defer {
+		if had_old {
+			posix.setenv("WAYLAND_DISPLAY", strings.clone_to_cstring(old_copy, context.temp_allocator), true)
+		} else {
+			posix.unsetenv("WAYLAND_DISPLAY")
+		}
+	}
+
+	Res :: struct { first, reshow: [2]int, ok: bool }
+	res: Res
+	client := thread.create_and_start_with_data(&res, proc(data: rawptr) {
+		context.allocator = runtime.heap_allocator()
+		r := (^Res)(data)
+		w := open_window("scale_reshow", SCALE_LOGICAL)
+		if w != nil {
+			show_window(w)
+			r.first = w.size
+			st := wl_state(w)
+			wl.proxy_marshal_flags(st.surface, WL_SURFACE_ATTACH, nil, wl.proxy_get_version(st.surface), 0, nil, i32(0), i32(0))
+			wl.proxy_marshal_flags(st.surface, WL_SURFACE_COMMIT, nil, wl.proxy_get_version(st.surface), 0)
+			wl.display_roundtrip(wlc.display)   // receives preferred_scale = 120 -> sets st.scale_given = true
+			hide_window(w)
+			show_window(w)                      // recreates surface on output 2 (1.875x)
+			r.reshow = w.size
+			r.ok = true
+			destroy_window(w)
+		}
+		if wlc.display != nil {
+			wl.display_roundtrip(wlc.display)
+			wl.display_disconnect(wlc.display)
+			wlc.display = nil
+		}
+		wlc.link = .Lost
+		delete(wlc.windows)
+		delete(wlc.outputs)
+		delete(wlc.toplevels)
+		wlc = {}
+		mem.free_all(context.temp_allocator)
+	})
+	thread.join(client)
+	thread.destroy(client)
+	thread.join(server)
+	thread.destroy(server)
+
+	if testing.expect(t, res.ok, "window opened and reshown") {
+		testing.expect_value(t, res.first, scaled(1))
+		testing.expect_value(t, res.reshow, scaled(1.875))
+	}
+}

@@ -80,6 +80,7 @@ destroy :: proc(s: ^State) {
 	// end with VIEW_CANCELLED and their Views forget it)
 	file_pickers_destroy(s)
 	mark_dialog_destroy(s)
+	open_with_state_gone(s)
 	views_state_gone(s)
 	debug_hook_destroy(s)   // (after the views: its window's view is closed with them)
 	box_edits_clear(s)
@@ -449,6 +450,10 @@ end_build :: proc() {
 	strips_settle(s)    // (the views' offsets of the next build are known: the arrows they need)
 	a11y_end_build(s)   // (after the focus moved and the rects are final)
 
+	// Clear a lifted tab whose box was not built this frame (for example, tabs shrank or the strip unmounted).
+	if s.tab_lifted != 0 {
+		if b := s.boxes[s.tab_lifted]; b == nil || b.last_build != s.build_index { s.tab_lifted = 0 }
+	}
 	// drop boxes and animations that were not touched this build
 	dead := make([dynamic]Key, context.temp_allocator)
 	for k, b in s.boxes { if b.last_build != s.build_index { append(&dead, k) } }

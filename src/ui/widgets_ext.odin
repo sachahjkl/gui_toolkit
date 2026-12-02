@@ -1708,6 +1708,22 @@ Tabs_Result :: struct {
 	closed:        int,    // the tab a middle click asked to close; -1: none
 }
 
+// Moves the single Tab stop of a tab strip from `from_box` to `to_box`, keeping its position in `s.focus_order`.
+@(private = "file")
+move_tab_stop :: proc(from_box, to_box: ^Box) {
+	if from_box == nil || to_box == nil || from_box == to_box { return }
+	s := gs()
+	from_box.flags -= {.Focusable}
+	to_box.flags += {.Focusable}
+	for &e in s.focus_order {
+		if e.key == from_box.key {
+			e.key = to_box.key
+			return
+		}
+	}
+	append(&s.focus_order, Focus_Entry{key = to_box.key, modal = len(s.modal_stack) > 0 ? s.modal_stack[len(s.modal_stack) - 1].order : 0})
+}
+
 // ui.tabs in a style (o.style), with a tab's own content, a slot after the tabs, and the signals a program builds its
 // menus on: a right click, the Menu key or Shift+F10 on a tab (menu, menu_at), a middle click (closed), and, with
 // o.reorder, a tab dragged to another place (moved: tabs_reorder.odin). The surface its tabs frame: the tabs_over around
@@ -1732,80 +1748,85 @@ tabs_ex :: proc(id: string, labels: []string, icons: []string, selected: ^int, o
 	defer if o.compact { pop(&gs().style_stack) }
 	// (a Folder's line runs under its strip, its own or a tab_panel's frame: the arrows leave it showing)
 	if strip(id, {edge = lined ? px1() : 0}) {
-		a11y_default(parent_box(), {role = .Tab_List, orientation = .X})
+		view := parent_box()
+		a11y_default(view, {role = .Tab_List, orientation = .X})
 		// (a Folder: the row's bottom edge a line, out of which the chosen tab rises; compact, the line every style's; a
 		// tab_panel's frame draws its own. The other styles stand on what is under them: a line there was the double border)
-		if outer := parent_box().parent; outer != nil && !o.framed && lined {
+		if outer := view.parent; outer != nil && !o.framed && lined {
 			outer.custom, outer.custom_user = tab_line_draw, tab_strip_look({})
 		}
 		tab_strip_start()
-		rd: Tabs_Reorder
-		if o.reorder { rd = tabs_reorder_start(id, len(labels)) }
-		first_tab: ^Box
+		// Wrap tab boxes separately from ###tabs_after so box_raise stays within the tabs and never draws over "+" or
+		// moves past it in accessibility order.
+		next({width = children_sum(0), height = pct(1), axis = .X})
 		items := make([]^Box, len(labels), frame_allocator())
-		on_one := false
-		chosen := clamp(selected^, 0, len(labels) - 1)
-		for label, i in labels {
-			on := selected^ == i
-			b := tab_box(fmt.tprintf("%s_%d", id, i), on)
-			if on { strip_reveal(b) }
-			// (one Tab stop, the chosen tab: the arrows move along the row, choice_group_step)
-			if i != chosen { not_a_tab_stop(b) }
-			items[i] = b
-			if parent(b) { if tab_body() {
-				if !on { push_tags("weak") }
-				if o.content != nil {
-					o.content(o.user, {index = i, on = on, hot = b.hot_t > 0.5 || hot_within(b.key), box = b, label = label})
-				} else {
-					// (single side inset with text_pad = 0: no double padding eating room before words ellipsize)
-					pad := math.round(te * (dense_shown() ? 0.45 : 0.7))
-					spacer(px(pad))
-					if i < len(icons) { icon(icons[i], te * 1.3); spacer(px(math.round(te * 0.25))) }
-					next({width = tab_title_width(label, 0, 0), height = pct(1), text_pad = 0, font_size = te})
-					build_box({.Draw_Text}, label)
-					spacer(px(pad))
+		if parent(build_box({}, "###tabs_items")) {
+			rd: Tabs_Reorder
+			if o.reorder { rd = tabs_reorder_start(id, len(labels), view) }
+			on_one := false
+			chosen := clamp(selected^, 0, len(labels) - 1)
+			for label, i in labels {
+				on := selected^ == i
+				b := tab_box(fmt.tprintf("%s_%d", id, i), on)
+				if on { strip_reveal(b) }
+				// (one Tab stop, the chosen tab: the arrows move along the row, choice_group_step)
+				if i != chosen { not_a_tab_stop(b) }
+				items[i] = b
+				if parent(b) { if tab_body() {
+					if !on { push_tags("weak") }
+					if o.content != nil {
+						o.content(o.user, {index = i, on = on, hot = b.hot_t > 0.5 || hot_within(b.key), box = b, label = label})
+					} else {
+						// (single side inset with text_pad = 0: no double padding eating room before words ellipsize)
+						pad := math.round(te * (dense_shown() ? 0.45 : 0.7))
+						spacer(px(pad))
+						if i < len(icons) { icon(icons[i], te * 1.3); spacer(px(math.round(te * 0.25))) }
+						next({width = tab_title_width(label, 0, 0), height = pct(1), text_pad = 0, font_size = te})
+						build_box({.Draw_Text}, label)
+						spacer(px(pad))
+					}
+					if !on { pop_tags() }
+				} }
+				sig := signal(b)
+				if sig.focused { on_one = true }
+				clicked := sig.clicked
+				if o.reorder {
+					tabs_reorder_place(&rd, i, b)
+					clicked = tabs_reorder_signal(&rd, i, b, sig)
+					if sig.focused && res.moved.from < 0 {
+						if i > 0 && key_press(.Left, {.Ctrl, .Shift}) { res.moved = {i, i - 1} }
+						if i + 1 < len(labels) && key_press(.Right, {.Ctrl, .Shift}) { res.moved = {i, i + 1} }
+					}
 				}
-				if !on { pop_tags() }
-			} }
-			sig := signal(b)
-			if sig.focused { on_one = true }
-			clicked := sig.clicked
+				if clicked && !on { selected^ = i; res.changed = true }
+				if sig.right_clicked { res.menu, res.menu_at = i, mouse_pos() }
+				if sig.focused && (key_press(.Menu) || key_press(.F10, {.Shift})) { res.menu, res.menu_at, res.menu_keyboard = i, Vec2{b.rect.min.x, b.rect.max.y}, true }
+				if sig.middle_clicked { res.closed = i }
+				a11y_default(b, {role = .Tab, selected = on, position = i + 1, set_size = len(labels)})
+			}
 			if o.reorder {
-				tabs_reorder_place(&rd, i, b)
-				clicked = tabs_reorder_signal(&rd, i, sig)
-				if sig.focused && res.moved.from < 0 {
-					if i > 0 && key_press(.Left, {.Ctrl, .Shift}) { res.moved = {i, i - 1} }
-					if i + 1 < len(labels) && key_press(.Right, {.Ctrl, .Shift}) { res.moved = {i, i + 1} }
+				// (a key's move is applied once the tabs are built: their boxes are the focus's and the strip's)
+				if m := res.moved; m.from >= 0 {
+					res.moved = {-1, -1}
+					tabs_reorder_move(&rd, m.from, m.to, selected, items, &res)
+				}
+				tabs_reorder_end(&rd, selected, items, &res)
+				if res.moved.from >= 0 && len(items) > 0 {
+					next_chosen := clamp(selected^, 0, len(items) - 1)
+					move_tab_stop(items[chosen], items[next_chosen])
+					chosen = next_chosen
 				}
 			}
-			if clicked && !on { selected^ = i; res.changed = true }
-			if sig.right_clicked { res.menu, res.menu_at = i, mouse_pos() }
-			if sig.focused && (key_press(.Menu) || key_press(.F10, {.Shift})) { res.menu, res.menu_at, res.menu_keyboard = i, Vec2{b.rect.min.x, b.rect.max.y}, true }
-			if sig.middle_clicked { res.closed = i }
-			a11y_default(b, {role = .Tab, selected = on, position = i + 1, set_size = len(labels)})
-			if first_tab == nil { first_tab = b }
-		}
-		if o.reorder {
-			// (a key's move is applied once the tabs are built: their boxes are the focus's and the strip's)
-			if m := res.moved; m.from >= 0 {
-				res.moved = {-1, -1}
-				tabs_reorder_move(&rd, m.from, m.to, selected, items, &res)
+			if to := choice_group_step(on_one, chosen, len(labels), vertical = false); to >= 0 {
+				selected^, res.changed = to, true
+				move_tab_stop(items[chosen], items[to])
+				set_focus(items[to].key)
 			}
-			tabs_reorder_end(&rd, selected, items, &res)
-		}
-		if to := choice_group_step(on_one, chosen, len(labels), vertical = false); to >= 0 {
-			selected^, res.changed = to, true
-			items[chosen].flags -= {.Focusable}
-			items[to].flags += {.Focusable}
-			set_focus(items[to].key)
-		}
-		// (the tab clicked this frame is the selected one: the earlier tabs said otherwise)
-		if res.changed {
-			i := 0
-			for c := first_tab; c != nil && i < len(labels); c = c.next {
-				if c.a11y == nil || c.a11y.role != .Tab { continue }
-				c.a11y.selected = i == selected^
-				i += 1
+			// (the tab clicked or moved this frame is the selected one: the earlier tabs said otherwise)
+			if res.changed || res.moved.from >= 0 {
+				for c, i in items {
+					if c != nil && c.a11y != nil && c.a11y.role == .Tab { c.a11y.selected = i == selected^ }
+				}
 			}
 		}
 		if o.after != nil {

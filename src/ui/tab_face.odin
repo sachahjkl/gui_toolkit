@@ -85,10 +85,12 @@ tab_face :: proc(b: ^Box, on: bool, mark := Color{}) {
 	td^ = {on = on, radius = tab_radius(), foot = tab_foot(), em = font_size(), mark = mark, style = sc.style, ground = sf.ground, edge = sf.edge, accent = sc.accent, under = sc.under, compact = sc.compact}
 	b.custom, b.custom_user = tab_draw, td
 	b.ring_at = tab_ring   // (the focus goes round the shape a person sees, not the strip's height)
-	if b.parent != nil && .Clip in b.parent.flags {
+	for p := b.parent; p != nil; p = p.parent {
+		if .Clip not_in p.flags { continue }
 		// (a strip's view as wide as its tabs would cut a chosen Folder's feet, a track's ends: its clip lets them out)
-		if on && folder { b.parent.clip_overhang = max(b.parent.clip_overhang, td.foot) }
-		if sc.style == .Segmented { b.parent.clip_overhang = max(b.parent.clip_overhang, math.round(TAB_TRACK_PAD_PX * s.scale)) }
+		if on && folder { p.clip_overhang = max(p.clip_overhang, td.foot) }
+		if sc.style == .Segmented { p.clip_overhang = max(p.clip_overhang, math.round(TAB_TRACK_PAD_PX * s.scale)) }
+		break
 	}
 }
 

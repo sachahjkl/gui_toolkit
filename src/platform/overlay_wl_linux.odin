@@ -36,7 +36,12 @@ Xdg_Output_Listener :: struct {
 
 @(private) xdg_output_position :: proc "c" (data: rawptr, o: Wl_Proxy, x, y: i32) { (^Wl_Output_Info)(data).logical_pos = {x, y} }
 @(private) xdg_output_size :: proc "c" (data: rawptr, o: Wl_Proxy, w, h: i32) { (^Wl_Output_Info)(data).logical_size = {w, h} }
-@(private) xdg_output_done :: proc "c" (data: rawptr, o: Wl_Proxy) {}
+@(private)
+xdg_output_done :: proc "c" (data: rawptr, o: Wl_Proxy) {
+	// Compositors on zxdg_output_v1 v1/v2 signal completion here rather than via wl_output.done.
+	context = wl_ctx_real()
+	for w in wlc.windows { wl_scale_assume(w, wl_state(w)) }
+}
 @(private) xdg_output_name :: proc "c" (data: rawptr, o: Wl_Proxy, name: cstring) {
 	context = wl_ctx_real()
 	info := (^Wl_Output_Info)(data)

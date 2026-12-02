@@ -22,7 +22,10 @@ applications_native :: proc(allocator: runtime.Allocator) -> []Handler { return 
 set_default_handler_native :: proc(path, id: string) -> bool { return false }
 
 @(private)
-open_with_dialog_native :: proc(path: string) -> bool { return false }
+can_set_default_handler_native :: proc(path: string) -> bool { return false }
+
+@(private)
+open_with_dialog_native :: proc(path: string, owner: rawptr) -> bool { return false }
 
 @(private)
 handler_icon_native :: proc(icon: string, size: int, allocator: runtime.Allocator) -> (File_Icon, bool) { return {}, false }

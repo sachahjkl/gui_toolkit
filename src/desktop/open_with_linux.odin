@@ -154,6 +154,14 @@ applications_of :: proc(db: ^Mime_Database, allocator: runtime.Allocator) -> []H
 }
 
 @(private)
+can_set_default_handler_native :: proc(path: string) -> bool {
+	roots := xdg_roots()
+	sync.mutex_guard(&mime_cache.mutex)
+	mime := mime_of_file(mime_cache_get(&mime_cache, roots), path)
+	return mime != "" && mime != "application/octet-stream"
+}
+
+@(private)
 set_default_handler_native :: proc(path, id: string) -> bool {
 	roots := xdg_roots()
 	mime: string
@@ -161,19 +169,23 @@ set_default_handler_native :: proc(path, id: string) -> bool {
 		sync.mutex_guard(&mime_cache.mutex)
 		mime = strings.clone(mime_of_file(mime_cache_get(&mime_cache, roots), path), context.temp_allocator)
 	}
+	// Never hijack the fallback type for unknown binary files.
+	if mime == "" || mime == "application/octet-stream" { return false }
 	return default_write(roots, mime, id)
 }
 
-// Writes `id` as the default of `mime` in the person's mimeapps.list (the first configuration root), and among its added
-// associations: an application whose entry does not list the type becomes one of its handlers, and so its default
-// (mime_default takes an associated one only). Written in one rename: another program reads the file at any time.
+// Writes `id` as the default of `mime` in the person's mimeapps.list (the first configuration root), removes it from
+// [Removed Associations], and puts it among [Added Associations]: an application whose entry does not list the type
+// becomes one of its handlers, and so its default (mime_default takes an associated one only). Written in one rename:
+// another program reads the file at any time.
 @(private)
 default_write :: proc(roots: Xdg_Roots, mime, id: string) -> bool {
-	if len(roots.config) == 0 || mime == "" || id == "" { return false }
+	if len(roots.config) == 0 || mime == "" || mime == "application/octet-stream" || id == "" { return false }
 	path := strings.concatenate({roots.config[0], "/mimeapps.list"}, context.temp_allocator)
 	data, err := os.read_entire_file(path, context.temp_allocator)
 	if err != nil && os.exists(path) { return false }
-	text := mimeapps_with_id(string(data), "[Added Associations]", mime, id, true)
+	text := mimeapps_with_id(string(data), "[Removed Associations]", mime, id, false)
+	text = mimeapps_with_id(text, "[Added Associations]", mime, id, true)
 	text = mimeapps_with_default(text, mime, id, true)
 	if !ensure_dir(roots.config[0]) { return false }
 	return fsx.write_atomic(path, transmute([]byte)text)
@@ -181,7 +193,7 @@ default_write :: proc(roots: Xdg_Roots, mime, id: string) -> bool {
 
 // Linux has no dialog of its own: the toolkit's chooser lists applications().
 @(private)
-open_with_dialog_native :: proc(path: string) -> bool { return false }
+open_with_dialog_native :: proc(path: string, owner: rawptr) -> bool { return false }
 
 @(private)
 open_with_native :: proc(path: string, id: string) -> bool {

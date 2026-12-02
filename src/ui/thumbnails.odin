@@ -245,10 +245,15 @@ thumb_cache_frame :: proc(c: ^Thumb_Cache, ask: Thumb_Ask, user: rawptr) {
 // the entries go at the cache's next thumb_cache_get or thumb_cache_frame, or, when a card took one in this build, at
 // the first of a later build (after the draw of this frame, which may still read it).
 thumb_cache_clear :: proc(c: ^Thumb_Cache) {
+	thumb_cache_clear_for(c, current)
+}
+
+@(private = "file")
+thumb_cache_clear_for :: proc(c: ^Thumb_Cache, s: ^State) {
 	if !c.made { return }
 	c.clear_due, c.clear_waits, c.clear_frame = true, c.got, c.frame
 	// (a later build must come: the cards ask again in it)
-	if s := current; s != nil { s.anim_busy = true }
+	if s != nil { s.anim_busy = true }
 }
 
 // A clear asked, once no draw to come reads an entry: the Ready and Failed entries freed, their textures with them.
@@ -306,6 +311,7 @@ thumb_free :: proc(t: ^Thumb) {
 @(private = "file")
 Thumb_Draw :: struct {
 	t:      ^Thumb,
+	state:  ^State,
 	radius: f32,
 }
 
@@ -313,8 +319,8 @@ Thumb_Draw :: struct {
 // pixels only when they filled the side asked (a small picture keeps its size); `radius`: its corners.
 thumb_picture :: proc(id: string, t: ^Thumb, radius: f32 = 0) -> ^Box {
 	d := frame_new(Thumb_Draw)
-	d^ = {t, radius}
 	s := gs()
+	d^ = {t = t, state = s, radius = radius}
 	// (merged, never replaced: a place given in `next`, fixed_x and fixed_y, stays)
 	if !s.has_next || s.next_mod.width == nil { next_merge({width = fill()}) }
 	if s.next_mod.height == nil { next_merge({height = fill()}) }
@@ -341,10 +347,10 @@ thumb_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 		t.pixels = nil
 	}
 	if t.texture == 0 { return }
-	if t.renderer == dc.renderer && t.generation != dc.renderer.device_generation {
-		// (a new device, a recovery or the end of a rest, emptied the texture, and the pixels went once uploaded: every
-		// thumbnail is asked again, the cards keep their icons meanwhile)
-		if t.cache != nil { thumb_cache_clear(t.cache) }
+	// Never sample a texture belonging to another renderer or an older device generation; clear via the box's State
+	// rather than mutating global `current` inside a draw callback.
+	if dc.renderer == nil || t.renderer != dc.renderer || t.generation != dc.renderer.device_generation {
+		if t.cache != nil { thumb_cache_clear_for(t.cache, d.state) }
 		return
 	}
 	r := b.rect

@@ -146,7 +146,10 @@ flatten_input_make :: proc(m: ^Model, rgba: []u8, size: [2]int, allocator := con
 	context.allocator = allocator
 	in_ := Flatten_Input{rgba = rgba, size = size, scale = m.doc.scale, crop = m.doc.crop, has_crop = m.doc.has_crop, allocator = allocator}
 	in_.shapes = make([]Shape, len(m.doc.shapes))
-	for s, i in m.doc.shapes { in_.shapes[i] = shape_clone(s) }
+	for s, i in m.doc.shapes {
+		in_.shapes[i] = shape_clone(s)
+		if in_.shapes[i].kind == .Arrow { arrow_trace(&in_.shapes[i]) }
+	}
 	in_.texts = make([dynamic]Flatten_Text)
 	return in_
 }

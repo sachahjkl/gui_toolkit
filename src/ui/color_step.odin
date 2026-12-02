@@ -66,6 +66,7 @@ color_step_text :: proc(text: string, caret: int, delta: f64) -> (out: string, l
 // The value of `p` moved by `delta` units: an integer by at least 1, held in its range or wrapped round a hue's turn.
 @(private = "file")
 part_step :: proc(p: Color_Part, delta: f64) -> f64 {
+	if delta == 0 { return p.value }
 	d := delta * p.unit
 	if p.decimals == 0 {
 		d = math.round(d)
@@ -123,7 +124,7 @@ function_parts :: proc(text: string) -> (parts: [4]Color_Part, n: int, ok: bool)
 		index := slash ? 3 : n
 		if index != n { return }
 		p := part_kind(name, index, text[a:i]) or_return
-		p.lo, p.hi, p.end = a, a + number_end(text[a:i]), i
+		p.lo, p.hi, p.end = a, a + color_number_end(text[a:i]), i
 		if p.hi > p.lo { p.value, _ = strconv.parse_f64(text[p.lo:p.hi]) }
 		parts[n] = p
 		n += 1
@@ -131,15 +132,24 @@ function_parts :: proc(text: string) -> (parts: [4]Color_Part, n: int, ok: bool)
 	return parts, n, n >= 3
 }
 
-// The length of the number at the start of `s` (its sign, digits, point and exponent).
-@(private = "file")
-number_end :: proc(s: string) -> int {
+// The length of the number at the start of `s` (its sign, digits, point and optional signed exponent).
+@(private)
+color_number_end :: proc(s: string) -> int {
 	digit :: proc(c: u8) -> bool { return c >= '0' && c <= '9' }
 	e := 0
+	has_exp := false
 	for e < len(s) {
 		c := s[e]
 		if digit(c) || c == '.' || ((c == '-' || c == '+') && e == 0) { e += 1; continue }
-		if (c == 'e' || c == 'E') && e > 0 && e + 1 < len(s) && digit(s[e + 1]) { e += 1; continue }
+		if !has_exp && (c == 'e' || c == 'E') && e > 0 {
+			next := e + 1
+			if next < len(s) && (s[next] == '+' || s[next] == '-') { next += 1 }
+			if next < len(s) && digit(s[next]) {
+				has_exp = true
+				e = next + 1
+				continue
+			}
+		}
 		break
 	}
 	return e
@@ -148,7 +158,9 @@ number_end :: proc(s: string) -> int {
 // What a step does to the component `index` of the function `name`, written `token` (a number and its unit).
 @(private = "file")
 part_kind :: proc(name: string, index: int, token: string) -> (p: Color_Part, ok: bool) {
-	unit := ascii.lower(token[number_end(token):])
+	// CSS Color 4 "none" component: valid token with an empty numeric span so stepping skips it.
+	if ascii.lower(token) == "none" { return Color_Part{}, true }
+	unit := ascii.lower(token[color_number_end(token):])
 	percent := unit == "%"
 	if index == 3 { return percent ? PART_PERCENT : PART_ALPHA, true }
 	switch name {

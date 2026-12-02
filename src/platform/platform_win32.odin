@@ -626,14 +626,17 @@ poll_events :: proc(w: ^Window, wait: bool, timeout_ms := 0) -> []Event {
 	defer {
 		w.in_poll = false
 		pumping -= 1
+		if wait { wait_deadline_run() }
 	}
+
+	limit := wait ? wait_deadline_bound(timeout_ms) : timeout_ms
 
 	if w.offscreen {
 		// no message queue: injected events are the only input, handed out in order of arrival
 		if !w.keep_events { drop_returned(w) }
 		w.keep_events = false
 		if wait && len(w.events) == 0 && len(w.injected) == 0 {
-			win.WaitForSingleObject(w.off_event, timeout_ms > 0 ? u32(timeout_ms) : win.INFINITE)
+			win.WaitForSingleObject(w.off_event, limit > 0 ? u32(limit) : win.INFINITE)
 		}
 		win.WaitForSingleObject(w.off_event, 0)   // (the signal of what is taken here: the next wait is for what comes after)
 		notify_window_message(w)   // (no NOTIFY_MESSAGE without a queue: the notification thread signalled off_event)
@@ -646,9 +649,9 @@ poll_events :: proc(w: ^Window, wait: bool, timeout_ms := 0) -> []Event {
 	msg: win.MSG
 	if wait && len(w.events) == 0 && len(w.injected) == 0 && !win.PeekMessageW(&msg, nil, 0, 0, win.PM_NOREMOVE) {
 		// with a timeout, a timer message wakes the wait (caret blink, tooltip delay)
-		if timeout_ms > 0 { win.SetTimer(w.hwnd, 1, u32(timeout_ms), nil) }
+		if limit > 0 { win.SetTimer(w.hwnd, 1, u32(limit), nil) }
 		win.WaitMessage()
-		if timeout_ms > 0 { win.KillTimer(w.hwnd, 1) }
+		if limit > 0 { win.KillTimer(w.hwnd, 1) }
 	}
 	for win.PeekMessageW(&msg, nil, 0, 0, win.PM_REMOVE) {
 		if msg.message == win.WM_QUIT {

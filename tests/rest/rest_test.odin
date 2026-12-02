@@ -181,3 +181,78 @@ a_shown_window_keeps_its_device :: proc(t: ^testing.T) {
 	host.host_frame(h)
 	testing.expect(t, render.has_device(&sh.r), "the next frame wakes it")
 }
+
+// Kept_Texture must not touch a freed Renderer on kept_release or renderer switch, recreates when dimensions change,
+// and resets refused when the renderer or dimensions change.
+@(test)
+kept_texture_freed_renderer_resize_and_refused :: proc(t: ^testing.T) {
+	pixels4: [4 * 4 * 4]u8
+	for &b in pixels4 { b = 200 }
+	pixels8: [8 * 8 * 4]u8
+	for &b in pixels8 { b = 120 }
+
+	// 1. kept_release after the owning Renderer was destroyed and freed.
+	r1 := new(render.Renderer)
+	if !render.init_offscreen(r1, {64, 64}, software = true) {
+		free(r1)
+		testing.fail_now(t, "no software renderer for r1")
+	}
+	k: render.Kept_Texture
+	t1 := render.kept_texture(r1, &k, pixels4[:], 4, 4, mips = false)
+	testing.expect(t, t1 != 0, "upload on r1")
+	render.destroy(r1)
+	free(r1)
+	render.kept_release(&k)
+	testing.expect_value(t, k.texture, render.Texture(0))
+
+	// 2. Switching to a second renderer after the first was destroyed and freed.
+	r1b := new(render.Renderer)
+	if !render.init_offscreen(r1b, {64, 64}, software = true) {
+		free(r1b)
+		testing.fail_now(t, "no software renderer for r1b")
+	}
+	t1b := render.kept_texture(r1b, &k, pixels4[:], 4, 4, mips = false)
+	testing.expect(t, t1b != 0, "upload on r1b")
+	render.destroy(r1b)
+	free(r1b)
+
+	r2 := new(render.Renderer)
+	if !render.init_offscreen(r2, {64, 64}, software = true) {
+		free(r2)
+		testing.fail_now(t, "no software renderer for r2")
+	}
+	defer { render.kept_release(&k); render.destroy(r2); free(r2) }
+	t2 := render.kept_texture(r2, &k, pixels4[:], 4, 4, mips = false)
+	testing.expect(t, t2 != 0, "upload after switching from freed renderer")
+	testing.expect_value(t, render.texture_size(r2, t2), [2]int{4, 4})
+
+	// 3. Dimension change recreates the texture at the new size.
+	t3 := render.kept_texture(r2, &k, pixels8[:], 8, 8, mips = false)
+	testing.expect(t, t3 != 0, "recreate on resize")
+	testing.expect_value(t, render.texture_size(r2, t3), [2]int{8, 8})
+
+	// 4. refused resets when dimensions or renderer change.
+	k_ref: render.Kept_Texture
+	defer render.kept_release(&k_ref)
+	too_big := render.max_texture_size(r2) + 1
+	testing.expect_value(t, render.kept_texture(r2, &k_ref, pixels4[:], too_big, 4, mips = false), render.Texture(0))
+	testing.expect(t, k_ref.refused, "refused set on oversize request")
+	// Same renderer & dimensions stays refused; different dimensions resets refused and succeeds.
+	testing.expect_value(t, render.kept_texture(r2, &k_ref, pixels4[:], too_big, 4, mips = false), render.Texture(0))
+	t_ok := render.kept_texture(r2, &k_ref, pixels4[:], 4, 4, mips = false)
+	testing.expect(t, t_ok != 0 && !k_ref.refused, "refused cleared when dimensions change")
+
+	// Refused on r2, then switched to r3 resets refused even for the same dimensions.
+	k_ref2: render.Kept_Texture
+	defer render.kept_release(&k_ref2)
+	testing.expect_value(t, render.kept_texture(r2, &k_ref2, pixels4[:4], 4, 4, mips = false), render.Texture(0))
+	testing.expect(t, k_ref2.refused, "refused set on short pixel buffer")
+	r3 := new(render.Renderer)
+	if !render.init_offscreen(r3, {64, 64}, software = true) {
+		free(r3)
+		testing.fail_now(t, "no software renderer for r3")
+	}
+	defer { render.kept_release(&k_ref2); render.destroy(r3); free(r3) }
+	t_ok2 := render.kept_texture(r3, &k_ref2, pixels4[:], 4, 4, mips = false)
+	testing.expect(t, t_ok2 != 0 && !k_ref2.refused, "refused cleared when renderer changes")
+}

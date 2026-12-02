@@ -12,6 +12,7 @@ import "core:time"
 import base "gt:base"
 import desktop "gt:desktop"
 import i18n "gt:i18n"
+import "gt:png"
 import setup "gt:setup"
 import "gt:testkit/session"
 import "gt:ui"
@@ -648,4 +649,17 @@ the_installation_page_reads_and_watches_off_the_interface :: proc(t: ^testing.T)
 	testing.expect(t, sync.atomic_load(&sc.prepared) >= 2, "the options were made for the read and for the watch")
 	testing.expect_value(t, sync.atomic_load(&sc.on_interface), 0)
 	testing.expect_value(t, s.blocking, 0)
+}
+
+// logo_make must free its Logo_Pixels and return ({}, false) when the renderer refuses the texture (e.g. nil renderer).
+@(test)
+logo_make_returns_false_when_texture_refused :: proc(t: ^testing.T) {
+	px := [4 * 4 * 4]u8{}
+	for &b in px { b = 255 }
+	data := png.encode(px[:], 4, 4)
+	defer delete(data)
+	l, ok := setup.logo_make(nil, data)
+	testing.expect(t, !ok, "logo_make fails when texture is 0")
+	testing.expect_value(t, l.texture, 0)
+	testing.expect(t, l.pixels == nil, "logo_make frees Logo_Pixels on failure")
 }

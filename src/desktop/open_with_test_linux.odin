@@ -277,3 +277,27 @@ the_name_of_a_type :: proc(t: ^testing.T) {
 	testing.expect_value(t, type_name_of(&db, roots, "notes.txt", "pt-BR", context.temp_allocator), "documento de texto sem formatação")
 	testing.expect_value(t, type_name_of(&db, roots, "a.PNG", "fr", context.temp_allocator), "PNG image & more")   // (no French: English)
 }
+
+// default_write refuses application/octet-stream and strips the id from [Removed Associations] so a previously removed
+// handler becomes active and default again.
+@(test)
+default_write_refuses_octet_stream_and_clears_removed :: proc(t: ^testing.T) {
+	files := [?][2]string{
+		MIME_FILES[0], MIME_FILES[1],
+		{"sysdata/applications/editor.desktop", entry("Editor", "editor %f", "text/plain;")},
+		{"sysdata/applications/viewer.desktop", entry("Viewer", "viewer %f", "text/plain;")},
+		{"config/mimeapps.list", "[Removed Associations]\ntext/plain=viewer.desktop;\n"},
+	}
+	roots, base := roots_make(t, "default_write_removed", files[:])
+	defer os.remove_all(base)
+
+	// Unknown binary fallback must be rejected.
+	testing.expect(t, !default_write(roots, "application/octet-stream", "viewer.desktop"), "octet-stream refused")
+
+	// Before writing, viewer.desktop is blocked by [Removed Associations].
+	testing.expect_value(t, handler_ids(roots, "/x/a.txt"), "editor.desktop*")
+
+	// Setting viewer.desktop as default strips it from [Removed Associations], adds it, and makes it default.
+	testing.expect(t, default_write(roots, "text/plain", "viewer.desktop"), "default_write succeeded")
+	testing.expect_value(t, handler_ids(roots, "/x/a.txt"), "viewer.desktop*|editor.desktop")
+}

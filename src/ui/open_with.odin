@@ -26,10 +26,12 @@ import "core:math"
 import "core:path/filepath"
 import "core:strings"
 import "core:sync"
+import "core:thread"
 import base "../base"
 import desktop "../desktop"
 import i18n "../i18n"
 import lucide "../lucide"
+import platform "../platform"
 
 // The size the applications' icons are read at, in pixels (drawn at about the font's size: room for a zoom).
 OPEN_WITH_ICON_PX :: 32
@@ -75,8 +77,9 @@ Open_With :: struct {
 	shown:      [dynamic]int,         // the indices of `apps` the search keeps: made when the text or the list changes
 	sel:        int,                  // the row of `shown` the keyboard is on
 	reveal:     bool,                 // the keyboard moved: the list scrolls to `sel`
-	always:     bool,                 // "Always use for this type"
-	focus_due:  bool,                 // the search takes the keyboard at the next build
+	always:      bool,                 // "Always use for this type"
+	can_default: bool,                 // whether the file's type can store a default association
+	focus_due:   bool,                 // the search takes the keyboard at the next build
 
 	owner:    ^State,                 // where the chores answer
 	serial:   u64,                    // counts the asks: an older answer is dropped
@@ -260,10 +263,33 @@ open_with_run_free :: proc(r: ^Open_With_Run) {
 	free(r, heap)
 }
 
+// Detaches `ow` from its owner's chooser slot when active. Guarded by ow.choosing so destroying a State while `ow`
+// is idle never causes a dereference of a freed State in open_with_destroy or open_with_clear.
+@(private = "file")
+open_with_detach :: proc(ow: ^Open_With) {
+	if ow.choosing && ow.owner != nil && ow.owner.open_with_chooser == ow {
+		ow.owner.open_with_chooser = nil
+	}
+	ow.choosing = false
+	open_with_apps_clear(ow)
+}
+
+// Called by ui.destroy(s) so an Open_With outliving its State never dereferences the destroyed State.
+@(private)
+open_with_state_gone :: proc(s: ^State) {
+	if ow := s.open_with_chooser; ow != nil {
+		open_with_apps_clear(ow)
+		ow.choosing = false
+		ow.owner = nil
+		s.open_with_chooser = nil
+	}
+}
+
 // Back to Idle: the list, its icons and their textures go; a reading on its way answers nothing.
 @(private)
 open_with_clear :: proc(ow: ^Open_With) {
 	heap := runtime.heap_allocator()
+	open_with_detach(ow)
 	for &ic in ow.icons { menu_icon_release(&ic) }
 	delete(ow.icons, heap)
 	open_with_lists_free(ow.handlers, ow.pictures)
@@ -277,9 +303,6 @@ open_with_clear :: proc(ow: ^Open_With) {
 // Frees what `ow` holds; a reading or a run on its way answers nothing. The hooks stay.
 open_with_destroy :: proc(ow: ^Open_With) {
 	open_with_clear(ow)
-	open_with_apps_clear(ow)
-	ow.choosing = false
-	if ow.owner != nil && ow.owner.open_with_chooser == ow { ow.owner.open_with_chooser = nil }
 	line_edit_destroy(&ow.search)
 	delete(ow.shown)
 	ow.shown = nil
@@ -299,6 +322,9 @@ open_with_destroy :: proc(ow: ^Open_With) {
 Open_With_Apps :: struct {
 	link:            ^Open_With_Link,
 	serial:          u64,
+	path:            string,   // (heap)
+	check_default:   bool,
+	can_default:     bool,
 	applications_of: proc(allocator: runtime.Allocator) -> []desktop.Handler,
 	apps:            []desktop.Handler,   // (heap)
 }
@@ -313,6 +339,7 @@ Open_With_Default :: struct {
 @(private = "file")
 Open_With_Dialog :: struct {
 	path:   string,   // (heap)
+	owner:  rawptr,   // native window handle (HWND on Windows)
 	dialog: proc(path: string) -> bool,
 }
 
@@ -323,21 +350,29 @@ open_with_choose :: proc(ow: ^Open_With) {
 	if ow.owner == nil || ow.path == "" { return }
 	heap := runtime.heap_allocator()
 	if ow.dialog != nil || desktop.OPEN_WITH_DIALOG {
+		// Run the modal system dialog on a dedicated thread outside the shared chore pool so it never pins a worker
+		// and always owns a clean STA apartment.
 		d := new(Open_With_Dialog, heap)
-		d^ = {path = strings.clone(ow.path, heap), dialog = ow.dialog}
-		work :: proc(p: rawptr) {
+		owner_hwnd: rawptr
+		if ow.owner.window != nil { owner_hwnd = platform.native_surface_handles(ow.owner.window).hwnd }
+		d^ = {path = strings.clone(ow.path, heap), owner = owner_hwnd, dialog = ow.dialog}
+		run :: proc(p: rawptr) {
 			d := (^Open_With_Dialog)(p)
+			defer open_with_dialog_free(d)
 			// (closed without a choice is no failure: nothing to say)
-			_ = d.dialog != nil ? d.dialog(d.path) : desktop.open_with_dialog(d.path)
+			_ = d.dialog != nil ? d.dialog(d.path) : desktop.open_with_dialog(d.path, d.owner)
 		}
-		done :: proc(p: rawptr, _: u64) { open_with_dialog_free((^Open_With_Dialog)(p)) }
-		lost :: proc(p: rawptr) { open_with_dialog_free((^Open_With_Dialog)(p)) }
-		task(ow.owner, work, done, d, lost)
+		if thread.create_and_start_with_data(d, run, self_cleanup = true) == nil { open_with_dialog_free(d) }
 		return
+	}
+	if prev := ow.owner.open_with_chooser; prev != nil && prev != ow {
+		prev.choosing = false
+		open_with_apps_clear(prev)
 	}
 	open_with_apps_clear(ow)
 	line_edit_clear(&ow.search)
 	ow.choosing, ow.focus_due, ow.always, ow.sel = true, true, false, 0
+	ow.can_default = ow.set_default != nil
 	ow.owner.open_with_chooser = ow   // (one chooser a window: a modal dialog)
 	ow.apps_state = .Reading
 	ow.apps_serial += 1
@@ -347,17 +382,25 @@ open_with_choose :: proc(ow: ^Open_With) {
 	}
 	sync.atomic_add(&ow.link.refs, 1)
 	j := new(Open_With_Apps, heap)
-	j^ = {link = ow.link, serial = ow.apps_serial, applications_of = ow.applications_of}
+	j^ = {
+		link            = ow.link,
+		serial          = ow.apps_serial,
+		path            = strings.clone(ow.path, heap),
+		check_default   = ow.set_default == nil && !desktop.OPEN_WITH_DIALOG,
+		applications_of = ow.applications_of,
+	}
 	work :: proc(p: rawptr) {
 		j := (^Open_With_Apps)(p)
 		heap := runtime.heap_allocator()
 		j.apps = j.applications_of != nil ? j.applications_of(heap) : desktop.applications(heap)
+		if j.check_default { j.can_default = desktop.can_set_default_handler(j.path) }
 	}
 	done :: proc(p: rawptr, _: u64) {
 		j := (^Open_With_Apps)(p)
 		ow := j.link.ow
 		if ow != nil && ow.apps_serial == j.serial && ow.apps_state == .Reading {
 			ow.apps, j.apps = j.apps, nil
+			if j.check_default { ow.can_default = j.can_default }
 			ow.apps_state = .Ready
 			open_with_filter(ow)
 		}
@@ -378,6 +421,7 @@ open_with_dialog_free :: proc(d: ^Open_With_Dialog) {
 open_with_apps_free :: proc(j: ^Open_With_Apps) {
 	heap := runtime.heap_allocator()
 	if j.apps != nil { desktop.handlers_destroy(j.apps, heap) }
+	delete(j.path, heap)
 	open_with_link_release(j.link)
 	free(j, heap)
 }
@@ -486,10 +530,12 @@ open_with_chooser :: proc(ow: ^Open_With) -> (chosen: bool) {
 					}
 				}
 			}
-			// (Windows keeps the choice in its own dialog: the box is where the toolkit writes it)
-			if ow.set_default != nil || !desktop.OPEN_WITH_DIALOG {
+			// (Windows keeps the choice in its own dialog; on Linux, hide it when the file has no specific MIME type)
+			if ow.set_default != nil || (!desktop.OPEN_WITH_DIALOG && ow.can_default) {
 				space(SPACE_3)
 				_ = checkbox("###owc_always", i18n.tr("Always use for this type"), &ow.always)
+			} else {
+				ow.always = false
 			}
 		}
 		if dialog_buttons("owc_buttons") {

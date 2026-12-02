@@ -265,8 +265,7 @@ hex_parse :: proc(h: string) -> (c: Srgba, style: Color_Style, ok: bool) {
 @(private = "file")
 number_of :: proc(s: string) -> (v: f64, unit: string, ok: bool) {
 	if s == "none" { return 0, "", true }
-	end := 0
-	for end < len(s) && (s[end] == '-' || s[end] == '+' || s[end] == '.' || (s[end] >= '0' && s[end] <= '9') || (end > 0 && (s[end] == 'e') && end + 1 < len(s) && s[end + 1] >= '0' && s[end + 1] <= '9')) { end += 1 }
+	end := color_number_end(s)
 	if end == 0 { return }
 	v, ok = strconv.parse_f64(s[:end])
 	return v, s[end:], ok

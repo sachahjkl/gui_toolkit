@@ -28,6 +28,7 @@ Picture_Slot :: struct {
 	has_bounds:  bool,
 	glyph_scale: f32,      // > 0: text drawn in it was rasterized for this screen scale
 	grid:        Slot_Grid,
+	lcd:         bool,     // true: slot contains LCD subpixel glyphs (invalid under rotated/flipped transforms)
 }
 
 // Whether small Slug text drawn in a slot was on the pixel grid when recorded: there it draws from the coverage atlas,
@@ -251,6 +252,13 @@ picture_note_grid :: proc(c: ^Context, slot: u32, on: bool) {
 	c.rec.slots[slot].grid = on ? .On : .Off
 }
 
+// Marks `slot` as holding LCD subpixel glyphs so non-axis-aligned replays mark the picture stale.
+@(private)
+picture_note_lcd :: proc(c: ^Context, slot: u32) {
+	c.rec.text = true
+	c.rec.slots[slot].lcd = true
+}
+
 // A glyph bitmap recorded: the picture depends on its page (as it was then).
 @(private)
 picture_note_page :: proc(pic: ^Picture, img: font.Glyph_Image) {
@@ -308,10 +316,16 @@ picture_stale :: proc(c: ^Context, pic: ^Picture, m: Affine) -> bool {
 	ls := affine_scale_factor(l)
 	class :: proc(sf: f32) -> f32 { return abs(sf - 1) <= TEXT_RASTER_TOLERANCE ? 1 : sf }
 	// (only under a replay that keeps the grid, as a recording supposes: under another one a slot's text could never
-	// match and the picture would be recorded again at every frame)
+	// match and the picture would be recorded again at every frame; LCD subpixel glyphs still go stale if rotated/flipped)
 	replay_on_grid := on_pixel_grid(l)
+	axis_aligned :: proc(a: Affine) -> bool {
+		t :: PIXEL_GRID_SCALE_TOLERANCE
+		return abs(a.b) <= t && abs(a.c) <= t && a.a > 0 && a.d > 0
+	}
 	for sl in pic.slots {
-		if replay_on_grid && sl.grid != .None && sl.grid != (on_pixel_grid(affine_mul(l, sl.eff)) ? .On : .Off) { return true }
+		total := affine_mul(l, sl.eff)
+		if replay_on_grid && sl.grid != .None && sl.grid != (on_pixel_grid(total) ? .On : .Off) { return true }
+		if sl.lcd && !axis_aligned(total) { return true }
 		if sl.glyph_scale <= 0 { continue }
 		now := class(ls * affine_scale_factor(sl.eff))
 		was := class(sl.glyph_scale)

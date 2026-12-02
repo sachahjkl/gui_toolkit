@@ -20,9 +20,9 @@ shape_clone :: proc(s: Shape) -> Shape {
 		copy(out.samples[:], s.samples[:])
 	}
 	out.text = strings.clone(s.text)
+	// Omit s.curve (derived cache for arrows): snapshot_restore, duplicate, and flatten rebuild it via arrow_trace.
 	out.points, out.curve = nil, nil
 	if len(s.points) > 0 { append(&out.points, ..s.points[:]) }
-	if len(s.curve) > 0 { append(&out.curve, ..s.curve[:]) }
 	out.polygon = slice.clone(s.polygon)
 	out.triangles = slice.clone(s.triangles)
 	return out
@@ -245,6 +245,8 @@ snapshot_restore :: proc(doc: ^Doc, s: Snapshot) {
 	clear(&doc.shapes)
 	append(&doc.shapes, ..s.shapes)
 	delete(s.shapes)
+	// Rebuild derived arrow curves omitted from undo snapshots.
+	for &sh in doc.shapes { if sh.kind == .Arrow { arrow_trace(&sh) } }
 	doc.crop, doc.has_crop = s.crop, s.has_crop
 	select_only(doc, -1)
 }
@@ -405,6 +407,7 @@ duplicate :: proc(m: ^Model) -> bool {
 		if !doc.shapes[i].picked { continue }
 		c := shape_clone(doc.shapes[i])
 		shape_translate(&c, Vec{1, 1} * (DUPLICATE_PX * doc.scale))
+		if c.kind == .Arrow { arrow_trace(&c) }
 		doc.shapes[i].picked = false
 		if i == doc.selected { shown = len(doc.shapes) }
 		append(&doc.shapes, c)

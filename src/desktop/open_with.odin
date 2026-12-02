@@ -57,11 +57,20 @@ applications :: proc(allocator := context.allocator, loc := #caller_location) ->
 
 // Makes the application `id` the one that opens the files of the type of `path` from now on: Linux, the person's
 // mimeapps.list (its default, and an added association: an application that does not list the type gets it). False
-// when it cannot be written, under an administrator's rights, and on a system whose dialog keeps the choice itself.
+// when the file has no specific type, when it cannot be written, under an administrator's rights, and on a system whose
+// dialog keeps the choice itself.
 set_default_handler :: proc(path, id: string, loc := #caller_location) -> bool {
 	base.blocking("desktop.set_default_handler", loc)
 	if base.restricted() { return false }   // (the person's associations: never written with an administrator's rights)
 	return set_default_handler_native(path, id)
+}
+
+// Whether set_default_handler can store a default for the type of `path` (on Linux, false when the file resolves only
+// to application/octet-stream). Reads MIME files: call it on a worker.
+can_set_default_handler :: proc(path: string, loc := #caller_location) -> bool {
+	base.blocking("desktop.can_set_default_handler", loc)
+	if base.restricted() { return false }
+	return can_set_default_handler_native(path)
 }
 
 // Whether this system chooses the application of a file in a dialog of its own (Windows' "Open with"):
@@ -69,12 +78,13 @@ set_default_handler :: proc(path, id: string, loc := #caller_location) -> bool {
 OPEN_WITH_DIALOG :: ODIN_OS == .Windows
 
 // Shows the system's "Open with" dialog for `path`: Windows, SHOpenWithDialog, which opens the file with the application
-// chosen and keeps it for the type when the person ticks "Always". Blocks until the dialog closes: call it on a worker.
+// chosen and keeps it for the type when the person ticks "Always". `owner` is the native parent window handle (HWND on
+// Windows) when available. Blocks until the dialog closes: call it on a dedicated STA thread.
 // False where there is no such dialog, or when it fails.
-open_with_dialog :: proc(path: string, loc := #caller_location) -> bool {
+open_with_dialog :: proc(path: string, owner: rawptr = nil, loc := #caller_location) -> bool {
 	base.blocking("desktop.open_with_dialog", loc)
 	if base.restricted() { return false }
-	return open_with_dialog_native(path)
+	return open_with_dialog_native(path, owner)
 }
 
 // The icon of the handler `h`, about `size` pixels square: Linux, its name in the person's icon theme (theme_icon);

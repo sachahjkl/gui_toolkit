@@ -55,6 +55,20 @@ a_colour_component_steps_by_its_unit :: proc(t: ^testing.T) { unwatched.run(t, p
 		{"#f80", 2, -1, "#fe8800", "fe"},                           // the short form written long
 		{"#f80", 3, 1, "#ff8900", "89"},
 		{"#e8743b80", 9, -1, "#e8743b7f", "7f"},                    // the alpha's pair
+		// CSS Color 4 "none" tokens: skipped so stepping other components works
+		{"hsl(none 50% 50%)", 10, 1, "hsl(none 51% 50%)", "51"},
+		{"hsl(none 50% 50%)", 5, 1, "hsl(none 51% 50%)", "51"},     // caret on "none": steps next numeric component
+		{"oklch(0.5 0.1 none)", 7, 1, "oklch(0.51 0.1 none)", "0.51"},
+		{"oklch(0.5 0.1 none)", 18, 1, "oklch(0.5 0.11 none)", "0.11"},
+		{"rgb(none 100 50)", 11, 1, "rgb(none 101 50)", "101"},
+		// delta == 0 leaves integer and float values unchanged
+		{"rgb(232 116 59)", 5, 0, "rgb(232 116 59)", "232"},
+		{"#e8743b", 1, 0, "#e8743b", "e8"},
+		{"oklch(0.5 0.1 45)", 7, 0, "oklch(0.5 0.1 45)", "0.5"},
+		// signed scientific notation exponents
+		{"oklch(5e-1 1e-1 45)", 7, 1, "oklch(0.51 1e-1 45)", "0.51"},
+		{"rgb(1e+2 50 50)", 6, 1, "rgb(101 50 50)", "101"},
+		{"hsl(1e+2deg 50% 50%)", 6, 1, "hsl(101deg 50% 50%)", "101"},
 	}
 	for c in cases {
 		out, lo, hi, ok := ui.color_step_text(c.text, c.caret, c.delta)
@@ -62,7 +76,7 @@ a_colour_component_steps_by_its_unit :: proc(t: ^testing.T) { unwatched.run(t, p
 		_, _, parses := ui.color_parse(out)
 		testing.expectf(t, parses, "%q parses after a step", out)
 	}
-	for text in ([?]string{"rgb(1 2)", "#12345", "hello", "", "10px"}) {
+	for text in ([?]string{"rgb(1 2)", "#12345", "hello", "", "10px", "hsl(none none none)"}) {
 		_, _, _, ok := ui.color_step_text(text, 0, 1)
 		testing.expectf(t, !ok, "%q is no colour: no step", text)
 	}

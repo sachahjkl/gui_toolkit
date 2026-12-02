@@ -177,7 +177,17 @@ arrow :: proc(out: ^[dynamic]Figure, s: ^Shape, w, scale: f32, color: [4]f32, al
 	at_end := heads == .End || heads == .Both
 	at_start := heads == .Start || heads == .Both
 	if at_end && at_start { head = min(head, full * 0.5) }
-	shaft := polyline_trim(path, at_start ? head * 0.5 : 0, at_end ? head * 0.5 : 0, allocator)
+	shaft: []Vec
+	if at_start || at_end {
+		shaft = polyline_trim(path, at_start ? head * 0.5 : 0, at_end ? head * 0.5 : 0, allocator)
+	} else if len(s.curve) >= 2 {
+		// No heads to trim: reuse the shape's curve directly without copying.
+		shaft = s.curve[:]
+	} else {
+		pts := make([]Vec, 2, allocator)
+		pts[0], pts[1] = first, last
+		shaft = pts
+	}
 	if len(shaft) >= 2 { stroke(out, shaft, false, w, color, s.style.dash, allocator) }
 	start_dir, end_dir := arrow_tangents(s)
 	if at_end { append(out, Figure{kind = .Fill, points = head_points(last, end_dir, head, allocator), color = color}) }
