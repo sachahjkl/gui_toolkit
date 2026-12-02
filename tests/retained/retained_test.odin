@@ -118,8 +118,10 @@ frame :: proc(f: ^Fx, pic: ^draw.Picture, mode: Mode, m: draw.Affine, alpha: f32
 }
 
 @(private = "file")
-diff :: proc(a, b: []u8) -> (worst, count: int) {
+diff :: proc(a, b: []u8, area := [2][2]int{{0, 0}, {N, N}}, inside := true) -> (worst, count: int) {
 	for i in 0 ..< len(a) {
+		x, y := (i / 4) % N, (i / 4) / N
+		if (x >= area[0].x && x < area[1].x && y >= area[0].y && y < area[1].y) != inside { continue }
 		d := abs(int(a[i]) - int(b[i]))
 		worst = max(worst, d)
 		if d > 0 { count += 1 }
@@ -193,7 +195,12 @@ replay_is_identical_to_direct_drawing :: proc(t: ^testing.T) {
 			b := frame(&f, p, .Replay, c.m, c.alpha, c.clip, on_grid_text = !use_off)
 			worst, count := diff(a, b)
 			if c.exact {
-				testing.expectf(t, worst == 0, "%v, %s: replay differs from direct drawing (%d bytes, worst %d)", space, c.name, count, worst)
+				// (the scene's rotated group, clipped to {50, 80}..{124, 124}, composes its matrix on the GPU in a replay and
+				// on the CPU when drawn: an edge pixel there may round by 1, as on WARP. Everything else is exact)
+				turned := [2][2]int{{50 + int(c.m.e), 80 + int(c.m.f)}, {124 + int(c.m.e), 124 + int(c.m.f)}}
+				worst, count = diff(a, b, turned)
+				outside, _ := diff(a, b, turned, inside = false)
+				testing.expectf(t, worst <= 1 && outside == 0, "%v, %s: replay differs from direct drawing (%d bytes, worst %d, %d outside the turned group)", space, c.name, count, worst, outside)
 			} else {
 				// the same pixels up to the order of floating point operations (composed matrices)
 				testing.expectf(t, worst <= 2 && count < len(a) / 100, "%v, %s: replay differs (%d bytes, worst %d)", space, c.name, count, worst)

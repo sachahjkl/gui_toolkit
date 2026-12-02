@@ -109,7 +109,7 @@ Host :: struct {
 	win:        ^platform.Window,
 	state:      ui.State,
 	surface:    render.Surface,   // (not valid for the first window: surface_use then does nothing, the renderer's own is drawn on)
-	popup_surface: render.Surface, // above-children composition surface (Windows Direct3D 11, lazy when ui.native_child is overlapped)
+	popup_surface: render.Surface, // above-children composition surface (Windows Direct3D 12, lazy when ui.native_child is overlapped)
 	popup_drawn: bool,             // true while popup_surface holds non-transparent pixels (cleared once when overlays close)
 	pacer:      render.Pacer,
 	paced:      bool,             // frames follow the pacer; else each is shown at once. The first window's by default
@@ -198,6 +198,9 @@ host_open :: proc(h: ^Host, sh: ^Shared, o: Open_Options, build: proc(h: ^Host, 
 	// (only when not set: a program that wants another count sets it before; one that wants none sets 0 after)
 	if h.after_input == 0 { h.after_input = AFTER_INPUT }
 	if first {
+		// On Windows with both backends compiled in, choose Direct3D 12 vs Vulkan before opening the first window so
+		// backend_choose sets platform.gdi_presents() before CreateWindowExW decides WS_EX_NOREDIRECTIONBITMAP.
+		if !o.headless { _, _ = render.backend_choose(software = false) }
 		// (the graphics device and its first pipelines on a thread of their own while the window opens and the font
 		// loads: the longest steps of a start, side by side. A program may have asked for it earlier: it is not asked again)
 		if render.device_preload_state() == .Not_Started { render.preload_device(software = o.headless && !o.headless_gpu) }

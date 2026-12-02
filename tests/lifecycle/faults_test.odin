@@ -62,14 +62,43 @@ red_in_the_middle :: proc(img: []u8) -> bool {
 	return len(img) > 0 && img[o] == 255 && img[o + 1] == 0 && img[o + 2] == 0
 }
 
-// Each call of a kind that a frame makes, refused in turn: the frame ends, and the next one draws.
-@(private = "file")
-each_call_fails :: proc(t: ^testing.T, kind: render.Fault, least: int) {
+when render.HAS_D3D12 {
+
+// Each buffer, ring, heap or descriptor-heap allocation a frame makes, refused in turn: the frame ends cleanly without
+// crashing or corrupting state, and the next frame draws.
+@(test)
+a_buffer_or_heap_refused_ends_the_frame :: proc(t: ^testing.T) {
 	calls := 0
 	for skip in 0 ..< 32 {
 		f: Ffx
 		if !fopen(&f) { testing.fail_now(t, "no software device") }
 		defer fclose(&f)
+		if render.renderer_backend(&f.r) != .D3D12 { return }
+		render.fault_arm(.Alloc_Buffer, skip)
+		rich_frame(&f)
+		fired := render.fault_fired(.Alloc_Buffer)
+		render.fault_arm(.Alloc_Buffer, 0, 0)
+		testing.expectf(t, red_in_the_middle(rich_frame(&f)), "Alloc_Buffer, call %d: the next frame", skip)
+		if fired == 0 { break }
+		calls += 1
+	}
+	// (5 retained heaps + upload ring + tables DEFAULT + tables UPLOAD + shader-visible descriptor heap + readback)
+	testing.expectf(t, calls >= 5, "Alloc_Buffer: %d calls failed, of at least 5", calls)
+}
+
+}   // when render.HAS_D3D12
+
+when render.HAS_VULKAN {
+
+// Each call of a kind that a Vulkan frame makes, refused in turn: the frame ends, and the next one draws.
+@(private = "file")
+each_vk_call_fails :: proc(t: ^testing.T, kind: render.Fault, least: int) {
+	calls := 0
+	for skip in 0 ..< 32 {
+		f: Ffx
+		if !fopen(&f) { testing.fail_now(t, "no software device") }
+		defer fclose(&f)
+		if render.renderer_backend(&f.r) != .Vulkan { return }
 		render.fault_arm(kind, skip)
 		rich_frame(&f)
 		fired := render.fault_fired(kind)
@@ -83,13 +112,15 @@ each_call_fails :: proc(t: ^testing.T, kind: render.Fault, least: int) {
 
 @(test)
 a_buffer_refused_ends_the_frame :: proc(t: ^testing.T) {
-	// Vulkan packs tables into one ring per slot and allocates heaps lazily, so fewer Create_Buffer calls occur than on D3D11.
-	each_call_fails(t, .Create_Buffer, render.USE_VULKAN ? 2 : 5)
+	// Vulkan packs tables into one ring per slot and allocates heaps lazily, so at least 2 Create_Buffer calls occur.
+	each_vk_call_fails(t, .Create_Buffer, 2)
 }
 
 @(test)
 a_buffer_not_mapped_ends_the_frame :: proc(t: ^testing.T) {
-	each_call_fails(t, .Map, render.USE_VULKAN ? 1 : 6)
+	each_vk_call_fails(t, .Map, 1)
 }
+
+}   // when render.HAS_VULKAN
 
 }   // when render.RENDER_FAULTS

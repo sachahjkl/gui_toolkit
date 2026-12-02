@@ -1,6 +1,6 @@
 #+build windows
 // A machine with no graphics driver, on Windows (src/md/infrastructure/no-graphics.md), forced with render's faults:
-//   - a window whose hardware Direct3D 11 device is refused draws with WARP;
+//   - a window whose hardware Direct3D 12 device is refused draws with WARP;
 //   - a program with no device at all says why: a message box when standard error goes nowhere (a program built with
 //     -subsystem:windows, started from the desktop), none when it has one (a console, a test runner).
 // The program of the second test is this test program, started again with GT_NO_GRAPHICS_WINDOWS_CHILD set.
@@ -18,7 +18,7 @@ package no_graphics_test
 @(require) import "gt:platform"
 @(require) import "gt:render"
 
-when render.RENDER_FAULTS && render.USE_D3D11 {
+when render.RENDER_FAULTS && render.HAS_D3D12 {
 
 WINDOWS_CHILD_ENV :: "GT_NO_GRAPHICS_WINDOWS_CHILD"
 BOX_TITLE :: "no graphics box"
@@ -27,13 +27,13 @@ WINDOWS_EXIT_NO_WINDOW :: 1
 WINDOWS_EXIT_OPENED :: 3
 EVERY_DEVICE :: 1 << 20   // (a machine with no device: whatever asks for one, and however often)
 
-// The child: every device refused (the one host_open asks for early, then the init's hardware and WARP ones), then what
-// a program's main does.
+// The child: every device refused (both Direct3D 12 and Vulkan, so no fallback can succeed), then what a program's main does.
 @(init)
 windows_child :: proc "contextless" () {
 	context = runtime.default_context()
 	if _, is_child := os.lookup_env(WINDOWS_CHILD_ENV, context.temp_allocator); !is_child { return }
 	render.fault_arm(.D3D_Device, 0, EVERY_DEVICE)
+	render.fault_arm(.Vk_Device, 0, EVERY_DEVICE)
 	sh: host.Shared
 	h: host.Host
 	if host.host_open(&h, &sh, {title = BOX_TITLE, size = {320, 200}}, proc(h: ^host.Host, size: host.Vec2) {}) {
@@ -82,7 +82,7 @@ no_device_with_standard_error_shows_no_box :: proc(t: ^testing.T) {
 	out, _ := os.read_entire_file(r, context.temp_allocator)
 	os.close(r)
 	testing.expectf(t, werr == nil && state.exited && state.exit_code == WINDOWS_EXIT_NO_WINDOW, "the child ends with %d, no box held it: %v\n%s", WINDOWS_EXIT_NO_WINDOW, state, string(out))
-	testing.expectf(t, strings.contains(string(out), "Direct3D 11 gives no device"), "the sentence on standard error:\n%s", string(out))
+	testing.expectf(t, strings.contains(string(out), "Direct3D 12 gives no device"), "the sentence on standard error:\n%s", string(out))
 }
 
 // No device at all, no standard error (a -subsystem:windows program from the desktop): a message box says why; closed,
@@ -145,12 +145,12 @@ find_box :: proc(pid: win.DWORD, limit: time.Duration) -> win.HWND {
 	return nil
 }
 
-}   // when render.RENDER_FAULTS && render.USE_D3D11
+}   // when render.RENDER_FAULTS && render.HAS_D3D12
 
-when render.USE_VULKAN {
+when render.HAS_VULKAN && !render.HAS_D3D12 {
 
-// Windows' Vulkan, with its driver (lavapipe on the test machine): a host's window opens on it, says so, and draws a frame that a
-// capture reads back. (No driver at all cannot be made here: an elevated process's loader reads the drivers of the machine only.)
+// Windows' Vulkan-only build, with its driver (lavapipe on the test machine): a host's window opens on it, says so, and draws
+// a frame that a capture reads back.
 @(test)
 a_vulkan_driver_opens_the_window :: proc(t: ^testing.T) {
 	sh: host.Shared
@@ -174,4 +174,43 @@ a_vulkan_driver_opens_the_window :: proc(t: ^testing.T) {
 	if len(pixels) >= 4 { testing.expectf(t, pixels[0] > 200 && pixels[1] < 50 && pixels[2] < 50, "its red clear: %v", pixels[:4]) }
 }
 
-}   // when render.USE_VULKAN
+}   // when render.HAS_VULKAN && !render.HAS_D3D12
+
+when render.HAS_D3D12 && render.HAS_VULKAN {
+
+// Windows dual-backend ("auto") build with D3D12 Shader Model forced below 6.9 (TOOLKIT_FORCE_NO_SM69=1): host_open probes
+// D3D12, switches to Vulkan before opening the window, sets platform.gdi_presents(true) so the window keeps its GDI surface
+// (no WS_EX_NOREDIRECTIONBITMAP), and renders a red frame captured back from Vulkan (lavapipe on the test VM).
+@(test)
+sm_below_69_falls_back_to_vulkan_at_runtime :: proc(t: ^testing.T) {
+	if !render.vulkan_can_draw() { return }
+	prev_env, had_env := os.lookup_env("TOOLKIT_FORCE_NO_SM69", context.temp_allocator)
+	os.set_env("TOOLKIT_FORCE_NO_SM69", "1")
+	defer {
+		if had_env { os.set_env("TOOLKIT_FORCE_NO_SM69", prev_env) } else { os.unset_env("TOOLKIT_FORCE_NO_SM69") }
+		_, _ = render.backend_choose()
+	}
+
+	sh: host.Shared
+	h: host.Host
+	if !testing.expect(t, host.host_open(&h, &sh, {title = "vulkan fallback", size = {320, 200}}, proc(h: ^host.Host, size: host.Vec2) {}), "host_open falls back to Vulkan") { return }
+	defer host.host_close(&h)
+	testing.expect(t, platform.gdi_presents(), "platform.gdi_presents() is true for Vulkan fallback")
+	testing.expect(t, !h.win.no_redirection, "window keeps its GDI redirection surface (no WS_EX_NOREDIRECTIONBITMAP)")
+	testing.expect_value(t, render.renderer_backend(&sh.r), render.Backend.Vulkan)
+	testing.expect_value(t, render.adapter_info(&sh.r).api, "Vulkan")
+	h.background = {1, 0, 0, 1}
+	testing.expect(t, render.capture_request(&sh.r), "a capture")
+	status := render.Capture_Status.Pending
+	pixels: []u8
+	for i := 0; i < 200 && status == .Pending; i += 1 {
+		h.settle = max(h.settle, 1)
+		host.host_frame(&h)
+		_ = platform.poll_events(h.win, true, 10)
+		pixels, _, status = render.capture_poll(&sh.r, context.temp_allocator)
+	}
+	testing.expect_value(t, status, render.Capture_Status.Ready)
+	if len(pixels) >= 4 { testing.expectf(t, pixels[0] > 200 && pixels[1] < 50 && pixels[2] < 50, "its red clear: %v", pixels[:4]) }
+}
+
+}   // when render.HAS_D3D12 && render.HAS_VULKAN

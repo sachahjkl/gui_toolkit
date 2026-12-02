@@ -8,13 +8,13 @@ PowerShell 5.1).
 
 | What | Version | Needed for |
 |---|---|---|
-| Windows 10 or 11 x64, or Linux x64 | | Windows: Win32, Direct3D 11 by default. Linux: X11 or Wayland, Vulkan 1.3 (a GPU's driver, or Mesa's lavapipe without one), Rust for the text library (the native text backend, `FONT_BACKEND`'s default off Windows). No macOS renderer. |
+| Windows 10 or 11 x64, or Linux x64 | | Windows: Win32, Direct3D 12 by default (shader model 6.9: a current driver). Linux: X11 or Wayland, Vulkan 1.3 (a GPU's driver, or Mesa's lavapipe without one), Rust for the text library (the native text backend, `FONT_BACKEND`'s default off Windows). No macOS renderer. |
 | [Odin](https://github.com/odin-lang/Odin/releases/tag/dev-2026-11) | **`dev-2026-11`** (`odin version` says `dev-2026-11-nightly:9a69916`) | everything. The CI pins this archive by SHA-256 (`.github/actions/setup-odin/action.yml`); another nightly may not build the toolkit |
 | MSVC: Visual Studio 2022 or its Build Tools, workload "Desktop development with C++" (MSVC x64 and a Windows 10/11 SDK) | | Odin links with `link.exe` and finds it by itself (no developer prompt needed); `rc.exe` for an exe icon (`-resource:`) |
 | PowerShell 5.1 or 7 | | the scripts of `tools\` |
 | Rust, the stable toolchain of [rustup](https://rustup.rs) (`x86_64-pc-windows-msvc`) | stable | only for the two optional native libraries (section 4: native text, accessibility) |
 
-Nothing else: the default build (Direct3D 11, DirectWrite, no accessibility) uses only Odin's `core:` and `vendor:` and
+Nothing else: the default build (Direct3D 12, DirectWrite, no accessibility) uses only Odin's `core:` and `vendor:` and
 the system. The fonts it falls back to (Roboto, Paper Mono, the icon font) are compiled into the exe; Paper Mono is also the monospace face of a program that gives none.
 
 ## 2. A new project with the toolkit as a submodule
@@ -244,7 +244,7 @@ above.
 
 | Define | Values | What it needs |
 |---|---|---|
-| `TOOLKIT_RENDER` | `d3d11` (Windows' default), `vulkan` (every other system's; on Windows its windows are opaque: [rendering.md](rendering.md)) | a Vulkan 1.3 driver at run time |
+| `TOOLKIT_RENDER` | `auto` (Windows' default: Direct3D 12 with runtime Vulkan fallback; the compressed Agility SDK runtime fetched by `tk fetch_d3d12` is built in), `d3d12` (Windows Direct3D 12 only), `vulkan` (every other system's only backend; Windows Vulkan-only override: [rendering.md](rendering.md)) | a Vulkan 1.3 driver on Linux or Windows fallback |
 | `FONT_BACKEND` | `dwrite` (the default, Windows only), `native` (required on Linux: without it no text is shaped) | native: `odin run libs/gui_toolkit/tools/tk -- build_native -features:text` (cargo, about 45 s the first time) -> `libs\gui_toolkit\build\native\gt_native.lib` |
 | `A11Y_ACCESSKIT` | `false` (default), `true` | `odin run libs/gui_toolkit/tools/tk -- build_native -features:a11y` (cargo, about 20 s) -> `libs\gui_toolkit\build\native\gt_native.lib` |
 | `FONT_TEXT_RENDERER` | `atlas` (default on Windows), `slug` (default elsewhere, the only one there) | nothing (Slug: glyphs drawn from their outlines on the GPU; also per `font.State` at run time) |
@@ -256,10 +256,10 @@ What each costs in the executable: [builds.md](builds.md). A program's tool decl
 
 The commands of `tools/tk` are independent (any order; each does nothing when its output is current: a `STAMP` file next to it).
 They write into the toolkit's own `build\` folder, where its packages link them from (`foreign import
-"../build/native/gt_native.lib"`). `fetch_emoji` (the color emoji font of `tests/colr`) and `build_naga` (the WGSL
-to HLSL translator, for whoever edits the shaders) are for the toolkit's own work, not for an application.
+"../build/native/gt_native.lib"`). `fetch_emoji` (the color emoji font of `tests/colr`) and `fetch_shokado` (the shader compiler, for whoever edits
+the shaders) are for the toolkit's own work, not for an application.
 
-- **Render backend.** On Windows, Direct3D 11 is the default and the complete one. Vulkan, Linux's only one, has the same
+- **Render backend.** On Windows, Direct3D 12 is the default and the complete one. Vulkan, Linux's only one, has the same
   interface and passes the same pixel tests, but no GPU canvas engine and no fixed surface: [rendering.md](rendering.md).
 - **Text backend.** DirectWrite is the default on Windows: system fonts, shaping, fallback. `native` (Fontations,
   HarfRust, ICU4X in Rust) needs no DirectWrite: it is the backend on Linux, and an option on Windows:

@@ -8,7 +8,7 @@ import "core:testing"
 @(test)
 half_floats_only_for_a_surface_composited_with_its_alpha :: proc(t: ^testing.T) {
 	// (the Vulkan backend's choice)
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		testing.expect(t, !frame_wants_fp16(true, .Linear, false, true), "composited opaque (Linux): 8 bits")
 		testing.expect(t, frame_wants_fp16(true, .Linear, true, true), "composited with its alpha (a DirectComposition panel)")
 		testing.expect(t, !frame_wants_fp16(true, .Linear, true, false), "a surface without half floats")

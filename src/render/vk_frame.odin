@@ -167,7 +167,6 @@ vk_frame_end :: proc(r: ^Renderer, vsync := true) {
 	platform.vblank_ask(r.surface_handles)
 	t_pre := time.tick_now()
 	r.present.call = t_pre
-	ps := profile_present_begin(r)
 	res := r.lost ? vk.Result.ERROR_DEVICE_LOST : vk_present(r, r.present.last_damage)
 	v.acquired = false
 	#partial switch res {
@@ -177,7 +176,6 @@ vk_frame_end :: proc(r: ^Renderer, vsync := true) {
 	case: v.stale = true
 	}
 	r.present.presented_full = true
-	profile_present_end(r, ps)
 	now := time.tick_now()
 	vk_advance(r)
 	vk_garbage_collect(v)
@@ -188,13 +186,15 @@ vk_frame_end :: proc(r: ^Renderer, vsync := true) {
 // The rectangles the last present of the current window named to the compositor (VK_KHR_incremental_present); 0: it presented
 // the whole image (or the backend is another).
 present_rects_sent :: proc(r: ^Renderer) -> int {
-	when USE_VULKAN { return r.vk.presented_rects } else { return 0 }
+	when HAS_VULKAN { if is_vulkan(r) { return r.vk.presented_rects } }
+	return 0
 }
 
 // Whether a present of the current window can name its damaged rectangles to the compositor (Vulkan with
 // VK_KHR_incremental_present). Else a frame of a region is drawn alone and presented whole.
 present_regions_supported :: proc(r: ^Renderer) -> bool {
-	when USE_VULKAN { return r.vk.can_incremental && r.vk.swapchain != 0 } else { return false }
+	when HAS_VULKAN { if is_vulkan(r) { return r.vk.can_incremental && r.vk.swapchain != 0 } }
+	return false
 }
 
 // A frame passed a limit no table can split: said once, and what is past it is not drawn.
@@ -324,7 +324,7 @@ vk_frame_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	for &o in s.replay_off { o = ~u32(0) }
 	s.bound_replay, s.bound_tex, s.bound_image, s.bound_backdrop = -1, -1, -1, -1
 	s.slug_ok = int(frame.slug_curves) > 0 && int(frame.slug_bands) > 0 && !r.slug.failed
-	when USE_VULKAN { frame_walk(r, &s, frame, partial, frame_has_slug(frame)) }
+	when HAS_VULKAN { frame_walk(r, &s, frame, partial, frame_has_slug(frame)) }
 	vk_end_rendering(r, &s)
 	if s.timed { vkprof_end(r, s.cmd) }
 	r.stats.const_bytes = s.arena_used
@@ -391,20 +391,20 @@ vk_image_write :: proc(binding: u32, info: ^vk.DescriptorImageInfo) -> vk.WriteD
 }
 
 
-when USE_VULKAN {
+when HAS_VULKAN {
 
 @(private)
-walk_heap_ready :: proc(r: ^Renderer) -> bool { return r.heaps[.Insts].vbuf.buffer != 0 }
+vk_walk_heap_ready :: proc(r: ^Renderer) -> bool { return r.heaps[.Insts].vbuf.buffer != 0 }
 
 @(private)
-walk_op :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, op: ^Op) -> (rebound: bool) {
+vk_walk_op :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, op: ^Op) -> (rebound: bool) {
 	vk_end_rendering(r, s)
 	vk_run_op(r, s, op)
 	return true
 }
 
 @(private)
-walk_target :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, target: int, want_depth: bool) -> (ok: bool, size: [2]int, origin: [2]f32) {
+vk_walk_target :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, target: int, want_depth: bool) -> (ok: bool, size: [2]int, origin: [2]f32) {
 	vk_end_rendering(r, s)
 	ok, size, origin, s.cur_format, s.g_off = vk_begin_target(r, s, s.f, target, want_depth)
 	s.target = target
@@ -416,12 +416,12 @@ walk_target :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, target: int, wan
 }
 
 @(private)
-walk_bind :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch, mode: Depth_Mode, rc: [4]i32) {
+vk_walk_bind :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch, mode: Depth_Mode, rc: [4]i32) {
 	v := &r.vk
 	s.depth_mode = mode
 	if (b.replay > 0) != s.vb_retained || !s.vb_set {
 		s.vb_retained, s.vb_set = b.replay > 0, true
-		s.vb_page = -1   // (the frame's own: walk_draw binds the page each run is in)
+		s.vb_page = -1   // (the frame's own: vk_walk_draw binds the page each run is in)
 		if s.vb_retained {
 			buf := r.heaps[.Insts].vbuf.buffer
 			off: vk.DeviceSize
@@ -458,22 +458,22 @@ walk_bind :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch, mode: De
 }
 
 @(private)
-walk_draw_app :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch) { vk_draw_app(r, s, b) }
+vk_walk_draw_app :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch) { vk_draw_app(r, s, b) }
 
 // `slug`: with the Slug pipeline (its runs are skipped when there are no glyph textures or shaders).
 @(private)
-walk_draw :: proc(r: ^Renderer, s: ^Vk_Submit, slug: bool, first, count: int) {
+vk_walk_draw :: proc(r: ^Renderer, s: ^Vk_Submit, slug: bool, first, count: int) {
 	if count <= 0 || (slug && !s.slug_ok) { return }
 	pipe := vk_instance_pipeline(r, s.cur_format, s.replace, slug, slug ? s.dual : s.dual && s.bound_image == 0, s.depth_mode)
 	if pipe == 0 { return }
 	if pipe != s.bound_pipe { s.bound_pipe = pipe; vk.CmdBindPipeline(s.cmd, .GRAPHICS, pipe) }
 	if slug { r.stats.slug_insts += count }
-	walk_draw_instances(r, s, first, count)
+	vk_walk_draw_instances(r, s, first, count)
 }
 
 // Draws the instances [first, first + count) with the bound pipeline: of the retained heap, or of the frame's pages.
 @(private)
-walk_draw_instances :: proc(r: ^Renderer, s: ^Vk_Submit, first, count: int) {
+vk_walk_draw_instances :: proc(r: ^Renderer, s: ^Vk_Submit, first, count: int) {
 	if s.vb_retained {
 		r.stats.draw_calls += 1
 		vk.CmdDraw(s.cmd, QUAD_VERTICES, u32(count), 0, u32(first))
@@ -496,9 +496,9 @@ walk_draw_instances :: proc(r: ^Renderer, s: ^Vk_Submit, first, count: int) {
 }
 
 @(private)
-walk_drawn :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch, bi: int, rc: [4]i32) {}
+vk_walk_drawn :: proc(r: ^Renderer, s: ^Vk_Submit, f: Frame_Data, b: Batch, bi: int, rc: [4]i32) {}
 
-}   // when USE_VULKAN
+}   // when HAS_VULKAN
 
 // The mip levels of the textures written since the frame before.
 @(private)

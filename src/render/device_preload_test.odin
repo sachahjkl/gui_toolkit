@@ -14,12 +14,24 @@ made_device :: proc() -> rawptr {
 	end := time.tick_add(time.tick_now(), PRELOAD_TEST_LIMIT)
 	for device_preload_state() == .Creating && time.tick_diff(time.tick_now(), end) > 0 { time.sleep(time.Millisecond) }
 	if device_preload_state() != .Ready { return nil }
-	when USE_VULKAN { return rawptr(preload.held.vk.device) } else { return rawptr(preload.held.device) }
+	when HAS_VULKAN && HAS_D3D12 {
+		return preload.backend == .Vulkan ? rawptr(preload.held.vk.device) : rawptr(preload.held.d12.device)
+	} else when HAS_VULKAN {
+		return rawptr(preload.held.vk.device)
+	} else {
+		return rawptr(preload.held.d12.device)
+	}
 }
 
 @(private = "file")
 device_of :: proc(r: ^Renderer) -> rawptr {
-	when USE_VULKAN { return rawptr(r.vk.device) } else { return rawptr(r.device) }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? rawptr(r.vk.device) : rawptr(r.d12.device)
+	} else when HAS_VULKAN {
+		return rawptr(r.vk.device)
+	} else {
+		return rawptr(r.d12.device)
+	}
 }
 
 // One test (the preload is the process's): the init of the kind asked for takes the device and draws with it, the other
@@ -31,13 +43,15 @@ a_device_made_early_goes_to_the_init_of_its_kind :: proc(t: ^testing.T) {
 	testing.expect(t, !preload_device(software = true), "a second one while the first waits is refused")
 	early := made_device()
 	testing.expect(t, early != nil, "the thread made a software device")
-	when USE_VULKAN {
-		// the device's thread made the shaders, the first frame's two pipelines in a window's frame format (linear light), then
-		// the window's depth pass's
-		v := &preload.held.vk
-		testing.expect(t, v.pl_main != 0 && v.modules[.Ps_Main] != 0, "the shaders made early")
-		testing.expect(t, len(v.pipes) >= 1 && v.pipes[0].format == .B8G8R8A8_SRGB && v.pipes[0].depth == .None && len(v.slug_pipes) >= 1 && v.slug_pipes[0].depth == .None, "the first frame's pipelines made first")
-		testing.expect(t, vk_depth_pipelines(&preload.held, .B8G8R8A8_SRGB, false), "the depth pass's pipelines made")
+	when HAS_VULKAN {
+		if preload.backend == .Vulkan {
+			// the device's thread made the shaders, the first frame's two pipelines in a window's frame format (linear light), then
+			// the window's depth pass's
+			v := &preload.held.vk
+			testing.expect(t, v.pl_main != 0 && v.modules[.Ps_Main] != 0, "the shaders made early")
+			testing.expect(t, len(v.pipes) >= 1 && v.pipes[0].format == .B8G8R8A8_SRGB && v.pipes[0].depth == .None && len(v.slug_pipes) >= 1 && v.slug_pipes[0].depth == .None, "the first frame's pipelines made first")
+			testing.expect(t, vk_depth_pipelines(&preload.held, .B8G8R8A8_SRGB, false), "the depth pass's pipelines made")
+		}
 	}
 
 	r: Renderer

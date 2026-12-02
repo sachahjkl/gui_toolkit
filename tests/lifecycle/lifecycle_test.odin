@@ -7,7 +7,6 @@ import "core:mem"
 import "core:slice"
 import "core:testing"
 import "core:time"
-import "vendor:directx/d3d11"
 import "gt:draw"
 import "gt:font"
 import "gt:platform"
@@ -62,11 +61,8 @@ near :: proc(got: [3]int, want: [3]int) -> bool {
 // Does the swap chain the renderer holds belong to the renderer's device?
 @(private = "file")
 chain_on_device :: proc(f: ^Fx) -> bool {
-	dev: ^d3d11.IDevice
-	f.r.swapchain->GetDevice(d3d11.IDevice_UUID, (^rawptr)(&dev))
-	if dev == nil { return false }
-	defer dev->Release()
-	return dev == f.r.device
+	// (DXGI gives no device of a Direct3D 12 swap chain: the generation the window's objects were made on says it)
+	return f.r.swapchain != nil && f.r.swap_gen == f.r.device_generation
 }
 
 // Recovery remade only the window in use: the other one kept its swap chain and views from the old device.
@@ -94,10 +90,10 @@ a_second_window_survives_a_device_loss :: proc(t: ^testing.T) {
 	render.surface_use(&f.r, &a)   // the frame of this window recovers the device
 	p, ok = paint(&f, RED)
 	testing.expectf(t, ok && near(p, {255, 0, 0}), "first window after the loss: %v", p)
-	when render.USE_D3D11 { testing.expect(t, chain_on_device(&f), "the first window's swap chain is on the new device") }
+	when render.HAS_D3D12 { if render.renderer_backend(&f.r) == .D3D12 { testing.expect(t, chain_on_device(&f), "the first window's swap chain is on the new device") } }
 	render.surface_use(&f.r, &a)
 	render.surface_use(&f.r, &b)
-	when render.USE_D3D11 { testing.expect(t, chain_on_device(&f), "the second window's swap chain is on the new device") }
+	when render.HAS_D3D12 { if render.renderer_backend(&f.r) == .D3D12 { testing.expect(t, chain_on_device(&f), "the second window's swap chain is on the new device") } }
 	p, ok = paint(&f, BLUE)
 	testing.expectf(t, ok && near(p, {0, 0, 255}), "second window after the loss: %v", p)
 	render.surface_use(&f.r, &b)
@@ -162,23 +158,27 @@ a_capture_belongs_to_its_window :: proc(t: ^testing.T) {
 	}
 }
 
-// The copy a capture reads through was made on the device that is gone.
+// The read-back buffer a pending capture holds was made on the device that is gone.
 @(test)
 capture_copy_does_not_outlive_the_device :: proc(t: ^testing.T) {
-	when render.RENDER_BACKEND != "d3d11" { return }   // captures: Direct3D 11 only
+	when !render.HAS_D3D12 { return }
 	f: Fx
 	if !open(&f) { testing.fail_now(t, "no software device") }
 	defer { draw.destroy(&f.dc); render.destroy(&f.r) }
-	p, ok := paint(&f, draw.Color{0, 1, 0, 1})
-	testing.expectf(t, ok && near(p, {0, 255, 0}), "a capture: %v", p)
-	testing.expect(t, f.r.capture.staging != nil, "its copy is kept for the next one")
+	if render.renderer_backend(&f.r) != .D3D12 { return }
+	testing.expect(t, render.capture_request(&f.r), "a capture")
+	draw.begin_frame(&f.dc, {f32(SIZE.x), f32(SIZE.y)})
+	render.frame_begin(&f.r, {0, 1, 0, 1})
+	draw.end_frame(&f.dc)
+	render.frame_end(&f.r)
+	testing.expect(t, f.r.capture.dbuf.res != nil && f.r.capture.pending, "the pending capture holds its read-back buffer")
 	render.simulate_device_loss(&f.r)
 	draw.begin_frame(&f.dc, {f32(SIZE.x), f32(SIZE.y)})
 	render.frame_begin(&f.r, {0, 0, 0, 1})
-	testing.expect(t, f.r.capture.staging == nil, "the copy of the old device is gone after the recovery")
+	testing.expect(t, f.r.capture.dbuf.res == nil && !f.r.capture.pending, "the buffer of the old device is gone after the recovery")
 	draw.end_frame(&f.dc)
 	render.frame_end(&f.r)
-	p, ok = paint(&f, draw.Color{0, 0, 1, 1})
+	p, ok := paint(&f, draw.Color{0, 0, 1, 1})
 	testing.expectf(t, ok && near(p, {0, 0, 255}), "a capture after the recovery: %v", p)
 }
 
@@ -308,7 +308,7 @@ a_region_works_on_a_window :: proc(t: ^testing.T) {
 	testing.expectf(t, !near(outside, {255, 0, 0}), "a stale frame outside the region: %v", outside)
 	testing.expectf(t, near(inside, {0, 255, 0}), "inside the new one: %v", inside)
 	// the region starts from the clear color. (Outside it, what the last frame left: a frame after one without a region is
-	// drawn whole where nothing kept that one, Direct3D 11's swap chain; Vulkan's frame image keeps it)
+	// drawn whole where nothing kept that one; Vulkan's and Direct3D 12's frame images keep it)
 	_, before, _ := win_frame(&f, BOX, RED)
 	inside, outside, ok = win_frame(&f, BOX, nil)
 	testing.expect(t, ok)

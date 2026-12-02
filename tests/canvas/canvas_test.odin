@@ -391,6 +391,8 @@ operators :: proc(t: ^testing.T) {
 	testing.expect(t, submit(&f))
 	testing.expect_value(t, pixel(&f, 20, 20), [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, pixel(&f, 50, 40), [4]u8{0, 0, 0, 0})
+	// (a submit takes its paints with it: the next one names its own)
+	base, red = solid(&f, {0, 0, 1, 1}), solid(&f, {1, 0, 0, 1})
 	// destination-over puts a source under what is there
 	first = len(f.insts)
 	append(&f.insts, rect_inst(0, 0, W, H, base, 4))
@@ -554,7 +556,7 @@ an_async_read_gives_what_was_drawn :: proc(t: ^testing.T) {
 	before := render.canvas_stats(&f.r).reads
 	got: [BW * BH * 4]u8
 	testing.expect(t, render.canvas_read_finish(&f.r, &rd, got[:]))
-	testing.expect(t, rd.tex == nil && rd.query == nil, "finished: its objects are released")
+	testing.expect(t, rd.d12.res == nil, "finished: its buffer is released")
 	testing.expect_value(t, render.canvas_stats(&f.r).reads, before + 1)
 	want: [BW * BH * 4]u8
 	testing.expect(t, render.canvas_read(&f.r, f.target, BX, BY, BW, BH, want[:]))
@@ -566,28 +568,29 @@ an_async_read_gives_what_was_drawn :: proc(t: ^testing.T) {
 	testing.expect_value(t, at(got[:], 30, 29), [4]u8{})
 }
 
-// A read-back started then cancelled gives nothing and keeps nothing: its staging texture and query are released (the
-// reference a test adds is then the last one), a finish after it writes nothing and counts no read.
+// A read-back started then cancelled gives nothing and keeps nothing: its buffer goes to the renderer, which releases it once
+// the GPU wrote it; a finish after it writes nothing and counts no read.
 @(test)
 a_cancelled_read_gives_nothing_and_keeps_nothing :: proc(t: ^testing.T) {
 	f: Fx
 	if !open(&f) { return }
 	defer close(&f)
 	rd, ok := render.canvas_read_begin(&f.r, f.target, 0, 0, W, H)
-	if !testing.expect(t, ok && rd.tex != nil) { return }
-	tex, query := rd.tex, rd.query
-	testing.expect_value(t, tex->AddRef(), u32(2))
-	if query != nil { query->AddRef() }
-	render.canvas_read_cancel(&rd)
-	testing.expect(t, rd.tex == nil && rd.query == nil && rd.w == 0 && rd.h == 0, "cancelled: nothing left in it")
-	testing.expect_value(t, tex->Release(), u32(0))   // the cancel let go of its own reference
-	if query != nil { testing.expect_value(t, query->Release(), u32(0)) }
+	// (its buffer goes once the copy ran: the renderer holds it until then)
+	if !testing.expect(t, ok && rd.d12.res != nil) { return }
+	res := rd.d12.res
+	testing.expect_value(t, res->AddRef(), u32(2))
+	render.canvas_read_cancel(&f.r, &rd)
+	testing.expect(t, rd.d12.res == nil && rd.w == 0 && rd.h == 0, "cancelled: nothing left in it")
+	// Flush the queue so the cancelled buffer retires from the garbage list and our AddRef is the last reference.
+	_ = render.read_pixels(&f.r, context.temp_allocator)
+	testing.expect_value(t, res->Release(), u32(0))
 	before := render.canvas_stats(&f.r).reads
 	out: [4]u8 = 7
 	testing.expect(t, !render.canvas_read_finish(&f.r, &rd, out[:]), "nothing to finish")
 	testing.expect_value(t, out, [4]u8{7, 7, 7, 7})
 	testing.expect_value(t, render.canvas_stats(&f.r).reads, before)
-	render.canvas_read_cancel(&rd)   // twice: harmless
+	render.canvas_read_cancel(&f.r, &rd)   // twice: harmless
 }
 
 // What cannot be read is refused at the start, with nothing made: a block out of the canvas, an empty one, no canvas.
@@ -599,10 +602,10 @@ an_async_read_out_of_the_canvas_is_refused :: proc(t: ^testing.T) {
 	cases := [][4]int{{W - 4, 0, 8, 8}, {-1, 0, 4, 4}, {0, H - 1, 1, 2}, {0, 0, 0, 4}}
 	for c in cases {
 		rd, ok := render.canvas_read_begin(&f.r, f.target, c[0], c[1], c[2], c[3])
-		testing.expectf(t, !ok && rd.tex == nil && rd.query == nil, "%v: refused", c)
+		testing.expectf(t, !ok && rd.d12.res == nil, "%v: refused", c)
 	}
 	rd, ok := render.canvas_read_begin(&f.r, 0, 0, 0, 1, 1)
-	testing.expect(t, !ok && rd.tex == nil, "no canvas")
+	testing.expect(t, !ok && rd.d12.res == nil, "no canvas")
 }
 
 // A clip that lies off the canvas makes an empty mask, and what is drawn next still goes to the canvas (not into the mask).

@@ -6,16 +6,15 @@
 //                                             system's) -> build/native/gt_native.lib (libgt_native.a); nothing to do when
 //                                             build/native/STAMP is the hash of its crates' sources, their Cargo.lock, the parts
 //                                             and tools/tk/native.odin. webp: libwebp from its C sources, built into the program
-//   build_naga                                the WGSL to HLSL translator (tools/wgsl2hlsl, naga) -> build/naga/wgsl2hlsl.exe: its Cargo.lock
-//                                             pinned by SHA-256 (NAGA_LOCK_SHA256), rebuilt when build/naga/wgsl2hlsl.sources differs
 //   fetch_emoji [-dest:dir] [-unicode]        Noto Color Emoji COLR v1 (pinned by commit and SHA-256, its SVG table dropped) and OFL.txt
 //                                             -> build/emoji; -unicode: also Unicode 18.0's emoji-test.txt and emoji-data.txt
 //                                             -odin: the compiler whose vendor folder it is (default: odin on the PATH)
 //   fetch_shokado [-dest:dir]                 Shokado, the shader compiler tools/shaders runs, its release for this system as pinned
 //                                             -> build/shokado (the Nix shell has the flake's instead: SHOKADO_STD)
-//   fetch_d3d12 [-dest:dir] [-check] [-debug] the Direct3D 12 runtime a program ships (Shader Model 6.9): the Agility SDK's
-//                                             D3D12Core.dll -> <dest>/D3D12, WARP's d3d10warp.dll -> <dest> (default build/);
-//                                             -debug: also d3d12SDKLayers.dll (development-only); -check: only verifies
+//   fetch_d3d12 [-dest:dir] [-check] [-debug] the Direct3D 12 runtime (Shader Model 6.9): the Agility SDK's D3D12Core.dll
+//                                             (plus D3D12Core.dll.zlib that render embeds) -> <dest>/D3D12, WARP's d3d10warp.dll
+//                                             -> <dest> (default build/); -debug: also d3d12SDKLayers.dll (development-only);
+//                                             -check: only verifies
 //   gen_lucide                                src/lucide/lucide.odin from lucide.ttf: a constant per icon, named after its glyph
 //   gen_emoji_data [-data:file]               font/emoji_data.odin from Unicode's emoji-data.txt (default build/emoji/emoji-data.txt)
 //   gen_js_unicode [-force]                   src/js/unicode/tables_generated.odin from the Unicode Character Database 17.0.0, each
@@ -97,7 +96,6 @@ import toolbox "../../src/toolbox"
 
 COMMANDS := []toolbox.Command {
 	{name = "build_native", usage = "[-features:text,mermaid,a11y,webp,pdf,filesearch] [-force]: the native library (native/gt) with the parts asked (none named: all of this system's) -> build/native, unless its stamp says it is up to date", checked = true, flags = {"features:", "force"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build_native(args)) }},
-	{name = "build_naga", usage = ": the WGSL to HLSL translator (tools/wgsl2hlsl) -> build/naga/wgsl2hlsl.exe, its Cargo.lock pinned", checked = true, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build_naga(args)) }},
 	{name = "fetch_emoji", usage = "[-dest:dir] [-unicode]: Noto Color Emoji COLR v1 and OFL.txt -> build/emoji; -unicode: Unicode's emoji files too", checked = true, flags = {"dest:", "unicode"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_fetch_emoji(args)) }},
 	{name = "fetch_shokado", usage = "[-dest:dir]: Shokado, the shader compiler, its release for this system as pinned -> build/shokado", checked = true, flags = {"dest:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(fetch_shokado(toolbox.flag_value(args, "dest", join({toolkit_root(), SHOKADO_DEST})))) }},
 	{name = "fetch_d3d12", usage = "[-dest:dir] [-check] [-debug]: the Agility SDK (-> <dest>/D3D12) and WARP (-> <dest>) as pinned, default build/; -debug: also d3d12SDKLayers.dll; -check: only checks", checked = true, flags = {"dest:", "check", "debug"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(fetch_d3d12(toolbox.flag_value(args, "dest", join({toolkit_root(), "build"})), toolbox.has_flag(args, "check"), toolbox.has_flag(args, "debug"))) }},
@@ -188,7 +186,6 @@ run_build_native :: proc(args: []string) -> string {
 	if why != "" { return why }
 	return build_native_lib(toolkit_root(), features, toolbox.has_flag(args, "force"))
 }
-run_build_naga :: proc(args: []string) -> string { return build_naga(toolkit_root()) }
 
 run_fetch_emoji :: proc(args: []string) -> string {
 	return fetch_emoji({dest = toolbox.flag_value(args, "dest", join({toolkit_root(), EMOJI_DEST})), unicode = toolbox.has_flag(args, "unicode")})

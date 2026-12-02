@@ -1,21 +1,17 @@
 package render
 
 // Reading a frame back without the screen: `capture_request` marks the next frame, `frame_end` copies that frame's
-// render target (or a part of it) into a staging texture just before it presents, and `capture_poll` maps the copy once
+// render target (or a part of it) into a read-back buffer just before it presents, and `capture_poll` maps the copy once
 // the GPU is done with it. The frame is what the renderer drew, so it works with the window covered, minimized to the
-// taskbar's size, moved off the screen, or hidden (Direct3D 11; on Vulkan a hidden window's swap chain may give no frame, and the
+// taskbar's size, moved off the screen, or hidden (Direct3D 12; on Vulkan a hidden window's swap chain may give no frame, and the
 // capture says Failed), and does not depend on the monitor's scale. Nothing here costs
 // anything until a capture is asked for (the copy is one GPU command in that one frame; the map never waits).
 
 import "base:runtime"
 import "core:sync"
-import win "core:sys/windows"
-import "vendor:directx/d3d11"
 import "vendor:directx/dxgi"
 import vk "vendor:vulkan"
 
-_ :: win       // (the Direct3D 11 backend only)
-_ :: d3d11
 _ :: dxgi
 
 Capture_Status :: enum u8 {
@@ -31,69 +27,37 @@ Capture_State :: struct {
 	failed:    bool,
 	rect:      [4]int,               // x, y, w, h of the frame (w or h 0: all of it), as asked
 	got:       [4]int,               // what the copy holds (the rectangle clamped to the frame)
-	staging:   ^d3d11.ITexture2D,
-	staging_size: [2]int,
 	format:    dxgi.FORMAT,
 	// Vulkan: the host buffer lives in Vk_Window.capture_vbuf so device teardown frees every window's capture;
 	// rows of `vrow` bytes, packed, readable once the GPU ran serial `vserial`.
 	vrow:      int,
 	vserial:   u64,
 	vformat:   vk.Format,
+	// Direct3D 12: the READBACK buffer the frame is copied into (rows of drow bytes), readable once the GPU ran serial dserial
+	dbuf:      D12_Buffer,
+	drow:      int,
+	dserial:   u64,
 }
 
 // Asks for a copy of the next frame (`rect`: x, y, w, h in the frame's pixels; zeros: the whole frame). False: a capture
 // is already waiting to be taken. Both backends read their frame back.
 capture_request :: proc(r: ^Renderer, rect := [4]int{}) -> bool {
 	if r.capture.requested || r.capture.pending { return false }
-	when USE_VULKAN {
-		vk_garbage_buffer(r, &r.vk.capture_vbuf)   // (the last capture's copy may still be on its way: it goes after its frame)
-		r.capture = {requested = true, rect = rect}
-	} else {
-		r.capture = {requested = true, rect = rect, staging = r.capture.staging, staging_size = r.capture.staging_size, format = r.capture.format}
-	}
+	when HAS_VULKAN { if is_vulkan(r) { vk_garbage_buffer(r, &r.vk.capture_vbuf) } }   // (the last capture's copy may still be on its way: it goes after its frame)
+	when HAS_D3D12 { if is_d3d12(r) { d12_garbage_buffer(r, &r.capture.dbuf) } }
+	r.capture = {requested = true, rect = rect}
 	return true
 }
 
 // Forgets a capture asked for (not yet copied, or copied and not yet read): the next capture_request is free to start.
 capture_cancel :: proc(r: ^Renderer) {
-	when USE_VULKAN { vk_garbage_buffer(r, &r.vk.capture_vbuf) }   // (its copy may still be on its way)
+	when HAS_VULKAN { if is_vulkan(r) { vk_garbage_buffer(r, &r.vk.capture_vbuf) } }   // (its copy may still be on its way)
+	when HAS_D3D12 { if is_d3d12(r) { d12_garbage_buffer(r, &r.capture.dbuf) } }
 	r.capture.requested, r.capture.pending, r.capture.failed = false, false, false
 }
 
 // A capture is waiting for a frame or for the GPU.
 capture_pending :: proc(r: ^Renderer) -> bool { return r.capture.requested || r.capture.pending }
-
-// Called by frame_end, before the present.
-@(private)
-capture_copy :: proc(r: ^Renderer) {
-	c := &r.capture
-	c.requested = false
-	// When only dirty rects were copied to back buffer 0 before Present1, the kept target holds the complete frame.
-	src := r.damage.copied_partial && r.damage.target_ready && r.damage.target != nil ? r.damage.target : r.frame_tex
-	if src == nil || r.lost { c.failed = true; return }
-	fw, fh := r.size.x, r.size.y
-	x, y, w, h := c.rect[0], c.rect[1], c.rect[2], c.rect[3]
-	if w <= 0 || h <= 0 { x, y, w, h = 0, 0, fw, fh }
-	x0, y0 := clamp(x, 0, fw), clamp(y, 0, fh)
-	x1, y1 := clamp(x + w, 0, fw), clamp(y + h, 0, fh)
-	if x1 <= x0 || y1 <= y0 { c.failed = true; return }
-	c.got = {x0, y0, x1 - x0, y1 - y0}
-	desc: d3d11.TEXTURE2D_DESC
-	src->GetDesc(&desc)
-	size := [2]int{c.got[2], c.got[3]}
-	if c.staging == nil || c.staging_size != size || c.format != desc.Format {
-		if c.staging != nil { c.staging->Release(); c.staging = nil }
-		r.device->CreateTexture2D(&{
-			Width = u32(size.x), Height = u32(size.y), MipLevels = 1, ArraySize = 1, Format = desc.Format,
-			SampleDesc = {Count = 1}, Usage = .STAGING, CPUAccessFlags = {.READ},
-		}, nil, &c.staging)
-		if c.staging == nil { c.failed = true; return }
-		c.staging_size, c.format = size, desc.Format
-	}
-	box := d3d11.BOX{left = u32(x0), top = u32(y0), front = 0, right = u32(x1), bottom = u32(y1), back = 1}
-	r.ctx->CopySubresourceRegion(c.staging, 0, 0, 0, 0, src, 0, &box)
-	c.pending = true
-}
 
 
 // The picture of a capture: RGBA8, straight rows, sRGB values, alpha forced to 255 (a window is opaque; a translucent
@@ -123,36 +87,48 @@ capture_poll_raw :: proc(r: ^Renderer, allocator := context.allocator) -> (raw: 
 	if c.failed { c.failed = false; return {}, .Failed }
 	if c.requested { return {}, .Pending }
 	if !c.pending { return {}, .None }
-	when USE_VULKAN {
-		defer vk_validation_flush()
-		if r.vk.capture_vbuf.buffer == 0 || r.lost {
-			c.pending = false
-			vk_garbage_buffer(r, &r.vk.capture_vbuf)
-			return {}, .Failed
-		}
-		if !vk_serial_done(r, c.vserial) {
-			if r.lost {
+	when HAS_VULKAN {
+		if is_vulkan(r) {
+			defer vk_validation_flush()
+			if r.vk.capture_vbuf.buffer == 0 || r.lost {
 				c.pending = false
 				vk_garbage_buffer(r, &r.vk.capture_vbuf)
 				return {}, .Failed
 			}
+			if !vk_serial_done(r, c.vserial) {
+				if r.lost {
+					c.pending = false
+					vk_garbage_buffer(r, &r.vk.capture_vbuf)
+					return {}, .Failed
+				}
+				return {}, .Pending
+			}
+			format := c.vformat == .R16G16B16A16_SFLOAT ? Capture_Raw_Format.Half : Capture_Raw_Format.BGRA8
+			raw = capture_raw_rows(r.vk.capture_vbuf.mapped, c.vrow, {c.got[2], c.got[3]}, format, allocator)
+			c.pending = false
+			vk_buffer_free(&r.vk.capture_vbuf)
+			return raw, .Ready
+		}
+	}
+	when HAS_D3D12 {
+		release_buf :: proc(r: ^Renderer, b: ^D12_Buffer) {
+			if r.d12.device != nil { d12_garbage_buffer(r, b) } else { d12_buffer_free(b) }
+		}
+		if c.dbuf.res == nil || r.lost { c.pending = false; release_buf(r, &c.dbuf); return {}, .Failed }
+		if !d12_serial_done(r, c.dserial) {
+			if r.lost { c.pending = false; release_buf(r, &c.dbuf); return {}, .Failed }
 			return {}, .Pending
 		}
-		format := c.vformat == .R16G16B16A16_SFLOAT ? Capture_Raw_Format.Half : Capture_Raw_Format.BGRA8
-		raw = capture_raw_rows(r.vk.capture_vbuf.mapped, c.vrow, {c.got[2], c.got[3]}, format, allocator)
+		src := d12_map_read(&c.dbuf)
 		c.pending = false
-		vk_buffer_free(&r.vk.capture_vbuf)
-		return raw, .Ready
-	} else {
-		mapped: d3d11.MAPPED_SUBRESOURCE
-		hr := r.ctx->Map(c.staging, 0, .READ, {.DO_NOT_WAIT}, &mapped)
-		if hr == dxgi.ERROR_WAS_STILL_DRAWING { return {}, .Pending }
-		if win.FAILED(hr) { c.pending = false; return {}, .Failed }
-		defer { r.ctx->Unmap(c.staging, 0); c.pending = false }
-		// (R16G16B16A16_FLOAT: a translucent window in linear light, scRGB halves)
-		raw = capture_raw_rows(([^]u8)(mapped.pData), int(mapped.RowPitch), {c.got[2], c.got[3]}, c.format == .R16G16B16A16_FLOAT ? .Half : .BGRA8, allocator)
+		if src == nil { release_buf(r, &c.dbuf); return {}, .Failed }
+		// (R16G16B16A16_FLOAT: a translucent window in linear light, scRGB halves; else B8G8R8A8 as stored)
+		raw = capture_raw_rows(src, c.drow, {c.got[2], c.got[3]}, c.format == .R16G16B16A16_FLOAT ? .Half : .BGRA8, allocator)
+		d12_unmap(&c.dbuf)
+		d12_buffer_free(&c.dbuf)
 		return raw, .Ready
 	}
+	return {}, .Failed
 }
 
 @(private)
@@ -215,21 +191,18 @@ srgb_byte :: proc(v: f32) -> u8 {
 // device), and a copy that was waiting to be read is lost (capture_poll says Failed). A request not yet served stays.
 @(private)
 capture_release_device_objects :: proc(c: ^Capture_State) {
-	when USE_VULKAN {
-		// Vk_Window.capture_vbuf is freed for every window by vk_window_release_device_objects before vkDestroyDevice.
-	} else {
-		if c.staging != nil { c.staging->Release(); c.staging = nil }
-		c.staging_size, c.format = {}, .UNKNOWN
-	}
+	// Vulkan: Vk_Window.capture_vbuf is freed for every window by vk_window_release_device_objects before vkDestroyDevice.
+	when HAS_D3D12 { d12_buffer_free(&c.dbuf) }
 	if c.pending { c.pending = false; c.failed = true }
 }
 
 @(private)
 capture_destroy :: proc(r: ^Renderer) {
-	when USE_VULKAN {
-		vk_buffer_free(&r.vk.capture_vbuf)
-	} else {
-		if r.capture.staging != nil { r.capture.staging->Release() }
+	when HAS_VULKAN { if is_vulkan(r) { vk_buffer_free(&r.vk.capture_vbuf) } }
+	when HAS_D3D12 {
+		if is_d3d12(r) {
+			if r.d12.device != nil { d12_garbage_buffer(r, &r.capture.dbuf) } else { d12_buffer_free(&r.capture.dbuf) }
+		}
 	}
 	r.capture = {}
 }

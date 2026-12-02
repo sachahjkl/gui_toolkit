@@ -5,7 +5,7 @@ import "core:testing"
 import win "core:sys/windows"
 import "vendor:directx/dxgi"
 
-// Verifies that Direct3D 11 present_frame calls IDXGISwapChain1::Present1 with the exact DXGI_PRESENT_PARAMETERS
+// Verifies that Direct3D 12 present_frame calls IDXGISwapChain1::Present1 with the exact DXGI_PRESENT_PARAMETERS
 // required by the FLIP_SEQUENTIAL rules, without opening a window or GPU device.
 
 @(private = "file")

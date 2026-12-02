@@ -1,28 +1,23 @@
 package render
 
 // Reading back what was drawn into an offscreen target (draw.offscreen_begin / offscreen_end): the frame's steps copy
-// the target into a staging texture (Direct3D 11) or a host buffer (Vulkan) where they record it (an Op_Kind.Read),
+// the target into a read-back buffer (Direct3D 12) or a host buffer (Vulkan) where they record it (an Op_Kind.Read),
 // and readback_poll maps the copy once the GPU is done with it. The picture is straight RGBA8 with sRGB values and its
 // alpha: what was drawn over nothing (an element painted alone for a drag image, a capture of one element). Nothing
 // waits: poll after the frame, again later while it says Pending. Both backends give the same picture.
 
 import "base:runtime"
 import "core:sync"
-import win "core:sys/windows"
-import "vendor:directx/d3d11"
 import "vendor:directx/dxgi"
 import vk "vendor:vulkan"
 
 Readback_Id :: distinct u32
-
-_ :: win       // (the D3D11 backend only)
 
 @(private)
 Readback_Slot :: struct {
 	id:      u32,
 	renderer: u64,        // renderer_id of the one it is on
 	phase:   Readback_Phase,
-	staging: ^d3d11.ITexture2D,
 	size:    [2]int,
 	space:   Blend_Space, // what the target's texels are: premultiplied linear light, or premultiplied sRGB values
 	format:  dxgi.FORMAT,
@@ -31,6 +26,10 @@ Readback_Slot :: struct {
 	vrow:    int,
 	vserial: u64,
 	vformat: vk.Format,
+	// Direct3D 12: the READBACK buffer the target is copied into (rows of drow bytes), readable once the GPU ran serial dserial
+	dbuf:    D12_Buffer,
+	drow:    int,
+	dserial: u64,
 }
 
 @(private)
@@ -62,26 +61,6 @@ readback_new :: proc(r: ^Renderer) -> Readback_Id {
 	return Readback_Id(s.id)
 }
 
-// Run by the frame's steps (frame.odin run_op): `src` (a target's texture), the box x0 y0 x1 y1 of it, its space.
-@(private)
-readback_copy :: proc(r: ^Renderer, id: u32, src: ^d3d11.ITexture2D, box: [4]i32, space: Blend_Space) {
-	when USE_D3D11 {
-		s := readback_slot(id)
-		if s == nil || s.phase != .Asked { return }   // (the frame's steps run again, for verify)
-		w, h := int(box[2] - box[0]), int(box[3] - box[1])
-		if src == nil || w <= 0 || h <= 0 || r.lost { s.phase = .Failed; return }
-		desc: d3d11.TEXTURE2D_DESC
-		src->GetDesc(&desc)
-		if win.FAILED(r.device->CreateTexture2D(&{
-			Width = u32(w), Height = u32(h), MipLevels = 1, ArraySize = 1, Format = desc.Format,
-			SampleDesc = {Count = 1}, Usage = .STAGING, CPUAccessFlags = {.READ},
-		}, nil, &s.staging)) || s.staging == nil { s.phase = .Failed; return }
-		b := d3d11.BOX{left = u32(box[0]), top = u32(box[1]), front = 0, right = u32(box[2]), bottom = u32(box[3]), back = 1}
-		r.ctx->CopySubresourceRegion(s.staging, 0, 0, 0, 0, src, 0, &b)
-		s.phase, s.size, s.space, s.format = .Copied, {w, h}, space, desc.Format
-	}
-}
-
 // After frame_submit: a Read its frame did not run (no target to draw on, a failure halfway) never will.
 @(private)
 readback_frame_done :: proc(f: Frame_Data) {
@@ -99,40 +78,47 @@ readback_poll :: proc(r: ^Renderer, id: Readback_Id, allocator := context.alloca
 	if s == nil || s.renderer != r.id { return nil, {}, .Failed }
 	if s.phase == .Failed { readback_release(r, id); return nil, {}, .Failed }
 	if s.phase == .Asked { return nil, {}, .Pending }
-	when USE_VULKAN {
-		defer vk_validation_flush()
-		if s.vbuf.buffer == 0 || r.lost { readback_release(r, id); return nil, {}, .Failed }
-		if !vk_serial_done(r, s.vserial) {
+	when HAS_VULKAN {
+		if is_vulkan(r) {
+			defer vk_validation_flush()
+			if s.vbuf.buffer == 0 || r.lost { readback_release(r, id); return nil, {}, .Failed }
+			if !vk_serial_done(r, s.vserial) {
+				if r.lost { readback_release(r, id); return nil, {}, .Failed }
+				return nil, {}, .Pending
+			}
+			size = s.size
+			pixels = make([]u8, size.x * size.y * 4, allocator)
+			layout := Texel_Layout.RGBA8
+			#partial switch s.vformat {
+			case .R16G16B16A16_SFLOAT: layout = .Half
+			case .B8G8R8A8_UNORM, .B8G8R8A8_SRGB: layout = .BGRA8
+			}
+			straight_srgb_rows(raw_data(pixels), s.vbuf.mapped, s.vrow, size, layout, s.space)
+			readback_release(r, id)
+			return pixels, size, .Ready
+		}
+	}
+	when HAS_D3D12 {
+		if s.dbuf.res == nil || r.lost { readback_release(r, id); return nil, {}, .Failed }
+		if !d12_serial_done(r, s.dserial) {
 			if r.lost { readback_release(r, id); return nil, {}, .Failed }
 			return nil, {}, .Pending
 		}
-		size = s.size
-		pixels = make([]u8, size.x * size.y * 4, allocator)
-		layout := Texel_Layout.RGBA8
-		#partial switch s.vformat {
-		case .R16G16B16A16_SFLOAT: layout = .Half
-		case .B8G8R8A8_UNORM, .B8G8R8A8_SRGB: layout = .BGRA8
-		}
-		straight_srgb_rows(raw_data(pixels), s.vbuf.mapped, s.vrow, size, layout, s.space)
-		readback_release(r, id)
-		return pixels, size, .Ready
-	} else {
-		mapped: d3d11.MAPPED_SUBRESOURCE
-		hr := r.ctx->Map(s.staging, 0, .READ, {.DO_NOT_WAIT}, &mapped)
-		if hr == dxgi.ERROR_WAS_STILL_DRAWING { return nil, {}, .Pending }
-		if win.FAILED(hr) { readback_release(r, id); return nil, {}, .Failed }
+		src := d12_map_read(&s.dbuf)
+		if src == nil { readback_release(r, id); return nil, {}, .Failed }
 		size = s.size
 		pixels = make([]u8, size.x * size.y * 4, allocator)
 		layout := Texel_Layout.RGBA8
 		#partial switch s.format {
 		case .R16G16B16A16_FLOAT: layout = .Half
-		case .B8G8R8A8_UNORM, .B8G8R8A8_UNORM_SRGB: layout = .BGRA8
+		case .B8G8R8A8_UNORM, .B8G8R8A8_UNORM_SRGB, .B8G8R8A8_TYPELESS: layout = .BGRA8
 		}
-		straight_srgb_rows(raw_data(pixels), ([^]u8)(mapped.pData), int(mapped.RowPitch), size, layout, s.space)
-		r.ctx->Unmap(s.staging, 0)
+		straight_srgb_rows(raw_data(pixels), src, s.drow, size, layout, s.space)
+		d12_unmap(&s.dbuf)
 		readback_release(r, id)
 		return pixels, size, .Ready
 	}
+	return nil, {}, .Failed
 }
 
 // A premultiplied texel of a target (in `space`) as a straight sRGB byte quadruple. Pure.
@@ -159,19 +145,17 @@ readback_release :: proc(r: ^Renderer, id: Readback_Id) {
 	}
 	sync.mutex_unlock(&readback_lock)
 	if s == nil { return }
-	// (Vulkan: a copy not yet run goes after its frame, with the renderer's garbage)
-	when USE_VULKAN { if r != nil && s.renderer == r.id && r.vk.device != nil { vk_garbage_buffer(r, &s.vbuf) } }
+	// (a copy not yet run goes after its frame, with the renderer's garbage)
+	when HAS_VULKAN { if r != nil && is_vulkan(r) && s.renderer == r.id && r.vk.device != nil { vk_garbage_buffer(r, &s.vbuf) } }
+	when HAS_D3D12 { if r != nil && is_d3d12(r) && s.renderer == r.id && r.d12.device != nil { d12_garbage_buffer(r, &s.dbuf) } }
 	readback_free_objects(s)
 	free(s, runtime.heap_allocator())
 }
 
 @(private)
 readback_free_objects :: proc(s: ^Readback_Slot) {
-	when USE_VULKAN {
-		vk_buffer_free(&s.vbuf)
-	} else {
-		if s.staging != nil { s.staging->Release(); s.staging = nil }
-	}
+	when HAS_VULKAN { vk_buffer_free(&s.vbuf) }
+	when HAS_D3D12 { d12_buffer_free(&s.dbuf) }
 }
 
 // The device of `r` is gone: its copies waiting to be read are lost (their poll says Failed).
@@ -182,7 +166,8 @@ readback_device_lost :: proc(r: ^Renderer) {
 	for _, s in readback_slots {
 		if s.renderer != r.id { continue }
 		append(&gone, s^)
-		when USE_VULKAN { s.vbuf = {} } else { s.staging = nil }
+		when HAS_VULKAN { s.vbuf = {} }
+		when HAS_D3D12 { s.dbuf = {} }
 		s.phase = .Failed
 	}
 	sync.mutex_unlock(&readback_lock)

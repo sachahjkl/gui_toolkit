@@ -60,8 +60,7 @@ tilt moves with the pointer's own events.
   or the page shown again, costs nothing; a change of the text makes the lettering alone again. After a device loss they
   are made again. The lettering's glyph outlines are taken on the interface's thread (`font.glyph_outline`); the rest is
   the chores'.
-- **The flat card.** Until its textures are there, where the shader cannot be had (Direct3D 11 without its blob, a module
-  the device refused), while a picture is recorded, or when `ui.set_licence_card_flat(s, true)` asks for it, the card is
+- **The flat card.** Until its textures are there, where the shader cannot be had (a module the device refused), while a picture is recorded, or when `ui.set_licence_card_flat(s, true)` asks for it, the card is
   drawn flat: the dark gradient, the text plain, a drawn medal. It reads as well.
 - The card is an object, not a surface of the theme: it is the same in every finish and every theme. The button under it
   is the theme's.
@@ -69,7 +68,7 @@ tilt moves with the pointer's own events.
 The shader runs from its blobs `src/ui/shaders/licence_card.spv` (Vulkan) and `licence_card.dxil` (Direct3D 12) and their
 hash `licence_card.sha256`, which `odin run tools/shaders -- app licence_card src/ui/licence_card.bento src/ui/shaders` writes
 after the Bento changes (or `rect.bento` does): see [shaders.md](shaders.md). A stale blob is refused, and the card is drawn
-flat; Direct3D 11 draws it flat too (no application shader there).
+flat.
 
 ## For a test or a tool
 

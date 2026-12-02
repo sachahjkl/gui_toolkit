@@ -11,6 +11,7 @@ Init_Error :: enum u8 {
 	No_Driver,   // the graphics API found no device: no driver, or one the program cannot load
 	No_Window,   // a device exists but cannot draw into this window
 	Failed,      // the device, its swap chain or its pipelines failed after the driver answered
+	Shader_Model, // Direct3D 12: the device runs an older shader model than the program's shaders (backend_choose)
 }
 
 @(private) INIT_DETAIL_BYTES :: 256
@@ -23,9 +24,11 @@ Init_Failure :: struct {
 	detail_len: int,
 }
 
-// The graphics API the renderer draws with, as a person knows it.
-graphics_api :: proc() -> string {
-	when USE_VULKAN { return "Vulkan" } else { return "Direct3D 11" }
+// The graphics API the renderer draws with, as a person knows it. Pass `r` for a specific renderer's active backend, or
+// nil for the process's chosen backend.
+graphics_api :: proc(r: ^Renderer = nil) -> string {
+	b := r != nil ? renderer_backend(r) : active_backend()
+	return b == .Vulkan ? "Vulkan" : "Direct3D 12"
 }
 
 // Why the last init of `r` failed. `detail` points into `r`.
@@ -36,12 +39,12 @@ init_failure :: proc(r: ^Renderer) -> (error: Init_Error, detail: string) {
 // The sentence for a person: what is missing, the driver's words, what to install. "" when init did not fail.
 init_failure_text :: proc(r: ^Renderer, allocator := context.allocator) -> string {
 	error, detail := init_failure(r)
-	return init_failure_sentence(error, detail, allocator)
+	return init_failure_sentence(error, detail, allocator, graphics_api(r))
 }
 
 @(private)
-init_failure_sentence :: proc(error: Init_Error, detail: string, allocator := context.allocator) -> string {
-	api := graphics_api()
+init_failure_sentence :: proc(error: Init_Error, detail: string, allocator := context.allocator, api := "") -> string {
+	api := api != "" ? api : graphics_api()
 	why := detail != "" ? fmt.tprintf(": %s", detail) : ""
 	hint := INSTALL_HINT
 	switch error {
@@ -53,6 +56,8 @@ init_failure_sentence :: proc(error: Init_Error, detail: string, allocator := co
 		return fmt.aprintf("the graphics device (%s) cannot draw into this window%s. %s", api, why, hint, allocator = allocator)
 	case .Failed:
 		return fmt.aprintf("the graphics device (%s) failed to start%s. %s", api, why, hint, allocator = allocator)
+	case .Shader_Model:
+		return fmt.aprintf("the graphics driver (%s) is too old for this program's shaders%s. %s", api, why, hint, allocator = allocator)
 	}
 	return ""
 }

@@ -1093,9 +1093,9 @@ export fn shade(clips: &storage [array; _]ClipShape, points: &storage [array; _]
 	let screen = pos.xy + u.g.target_origin;
 	let clipped = i.extra.y != 0 || u.rp.misc.y != 0;
 	let project = (i.extra.z & FLAG_PROJECT) != 0;
-	// (kill, not a transparent colour: an opaque pipeline has no blending, it would write that colour. A projected
-	// quad is never in the opaque pass, so its early depth test is not lost. Nothing after it reads a derivative)
-	if project && !inside_cuts(i) { kill; }
+	// (return transparent, never kill/discard: a projected quad is always alpha-blended, never in the opaque pass or
+	// FLAG_BLEND, and any discard in ps_main disables Early-Z across every pipeline and triggers WARP 1.0.22 device removal)
+	if project && !inside_cuts(i) { return f32x4 { 0.0, 0.0, 0.0, 0.0 }, lcd_weight; }
 	if (i.extra.z & FLAG_BLEND) != 0 {
 		// the layer's texel and what lay under it; the batch writes the result (no hardware blending)
 		let lt = layer_texel(grads, tx, i, screen, tex_space);
@@ -1120,7 +1120,7 @@ export fn shade(clips: &storage [array; _]ClipShape, points: &storage [array; _]
 		if (sflags & (SHADOW_INSET | SHADOW_HOLE)) != 0 { other = rrect_coverage(lp, i.p0, i.p1, ldx, ldy); }
 		let keep = 1.0 - other;
 		if (sflags & SHADOW_INSET) != 0 { keep = other; }
-		if keep <= 0.0 { kill; }
+		if keep <= 0.0 { return f32x4 { 0.0, 0.0, 0.0, 0.0 }, lcd_weight; }
 		let mask: f32;
 		if sigma * px_per_unit < 0.33 { mask = rrect_coverage(lp, i.src, i.radii, ldx, ldy); } else { mask = blurred_rrect(lp, i.src, i.radii, sigma); }
 		if (sflags & SHADOW_INSET) != 0 { mask = keep * (1.0 - mask); } else { mask = keep * mask; }

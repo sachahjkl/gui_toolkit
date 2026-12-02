@@ -54,6 +54,7 @@ Step :: struct {
 	offscreen: bool,
 	// left out of a Vulkan run (Linux's, Windows' with -define:TOOLKIT_RENDER=vulkan): it runs when named
 	not_vulkan: bool,
+	cpu_stage: bool,            // needs render's CPU stage (CPU_FIRST): Linux, and Windows on Direct3D 12
 }
 
 STEPS := []Step{
@@ -241,7 +242,7 @@ STEPS := []Step{
 	{name = "host", one = true, oses = EVERYWHERE, text = true},   // (Linux: its windows without a screen; those of the system are host_test_windows.odin's)
 	{name = "film", one = true, oses = EVERYWHERE, text = true},   // (a headless window filmed; with no ffmpeg on the PATH, no film is made)
 	// (Linux: a child in a headless sway whose Vulkan has no driver, sway from the flake; Windows: render's faults refuse
-	// the Direct3D 11 devices)
+	// the graphics devices)
 	{name = "no_graphics", oses = Oses{.Linux, .Windows}, text = true, defines = {"TOOLKIT_RENDER_FAULTS=true"}},
 	{name = "cursors", one = true},
 	{name = "tray", one = true},
@@ -265,8 +266,8 @@ STEPS := []Step{
 	{name = "textures", offscreen = true},
 	// (one test at a time: the device made early is the process's, and another test's init_offscreen would take it)
 	{name = "render_pkg", path = "src/render", one = true, oses = EVERYWHERE},
-	{name = "cpu_first", one = true, oses = LINUX_ONLY, text = true},   // (the CPU stage's rasteriser against lavapipe)
-	{name = "rest", one = true, oses = LINUX_ONLY, text = true},   // (the device at rest: the CPU stage's, Linux's)
+	{name = "cpu_first", one = true, oses = EVERYWHERE, text = true, cpu_stage = true},   // (the CPU stage's rasteriser against the GPU)
+	{name = "rest", one = true, oses = EVERYWHERE, text = true, cpu_stage = true},   // (the device at rest: the CPU stage's)
 	{name = "isolation", oses = LINUX_ONLY},   // (a test process reaches neither the person's display, bus nor graphics card)
 	// text
 	{name = "text"},
@@ -367,6 +368,10 @@ main :: proc() {
 	if len(chosen) == 0 { fmt.eprintln("nothing to run"); os.exit(2) }
 	_ = os.make_directory_all(BUILD_DIR)
 	_ = os.make_directory_all(LOG_DIR)
+	if o.check == "" && !on_vulkan(&o) {
+		here, _ := os.get_working_directory(context.temp_allocator)
+		if !d3d12_runtime_prepare(here) { os.exit(2) }
+	}
 	pool := Pool{steps = chosen, results = make([]Result, len(chosen)), o = &o}
 	jobs := o.jobs > 0 ? o.jobs : clamp(os.get_processor_core_count() * 3 / 4, 1, MAX_JOBS)
 	began := time.tick_now()
@@ -408,6 +413,7 @@ choose :: proc(o: ^Run_Options) -> []^Step {
 		if THIS_OS not_in oses && !(THIS_OS == .Linux && s.offscreen) { continue }
 		if len(o.only) > 0 && !slice.contains(o.only[:], s.name) { continue }
 		if on_vulkan(o) && s.not_vulkan && len(o.only) == 0 { continue }
+		if s.cpu_stage && THIS_OS == .Windows && on_vulkan(o) { continue }   // (Windows' stage is Direct3D 12's)
 		append(&out, &s)
 	}
 	return out[:]

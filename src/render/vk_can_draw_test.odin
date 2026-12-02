@@ -6,7 +6,7 @@ import "core:testing"
 // nix develop, the Windows machine of the Vulkan runs), so Vulkan can draw, with a software device and with any.
 @(test)
 vulkan_can_draw_where_lavapipe_is :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		testing.expect(t, vulkan_can_draw(software = true), "a software device (lavapipe) draws")
 		testing.expect(t, vulkan_can_draw(), "a device draws")
 	}

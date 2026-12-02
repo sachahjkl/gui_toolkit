@@ -9,43 +9,146 @@ import "core:time"
 import base "../base"
 import "../platform"
 
-// The renderer has two backends behind one interface, chosen when the program is compiled:
-//   -define:TOOLKIT_RENDER=d3d11   Direct3D 11 (render.odin, frame.odin; the HLSL naga writes from the WGSL)   the default on Windows
-//   -define:TOOLKIT_RENDER=vulkan  Vulkan 1.3, our own (vk_*.odin; the SPIR-V Shokado writes from Bento)      every other system
-// (src/md/infrastructure/gpu-backends.md). The procedures below are the ones whose work depends on the backend; each calls its
-// d3d_* or vk_* implementation. Only the chosen one is compiled into the program (`when` is resolved at compile time).
+// The renderer has two backends behind one interface (src/md/infrastructure/gpu-backends.md):
+//   -define:TOOLKIT_RENDER=auto    Direct3D 12 with runtime Vulkan fallback (d12_*.odin + vk_*.odin)   the default on Windows
+//   -define:TOOLKIT_RENDER=d3d12   Direct3D 12 only (d12_*.odin; Shokado's DXIL)                       Windows override
+//   -define:TOOLKIT_RENDER=vulkan  Vulkan 1.3 only (vk_*.odin; Shokado's SPIR-V)                       every other system, Windows override
+//
+// On single-backend builds, the other backend is eliminated at compile time (`when`). On Windows `"auto"` builds, both
+// backends are compiled in and `Renderer.backend` selects the active one at runtime (`backend_choose` probes Direct3D 12
+// Shader Model 6.9 at startup and switches to Vulkan before opening the first window when needed).
 // Everything else in this package (the frame description, texture pools, retained heap bookkeeping, presentation statistics,
 // text rendering settings) is shared.
-//
-// Direct3D 11 is a Windows-only backend (render.odin and the files it needs are built #+build windows). On every other
-// system TOOLKIT_RENDER=d3d11 is ignored and Vulkan is used, from the neutral surface handles the platform package hands over
-// (platform.Surface_Handles), with no Direct3D, DXGI or Win32 type in the public API.
 
-@(private) RENDER_ASKED :: #config(TOOLKIT_RENDER, "d3d11" when SYSTEM_DIRECT3D else "vulkan")
-RENDER_BACKEND :: RENDER_ASKED when SYSTEM_DIRECT3D else "vulkan"
-USE_VULKAN :: RENDER_BACKEND == "vulkan"
-USE_D3D11 :: RENDER_BACKEND == "d3d11"
-#assert(USE_D3D11 || USE_VULKAN, "TOOLKIT_RENDER must be d3d11 or vulkan")
-#assert(SYSTEM_DIRECT3D || !USE_D3D11, "the Direct3D 11 backend is Windows only")
+@(private) RENDER_ASKED :: #config(TOOLKIT_RENDER, "auto" when SYSTEM_DIRECT3D else "vulkan")
+RENDER_BACKEND :: ("auto" when RENDER_ASKED == "" else RENDER_ASKED) when SYSTEM_DIRECT3D else "vulkan"
+HAS_D3D12 :: SYSTEM_DIRECT3D && (RENDER_BACKEND == "auto" || RENDER_BACKEND == "d3d12")
+HAS_VULKAN :: RENDER_BACKEND == "auto" || RENDER_BACKEND == "vulkan"
+#assert(HAS_D3D12 || HAS_VULKAN, "TOOLKIT_RENDER must be auto, d3d12 or vulkan")
+#assert(SYSTEM_DIRECT3D || !HAS_D3D12, "the Direct3D 12 backend is Windows only")
 
-// The backend this program was built with: "d3d11" or "vulkan".
-backend_name :: proc() -> string { return RENDER_BACKEND }
+// The graphics backend a renderer draws with.
+Backend :: enum u8 {
+	D3D12,
+	Vulkan,
+}
+
+// Process-wide backend chosen by backend_choose (0: not chosen yet, 1: D3D12, 2: Vulkan; atomic).
+@(private) active_backend_state: i32
+
+@(private)
+active_backend_chosen :: proc() -> bool {
+	when HAS_D3D12 && HAS_VULKAN {
+		return sync.atomic_load(&active_backend_state) != 0
+	} else {
+		return true
+	}
+}
+
+@(private)
+active_backend :: proc() -> Backend {
+	when !HAS_D3D12 {
+		return .Vulkan
+	} else when !HAS_VULKAN {
+		return .D3D12
+	} else {
+		return sync.atomic_load(&active_backend_state) == 2 ? .Vulkan : .D3D12
+	}
+}
+
+@(private)
+active_backend_set :: proc(b: Backend) {
+	when HAS_D3D12 && HAS_VULKAN {
+		sync.atomic_store(&active_backend_state, b == .Vulkan ? i32(2) : i32(1))
+	}
+}
+
+@(private)
+active_backend_reset :: proc() {
+	when HAS_D3D12 && HAS_VULKAN {
+		sync.atomic_store(&active_backend_state, 0)
+	}
+}
+
+@(private)
+is_vulkan :: #force_inline proc(r: ^Renderer) -> bool {
+	when !HAS_D3D12 {
+		return true
+	} else when !HAS_VULKAN {
+		return false
+	} else {
+		return r != nil && r.backend == .Vulkan
+	}
+}
+
+@(private)
+is_d3d12 :: #force_inline proc(r: ^Renderer) -> bool {
+	return !is_vulkan(r)
+}
+
+// The active backend of `r` (or the process's chosen backend when `r` is nil).
+renderer_backend :: proc(r: ^Renderer) -> Backend {
+	if r == nil { return active_backend() }
+	return is_vulkan(r) ? .Vulkan : .D3D12
+}
+
+// Picks the backend for this machine before opening the first window: on Windows `"auto"` builds, probes Direct3D 12
+// Shader Model 6.9 (preferring display-driving hardware adapters, never falling back to WARP when hardware exists); if
+// Direct3D 12 is unavailable and Vulkan can draw, selects Vulkan and calls platform.set_gdi_presents(true) so Win32
+// windows keep their GDI surface. On single-backend builds, returns the compiled backend (or reports why Vulkan fits on
+// a D3D12-only build).
+backend_choose :: proc(software := false) -> (choice: Backend, why: string) {
+	when HAS_D3D12 && HAS_VULKAN {
+		ok, _, reason := d12_probe(software)
+		if ok {
+			active_backend_set(.D3D12)
+			platform.set_gdi_presents(false)
+			return .D3D12, ""
+		}
+		if vulkan_can_draw(software) {
+			active_backend_set(.Vulkan)
+			platform.set_gdi_presents(true)
+			return .Vulkan, fmt.tprintf("Direct3D 12 unavailable (%s): using Vulkan", reason)
+		}
+		// Neither backend can draw: keep D3D12 active so init reports the D3D12 Init_Error (Shader_Model / No_Driver).
+		active_backend_set(.D3D12)
+		platform.set_gdi_presents(false)
+		return .D3D12, reason
+	} else when HAS_D3D12 {
+		ok, _, reason := d12_probe(software)
+		platform.set_gdi_presents(false)
+		if ok { return .D3D12, "" }
+		return .Vulkan, fmt.tprintf("Direct3D 12 cannot draw this program's shaders (%s): the Vulkan build draws here", reason)
+	} else {
+		when ODIN_OS == .Windows { platform.set_gdi_presents(true) }
+		return .Vulkan, ""
+	}
+}
+
+// The active backend name: "d3d12" or "vulkan". Pass `r` for a specific renderer, or nil for the process's chosen backend.
+backend_name :: proc(r: ^Renderer = nil) -> string {
+	b := r != nil ? renderer_backend(r) : active_backend()
+	return b == .Vulkan ? "vulkan" : "d3d12"
+}
 
 // What draws the frames, for a person to send with a report of slowness: the adapter's name, the graphics API, and whether
 // it is a software rasterizer (WARP, lavapipe), which is slow whatever the program does. Strings in temp memory.
 Adapter_Info :: struct {
 	name:     string,   // "NVIDIA GeForce RTX 4070 SUPER", "llvmpipe (LLVM 19.1.7, 256 bits)", "Microsoft Basic Render Driver"
-	api:      string,   // "Direct3D 11", "Vulkan"
+	api:      string,   // "Direct3D 12", "Vulkan"
 	software: bool,
 }
 
 // The adapter of the renderer's device. Asks the driver nothing that waits: the names were read when the device was made
 // (Vulkan), or come from the device's own adapter object (Direct3D).
 adapter_info :: proc(r: ^Renderer) -> Adapter_Info {
-	when USE_VULKAN {
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { return {name = strings.clone(vk_adapter_name(r), context.temp_allocator), api = "Vulkan", software = r.vk.cpu_adapter} }
+		return d12_adapter_info(r)
+	} else when HAS_VULKAN {
 		return {name = strings.clone(vk_adapter_name(r), context.temp_allocator), api = "Vulkan", software = r.vk.cpu_adapter}
 	} else {
-		return d3d_adapter_info(r)
+		return d12_adapter_info(r)
 	}
 }
 
@@ -63,11 +166,30 @@ adapter_description :: proc(r: ^Renderer) -> string {
 init :: proc(r: ^Renderer, surface: platform.Surface_Handles, size: [2]int, transparent := false, space := Blend_Space.Linear, under_children := false) -> bool {
 	r.failure = {}
 	ok: bool
-	when USE_VULKAN {
+	when HAS_VULKAN && HAS_D3D12 {
+		want_vk := (active_backend_chosen() && active_backend() == .Vulkan) || platform.gdi_presents()
+		if want_vk {
+			r.backend = .Vulkan
+			r.under_children = under_children
+			ok = vk_init(r, surface, size, transparent, space)
+		} else {
+			r.backend = .D3D12
+			ok = d12_init(r, surface, size, transparent, space, under_children)
+			if !ok && (!transparent || platform.gdi_presents()) && (r.failure.error == .Shader_Model || r.failure.error == .No_Driver) && vulkan_can_draw(false) {
+				d12_release_device(r, nil)
+				r.failure = {}
+				r.backend = .Vulkan
+				r.under_children = under_children
+				ok = vk_init(r, surface, size, transparent, space)
+			}
+		}
+	} else when HAS_VULKAN {
+		r.backend = .Vulkan
 		r.under_children = under_children
 		ok = vk_init(r, surface, size, transparent, space)
 	} else {
-		ok = d3d_init(r, surface, size, transparent, space, under_children)
+		r.backend = .D3D12
+		ok = d12_init(r, surface, size, transparent, space, under_children)
 	}
 	if ok { r.id = renderer_live_alloc(); cpu_shadow_start(r) } else { init_release(r) }
 	return ok
@@ -79,13 +201,21 @@ cpu_shadow_start :: proc(r: ^Renderer) {
 	when CPU_FIRST { r.cpu.shadow = cpu_shadow_wanted() }
 }
 
-// What a failed init made goes; why it failed stays. (A failure no step named is a failure all the same.)
+// What a failed init made goes; why it failed and which backend failed stay. (A failure no step named is a failure all the same.)
 @(private)
 init_release :: proc(r: ^Renderer) {
 	failure := r.failure
+	backend := r.backend
 	if failure.error == .None { failure.error = .Failed }
-	when USE_VULKAN { vk_destroy(r) } else { d3d_destroy(r) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_destroy(r) } else { d12_destroy(r) }
+	} else when HAS_VULKAN {
+		vk_destroy(r)
+	} else {
+		d12_destroy(r)
+	}
 	r.failure = failure
+	r.backend = backend
 }
 
 // init from a window directly: the common case, equivalent to init(r, platform.native_surface_handles(w), ...).
@@ -106,7 +236,10 @@ init_window :: proc(r: ^Renderer, w: ^platform.Window, size: [2]int, transparent
 // Places the current window's composition surface below (`on = true`) or above (`on = false`) native child windows.
 // Kept across device recovery and swap-chain remakes. No-op on backends without DirectComposition.
 set_under_children :: proc(r: ^Renderer, on: bool) {
-	when USE_D3D11 { d3d_set_under_children(r, on) } else { r.under_children = on }
+	when HAS_D3D12 {
+		if is_d3d12(r) { d12_set_under_children(r, on); return }
+	}
+	r.under_children = on
 }
 
 @(private) renderer_ids: u64
@@ -153,19 +286,45 @@ renderer_id :: proc(r: ^Renderer) -> u64 { return r.id }
 destroy :: proc(r: ^Renderer) {
 	renderer_live_remove(r.id)
 	cpu_stage_destroy(r)
-	when USE_VULKAN { vk_destroy(r) } else { d3d_destroy(r) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_destroy(r) } else { d12_destroy(r) }
+	} else when HAS_VULKAN {
+		vk_destroy(r)
+	} else {
+		d12_destroy(r)
+	}
 	r.id = 0
 	when DAMAGE_CHECK { damage_check_report() }
 }
 
-// A renderer that draws into an image of `size` (tests, image export). `software`: a software device (Direct3D 11: WARP; Vulkan: lavapipe). `half_float`: the
+// A renderer that draws into an image of `size` (tests, image export). `software`: a software device (Direct3D 12: WARP; Vulkan: lavapipe). `half_float`: the
 // frame is stored in half floats, as a translucent window's in linear light is (the same values a window in that format
 // holds, for a test to read with read_pixels_float); else in 8 bits a channel.
 init_offscreen :: proc(r: ^Renderer, size: [2]int, software := false, space := Blend_Space.Linear, half_float := false) -> bool {
 	r.failure = {}
 	r.half_float_offscreen = half_float
 	ok: bool
-	when USE_VULKAN { ok = vk_init_offscreen(r, size, software, space) } else { ok = d3d_init_offscreen(r, size, software, space) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if active_backend_chosen() && active_backend() == .Vulkan {
+			r.backend = .Vulkan
+			ok = vk_init_offscreen(r, size, software, space)
+		} else {
+			r.backend = .D3D12
+			ok = d12_init_offscreen(r, size, software, space)
+			if !ok && (r.failure.error == .Shader_Model || r.failure.error == .No_Driver) && vulkan_can_draw(software) {
+				d12_release_device(r, nil)
+				r.failure = {}
+				r.backend = .Vulkan
+				ok = vk_init_offscreen(r, size, software, space)
+			}
+		}
+	} else when HAS_VULKAN {
+		r.backend = .Vulkan
+		ok = vk_init_offscreen(r, size, software, space)
+	} else {
+		r.backend = .D3D12
+		ok = d12_init_offscreen(r, size, software, space)
+	}
 	if ok { r.id = renderer_live_alloc(); cpu_shadow_start(r) } else { init_release(r) }
 	return ok
 }
@@ -180,7 +339,13 @@ set_blend_space :: proc(r: ^Renderer, space: Blend_Space) {
 			return
 		}
 	}
-	when USE_VULKAN { vk_set_blend_space(r, space) } else { d3d_set_blend_space(r, space) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_set_blend_space(r, space) } else { d12_set_blend_space(r, space) }
+	} else when HAS_VULKAN {
+		vk_set_blend_space(r, space)
+	} else {
+		d12_set_blend_space(r, space)
+	}
 }
 
 // Whether the frame is stored in half floats (a translucent window in linear light, init_offscreen's `half_float`).
@@ -243,7 +408,13 @@ read_pixels_float :: proc(r: ^Renderer, allocator := context.allocator) -> [][4]
 // The offscreen frame's texels as they are stored, rows packed (frame_texel_bytes each).
 @(private)
 read_frame_raw :: proc(r: ^Renderer, allocator := context.allocator) -> []u8 {
-	when USE_VULKAN { return vk_read_frame_raw(r, allocator) } else { return d3d_read_frame_raw(r, allocator) }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? vk_read_frame_raw(r, allocator) : d12_read_frame_raw(r, allocator)
+	} else when HAS_VULKAN {
+		return vk_read_frame_raw(r, allocator)
+	} else {
+		return d12_read_frame_raw(r, allocator)
+	}
 }
 
 // Resize the renderer to `size`. For a windowed renderer this resizes the swap chain (Direct3D) or reconfigures the
@@ -253,7 +424,13 @@ resize :: proc(r: ^Renderer, size: [2]int) {
 	if size.x <= 0 || size.y <= 0 || size == r.size { return }
 	if cpu_stage_active(r) { r.size = size; return }   // (the stage's end configures the surface at this size)
 	if is_offscreen(r) { _ = resize_offscreen(r, size); return }
-	when USE_VULKAN { vk_resize(r, size) } else { d3d_resize(r, size) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_resize(r, size) } else { d12_resize(r, size) }
+	} else when HAS_VULKAN {
+		vk_resize(r, size)
+	} else {
+		d12_resize(r, size)
+	}
 }
 
 // Resize an offscreen renderer (init_offscreen): the target is remade at `size`, whatever the backend. A no-op for a
@@ -261,17 +438,26 @@ resize :: proc(r: ^Renderer, size: [2]int) {
 resize_offscreen :: proc(r: ^Renderer, size: [2]int) -> bool {
 	if size.x <= 0 || size.y <= 0 || size == r.size { return size == r.size }
 	ok: bool
-	when USE_VULKAN { ok = vk_resize_offscreen(r, size) } else { ok = d3d_resize_offscreen(r, size) }
+	when HAS_VULKAN && HAS_D3D12 {
+		ok = is_vulkan(r) ? vk_resize_offscreen(r, size) : d12_resize_offscreen(r, size)
+	} else when HAS_VULKAN {
+		ok = vk_resize_offscreen(r, size)
+	} else {
+		ok = d12_resize_offscreen(r, size)
+	}
 	if ok { r.present.presented_full = false }
 	return ok
 }
 
 // Whether the renderer draws into an offscreen target (init_offscreen), not a window's swap chain or surface.
 is_offscreen :: proc(r: ^Renderer) -> bool {
-	when USE_VULKAN {
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { return r.surface_handles.backend == .None && r.vk.device != nil }
+		return r.hwnd == nil && r.d12.device != nil
+	} else when HAS_VULKAN {
 		return r.surface_handles.backend == .None && r.vk.device != nil
 	} else {
-		return r.swapchain == nil && r.offscreen != nil
+		return r.hwnd == nil && r.d12.device != nil
 	}
 }
 
@@ -281,26 +467,41 @@ is_offscreen :: proc(r: ^Renderer) -> bool {
 // the system leaves in the latency object when it is lowered is taken back (wait_frame_slot, wait_for_frame).
 set_max_frame_latency :: proc(r: ^Renderer, n: int) -> bool {
 	if cpu_stage_active(r) { return false }
-	when USE_VULKAN { return vk_set_max_frame_latency(r, n) } else { return d3d_set_max_frame_latency(r, n) }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? vk_set_max_frame_latency(r, n) : d12_set_max_frame_latency(r, n)
+	} else when HAS_VULKAN {
+		return vk_set_max_frame_latency(r, n)
+	} else {
+		return d12_set_max_frame_latency(r, n)
+	}
 }
 
-// One surface size while the window resizes (see d3d set_fixed_surface): never scaled, clipped by the window.
+// One surface size while the window resizes (see d12 set_fixed_surface): never scaled, clipped by the window.
 set_fixed_surface :: proc(r: ^Renderer, max_size: [2]int) -> bool {
-	when !USE_D3D11 { return false } else {
-		// (the CPU stage has no chain yet: the one made at its end takes the size, create_swapchain)
+	when !HAS_D3D12 {
+		return false
+	} else {
+		if !is_d3d12(r) { return false }
+		// (the CPU stage has no chain yet: the one made at its end takes the size, d12_swapchain_make)
 		if cpu_stage_active(r) {
 			if !r.transparent || max_size.x <= 0 || max_size.y <= 0 { return false }
 			r.fixed_surface, r.surface_max = true, max_size
 			return true
 		}
-		return d3d_set_fixed_surface(r, max_size)
+		return d12_set_fixed_surface(r, max_size)
 	}
 }
 
 create_texture_r8 :: proc(r: ^Renderer, size: int) -> Texture {
 	if cpu_stage_active(r) { return cpu_texture_add(r, Texture_Data{size = size, w = size, h = size, kind = .R8}) }
 	t: Texture
-	when USE_VULKAN { t = vk_create_texture_r8(r, size) } else { t = d3d_create_texture_r8(r, size) }
+	when HAS_VULKAN && HAS_D3D12 {
+		t = is_vulkan(r) ? vk_create_texture_r8(r, size) : d12_create_texture_r8(r, size)
+	} else when HAS_VULKAN {
+		t = vk_create_texture_r8(r, size)
+	} else {
+		t = d12_create_texture_r8(r, size)
+	}
 	cpu_mirror_made(r, t)
 	return t
 }
@@ -309,11 +510,23 @@ update_texture_r8 :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u
 	texture_written(r, t)
 	if cpu_mirroring(r) && h > 0 && len(pixels) >= pitch * (h - 1) + w { cpu_mirror_write(r, t, x, y, w, h, raw_data(pixels), pitch) }
 	if cpu_stage_active(r) { return }
-	when USE_VULKAN { vk_update_texture_r8(r, t, x, y, w, h, pixels, pitch) } else { d3d_update_texture_r8(r, t, x, y, w, h, pixels, pitch) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_update_texture_r8(r, t, x, y, w, h, pixels, pitch) } else { d12_update_texture_r8(r, t, x, y, w, h, pixels, pitch) }
+	} else when HAS_VULKAN {
+		vk_update_texture_r8(r, t, x, y, w, h, pixels, pitch)
+	} else {
+		d12_update_texture_r8(r, t, x, y, w, h, pixels, pitch)
+	}
 }
 
 max_texture_size :: proc(r: ^Renderer) -> int {
-	when USE_VULKAN { return vk_max_texture_size(r) } else { return d3d_max_texture_size(r) }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? vk_max_texture_size(r) : d12_max_texture_size(r)
+	} else when HAS_VULKAN {
+		return vk_max_texture_size(r)
+	} else {
+		return d12_max_texture_size(r)
+	}
 }
 
 create_texture_rgba :: proc(r: ^Renderer, w, h: int, mips := true) -> Texture {
@@ -323,7 +536,13 @@ create_texture_rgba :: proc(r: ^Renderer, w, h: int, mips := true) -> Texture {
 		return cpu_texture_add(r, Texture_Data{w = w, h = h, size = max(w, h), kind = .RGBA, space = r.space, mips = mips && (w > 1 || h > 1)})
 	}
 	t: Texture
-	when USE_VULKAN { t = vk_create_texture_rgba(r, w, h, mips) } else { t = d3d_create_texture_rgba(r, w, h, mips) }
+	when HAS_VULKAN && HAS_D3D12 {
+		t = is_vulkan(r) ? vk_create_texture_rgba(r, w, h, mips) : d12_create_texture_rgba(r, w, h, mips)
+	} else when HAS_VULKAN {
+		t = vk_create_texture_rgba(r, w, h, mips)
+	} else {
+		t = d12_create_texture_rgba(r, w, h, mips)
+	}
 	cpu_mirror_made(r, t)
 	return t
 }
@@ -331,7 +550,13 @@ create_texture_rgba :: proc(r: ^Renderer, w, h: int, mips := true) -> Texture {
 update_texture_rgba :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: []u8, stride := 0) {
 	texture_written(r, t)
 	if !cpu_stage_active(r) {
-		when USE_VULKAN { vk_update_texture_rgba(r, t, x, y, w, h, pixels, stride) } else { d3d_update_texture_rgba(r, t, x, y, w, h, pixels, stride) }
+		when HAS_VULKAN && HAS_D3D12 {
+			if is_vulkan(r) { vk_update_texture_rgba(r, t, x, y, w, h, pixels, stride) } else { d12_update_texture_rgba(r, t, x, y, w, h, pixels, stride) }
+		} else when HAS_VULKAN {
+			vk_update_texture_rgba(r, t, x, y, w, h, pixels, stride)
+		} else {
+			d12_update_texture_rgba(r, t, x, y, w, h, pixels, stride)
+		}
 	}
 	// (the copy holds the texels as the texture stores them: premultiplied in its space)
 	if cpu_mirroring(r) && int(t) > 0 && int(t) < len(r.textures) && w > 0 && h > 0 {
@@ -352,7 +577,13 @@ create_texture_data :: proc(r: ^Renderer, w, h: int, format := Data_Format.RGBA8
 		return cpu_texture_add(r, Texture_Data{w = w, h = h, size = max(w, h), kind = .Data, data_format = format, mips = mips && (w > 1 || h > 1)})
 	}
 	t: Texture
-	when USE_VULKAN { t = vk_create_texture_data(r, w, h, format, mips) } else { t = d3d_create_texture_data(r, w, h, format, mips) }
+	when HAS_VULKAN && HAS_D3D12 {
+		t = is_vulkan(r) ? vk_create_texture_data(r, w, h, format, mips) : d12_create_texture_data(r, w, h, format, mips)
+	} else when HAS_VULKAN {
+		t = vk_create_texture_data(r, w, h, format, mips)
+	} else {
+		t = d12_create_texture_data(r, w, h, format, mips)
+	}
 	cpu_mirror_made(r, t)
 	return t
 }
@@ -367,12 +598,24 @@ update_texture_data :: proc(r: ^Renderer, t: Texture, x, y, w, h: int, pixels: [
 		if len(pixels) >= pitch * (h - 1) + w * texel { cpu_mirror_write(r, t, x, y, w, h, raw_data(pixels), pitch) }
 	}
 	if cpu_stage_active(r) { return }
-	when USE_VULKAN { vk_update_texture_data(r, t, x, y, w, h, pixels, stride) } else { d3d_update_texture_data(r, t, x, y, w, h, pixels, stride) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_update_texture_data(r, t, x, y, w, h, pixels, stride) } else { d12_update_texture_data(r, t, x, y, w, h, pixels, stride) }
+	} else when HAS_VULKAN {
+		vk_update_texture_data(r, t, x, y, w, h, pixels, stride)
+	} else {
+		d12_update_texture_data(r, t, x, y, w, h, pixels, stride)
+	}
 }
 
 destroy_texture :: proc(r: ^Renderer, t: Texture) {
 	cpu_mirror_gone(r, t)
-	when USE_VULKAN { vk_destroy_texture(r, t) } else { d3d_destroy_texture(r, t) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_destroy_texture(r, t) } else { d12_destroy_texture(r, t) }
+	} else when HAS_VULKAN {
+		vk_destroy_texture(r, t)
+	} else {
+		d12_destroy_texture(r, t)
+	}
 }
 
 frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
@@ -391,7 +634,13 @@ frame_begin :: proc(r: ^Renderer, clear: [4]f32) {
 		}
 		if r.cpu.shadow { cpu_frame_begin(r, clear) }
 	}
-	when USE_VULKAN { vk_frame_begin(r, clear) } else { d3d_frame_begin(r, clear) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_frame_begin(r, clear) } else { d12_frame_begin(r, clear) }
+	} else when HAS_VULKAN {
+		vk_frame_begin(r, clear)
+	} else {
+		d12_frame_begin(r, clear)
+	}
 }
 
 // What wait_for_frame waits at most, by default.
@@ -401,16 +650,21 @@ FRAME_WAIT_TIMEOUT_MS :: 100
 // compositor showed its last picture (platform.frame_shown_pending), or its thread may wait for ever. A mailbox, a
 // tearing present and Direct3D's flip model never wait so.
 present_may_block :: proc(r: ^Renderer) -> bool {
-	when USE_VULKAN {
-		return r.vk.swapchain != 0 && (r.vk.present_mode == .FIFO || r.vk.present_mode == .FIFO_RELAXED)
-	} else {
-		return false
+	when HAS_VULKAN {
+		if is_vulkan(r) { return r.vk.swapchain != 0 && (r.vk.present_mode == .FIFO || r.vk.present_mode == .FIFO_RELAXED) }
 	}
+	return false
 }
 
 wait_for_frame :: proc(r: ^Renderer, timeout_ms := FRAME_WAIT_TIMEOUT_MS) -> bool {
 	if cpu_stage_active(r) { return true }
-	when USE_VULKAN { return vk_wait_for_frame(r, timeout_ms) } else { return d3d_wait_for_frame(r, timeout_ms) }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? vk_wait_for_frame(r, timeout_ms) : d12_wait_for_frame(r, timeout_ms)
+	} else when HAS_VULKAN {
+		return vk_wait_for_frame(r, timeout_ms)
+	} else {
+		return d12_wait_for_frame(r, timeout_ms)
+	}
 }
 
 // Waits until the swap chain can take the next frame, `timeout_ms` at most, taking the window's keyboard and mouse input
@@ -422,7 +676,7 @@ wait_for_frame :: proc(r: ^Renderer, timeout_ms := FRAME_WAIT_TIMEOUT_MS) -> boo
 // count, so the object's handle is not given out.
 wait_frame_slot :: proc(r: ^Renderer, w: ^platform.Window, timeout_ms := FRAME_WAIT_TIMEOUT_MS, until_press := false) -> bool {
 	if cpu_stage_active(r) { return true }
-	// (nil off Direct3D 11's waitable swap chain)
+	// (nil off Direct3D 12's waitable swap chain)
 	return latency_take(&r.present, r.latency_handle, timeout_ms, w, until_press)
 }
 
@@ -455,11 +709,13 @@ frame_end :: proc(r: ^Renderer, vsync := true) {
 		}
 		defer cpu_after_present(r)
 	}
-	when USE_D3D11 {
-		d3d_damage_finish_clear(r)
-		if r.capture.requested { capture_copy(r) }   // before the present: a flip chain does not keep the frame
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_frame_end(r, vsync) } else { d12_frame_end(r, vsync) }
+	} else when HAS_VULKAN {
+		vk_frame_end(r, vsync)
+	} else {
+		d12_frame_end(r, vsync)
 	}
-	when USE_VULKAN { vk_frame_end(r, vsync) } else { d3d_frame_end(r, vsync) }
 	r.damage.building, r.damage.skip_present = false, false
 	// Clear any unconsumed timestamps (e.g. a frame whose present was skipped) so they never leak into a later frame.
 	r.present.input, r.present.read = {}, {}
@@ -467,7 +723,7 @@ frame_end :: proc(r: ^Renderer, vsync := true) {
 		r.first_present_noted = true
 		first := base.start_mark("render: first frame shown")   // (the process's first: a later window prints no steps)
 		if render_trace() {
-			fmt.eprintfln("render: first present %.0f ms after the process started (backend %s)", base.start_ms(), RENDER_BACKEND)
+			fmt.eprintfln("render: first present %.0f ms after the process started (backend %s)", base.start_ms(), backend_name(r))
 			if first { base.start_print() }
 		}
 	}
@@ -487,35 +743,59 @@ render_trace :: proc() -> bool {
 
 heap_write :: proc(r: ^Renderer, kind: Heap_Kind, offset: int, data: rawptr, n: int) {
 	if cpu_stage_active(r) { cpu_heap_write(r, kind, offset, data, n); return }
-	when USE_VULKAN { vk_heap_write(r, kind, offset, data, n) } else { d3d_heap_write(r, kind, offset, data, n) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_heap_write(r, kind, offset, data, n) } else { d12_heap_write(r, kind, offset, data, n) }
+	} else when HAS_VULKAN {
+		vk_heap_write(r, kind, offset, data, n)
+	} else {
+		d12_heap_write(r, kind, offset, data, n)
+	}
 }
 
 recover :: proc(r: ^Renderer) -> bool {
 	if cpu_stage_active(r) { return true }
-	when USE_VULKAN { return vk_recover(r) } else { return d3d_recover(r) }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? vk_recover(r) : d12_recover(r)
+	} else when HAS_VULKAN {
+		return vk_recover(r)
+	} else {
+		return d12_recover(r)
+	}
 }
 
 // The instances one page of a frame holds (a test's: the device's largest buffer else), so that a frame of a few
 // hundred instances is drawn from several pages. The pages made are released; the next frame makes them again.
 @(private)
 set_instance_page :: proc(r: ^Renderer, n: int) {
-	when USE_VULKAN {
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { r.vk.inst_page = n } else { r.d12.inst_page = n }
+	} else when HAS_VULKAN {
 		r.vk.inst_page = n
 	} else {
-		for &p in r.inst_pages { if p.buf != nil { p.buf->Release() } }
-		clear(&r.inst_pages)
-		r.inst_page = n
+		r.d12.inst_page = n
 	}
 }
 
 heap_grow :: proc(r: ^Renderer, kind: Heap_Kind, need: int) -> bool {
 	if cpu_stage_active(r) { return cpu_heap_grow(r, kind, need) }
-	when USE_VULKAN { return vk_heap_grow(r, kind, need) } else { return d3d_heap_grow(r, kind, need) }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? vk_heap_grow(r, kind, need) : d12_heap_grow(r, kind, need)
+	} else when HAS_VULKAN {
+		return vk_heap_grow(r, kind, need)
+	} else {
+		return d12_heap_grow(r, kind, need)
+	}
 }
 
 @(private)
 heaps_destroy :: proc(r: ^Renderer) {
-	when USE_VULKAN { vk_heaps_destroy(r) } else { d3d_heaps_destroy(r) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_heaps_destroy(r) } else { d12_heaps_destroy(r) }
+	} else when HAS_VULKAN {
+		vk_heaps_destroy(r)
+	} else {
+		d12_heaps_destroy(r)
+	}
 }
 
 // Slug text (slug.odin): the two glyph data textures a draw context fills, and a glyph page written into them.
@@ -526,7 +806,13 @@ create_slug_textures :: proc(r: ^Renderer, rows: int) -> (curves, bands: Texture
 		bands = cpu_texture_add(r, Texture_Data{w = SLUG_TEXTURE_WIDTH, h = rows, size = SLUG_TEXTURE_WIDTH, kind = .Slug_Bands})
 		return
 	}
-	when USE_VULKAN { curves, bands = vk_create_slug_textures(r, rows) } else { curves, bands = d3d_create_slug_textures(r, rows) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { curves, bands = vk_create_slug_textures(r, rows) } else { curves, bands = d12_create_slug_textures(r, rows) }
+	} else when HAS_VULKAN {
+		curves, bands = vk_create_slug_textures(r, rows)
+	} else {
+		curves, bands = d12_create_slug_textures(r, rows)
+	}
 	cpu_mirror_made(r, curves)
 	cpu_mirror_made(r, bands)
 	return
@@ -538,5 +824,11 @@ update_slug_page :: proc(r: ^Renderer, curves, bands: Texture, page: int, c: [][
 		if len(b) > 0 { cpu_mirror_write(r, bands, 0, page, len(b), 1, raw_data(b), len(b) * 4) }
 	}
 	if cpu_stage_active(r) { return }
-	when USE_VULKAN { vk_update_slug_page(r, curves, bands, page, c, b) } else { d3d_update_slug_page(r, curves, bands, page, c, b) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_update_slug_page(r, curves, bands, page, c, b) } else { d12_update_slug_page(r, curves, bands, page, c, b) }
+	} else when HAS_VULKAN {
+		vk_update_slug_page(r, curves, bands, page, c, b)
+	} else {
+		d12_update_slug_page(r, curves, bands, page, c, b)
+	}
 }

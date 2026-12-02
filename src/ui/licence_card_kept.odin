@@ -44,8 +44,7 @@ Kept_Entry :: struct {
 }
 
 // The shader's module, its SPIR-V and DXIL and their hash (`odin run tools/shaders -- app licence_card src/ui/licence_card.bento
-// src/ui/shaders`). A stale blob is refused by create_app_shader, and the card is drawn flat (Direct3D 11 draws no application
-// shader: flat too).
+// src/ui/shaders`). A stale blob is refused by create_app_shader, and the card is drawn flat.
 @(private) LICENCE_CARD_BENTO :: #load("licence_card.bento", string)
 @(private) LICENCE_CARD_SPIRV :: #load("shaders/licence_card.spv")
 @(private) LICENCE_CARD_DXIL :: #load("shaders/licence_card.dxil")

@@ -1,6 +1,6 @@
 // What the renderer's states allow, on every backend: a device lost and not had back, a window set aside, a frame that did not run.
 //   odin test tests/lifecycle -collection:gt=src -vet
-//   odin test tests/lifecycle -collection:gt=src -vet (Linux: Vulkan; Windows: Direct3D 11, or -define:TOOLKIT_RENDER=vulkan)
+//   odin test tests/lifecycle -collection:gt=src -vet (Linux: Vulkan; Windows: Direct3D 12, or -define:TOOLKIT_RENDER=vulkan)
 // With what the system does not fail on demand (render/faults.odin): -define:TOOLKIT_RENDER_FAULTS=true
 package lifecycle_test
 
@@ -174,14 +174,15 @@ a_recovery_is_not_a_loss :: proc(t: ^testing.T) {
 @(test)
 a_clear_stays_with_its_window :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
-	when render.USE_D3D11 { return }   // (Direct3D 11: have_clear is in Damage_State, which goes with the window)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
 	defer render.surface_destroy(&f.r, &s)
-	pending :: proc(r: ^render.Renderer) -> bool { when render.USE_VULKAN { return r.vk.clear_pending } else { return false } }
+	pending :: proc(r: ^render.Renderer) -> bool {
+		return render.renderer_backend(r) == .Vulkan ? r.vk.clear_pending : r.d12_window.clear_pending
+	}
 	render.frame_begin(&f.r, {1, 0, 0, 1})
 	render.surface_use(&f.r, &s)
 	testing.expect(t, !pending(&f.r), "the other window has no clear of its own to do")
@@ -217,10 +218,11 @@ gpu_times_start_over_with_the_device :: proc(t: ^testing.T) {
 @(test)
 a_fixed_surface_survives_a_device_loss :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
-	when !render.USE_D3D11 { return }   // (Direct3D 11's: Vulkan makes its swap chains at the window's size)
+	when !render.HAS_D3D12 { return }   // (Direct3D 12's: Vulkan makes its swap chains at the window's size)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
+	if render.renderer_backend(&f.r) != .D3D12 { return }
 	FIXED :: [2]int{300, 200}
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE, transparent = true, fixed_size = FIXED), "a surface")
@@ -280,10 +282,11 @@ a_region_not_cleared_is_not_kept :: proc(t: ^testing.T) {
 @(test)
 a_resize_can_find_the_device_gone :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
-	when !render.USE_D3D11 { return }
+	when !render.HAS_D3D12 { return }   // (ResizeBuffers: Direct3D 12's)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
+	if render.renderer_backend(&f.r) != .D3D12 { return }
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
 	render.surface_use(&f.r, &s)
@@ -299,10 +302,11 @@ a_resize_can_find_the_device_gone :: proc(t: ^testing.T) {
 @(test)
 a_resize_without_a_chain_is_kept :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
-	when !render.USE_D3D11 { return }
+	when !render.HAS_D3D12 { return }   // (the swap chain's fault: Direct3D 12's)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
+	if render.renderer_backend(&f.r) != .D3D12 { return }
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
 	render.surface_use(&f.r, &s)
@@ -357,10 +361,11 @@ frames_go_on_without_a_device :: proc(t: ^testing.T) {
 @(test)
 a_window_not_remade_is_tried_again :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
-	when !render.USE_D3D11 { return }   // (the swap chain's fault: a surface does not fail on demand)
+	when !render.HAS_D3D12 { return }   // (the swap chain's fault: a Vulkan surface does not fail on demand)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
+	if render.renderer_backend(&f.r) != .D3D12 { return }
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
 	defer render.surface_destroy(&f.r, &s)
@@ -377,10 +382,11 @@ a_window_not_remade_is_tried_again :: proc(t: ^testing.T) {
 @(test)
 a_frame_with_no_texture_keeps_its_damage :: proc(t: ^testing.T) {
 	if !has_test_windows() { return }   // (a window: test_window)
-	when render.USE_D3D11 { return }
+	when !render.HAS_VULKAN { return }   // (no image to draw into: Vulkan's fault)
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
+	if render.renderer_backend(&f.r) != .Vulkan { return }
 	s: render.Surface
 	testing.expect(t, render.surface_init(&f.r, &s, mwindow(), MSIZE), "a surface")
 	render.surface_use(&f.r, &s)
@@ -395,17 +401,18 @@ a_frame_with_no_texture_keeps_its_damage :: proc(t: ^testing.T) {
 	testing.expectf(t, mclose_to(got, {0, 255, 0}), "the rectangle of the frame skipped is drawn: %v", got)
 }
 
-// A whole frame that stopped halfway leaves nothing a region can start from.
+// A whole frame that stopped halfway (ring / table / descriptor-heap allocation refused) leaves nothing a region can start from.
 @(test)
 an_aborted_frame_is_not_kept :: proc(t: ^testing.T) {
-	when !render.USE_D3D11 { return }   // (the fault of a buffer not mapped)
+	when !render.HAS_D3D12 { return }
 	f: Fx
 	if !mopen(&f) { testing.fail_now(t, "no software device") }
 	defer mclose(&f)
+	if render.renderer_backend(&f.r) != .D3D12 { return }
 	render.set_partial_redraw(&f.r, true)
-	render.fault_arm(.Map, 0, FAULT_ALWAYS)
+	render.fault_arm(.Alloc_Buffer, 0, FAULT_ALWAYS)
 	mframe(&f, MRED, MWHOLE)
-	render.fault_arm(.Map, 0, 0)
+	render.fault_arm(.Alloc_Buffer, 0, 0)
 	mframe(&f, MRED, MBOX)
 	_, _, _, _, active := draw.damage_stats(&f.dc)
 	testing.expect(t, !active, "the frame after it is whole")

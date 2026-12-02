@@ -35,7 +35,7 @@ Latency_Stat :: struct { p50, p95, max, mean: f32 }
 Latency_Summary :: struct {
 	samples:   int,
 	frames, with_input: int,  // frames seen on screen, and of them built from input
-	queue_mean: f32,          // frames presented and not on screen yet, at a present: how deep the swap chain's queue is (d3d11)
+	queue_mean: f32,          // frames presented and not on screen yet, at a present: how deep the swap chain's queue is (d3d12)
 	queue_max:  int,
 	wait, work, present, scan, total: Latency_Stat,
 	period_ms: f32,         // the monitor's refresh period (0: unknown)

@@ -306,6 +306,7 @@ platform/notify_windows.odin notify_test_hook process  # a test's hook, set befo
 platform/notify_windows.odin toasts process  # the notification thread and its jobs: every WinRT call of the notifications (locked: Toast_Thread.mutex; started once, sync.Once)
 platform/platform.odin CURSOR_CSS_NAMES const  # a table
 platform/platform.odin input_defaults_set thread  # this thread's input defaults (ui.set_feel): its interface sets them, its windows read them
+platform/platform.odin gdi_presents_mode process  # whether Windows windows keep their GDI surface (Vulkan) or omit it for DirectComposition (atomic)
 platform/platform_linux.odin app_id const  # the program's id on the desktop, set once at start before the first window opens
 platform/platform_linux.odin pumping thread  # the windows of this thread inside poll_events
 platform/platform_win32.odin pumping thread  # the windows of this thread inside poll_events
@@ -469,6 +470,7 @@ qr/qr.odin ECC_BLOCKS const  # a table of ISO/IEC 18004 (table 9)
 qr/qr_test.odin CAPACITY test
 render/api.odin renderer_ids process  # the renderers' ids, unique in the process (atomic)
 render/api.odin live_renderers process  # the ids of renderers not yet destroyed, so kept_release avoids freed pointers (locked: live_renderers.lock)
+render/api.odin active_backend_state process  # the backend chosen at startup (0: unset, 1: D3D12, 2: Vulkan; atomic)
 render/api.odin render_trace.state process  # a switch of the environment, read once (atomic)
 render/trace.odin trace_from process  # the last trigger of the program's trace (atomic: a worker's note reads it)
 render/trace.odin trace_last process  # the last step of that trace (atomic)
@@ -493,14 +495,19 @@ render/render.odin srgb_to_linear_table const  # a table, made once (srgb_tables
 render/render.odin linear_to_srgb_table const  # a table, made once (srgb_tables_once)
 render/render.odin srgb_tables_once process  # the once of a table
 render/retained.odin HEAP_STRIDE const  # a table
-render/shaders.odin MODULES const  # a table
-render/shaders.odin SHADERS const  # a table
 render/shaders.odin BENTO const  # a table
 render/shaders.odin SHADER_ENTRIES const  # a table
 render/shaders.odin SHADER_DXIL const  # a table
 render/vk_core.odin vk_process process  # the Vulkan loader and instance, one per process, made once (vk_process.once), then only read
 render/vk_core.odin vk_said thread  # the validation messages of this thread's Vulkan calls, said by its next flush
 render/vk_pipeline_cache.odin vk_cache_tmp_seq process  # unique suffix counter for temp pipeline cache files across concurrent renderers (atomic)
+render/d12_shaders.odin D12_ENTRY const  # the Bento entry point of each Direct3D 12 shader, a table
+render/d12_agility.odin d12_agility process  # the Agility runtime of the process: written to the cache and its device factory made once (once), then only read
+render/d12_agility.odin CLSID_D3D12_SDK_CONFIGURATION const  # a COM class id (passed by address)
+render/d12_agility.odin CLSID_D3D12_DEBUG const  # a COM class id (passed by address)
+render/d12_agility.odin CLSID_D3D12_DRED const  # a COM class id (passed by address)
+render/d12_agility.odin IID_SDK_CONFIGURATION1 const  # a COM interface id (passed by address)
+render/d12_agility.odin IID_DEVICE_FACTORY const  # a COM interface id (passed by address)
 site/command.odin IMAGES_KEEP_DEFAULT const  # the PNGs most sites keep, a table (images_default's slice)
 site/command.odin IMAGES_WIDTHS_DEFAULT const  # the narrower copies most sites want, a table (images_default's slice)
 testkit/crashsite/crashsite_linux.odin replaced test  # the signal handlers replaced, read by the crash handler

@@ -13,10 +13,11 @@ _ :: platform
 
 @(test)
 vk_capture_loss_and_secondary_backing_cleanup :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		r: Renderer
 		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
 		defer destroy(&r)
+		if !is_vulkan(&r) { return }
 		testing.expect(t, capture_request(&r), "capture_request")
 		frame_begin(&r, {1, 0, 0, 1})
 		frame_end(&r)
@@ -43,10 +44,11 @@ vk_capture_loss_and_secondary_backing_cleanup :: proc(t: ^testing.T) {
 
 @(test)
 vk_surface_destroy_while_resting_unlinks_backing :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		r: Renderer
 		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
 		defer destroy(&r)
+		if !is_vulkan(&r) { return }
 		s: Surface
 		s.valid = true
 		s.vk_backing = new(Vk_Window)
@@ -65,10 +67,11 @@ vk_surface_destroy_while_resting_unlinks_backing :: proc(t: ^testing.T) {
 
 @(test)
 vk_per_window_present_counters_isolate_garbage :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		r: Renderer
 		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
 		defer destroy(&r)
+		if !is_vulkan(&r) { return }
 		tex, ok := vk_image_make(&r, {16, 16}, 1, .B8G8R8A8_UNORM, {.SAMPLED}, false)
 		testing.expect(t, ok, "dummy image")
 		vk_flush(&r, wait = true)
@@ -95,10 +98,11 @@ vk_per_window_present_counters_isolate_garbage :: proc(t: ^testing.T) {
 
 @(test)
 vk_depth_active_clears_when_ensure_depth_fails :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		r: Renderer
 		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
 		defer destroy(&r)
+		if !is_vulkan(&r) { return }
 		r.depth_asked = true
 		// Simulate Frame N having left r.depth.active = true, then vk_ensure_depth failing on Frame N+1.
 		// One instance with a 0-count batch passes the empty-frame early return without starting a zero-extent render pass.
@@ -115,7 +119,7 @@ vk_depth_active_clears_when_ensure_depth_fails :: proc(t: ^testing.T) {
 
 @(test)
 vk_worker_validation_messages_merge_to_caller :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		captured: Vk_Said
 		worker := thread.create_and_start_with_poly_data(&captured, proc(out: ^Vk_Said) {
 			vk_said = {}
@@ -138,10 +142,11 @@ vk_worker_validation_messages_merge_to_caller :: proc(t: ^testing.T) {
 
 @(test)
 vk_ring_reserve_resets_used_when_closed :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		r: Renderer
 		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
 		defer destroy(&r)
+		if !is_vulkan(&r) { return }
 		vk_flush(&r, wait = true)
 		testing.expect(t, !r.vk.open, "command buffer closed after flush")
 		// Simulate an upload that advanced s.used without opening the command buffer, then trigger ring growth.
@@ -196,10 +201,11 @@ vk_create_video_target_during_cpu_stage :: proc(t: ^testing.T) {
 
 @(test)
 vk_profile_skips_unsubmitted_slot :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		r: Renderer
 		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
 		defer destroy(&r)
+		if !is_vulkan(&r) { return }
 		if !r.vk.can_timestamp { return }
 		testing.expect(t, r.vk.timestamp_mask != 0, "timestamp_mask computed from timestampValidBits")
 		set_gpu_profile(&r, true)

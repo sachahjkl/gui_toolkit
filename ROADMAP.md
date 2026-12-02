@@ -2,10 +2,6 @@
 
 ## Now
 
-- **Our own GPU backends on Windows.** Direct3D 12 in place of Direct3D 11, and Vulkan where Direct3D 12 lacks what the
-  shaders need, chosen when a program starts: a pipeline cache for a faster start, no shader compiler at run time. Linux
-  draws with Vulkan alone, and Windows' Vulkan windows draw already (opaque, with no frame statistics yet). Intent:
-  [src/md/infrastructure/gpu-backends.md](src/md/infrastructure/gpu-backends.md).
 - **Wren on the toolkit's licence card.** Wren shows `ui.licence_card` and the shop's thank-you page, as every other
   program does since this toolkit version, and drops its `about_card*.odin` and its card shaders: one card. Intent:
   [src/md/features/licence-card.md](src/md/features/licence-card.md).
@@ -167,16 +163,15 @@
   pointer outside the window, shows a magnifier and gives the pixel under the click (Windows' screen DC, X11's
   root window, Wayland's portal `PickColor`); the picker then shows its button. Intent:
   [src/md/features/color-picker.md](src/md/features/color-picker.md).
-- **The first frame on the CPU, checked on Windows.** The Direct3D 11 stage (a WARP chain on the window's composition
-  visual, GDI for a window without composition) is compiled but has never run: run hello and fidget on a Windows machine,
-  read the start marks, and record the screen across the switch (no blank frame), on Direct3D 11 hardware and on WARP.
+- **The first frame on the CPU, checked on Windows hardware.** The Direct3D 12 stage is measured on WARP (a picture 70 ms
+  sooner): run hello and fidget on a machine with a GPU, read the start marks, and record the screen across the switch
+  (no blank frame).
   Intent: [src/md/infrastructure/cpu-first-frames.md](src/md/infrastructure/cpu-first-frames.md).
 - **CPU frames until the device is ready.** The renderer stays in its CPU stage until the device and the pipelines are
   made, without a wait: input is answered during the 100 to 200 ms the GPU still takes on lavapipe. It needs a wake from
   the device's thread. Intent: [src/md/infrastructure/cpu-first-frames.md](src/md/infrastructure/cpu-first-frames.md).
-- **The device at rest on Windows.** A program whose windows are all hidden lets its device go on Linux only (the CPU
-  stage's); measure what an idle Direct3D 11 or Direct3D 12 device costs a hidden tray program on Windows, and rest it
-  there too if it costs. Intent: [src/md/infrastructure/device-rest.md](src/md/infrastructure/device-rest.md).
+- **The cost of an idle device on Windows.** A hidden program rests on Direct3D 12 as on Linux; measure what an idle
+  Direct3D 12 device costs a hidden tray program, to choose `Shared.rest_after` there. Intent: [src/md/infrastructure/device-rest.md](src/md/infrastructure/device-rest.md).
 - **A wake that shows at once.** The first frame after a rest waits for the device and its first pipelines (about the
   time of a start's first frame: 0.4 to 0.7 s on a loaded lavapipe). A CPU frame on the window being shown, or the
   pipelines of before the rest made on the wake's thread, would hide it. Intent:
@@ -294,5 +289,5 @@
   trees to be in use. Intent: [src/md/features/file-search.md](src/md/features/file-search.md), "Windows".
 - **A video and audio player inside a program.** A program plays a video or a sound in place, not in the system's
   program. The way open: decode with the system (Media Foundation on Windows, VA-API on Linux) into
-  `render/video.odin`'s frames. It waits for a very light player, a library or a design, on Windows and Linux, that
+  `src/render/video.odin`'s frames. It waits for a very light player, a library or a design, on Windows and Linux, that
   adds almost nothing to a program's size.

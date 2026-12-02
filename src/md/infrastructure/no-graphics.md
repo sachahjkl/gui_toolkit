@@ -40,10 +40,12 @@ code after `crash.end_session`, and the next start finds no crash: a clean end, 
 The message box is shown only when standard error goes nowhere (no handle: a `-subsystem:windows` program started from
 the desktop). A program with a console has read the line, and a box would hold a test run until someone closes it.
 
-## Direct3D 11
+## Direct3D 12
 
-A window's renderer falls back to WARP, the system's software rasterizer, when no hardware device can be made, as the
-offscreen renderer already did. WARP is slow but draws everything. A failure of both is `No_Driver`.
+A renderer falls back to WARP, the software rasterizer, when no hardware device can be made. The system's WARP gives
+shader model 6.8 (Windows 11 build 26300), under the 6.9 the shaders need, so a program without a GPU driver fails its
+init with `Shader_Model` and its sentence. Tests and CI put WARP 1.0.22 beside their executables, which gives 6.9; a
+program never ships it. A failure of both devices is `No_Driver`.
 
 ## The software device (Linux)
 

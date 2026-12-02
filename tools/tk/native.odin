@@ -1,5 +1,5 @@
-// The Rust parts, built with cargo: the static library of native/ (the text backend, the AccessKit adapter, Mermaid, libwebp) and the WGSL to HLSL
-// translator. Every crate is pinned by exact version in its Cargo.toml and by SHA-256 in its Cargo.lock (--locked); the stable
+// The Rust parts, built with cargo: the static library of native/ (the text backend, the AccessKit adapter, Mermaid, libwebp).
+// Every crate is pinned by exact version in its Cargo.toml and by SHA-256 in its Cargo.lock (--locked); the stable
 // toolchain of rustup (x86_64-pc-windows-msvc).
 package tk
 
@@ -7,7 +7,6 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
-import "../../src/ascii"
 import toolbox "../../src/toolbox"
 @(require) import "core:time"   // (the build's timing is Windows')
 
@@ -33,16 +32,6 @@ RUST_STAMP :: "STAMP"
 // What the build steps are (a change to them builds the libraries again).
 BUILD_STEPS_SOURCE :: #file
 BYTES_PER_MB :: 1024 * 1024
-
-// SHA-256 of tools/wgsl2hlsl/Cargo.lock (naga 29.0.4 with its HLSL writer and dependencies): the Direct3D 11 shaders the
-// toolkit embeds come from the translator that was reviewed. Update it with the lock file when naga is moved on purpose.
-NAGA_LOCK_SHA256 :: "04ee5ed81addbb30903d1b79ce3b1080d810f2a8465ed37fe7842fc3eb8a06ad"
-NAGA_CRATE :: "tools/wgsl2hlsl"
-NAGA_OUT :: "build/naga"
-NAGA_EXE :: "wgsl2hlsl.exe" when ODIN_OS == .Windows else "wgsl2hlsl"
-// The SHA-256 of the translator's sources, beside it.
-NAGA_STAMP :: "wgsl2hlsl.sources"
-NAGA_SOURCES := [?]string{"Cargo.toml", "Cargo.lock", "src/main.rs"}
 
 // The stamp of crates: the SHA-256 of their sources, Cargo.toml and Cargo.lock, of `steps` (the file of the build steps) and of
 // `extra` (the features asked), one after the other in the order of their paths. ok = false: one cannot be read.
@@ -156,37 +145,4 @@ build_native_lib :: proc(root: string, features: []string, force: bool) -> strin
 		fmt.printfln("built %s (%.1f MB) in %.1f s", file, f64(size) / BYTES_PER_MB, time.duration_seconds(time.tick_since(began)))
 		return ""
 	}
-}
-
-// The stamp of the translator: the SHA-256 of each of its sources, in upper case, separated by commas. ok = false: one cannot be read.
-naga_sources :: proc(crate: string) -> (stamp: string, ok: bool) {
-	sums := make([dynamic]string, context.temp_allocator)
-	for s in NAGA_SOURCES {
-		sum := toolbox.sha256_file(join({crate, s})) or_return
-		append(&sums, ascii.upper(sum))
-	}
-	return strings.join(sums[:], ",", context.temp_allocator), true
-}
-
-// Builds tools/wgsl2hlsl into build/naga/wgsl2hlsl(.exe) when its sources changed; its Cargo.lock must be the pinned one.
-build_naga :: proc(root: string) -> string {
-	crate, out := join({root, NAGA_CRATE}), join({root, NAGA_OUT})
-	exe, stamp_file := join({out, NAGA_EXE}), join({out, NAGA_STAMP})
-	got, has_lock := toolbox.sha256_file(join({crate, "Cargo.lock"}))
-	if !has_lock { return "tools/wgsl2hlsl/Cargo.lock is missing" }
-	if got != NAGA_LOCK_SHA256 {
-		return fmt.tprintf("tools/wgsl2hlsl/Cargo.lock does not match the pinned SHA-256 (%s); review the change, then update NAGA_LOCK_SHA256 in tools/tk/native.odin", got)
-	}
-	sources, ok := naga_sources(crate)
-	if !ok { return "the sources of tools/wgsl2hlsl cannot be read" }
-	if toolbox.stamp_holds(exe, stamp_file, sources) {
-		fmt.printfln("naga: %s is up to date", exe)
-		return ""
-	}
-	_ = os.make_directory_all(out)
-	if !toolbox.run({"cargo", "build", "--release", "--locked", "--target-dir", join({out, "target"})}, {dir = crate}) { return "cargo build failed" }
-	if os.copy_file(exe, join({out, "target", "release", NAGA_EXE})) != nil { return fmt.tprintf("%s cannot be written", exe) }
-	if !toolbox.write_stamp(stamp_file, sources) { return fmt.tprintf("%s cannot be written", stamp_file) }
-	fmt.printfln("naga: built %s", exe)
-	return ""
 }

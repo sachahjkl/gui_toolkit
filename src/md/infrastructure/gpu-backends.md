@@ -1,9 +1,9 @@
 # GPU backends of our own: Vulkan and Direct3D 12
 
 The renderer reaches the GPU through backends of our own, written in Odin against the APIs directly. Vulkan is the
-renderer on Linux, the only one there (step 5 for Linux, below). Windows draws with Direct3D 11 until Direct3D 12 passes
-the whole CI; then Direct3D 11, the HLSL translation and the Windows-only DXBC step (`shaders.yml`) go. WebGPU through
-wgpu-native was the renderer of Linux before Vulkan, and is gone.
+renderer on Linux, the only one there (step 5 for Linux, below). Direct3D 12 is Windows' renderer (step 5 for Windows);
+Direct3D 11, its HLSL translation and the Windows-only DXBC step (`shaders.yml`) are gone. WebGPU through wgpu-native
+was the renderer of Linux before Vulkan, and is gone.
 
 ## Why
 
@@ -17,10 +17,16 @@ wgpu-native was the renderer of Linux before Vulkan, and is gone.
 ## The boundary
 
 `frame_walk.odin` decides the order of a frame: batches, target changes, the partial redraw's cut, scissors, Slug's
-split. A backend gives the `walk_*` procedures and those `api.odin` calls (device, textures, surfaces, present,
-capture, read-back, video, application shaders, GPU times). `RENDER_BACKEND` (`TOOLKIT_RENDER`) chooses one when the
-program is compiled: `"d3d11"` (Windows' default) or `"vulkan"` (every other system's, and Windows' when asked); `"d3d12"`
-joins them, then replaces `"d3d11"`. Outside the backend files a branch is `when USE_VULKAN` or `when USE_D3D11`.
+split. It is parametric over the backend's submit type (`D12_Submit` or `Vk_Submit`) and dispatches its `walk_*` steps at
+compile time with zero runtime overhead per batch. A backend implements those steps and the `api.odin` calls (device,
+textures, surfaces, present, capture, read-back, video, application shaders, GPU times).
+
+`RENDER_BACKEND` (`TOOLKIT_RENDER`) controls which backends are compiled into the binary: `"auto"` (Windows' default:
+compiles both Direct3D 12 and Vulkan, `HAS_D3D12` and `HAS_VULKAN`), `"d3d12"` (Windows, Direct3D 12 only), or `"vulkan"`
+(every other system's only backend, and Windows' when requested). On single-backend builds, the other backend is eliminated
+at compile time. On Windows `"auto"` builds, each `Renderer` records its chosen `backend` (`Backend.D3D12` or
+`Backend.Vulkan`) and dispatches through it. `backend_choose` probes Direct3D 12 at startup and falls back at runtime to
+Vulkan when Direct3D 12 cannot run Shader Model 6.9 and `vulkan_can_draw` succeeds.
 
 ## Decisions
 
@@ -59,7 +65,7 @@ joins them, then replaces `"d3d11"`. Outside the backend files a branch is `when
    device at rest (render.rest, device-rest.md: wgpu only until then, REST_SUPPORTED).
 4. **Direct3D 12**, the same steps, on WARP in CI and the Windows VM.
 5. **Vulkan and Direct3D 12 become the defaults**; wgpu-native, Direct3D 11, naga at run time and `shaders.yml` go.
-   Linux's half is done: Vulkan is its only renderer, and wgpu-native is gone from every system.
+   Done: Vulkan is Linux's only renderer, Direct3D 12 Windows' default, and wgpu-native and Direct3D 11 are gone.
 
 ## Step 1 as built
 
@@ -225,13 +231,19 @@ requires). The Direct3D 12 work defines the procedure that picks the backend whe
   the window's own, kept across frames and never released by a shrink (`vk_frame_allocation`), drawn into the swap chain's image; a
   swap chain made again at a new size, a new present mode or when it is out of date. Present modes: FIFO for vsync, MAILBOX or
   IMMEDIATE when a frame does not wait (Wayland's mailbox paced by the compositor is Wayland's alone).
-- **A Vulkan build's windows keep their GDI surface** (`platform.GDI_PRESENTS`): a window opened `transparent` has no redirection
-  surface on Direct3D, which presents through DirectComposition; Vulkan presents into the window's own surface, and lavapipe's
-  WSI draws there with GDI. Its windows are opaque: a translucent theme draws its page opaque. `GDI_PRESENTS` follows
-  `TOOLKIT_RENDER` when the program is compiled; when the backend is chosen at start, the choice must come before the first window
-  opens, and the platform reads it there.
-- **The choice at start**: `render.vulkan_can_draw(software)` opens the loader and the process's instance, and says whether a device
-  has what the renderer needs, without making one.
+- **Vulkan windows keep their GDI surface** (`platform.gdi_presents()` / `platform.set_gdi_presents(bool)`): a window opened
+  `transparent` or as an overlay omits its redirection bitmap (`WS_EX_NOREDIRECTIONBITMAP`) on Direct3D 12, which presents
+  through DirectComposition; Vulkan presents into the window's own surface, and lavapipe's WSI draws there with GDI. Its
+  windows are opaque: a translucent theme draws its page opaque. On Windows `"auto"` builds, `render.backend_choose()` runs
+  before the first window opens (in `host_open`, or called directly) and calls `platform.set_gdi_presents(true)` when Vulkan
+  is chosen so both `open_window` and `open_overlay` keep the GDI surface. On `-define:TOOLKIT_RENDER=vulkan`,
+  `platform.gdi_presents()` defaults to `true`.
+- **The choice at start**: `render.backend_choose(software)` probes Direct3D 12 first, inspecting DXGI adapter descriptions
+  and outputs (`EnumOutputs(0)`) before calling `CreateDevice` so sleeping Optimus discrete GPUs are not woken and
+  display-driving GPUs are preferred over display-less iGPUs. If hardware Direct3D 12 exists and lacks Shader Model 6.9,
+  it never falls back to WARP; instead, `render.vulkan_can_draw(software)` checks whether a Vulkan 1.3 device can draw
+  without creating one, and if so selects Vulkan and calls `platform.set_gdi_presents(true)`. `TOOLKIT_FORCE_NO_SM69=1` (and
+  `Fault.D3D_Shader_Model` when `TOOLKIT_RENDER_FAULTS=true`) forces Shader Model 6.8 to test runtime fallback to Vulkan.
 - **Swapchain maintenance 1 of one kind**: the device's `VK_KHR_swapchain_maintenance1` needs the instance's
   `VK_KHR_surface_maintenance1`, the EXT one the EXT one. A loader older than the KHR extensions (LunarG's 1.4.309) offers the EXT
   ones alone; the validation layer said so on Windows, where the device had taken the KHR one.
@@ -248,6 +260,104 @@ requires). The Direct3D 12 work defines the procedure that picks the backend whe
   Vulkan loader 1.4.309, in one folder, the driver and Khronos' validation layer registered under `HKLM\SOFTWARE\Khronos\Vulkan` (an
   elevated process's loader ignores `VK_DRIVER_FILES` and `VK_LAYER_PATH`). `odin run tools/run_tests -- -define:TOOLKIT_RENDER=vulkan`
   runs the Windows list on it, under validation.
+
+## Step 4 as built: Direct3D 12
+
+`TOOLKIT_RENDER=d3d12`, Windows. `d12_core.odin` (device, queue, frames in flight, memory, descriptors, textures, heaps,
+root signatures, pipelines, loss), `d12_frame.odin` (the frame's walk, its operations, filter passes, mips, read-back,
+capture), `d12_window.odin` (swap chains, DirectComposition, present, latency, surfaces), `d12_video.odin`, `d12_app.odin`,
+`d12_profile.odin`, `d12_pipeline_cache.odin`. It takes Vulkan's shape (steps 1 to 3) wherever the APIs allow; where it
+differs:
+
+- **Shaders come from Bento and Shokado** (DXIL and SPIR-V written directly, the real validator hash, shader model
+  6.9). Refused: naga's HLSL compiled by DXC, and SPIR-V to DXIL (Mesa's `spirv_to_dxil`): two translators more, when
+  Shokado writes both targets. `d12_shader_code` (`d12_shaders.odin`) gives a module's DXIL: Shokado's blobs in
+  `src/render/shaders/*.dxil`, the ones `tools/shaders` writes beside the SPIR-V.
+- **Bento's bindings, one root signature per shader family**: `constant(0)` Globals and `constant(1)` Replay are root
+  CBVs `b0`, `b1`; `storage(0..7)` (xforms, clips, points, grads, slots, rclips, rpoints, rgrads) a table of UAVs
+  `u0`–`u7`; `texture(0..4)` (atlas, image, backdrop, Slug curves, Slug bands) a table `t0`–`t4` in `space1`;
+  `sampler(0..2)` static samplers `s0`–`s2` in `space2`; vertex attributes are `TEXCOORDn`. Application shaders add
+  `storage(8)` and `texture(5..8)`. The filter, mip and video shaders take `b0`, their textures and `s0`. A root CBV
+  needs no descriptor: a constant's place in the ring is its address.
+- **Storage tables are UAVs**, so they cannot live in an `UPLOAD` buffer: the frame's tables are a per-slot ring in a
+  `CUSTOM` heap (write-combined, L0, unordered access), mapped for good. A retained heap is a `DEFAULT` buffer with
+  unordered access, read in `UNORDERED_ACCESS` (the instance heap as a vertex buffer). A buffer decays to `COMMON`
+  after `ExecuteCommandLists`: each submit forgets the tracked state of every heap and ring.
+- **The Agility SDK, compressed inside the program**: no DLL stands beside a released program. `tk fetch_d3d12` compresses
+  `D3D12Core.dll` with `gt:flate` (zlib) into `build/D3D12/D3D12Core.dll.zlib`, and `d12_agility.odin` embeds that compressed
+  blob (`#load`, pinned by the raw DLL's SHA-256). On the first device of a process, on the device's thread, it checks an
+  existing `%LOCALAPPDATA%\gui_toolkit\d3d12\<sha256>\D3D12Core.dll` by SHA-256 directly (zero decompression on warm starts,
+  freeing the read buffer immediately from the heap). On a cold start or mismatch, it decompresses the embedded blob, verifies
+  its SHA-256, writes to a temporary file, calls `FlushFileBuffers` before closing (avoiding a ~1.3 s dirty-page flush stall
+  on `LoadLibraryW`), and renames it atomically with `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING)`. The device comes from
+  `D3D12GetInterface(CLSID_D3D12SDKConfiguration)`, `ID3D12SDKConfiguration1::CreateDeviceFactory` on that folder (falling back
+  to `%ProgramData%` or `%SystemRoot%\Temp` when `%LOCALAPPDATA%` cannot be represented in ANSI), then the factory's
+  `CreateDevice`. Refused: the `D3D12SDKVersion` and `D3D12SDKPath` exports, which want the DLL beside the executable and fail
+  the device (`D3D12_ERROR_INVALID_REDIST`) without it. If the factory fails, the system's runtime makes the device.
+- **Adapter enumeration**: before creating any `ID3D12Device`, DXGI enumerates adapters with `GetDesc1` and `EnumOutputs(0)`
+  (immediately releasing the output) to skip software adapters and prefer hardware adapters that drive a display over
+  display-less adapters. This avoids waking sleeping Optimus dGPUs and avoids cross-adapter presentation on display-less iGPUs.
+- **WARP in tests and CI only**: `tk fetch_d3d12` puts WARP 1.0.22's `d3d10warp.dll` beside the test executables;
+  programs never embed or ship it. WARP 1.0.23 refuses every device on Windows 11 build 26300
+  (`DXGI_ERROR_UNSUPPORTED`, through the factory and the system's runtime alike); 1.0.22 gives shader model 6.9 through
+  the factory, the system's WARP 6.8.
+- **Shader model**: device creation asks `CheckFeatureSupport(SHADER_MODEL)` for `D12_SHADER_MODEL` (6.9, Shokado's).
+  Below it, hardware creation fails with `Init_Error.Shader_Model` (never silently falling back to WARP). On Windows `"auto"`
+  builds, `backend_choose` switches at runtime to Vulkan when `vulkan_can_draw` succeeds and calls
+  `platform.set_gdi_presents(true)` before the first window opens.
+- **Depth pass on hardware and WARP**: `rect.bento`'s `shade` returns transparent instead of `kill` (discard) for
+  projected-quad cuts and shadow holes, which are always alpha-blended. Any `dx.op.discard` in `ps_main` disabled
+  hardware Early-Z on every pipeline and triggered device removal in WARP 1.0.22 when depth testing was enabled. Without
+  `discard`, the depth pass runs on WARP and in CI (`depth_sort_test`).
+- **Descriptors**: a texture's view lives in a CPU heap (a free list); a batch copies its five into the slot's
+  shader-visible heap, a ring reset at the slot's fence; a batch with the textures of the batch before copies nothing.
+  A full ring is replaced by one twice as large (the old one waits for its serial), set again, and the tables bound
+  again. RTVs and DSVs are in CPU heaps with free lists.
+- **Memory**: committed resources, one per texture and heap. A slot's upload ring is an `UPLOAD` buffer mapped for
+  good: instances (vertex buffer views in it, as Vulkan's), tables, constants (256-byte aligned), texel and heap
+  uploads. Texel rows are copied at the 256-byte pitch `CopyTextureRegion` asks.
+- **States: legacy barriers, tracked on the CPU.** One queue, recorded in order: the state a resource has when a
+  command is recorded is the state it has when the command runs. A texture rests in a shader-resource state; a write
+  (copy, draw, clear) moves it, and the next read moves it back. A mip chain is drawn level by level with barriers per
+  subresource and ends whole in the resting state. Enhanced barriers are not used: WARP and every driver take the
+  legacy ones, and the tracking is a field per resource.
+- **Frames**: two in flight (`D12_FRAMES`), a command allocator and a list per slot, one fence whose values are the
+  submits' serials. The open list is submitted by `frame_end`, a read-back's wait or a full ring.
+- **The frame image** (Vulkan's step 2): every renderer draws into an image of its own, kept from frame to frame;
+  partial redraw draws a region into it in place, cut to the region, cleared by `ClearRenderTargetView` with the
+  region's rectangles. `frame_end` draws it into the back buffer with `ps_copy` (a full-screen triangle that loads each
+  texel; never `CopyResource` into a swap chain buffer), then `Present1` names the region's rectangles. The frame, its
+  side image (damage verify) and the depth image grow by Vulkan's rule (`d12_frame_allocation`: per axis
+  `max(asked, 1.5 × current)` rounded up to 256) and are never released by a shrink; an outgrown one waits for its
+  serial and `D12_RETIRED_PRESENTS` presents more.
+- **Swap chains**: `FLIP_SEQUENTIAL` (dirty rectangles), B8G8R8A8 (an sRGB view in linear light) or R16G16B16A16_FLOAT
+  for a translucent window in linear light; `CreateSwapChainForComposition` on the queue and DirectComposition (made
+  without a device) for a translucent window; `fixed_size`, `under_children` and the alpha mode that follows the
+  frames as Direct3D 11 did. `ResizeBuffers` wants every back buffer idle and unreferenced: the queue is waited for
+  first; the resize slack (`SetSourceSize`) keeps that rare. A chain replaced (an alpha mode) waits on the retired list
+  for its last submit and `D12_RETIRED_PRESENTS` presents of the device.
+- **Latency**: the waitable object and its count (`frame-latency-object.md`), as Direct3D 11 had them.
+- **Loss**: `DXGI_ERROR_DEVICE_REMOVED` / `RESET` from a present, a fence that reads `UINT64_MAX`, or
+  `GetDeviceRemovedReason` after a submit: `r.lost`, then the recovery of Vulkan's shape (the new device first, the old
+  one kept when none comes).
+- **The 2D canvas** (`d12_canvas.odin`): the replay of `canvas.odin`, whose states, pools and layers both backends
+  share. One root signature on `canvas.bento`'s bindings serves the quads and the filter passes. A submit reserves at its
+  start everything its replay writes in the slot (instances, tables, constants, texels, descriptors, mips), so nothing
+  submits the slot mid-replay and the bindings stay valid. A read-back is a READBACK buffer and the serial of its copy;
+  `canvas_read_cancel` takes the renderer, because the buffer goes only after the GPU has written it. Each submit has its
+  own tables: Direct3D 11's buffers kept the last submit's paints, and a test that named them without sending them again
+  passed by chance.
+- **Pipeline cache**: an `ID3D12PipelineLibrary` per device, a pipeline stored under its key's name; the file is
+  `%LOCALAPPDATA%\gui_toolkit\d3d12\<vendor>-<device>-<driver>-<shaders>.bin`, refused by the runtime when the driver
+  changed (then empty). Written by a thread when pipelines were added; kept in memory in a test build.
+- **Validation**: `TOOLKIT_D3D12_DEBUG=1` (and a debug build) turns the debug layer on, when `d3d12SDKLayers.dll`
+  exists (the Agility SDK's, copied into the runtime's cache folder from the executable's `D3D12\` folder or beside it),
+  and DRED with it: a removed device says the last operations of its command lists; its messages are muted for a debugger and read from the info queue: an exception
+  raised for `OutputDebugString` ends an Odin test. Errors are said as `log` errors on the thread whose call made
+  them, which fails the test there, as Vulkan's; `TOOLKIT_D3D12_DEBUG=all` says the warnings too.
+- **Waiting before a release**: `d12_idle` signals the fence after the last submit and waits for it, so that the
+  presents DXGI queued are done too. A resize, a destroy and a recovery go through it, a lost renderer included: a
+  simulated loss leaves the GPU running. Only a device the system removed has nothing to wait for.
 
 ## Refused
 

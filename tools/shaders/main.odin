@@ -1,8 +1,6 @@
-// The renderer's shaders, compiled ahead of time (src/md/infrastructure/shaders.md):
-//   * the Bento (render/*.bento) by Shokado, on every system, into one SPIR-V and one DXIL blob per entry point
-//     (render/shaders/<entry>.spv, .dxil) and render/shaders/bento.sha256 (render.bento_hash): bento.odin;
-//   * on Windows, the Direct3D 11 backend's WGSL by naga into HLSL, then DXBC by D3DCompile (render/shaders/*.hlsl, *.dxbc), until
-//     Direct3D 12 replaces it: d3d11_windows.odin.
+// The renderer's shaders, compiled ahead of time (src/md/infrastructure/shaders.md): the Bento (render/*.bento) by Shokado,
+// on every system, into one SPIR-V and one DXIL blob per entry point (render/shaders/<entry>.spv, .dxil) and
+// render/shaders/bento.sha256 (render.bento_hash): bento.odin.
 //   odin run tools/shaders            write what differs from the sources
 //   odin run tools/shaders -- -check  only compare (exit code 1 when something is stale)
 //   odin run tools/shaders -- app <name> <file.bento> <dir> [-check]
@@ -39,7 +37,7 @@ main :: proc() {
 		if check && stale > 0 { os.exit(1) }
 		return
 	}
-	stale := write_renderer(root, shokado, check) + write_d3d11(root, check)
+	stale := write_renderer(root, shokado, check)
 	if check && stale > 0 { os.exit(1) }
 	if !check && stale > 0 { fmt.println("(the written files are embedded when the toolkit is built again: run this once more to see them up to date)") }
 }

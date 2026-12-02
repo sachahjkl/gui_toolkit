@@ -1,6 +1,6 @@
-# The 2D canvas engine (Direct3D 11)
+# The 2D canvas engine (Direct3D 12)
 
-`src/render/canvas.odin`, `canvas_types.odin`, `canvas.wgsl`. Added in 0.26.0. A renderer for the drawing model of the HTML 2D canvas (paths, gradients, images, the 26 composite operators, clips, shadows, filters), meant for programs that keep a bitmap per canvas and want it drawn on the GPU. It is not part of `draw`: it has its own targets and its own shaders (module `Canvas` of `tools/shaders`), and what it makes is an ordinary RGBA texture that `draw.image` shows.
+`src/render/canvas.odin`, `canvas_types.odin`, `d12_canvas.odin`, `canvas.bento`. Added in 0.26.0. A renderer for the drawing model of the HTML 2D canvas (paths, gradients, images, the 26 composite operators, clips, shadows, filters), meant for programs that keep a bitmap per canvas and want it drawn on the GPU. It is not part of `draw`: it has its own targets and its own shaders (module `Canvas` of `tools/shaders`), and what it makes is an ordinary RGBA texture that `draw.image` shows.
 
 ```odin
 tex := render.canvas_texture_create(&r, 800, 600, target = true)     // a canvas: a render target, kept while it lives
@@ -33,7 +33,7 @@ Coverage is analytic for rectangles (exact box filter when axis-aligned), rounde
 
 ## Reading back
 
-`canvas_read(r, t, x, y, w, h, out)` waits for the GPU. `canvas_read_begin` / `canvas_read_ready` / `canvas_read_finish` / `canvas_read_cancel` copy into a staging texture and let the caller poll (the pixels of a canvas read while the page keeps running). `canvas_read_mask(r, t, id, out)` reads the R8 coverage of a live clip mask. `canvas_clear(r, t, color)` clears at once.
+`canvas_read(r, t, x, y, w, h, out)` waits for the GPU. `canvas_read_begin` / `canvas_read_ready` / `canvas_read_finish` / `canvas_read_cancel(r, rd)` copy into a staging texture (Direct3D 12: a read-back buffer, which `canvas_read_cancel` lets go once the GPU has written it) and let the caller poll (the pixels of a canvas read while the page keeps running). `canvas_read_mask(r, t, id, out)` reads the R8 coverage of a live clip mask. `canvas_clear(r, t, color)` clears at once.
 
 ## Statistics and memory
 

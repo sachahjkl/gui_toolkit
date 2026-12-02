@@ -1,6 +1,6 @@
 package render
 
-// The 2D canvas renderer's data (see canvas.odin, canvas.wgsl): what a canvas context records and the renderer replays in
+// The 2D canvas renderer's data (see canvas.odin, canvas.bento): what a canvas context records and the renderer replays in
 // one go. A list is built by the owner of the canvas (a context recording its calls); nothing in it points into the
 // renderer except texture handles.
 
@@ -101,7 +101,7 @@ Canvas_Cmd :: struct {
 // What one flush draws, in order.
 Canvas_List :: struct {
 	insts:   []Canvas_Inst,
-	heap:    [][4]u32,       // polygon data (see canvas.wgsl: shape_coverage)
+	heap:    [][4]u32,       // polygon data (see canvas.bento: shape_coverage)
 	paints:  []Canvas_Paint,
 	stops:   [][4]f32,
 	cmds:    []Canvas_Cmd,

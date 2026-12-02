@@ -27,7 +27,7 @@ import turn "../turn"
 //    orientation. Seen from the front, the back is not drawn; seen from behind, the front and the seal are not. At rest
 //    (no tilt) the planes are drawn straight, with no layer: the same pixels;
 //  - its textures (the relief, the lettering, the seal, the back, the logo) are made on chores and kept with the renderer
-//    (licence_card_kept.odin). Until they are there, where the shader cannot be had (Direct3D 11 without its blob, a
+//    (licence_card_kept.odin). Until they are there, where the shader cannot be had (a
 //    refused module), while a picture is recorded, or when the State asks for it (set_licence_card_flat), the card is drawn
 //    flat: the dark gradient, the text plain, a drawn medal. It reads as well;
 //  - its motion is a small state machine (Licence_Card_Memory): the tilt follows the pointer, eases back when it leaves; the

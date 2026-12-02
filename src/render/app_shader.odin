@@ -3,7 +3,6 @@ package render
 import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:strings"
-import "vendor:directx/d3d11"
 import vk "vendor:vulkan"
 
 // Application shaders: a fragment function the application writes in Bento, drawn over a rounded rectangle by draw.app_shader
@@ -12,8 +11,7 @@ import vk "vendor:vulkan"
 // <dir>`): SPIR-V for Vulkan, DXIL for Direct3D 12. The vertex stage, the transforms, the clips and the corner shapes are the
 // renderer's own (vs_main). The toolkit checks the SHA-256 of the sources against the one the blobs were built from, so a blob
 // that is stale (the application's source, the toolkit's rect.bento or app.bento, or Shokado changed) is refused with a message
-// instead of drawing garbage. Direct3D 11 draws no application shader (its shaders are the WGSL of the renderer only): a
-// program's fallback draws instead.
+// instead of drawing garbage.
 
 APP_PS_ENTRY :: "ps_app"
 
@@ -54,10 +52,11 @@ App_Shader_Data :: struct {
 	spirv:  []u8,
 	dxil:   []u8,
 	hash:   string,
-	ps:     ^d3d11.IPixelShader,
 	vk_module: vk.ShaderModule,
 	vk_pipes:  [dynamic]Vk_App_Pipe,
 	live:   bool,
+	d12_ready: bool,             // Direct3D 12 took the DXIL (its pipelines are made at their first draw: d12_app.odin)
+	d12_pipes: [dynamic]D12_App_Pipe,
 }
 
 // What an application shader's blobs are written from: Shokado's version, skd-llc flags, rect.bento, app.bento, and the
@@ -93,11 +92,17 @@ app_module_hash :: proc(app_bento: string, allocator := context.allocator) -> st
 // Registers an application shader. 0 when it cannot be had: the blob is missing, was built from other sources, or is refused by the device. Callers fall back to a drawing
 // of their own then (draw.app_shader draws nothing for shader 0 and says so).
 create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
-	when USE_VULKAN { defer vk_validation_flush() }
+	when HAS_VULKAN { defer if is_vulkan(r) { vk_validation_flush() } }
 	d := App_Shader_Data{name = strings.clone(desc.name), bento = desc.bento, spirv = desc.spirv, dxil = desc.dxil, hash = desc.hash}
 	ok: bool
-	// (the CPU stage has no device: its end makes it)
-	when USE_VULKAN { ok = cpu_stage_active(r) || vk_app_shader_make(r, &d) } else { ok = cpu_stage_active(r) || d3d_app_shader_make(r, &d, desc.hash) }
+	// (the CPU stage has no device: its end makes Vulkan's; Direct3D 12 keeps the DXIL, its pipelines come at the first draw)
+	when HAS_VULKAN && HAS_D3D12 {
+		ok = is_vulkan(r) ? (cpu_stage_active(r) || vk_app_shader_make(r, &d)) : d12_app_shader_make(r, &d, desc)
+	} else when HAS_VULKAN {
+		ok = cpu_stage_active(r) || vk_app_shader_make(r, &d)
+	} else {
+		ok = d12_app_shader_make(r, &d, desc)
+	}
 	if !ok {
 		delete(d.name)
 		return 0
@@ -120,15 +125,27 @@ create_app_shader :: proc(r: ^Renderer, desc: App_Shader_Desc) -> App_Shader {
 app_shader_ready :: proc(r: ^Renderer, s: App_Shader) -> bool {
 	d := app_shader_get(r, s)
 	if d == nil { return false }
-	when USE_VULKAN { return d.vk_module != 0 } else { return d.ps != nil }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? d.vk_module != 0 : d.d12_ready
+	} else when HAS_VULKAN {
+		return d.vk_module != 0
+	} else {
+		return d.d12_ready
+	}
 }
 
 // Releases a shader of create_app_shader. The handle may be reused by a later one.
 destroy_app_shader :: proc(r: ^Renderer, s: App_Shader) {
-	when USE_VULKAN { defer vk_validation_flush() }
+	when HAS_VULKAN { defer if is_vulkan(r) { vk_validation_flush() } }
 	if int(s) <= 0 || int(s) >= len(r.apps) || !r.apps[int(s)].live { return }
 	d := &r.apps[int(s)]
-	when USE_VULKAN { vk_app_shader_release(r, d) } else { d3d_app_shader_release(d) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_app_shader_release(r, d) } else { d12_app_shader_release(r, d) }
+	} else when HAS_VULKAN {
+		vk_app_shader_release(r, d)
+	} else {
+		d12_app_shader_release(r, d)
+	}
 	delete(d.name)
 	d^ = {}
 }
@@ -147,4 +164,4 @@ app_shader_get :: proc(r: ^Renderer, s: App_Shader) -> ^App_Shader_Data {
 	return &r.apps[int(s)]
 }
 
-// The Direct3D 11 side (d3d_app_*) is in app_shader_d3d.odin (Windows only).
+// The Direct3D 12 side (d12_app_*) is in d12_app.odin (Windows only).

@@ -138,7 +138,7 @@ vk_rest_end :: proc(r: ^Renderer) -> bool {
 	when !CPU_FIRST { return true } else {
 		defer vk_validation_flush()
 		backings, inst_page, next_wid := r.vk.backings, r.vk.inst_page, r.vk.next_window_id
-		if !take_preloaded_device(r, r.software) {
+		if !take_preloaded_device(r, r.software, .Vulkan) {
 			r.vk = {}
 			if !vk_process_open() {
 				r.vk = {inst_page = inst_page, next_window_id = next_wid, backings = backings}
@@ -208,7 +208,7 @@ vk_init :: proc(r: ^Renderer, surface: platform.Surface_Handles, size: [2]int, t
 // The device made early (device_preload.odin), when it can present to this window: else it goes, and the caller makes one.
 @(private)
 vk_take_preloaded_device :: proc(r: ^Renderer, h: platform.Surface_Handles) -> bool {
-	if !take_preloaded_device(r, software = false) { return false }
+	if !take_preloaded_device(r, software = false, backend = .Vulkan) { return false }
 	surface := vk_surface_from_handles(h)
 	fits := surface != 0 && r.vk.can_swapchain && vk_presents_to(&r.vk, surface)
 	if surface != 0 { vk.DestroySurfaceKHR(vk_process.instance, surface, nil) }

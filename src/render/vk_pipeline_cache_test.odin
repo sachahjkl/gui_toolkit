@@ -6,7 +6,7 @@ import "core:path/filepath"
 import "core:testing"
 import vk "vendor:vulkan"
 
-_ :: vk         // (the Direct3D 11 build's test is empty)
+_ :: vk         // (the Direct3D 12 build's test is empty)
 _ :: filepath
 _ :: os
 _ :: runtime
@@ -15,12 +15,13 @@ _ :: runtime
 // driver and the shaders; a second device takes that blob. A test build keeps its caches in memory, so the folder is given here.
 @(test)
 a_pipeline_cache_is_written_and_read_again :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		tmp, _ := os.temp_directory(context.temp_allocator)
 		dir, _ := filepath.join({tmp, "gt-vk-cache-test"}, context.temp_allocator)
 		defer os.remove_all(dir)
 		r: Renderer
 		if !testing.expect(t, init_offscreen(&r, {32, 32}, software = true, space = .Srgb), "init_offscreen") { return }
+		if !is_vulkan(&r) { destroy(&r); return }
 		props: vk.PhysicalDeviceProperties
 		vk.GetPhysicalDeviceProperties(r.vk.physical, &props)
 		path := vk_cache_path(dir, &props, context.temp_allocator)

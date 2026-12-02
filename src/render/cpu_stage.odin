@@ -28,8 +28,8 @@ import "../platform"
 CPU_STAGE_FRAMES_MAX :: 3
 
 // Off (-define:TOOLKIT_CPU_FIRST=false): no stage, no copies, no rasteriser in the program. Linux on Vulkan (the platform
-// shows the pixels on Wayland and X11). Direct3D 11 ships precompiled .dxbc shaders and skips this stage.
-CPU_FIRST :: #config(TOOLKIT_CPU_FIRST, true) && USE_VULKAN && ODIN_OS == .Linux
+// shows the pixels on Wayland and X11), Windows on Direct3D 12 or Vulkan (a layered popup over the client area).
+CPU_FIRST :: #config(TOOLKIT_CPU_FIRST, true) && ((HAS_VULKAN && ODIN_OS == .Linux) || HAS_D3D12)
 
 // What the renderer keeps on the CPU while a CPU rasteriser can read it.
 Cpu_Stage :: struct {
@@ -115,8 +115,24 @@ cpu_stage_begin :: proc(r: ^Renderer, w: ^platform.Window, surface: platform.Sur
 		// of a failed host_open)
 		if preload_adapter_wait() != .Vulkan { return false }
 		// (what adapter_info says during the stage: the adapter that will draw)
-		r.vk.adapter_name_len = copy(r.vk.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
-		r.vk.cpu_adapter = preload.adapter_software
+		when HAS_VULKAN && HAS_D3D12 {
+			r.backend = preload.backend
+			if is_vulkan(r) {
+				r.vk.adapter_name_len = copy(r.vk.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+				r.vk.cpu_adapter = preload.adapter_software
+			} else {
+				r.d12.adapter_name_len = copy(r.d12.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+				r.d12.software = preload.adapter_software
+			}
+		} else when HAS_D3D12 {
+			r.backend = .D3D12
+			r.d12.adapter_name_len = copy(r.d12.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+			r.d12.software = preload.adapter_software
+		} else {
+			r.backend = .Vulkan
+			r.vk.adapter_name_len = copy(r.vk.adapter_name[:], preload.adapter_name[:preload.adapter_name_len])
+			r.vk.cpu_adapter = preload.adapter_software
+		}
 		r.cpu = {active = true, window = w, init = {surface = surface, transparent = transparent, space = space}}
 		r.surface_handles = surface
 		r.size = size
@@ -144,7 +160,13 @@ cpu_stage_end :: proc(r: ^Renderer) -> bool {
 		in_ := r.cpu.init
 		in_.surface = r.surface_handles
 		size := r.size
-		return vk_cpu_stage_end(r, in_, size)
+		when HAS_VULKAN && HAS_D3D12 {
+			return is_vulkan(r) ? vk_cpu_stage_end(r, in_, size) : d12_cpu_stage_end(r, in_, size)
+		} else when HAS_D3D12 {
+			return d12_cpu_stage_end(r, in_, size)
+		} else {
+			return vk_cpu_stage_end(r, in_, size)
+		}
 	}
 }
 
@@ -330,6 +352,7 @@ cpu_after_present :: proc(r: ^Renderer) {
 	when CPU_FIRST {
 		if !r.cpu.shown || r.cpu.active || r.present.presents <= r.cpu.shown_at { return }
 		r.cpu.shown = false
+		when HAS_D3D12 { if is_d3d12(r) { d12_before_drop_pixels(r) } }
 		platform.drop_pixels(r.cpu.window)
 		base.start_mark("render: first frame on the GPU")
 		if render_trace() { fmt.eprintfln("render: first GPU present %.0f ms after the process started (%d frames on the CPU before it)", base.start_ms(), r.cpu.frames) }

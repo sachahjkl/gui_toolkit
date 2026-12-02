@@ -1,13 +1,12 @@
 // Package render: a 2D GPU painter. One instanced-quad pipeline (rect.bento) draws everything, through one of two
-// backends chosen at build time: Direct3D 11 (render_d3d.odin, frame.odin, Windows only) or Vulkan (vk_*.odin, every other
-// system). This file holds the shared types (Rect_Inst, the frame description, the Renderer and Texture_Data structs)
+// backends chosen at build time: Direct3D 12 (d12_*.odin, Windows only) or Vulkan (vk_*.odin, every other system). This file holds the shared types (Rect_Inst, the frame description, the Renderer and Texture_Data structs)
 // and the backend-agnostic procedures (texture bookkeeping, pooled targets, the sRGB conversions, the GPU-timing and
-// presentation accessors). The backend-specific work is dispatched from api.odin by `when USE_VULKAN` or `USE_D3D11`.
+// presentation accessors). The backend-specific work is dispatched from api.odin by `HAS_VULKAN` / `HAS_D3D12` and `Renderer.backend`.
 //
-// The Renderer and Texture_Data structs name Direct3D and DXGI types in some of their fields. Those types and the
+// The Renderer and Texture_Data structs name Direct3D 12 and DXGI types in some of their fields. Those types and the
 // Win32 types alongside them still compile on every system (the vendor bindings check everywhere; only linking to
-// d3d11.dll is Windows-only), so the structs are shared as they are; the code that calls into Direct3D lives behind
-// `when USE_D3D11` / in the Windows-only files and is never built elsewhere.
+// d3d12.dll is Windows-only), so the structs are shared as they are; the code that calls into Direct3D lives behind
+// `when HAS_D3D12` / in the Windows-only files and is never built elsewhere.
 package render
 
 import "core:math"
@@ -16,7 +15,6 @@ import "base:runtime"
 import "core:sync"
 import "core:time"
 import win "core:sys/windows"
-import "vendor:directx/d3d11"
 import "vendor:directx/dxgi"
 import "../platform"
 
@@ -357,14 +355,17 @@ Frame_Data :: struct {
 	subpixel:   bool,
 }
 
-// Whether text can have a coverage per colour stripe here: the renderer's blending, for `slug` or atlas text. Direct3D 11 blends the
+// Whether text can have a coverage per colour stripe here: the renderer's blending, for `slug` or atlas text. Direct3D 12 blends the
 // atlas (the Windows default); Vulkan blends both Slug and the coverage atlas when the device has dual-source blending.
 text_subpixel_supported :: proc(r: ^Renderer, slug: bool) -> bool {
 	// (the CPU stage blends each channel by itself: cpu_raster.odin)
-	when USE_VULKAN {
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { return r.vk.can_dual || cpu_stage_active(r) }
+		return !slug
+	} else when HAS_VULKAN {
 		return r.vk.can_dual || cpu_stage_active(r)
 	} else {
-		return !slug
+		return !slug   // (Direct3D 12: the atlas's text per colour stripe; Slug's none)
 	}
 }
 
@@ -379,9 +380,6 @@ Data_Format :: enum u8 {
 }
 
 Texture_Data :: struct {
-	tex:  ^d3d11.ITexture2D,
-	view: ^d3d11.IShaderResourceView,
-	rtv:  ^d3d11.IRenderTargetView,   // Target only
 	size: int,            // R8: width = height
 	w, h: int,
 	kind: Texture_Kind,
@@ -392,6 +390,7 @@ Texture_Data :: struct {
 	space: Blend_Space,   // RGBA: how texels are stored (see create_texture_rgba)
 	unorm: bool,          // Target: 8 bits per channel (else fp16)
 	vk:    Vk_Texture,         // TOOLKIT_RENDER=vulkan: the image and its views
+	d12:   D12_Texture,        // TOOLKIT_RENDER=d3d12: the resource and its views
 	mip_count: int,
 	canvas: u8,           // RGBA, canvas.odin: 0 not a canvas texture, else a CANVAS_TEX_* (see canvas_texture_objects)
 	version: u64,         // texture_version: a stamp of the renderer's, new at creation and at each write of its texels
@@ -404,11 +403,8 @@ Texture_Data :: struct {
 // Several kilobytes (Present_State's ring of 256 frames): moved through pointers, never by value (see surface_create).
 Window_Target :: struct {
 	swapchain:   ^dxgi.ISwapChain1,
-	rtv:         ^d3d11.IRenderTargetView,
-	frame_tex:   ^d3d11.ITexture2D,       // what `rtv` draws into (back buffer or offscreen image): snapshots copy it
 	frame_format: dxgi.FORMAT,            // its storage format
 	frame_view:  dxgi.FORMAT,             // how a copy of it is read: values in `space`, like the frame's render target view
-	offscreen:   ^d3d11.ITexture2D,       // init_offscreen: the frame target instead of a swap chain
 	latency_handle: win.HANDLE,           // signaled when the swap chain can accept a new frame (LOW_LATENCY)
 	swap_flags:  dxgi.SWAP_CHAIN,
 	present:     Present_State,           // present.odin: mode, frame statistics
@@ -437,65 +433,18 @@ Window_Target :: struct {
 	// off the screen (surface_drop) until surface_remake: no surface may be made on its handles (Wayland destroyed the
 	// window's own), not by the end of a stage nor after a new device (device-rest.md)
 	hidden:      bool,
-}
-
-// Direct3D 11: one page of a frame's instances, updated in dirty ranges via UpdateSubresource.
-D3d_Page :: struct {
-	buf:    ^d3d11.IBuffer,
-	cap:    int,                  // instances
-	low:    int,                  // shrink_due
-	shadow: [dynamic]Rect_Inst,   // last bytes uploaded to buf (dirty-range diff)
+	d12_window:  D12_Window,              // Direct3D 12: the frame image, the back buffers (d12_window.odin)
 }
 
 Renderer :: struct {
 	using target: Window_Target,          // the window drawn to
 	id:          u64,                     // renderer_id
-	device:      ^d3d11.IDevice,
-	ctx:         ^d3d11.IDeviceContext,
-	vs:          ^d3d11.IVertexShader,
-	ps:          ^d3d11.IPixelShader,
-	layout:      ^d3d11.IInputLayout,
 	slug:        Slug_Pipeline,           // slug.odin
-	inst_pages:  [dynamic]D3d_Page,       // the frame's instances in pages of inst_page each (page_run)
-	inst_page:   int,                     // instances one page holds (0: not set yet, D3D11_BUFFER_BYTES_MAX)
-	globals:     ^d3d11.IBuffer,
-	blend:       ^d3d11.IBlendState,
-	raster:      ^d3d11.IRasterizerState,
-	sampler:     ^d3d11.ISamplerState,    // glyph atlas: bilinear, clamp, level 0 only
-	sampler_img: ^d3d11.ISamplerState,    // images: trilinear, clamp
-	sampler_wrap: ^d3d11.ISamplerState,   // tiled images: trilinear, wrap
-	xform_buf:   ^d3d11.IBuffer,          // StructuredBuffer<Xform_Data> (t2, vertex shader)
-	xform_view:  ^d3d11.IShaderResourceView,
-	xform_cap:   int,
-	clip_buf:    ^d3d11.IBuffer,          // StructuredBuffer<Clip_Data> (t3, pixel shader)
-	clip_view:   ^d3d11.IShaderResourceView,
-	clip_cap:    int,
-	points_buf:  ^d3d11.IBuffer,          // StructuredBuffer<float2> (t4, pixel shader): polygon clip vertices
-	points_view: ^d3d11.IShaderResourceView,
-	points_cap:  int,
-	grads_buf:   ^d3d11.IBuffer,          // StructuredBuffer<float4> (t6): gradient table of the frame
-	grads_view:  ^d3d11.IShaderResourceView,
-	grads_cap:   int,
-	replay_cb:   ^d3d11.IBuffer,          // constant buffer b2: the Replay of the batch being drawn
 	apps:        [dynamic]App_Shader_Data,   // application shaders (app_shader.odin); index 0 is a dummy
-	app_blend:   [App_Blend]^d3d11.IBlendState,
-	app_params_buf:  ^d3d11.IBuffer,      // the parameters of the frame's app draws (t13)
-	app_params_view: ^d3d11.IShaderResourceView,
-	app_params_cap:  int,
-	app_empty_tex:   ^d3d11.ITexture2D,   // 1 x 1 transparent: the textures a draw leaves empty
-	app_empty_view:  ^d3d11.IShaderResourceView,
 	heaps:       [Heap_Kind]Heap,         // retained data of pictures (retained.odin)
 	heap_generation: u64,                 // bumps when the heaps are emptied (device lost): pictures upload again
 	device_generation: u64,               // bumps when the device was recreated (recover): texture contents were lost
 	lost:        bool,                    // the device was removed or reset: recover() before drawing again
-	blend_replace: ^d3d11.IBlendState,    // FLAG_BLEND composites write their result
-	ps_dual:     ^d3d11.IPixelShader,     // text blended per channel (rect_dual.wgsl): made when a frame first asks (d3d_dual_ensure)
-	blend_dual:  ^d3d11.IBlendState,
-	dual_failed: bool,
-	fx_vs:       ^d3d11.IVertexShader,    // filter passes (filter.wgsl)
-	fx_ps:       ^d3d11.IPixelShader,
-	fx_constants: ^d3d11.IBuffer,
-	sampler_border: ^d3d11.ISamplerState, // filter passes: bilinear, clamp (the shader adds the transparent border)
 	space:       Blend_Space,             // of the frame (init, set_blend_space); new RGBA textures are stored in it
 	text:        Text_Rendering,          // set_text_rendering
 	blur_sigma_limit: f32,                // set_blur_sigma_limit
@@ -503,8 +452,6 @@ Renderer :: struct {
 	free_textures: [dynamic]Texture,      // destroyed slots, reused by the next create
 	targets:     [dynamic]Pooled_Target,  // layer render targets and snapshots, reused from frame to frame
 	scratch:     [dynamic]u8,             // RGBA upload conversion
-	zeros:       [dynamic]u8,             // zero_texture: a band of zero bytes (a texture that cannot be cleared)
-	gpu_queries: [GPU_QUERY_FRAMES][3]^d3d11.IQuery,   // GPU_TIMING: disjoint, begin, end per frame slot
 	gpu_frame:   int,
 	gpu_last_ms: f32,
 	gpu_last_frame: int,                  // 1 + the timed submit `gpu_last_ms` belongs to (0: none yet)
@@ -514,13 +461,6 @@ Renderer :: struct {
 	depth:       Depth_Plan,              // front-to-back opaque + back-to-front translucent plan (depth_sort.odin)
 	depth_asked: bool,                    // set_depth_pass: an offscreen renderer's depth pass (a window's comes when its pipelines are made)
 	inst_diff_tmp: [dynamic][2]int,       // scratch dirty ranges for instance upload (inst_diff.odin)
-	depth_tex:   ^d3d11.ITexture2D,       // D3D11 D32_FLOAT depth buffer for target 0
-	depth_dsv:   ^d3d11.IDepthStencilView,
-	depth_size:  [2]int,
-	ds_none:     ^d3d11.IDepthStencilState,
-	ds_opaque:   ^d3d11.IDepthStencilState,
-	ds_translucent: ^d3d11.IDepthStencilState,
-	video:       Video_Pipeline,          // video.odin: decoded pictures to RGBA textures
 	canvas:      Canvas_Pipeline,         // canvas.odin: 2D canvas drawing
 	targets_gen: u64,                     // targets_generation
 	filter_format: Target_Format,         // set_filter_precision
@@ -529,9 +469,11 @@ Renderer :: struct {
 	                                      // without Present blocking; latency stays bounded by the latency object.
 	resize_slack: int,                    // set_resize_slack: 0 = DEFAULT_RESIZE_SLACK, < 0 = buffers of the exact size
 	corner_smoothing: f32,                // 0 = circular corners, 1 = full squircle (see set_corner_smoothing)
-	software:    bool,                   // the device is a software one (Direct3D 11: WARP; Vulkan: lavapipe)
+	software:    bool,                   // the device is a software one (Direct3D 12: WARP; Vulkan: lavapipe)
 	half_float_offscreen: bool,          // init_offscreen's `half_float`: the offscreen frame in half floats, as a translucent window's
+	backend:     Backend,                // the active backend of this renderer (D3D12 or Vulkan)
 	vk:          Vk_State,               // the Vulkan backend (vk_*.odin); zero on the other backends
+	d12:         D12_State,              // the Direct3D 12 backend (d12_*.odin); zero on the other backends
 	cpu:         Cpu_Stage,              // the CPU stage and the CPU copies its rasteriser reads (cpu_stage.odin)
 	failure:     Init_Failure,           // why the last init failed (init_failure.odin)
 	first_present_noted: bool,           // (the program's first, whichever window: a trace of its start)
@@ -758,7 +700,7 @@ Texture_Memory :: struct { glyphs, images, targets, count: int, slug: int }
 
 texture_memory :: proc(r: ^Renderer) -> (m: Texture_Memory) {
 	for td, i in r.textures {
-		if i == 0 || (td.tex == nil && td.vk.image == 0) { continue }
+		if i == 0 || (td.vk.image == 0 && td.d12.res == nil) { continue }
 		m.count += 1
 		switch td.kind {
 		case .None, .Failed:
@@ -815,11 +757,7 @@ acquire_target_mips :: proc(r: ^Renderer, w, h: int) -> Texture { return acquire
 
 // Can the device build the mip levels of fp16 render targets (acquire_target_mips)?
 target_mips_supported :: proc(r: ^Renderer) -> bool {
-	when !USE_D3D11 { return true } else {
-		support: u32
-		r.device->CheckFormatSupport(.R16G16B16A16_FLOAT, &support)
-		return support & u32(d3d11.FORMAT_SUPPORT.MIP_AUTOGEN) != 0
-	}
+	return true   // (both backends draw the levels with a shader)
 }
 
 // acquire_target in a chosen format.
@@ -869,13 +807,6 @@ acquire_pooled :: proc(r: ^Renderer, w, h: int, snapshot: bool, unorm := false, 
 	if cpu_stage_active(r) { return 0 }
 	if w <= 0 || h <= 0 || w > max_texture_size(r) || h > max_texture_size(r) { return 0 }
 	if mips && (snapshot || unorm || (w <= 1 && h <= 1)) { return 0 }
-	when USE_D3D11 {
-		if mips {
-			support: u32
-			r.device->CheckFormatSupport(.R16G16B16A16_FLOAT, &support)
-			if support & u32(d3d11.FORMAT_SUPPORT.MIP_AUTOGEN) == 0 { return 0 }
-		}
-	}
 	best := -1
 	for &p, i in r.targets {
 		if p.used || p.kept || p.snapshot != snapshot || p.unorm != unorm || p.mips != mips || p.w < w || p.h < h { continue }
@@ -889,35 +820,18 @@ acquire_pooled :: proc(r: ^Renderer, w, h: int, snapshot: bool, unorm := false, 
 	aw := min((w + TARGET_STEP - 1) / TARGET_STEP * TARGET_STEP, limit)
 	ah := min((h + TARGET_STEP - 1) / TARGET_STEP * TARGET_STEP, limit)
 	td := Texture_Data{w = aw, h = ah, size = max(aw, ah), kind = snapshot ? .Snapshot : .Target, unorm = unorm && !snapshot, mips = mips}
-	when USE_VULKAN {
-		if !vk_target_objects(r, &td) { return 0 }
-		t := add_texture(r, td)
-		append(&r.targets, Pooled_Target{tex = t, w = aw, h = ah, snapshot = snapshot, unorm = td.unorm, mips = mips, used = true})
-		return t
+	made: bool
+	when HAS_VULKAN && HAS_D3D12 {
+		made = is_vulkan(r) ? vk_target_objects(r, &td) : d12_target_objects(r, &td)
+	} else when HAS_VULKAN {
+		made = vk_target_objects(r, &td)
 	} else {
-	desc := d3d11.TEXTURE2D_DESC{
-		Width = u32(aw), Height = u32(ah), MipLevels = 1, ArraySize = 1, Format = unorm ? .R8G8B8A8_UNORM : .R16G16B16A16_FLOAT,
-		SampleDesc = {Count = 1}, Usage = .DEFAULT, BindFlags = {.SHADER_RESOURCE, .RENDER_TARGET},
+		made = d12_target_objects(r, &td)
 	}
-	if mips { desc.MipLevels, desc.MiscFlags = 0, {.GENERATE_MIPS} }
-	if snapshot {
-		// the frame's typeless storage, read through the view of its blend space: texels hold the values the frame
-		// blends with (linear decoded from sRGB, or sRGB as stored)
-		desc.Format, desc.BindFlags = .B8G8R8A8_TYPELESS, {.SHADER_RESOURCE}
-	}
-	if win.FAILED(r.device->CreateTexture2D(&desc, nil, &td.tex)) { return 0 }
-	if snapshot {
-		sd := d3d11.SHADER_RESOURCE_VIEW_DESC{Format = r.frame_view, ViewDimension = .TEXTURE2D}
-		sd.Texture2D.MipLevels = 1
-		if win.FAILED(r.device->CreateShaderResourceView(td.tex, &sd, &td.view)) { td.tex->Release(); return 0 }
-	} else {
-		if win.FAILED(r.device->CreateShaderResourceView(td.tex, nil, &td.view)) { td.tex->Release(); return 0 }
-		if win.FAILED(r.device->CreateRenderTargetView(td.tex, nil, &td.rtv)) { td.view->Release(); td.tex->Release(); return 0 }
-	}
+	if !made { return 0 }
 	t := add_texture(r, td)
 	append(&r.targets, Pooled_Target{tex = t, w = aw, h = ah, snapshot = snapshot, unorm = td.unorm, mips = mips, used = true})
 	return t
-	}
 }
 
 // Ends the frame's use of the layer targets; releases the ones idle for long.
@@ -990,7 +904,13 @@ gpu_result :: proc(r: ^Renderer) -> (ms: f32, frame: int, ok: bool) {
 // True when the active device supports GPU timestamp queries.
 gpu_timestamps_supported :: proc(r: ^Renderer) -> bool {
 	if r == nil { return false }
-	when USE_VULKAN { return r.vk.can_timestamp } else { return r.device != nil }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? r.vk.can_timestamp : d12_timestamps(r)
+	} else when HAS_VULKAN {
+		return r.vk.can_timestamp
+	} else {
+		return d12_timestamps(r)
+	}
 }
 
 // Counts and upload traffic of the last frame_submit.
@@ -1013,10 +933,6 @@ frame_stats :: proc(r: ^Renderer) -> Frame_Stats { return r.stats }
 
 // Smallest instance buffer (instances) and frame table (elements) made: both grow by doubling from there.
 @(private) INST_CAP_MIN :: 4096
-
-// The bytes one buffer holds on every Direct3D 11 device (D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM): a
-// larger one is refused where the video memory is small, and its size no longer fits ByteWidth past 4 GB.
-@(private) D3D11_BUFFER_BYTES_MAX :: 128 << 20
 
 // A frame's instances go to the GPU in pages: one buffer holds at most what the device allows (a buffer past it is refused, or
 // read past its end). The elements of `stride` bytes a buffer of `limit` bytes holds.
@@ -1061,7 +977,7 @@ shrink_due :: proc(room, used: int, low: ^int) -> bool {
 @(private) CORNER_N_SMOOTHING :: 0.6
 @(private) CORNER_BOOST_SMOOTHING :: 0.25
 
-// The constant buffer of rect.wgsl (register b0), per target. Shared: both backends fill it (frame.odin, vk_frame.odin).
+// The constant buffer of rect.bento (constant(0), Globals), per target. Shared: both backends fill it (d12_frame.odin, vk_frame.odin).
 @(private)
 Globals :: struct #packed {
 	viewport_size: [2]f32,

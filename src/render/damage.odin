@@ -5,7 +5,6 @@ import "core:hash"
 import "core:mem"
 import "core:os"
 import "core:sync"
-import "vendor:directx/d3d11"
 
 // Partial redraw (damage regions). When only a small part of the window changed between two frames (a blinking text
 // caret, a hovered button, a progress bar, a <video> in a corner, a local CSS animation), repainting and presenting
@@ -69,19 +68,7 @@ Damage_State :: struct {
 	frame_clear:  [4]f32,         // what frame_begin was given (damage_environment)
 	environment:  u64,            // damage_environment of the last frame with a region: another one damages the whole frame
 	have_environment: bool,
-	// Direct3D 11 (damage_d3d.odin; Vulkan keeps its own in Vk_Window). One window's, so it goes with the state in surface_use.
-	target:       ^d3d11.ITexture2D,          // the kept target: what the next region starts from
-	target_rtv:   ^d3d11.IRenderTargetView,
-	target_size:  [2]int,
-	target_ready: bool,                       // it holds the last frame
-	copied_partial: bool,                     // only the dirty rects were copied to frame_tex (d3d_damage_show)
-	clear_tex:    ^d3d11.ITexture2D,          // a texture of the clear color, copied into the region
-	clear_rtv:    ^d3d11.IRenderTargetView,
-	clear_size:   [2]int,
-	side_target:  ^d3d11.ITexture2D,          // a whole frame for comparison (verify): exchanged with `target` to draw it
-	side_rtv:     ^d3d11.IRenderTargetView,
-	side_size:    [2]int,
-	side_ready:   bool,
+	// (the kept target is the backend's frame image: Vk_Window's, D12_Window's)
 }
 
 // Off (the renderer always draws and presents the whole frame, the behaviour before this feature) or On (a region built
@@ -315,17 +302,25 @@ damage_side_frame :: proc(r: ^Renderer, f: Frame_Data) -> []u8 {
 	d := &r.damage
 	skip, in_effect := d.skip_present, d.have_region
 	defer d.skip_present, d.have_region = skip, in_effect
-	when USE_VULKAN {
-		vk_damage_side_swap(r)
-		defer vk_damage_side_swap(r)
-		if r.vk.frame.image == 0 { return nil }
-		r.vk.frame_ready, r.vk.clear_pending = false, true
-	} else {
-		d3d_damage_side_swap(r)
-		defer d3d_damage_side_swap(r)
-		d.target_ready = false
-		if !d3d_damage_ensure_target(r) { return nil }
-		d.have_clear = true
+	use_vk := is_vulkan(r)
+	when HAS_VULKAN {
+		if use_vk {
+			vk_damage_side_swap(r)
+			if r.vk.frame.image == 0 { vk_damage_side_swap(r); return nil }
+			r.vk.frame_ready, r.vk.clear_pending = false, true
+		}
+	}
+	when HAS_D3D12 {
+		if !use_vk {
+			d12_damage_side_swap(r)
+			r.d12_window.frame_ready = false
+			if r.d12_window.frame.res == nil { d12_damage_side_swap(r); return nil }
+			r.d12_window.clear_pending = true
+		}
+	}
+	defer {
+		when HAS_VULKAN { if use_vk { vk_damage_side_swap(r) } }
+		when HAS_D3D12 { if !use_vk { d12_damage_side_swap(r) } }
 	}
 	d.side, d.building = true, true
 	defer d.side = false
@@ -335,13 +330,25 @@ damage_side_frame :: proc(r: ^Renderer, f: Frame_Data) -> []u8 {
 
 @(private)
 damage_backend_submit :: proc(r: ^Renderer, f: Frame_Data) {
-	when USE_VULKAN { vk_frame_submit(r, f) } else { d3d_frame_submit(r, f) }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_frame_submit(r, f) } else { d12_frame_submit(r, f) }
+	} else when HAS_VULKAN {
+		vk_frame_submit(r, f)
+	} else {
+		d12_frame_submit(r, f)
+	}
 }
 
 // What the kept target holds, tightly packed, in the frame's format (frame_texel_bytes a texel). nil: nothing.
 @(private)
 damage_read_target :: proc(r: ^Renderer) -> []u8 {
-	when USE_VULKAN { return vk_read_target_raw(r) } else { return d3d_read_texture(r, r.damage.target) }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? vk_read_target_raw(r) : d12_read_target_raw(r)
+	} else when HAS_VULKAN {
+		return vk_read_target_raw(r)
+	} else {
+		return d12_read_target_raw(r)
+	}
 }
 
 // render.damage.verify: the partial frame just drawn against the frame drawn whole.
@@ -367,14 +374,26 @@ damage_check_submit :: proc(r: ^Renderer, f: Frame_Data) {
 	defer delete(full)
 	sync.atomic_add(&damage_check_frames, 1)
 	ready: bool
-	when USE_VULKAN { ready = r.vk.frame_ready } else { ready = d.target_ready }
+	when HAS_VULKAN && HAS_D3D12 {
+		ready = is_vulkan(r) ? r.vk.frame_ready : r.d12_window.frame_ready
+	} else when HAS_VULKAN {
+		ready = r.vk.frame_ready
+	} else {
+		ready = r.d12_window.frame_ready
+	}
 	damage_begin(r)
 	if ready && full != nil {
 		last := damage_read_target(r)
 		defer delete(last)
 		if last != nil { damage_check_mark(r, full, last) }
 	}
-	when USE_VULKAN { r.vk.clear_pending = true } else { d.have_clear = true }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { r.vk.clear_pending = true } else { r.d12_window.clear_pending = true }
+	} else when HAS_VULKAN {
+		r.vk.clear_pending = true
+	} else {
+		r.d12_window.clear_pending = true
+	}
 	damage_backend_submit(r, f)
 	if d.have_region { sync.atomic_add(&damage_check_partial, 1) }
 	if full == nil { return }

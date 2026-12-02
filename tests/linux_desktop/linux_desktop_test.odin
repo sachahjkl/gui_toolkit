@@ -3022,7 +3022,7 @@ a_second_window_s_view_gets_its_window :: proc(t: ^testing.T) {
 @(test)
 a_region_is_presented_alone :: proc(t: ^testing.T) {
 	if desktop() == "" { return }
-	when render.RENDER_BACKEND != "vulkan" { return } else {
+	when !render.HAS_VULKAN { return } else {
 		w := open("region present")
 		if !testing.expect(t, w != nil, "a window") { return }
 		defer platform.destroy_window(w)
@@ -3073,7 +3073,7 @@ a_region_is_presented_alone :: proc(t: ^testing.T) {
 @(test)
 a_window_resized_at_every_frame_loses_nothing :: proc(t: ^testing.T) {
 	if desktop() == "" { return }
-	when render.RENDER_BACKEND == "d3d11" { return } else {
+	{
 		TITLE :: "resized fast"
 		w := open(TITLE)
 		if !testing.expect(t, w != nil, "a window") { return }
@@ -3133,7 +3133,7 @@ a_window_resized_at_every_frame_loses_nothing :: proc(t: ^testing.T) {
 @(test)
 a_window_gets_its_depth_pass_after_a_loss :: proc(t: ^testing.T) {
 	if desktop() == "" { return }
-	when render.RENDER_BACKEND != "vulkan" { return } else {
+	when !render.HAS_VULKAN { return } else {
 		w := open("depth pass")
 		if !testing.expect(t, w != nil, "a window") { return }
 		defer platform.destroy_window(w)

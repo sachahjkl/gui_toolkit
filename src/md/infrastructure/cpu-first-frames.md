@@ -107,9 +107,17 @@ given on the CPU, rasterises each frame on the CPU and gives the pixels to the w
   first picture on the screen is the GPU's, as before. Xvfb without a manager and Wayland show the CPU picture.
 - `TOOLKIT_CPU_FIRST=0` in the environment turns the stage off: for a measure before and after, and for a machine where
   it is wrong.
-- **Windows (Direct3D 11): refused and removed.** Direct3D 11 shaders are already precompiled (`.dxbc`), so startup
-  does not pay shader compilation; creating a separate WARP device and DirectComposition swap chain just to push one
-  CPU frame loads WARP's DLL for an unmeasured and doubtful gain on hardware GPUs. The CPU stage stays Linux's (Vulkan).
+- **Windows: Direct3D 12, through the platform.** `platform.show_pixels` shows the CPU frame in a layered popup that the
+  window owns, over its client area (`UpdateLayeredWindow`). No device, no DXGI. Refused, each measured or read first:
+  GDI into the window (a window made transparent, every host window, has no redirection surface: it shows nothing); a
+  layered child (not composited under such a window, and refused without a manifest that names Windows 8);
+  `UpdateLayeredWindow` on the window itself (it would replace the frame too). The early device says its adapter as soon
+  as it can draw, before its root signatures and pipelines, and falls back to WARP as `init` does: else the stage waited
+  for the whole device, or never began on a machine without a hardware adapter.
+- **Measured on Windows** (the VM, WARP, `hello -o:speed`, 5 starts each, pipeline cache warm): the first picture at 72
+  to 101 ms (median 95) with the stage, 137 to 175 ms (median 164) without; the GPU's picture at 127 to 157 ms with the
+  stage, no later than without it. Rasterising takes 1.1 to 1.4 ms, encoding 1.9 ms, showing 3.4 to 4.3 ms. Without the
+  cache: 77 to 99 ms against 157 to 193 ms. Not measured: a hardware GPU, and a recording across the switch.
 
 - On X11, the loop's wait drained what XCB had read before it polled the socket, and an event handled there (the
   window's `MapNotify`) ended no wait: a window with nothing else to say slept before its first frame. The CPU stage

@@ -45,9 +45,10 @@ open_overlay :: proc(title: string, area: [4]int, keyboard := Overlay_Keyboard.O
 	w.display_stale = true
 	w.overlay = true
 	w.overlay_keyboard = keyboard
+	w.no_redirection = !gdi_presents()
 	ex_style := win.WS_EX_TOPMOST | win.WS_EX_TOOLWINDOW
 	// Vulkan on Windows presents through the window's GDI surface and needs a redirection bitmap.
-	if !GDI_PRESENTS { ex_style |= win.WS_EX_NOREDIRECTIONBITMAP }
+	if w.no_redirection { ex_style |= win.WS_EX_NOREDIRECTIONBITMAP }
 	if keyboard == .On_Demand { ex_style |= win.WS_EX_NOACTIVATE }
 	wtitle := win.utf8_to_wstring(title, context.temp_allocator)
 	w.hwnd = win.CreateWindowExW(ex_style, win.L(WINDOW_CLASS_NAME), wtitle, win.WS_POPUP,

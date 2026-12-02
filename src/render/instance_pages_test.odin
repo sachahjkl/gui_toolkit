@@ -56,12 +56,8 @@ a_frame_of_more_instances_than_one_buffer_holds_draws_them_all :: proc(t: ^testi
 		}
 		testing.expectf(t, wrong == 0, "%d pixels are not their rectangle's colour, the first at %d", wrong, first_wrong)
 	}
-	when USE_VULKAN {
-		// (one ring holds the frame's instances: a page is a draw's reach, 2 draws for the first batch, 5 for the second)
-		testing.expect_value(t, r.stats.draw_calls, 7)
-	} else {
-		testing.expect_value(t, len(r.inst_pages), 6)
-	}
+	// (one ring holds the frame's instances: a page is a draw's reach, 2 draws for the first batch, 5 for the second)
+	testing.expect_value(t, r.stats.draw_calls, 7)
 }
 
 // A draw's run of instances cut at the pages.

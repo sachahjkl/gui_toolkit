@@ -2,18 +2,82 @@ package render
 
 // The steps of a frame in the order they were recorded, the same on both backends: which batches are skipped, when the target
 // changes, how partial redraw cuts a batch, its scissor, and how a batch with Slug text is split between the two pipelines. What
-// each step does on the GPU is the backend's: the walk_* procedures of frame.odin (Direct3D 11) and vk_frame.odin (Vulkan),
-// chosen when the program is compiled like those of api.odin. Their Frame_Submit holds what is bound.
+// each step does on the GPU is the backend's: the vk_walk_* procedures of vk_frame.odin (Vulkan) and d12_walk_* procedures of
+// d12_frame.odin (Direct3D 12). Parametric over the submit struct (`Vk_Submit` or `D12_Submit`) so both backends compile side by
+// side on Windows with zero runtime dispatch inside the batch loop.
 
-when USE_VULKAN {
-	@(private) Frame_Submit :: Vk_Submit
-} else {
-	@(private) Frame_Submit :: D3d_Submit
+@(private)
+walk_heap_ready :: #force_inline proc(r: ^Renderer, $S: typeid) -> bool {
+	when HAS_VULKAN && S == Vk_Submit {
+		return vk_walk_heap_ready(r)
+	} else when HAS_D3D12 && S == D12_Submit {
+		return d12_walk_heap_ready(r)
+	} else {
+		return false
+	}
+}
+
+@(private)
+walk_op :: #force_inline proc(r: ^Renderer, s: ^$S, f: Frame_Data, op: ^Op) -> bool {
+	when HAS_VULKAN && S == Vk_Submit {
+		return vk_walk_op(r, s, f, op)
+	} else when HAS_D3D12 && S == D12_Submit {
+		return d12_walk_op(r, s, f, op)
+	} else {
+		return false
+	}
+}
+
+@(private)
+walk_target :: #force_inline proc(r: ^Renderer, s: ^$S, f: Frame_Data, target: int, want_depth: bool) -> (bool, [2]int, [2]f32) {
+	when HAS_VULKAN && S == Vk_Submit {
+		return vk_walk_target(r, s, f, target, want_depth)
+	} else when HAS_D3D12 && S == D12_Submit {
+		return d12_walk_target(r, s, f, target, want_depth)
+	} else {
+		return false, {}, {}
+	}
+}
+
+@(private)
+walk_bind :: #force_inline proc(r: ^Renderer, s: ^$S, f: Frame_Data, b: Batch, mode: Depth_Mode, rc: [4]i32) {
+	when HAS_VULKAN && S == Vk_Submit {
+		vk_walk_bind(r, s, f, b, mode, rc)
+	} else when HAS_D3D12 && S == D12_Submit {
+		d12_walk_bind(r, s, f, b, mode, rc)
+	}
+}
+
+@(private)
+walk_draw_app :: #force_inline proc(r: ^Renderer, s: ^$S, f: Frame_Data, b: Batch) {
+	when HAS_VULKAN && S == Vk_Submit {
+		vk_walk_draw_app(r, s, f, b)
+	} else when HAS_D3D12 && S == D12_Submit {
+		d12_walk_draw_app(r, s, f, b)
+	}
+}
+
+@(private)
+walk_draw :: #force_inline proc(r: ^Renderer, s: ^$S, slug: bool, first, count: int) {
+	when HAS_VULKAN && S == Vk_Submit {
+		vk_walk_draw(r, s, slug, first, count)
+	} else when HAS_D3D12 && S == D12_Submit {
+		d12_walk_draw(r, s, slug, first, count)
+	}
+}
+
+@(private)
+walk_drawn :: #force_inline proc(r: ^Renderer, s: ^$S, f: Frame_Data, b: Batch, bi: int, rc: [4]i32) {
+	when HAS_VULKAN && S == Vk_Submit {
+		vk_walk_drawn(r, s, f, b, bi, rc)
+	} else when HAS_D3D12 && S == D12_Submit {
+		d12_walk_drawn(r, s, f, b, bi, rc)
+	}
 }
 
 // `partial`: batches into the frame target are cut to the damaged region. `split_slug`: the frame has Slug text.
 @(private)
-frame_walk :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, partial, split_slug: bool) {
+frame_walk :: proc(r: ^Renderer, s: ^$S, f: Frame_Data, partial, split_slug: bool) {
 	cur, cur_ok := -1, false
 	cur_run: u32 = 0
 	cur_size: [2]int
@@ -24,7 +88,7 @@ frame_walk :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, partial, split
 			continue
 		}
 		if b.count == 0 { continue }
-		if b.replay > len(f.replays) || (b.replay > 0 && !walk_heap_ready(r)) { continue }
+		if b.replay > len(f.replays) || (b.replay > 0 && !walk_heap_ready(r, S)) { continue }
 		mode := r.depth.active && bi < len(r.depth.batch_mode) ? r.depth.batch_mode[bi] : Depth_Mode.None
 		run := r.depth.active && bi < len(r.depth.batch_run) ? r.depth.batch_run[bi] : 0
 		if b.target != cur || run != cur_run {
@@ -50,7 +114,7 @@ frame_walk :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, partial, split
 
 // One draw of a batch, under the scissor `clip` (screen pixels).
 @(private)
-walk_batch :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, b: Batch, bi: int, mode: Depth_Mode, clip: [4]f32, size: [2]int, origin: [2]f32, split_slug: bool) {
+walk_batch :: proc(r: ^Renderer, s: ^$S, f: Frame_Data, b: Batch, bi: int, mode: Depth_Mode, clip: [4]f32, size: [2]int, origin: [2]f32, split_slug: bool) {
 	rc := [4]i32{
 		i32(clamp(clip.x - origin.x, 0, f32(size.x))), i32(clamp(clip.y - origin.y, 0, f32(size.y))),
 		i32(clamp(clip.z - origin.x, 0, f32(size.x))), i32(clamp(clip.w - origin.y, 0, f32(size.y))),
@@ -71,7 +135,7 @@ walk_batch :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, b: Batch, bi: 
 // Draws the instances [b.first, b.first + b.count) of the bound instance buffer: the Slug runs with the Slug shaders, the rest
 // with the main ones, in order.
 @(private)
-walk_split_slug :: proc(r: ^Renderer, s: ^Frame_Submit, f: Frame_Data, b: Batch) {
+walk_split_slug :: proc(r: ^Renderer, s: ^$S, f: Frame_Data, b: Batch) {
 	runs := f.slug_runs
 	base := 0
 	if b.replay > 0 {

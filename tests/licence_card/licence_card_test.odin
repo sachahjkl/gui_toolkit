@@ -68,7 +68,7 @@ pictures :: proc(t: ^testing.T, light: bool) {
 	sc := Scene{card = SAMPLE}
 	p := ui.palette_of("Midnight", light)
 	s := session.start(t, {size = {640, 520}, palette = p, user = &sc, build = scene_build})
-	// (the foil where this backend has the shader (Direct3D 11 needs its blob) on a device of its own: on WARP, the software
+	// (the foil where this backend has the shader on a device of its own: on WARP, the software
 	// rasterizer of the Windows runners, a foil frame takes seconds and its pixels are not a GPU's, and the foil's relief is
 	// not even made there (the runners' chores took minutes for it); the flat card everywhere)
 	software := render.adapter_info(s.renderer).software
@@ -103,9 +103,10 @@ a_picture_per_finish_on_a_light_theme :: proc(t: ^testing.T) { pictures(t, true)
 // shader blob fails the test suite instead of silently falling back to the flat card.
 @(test)
 the_foil_shader_draws_on_vulkan :: proc(t: ^testing.T) {
-	when !render.USE_VULKAN { return }
+	when !render.HAS_VULKAN { return }
 	sc := Scene{card = SAMPLE}
 	s := session.start(t, {size = {640, 520}, user = &sc, build = scene_build})
+	if render.renderer_backend(s.renderer) != .Vulkan { return }
 	wait_settled(s)
 	testing.expect(t, look(s).shaded, "licence_card.spv compiles and draws on Vulkan (including lavapipe)")
 	shaded_img := session.capture(s)
@@ -305,7 +306,7 @@ the_engraved_code_scans_at_its_angle_alone :: proc(t: ^testing.T) {
 	// rasterizer draws it in a few seconds, so Linux scans it)
 	if ODIN_OS == .Windows && render.adapter_info(s.renderer).software { return }
 	wait_settled(s)
-	when render.USE_VULKAN {
+	if render.renderer_backend(s.renderer) == .Vulkan {
 		if !testing.expect(t, look(s).shaded, "licence_card.spv compiles and draws the back on Vulkan") { return }
 	} else {
 		if !look(s).shaded { return }

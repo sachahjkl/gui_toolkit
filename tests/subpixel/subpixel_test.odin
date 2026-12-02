@@ -6,7 +6,7 @@ import "gt:font"
 import "gt:render"
 
 // Text with a coverage per colour stripe, on an offscreen renderer (WARP on Windows, the GPU elsewhere), with the renderer's own text:
-// the atlas on Direct3D 11, the atlas or Slug on Vulkan (by the device's blending). Black text has no colour of its own, so what has one is what the stripes did.
+// the atlas on Direct3D 12, the atlas or Slug on Vulkan (by the device's blending). Black text has no colour of its own, so what has one is what the stripes did.
 
 SIZE :: [2]int{240, 90}
 TINT :: 12   // red and blue further apart than this: a pixel the stripes coloured (grey text has none at all)
@@ -21,7 +21,7 @@ Fx :: struct {
 open :: proc(f: ^Fx, stripes: font.Subpixel_Text) -> bool {
 	if !render.init_offscreen(&f.r, SIZE, software = true) { return false }
 	st := font.DEFAULT_SETTINGS
-	st.text_renderer = render.USE_D3D11 ? .Atlas : .Slug
+	st.text_renderer = render.renderer_backend(&f.r) == .D3D12 ? .Atlas : .Slug   // (Direct3D 12 blends Slug text per channel nowhere)
 	st.subpixel_text = stripes
 	st.slug_stripe_weight = 0   // (the stripes themselves: same weight as grey; stripe_text_is_a_touch_bolder has the weight)
 	font.init(&f.fonts, st)
@@ -71,7 +71,7 @@ paragraph :: proc(f: ^Fx) {
 pair :: proc(t: ^testing.T, stripes: font.Subpixel_Text = .Rgb) -> (a, b: ^Fx) {
 	a, b = new(Fx), new(Fx)
 	if !open(a, stripes) || !open(b, .Off) { testing.fail_now(t, "no offscreen renderer or no face") }
-	if !render.text_subpixel_supported(&a.r, !render.USE_D3D11) { testing.fail_now(t, "this device blends no text per channel") }
+	if !render.text_subpixel_supported(&a.r, render.renderer_backend(&a.r) == .Vulkan) { testing.fail_now(t, "this device blends no text per channel") }
 	return
 }
 

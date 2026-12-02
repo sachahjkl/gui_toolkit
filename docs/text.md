@@ -271,12 +271,12 @@ The path, from the font to the screen:
    past the budget or after an atlas eviction draw immediately with `KIND_SLUG` so a frame never stalls or drops glyphs.
    Large (`> 48` px), zoomed, rotated, skewed or animated-scale text stays `KIND_SLUG`. `font.slug_atlas_stats` reports
    cache diagnostics.
-5. **Draw** (`src/draw/slug.odin`, `src/render/slug.wgsl`): a Slug glyph is one `KIND_SLUG` instance in the ordinary instance list (so
+5. **Draw** (`src/draw/slug.odin`, `src/render/slug.bento`): a Slug glyph is one `KIND_SLUG` instance in the ordinary instance list (so
    order, clips, fades, transforms and pictures are as for any primitive); `slug_runs` tells the renderer which ones, and
    `frame_submit` draws a batch in pieces, switching between the two pipelines in order. The vertex shader grows each
    glyph's box by half a pixel on screen whatever the transform (the reference's dynamic dilation); the pixel shader is
    the reference's, then the same text correction as the atlas path (`render.Text_Rendering`), the clip shapes and the
-   color. `slug.wgsl` is read after `rect.wgsl` (one module: the shared helpers are written once); Vulkan uses the SPIR-V and Direct3D 11 the HLSL naga writes from it.
+   color. `slug.bento` uses `rect.bento`'s helpers (written once); Shokado compiles it to the SPIR-V Vulkan loads and the DXIL Direct3D 12 loads.
 
 `-define:FONT_TEXT_RENDERER=slug` makes Slug the default of a build (the pixel tests of the other packages run with
 it: all pass except the ones that count atlas pages or compare 8-bit atlas coverage). `odin run tools/textcompare --
@@ -306,8 +306,7 @@ setting `appearance.text.subpixel` is `auto` by default ([settings.md](settings.
   in all, against four in grayscale).
 - **Blending**: three coverages need a blend factor per channel, which is dual-source blending: the shader writes the colour and
   what to blend it by. Anything but such text writes its alpha on all three channels, the same blend as by the alpha to the bit
-  (tested), so on Direct3D 11 the whole frame's target uses it (`rect_dual.wgsl`, around `ps_main` made a function by
-  `module_source`) and no batch is split. On Vulkan both the Slug pipeline (`ps_slug_dual`) and non-image rect batches
+  (tested), so on Direct3D 12 the whole frame's target uses it (`ps_main_dual`) and no batch is split. On Vulkan both the Slug pipeline (`ps_slug_dual`) and non-image rect batches
   (`ps_main_dual`, for `KIND_GLYPH` with `FLAG_LCD`) use it when the device has `dualSrcBlend`
   (`text_subpixel_supported`); image and layer batches keep the `ps_main` entry point (both in `frame.bento`).
 - **Elsewhere**: a layer has one alpha per pixel, so the frame's own target is the only one blended per channel. There the usual
@@ -386,7 +385,7 @@ A match may span the runs of one rich paragraph, never two boxes.
 
 ## Limits
 
-- Text per colour stripe (below) only in the frame's own target, and only for the renderer's own text: Direct3D 11 with the atlas,
+- Text per colour stripe (below) only in the frame's own target, and only for the renderer's own text: Direct3D 12 with the atlas,
   Vulkan with both (where the device blends that way). The other two pairs stay grayscale.
 - Color glyphs: on Windows 11 22H2 and later every format (COLR v0 and v1, bitmaps, SVG); from Windows 10 1607 no COLR v1
   paint trees (their v0 layers, else the outline). Text-color layers take the text's color. Off Windows: COLR v0 and v1 through the interpreter, CBDT from its PNG images (`src/font/cbdt.odin`); no sbix or SVG.

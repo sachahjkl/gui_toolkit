@@ -9,7 +9,7 @@ import "core:testing"
 // frame, not skipped for them.
 @(test)
 a_recovered_device_draws_its_first_frame :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN || HAS_D3D12 {
 		r: Renderer
 		if !testing.expect(t, init_offscreen(&r, LOST_TEST_SIZE, software = true, space = .Srgb), "init_offscreen") { return }
 		defer destroy(&r)

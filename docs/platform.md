@@ -32,7 +32,7 @@ A new backend implements this set (the Win32 and Linux backends both do). Proced
 no-ops with a sane return, never an error.
 
 **Lifecycle** — `open_window`, `open_window_offscreen`, `show_window`, `destroy_window`, `set_title`, `set_size`,
-`is_closed`, `cancel_close` (the app answered a Close by staying open), `is_offscreen`.
+`is_closed`, `cancel_close` (the app answered a Close by staying open), `is_offscreen`, `gdi_presents` / `set_gdi_presents` (Windows: whether `open_window` and `open_overlay` keep a GDI redirection surface for Vulkan instead of setting `WS_EX_NOREDIRECTIONBITMAP` for DirectComposition; `render.backend_choose` sets it before the first window opens).
 `can_hide_windows()`: whether a window can exist unseen, made and never shown (Windows); on Wayland and X11 it cannot, and a
 program that needs an unseen window opens an offscreen one.
 `hide_window(w)` takes a shown window off the screen and `show_window(w)` brings it back, its size, title and interface
@@ -348,9 +348,9 @@ presents its own (Wayland: a `wl_shm` buffer attached to the surface and committ
 `PutImage` in strips under the largest request, on a mapped window). It returns false when nothing could be shown: a
 surface whose role was not configured yet, a window not mapped, an offscreen window. `platform.can_show_pixels(w)`
 says whether the window's system can, and `platform.drop_pixels(w)` releases what was kept once the renderer has
-presented (on Wayland the buffer stays attached until then). On Windows a window with a GDI surface (not made
-`transparent`) takes the picture through `StretchDIBits`, now and on each `WM_PAINT` until `drop_pixels`; a translucent
-one has none (the renderer shows its CPU frames through DirectComposition itself).
+presented (on Wayland the buffer stays attached until then). On Windows the picture is a layered popup the window owns,
+over its client area (`UpdateLayeredWindow`), for a translucent window as for an opaque one: it follows the window when it
+moves, shows and hides with it, and lets input through.
 
 The platform package exposes these handles for the renderer through `native_surface_handles(w)`; `render.init` takes a neutral handle instead of a `win.HWND` so the same call opens the renderer on
 every system. The present mode (`Vsync`: FIFO, a mailbox on Wayland; `Tearing`: IMMEDIATE, where the surface offers it), resize, DPI

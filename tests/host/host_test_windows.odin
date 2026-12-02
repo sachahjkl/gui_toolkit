@@ -38,7 +38,7 @@ the_wait_is_the_soonest_of_all :: proc(t: ^testing.T) {
 	testing.expect_value(t, a.settle, 0)
 }
 
-// The window the renderer holds now: Direct3D 11 keeps its HWND, Vulkan the neutral handles it made its surface from; both go
+// The window the renderer holds now: Direct3D 12 keeps its HWND, Vulkan the neutral handles it made its surface from; both go
 // with the window state that surface_use exchanges.
 @(private = "file")
 held_window :: proc(r: ^render.Renderer) -> rawptr {

@@ -153,7 +153,7 @@ vk_app_pipeline :: proc(r: ^Renderer, d: ^App_Shader_Data, format: vk.Format, mo
 	return pipe
 }
 
-when USE_VULKAN {
+when HAS_VULKAN {
 
 // Draws the instance of an application batch. Its sets are its own (the layouts differ from the frame's at set 0): the next batch
 // of the frame binds the frame's again.
@@ -200,9 +200,9 @@ vk_draw_app :: proc(r: ^Renderer, s: ^Vk_Submit, b: Batch) {
 	}
 	vk.CmdPushDescriptorSetKHR(s.cmd, .GRAPHICS, v.pl_app, 1, len(tex_writes), raw_data(tex_writes[:]))
 	vk_bind_samplers(v, s.cmd, v.pl_app)
-	walk_draw_instances(r, s, b.first, 1)
+	vk_walk_draw_instances(r, s, b.first, 1)
 	// (the frame's sets again for the next batch)
 	s.bound_replay, s.bound_tex, s.bound_image, s.bound_backdrop = -1, -1, -1, -1
 }
 
-}   // when USE_VULKAN
+}   // when HAS_VULKAN

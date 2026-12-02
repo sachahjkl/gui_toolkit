@@ -31,7 +31,8 @@ jobs:
 
       - uses: ./.github/actions/setup-odin
 
-      # (the demos need no native library nor shader step on Windows: DirectWrite and D3D11, the DXBC is in the sources)
+      # (the demos need no native library nor shader step on Windows: DirectWrite and Direct3D 12, the DXIL is in the sources;
+      # tk fetches the Agility SDK the programs embed)
       - name: The demos (tk demos)
         shell: pwsh
         timeout-minutes: 12

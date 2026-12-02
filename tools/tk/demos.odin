@@ -15,7 +15,7 @@ DEMOS_OUT_DEFAULT :: "build/demos"
 
 // demos [-out:dir]: every demo built as `tk build <demo>` builds it, without the devtools endpoint, each in <dir>/<demo>-windows-x64.zip,
 // then gt-runtime-windows-x64.zip and gt-skills.zip (skills.odin). A demo's zip holds the
-// exe alone: on Windows a demo needs nothing beside it (D3D11 and DirectWrite are the system's, the native library is not
+// exe alone: on Windows a demo needs nothing beside it (Direct3D 12 and DirectWrite are the system's, the Agility SDK's runtime is embedded, the native library is not
 // linked by default, the icons are in the .rc, transforms #loads its picture, what docking writes it makes itself).
 run_demos :: proc(args: []string) -> string {
 	// (an if, not a when: the code below still compiles everywhere, so tk ci's check of tools/tk sees it on Linux too)

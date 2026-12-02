@@ -1,6 +1,6 @@
 # gui_toolkit
 
-A native, immediate-mode GUI toolkit in Odin: Win32 and Direct3D 11 on Windows, X11 or Wayland and Vulkan on
+A native, immediate-mode GUI toolkit in Odin: Win32 and Direct3D 12 on Windows, X11 or Wayland and Vulkan on
 Linux. The library's packages are in `src/` (a program's collection points there: `-collection:gt=<toolkit>/src`); the
 examples, tests, tools and docs are beside it. The examples and the tests import the packages as a program does
 (`import "gt:ui"`, never `"../../src/ui"`); `run_tests` and `tk ci` pass them the collection. Eleven programs use it as their

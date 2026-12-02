@@ -34,10 +34,11 @@ an_exchange_moves_the_whole_window_and_only_it :: proc(t: ^testing.T) {
 // surface_scope hands the window back on any way out of the scope.
 @(test)
 a_scope_gives_the_window_back :: proc(t: ^testing.T) {
-	when !USE_D3D11 { return }   // (the exchange of a surface with no Vulkan window: the lifecycle package's real ones cover that)
+	when !HAS_D3D12 { return }   // (the exchange of a surface with no Vulkan window: the lifecycle package's real ones cover that)
 	r := new(Renderer)
 	s := new(Surface)
 	defer { free(r); free(s) }
+	r.backend = .D3D12
 	r.size, s.size = {1, 1}, {2, 2}
 	r.swap_gen, s.swap_gen = 1, 1
 	r.device_generation = 1

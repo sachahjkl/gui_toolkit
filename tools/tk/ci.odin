@@ -83,7 +83,7 @@ tool_check_flags :: proc(name, root: string) -> []string {
 }
 
 // build [example] [-debug]: an example (default fidget) -> build/<example>[.exe], optimized (-o:speed) or with debug information
-// (Windows: the D3D11 debug layer), with the devtools endpoint (TOOLKIT_DEVTOOLS: tk cdp and tk screenshots drive the release
+// (Windows: the Direct3D 12 debug layer with TOOLKIT_D3D12_DEBUG), with the devtools endpoint (TOOLKIT_DEVTOOLS: tk cdp and tk screenshots drive the release
 // builds). Windows: no console (-subsystem:windows), and examples/<example>/<example>.rc as its resource when there is one.
 // Linux: the native library first (build_native).
 run_build :: proc(args: []string) -> string {
@@ -126,6 +126,8 @@ build_program :: proc(root, folder, name: string, debug: bool, devtools: bool, e
 	// elevation must not turn the endpoint off. Never a program that ships: those have no endpoint, base.restricted)
 	if devtools { append(&cmd, "-define:GT_ELEVATED_UNRESTRICTED=true") }
 	when ODIN_OS == .Windows {
+		// (the Agility SDK, embedded by the render package from build/D3D12: render/d12_agility.odin)
+		if why := fetch_d3d12(join({root, "build"})); why != "" { return why }
 		append(&cmd, "-subsystem:windows")
 		rc := join({root, folder, name, fmt.tprintf("%s.rc", name)})
 		if os.exists(rc) { append(&cmd, fmt.tprintf("-resource:%s", rc)) }
@@ -162,14 +164,16 @@ run_ci :: proc(args: []string) -> string {
 			append(&failed, fmt.tprintf("check %s", p))
 		}
 	}
-	// (Windows' Vulkan backend, which its default build does not compile: its files, its branches in the shared ones, and the
-	// platform's windows that keep their GDI surface for it; checked for Windows from every system)
-	for p in ([?]string{"render", "platform", "host"}) {
-		if toolbox.odin_check(join({root, "src", p}), "windows_amd64", {"-no-entry-point", "-define:TOOLKIT_RENDER=vulkan"}) {
-			fmt.printfln("check ok   %s (windows, vulkan)", p)
-		} else {
-			fmt.printfln("check FAIL %s (windows, vulkan)", p)
-			append(&failed, fmt.tprintf("check %s (windows, vulkan)", p))
+	// (Windows single-backend overrides, beside the default dual-backend "auto" build checked below)
+	for mode in ([?]string{"vulkan", "d3d12"}) {
+		define := fmt.tprintf("-define:TOOLKIT_RENDER=%s", mode)
+		for p in ([?]string{"render", "platform", "host"}) {
+			if toolbox.odin_check(join({root, "src", p}), "windows_amd64", {"-no-entry-point", define}) {
+				fmt.printfln("check ok   %s (windows, %s)", p, mode)
+			} else {
+				fmt.printfln("check FAIL %s (windows, %s)", p, mode)
+				append(&failed, fmt.tprintf("check %s (windows, %s)", p, mode))
+			}
 		}
 	}
 	if toolbox.odin_check(join({root, "tools", "shaders"}), "windows_amd64", {"-define:TOOLKIT_RENDER=vulkan", gt_collection(root)}) {

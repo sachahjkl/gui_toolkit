@@ -1,6 +1,5 @@
 package render
 
-import "vendor:directx/d3d11"
 
 // GPU time of each step of frame_submit (set_gpu_profile): a timestamp query after every step (a run of draw calls into
 // one target, a clear, a copy, a filter pass), read back GPU_QUERY_FRAMES submits later like the frame's own time, so
@@ -69,28 +68,9 @@ Prof_Rec :: struct {
 	detail: Gpu_Step_Rec,   // batch, insts, kinds, flags, scissor (detailed profile)
 }
 
-@(private)
-Prof_Slot :: struct {
-	queries: [dynamic]^d3d11.IQuery,
-	recs:    [dynamic]Prof_Rec,
-	target_changes: int,
-	truncated: bool,
-	valid:   bool,      // recorded by a timed submit, not read back yet
-	pq:      [3]^d3d11.IQuery,   // disjoint, before, after: around the Present that followed the submit
-	present_rec: bool,
-}
-
 Gpu_Profiler :: struct {
 	on:    bool,
 	detail: bool,
-	slots: [GPU_QUERY_FRAMES]Prof_Slot,
-	cur:   ^Prof_Slot,  // the submit being recorded (nil: none)
-	cur_slot: int,
-	pend_slot: int,     // the slot of the last timed submit, while its Present has not been recorded
-	pend_ok: bool,
-	prev_tb: u64,       // the previous frame's last timestamp (after its Present), to measure the idle time before the next
-	prev_frame: int,
-	prev_ok: bool,
 	last:  Gpu_Profile,
 	have:  bool,
 }
@@ -103,123 +83,6 @@ gpu_profile_enabled :: proc(r: ^Renderer) -> bool { return r.prof.on }
 
 // The latest per-step profile read back (ok false: none yet).
 gpu_profile :: proc(r: ^Renderer) -> (p: Gpu_Profile, ok: bool) { return r.prof.last, r.prof.have }
-
-@(private)
-profile_destroy :: proc(r: ^Renderer) {
-	for &s in r.prof.slots {
-		for q in s.queries { if q != nil { q->Release() } }
-		for q in s.pq { if q != nil { q->Release() } }
-		delete(s.queries)
-		delete(s.recs)
-		s = {}
-	}
-	r.prof.cur = nil
-}
-
-// Start of a timed submit in `slot` (after its previous results were read).
-@(private)
-profile_begin :: proc(r: ^Renderer, slot: int) {
-	r.prof.cur = nil
-	if !r.prof.on { r.prof.slots[slot].valid = false; return }
-	s := &r.prof.slots[slot]
-	clear(&s.recs)
-	s.target_changes = 0
-	s.truncated = false
-	s.valid = true
-	s.present_rec = false
-	r.prof.cur = s
-	r.prof.cur_slot = slot
-}
-
-@(private)
-profile_end :: proc(r: ^Renderer) {
-	if r.prof.cur != nil { r.prof.pend_slot, r.prof.pend_ok = r.prof.cur_slot, true }
-	r.prof.cur = nil
-}
-
-// Timestamps around the Present that follows a timed submit (present_frame): its own GPU time, and the reference for the
-// idle time before the next submit. Returns the slot to hand to profile_present_end (nil: not measured).
-@(private)
-profile_present_begin :: proc(r: ^Renderer) -> ^Prof_Slot {
-	if !r.prof.pend_ok { return nil }
-	r.prof.pend_ok = false
-	s := &r.prof.slots[r.prof.pend_slot]
-	if !s.valid { return nil }
-	for i in 0 ..< 3 {
-		if s.pq[i] != nil { continue }
-		if r.device->CreateQuery(&{Query = i == 0 ? .TIMESTAMP_DISJOINT : .TIMESTAMP}, &s.pq[i]) < 0 || s.pq[i] == nil { return nil }
-	}
-	r.ctx->Begin((^d3d11.IAsynchronous)(s.pq[0]))
-	r.ctx->End((^d3d11.IAsynchronous)(s.pq[1]))
-	return s
-}
-
-@(private)
-profile_present_end :: proc(r: ^Renderer, s: ^Prof_Slot) {
-	if s == nil { return }
-	r.ctx->End((^d3d11.IAsynchronous)(s.pq[2]))
-	r.ctx->End((^d3d11.IAsynchronous)(s.pq[0]))
-	s.present_rec = true
-}
-
-// A step just recorded: a timestamp after it.
-@(private)
-profile_step :: proc(r: ^Renderer, kind: Gpu_Step, w, h: int, pixels, bytes: int, detail := Gpu_Step_Rec{batch = -1}) {
-	s := r.prof.cur
-	if s == nil { return }
-	n := len(s.recs)
-	if n >= GPU_PROFILE_MAX_STEPS {
-		// counted in the last step
-		last := &s.recs[n - 1]
-		last.pixels += pixels
-		last.bytes += bytes
-		s.truncated = true
-		r.ctx->End((^d3d11.IAsynchronous)(s.queries[n - 1]))
-		return
-	}
-	if n >= len(s.queries) {
-		q: ^d3d11.IQuery
-		if r.device->CreateQuery(&{Query = .TIMESTAMP}, &q) < 0 || q == nil { return }
-		append(&s.queries, q)
-	}
-	append(&s.recs, Prof_Rec{kind = kind, w = i32(w), h = i32(h), pixels = pixels, bytes = bytes, detail = detail})
-	r.ctx->End((^d3d11.IAsynchronous)(s.queries[n]))
-}
-
-@(private)
-profile_target_change :: proc(r: ^Renderer) { if r.prof.cur != nil { r.prof.cur.target_changes += 1 } }
-
-// The results of `slot` (its frame's timestamps ready): t0 is the submit's first timestamp, freq the disjoint query's.
-@(private)
-profile_collect :: proc(r: ^Renderer, slot: int, frame: int, t0: u64, freq: u64, total_ms: f32) {
-	s := &r.prof.slots[slot]
-	if !s.valid { return }
-	s.valid = false
-	p := Gpu_Profile{frame = frame, total_ms = total_ms, target_changes = s.target_changes, truncated = s.truncated}
-	prev := t0
-	for rec, i in s.recs {
-		t: u64
-		if r.ctx->GetData((^d3d11.IAsynchronous)(s.queries[i]), &t, size_of(t), 0) != 0 { return }   // not ready: skip the frame
-		profile_add(&p, rec, t, &prev, MS_PER_SECOND / f64(freq))
-	}
-	had_prev := r.prof.prev_ok && r.prof.prev_frame == frame - 1
-	r.prof.prev_ok = false
-	if s.present_rec {
-		dj: d3d11.QUERY_DATA_TIMESTAMP_DISJOINT
-		ta, tb: u64
-		if r.ctx->GetData((^d3d11.IAsynchronous)(s.pq[0]), &dj, size_of(dj), 0) == 0 &&
-		   r.ctx->GetData((^d3d11.IAsynchronous)(s.pq[1]), &ta, size_of(ta), 0) == 0 &&
-		   r.ctx->GetData((^d3d11.IAsynchronous)(s.pq[2]), &tb, size_of(tb), 0) == 0 && !bool(dj.Disjoint) && dj.Frequency > 0 {
-			if tb >= ta { p.steps[.Present] = Gpu_Step_Stat{count = 1, ms = f32(f64(tb - ta) * MS_PER_SECOND / f64(dj.Frequency))} }
-			if had_prev && t0 >= r.prof.prev_tb {
-				p.steps[.Idle] = Gpu_Step_Stat{count = 1, ms = f32(f64(t0 - r.prof.prev_tb) * MS_PER_SECOND / f64(freq))}
-			}
-			r.prof.prev_tb, r.prof.prev_frame, r.prof.prev_ok = tb, frame, true
-		}
-	}
-	r.prof.last = p
-	r.prof.have = true
-}
 
 // A step whose timestamp after it is `t` (ticks; `prev`: the one before it, moved on), into the profile: summed by kind,
 // kept among the slowest (longest first) when it is one of them. A clock that went back counts 0. Shared (both backends).

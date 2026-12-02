@@ -45,8 +45,9 @@ compiler runs in the build: no naga, no DXC, no FXC.
 - **Clip space is Direct3D's, y up.** Shokado writes the position as the source gives it, on every target. naga flipped y for
   Vulkan; Shokado does not. The Vulkan backend flips it with a viewport of negative height (`vk_viewport`).
 - **DXIL is Shader Model 6.9.** Shokado's DXIL generator writes vectors as vectors (`RawBufferVectorLoad`), so 6.9 is its
-  minimum, and 6.8 is not an option. A program ships the Agility SDK (1.619 or later, `D3D12Core.dll` in `D3D12/` beside it)
-  and WARP (1.0.18 or later, `d3d10warp.dll`): `tk fetch_d3d12` pins them. A device without Shader Model 6.9 draws with Vulkan.
+  minimum, and 6.8 is not an option. A program embeds the Agility SDK's runtime (1.620, [gpu-backends.md](gpu-backends.md));
+  tests and CI put WARP 1.0.22 beside their executables. `tk fetch_d3d12` pins both. A device without Shader Model 6.9
+  fails Direct3D 12 init with `Init_Error.Shader_Model`, and `backend_choose` selects Vulkan at runtime when available.
 - **The container is signed by Shokado.** Shokado writes the DXBC checksum (the modified MD5 of the container), the one the
   runtime checks. Nothing signs or validates it after Shokado.
 - **tools/shaders runs Shokado's tools** (`bto-c`, `skd-link`, `skd-llc`), not its C library. These tools are Shokado's
@@ -58,10 +59,9 @@ compiler runs in the build: no naga, no DXC, no FXC.
   flags (`render.bento_hash`): tests/shaders fails when a source or flag changed and the blobs were not written again. An application shader
   keeps its checked fingerprint: `create_app_shader` refuses a blob built from other sources, the toolkit's `rect.bento` and
   `app.bento` included.
-- **Direct3D 11 keeps its WGSL** (naga's HLSL, FXC's DXBC, Windows only) until Direct3D 12 replaces it. It draws no
-  application shader: a program's are Bento, and its fallback draws there.
-- **The canvas** (`canvas.bento`) is written and checked like the others, and no backend loads it yet: only Direct3D 11 draws a
-  canvas on the GPU, from its WGSL.
+- **No WGSL is left.** Direct3D 11, the last user of naga's HLSL and FXC's DXBC, is gone: both backends load Shokado's
+  blobs, Vulkan the `.spv`, Direct3D 12 the `.dxil`.
+- **The canvas** (`canvas.bento`) is drawn by Direct3D 12 (`d12_canvas.odin`).
 
 ## Parity with the WGSL build
 

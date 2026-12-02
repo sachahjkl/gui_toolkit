@@ -53,8 +53,6 @@ odin run <toolkit>/tools/shaders -- app foil path/foil.bento path/shaders -check
 
 and load the three files and your source with `#load` (the toolkit's own licence card does: `src/ui/licence_card_kept.odin`). `create_app_shader` compares the SHA-256 of the sources (`render.app_module_hash`: Shokado's version, `rect.bento`, `app.bento` and your module) with the one in `foil.sha256`: a blob built from other sources is refused with a message, never drawn. Shokado comes from the toolkit's flake (`nix develop`) or `tools/tk fetch_shokado` (tools/shaders fetches it when it is missing); a program that only embeds blobs does not need it. The vertex shader is the renderer's (`vs_main`).
 
-Direct3D 11 draws no application shader: `create_app_shader` returns 0 there, and the program draws its fallback.
-
 ## Data textures
 
 `render.create_texture_data(r, w, h, format = .RGBA8, mips = true)` makes a texture of raw 8-bit values: `.RGBA8` (a normal map, a mask pack) or `.R8` (a height map). Unlike `create_texture_rgba` nothing converts them: no sRGB decoding, no premultiplication, whatever the blend space, so `texel * 2 - 1` is a vector. `update_texture_data(r, t, x, y, w, h, pixels, stride = 0)` uploads a block. With `mips` the full chain is built (box filter) before the next frame after an update, so a texture seen smaller than itself is filtered, not aliased. Destroy with `destroy_texture`. After a device loss the contents are gone (same handle): upload again when `render.Renderer.device_generation` changes, as for images.
@@ -78,4 +76,4 @@ One instance and one draw call per `app_shader`, with its descriptor set on Vulk
 
 ## Tests
 
-`tests/appshaders` (Vulkan; `odin run tools/run_tests -- appshaders`; on Direct3D 11 every test returns at once): colors in either blend space, uv, raw data textures, two textures and empty slots, the four blend modes against their formulas in both spaces, alpha stack and tint, rounded corners and clips, a rotated and scaled rectangle (`size` and `px`), inside a layer and a plane, 8 draws with their own parameters, the refusals (shader 0, too many parameters or textures, recording, a stale blob, no blob), a device loss, and mip filtering of a data texture.
+`tests/appshaders` (Vulkan and Direct3D 12; `odin run tools/run_tests -- appshaders`): colors in either blend space, uv, raw data textures, two textures and empty slots, the four blend modes against their formulas in both spaces, alpha stack and tint, rounded corners and clips, a rotated and scaled rectangle (`size` and `px`), inside a layer and a plane, 8 draws with their own parameters, the refusals (shader 0, too many parameters or textures, recording, a stale blob, no blob), a device loss, and mip filtering of a data texture.

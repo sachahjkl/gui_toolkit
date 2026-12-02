@@ -4,7 +4,7 @@ import "core:time"
 import win "core:sys/windows"
 import "../platform"
 
-// The system has Direct3D (11 and 12): the default renderer is Direct3D 11.
+// The system has Direct3D 12: the default renderer is Direct3D 12.
 SYSTEM_DIRECT3D :: true
 
 // The QueryPerformanceCounter value `qpc` on core:time's tick scale (what time.tick_now returns on Windows).

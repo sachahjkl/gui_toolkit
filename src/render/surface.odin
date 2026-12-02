@@ -3,7 +3,6 @@ package render
 import "core:fmt"
 import "core:slice"
 import win "core:sys/windows"
-import "vendor:directx/d3d11"
 import "../platform"
 
 // A second window drawn by the same renderer (same device, textures, fonts and pipelines): a Surface is a swap chain of its
@@ -26,45 +25,11 @@ exchange :: proc(r: ^Renderer, s: ^Surface) {
 
 // The window the renderer holds now was set aside while the device was recreated (recover: only the window in use is remade, with
 // everything else on the device) or the blend space changed: its swap chain and views belong to the old device, or to the old space.
-// A window that cannot be remade is a device lost: the next frame_begin makes everything again, this window with it. Direct3D 11 (Vulkan:
-// vk_window_refresh).
+// A window that cannot be remade is a device lost: the next frame_begin makes everything again, this window with it. Direct3D 12
+// (Vulkan: vk_window_refresh).
 @(private)
 surface_refresh :: proc(r: ^Renderer) {
-	when USE_D3D11 {
-	if r.swap_gen != r.device_generation {
-		rel :: proc(p: ^$T) { if p^ != nil { p^->Release(); p^ = nil } }
-		old_device: ^d3d11.IDevice   // the device they were made on: they keep it alive
-		if r.swapchain != nil { r.swapchain->GetDevice(d3d11.IDevice_UUID, (^rawptr)(&old_device)) }
-		rel(&r.rtv); rel(&r.frame_tex)
-		if r.hwnd == nil { rel(&r.offscreen) }
-		release_presentation(r)
-		if r.latency_handle != nil { win.CloseHandle(r.latency_handle); r.latency_handle = nil }
-		capture_release_device_objects(&r.capture)
-		d3d_damage_release(&r.damage)
-		if old_device != nil {
-			// the old device destroys them when its context runs its queue; until then the old swap chain still owns the window
-			old_ctx: ^d3d11.IDeviceContext
-			old_device->GetImmediateContext(&old_ctx)
-			if old_ctx != nil { old_ctx->ClearState(); old_ctx->Flush(); old_ctx->Release() }
-			old_device->Release()
-		}
-		ok := true
-		if r.hwnd == nil {
-			ok = create_offscreen_target(r)
-		} else {
-			r.transparent = r.transparent_asked
-			ok = create_swapchain(r, sized_by_surface = true)   // the window may not have a size yet: the swap chain gets the one of the surface
-		}
-		if !ok {
-			fmt.eprintln("render: a window could not be remade after the device was recreated")
-			r.lost = true
-		}
-		r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
-	} else if r.swap_space != r.space_epoch {
-		retarget(r)
-		r.swap_space = r.space_epoch
-	}
-	}
+	when HAS_D3D12 { if is_d3d12(r) { d12_surface_refresh(r) } }
 }
 
 // A swap chain for the window `hwnd`, on the renderer's device. By default an HWND swap chain (opaque): its buffers map onto the
@@ -77,12 +42,20 @@ surface_refresh :: proc(r: ^Renderer) {
 // view) would be hidden behind it: this puts it below them. Direct3D (fixed_size neither has a meaning on Vulkan).
 // `surface_init` makes it in the Surface `s` points to, where the program keeps it. Prefer it to `surface_create`.
 surface_init :: proc(r: ^Renderer, s: ^Surface, handles: platform.Surface_Handles, size: [2]int, transparent := false, fixed_size := [2]int{}, under_children := false, composition_only := false) -> (ok: bool) {
-	when !USE_D3D11 {
-		if composition_only { s^ = {}; return false }
-	}
+	if is_vulkan(r) && composition_only { s^ = {}; return false }
 	// (a second window or an overlay surface needs the device: the CPU stage of the first one ends here)
 	if !cpu_stage_end(r) { s^ = {}; return false }
-	when USE_VULKAN {
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) {
+			s^ = {}
+			ok = vk_surface_init(r, s, handles, size, transparent)
+			s.valid = ok
+			return
+		}
+		ok = d12_surface_init(r, s, handles, size, transparent, under_children, composition_only, fixed_size)
+		s.valid = ok
+		return
+	} else when HAS_VULKAN {
 		// (its own surface and swap chain, swapped with the renderer's by surface_use, as the Direct3D path swaps its swap
 		// chain; fixed_size is Direct3D's composition trick, and a swap chain is made again at each size here: ignored)
 		s^ = {}
@@ -90,18 +63,7 @@ surface_init :: proc(r: ^Renderer, s: ^Surface, handles: platform.Surface_Handle
 		s.valid = ok
 		return
 	} else {
-		s^ = {}
-		s.hwnd, s.size = win.HWND(handles.hwnd), size
-		exchange(r, s)   // the renderer is the other window's for a moment: create_swapchain makes the chain it has
-		r.transparent, r.transparent_asked = transparent, transparent
-		r.under_children = under_children
-		r.composition_only = composition_only
-		r.fixed_surface = false
-		ok = create_swapchain(r, sized_by_surface = true)
-		if ok && r.transparent && fixed_size.x > 0 && fixed_size.y > 0 { d3d_set_fixed_surface(r, fixed_size) }
-		r.swap_gen, r.swap_space = r.device_generation, r.space_epoch
-		r.capture = {}
-		exchange(r, s)
+		ok = d12_surface_init(r, s, handles, size, transparent, under_children, composition_only, fixed_size)
 		s.valid = ok
 		return
 	}
@@ -119,26 +81,15 @@ surface_create :: proc(r: ^Renderer, handles: platform.Surface_Handles, size: [2
 // Releases the surface. The one in use gives the renderer back its window first.
 surface_destroy :: proc(r: ^Renderer, s: ^Surface) {
 	if s.valid && s.held { surface_use(r, s) }
-	when USE_VULKAN {
-		if !s.valid { return }
+	if !s.valid { return }
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) { vk_surface_destroy(r, s) } else { d12_surface_destroy(r, s) }
+	} else when HAS_VULKAN {
 		vk_surface_destroy(r, s)
-		s^ = {}
-		return
+	} else {
+		d12_surface_destroy(r, s)
 	}
-	when USE_D3D11 {
-		if !s.valid { return }
-		exchange(r, s)
-		r.ctx->OMSetRenderTargets(0, nil, nil)
-		if r.rtv != nil { r.rtv->Release(); r.rtv = nil }
-		if r.frame_tex != nil { r.frame_tex->Release(); r.frame_tex = nil }
-		release_presentation(r)   // the swap chain and a translucent window's DirectComposition objects (render.odin)
-		if r.latency_handle != nil { win.CloseHandle(r.latency_handle); r.latency_handle = nil }
-		capture_destroy(r)
-		d3d_damage_release(&r.damage)
-		present_destroy(r)
-		exchange(r, s)
-		s^ = {}
-	}
+	s^ = {}
 }
 
 // The renderer takes the window of `s` as its own, for good, and releases the one it had: that window may then close,
@@ -157,7 +108,16 @@ surface_adopt :: proc(r: ^Renderer, s: ^Surface) -> bool {
 surface_use :: proc(r: ^Renderer, s: ^Surface) {
 	if !s.valid { return }
 	s.held = !s.held
-	when USE_VULKAN { vk_surface_use(r, s) } else {
+	when HAS_VULKAN && HAS_D3D12 {
+		if is_vulkan(r) {
+			vk_surface_use(r, s)
+		} else {
+			exchange(r, s)
+			surface_refresh(r)
+		}
+	} else when HAS_VULKAN {
+		vk_surface_use(r, s)
+	} else {
 		exchange(r, s)
 		surface_refresh(r)
 	}
@@ -173,7 +133,7 @@ surface_drop :: proc(r: ^Renderer) {
 		// must not make one on those handles; it waits for surface_remake's. Update only the active window's handles.)
 		if r.cpu.active { r.surface_handles = {}; return }
 	}
-	when USE_VULKAN { vk_surface_drop(r) }
+	when HAS_VULKAN { if is_vulkan(r) { vk_surface_drop(r) } }
 }
 
 // The window of the current surface came back on the screen (platform.show_window after a hide): a surface on its native
@@ -184,7 +144,7 @@ surface_remake :: proc(r: ^Renderer, handles: platform.Surface_Handles) {
 		// (no device yet, or at rest: the stage's end makes the surface on these handles, or the window's refresh after it)
 		if r.cpu.active { r.surface_handles = handles; return }
 	}
-	when USE_VULKAN { vk_surface_make_again(r, handles) }
+	when HAS_VULKAN { if is_vulkan(r) { vk_surface_make_again(r, handles) } }
 }
 
 // surface_use until the end of the calling scope: no way out of a frame forgets to go back.
@@ -193,4 +153,3 @@ surface_scope :: proc(r: ^Renderer, s: ^Surface) { surface_use(r, s) }
 
 _ :: fmt
 _ :: win     // (the three: used in Direct3D's branches only)
-_ :: d3d11

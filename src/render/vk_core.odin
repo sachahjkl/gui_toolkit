@@ -457,7 +457,7 @@ vk_init_offscreen :: proc(r: ^Renderer, size: [2]int, software := false, space :
 	r.software = software
 	if !vk_process_open() { return init_fail(r, .No_Driver, string(vk_process.why[:vk_process.why_len])) }
 	vk_check_validation_layer()
-	if !take_preloaded_device(r, software) { vk_create_device(r, software) or_return }
+	if !take_preloaded_device(r, software, .Vulkan) { vk_create_device(r, software) or_return }
 	vk_frame_formats(r, r.half_float_offscreen)
 	if !vk_create_offscreen(r) { return init_fail(r, .Failed, "the offscreen image cannot be made") }
 	if !vk_init_pipeline(r) { return init_fail(r, .Failed, "the shaders cannot be made") }
@@ -468,6 +468,7 @@ vk_init_offscreen :: proc(r: ^Renderer, size: [2]int, software := false, space :
 // platform surface extensions, and a device with what the renderer needs including swapchain and presentation support;
 // `software`: a software one (lavapipe). For the choice of a backend when a program starts, and for a report.
 vulkan_can_draw :: proc(software := false) -> bool {
+	if fault_armed(.Vk_Device) { return false }
 	if !vk_process_open() || !vk_platform_has_surface_ext() { return false }
 	count: u32
 	vk.EnumeratePhysicalDevices(vk_process.instance, &count, nil)
@@ -544,6 +545,7 @@ vk_device_fits :: proc(pd: vk.PhysicalDevice, require_present := false, surface:
 
 @(private)
 vk_create_device :: proc(r: ^Renderer, software: bool, on_worker := false, surface: vk.SurfaceKHR = 0) -> bool {
+	if fault_hit(.Vk_Device) { return init_fail(r, .No_Driver, "Vulkan gives no device (fault)") }
 	v := &r.vk
 	instance := vk_process.instance
 	count: u32

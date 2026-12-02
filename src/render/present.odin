@@ -79,7 +79,7 @@ Present_State :: struct {
 	input:         time.Tick,              // set_frame_input for the next present
 	read:          time.Tick,              // set_frame_read for the next present
 	drawn:         time.Tick,              // frame_end's start (the frame being presented)
-	call:          time.Tick,              // the Vulkan backend's present call (d3d11 keeps it in present_frame)
+	call:          time.Tick,              // the Vulkan backend's present call (d3d12 keeps it in present_frame)
 	last_id:       u32,                    // the swap chain's last present number
 	probe:         Latency_Probe,          // latency.odin
 	continuous:    bool,                   // set_frame_continuous for the next present
@@ -98,7 +98,7 @@ Present_State :: struct {
 	max_latency:   int,                    // the swap chain's MaximumFrameLatency (0: not set yet = 1)
 	latency_debt:  int,                    // counts the latency object holds beyond what the frames in flight justify (latency_presented, latency_lowered)
 	slot_taken:    bool,                   // a wait took a count of the latency object and no present used it (a frame that presented nothing keeps it)
-	// Direct3D 11 FLIP_SEQUENTIAL requires a full present after creation, ResizeBuffers or SetSourceSize before dirty rects are allowed.
+	// Direct3D 12 FLIP_SEQUENTIAL requires a full present after creation, ResizeBuffers or SetSourceSize before dirty rects are allowed.
 	presented_full: bool,
 	last_damage:    Present_Damage,        // damage rects handed to (or skipped by) the last frame_end
 }
@@ -156,7 +156,7 @@ vblank_grid :: proc(r: ^Renderer) -> (last: time.Tick, period_ns: f64, ok: bool)
 // (qpc_to_tick(qpc): a QueryPerformanceCounter value on core:time's tick scale, present_windows.odin; zero elsewhere,
 // present_other.odin)
 
-// Damage rectangles handed to the present of a frame (Present1 dirty rects on Direct3D 11).
+// Damage rectangles handed to the present of a frame (Present1 dirty rects on Direct3D 12).
 // `partial` false and `skipped` false: a full-frame present. `skipped` true: no present was issued.
 Present_Damage :: struct {
 	partial: bool,
@@ -282,11 +282,6 @@ present_frame :: proc(r: ^Renderer, vsync: bool) -> win.HRESULT {
 	flags: dxgi.PRESENT
 	if pc.allow_tearing { flags += {.ALLOW_TEARING} }
 	plan := present_damage_for(r, pc.allow_tearing)
-	// If d3d_damage_show only copied dirty rects to the back buffer, a full present (e.g. tearing) needs the whole frame first.
-	if !plan.partial && r.damage.copied_partial {
-		when USE_D3D11 { d3d_damage_show_full(r, r.frame_tex) }
-		r.damage.copied_partial = false
-	}
 	rects: [MAX_DAMAGE_RECTS]dxgi.RECT
 	params: dxgi.PRESENT_PARAMETERS
 	if plan.partial {
@@ -299,19 +294,14 @@ present_frame :: proc(r: ^Renderer, vsync: bool) -> win.HRESULT {
 	}
 	p.last_damage = plan
 	call := time.tick_now()
-	ps := profile_present_begin(r)
 	hr := r.swapchain->Present1(sync, flags, &params)
 	if plan.partial && hr == dxgi.ERROR_INVALID_CALL {
 		// Defensive fallback if a driver or Wine rejects dirty rects: copy full target and retry full-frame Present1.
-		when USE_D3D11 {
-			if r.damage.copied_partial { d3d_damage_show_full(r, r.frame_tex); r.damage.copied_partial = false }
-		}
 		p.presented_full = false
 		full_params: dxgi.PRESENT_PARAMETERS
 		p.last_damage = {}
 		hr = r.swapchain->Present1(sync, flags, &full_params)
 	}
-	profile_present_end(r, ps)
 	now := time.tick_now()
 	if hr == 0 { p.presented_full = true }   // S_OK only: DXGI_STATUS_OCCLUDED did not flip the chain
 	if hr_failed(hr) { p.presented_full = false; return hr }

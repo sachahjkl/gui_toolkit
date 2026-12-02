@@ -8,13 +8,13 @@
 <a href="https://gt.sacha.house/"><img src="https://img.shields.io/badge/site-gt.sacha.house-56b6c2" alt="site"></a></p>
 
 A native GUI toolkit in [Odin](https://odin-lang.org). You describe the interface in code on every frame; it keeps the state between
-frames and draws with its own renderer: Direct3D 11 on Windows, Vulkan on Linux.
+frames and draws with its own renderer: Direct3D 12 on Windows, Vulkan on Linux.
 The design (box tree, keyed persistence, size-kind layout, signals, tag-based themes) follows the UI layers of the
 [RAD Debugger](https://github.com/EpicGamesExt/raddebugger); this project is the toolkit and the apps built on it, not a port of the debugger.
 
 ![examples/showcase: a node graph of a workflow and the inspector of its selected node](docs/screenshots/showcase_graph.webp)
 
-On Windows it needs nothing beyond Odin's `core:` and `vendor:` packages and the system (Direct3D 11, DirectWrite). On Linux, a small Rust library for text is linked into the program, and the system's Vulkan driver draws. Programs are one file (icon font and fallback text fonts compiled in): the widget gallery is
+On Windows it needs nothing beyond Odin's `core:` and `vendor:` packages and the system (Direct3D 12, DirectWrite); the Agility SDK's Direct3D 12 runtime is built into the program. On Linux, a small Rust library for text is linked into the program, and the system's Vulkan driver draws. Programs are one file (icon font and fallback text fonts compiled in): the widget gallery is
 2.4 MB, the todo example 2 MB. They idle at 0 % CPU, and a frame of the gallery takes under 1 ms of CPU (`fidget --bench=300`).
 
     odin run tools/tk -- build showcase     # a scene per feature, every theme and finish  ->  build/showcase(.exe)
@@ -94,7 +94,7 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | Package | Role |
 |---|---|
 | `platform` | The window on Win32, X11 and Wayland: DPI, events, clipboard, cursors, OS animation preference. Live-resize safe (`poll_events` is re-entrancy guarded). |
-| `render` | Direct3D 11 on Windows, Vulkan on Linux (`docs/rendering.md`; the shaders are written once, in WGSL, and translated when the toolkit is built). One instanced-quad pipeline draws rounded rects / borders / shadows (SDF, circular or squircle corners), glyphs, RGBA images (mipmapped, premultiplied), gradients and analytic shadows, with an optional 2D affine transform and rounded clip per instance; retained instances replayed from persistent GPU heaps. Colors are given linear; a blend space chosen per renderer (and per layer) says where they mix: linear light, or sRGB values as web browsers do. Optional translucent window (DirectComposition: fp16 scRGB, or 8-bit sRGB). A separate 2D canvas engine (D3D11) replays recorded canvas drawing on the GPU: [docs/canvas.md](docs/canvas.md). |
+| `render` | Direct3D 12 on Windows, Vulkan on Linux (`docs/rendering.md`; the shaders are written once, in Bento, and compiled ahead of time by Shokado to DXIL and SPIR-V). One instanced-quad pipeline draws rounded rects / borders / shadows (SDF, circular or squircle corners), glyphs, RGBA images (mipmapped, premultiplied), gradients and analytic shadows, with an optional 2D affine transform and rounded clip per instance; retained instances replayed from persistent GPU heaps. Colors are given linear; a blend space chosen per renderer (and per layer) says where they mix: linear light, or sRGB values as web browsers do. Optional translucent window (DirectComposition: fp16 scRGB, or 8-bit sRGB). A separate 2D canvas engine (D3D11) replays recorded canvas drawing on the GPU: [docs/canvas.md](docs/canvas.md). |
 | `font` | Text on DirectWrite on Windows, on a native backend (Fontations, HarfRust, ICU4X) on Linux: system / file / memory faces, cascades with per-character fallback (`unicode-range`, then the system fallback), shaping (OpenType features, ligatures, kerning, complex scripts) with a thread-safe word cache, bidi (UAX #9), line breaks (UAX #14), carets through clusters, grayscale glyph bitmaps at subpixel positions and color glyphs (emoji) in atlas pages, or (`Settings.text_renderer = .Slug`) glyphs drawn on the GPU from their outline curves with the [Slug](https://github.com/EricLengyel/Slug) algorithm (no bitmaps: sharp under any scale, rotation or skew). Embedded fonts: Roboto as a fallback, Paper Mono as the default monospace face with its OpenType features. See [docs/text.md](docs/text.md). |
 | `draw` | Rect / glyph run / image primitives; clips (scissor, rounded, ellipse, polygon; transformed), alpha and 2D affine transform stacks, layers with filters (blur, color matrices, drop shadow), blend modes and backdrops, gradients, box shadows, retained pictures (text included: shaped runs, color glyphs) over the renderer. See [docs/draw.md](docs/draw.md). |
 | `ui` | The toolkit: boxes, keys, layout, signals, theme, animation, widgets, popups, zoom. |

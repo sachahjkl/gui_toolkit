@@ -274,21 +274,25 @@ native_crates :: proc(features: Features) -> []string {
 project_src :: proc(p: Project) -> string { return p.src != "" ? p.src : "src" }
 
 // What the program needs built before an odin command of it: on Windows its resource and console launcher
-// (build_windows); the toolkit's native library with native_parts, by the toolkit's own tool in the project's checkout
-// of it (nothing when it is up to date, or with no part); the Lucide subset (lucide_subset); last, on Windows, its
-// thumbnail provider (build_thumbnailer: it links the native library), optimised for a `release`.
+// (build_windows); by the toolkit's own tool in the project's checkout of it: the toolkit's native library with native_parts
+// (nothing when it is up to date, or with no part), and on Windows the Direct3D 12 runtime the render package embeds (tk
+// fetch_d3d12 into the toolkit's build folder: nothing beside the program); the Lucide subset (lucide_subset); last, on
+// Windows, its thumbnail provider (build_thumbnailer: it links the native library), optimised for a `release`.
 build_native :: proc(p: Project, release := false) -> bool {
 	if !build_windows(p) { return false }
 	gt := toolkit_dir(p)
 	parts := native_parts(p, ODIN_OS)
-	if len(parts) > 0 {
+	if len(parts) > 0 || ODIN_OS == .Windows {
 		_ = os.make_directory_all(fmt.tprintf("%s/build", gt))   // (a fresh checkout has none: the linker writes tk there)
 		root, err := os.get_absolute_path(gt, context.temp_allocator)
 		if err != nil { fmt.eprintfln("%s: no such folder", gt); return false }
 		tk := fmt.tprintf("%s/build/tk%s", root, EXE_SUFFIX)
 		if !run({"odin", "build", "tools/tk", fmt.tprintf("-out:%s", tk)}, {dir = gt, echo = true}) { return false }
-		features := fmt.tprintf("-features:%s", strings.join(parts, ",", context.temp_allocator))
-		if !run({tk, "build_native", features}, {dir = gt, echo = true}) { return false }
+		if len(parts) > 0 {
+			features := fmt.tprintf("-features:%s", strings.join(parts, ",", context.temp_allocator))
+			if !run({tk, "build_native", features}, {dir = gt, echo = true}) { return false }
+		}
+		if ODIN_OS == .Windows && !run({tk, "fetch_d3d12"}, {dir = gt, echo = true}) { return false }
 	}
 	if .Lucide_Subset in p.features {
 		if _, why := lucide_subset(p); why != "" { fmt.eprintln(why); return false }

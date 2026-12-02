@@ -7,16 +7,19 @@ package render
 RENDER_FAULTS :: #config(TOOLKIT_RENDER_FAULTS, false)
 
 Fault :: enum {
-	Create_Buffer,    // Direct3D 11 / Vulkan: a buffer allocation refused
-	Map,              // Direct3D 11 / Vulkan: a host-mapped buffer not mapped
+	Create_Buffer,    // Vulkan: a buffer allocation refused
+	Map,              // Vulkan: a host-mapped buffer not mapped
 	Create_Device,    // recover: no device can be had
-	Create_Swapchain, // Direct3D 11: a window's swap chain refused
+	Create_Swapchain, // Direct3D 12: a window's swap chain refused
 	Acquire,          // Vulkan: the swap chain has no image to give (a hidden window)
 	Recreate_Texture, // recover: a texture cannot be made again
 	Damage_Clear,     // the texture that clears a region refused
-	Resize_Buffers,   // Direct3D 11: ResizeBuffers says the device is gone
+	Resize_Buffers,   // Direct3D 12: ResizeBuffers says the device is gone
 	Composition,      // DirectComposition unavailable for a translucent window
-	D3D_Device,       // Direct3D 11: CreateDevice refused, call by call (a window's: the hardware first, then WARP)
+	D3D_Device,       // Direct3D 12: D3D12CreateDevice refused, call by call (a window's: the hardware first, then WARP)
+	D3D_Shader_Model, // Direct3D 12: CheckFeatureSupport(SHADER_MODEL) reports < 6.9 (tests SM < 6.9 -> Vulkan fallback)
+	Vk_Device,        // Vulkan: vulkan_can_draw returns false and vk_create_device is refused (tests no-graphics with both backends)
+	Alloc_Buffer,     // Direct3D 12: buffer or shader-visible descriptor heap allocation refused
 }
 
 @(private = "file", thread_local) fault_skip: [Fault]int

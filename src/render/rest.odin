@@ -15,7 +15,7 @@ package render
 //   frame_begin         Resting -> Awake (rest_end): the device made early taken (or one made), the current window's surface
 //                       when it shows, the textures and heaps moved to it; Resting still when no device comes
 //
-// Linux (CPU_FIRST, Vulkan): elsewhere rest answers false and nothing changes.
+// Linux (CPU_FIRST: Vulkan) and Windows (Direct3D 12): elsewhere rest answers false and nothing changes.
 
 // Whether this build's renderer can rest.
 REST_SUPPORTED :: CPU_FIRST
@@ -33,9 +33,20 @@ rest :: proc(r: ^Renderer, others: []^Surface = nil) -> bool {
 			return true
 		}
 		if r.cpu.active || !has_device(r) { return false }
-		// (the other windows' states are the device's list: vk_rest lets their swap chains and surfaces go with it)
-		_ = others
-		vk_rest(r)
+		when HAS_VULKAN && HAS_D3D12 {
+			if is_vulkan(r) {
+				_ = others
+				vk_rest(r)
+			} else {
+				d12_rest(r, others)
+			}
+		} else when HAS_D3D12 {
+			d12_rest(r, others)
+		} else {
+			// (the other windows' states are the device's list: vk_rest lets their swap chains and surfaces go with it)
+			_ = others
+			vk_rest(r)
+		}
 		r.heap_generation += 1
 		// (now, not at the wake: the wake's frame builds before its frame_begin, and what it uploads then must know)
 		r.device_generation += 1
@@ -66,7 +77,13 @@ resting :: proc(r: ^Renderer) -> bool {
 
 // Whether the renderer holds a graphics device now: false in the CPU stage (a start's, a rest) and before init.
 has_device :: proc(r: ^Renderer) -> bool {
-	when USE_VULKAN { return r.vk.device != nil } else { return r.device != nil }
+	when HAS_VULKAN && HAS_D3D12 {
+		return is_vulkan(r) ? r.vk.device != nil : r.d12.device != nil
+	} else when HAS_VULKAN {
+		return r.vk.device != nil
+	} else {
+		return r.d12.device != nil
+	}
 }
 
 // A resting renderer's device starts being made on a thread (preload_device), so that the frame that ends the rest
@@ -74,7 +91,7 @@ has_device :: proc(r: ^Renderer) -> bool {
 wake :: proc(r: ^Renderer) {
 	when REST_SUPPORTED {
 		if !r.cpu.resting || device_preload_state() != .Not_Started { return }
-		_ = preload_device(software = r.software, transparent = r.transparent_asked, space = r.space)
+		_ = preload_device_start(r.software, nil, nil, r.transparent_asked, r.space, renderer_backend(r), true)
 	}
 }
 
@@ -84,7 +101,15 @@ wake :: proc(r: ^Renderer) {
 rest_end :: proc(r: ^Renderer) -> bool {
 	when !REST_SUPPORTED { return true } else {
 		began := time.tick_now()
-		if !vk_rest_end(r) { return false }
+		ok: bool
+		when HAS_VULKAN && HAS_D3D12 {
+			ok = is_vulkan(r) ? vk_rest_end(r) : d12_rest_end(r)
+		} else when HAS_VULKAN {
+			ok = vk_rest_end(r)
+		} else {
+			ok = d12_rest_end(r)
+		}
+		if !ok { return false }
 		r.lost = false
 		r.cpu.resting = false
 		cpu_stage_ended(r)

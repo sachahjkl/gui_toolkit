@@ -596,3 +596,17 @@ take_injected :: proc(w: ^Window) {
 	}
 	clear(&w.injected)
 }
+
+// Whether Windows windows keep their GDI redirection surface (no WS_EX_NOREDIRECTIONBITMAP) because the active renderer
+// presents into the window's own surface rather than through DirectComposition (Vulkan on Windows). Set before opening the
+// first window (render.backend_choose); defaults to true when built with -define:TOOLKIT_RENDER=vulkan on Windows.
+@(private = "file")
+gdi_presents_mode: bool = ODIN_OS == .Windows && #config(TOOLKIT_RENDER, "auto") == "vulkan"
+
+gdi_presents :: proc() -> bool {
+	return sync.atomic_load(&gdi_presents_mode)
+}
+
+set_gdi_presents :: proc(on: bool) {
+	sync.atomic_store(&gdi_presents_mode, on)
+}

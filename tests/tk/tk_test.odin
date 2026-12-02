@@ -15,7 +15,6 @@ import "core:strings"
 import "core:testing"
 import tk "../../tools/tk"
 import "gt:testkit"
-import "gt:ascii"
 import archive "gt:archive"
 import toolbox "gt:toolbox"
 
@@ -48,7 +47,6 @@ the_command_line :: proc(t: ^testing.T) {
 		{"fetch_emoji", "-unicode:yes"},       // a switch takes no value
 		{"fetch_emoji", "-dest"},              // ... and a value flag needs its colon
 		{"ppm_diff", "a.ppm"},                 // two pictures
-		{"build_naga", "extra"},
 	}
 	for r in refused { testing.expectf(t, line(r) != "", "%v is refused", r) }
 	testing.expect_value(t, toolbox.dispatch("tk", tk.COMMANDS, {"fetch_fonts"}), cli.Exit.Usage)
@@ -255,15 +253,9 @@ the_stamps_of_the_builds :: proc(t: ^testing.T) {
 	moved, _ := tk.rust_stamp({crate}, steps)
 	testing.expect(t, moved != changed, "the build steps changed: built again")
 
-	sources, sok := tk.naga_sources(crate)
-	testing.expect(t, sok)
-	parts := strings.split(sources, ",", context.temp_allocator)
-	testing.expect_value(t, len(parts), 3)
-	sum, _ := toolbox.sha256_file(fmt.tprintf("%s/Cargo.toml", crate))
-	testing.expect_value(t, parts[0], ascii.upper(sum))
 	// a stamp PowerShell's Set-Content wrote ends with a line end
-	write(stamp, transmute([]byte)fmt.tprintf("%s\r\n", sources))
-	testing.expect(t, toolbox.stamp_holds(lib, stamp, sources))
+	write(stamp, transmute([]byte)fmt.tprintf("%s\r\n", moved))
+	testing.expect(t, toolbox.stamp_holds(lib, stamp, moved))
 }
 
 @(private = "file")

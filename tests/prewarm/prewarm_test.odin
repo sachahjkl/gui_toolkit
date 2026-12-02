@@ -9,10 +9,11 @@ import "gt:render"
 
 @(test)
 an_offscreen_renderer_does_not_prewarm :: proc(t: ^testing.T) {
-	when render.USE_VULKAN {
+	when render.HAS_VULKAN {
 		r: render.Renderer
 		if !testing.expect(t, render.init_offscreen(&r, {64, 64}, software = true), "an offscreen renderer") { return }
 		defer render.destroy(&r)
+		if render.renderer_backend(&r) != .Vulkan { return }
 		testing.expect(t, r.vk.prewarm == nil, "no pre-warming thread")
 		// and it draws: the pipeline is made at the first frame
 		render.frame_begin(&r, {1, 0, 0, 1})

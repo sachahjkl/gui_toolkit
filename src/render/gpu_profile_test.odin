@@ -84,10 +84,11 @@ frame_stats_and_gpu_profile_on_offscreen_frames :: proc(t: ^testing.T) {
 
 @(test)
 profile_skips_cleanly_without_timestamp_feature :: proc(t: ^testing.T) {
-	when USE_VULKAN {
+	when HAS_VULKAN {
 		r: Renderer
 		if !init_offscreen(&r, {32, 32}, software = true) { testing.fail_now(t, "no software device") }
 		defer destroy(&r)
+		if !is_vulkan(&r) { return }
 		// Simulate a queue without timestamps: profiling must not issue invalid commands or drop the frame.
 		r.vk.can_timestamp = false
 		set_gpu_profile(&r, true)

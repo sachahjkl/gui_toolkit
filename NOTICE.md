@@ -26,7 +26,7 @@ RAD Debugger is MIT licensed:
 
 ## Slug (text drawn from outlines)
 
-`src/render/slug.bento` (and `src/render/slug.wgsl`, Direct3D 11's, with the HLSL naga writes from it) is derived from the reference shaders of the Slug algorithm by Eric Lengyel
+`src/render/slug.bento` is derived from the reference shaders of the Slug algorithm by Eric Lengyel
 (<https://github.com/EricLengyel/Slug>, commit `be3c13eb7d63f9e8aa5c583e42d92c374cb91d98`; the originals are kept,
 with their licenses and SHA-256, in `src/font/slug_ref/`): the coverage function, the root solvers and the dynamic dilation
 are his, adapted to this renderer's instances and transforms. The algorithm is described in "GPU-Centered Font
@@ -122,15 +122,17 @@ Shokado's MIT-licensed standard library (`std.sbc`), which is embedded in execut
 Shokado's math library is ported from musl (MIT) and its half-precision arithmetic from Berkeley SoftFloat (3-clause BSD); its
 COPYRIGHT file gives them.
 
-## The Direct3D 12 runtime (optional, shipped beside a Windows program)
+## The Direct3D 12 runtime (embedded in every Windows program)
 
-`tools/tk fetch_d3d12` puts the Agility SDK's `D3D12Core.dll` (NuGet `Microsoft.Direct3D.D3D12` 1.620.2) and WARP's
-`d3d10warp.dll` (NuGet `Microsoft.Direct3D.WARP` 1.0.23) beside a program, with each package's licence
-(`D3D12/LICENSE-Agility-SDK.txt`, `LICENSE-WARP.txt`). Passing `-debug` also fetches `d3d12SDKLayers.dll`, which is
-development-only and must not be shipped to end users.
+`tools/tk fetch_d3d12` fetches the Agility SDK's `D3D12Core.dll` (NuGet `Microsoft.Direct3D.D3D12` 1.620.2) and WARP's
+`d3d10warp.dll` (NuGet `Microsoft.Direct3D.WARP` 1.0.22) into the toolkit's build folder, with each package's licence
+(`D3D12/LICENSE-Agility-SDK.txt`, `LICENSE-WARP.txt`), and writes the zlib-compressed `D3D12/D3D12Core.dll.zlib` that every
+Windows program embeds (`src/render/d12_agility.odin`) and extracts to the user's cache on first start. Passing `-debug` also
+fetches `d3d12SDKLayers.dll`, which is development-only and must not be shipped to end users; `d3d10warp.dll` is only placed
+beside test binaries and never shipped.
 
 Both packages are governed by Microsoft Software License Terms, which carry end-user licence obligations: their
 "distributable code" can be shipped only with an application that adds significant primary functionality, the licence
 files must accompany the binaries, and end users must agree to terms that protect Microsoft and the code at least as
-much as Microsoft's terms.
+much as Microsoft's terms. A program ships the Agility SDK's licence (`LICENSE-Agility-SDK.txt`) with it.
 

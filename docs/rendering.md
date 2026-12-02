@@ -1,30 +1,43 @@
 # Rendering backends (`render` package)
 
-`render` draws the toolkit's frames on the GPU. Most things are instanced quads of one shader (`rect.wgsl`); Slug text, filters,
-mips and video have shaders of their own. It has two backends, chosen at build time:
+`render` draws the toolkit's frames on the GPU. Most things are instanced quads of one shader (`rect.bento`); Slug text, filters,
+mips and video have shaders of their own. It has two backends behind one interface:
 
 | Backend | `TOOLKIT_RENDER` | Systems | Files |
 |---|---|---|---|
-| Direct3D 11 | `d3d11` (default on Windows) | Windows | `render_d3d.odin`, `frame.odin`, `canvas.odin`, `slug_d3d.odin`, `video.odin`, `app_shader_d3d.odin`, `shaders_d3d.odin`, `damage_d3d.odin`, `dcomp.odin` |
-| Vulkan 1.3, our own | `vulkan` (the default on every non-Windows target) | Linux (Wayland and X11 windows), Windows (Win32 windows, opaque), offscreen renderers | `vk_*.odin` |
+| Direct3D 12 + Vulkan fallback | `auto` (default on Windows) | Windows (Direct3D 12 when SM 6.9 is available, else Vulkan at runtime) | `d12_*.odin`, `dcomp.odin`, `vk_*.odin` |
+| Direct3D 12 only | `d3d12` (Windows override) | Windows | `d12_*.odin`, `dcomp.odin` |
+| Vulkan 1.3 only | `vulkan` (only backend off Windows; Windows override) | Linux (Wayland and X11 windows), Windows (Win32 windows, opaque), offscreen renderers | `vk_*.odin` |
 
-On a non-Windows target `TOOLKIT_RENDER=d3d11` is ignored and the Vulkan backend is used: the Direct3D files are built behind
-`when USE_D3D11` (and `#+build windows`), so they contribute nothing to a Linux build. `USE_VULKAN` and `USE_D3D11` say which
-backend a program was compiled with.
+On a non-Windows target `TOOLKIT_RENDER=d3d12` and `auto` are ignored and the Vulkan backend is used: the Direct3D files are
+built behind `when HAS_D3D12` (and `#+build windows`), so they contribute nothing to a Linux build. `HAS_VULKAN` and
+`HAS_D3D12` say which backends are compiled in; `render.renderer_backend(&r)` and `render.backend_name(&r)` say which backend
+a renderer uses.
 
-The Vulkan backend is Linux's renderer, and Windows' with `-define:TOOLKIT_RENDER=vulkan`
-([src/md/infrastructure/gpu-backends.md](../src/md/infrastructure/gpu-backends.md)). It draws into offscreen renderers
+Direct3D 12 needs shader model 6.9. The program carries the Agility SDK's runtime compressed with `gt:flate`
+(`D3D12Core.dll.zlib`, embedded and pinned by the raw DLL's SHA-256): the first device of a process verifies an existing copy
+in `%LOCALAPPDATA%\gui_toolkit\d3d12\<sha256>\` by SHA-256 without decompressing, or decompresses and writes it once (flushed
+with `FlushFileBuffers` before closing), and loads it through `ID3D12SDKConfiguration1::CreateDeviceFactory`. No DLL stands
+beside the program. Adapter enumeration checks DXGI descriptions and `EnumOutputs(0)` before creating a device so sleeping
+Optimus discrete GPUs are not woken and display-driving GPUs are preferred over display-less iGPUs. If hardware Direct3D 12
+lacks shader model 6.9, `render.backend_choose()` switches to Vulkan at runtime when `render.vulkan_can_draw()` succeeds (and
+calls `platform.set_gdi_presents(true)` before the first window opens); if Vulkan is also unavailable, `init` fails with
+`Init_Error.Shader_Model` and a sentence that names the driver. `render.d3d12_runtime()` says which runtime made the device.
+Tests and CI put WARP 1.0.22 (`d3d10warp.dll`, fetched by `tk fetch_d3d12`) beside their executables; programs never ship it.
+
+The Vulkan backend is Linux's renderer, Windows' runtime fallback when Direct3D 12 lacks Shader Model 6.9, and Windows' sole
+renderer with `-define:TOOLKIT_RENDER=vulkan` ([src/md/infrastructure/gpu-backends.md](../src/md/infrastructure/gpu-backends.md)). It draws into offscreen renderers
 (`init_offscreen`) and into windows (`init`, `surface_init` for a second one: Wayland, X11, Win32):
 textures, layers, filters, Slug text, pictures, read-back, capture, partial redraw, video planes, application shaders, GPU times. A
 frame of a region is drawn alone, and its present names the region to the compositor where the device has
-`VK_KHR_incremental_present` (`present_regions_supported`, `present_rects_sent`). The 2D canvas is Direct3D 11's only. It needs a
+`VK_KHR_incremental_present` (`present_regions_supported`, `present_rects_sent`). The 2D canvas is Direct3D 12's only. It needs a
 Vulkan 1.3 device with `VK_KHR_push_descriptor`, dynamic rendering and synchronization2 (and `VK_KHR_swapchain` for a window);
-`software = true` asks for a software device (lavapipe). On Windows a Vulkan build opens its windows with their GDI
-surface (`platform.GDI_PRESENTS`): they are opaque, with no DirectComposition. `render.vulkan_can_draw(software)` says
-whether a device can draw, without making one, for a program that chooses its backend when it starts. Its shaders are SPIR-V that `tools/shaders` writes from the WGSL with naga
-(`render/shaders/*.spv`). `TOOLKIT_VULKAN_VALIDATION=1` turns on `VK_LAYER_KHRONOS_validation` with its synchronization checks
+`software = true` asks for a software device (lavapipe). On Windows, Vulkan windows keep their GDI
+surface (`platform.gdi_presents()` / `platform.set_gdi_presents(bool)`): they omit `WS_EX_NOREDIRECTIONBITMAP` and are opaque,
+with no DirectComposition. `render.vulkan_can_draw(software)` says whether a device can draw, without making one; `render.backend_choose(software)` probes Direct3D 12 and switches to Vulkan before the first window opens (`host.host_open` calls it automatically). Its shaders are SPIR-V that `tools/shaders` writes from the Bento sources with Shokado
+(`src/render/shaders/*.spv`; Direct3D 12's are the `*.dxil` beside them). `TOOLKIT_VULKAN_VALIDATION=1` turns on `VK_LAYER_KHRONOS_validation` with its synchronization checks
 (`=gpu` adds GPU-assisted validation); each message it says is logged as an error on the thread whose call made it, which fails a
-test.
+test. `TOOLKIT_FORCE_NO_SM69=1` forces Direct3D 12 shader model probes to report 6.8 to test runtime fallback to Vulkan.
 
 ## The neutral public API
 
@@ -68,8 +81,8 @@ if !render.init_window(&r, w, w.size) {
 | `No_Window` | a device exists but cannot draw into this window |
 | `Failed` | the device, its swap chain or its pipelines failed after the driver answered |
 
-`render.graphics_api()` names the API ("Vulkan", "Direct3D 11"). A machine without a driver never ends the process. On
-Direct3D 11 a window falls back to WARP, the software rasterizer, when no hardware device can be made. On Vulkan a machine with
+`render.graphics_api()` names the API ("Vulkan", "Direct3D 12"). A machine without a driver never ends the process. On
+Direct3D 12 a window falls back to WARP, the software rasterizer, when no hardware device can be made. On Vulkan a machine with
 no driver for its graphics card draws with lavapipe, Mesa's software device, which the package the sentence names installs. Why: [src/md/infrastructure/no-graphics.md](../src/md/infrastructure/no-graphics.md).
 `host.host_open` reports it by itself (getting-started.md).
 
@@ -94,11 +107,10 @@ window and the font are then made side by side); a program that asked earlier ke
 small window, `-o:speed`, Xvfb): the first frame shown 592 ms after the process started before, 205 ms after
 ([src/md/infrastructure/fast-start.md](../src/md/infrastructure/fast-start.md)).
 
-**The first frame on the CPU** (Linux). `init_window(..., cpu_first = true)` returns at once
+**The first frame on the CPU** (Linux; Windows on Direct3D 12). `init_window(..., cpu_first = true)` returns at once
 while the device made early is still being made: the renderer is in its CPU stage (`render.cpu_stage_active`). Its
 first frame is drawn on the CPU, with the shaders' formulas, and shown on the window: through the platform on Linux
-(`platform.show_pixels`: a `wl_shm` buffer on Wayland, `PutImage` on X11), through a WARP device's swap chain on the
-window's DirectComposition visual on Windows (GDI for a window without composition). A program with its own loop asks
+(`platform.show_pixels`: a `wl_shm` buffer on Wayland, `PutImage` on X11, a layered popup over the client area on Windows). A program with its own loop asks
 `render.cpu_stage_next(&r)` after each frame: `owed`, its next frame must come at once; `failed`, the device did not come. The next `frame_begin` ends the stage (`render.cpu_stage_end`, which a program may also
 call itself): it waits for the device, makes the surface and the pipelines, gives every texture and retained heap made
 meanwhile its GPU object in the same handle, and that frame is drawn on the GPU. If the device does not come, the frames
@@ -143,10 +155,10 @@ second when `Window.shown_again` changed.
 
 Everything else — `frame_begin` / `frame_submit` / `frame_end`, textures, pooled targets, capture
 (`src/render/capture.odin`), the blend space, `set_max_frame_latency`, resize, DPI — is the same call on every system; each
-dispatches to its backend behind `when USE_VULKAN`.
+dispatches to its backend through `HAS_VULKAN` / `HAS_D3D12` and `Renderer.backend`.
 
 `render.adapter_info(&r)` says what draws the frames, for a report of slowness: the adapter's `name`, the graphics `api`
-("Direct3D 11", "Vulkan"), and `software`, true for a software rasterizer (WARP on Windows: DXGI's vendor 0x1414 and device
+("Direct3D 12", "Vulkan"), and `software`, true for a software rasterizer (WARP on Windows: DXGI's vendor 0x1414 and device
 0x8C; lavapipe on Vulkan: a CPU device). It waits on nothing: Vulkan's names were read when the device was made,
 Direct3D's come from the device's adapter object. `render.adapter_description(&r)` writes both as one line for a log. The settings' Diagnostics page shows it ([prefs_page.md](prefs_page.md)).
 
@@ -198,13 +210,12 @@ window shows, and moves to it what was written during the rest. `render.resting`
 renderer is.
 
 The host does it by itself: a Shared none of whose windows has shown for `Shared.rest_after` (0: 30 s; negative: never)
-rests, and `host.host_show` wakes it ([getting-started.md](getting-started.md)). Linux only: elsewhere
+rests, and `host.host_show` wakes it ([getting-started.md](getting-started.md)). Linux on Vulkan and Windows on Direct3D 12 only: elsewhere
 `render.rest` answers false (`render.REST_SUPPORTED`). Why and how: [src/md/infrastructure/device-rest.md](../src/md/infrastructure/device-rest.md).
 
 ## A frame of any size
 
-A frame holds as many instances as the program draws. Direct3D 11 uploads them in pages, each under the device's largest
-buffer (128 MiB), and cuts a draw where a page ends; Vulkan writes them into the frame's ring.
+A frame holds as many instances as the program draws. Both backends write them into the frame's ring.
 The tables an instance indexes (transforms, clips, points, gradients) are bound whole: past the device's limit for a
 binding (`maxStorageBufferRange` on Vulkan) what is past it is not drawn, and the renderer says so once on
 standard error. A retained heap that would pass its limit refuses the picture. An error in a frame's commands loses that
@@ -281,11 +292,10 @@ region covers and the pixels of the whole frame, and whether a region is in effe
 
 ### How each backend presents a partial frame
 
-* **Direct3D 11 / DXGI** (`src/render/damage_d3d.odin`, `src/render/present.odin`): the swap chain uses `FLIP_SEQUENTIAL`
-  and presents through `IDXGISwapChain1::Present1`. A frame with a region composes into a **target kept across frames**.
-  Once a full frame has been presented (after creation, `ResizeBuffers` or `SetSourceSize`), a partial non-tearing frame
-  copies only its dirty rectangles into back buffer 0 and passes them in `DXGI_PRESENT_PARAMETERS.pDirtyRects`; DXGI
-  preserves the rest of the frame across buffers and passes the dirty region to DWM. A frame with no damage skips
+* **Direct3D 12 / DXGI** (`src/render/d12_window.odin`, `src/render/present.odin`): the swap chain uses `FLIP_SEQUENTIAL`
+  and presents through `IDXGISwapChain1::Present1`. A window draws into a **frame image kept across frames**; a partial
+  frame draws only its rectangles there. `frame_end` draws the frame image into the back buffer and passes the dirty
+  rectangles in `DXGI_PRESENT_PARAMETERS.pDirtyRects`; DWM composes only them. A frame with no damage skips
   `Present1` and the back-buffer copy. `render.present_damage_last(r)` reports the damage handed to (or skipped by) the
   last `frame_end`.
 * **Vulkan** (`src/render/vk_window.odin`): a window draws into a frame image of its own, kept across frames; a partial frame
@@ -298,15 +308,15 @@ region covers and the pixels of the whole frame, and whether a region is in effe
 
 `render.frame_stats(&r)` returns `render.Frame_Stats` for the last `frame_submit`: instance counts (`insts`, `insts_uploaded`, `slug_insts`, `opaque_insts`), polygon clip vertices (`clip_points`), draw batches and draw calls, and upload traffic in bytes (`inst_bytes`, `table_bytes`, `const_bytes`, `upload_bytes`).
 
-`render.gpu_timestamps_supported(&r)` reports whether the active device supports GPU timestamp queries (always true on Direct3D 11; true on Vulkan when the queue family's `timestampValidBits` is not 0). `render.set_gpu_profile(&r, true)` records timestamps per pass and `render.gpu_profile(&r)` returns the latest completed `Gpu_Profile`.
+`render.gpu_timestamps_supported(&r)` reports whether the active device supports GPU timestamp queries (true on Direct3D 12 once a device exists; true on Vulkan when the queue family's `timestampValidBits` is not 0). `render.set_gpu_profile(&r, true)` records timestamps per pass and `render.gpu_profile(&r)` returns the latest completed `Gpu_Profile`.
 
 `odin run tools/tk -- render_bench` renders fixed showcase and synthetic scenes headless at 1x and 2x and prints CPU time, instance counts, upload bytes, and per-pass GPU timestamps.
 
-**The depth pass.** Opaque plain shapes are drawn front to back with a depth test before the rest, so the GPU skips what they cover. A window uses it once its depth pipelines are made (by the device made early, or by a pre-warming thread after a new device); its first frames draw without it. An offscreen renderer uses it only after `render.set_depth_pass(&r, true)`: its pipelines are then compiled when it first draws. Direct3D 11 always uses it.
+**The depth pass.** Opaque plain shapes are drawn front to back with a depth test before the rest, so the GPU skips what they cover. A window uses it once its depth pipelines are made (by the device made early, or by a pre-warming thread after a new device); its first frames draw without it. An offscreen renderer uses it only after `render.set_depth_pass(&r, true)`: its pipelines are then compiled when it first draws.
 
 ## Adding another backend
 
-A new backend implements the `when USE_VULKAN` / `when USE_D3D11` set that `api.odin` dispatches
+A new backend implements the dispatch set in `api.odin` (`HAS_VULKAN` / `HAS_D3D12`, `Backend`)
 (`<prefix>_init`, `_init_offscreen`, `_set_blend_space`, `_frame_begin` / `_submit` / `_end`, the texture and heap
 procedures, `_recover`). The shared types and the backend-agnostic procedures in `render.odin`, `filter.odin`,
 `damage.odin`, `present.odin`, `capture.odin` do not change.

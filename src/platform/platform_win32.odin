@@ -44,6 +44,8 @@ Native_Window :: struct {
 	want_maximized: bool,           // set_placement asked for it: show_window shows the window maximized
 	dnd:            ^Dnd_State,     // drag and drop (dragdrop_win32.odin), made on first use
 	no_redirection: bool,           // made with WS_EX_NOREDIRECTIONBITMAP (open_window's transparent): GDI shows nothing in it
+	pixels:         win.HWND,       // show_pixels' layered popup (pixels_windows.odin), until the renderer's first present
+	pixels_surface: Pixels_Surface, // reusable DIBSection for show_pixels
 	pointers:       Pointer_State,  // fingers and pens (pointer_win32.odin)
 	trays:          [dynamic]^Tray, // icons of the notification area this window receives (tray_win32.odin)
 	notify:         Notify_State,   // the toasts it showed (notify_windows.odin)
@@ -126,15 +128,10 @@ can_hide_windows :: proc() -> bool { return true }
 
 // Open a window. `size` is in logical pixels (96 dpi): it is scaled by the DPI of the monitor the window lands on
 // and clamped to the monitor work area (CW_USEDEFAULT can pick a non-primary monitor with another DPI).
-// `transparent`: no GDI redirection surface, for a renderer that presents with alpha (render.init `transparent`). A Vulkan
-// build keeps it (GDI_PRESENTS): its windows are opaque.
+// `transparent`: no GDI redirection surface, for a renderer that presents with alpha (render.init `transparent`). When
+// gdi_presents() is true (Vulkan on Windows), the window keeps its GDI surface and is opaque.
 // `integrated_title`: the app draws the title bar (set_integrated_title); `size` is then the whole window's inside.
 // Returns nil when the system could not make the window.
-// Whether the renderer presents into the window's own surface rather than through DirectComposition: Vulkan does (its swap
-// chain is the window's; lavapipe's draws with GDI), so a window it draws keeps its GDI surface, and is opaque. The renderer
-// is chosen when the program is compiled (render.RENDER_BACKEND, the same define).
-GDI_PRESENTS :: #config(TOOLKIT_RENDER, "d3d11") == "vulkan"
-
 open_window :: proc(title: string, size: [2]int, user: rawptr = nil, on_frame: proc(user: rawptr) = nil, transparent := false, integrated_title := false) -> ^Window {
 	instance := window_class_register()
 
@@ -150,7 +147,7 @@ open_window :: proc(title: string, size: [2]int, user: rawptr = nil, on_frame: p
 	at_x, at_y := i32(win.CW_USEDEFAULT), i32(win.CW_USEDEFAULT)
 	if start := start_monitor_work_area(); start.right > start.left { at_x, at_y = start.left + WINDOW_START_OFFSET_PX, start.top + WINDOW_START_OFFSET_PX }
 	wtitle := win.utf8_to_wstring(title_shown(title), context.temp_allocator)
-	w.no_redirection = transparent && !GDI_PRESENTS
+	w.no_redirection = transparent && !gdi_presents()
 	w.hwnd = win.CreateWindowExW(w.no_redirection ? win.WS_EX_NOREDIRECTIONBITMAP : 0, win.L(WINDOW_CLASS_NAME), wtitle, win.WS_OVERLAPPEDWINDOW,
 		at_x, at_y, WINDOW_FIRST_WIDTH_PX, WINDOW_FIRST_HEIGHT_PX, nil, nil, instance, w)
 	if w.hwnd == nil {   // out of resources (USER handles, memory): no window
@@ -181,6 +178,7 @@ window_class_register :: proc() -> win.HINSTANCE {
 		}
 		win.RegisterClassExW(&wc)
 		native_shield_class_register(instance)
+		pixels_class_register(instance)
 	})
 	return win.HINSTANCE(win.GetModuleHandleW(nil))
 }
@@ -599,6 +597,7 @@ destroy_window :: proc(w: ^Window) {
 	pointer_state_destroy(&w.pointers)
 	a11y_detach(w)
 	native_shield_destroy(w)
+	drop_pixels(w)
 	if w.hwnd != nil {
 		win.SetWindowLongPtrW(w.hwnd, win.GWLP_USERDATA, 0)   // the window procedure no longer reaches w
 		win.DestroyWindow(w.hwnd)
@@ -708,11 +707,6 @@ frame_shown_held :: proc(w: ^Window) {}
 // (DwmGetCompositionTimingInfo, DXGI's frame statistics).
 vblank_ask :: proc(h: Surface_Handles) {}
 vblank_timing :: proc(h: Surface_Handles) -> (v: Vblank_Timing, ok: bool) { return }
-
-// Windows does not use render's CPU first-frame stage: Direct3D 11 ships precompiled shaders.
-show_pixels :: proc(w: ^Window, bgra: []u8, size: [2]int, opaque: bool) -> bool { return false }
-can_show_pixels :: proc(w: ^Window) -> bool { return false }
-drop_pixels :: proc(w: ^Window) {}
 
 // Request a repaint-free wake up (used by timers/animations when the loop is waiting).
 wake :: proc(w: ^Window) {
@@ -1179,6 +1173,7 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 			r := cast(^win.RECT)uintptr(lparam)
 			win.SetWindowPos(hwnd, nil, r.left, r.top, r.right - r.left, r.bottom - r.top, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
 		}
+		pixels_sync(w)            // keep CPU-stage popup aligned and clipped on DPI change (overlays included)
 		cursor_on_dpi_change(w)   // drawn cursors at the new monitor's size
 		return 0
 
@@ -1187,15 +1182,18 @@ window_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM,
 
 	case win.WM_MOVE:
 		native_shield_sync(w)
+		pixels_sync(w)
 
 	case win.WM_SHOWWINDOW:
 		native_shield_sync(w, wparam != 0)
+		pixels_sync(w, wparam != 0)
 
 	case win.WM_SIZE:
 		// only record the size: CS_HREDRAW|CS_VREDRAW invalidate the window, and WM_PAINT (which follows at once,
 		// also inside the live-resize loop) renders. Rendering here too meant two presents per resize step.
 		update_client_size(w)
 		native_shield_sync(w)
+		pixels_sync(w)
 		return 0
 
 	case win.WM_PAINT:

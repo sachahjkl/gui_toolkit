@@ -71,7 +71,7 @@ and build the program with `-define:FONT_BACKEND=native -define:FONT_NATIVE_LINK
 
 Built like Wren's `native/` workspace: exact versions and `Cargo.lock` (`--locked`), fat LTO, one codegen unit, the
 library's `rust_eh_personality` renamed so it links next to other Rust static libraries. The toolkit builds it itself
-(it already builds Rust: naga for the shaders), so any application of the toolkit gets the backend.
+(on Linux it already builds Rust), so any application of the toolkit gets the backend.
 
 ## Platforms
 
