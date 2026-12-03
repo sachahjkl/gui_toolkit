@@ -260,6 +260,11 @@ list_end :: proc() {
 // `tint`: the row's background when it is not the active or a marked row (a row that just came, a row in alert), in
 // place of the zebra's shade.
 list_row :: proc(st: ^List_State, i: int, label: string, selectable := true, tint: Maybe(Color) = nil) -> Signal {
+	return list_row_named(st, i, label, vlist_row_name(i), selectable, tint)
+}
+
+@(private)
+list_row_named :: proc(st: ^List_State, i: int, label, row_name: string, selectable := true, tint: Maybe(Color) = nil, allow_zebra := true, allow_double_activate := true) -> Signal {
 	s := gs()
 	if !st.virtual {
 		for len(st.building) <= i { append(&st.building, true) }
@@ -283,7 +288,7 @@ list_row :: proc(st: ^List_State, i: int, label: string, selectable := true, tin
 	// (and stay lit while the pointer is on a button of theirs)
 	if selectable { flags += {.Draw_Hot_Effects, .Hot_Within}; push_tags("list_row") }
 	// (the zebra goes by the row's index, a header's too: the stripes stay put while the rows scroll)
-	zebra := st.zebra && !lit && i & 1 == 1 && tint == nil
+	zebra := allow_zebra && st.zebra && !lit && i & 1 == 1 && tint == nil
 	if zebra { flags += {.Draw_Background}; push_tags("zebra") }
 	if tint != nil && !lit {
 		flags += {.Draw_Background}
@@ -291,7 +296,6 @@ list_row :: proc(st: ^List_State, i: int, label: string, selectable := true, tin
 		s.next_mod = m
 	}
 	if st.rules { flags += {.Draw_Side_Bottom}; push_tags("rule") }
-	row_name := vlist_row_name(i)
 	// Read before build_box, which takes the last build's children off the row: only in a build with a press.
 	pressed_empty := false
 	if selectable && s.pressed_key[.Left] != 0 {
@@ -326,7 +330,7 @@ list_row :: proc(st: ^List_State, i: int, label: string, selectable := true, tin
 		s.focus_key = st.key
 		s.focus_visible = false
 	}
-	if selectable && sig.double_clicked { st.activated = true }
+	if allow_double_activate && selectable && sig.double_clicked { st.activated = true }
 	if selectable {
 		a11y_default(b, {role = .List_Box_Option, name = label, selected = lit, position = i + 1})
 	} else {

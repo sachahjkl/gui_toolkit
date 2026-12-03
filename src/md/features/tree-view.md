@@ -75,11 +75,48 @@ or chooses a leaf. The second click of a double click does not toggle the branch
 The cursor follows its row by identity: when the rows change above it, `sel` moves with its row. vlist's cursor is an
 index, and a tree's rows move under it at each open.
 
+## Sticky parent rows
+
+While a tree scrolls, the open ancestor branches of the top visible row stay pinned at the top of the viewport, as in a
+code editor's explorer.
+
+- **On by default**: `Tree.no_sticky: bool` disables them, matching `List_State.no_typeahead` and
+  `File_Tree.no_system_drops`. Zero-initialized `Tree` and `File_Tree` values get sticky rows without caller changes.
+- **No per-frame O(N) work**: `parents` and `ends` are precomputed once in `tree_derive` when `rows_version` changes
+  (counted in `Tree.rows_derived`). On each frame, sticky slot `k` probes `scroll_y + stack_h` via `vlist_row_at`
+  (O(log n)) and walks `parents` to the direct child of slot `k - 1` (or the root for slot 0). Only open branches with
+  visible children (`ends[cand] > cand + 1`), scrolled strictly past the slot top and ending strictly below it, stick.
+- **Height cap**: at most `TREE_STICKY_MAX` (5) rows and at most `TREE_STICKY_VIEW_SHARE` (40 %) of the viewport
+  height, so deep nesting never consumes the tree viewport.
+- **Smooth push-up**: because every descendant's subtree ends no later than its ancestor's, only the bottom-most sticky
+  row can end before its slot bottom. Each sticky row sits inside a `.Clip` slot box; when the last row's subtree ends
+  above its slot bottom, its slot shrinks and shifts the row up by the overlap so it glides cleanly behind its parent
+  (or off the top at depth 0) without popping or overlapping the row above it.
+- **Visuals and layering**: the sticky container (`###tree_sticky`) is a `.Floating_Y` child of the tree's scroll box
+  at `fixed_y = view_off.y + border_inset`, so it inherits the scrollbar room, clips to the tree box, draws over scrolled
+  rows, wins hit-testing and `pointer_on`, and lets wheel events scroll the tree. Its ground is `box_under` of the
+  scroll box (opaque, matching a `well` sidebar or main page), separated from scrolled rows by a 1 px `border` bottom
+  hairline and a subtle non-clickable downward shadow fade from `drop_shadow` (zero in `no_shadow` finishes).
+- **Interaction**: clicking a sticky row's body selects it and scrolls to reveal that branch; clicking its chevron
+  collapses it and scrolls to reveal it; right-clicking opens its context menu; drag targets check the sticky band first
+  (`tree_drop_target`). Sticky rows skip duplicate accessibility nodes (`ignore = true`), inline rename fields, and
+  double-stepped chevron animations (`turn = 1`).
+- **Customization (`ui.tree_sticky`)**: `if sticky, has := ui.tree_sticky(&t); has { for i in sticky { ui.tree_row(&t, i, o) } }`
+  lets a program pass its own `Tree_Row_Options` or extra children through the same `tree_row` / `file_tree_row` call.
+  If a caller omits it, `file_tree_end` / `tree_end` builds the sticky stack with default row options automatically.
+- **Refused**: a per-frame scan over all rows; caching `Tree_Row_Options` from earlier builds (empty after a jump or
+  reveal); placing the sticky stack outside the scroll box (duplicates scrollbar room and clipping); collapsing a branch
+  when clicking a sticky row's label (confuses jumping to an ancestor with closing it).
+
 ## Reveal
 
 `tree_reveal(t, id)` selects a row and scrolls it into view once it is in the rows. The tree does not know a row's
 ancestors: the program opens them (`tree_set_open`) and its next rows hold the row. A reveal waits across versions
 until the row comes or another reveal replaces it.
+
+Keyboard moves (Up, Left, Right, Page Up, Home) and `tree_reveal` reserve top inset equal to the target row's sticky
+ancestor height (`min(ancestors, cap) * row_h`), because earlier branches always push up clear of later rows and only
+a row's own ancestors can cover it. `page_rows` subtracts the current sticky stack height.
 
 ## Accessibility
 

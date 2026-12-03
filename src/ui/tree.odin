@@ -43,6 +43,11 @@ TREE_HOVER_OPEN_MS :: 600
 @(private = "file") TREE_CHEVRON_RATE :: 30
 // The guides' ink: the border's at rest; the active branch's, the weak text's.
 @(private = "file") TREE_GUIDE_ALPHA :: 0.9
+// Sticky parent rows: at most this many levels, and never more than this share of the viewport height.
+TREE_STICKY_MAX :: 5
+TREE_STICKY_VIEW_SHARE :: 0.4
+@(private = "file") TREE_STICKY_SHADOW_PX :: 6
+@(private = "file") TREE_STICKY_SHADOW_ALPHA :: 0.22
 
 // One row shown: its identity (stable across changes: the selection, the open set and the cursor follow it), its
 // depth (0: the top level), its label, its icon (a glyph of the icon font, Lucide's; "": none) and whether it is a
@@ -68,6 +73,7 @@ Tree :: struct {
 	using vl:     Virtual_List,
 	open:         map[u64]struct{},   // the open branches, by identity
 	open_version: u64,                // moves with every change of `open`: the program makes its rows again
+	no_sticky:    bool,               // disable sticky parent rows pinned at the top of the viewport
 	highlight:    string,             // what the labels light where it matches, each word of it (not owned)
 	fuzzy:        bool,               // the labels light the letters a fuzzy match of `highlight` found (fuzzy_words)
 	// What the last call asked (read after the rows are built; the next call clears them):
@@ -96,6 +102,7 @@ Tree :: struct {
 	// What the rows give, made again on a new version:
 	rows:          []Tree_Row,        // this build's (the program's)
 	rows_version:  u64,
+	rows_derived:  int,               // builds that ran tree_derive (only when rows_version changes)
 	tree_ids:       [dynamic]u64,
 	tree_labels:    [dynamic]string,
 	parents:       [dynamic]i32,      // each row's parent row (-1: the top level)
@@ -117,6 +124,14 @@ Tree :: struct {
 	drag_icon:     string,
 	drag_tint:     Maybe(Color),
 	drag_count:    int,
+	// Sticky parent rows pinned at the top of the viewport this build:
+	sticky_rows:     [TREE_STICKY_MAX]int,
+	sticky_count:    int,
+	sticky_push:     f32,             // px the bottom-most sticky row is pushed up (0 ..< row height)
+	sticky_height:   f32,             // total visible height of the sticky stack (px)
+	sticky_built:    bool,
+	building_sticky: bool,
+	sticky_slot:     int,
 }
 
 tree_destroy :: proc(t: ^Tree) {
@@ -174,6 +189,13 @@ tree_drop_target :: proc(t: ^Tree, pos: Vec2) -> (row: int, over: bool) {
 	if b == nil || len(t.rows) == 0 { return -1, false }
 	r := b.rect
 	if pos.x < r.min.x || pos.x >= r.max.x || pos.y < r.min.y || pos.y >= r.max.y { return -1, false }
+	// Check the sticky ancestor stack before the scrolled rows hidden beneath it.
+	local_y := pos.y - (r.min.y + border_inset(b))
+	if t.sticky_count > 0 && local_y >= 0 && local_y < t.sticky_height {
+		h := max(tree_row_height(), 1)
+		slot := clamp(int(local_y / h), 0, t.sticky_count - 1)
+		return t.sticky_rows[slot], true
+	}
 	y := b.view_off.y + pos.y - r.min.y
 	if y >= vlist_total(&t.vl) { return -1, true }   // (under the last row: the top level)
 	i := vlist_row_at(&t.vl, y)
@@ -213,6 +235,103 @@ tree_derive :: proc(t: ^Tree, rows: []Tree_Row) {
 		append(&stack, i32(i))
 	}
 	for j in stack { t.ends[j] = i32(n) }
+	t.rows_derived += 1
+}
+
+// Maximum number of sticky parent rows allowed for this viewport and row height.
+@(private = "file")
+tree_sticky_cap :: proc(t: ^Tree, view_h, row_h: f32) -> int {
+	if t.no_sticky || view_h <= 0 || row_h <= 0 { return 0 }
+	return min(TREE_STICKY_MAX, int(math.floor(view_h * TREE_STICKY_VIEW_SHARE / row_h)))
+}
+
+// Number of ancestors of row `i`, capped at `limit` (strictly O(limit)).
+@(private = "file")
+tree_ancestor_count :: proc(t: ^Tree, i, limit: int) -> int {
+	count := 0
+	for p := int(t.parents[i]); p >= 0 && count < limit; p = int(t.parents[p]) { count += 1 }
+	return count
+}
+
+// Top inset reserved by sticky ancestors when revealing row `i`: earlier branches push up clear of `i`, so only
+// `i`'s own ancestors can sit above it.
+@(private = "file")
+tree_row_sticky_inset :: proc(t: ^Tree, i: int, view_h: f32) -> f32 {
+	if i < 0 || i >= len(t.rows) || i >= len(t.parents) { return 0 }
+	h := tree_row_height()
+	cap := tree_sticky_cap(t, view_h, h)
+	if cap <= 0 { return 0 }
+	return f32(tree_ancestor_count(t, i, cap)) * h
+}
+
+// Adjusts the scroll target so row `i` is never revealed behind its sticky ancestors.
+@(private = "file")
+tree_reveal_adjust :: proc(t: ^Tree, b: ^Box, i: int) {
+	if b == nil || i < 0 || i >= len(t.rows) { return }
+	view_h := b.size.y > 0 ? b.size.y : gs().window_size.y
+	top, height := vlist_row_extent(&t.vl, i)
+	inset := tree_row_sticky_inset(t, i, view_h)
+	target := b.view_target.y
+	if top < target + inset {
+		target = max(0, top - inset)
+	} else if top + height > target + view_h {
+		target = max(0, min(top + height - view_h, top - inset))
+	}
+	if target != b.view_target.y {
+		b.view_target.y = target
+		gs().anim_busy = true
+	}
+}
+
+// Computes the sticky ancestor stack for this build's scroll offset in O(cap * log n + depth), never scanning all rows.
+@(private = "file")
+tree_sticky_compute :: proc(t: ^Tree, b: ^Box) {
+	t.sticky_count, t.sticky_push, t.sticky_height = 0, 0, 0
+	t.sticky_built, t.building_sticky, t.sticky_slot = false, false, 0
+	n := len(t.rows)
+	if t.no_sticky || b == nil || n == 0 || b.size.y <= 0 || b.view_off.y <= 0 { return }
+	h := tree_row_height()
+	cap := tree_sticky_cap(t, b.size.y, h)
+	if cap <= 0 { return }
+	scroll_y := b.view_off.y
+	total := vlist_total(&t.vl)
+	stack_h: f32
+	for slot in 0 ..< cap {
+		probe_y := scroll_y + stack_h
+		if probe_y >= total { break }
+		r := vlist_row_at(&t.vl, probe_y)
+		if r < 0 || r >= n { break }
+		cand := r
+		if slot == 0 {
+			for t.parents[cand] >= 0 { cand = int(t.parents[cand]) }
+		} else {
+			want := t.sticky_rows[slot - 1]
+			for cand >= 0 && int(t.parents[cand]) != want { cand = int(t.parents[cand]) }
+		}
+		if cand < 0 || int(t.ends[cand]) <= cand + 1 { break }
+		cand_top, cand_h := vlist_row_extent(&t.vl, cand)
+		if cand_top >= probe_y { break }
+		cand_end_y := vlist_row_top(&t.vl, int(t.ends[cand]))
+		if cand_end_y <= probe_y { break }
+		t.sticky_rows[t.sticky_count] = cand
+		t.sticky_count += 1
+		stack_h += cand_h
+	}
+	if t.sticky_count > 0 {
+		last := t.sticky_rows[t.sticky_count - 1]
+		_, last_h := vlist_row_extent(&t.vl, last)
+		avail := vlist_row_top(&t.vl, int(t.ends[last])) - scroll_y
+		if avail < stack_h {
+			t.sticky_push = math.round(clamp(stack_h - avail, 0, last_h))
+		}
+		// Drop a bottom sticky row once push-up leaves less than a pixel visible so no zero-height slot builds.
+		if t.sticky_push >= last_h {
+			t.sticky_count -= 1
+			t.sticky_push = 0
+			stack_h -= last_h
+		}
+		t.sticky_height = max(0, stack_h - t.sticky_push)
+	}
 }
 
 // The row `id` in this build's rows (-1: none): a pass, only when the rows changed or a reveal waits.
@@ -305,12 +424,14 @@ tree_open :: proc(id: string, t: ^Tree, rows: []Tree_Row, version: u64) -> (show
 		}
 	}
 
+	was_revealing := t.reveal > 0
 	t.list.defer_selected_press = t.multi
 	a11y({role = .Tree, multiselectable = t.multi})
 	shown, ok = vlist_open(id, &t.vl, t.tree_ids[:], t.tree_labels[:], nil, version)
 	append(&s.tree_stack, t)
 	// (a right click on the list itself, under its rows: the tree's own menu; root drop outlines the tree)
-	if lb := parent_box(); lb != nil {
+	lb := parent_box()
+	if lb != nil {
 		if (t.dragging || t.drop_outside) && t.drop_over && t.drop_row < 0 {
 			lb.flags += {.Draw_Border}
 			lb.border, lb.target_border = color("accent"), color("accent")
@@ -358,6 +479,12 @@ tree_open :: proc(id: string, t: ^Tree, rows: []Tree_Row, version: u64) -> (show
 		if t.activated || t.space_pending { tree_act(t, t.sel) }
 	}
 
+	if was_revealing || t.reveal > 0 { tree_reveal_adjust(t, lb, t.sel) }
+	tree_sticky_compute(t, lb)
+	if lb != nil && lb.size.y > 0 && t.sticky_height > 0 {
+		t.page_rows = max(int((lb.size.y - t.sticky_height) / max(t.est, 1)), 1)
+	}
+
 	// the lit guide: the cursor's open branch, else its parent
 	t.active = -1
 	if t.sel >= 0 && t.sel < n {
@@ -368,10 +495,77 @@ tree_open :: proc(id: string, t: ^Tree, rows: []Tree_Row, version: u64) -> (show
 	return
 }
 
+// Optional pass inside `ui.tree` / `ui.file_tree` to customize sticky parent rows with the same `tree_row` /
+// `file_tree_row` options and trailing children:
+//   if sticky, has := ui.tree_sticky(&app.tree); has {
+//       for i in sticky { ui.tree_row(&app.tree, i, opts(app, i)) }
+//   }
+// When omitted, `ui.tree` and `ui.file_tree` build the sticky rows automatically with default options.
+@(deferred_out = tree_sticky_end)
+tree_sticky :: proc(t: ^Tree) -> (rows: []int, ok: bool) {
+	if t.sticky_count <= 0 || t.sticky_built { return nil, false }
+	lb := parent_box()
+	if lb == nil { return nil, false }
+	t.sticky_built = true
+	t.building_sticky = true
+	t.sticky_slot = 0
+	ground := box_under(lb)
+	if ground.a < 0.5 { bg := color("background"); ground = {bg.r, bg.g, bg.b, 1} }
+	next({
+		fixed_y = lb.view_off.y + border_inset(lb),
+		width = fill(), height = px(math.round(t.sticky_height)),
+		axis = .Y, bg = ground, border = color("border"),
+	})
+	box := build_box({.Draw_Background, .Draw_Side_Bottom, .Clip}, "###tree_sticky")
+	a11y_default(box, {ignore = true})
+	push_parent(box)
+	return t.sticky_rows[:t.sticky_count], true
+}
+
+@(private = "file")
+tree_sticky_shadow_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
+	top := (^Color)(user)^
+	bot := Color{top.r, top.g, top.b, 0}
+	draw.rect_corners(dc, b.rect, {top, bot, top, bot}, {})
+}
+
+@(private)
+tree_sticky_end :: proc(rows: []int, ok: bool) {
+	if !ok { return }
+	s := gs()
+	if len(s.tree_stack) == 0 { return }
+	t := s.tree_stack[len(s.tree_stack) - 1]
+	t.building_sticky = false
+	pop_parent()
+	lb := parent_box()
+	if lb == nil { return }
+	sc := color("drop_shadow")
+	if sc.a > 0.001 {
+		sh := math.round(TREE_STICKY_SHADOW_PX * scale())
+		next({
+			fixed_y = lb.view_off.y + border_inset(lb) + math.round(t.sticky_height),
+			width = fill(), height = px(sh),
+		})
+		sb := build_box({}, "###tree_sticky_shadow")
+		a11y_default(sb, {ignore = true})
+		c := new(Color, frame_allocator())
+		c^ = {sc.r, sc.g, sc.b, sc.a * TREE_STICKY_SHADOW_ALPHA}
+		sb.custom, sb.custom_user = tree_sticky_shadow_draw, c
+	}
+}
+
 @(private)
 tree_end :: proc(shown: Vlist_Rows, ok: bool) {
-	vlist_end(shown, ok)
 	s := gs()
+	if ok && len(s.tree_stack) > 0 {
+		t := s.tree_stack[len(s.tree_stack) - 1]
+		if !t.sticky_built && t.sticky_count > 0 {
+			if sticky, has := tree_sticky(t); has {
+				for i in sticky { tree_row(t, i) }
+			}
+		}
+	}
+	vlist_end(shown, ok)
 	if len(s.tree_stack) == 0 { return }
 	t := pop(&s.tree_stack)
 	if t.dragging && t.drag_count > 0 { tree_drag_preview(t) }
@@ -496,9 +690,25 @@ tree_row :: proc(t: ^Tree, i: int, o := Tree_Row_Options{}) -> Signal {
 	r := t.rows[i]
 	em := font_size()
 	h := tree_row_height()
+	sticky := t.building_sticky
+	slot_push: f32
+	if sticky {
+		slot := t.sticky_slot
+		t.sticky_slot += 1
+		if slot == t.sticky_count - 1 { slot_push = t.sticky_push }
+		vis_h := max(1, math.round(h - slot_push))
+		next({width = fill(), height = px(vis_h)})
+		slot_box := build_box({.Clip}, fmt.tprintf("###sticky_slot_%d", slot))
+		a11y_default(slot_box, {ignore = true})
+		push_parent(slot_box)
+	}
+	defer if sticky { pop_parent() }
+
 	open := r.branch && r.id in t.open
 	lit_drop := (t.dragging || t.drop_outside) && t.drop_over && t.drop_row >= 0 && t.drop_row == i
-	next({width = fill(), height = px(h), cross = .Center, radius = math.round(em * 0.2)})
+	row_mod := Style_Mod{width = fill(), height = px(h), cross = .Center, radius = math.round(em * 0.2)}
+	if sticky { row_mod.fixed_y = -slot_push }
+	next(row_mod)
 	if lit_drop {
 		// (the branch a drag would go in: accent tint and border so hovered drop targets read clearly)
 		m := s.next_mod
@@ -507,7 +717,12 @@ tree_row :: proc(t: ^Tree, i: int, o := Tree_Row_Options{}) -> Signal {
 		m.bg = draw.mix(color("background"), accent, 0.22)
 		s.next_mod = m
 	}
-	sig := list_row(&t.list, i, r.label)
+	sig: Signal
+	if sticky {
+		sig = list_row_named(&t.list, i, r.label, fmt.tprintf("###srow_%d", i), allow_zebra = false, allow_double_activate = false)
+	} else {
+		sig = list_row(&t.list, i, r.label)
+	}
 	b := sig.box
 	if lit_drop { b.flags += {.Draw_Background, .Draw_Border} }
 	selected := list_is_selected(&t.list, i)
@@ -521,7 +736,8 @@ tree_row :: proc(t: ^Tree, i: int, o := Tree_Row_Options{}) -> Signal {
 	d := new(Tree_Row_Draw, frame_allocator())
 	d^ = {
 		depth = r.depth, branch = r.branch, lit_level = lit_level,
-		turn = r.branch ? anim(key_from_u64(t.key, r.id ~ 0x7ee_c4e7), open ? 1 : 0, TREE_CHEVRON_RATE) : 0,
+		// Sticky rows are always open branches: avoid double-stepping the row's chevron animation in the same build.
+		turn = sticky ? 1 : (r.branch ? anim(key_from_u64(t.key, r.id ~ 0x7ee_c4e7), open ? 1 : 0, TREE_CHEVRON_RATE) : 0),
 		edge = math.round(em * TREE_EDGE_EM), indent = math.round(em * TREE_INDENT_EM), chevron = math.round(em * TREE_CHEVRON_EM),
 		arm = em * TREE_CHEVRON_ARM_EM, line = max(1, math.round(scale())),
 		guide = guide, guide_lit = guide_lit, ink = ink,
@@ -536,7 +752,7 @@ tree_row :: proc(t: ^Tree, i: int, o := Tree_Row_Options{}) -> Signal {
 			build_box({.Draw_Text, .No_Text_Trunc}, fmt.tprintf("%s###icon", r.icon))
 		}
 		if o.tag != "" { push_tags(o.tag) }
-		if t.renaming && r.id == t.rename_id {
+		if !sticky && t.renaming && r.id == t.rename_id {
 			next({width = fill(), height = px(h - 2 * max(1, math.round(scale())))})
 			res := line_edit("###rename", &t.rename_edit)
 			// (the keyboard taken, and taken back while it settles: a menu that closed gives it back to its opener late)
@@ -576,16 +792,28 @@ tree_row :: proc(t: ^Tree, i: int, o := Tree_Row_Options{}) -> Signal {
 	}
 	if label_box != nil && text_cut_under_mouse(label_box, r.label, label_box.text_pad) { table_cell_tip(sig, r.label) }
 
-	expanded: Maybe(bool)
-	if r.branch { expanded = open }
-	a11y_set(b, {role = .Tree_Item, name = r.label, level = r.depth + 1, position = int(t.places[i]),
-		set_size = int(t.parents[i] >= 0 ? t.kids[t.parents[i]] : t.roots), expanded = expanded, selected = selected})
+	if !sticky {
+		expanded: Maybe(bool)
+		if r.branch { expanded = open }
+		a11y_set(b, {role = .Tree_Item, name = r.label, level = r.depth + 1, position = int(t.places[i]),
+			set_size = int(t.parents[i] >= 0 ? t.kids[t.parents[i]] : t.roots), expanded = expanded, selected = selected})
+	}
 
 	if sig.clicked && sig.mods == {} && !t.drag_released {
 		if selected && t.multi && list_selected_count(&t.list) > 1 {
 			item_selection_click(&t.list.selection, list_rows(&t.list), i, {})
 		}
-		if !(r.branch && sig.second_click) { tree_act(t, i, sig.second_click) }
+		if sticky {
+			// Clicking a sticky row's chevron collapses it; clicking its label/body scrolls to reveal that branch.
+			chev_lo := b.rect.min.x + f32(r.depth) * d.indent
+			chev_hi := b.rect.min.x + d.edge + f32(r.depth) * d.indent + d.chevron
+			if s.mouse.x >= chev_lo && s.mouse.x < chev_hi {
+				tree_set_open(t, r.id, false)
+			}
+			t.reveal = LIST_REVEAL_FRAMES
+		} else if !(r.branch && sig.second_click) {
+			tree_act(t, i, sig.second_click)
+		}
 	}
 	if sig.right_clicked { t.menu, t.menu_at, t.menu_keyboard = i, mouse_pos(), false }
 	if sig.dragging && !t.dragging && !t.drag_spent && .Left in s.buttons_down {

@@ -252,6 +252,14 @@ file_tree :: proc(id: string, t: ^File_Tree) -> (shown: Vlist_Rows, ok: bool) {
 @(private = "file")
 file_tree_end :: proc(shown: Vlist_Rows, ok: bool) {
 	s := gs()
+	if ok && len(s.file_tree_stack) > 0 {
+		ft := s.file_tree_stack[len(s.file_tree_stack) - 1]
+		if !ft.sticky_built && ft.sticky_count > 0 {
+			if sticky, has := tree_sticky(&ft.tree); has {
+				for i in sticky { file_tree_row(ft, i) }
+			}
+		}
+	}
 	tree_end(shown, ok)
 	t := pop(&s.file_tree_stack)
 	file_tree_after(t)

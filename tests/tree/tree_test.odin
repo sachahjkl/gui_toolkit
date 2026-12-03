@@ -821,3 +821,349 @@ row_of :: proc(f: ^Files, label: string) -> int {
 	for r, i in f.t.file_rows { if r.label == label { return i } }
 	return -1
 }
+
+////////////////////////////////
+// Sticky parent rows
+
+@(private = "file")
+Sticky_App :: struct {
+	t:             ui.Tree,
+	nodes:         [dynamic]Node,
+	rows:          [dynamic]ui.Tree_Row,
+	version:       u64,
+	seen:          u64,
+	height_px:     f32,    // 0: fill window height
+	custom_sticky: bool,   // exercise explicit ui.tree_sticky customization
+	trailing:      string,
+	last_menu:     int,
+}
+
+@(private = "file")
+sticky_rows_make :: proc(app: ^Sticky_App) {
+	clear(&app.rows)
+	add :: proc(app: ^Sticky_App, parent: u64, depth: int) {
+		for n in app.nodes {
+			if n.parent != parent { continue }
+			append(&app.rows, ui.Tree_Row{id = n.id, depth = depth, label = n.label, branch = n.branch, icon = n.branch ? lucide.FOLDER : ""})
+			if n.branch && ui.tree_is_open(&app.t, n.id) { add(app, n.id, depth + 1) }
+		}
+	}
+	add(app, 0, 0)
+}
+
+@(private = "file")
+sticky_build :: proc(s: ^session.Session) {
+	app := (^Sticky_App)(s.user)
+	if app.version == 0 || app.seen != app.t.open_version {
+		sticky_rows_make(app)
+		app.version += 1
+		app.seen = app.t.open_version
+	}
+	h := app.height_px > 0 ? ui.px(app.height_px) : ui.fill()
+	ui.next({width = ui.px(PANEL_PX), height = h})
+	if shown, ok := ui.tree("###tree", &app.t, app.rows[:], app.version); ok {
+		for i in shown.first ..< shown.last {
+			ui.tree_row(&app.t, i, {trailing = app.trailing})
+		}
+		if app.custom_sticky {
+			if sticky, has := ui.tree_sticky(&app.t); has {
+				for i in sticky {
+					ui.tree_row(&app.t, i, {trailing = app.trailing})
+				}
+			}
+		}
+	}
+	if app.t.menu >= 0 { app.last_menu = app.t.menu }
+}
+
+@(private = "file")
+sticky_destroy :: proc(app: ^Sticky_App) {
+	ui.tree_destroy(&app.t)
+	delete(app.nodes)
+	delete(app.rows)
+}
+
+// Builds two top-level folders: root_a -> sub_a -> 30 leaves + 10 siblings of sub_a, then root_b -> 20 leaves.
+@(private = "file")
+sticky_seed_two_branches :: proc(app: ^Sticky_App) {
+	id: u64 = 1
+	next_id :: proc(id: ^u64) -> u64 { v := id^; id^ += 1; return v }
+	root_a := next_id(&id)
+	append(&app.nodes, Node{root_a, 0, "root_a", true})
+	sub_a := next_id(&id)
+	append(&app.nodes, Node{sub_a, root_a, "sub_a", true})
+	for k in 0 ..< 30 {
+		append(&app.nodes, Node{next_id(&id), sub_a, fmt.aprintf("leaf_%02d", k), false})
+	}
+	for k in 0 ..< 10 {
+		append(&app.nodes, Node{next_id(&id), root_a, fmt.aprintf("sib_%02d", k), false})
+	}
+	root_b := next_id(&id)
+	append(&app.nodes, Node{root_b, 0, "root_b", true})
+	for k in 0 ..< 20 {
+		append(&app.nodes, Node{next_id(&id), root_b, fmt.aprintf("b_%02d", k), false})
+	}
+	ui.tree_set_open(&app.t, root_a, true)
+	ui.tree_set_open(&app.t, sub_a, true)
+	ui.tree_set_open(&app.t, root_b, true)
+}
+
+@(private = "file")
+sticky_free_labels :: proc(app: ^Sticky_App) {
+	for n in app.nodes {
+		if strings.has_prefix(n.label, "leaf_") || strings.has_prefix(n.label, "sib_") || strings.has_prefix(n.label, "b_") || strings.has_prefix(n.label, "lvl_") {
+			delete(n.label)
+		}
+	}
+}
+
+@(test)
+sticky_rows_pin_ancestors_in_order_with_opaque_ground :: proc(t: ^testing.T) {
+	app: Sticky_App
+	app.last_menu = -1
+	defer { sticky_free_labels(&app); sticky_destroy(&app) }
+	sticky_seed_two_branches(&app)
+	s := session.start(t, {build = sticky_build, user = &app, size = {700, 500}})
+	session.frames(s, 3)
+
+	// At scroll_y = 0, no sticky rows are shown.
+	testing.expect_value(t, app.t.sticky_count, 0)
+	testing.expect(t, session.find(s, "tree_sticky") == nil)
+
+	list := session.get(s, "tree")
+	row_h := row_box(s, 0).size.y
+	testing.expect(t, row_h > 0)
+
+	// Scroll deep into sub_a's children: root_a (0) and sub_a (1) pin at the top in order.
+	ui.vlist_scroll_to(&app.t.vl, row_h * 10)
+	session.frames(s, 3)
+	testing.expect_value(t, app.t.sticky_count, 2)
+	testing.expect_value(t, app.t.sticky_rows[0], 0)
+	testing.expect_value(t, app.t.sticky_rows[1], 1)
+
+	sticky := session.get(s, "tree_sticky")
+	testing.expect(t, .Draw_Background in sticky.flags && sticky.bg.a >= 0.99, "sticky stack paints an opaque background")
+	testing.expect(t, .Draw_Side_Bottom in sticky.flags, "sticky stack draws a bottom hairline")
+	testing.expectf(t, abs(sticky.rect.min.y - list.rect.min.y) <= SLACK_PX, "sticky top %v vs list top %v", sticky.rect.min.y, list.rect.min.y)
+	testing.expectf(t, abs((sticky.rect.max.y - sticky.rect.min.y) - row_h * 2) <= SLACK_PX, "sticky height %v vs 2*row_h %v", sticky.rect.max.y - sticky.rect.min.y, row_h * 2)
+
+	s0 := session.get(s, "srow_0")
+	s1 := session.get(s, "srow_1")
+	testing.expectf(t, abs(s0.rect.min.y - list.rect.min.y) <= SLACK_PX, "slot 0 top %v", s0.rect.min.y)
+	testing.expectf(t, abs(s1.rect.min.y - (list.rect.min.y + row_h)) <= SLACK_PX, "slot 1 top %v", s1.rect.min.y)
+
+	// Drop target over a sticky ancestor resolves to that ancestor rather than the scrolled leaf behind it.
+	drop_row, drop_over := ui.tree_drop_target(&app.t, session.center(s1))
+	testing.expect(t, drop_over && drop_row == 1, "drop over sticky sub_a targets row 1")
+
+	// Select row 10 (hidden behind sticky slot 0 at scroll_y = 10*row_h) and verify rendered pixels are opaque:
+	// with sticky on, the pixel on the empty right side of srow_0 matches the background; with sticky off, row 10's
+	// selection fill is visible there.
+	ui.list_select(&app.t.list, 10)
+	app.t.reveal = 0   // keep scroll_y = 10*row_h so row 10 stays behind srow_0
+	session.frames(s, 3)
+	probe_x := int(s0.rect.max.x) - 24
+	probe_y := int((s0.rect.min.y + s0.rect.max.y) * 0.5)
+	bg_x := int(list.rect.max.x) + 40
+	img_sticky := session.capture(s)
+	px_sticky := session.pixel(img_sticky, probe_x, probe_y)
+	px_bg := session.pixel(img_sticky, bg_x, probe_y)
+	testing.expectf(t, session.near(px_sticky, px_bg, 4), "sticky background %v must opaquely hide selected row behind it (bg %v)", px_sticky, px_bg)
+
+	// Custom ui.tree_sticky pass passes trailing text through to sticky rows.
+	app.custom_sticky = true
+	app.trailing = "M"
+	session.frames(s, 2)
+	end0 := session.find(s, "trailing", within = session.get(s, "srow_0"))
+	testing.expect(t, end0 != nil && end0.text == "M", "custom tree_sticky renders caller trailing options")
+
+	// Disabling sticky via no_sticky hides the stack cleanly and exposes the selected row underneath.
+	app.t.no_sticky = true
+	session.frames(s, 3)
+	testing.expect_value(t, app.t.sticky_count, 0)
+	testing.expect(t, session.find(s, "tree_sticky") == nil)
+	img_plain := session.capture(s)
+	px_plain := session.pixel(img_plain, probe_x, probe_y)
+	testing.expectf(t, !session.near(px_plain, px_bg, 8), "with sticky off, selected row 10 shows at (%d, %d): %v vs bg %v", probe_x, probe_y, px_plain, px_bg)
+}
+
+@(test)
+sticky_row_pushes_up_smoothly_at_branch_end :: proc(t: ^testing.T) {
+	app: Sticky_App
+	defer { sticky_free_labels(&app); sticky_destroy(&app) }
+	sticky_seed_two_branches(&app)
+	s := session.start(t, {build = sticky_build, user = &app, size = {700, 500}})
+	session.frames(s, 3)
+
+	list := session.get(s, "tree")
+	row_h := row_box(s, 0).size.y
+	// sub_a is row 1 with 30 leaves (rows 2..31); sib_00 is row 32 (ends[1] == 32).
+	testing.expect_value(t, int(app.t.ends[1]), 32)
+
+	// At scroll_y = 30 * row_h, sib_00 sits right at viewport y = 2 * row_h (touching sub_a's bottom, no push yet).
+	ui.vlist_scroll_to(&app.t.vl, row_h * 30)
+	session.frames(s, 3)
+	testing.expect_value(t, app.t.sticky_count, 2)
+	testing.expectf(t, app.t.sticky_push <= SLACK_PX, "no push at exact touch: %v", app.t.sticky_push)
+
+	// At scroll_y = 30.5 * row_h, sub_a glides halfway up behind root_a while sib_00 meets sticky's bottom.
+	ui.vlist_scroll_to(&app.t.vl, row_h * 30.5)
+	session.frames(s, 3)
+	testing.expect_value(t, app.t.sticky_count, 2)
+	testing.expectf(t, abs(app.t.sticky_push - row_h * 0.5) <= SLACK_PX, "halfway push %v vs %v", app.t.sticky_push, row_h * 0.5)
+	sticky := session.get(s, "tree_sticky")
+	s0 := session.get(s, "srow_0")
+	slot1 := session.get(s, "sticky_slot_1")
+	sib := row_box(s, 32)
+	testing.expectf(t, abs(s0.rect.min.y - list.rect.min.y) <= SLACK_PX, "root_a stays pinned at top")
+	testing.expectf(t, abs(slot1.rect.min.y - s0.rect.max.y) <= SLACK_PX, "slot 1 clips cleanly under root_a")
+	testing.expectf(t, abs((slot1.rect.max.y - slot1.rect.min.y) - row_h * 0.5) <= SLACK_PX, "slot 1 visible height %v", slot1.rect.max.y - slot1.rect.min.y)
+	testing.expectf(t, abs(sib.rect.min.y - sticky.rect.max.y) <= SLACK_PX, "next sibling %v flush with sticky bottom %v", sib.rect.min.y, sticky.rect.max.y)
+
+	// At scroll_y = 31 * row_h, sub_a has glided completely off leaving only root_a sticky.
+	ui.vlist_scroll_to(&app.t.vl, row_h * 31)
+	session.frames(s, 3)
+	testing.expect_value(t, app.t.sticky_count, 1)
+	testing.expect_value(t, app.t.sticky_rows[0], 0)
+	testing.expectf(t, app.t.sticky_push <= SLACK_PX, "root_a not pushed yet: %v", app.t.sticky_push)
+}
+
+@(test)
+sticky_row_click_reveals_chevron_collapses_and_right_click_opens_menu :: proc(t: ^testing.T) {
+	app: Sticky_App
+	app.last_menu = -1
+	defer { sticky_free_labels(&app); sticky_destroy(&app) }
+	sticky_seed_two_branches(&app)
+	s := session.start(t, {build = sticky_build, user = &app, size = {700, 500}})
+	session.frames(s, 3)
+
+	row_h := row_box(s, 0).size.y
+	sub_id := app.rows[1].id
+
+	// Scroll deep into sub_a so root_a (0) and sub_a (1) are sticky.
+	ui.vlist_scroll_to(&app.t.vl, row_h * 14)
+	session.frames(s, 3)
+	testing.expect_value(t, app.t.sticky_count, 2)
+
+	// Right-click on sticky sub_a asks for its context menu.
+	session.click(s, "srow_1", .Right)
+	session.frames(s, 2)
+	testing.expect_value(t, app.last_menu, 1)
+
+	// Left-click on sticky sub_a's body selects and reveals it without collapsing it.
+	session.click(s, "srow_1")
+	session.frames(s, 20)
+	testing.expect(t, ui.tree_is_open(&app.t, sub_id), "body click keeps branch open")
+	testing.expect_value(t, app.t.sel, 1)
+	r1 := row_box(s, 1)
+	list := session.get(s, "tree")
+	testing.expect(t, r1 != nil && r1.rect.min.y >= list.rect.min.y - SLACK_PX && r1.rect.max.y <= list.rect.max.y + SLACK_PX, "clicked sticky branch scrolled into view")
+
+	// Scroll back down into sub_a, then click sub_a's chevron to collapse it.
+	ui.vlist_scroll_to(&app.t.vl, row_h * 14)
+	session.frames(s, 3)
+	s1 := session.get(s, "srow_1")
+	em := list.font_size
+	edge := f32(int(em * ui.TREE_EDGE_EM + 0.5))
+	indent := f32(int(em * ui.TREE_INDENT_EM + 0.5))
+	chevron := f32(int(em * ui.TREE_CHEVRON_EM + 0.5))
+	chev_pos := ui.Vec2{s1.rect.min.x + edge + indent + chevron * 0.5, (s1.rect.min.y + s1.rect.max.y) * 0.5}
+	session.click_at(s, chev_pos)
+	session.frames(s, 20)
+	testing.expect(t, !ui.tree_is_open(&app.t, sub_id), "chevron click collapses sticky branch")
+	testing.expect_value(t, app.t.sel, 1)
+	r1 = row_box(s, 1)
+	testing.expect(t, r1 != nil && r1.rect.min.y >= list.rect.min.y - SLACK_PX, "collapsed branch remains visible")
+}
+
+@(test)
+sticky_keyboard_up_and_reveal_stay_below_sticky_stack :: proc(t: ^testing.T) {
+	app: Sticky_App
+	defer { sticky_free_labels(&app); sticky_destroy(&app) }
+	sticky_seed_two_branches(&app)
+	s := session.start(t, {build = sticky_build, user = &app, size = {700, 500}})
+	session.frames(s, 3)
+
+	row_h := row_box(s, 0).size.y
+	// Scroll to row 15: sticky stack is [root_a (0), sub_a (1)] covering [0, 2*row_h]; row 17 sits right below it.
+	ui.vlist_scroll_to(&app.t.vl, row_h * 15)
+	session.frames(s, 3)
+	testing.expect_value(t, app.t.sticky_count, 2)
+
+	session.click(s, "lrow_17")
+	session.frames(s, 3)
+	testing.expect_value(t, app.t.sel, 17)
+
+	// Pressing Up moves to row 16 and scrolls so row 16 is below the sticky stack, never hidden behind it.
+	session.key(s, .Up)
+	session.frames(s, 20)
+	testing.expect_value(t, app.t.sel, 16)
+	sticky := session.get(s, "tree_sticky")
+	r16 := row_box(s, 16)
+	testing.expectf(t, r16 != nil && r16.rect.min.y >= sticky.rect.max.y - SLACK_PX, "row 16 top %v hidden behind sticky bottom %v", r16 != nil ? r16.rect.min.y : -1, sticky.rect.max.y)
+
+	// Jump to End, then tree_reveal row 10 (scrolling UP into depth 2): row 10 must land below the sticky stack.
+	session.key(s, .End)
+	session.frames(s, 20)
+	ui.tree_reveal(&app.t, app.rows[10].id)
+	session.frames(s, 25)
+	testing.expect_value(t, app.t.sel, 10)
+	sticky = session.get(s, "tree_sticky")
+	r10 := row_box(s, 10)
+	testing.expectf(t, r10 != nil && r10.rect.min.y >= sticky.rect.max.y - SLACK_PX, "revealed row 10 top %v hidden behind sticky bottom %v", r10 != nil ? r10.rect.min.y : -1, sticky.rect.max.y)
+}
+
+@(test)
+sticky_deep_nesting_respects_cap_and_view_share :: proc(t: ^testing.T) {
+	app: Sticky_App
+	defer { sticky_free_labels(&app); sticky_destroy(&app) }
+	// 10 nested open folders -> 40 leaves at depth 10.
+	parent: u64 = 0
+	for d in 0 ..< 10 {
+		id := u64(d + 1)
+		append(&app.nodes, Node{id, parent, fmt.aprintf("lvl_%d", d), true})
+		ui.tree_set_open(&app.t, id, true)
+		parent = id
+	}
+	for k in 0 ..< 40 {
+		append(&app.nodes, Node{u64(100 + k), parent, fmt.aprintf("leaf_%02d", k), false})
+	}
+	s := session.start(t, {build = sticky_build, user = &app, size = {700, 500}})
+	session.frames(s, 3)
+
+	row_h := row_box(s, 0).size.y
+	ui.vlist_scroll_to(&app.t.vl, row_h * 20)
+	session.frames(s, 3)
+	testing.expect_value(t, app.t.sticky_count, ui.TREE_STICKY_MAX)
+	for slot in 0 ..< ui.TREE_STICKY_MAX {
+		testing.expect_value(t, app.t.sticky_rows[slot], slot)
+	}
+
+	// Shrink the tree viewport to 6 rows tall: 40% share allows at most 2 sticky rows, never swallowing the viewport.
+	app.height_px = row_h * 6
+	session.frames(s, 3)
+	list := session.get(s, "tree")
+	testing.expectf(t, app.t.sticky_count == 2, "short viewport sticky_count=%d, want 2", app.t.sticky_count)
+	testing.expectf(t, app.t.sticky_height <= list.size.y * ui.TREE_STICKY_VIEW_SHARE + SLACK_PX, "sticky height %v exceeds 40%% of %v", app.t.sticky_height, list.size.y)
+}
+
+@(test)
+tree_derive_runs_once_per_rows_version_while_scrolling :: proc(t: ^testing.T) {
+	app: App
+	app.large = true
+	defer app_destroy(&app)
+	s := start(t, &app)
+	derived := app.t.rows_derived
+	testing.expect(t, derived >= 1)
+
+	row_h := row_box(s, 0).size.y
+	for pos in ([]f32{row_h * 10, row_h * 500, row_h * 50_000, row_h * 20_000, 0}) {
+		ui.vlist_scroll_to(&app.t.vl, pos)
+		session.frames(s, 3)
+	}
+	testing.expect_value(t, app.t.rows_derived, derived)
+
+	app.version += 1
+	session.frames(s, 2)
+	testing.expect_value(t, app.t.rows_derived, derived + 1)
+}

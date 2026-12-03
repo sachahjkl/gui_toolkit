@@ -41,6 +41,7 @@ if app.tree.menu >= 0 { menu_open(app.tree.menu_at) }
 - `version` 0 makes the derived arrays at every build (a pass over the rows): give a count.
 - `tree.multi = true`: several rows with Ctrl and Shift (`ui.list_selected_ids(&tree.list)`).
 - `tree.highlight`: what the labels light where it matches (a filter's words).
+- `tree.no_sticky = true`: disables sticky parent rows pinned at the top of the viewport (enabled by default).
 
 ## What the tree tells
 
@@ -65,11 +66,35 @@ drop from another program: `ui.tree_drop_target(&tree, pos)` gives the branch un
 Up, Down, Page Up, Page Down, Home, End and type-ahead are the list's (`ui.vlist`). Right opens a branch, then goes
 to its first child; Left closes it, then goes to the parent. Enter and Space open or close a branch and choose a leaf.
 
+## Sticky parent rows
+
+While a tree scrolls, the open ancestor branches of the top visible row stay pinned at the top of the viewport, capped
+at `TREE_STICKY_MAX` (5) rows and `TREE_STICKY_VIEW_SHARE` (40 %) of the viewport height. When the last child of a
+pinned branch scrolls out, its sticky row glides up cleanly behind its parent.
+
+- Clicking a sticky row selects it and scrolls to reveal that branch. Clicking its chevron collapses it. Right-clicking
+  opens its context menu.
+- Keyboard scrolling and `ui.tree_reveal` account for the sticky header height so the focused row is never hidden
+  underneath sticky rows.
+- Set `tree.no_sticky = true` to disable sticky parent rows on a tree.
+- By default, `ui.tree` and `ui.file_tree` build sticky rows automatically. To pass custom `Tree_Row_Options` or
+  extra trailing children on sticky rows, call `ui.tree_sticky` inside the tree block:
+
+```odin
+if shown, ok := ui.tree("###outline", &app.tree, app.rows[:], app.version); ok {
+	for i in shown.first ..< shown.last { ui.tree_row(&app.tree, i, opts(app, i)) }
+	if sticky, has := ui.tree_sticky(&app.tree); has {
+		for i in sticky { ui.tree_row(&app.tree, i, opts(app, i)) }
+	}
+}
+```
+
 ## Other calls
 
 - `ui.tree_set_open(&tree, id, open)`, `ui.tree_is_open(&tree, id)`.
-- `ui.tree_reveal(&tree, id)`: selects the row and brings it into view once it is in the rows (open its ancestors
-  first).
+- `ui.tree_reveal(&tree, id)`: selects the row and brings it into view below any sticky ancestors once it is in the
+  rows (open its ancestors first).
+- `ui.tree_sticky(&tree)`: optional pass inside `ui.tree` / `ui.file_tree` to customize sticky parent rows.
 - `ui.tree_row_height()`: one line, the person's density (a dense scope: a dense row).
 - `ui.tree_destroy(&tree)`.
 
