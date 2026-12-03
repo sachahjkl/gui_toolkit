@@ -37,6 +37,7 @@ DOCK_TAB_EM :: 2             // a stack's strip of tabs (em)
 DOCK_TAB_PAD_EM :: 0.8       // around a tab's title (em)
 DOCK_CLOSE_EM :: 1.3         // a tab's close button (em, square)
 DOCK_CLOSE_GLYPH_FRACTION :: 0.7   // its cross, of the text's size
+DOCK_TITLE_CLOSE_GAP_EM :: 0.2     // between a tab's words (or its "…") and its close button's box
 DOCK_MENU_EM :: 1.7          // the stack's menu button (em, square)
 DOCK_DRAG_EM :: 0.5          // a press on a tab that moves this far drags it (em)
 DOCK_MIN_EM :: PANE_MIN_EM   // the least a side of a split keeps (em)
@@ -382,7 +383,46 @@ dock_drop :: proc(d: ^Dock) {
 
 // Ctrl+Tab / Ctrl+Shift+Tab with the focus in a stack (one of its tabs, or in its panel): its next or previous panel.
 @(private)
-dock_keys :: proc(d: ^Dock) { _ = dock_take_ctrl_tab(d) }
+dock_keys :: proc(d: ^Dock) {
+	if dock_take_ctrl_tab(d) { return }
+	_ = dock_take_tab_keys(d)
+}
+
+// The usual keys of tabs, the focus in a stack (one of its tabs or its panel): Ctrl+Page Down / Page Up the next or the
+// previous panel (as Ctrl+Tab), Ctrl+Shift+Page Down / Page Up the panel shown moved along the strip, Alt+1..8 the
+// stack's first to eighth panel and Alt+9 its last (as a browser's).
+dock_take_tab_keys :: proc(d: ^Dock) -> bool {
+	leaf, on_tab := dock_focus_leaf(d)
+	if leaf == DOCK_NONE { return false }
+	n := dock_tab_count(d, leaf)
+	if n < 2 { return false }
+	switch {
+	case key_press(.Page_Down, {.Ctrl}): dock_cycle(d, leaf, true, on_tab); return true
+	case key_press(.Page_Up, {.Ctrl}):   dock_cycle(d, leaf, false, on_tab); return true
+	}
+	tabs := dock_tabs(d, leaf)
+	active := d.nodes[leaf].active
+	at := 0
+	for t, k in tabs { if t == active { at = k } }
+	switch {
+	case key_press(.Page_Down, {.Ctrl, .Shift}):
+		if at + 1 < n { dock_move(d, active, {place = .Tab, node = leaf, index = at + 2}) }
+		return true
+	case key_press(.Page_Up, {.Ctrl, .Shift}):
+		if at > 0 { dock_move(d, active, {place = .Tab, node = leaf, index = at - 1}) }
+		return true
+	}
+	for k in platform.Key.N1 ..= platform.Key.N9 {
+		if !key_press(k, {.Alt}) { continue }
+		to := k == .N9 ? n - 1 : int(k) - int(platform.Key.N1)
+		if to < n {
+			dock_activate(d, tabs[to])
+			if on_tab { set_focus(dock_tab_key(d, leaf, tabs[to])) }
+		}
+		return true
+	}
+	return false
+}
 
 // Ctrl+Tab / Ctrl+Shift+Tab of this frame for the dock when the focus is in one of its stacks: the stack's next or previous
 // panel, the key taken. For an app whose own shortcuts use Ctrl+Tab: called before them, the dock has it first where it has
@@ -594,7 +634,8 @@ dock_build_tab :: proc(d: ^Dock, leaf: i32, p: u32, i, n: int) {
 			words := fmt.tprintf("%s###dock_title", title)
 			next({width = tab_title_width(words, 0, 0), height = pct(1), text_pad = 0})
 			build_box({.Draw_Text}, words)
-			spacer(px(math.round(DOCK_TAB_PAD_EM * em)))
+			// (with a close button after the words, a small gap: its box has room around its cross already)
+			spacer(px(math.round((d.opts.close_buttons && closable ? DOCK_TITLE_CLOSE_GAP_EM : DOCK_TAB_PAD_EM) * em)))
 			if !active { pop_tags() }
 		}
 		if d.opts.close_buttons && closable {

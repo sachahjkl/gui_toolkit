@@ -62,6 +62,7 @@ key_word :: proc(k: Key, english: bool) -> string {
 	case .Comma:        return ","
 	case .Period:       return "."
 	case .Slash:        return "/"
+	case .Grave:        return "`"
 	case .Minus:        return "-"
 	case .Equal:        return "="
 	case .Num_Add:      return "Num +"

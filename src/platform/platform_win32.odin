@@ -970,6 +970,7 @@ key_from_vk :: proc(vk: win.WPARAM) -> Key {
 	case win.VK_OEM_COMMA:  return .Comma
 	case win.VK_OEM_PERIOD: return .Period
 	case win.VK_OEM_2:      return .Slash
+	case win.VK_OEM_3:      return .Grave
 	case win.VK_OEM_MINUS:  return .Minus
 	case win.VK_OEM_PLUS:   return .Equal
 	case win.VK_SHIFT:   return .Shift

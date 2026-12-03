@@ -32,6 +32,7 @@ key_from_keysym :: proc(sym: Xkb_Keysym) -> Key {
 	case 0x02c:  return .Comma
 	case 0x02e:  return .Period
 	case 0x02f:  return .Slash
+	case 0x060:  return .Grave
 	case 0x02d:  return .Minus
 	case 0x03d:  return .Equal
 	case 0xffe1, 0xffe2: return .Shift        // Shift_L / Shift_R

@@ -762,6 +762,7 @@ key_of :: proc(key, code: string) -> platform.Key {
 		case ',': return .Comma
 		case '.': return .Period
 		case '/': return .Slash
+		case '`': return .Grave
 		case '-': return .Minus
 		case '=': return .Equal
 		case '+': return .Num_Add

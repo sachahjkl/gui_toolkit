@@ -128,7 +128,7 @@ modes :: proc(v: ^View) -> Modes { return v.source.modes != nil ? v.source.modes
 // The keys whose character comes as a Text event, with the keyboard's layout.
 key_printable :: proc(k: platform.Key) -> bool {
 	#partial switch k {
-	case .A ..= .Z, .N0 ..= .N9, .Space, .Comma, .Period, .Slash, .Minus, .Equal, .Num_Add, .Num_Subtract: return true
+	case .A ..= .Z, .N0 ..= .N9, .Space, .Comma, .Period, .Slash, .Grave, .Minus, .Equal, .Num_Add, .Num_Subtract: return true
 	}
 	return false
 }

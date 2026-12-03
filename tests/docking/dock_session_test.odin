@@ -506,3 +506,47 @@ a_panel_goes_to_a_window_of_its_own_and_comes_back :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	testing.expect(t, ui.dock_has(&app.dock, 2), "the window closed: back in the dock")
 }
+
+// The usual keys of tabs, the focus in a panel's content (an editor's text): Ctrl+Page Down / Up the next and the
+// previous panel, Ctrl+Shift+Page Down / Up the panel moved along the strip, Alt+1 the first, Alt+9 the last.
+@(test)
+the_usual_tab_keys_from_a_panel_s_content :: proc(t: ^testing.T) {
+	app: App
+	defer ui.dock_destroy(&app.dock)
+	ui.dock_init(&app.dock)
+	testing.expect(t, ui.dock_parse(&app.dock, "dock1 x0.500([*a,b,d] [*c])", id_of, nil))
+	s := session.start(t, {build = build, user = &app, no_renderer = true})
+	session.frames(s, 2)
+	session.click(s, "content")   // (a label: the focus goes nowhere; the stack's tab takes it)
+	session.click(s, "dock_tab_1")
+	session.key(s, .Page_Down, {.Ctrl})
+	testing.expect(t, ui.dock_shown(&app.dock, 2), "Ctrl+Page Down: the next panel")
+	session.key(s, .Page_Down, {.Ctrl})
+	testing.expect(t, ui.dock_shown(&app.dock, 4), "Ctrl+Page Down: the one after")
+	session.key(s, .Page_Up, {.Ctrl})
+	testing.expect(t, ui.dock_shown(&app.dock, 2), "Ctrl+Page Up: the previous panel")
+	session.key(s, .N9, {.Alt})
+	testing.expect(t, ui.dock_shown(&app.dock, 4), "Alt+9: the last panel")
+	session.key(s, .N1, {.Alt})
+	testing.expect(t, ui.dock_shown(&app.dock, 1), "Alt+1: the first panel")
+	session.key(s, .Page_Down, {.Ctrl, .Shift})
+	testing.expect_value(t, layout(&app), "dock1 x0.500([b,*a,d] [*c])")
+	session.key(s, .Page_Up, {.Ctrl, .Shift})
+	testing.expect_value(t, layout(&app), "dock1 x0.500([*a,b,d] [*c])")
+	// a tab's close button follows its words (or their "…") at a small gap, not a tab's pad: its box has room around its
+	// cross already
+	tab_box := session.get(s, "dock_tab_1")
+	title, close: ^ui.Box
+	for b := tab_box.first; b != nil; b = b.next {
+		for c := b.first; c != nil; c = c.next {
+			if c.key == ui.key_from_string(b.key, "###dock_title") { title = c }
+			if c.key == ui.key_from_string(b.key, "###dock_close") { close = c }
+		}
+	}
+	testing.expect(t, title != nil && close != nil, "the tab's words and its close button")
+	if title != nil && close != nil {
+		gap := close.rect.min.x - title.rect.max.x
+		want := f32(int(ui.DOCK_TITLE_CLOSE_GAP_EM * app.dock.metrics.em + 0.5))
+		testing.expectf(t, abs(gap - want) <= 1, "a gap of %v between the words and the close button, not %v", want, gap)
+	}
+}

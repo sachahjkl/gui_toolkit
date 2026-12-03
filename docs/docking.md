@@ -139,7 +139,9 @@ with its panel.
   space; floating); Float or Dock back; move the tab left or right; Close.
 - **The keyboard**: tabs are Tab stops; Left / Right / Home / End show another tab of the strip (and take the focus to it),
   Ctrl+Shift+Left / Right move the tab along the strip, Ctrl+Tab / Ctrl+Shift+Tab (the focus in a stack: a tab or its
-  panel) show the stack's next or previous panel. An app whose own shortcuts take Ctrl+Tab (a browser's next tab) calls
+  panel) show the stack's next or previous panel. From anywhere in a stack, the usual keys of tabs too
+  (`dock_take_tab_keys`): Ctrl+Page Down / Page Up the next or the previous panel, Ctrl+Shift+Page Down / Page Up the
+  panel shown moved along the strip, Alt+1 to Alt+8 the stack's first to eighth panel, Alt+9 its last. An app whose own shortcuts take Ctrl+Tab (a browser's next tab) calls
   `dock_take_ctrl_tab(d)` before them: the dock has it where it has the focus (`dock_focus_leaf`, `dock_cycle`).
 
 ### Accessibility

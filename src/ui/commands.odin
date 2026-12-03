@@ -232,7 +232,7 @@ command_window_typing_keys :: proc(commands: []Command, allocator := context.tem
 command_key_types_text :: proc(c: Chord) -> bool {
 	if c.mods - {.Shift} != {} { return false }
 	#partial switch c.key {
-	case .A ..= .Z, .N0 ..= .N9, .Space, .Backspace, .Comma, .Period, .Slash, .Minus, .Equal, .Num_Add, .Num_Subtract:
+	case .A ..= .Z, .N0 ..= .N9, .Space, .Backspace, .Comma, .Period, .Slash, .Grave, .Minus, .Equal, .Num_Add, .Num_Subtract:
 		return true
 	}
 	return false

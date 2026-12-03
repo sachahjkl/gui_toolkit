@@ -262,6 +262,7 @@ Key :: enum u8 {
 	Escape, Return, Tab, Space, Backspace, Delete, Insert,
 	Left, Right, Up, Down, Home, End, Page_Up, Page_Down,
 	Comma, Period, Slash, Minus, Equal,
+	Grave,                      // ` (the key left of 1 on a US layout: a terminal panel's usual key)
 	Shift, Ctrl, Alt,
 	Menu,                       // the context-menu (application) key
 	Num_Add, Num_Subtract,      // keypad + and - (keypad digits arrive as N0..N9)

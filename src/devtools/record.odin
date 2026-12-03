@@ -300,6 +300,7 @@ key_name :: proc(k: platform.Key) -> string {
 	case .Comma: return ","
 	case .Period: return "."
 	case .Slash: return "/"
+	case .Grave: return "`"
 	case .Minus: return "-"
 	case .Equal: return "="
 	}
