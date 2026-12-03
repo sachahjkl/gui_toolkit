@@ -5,16 +5,20 @@ package ui
 // search, or LMDB on the interface thread.
 //
 //   ui.palette_files_add(&app.palette, &app.files, {dirs = true})
-//   ui.palette_files_set(&app.files, idx, project_root)
+//   ui.palette_files_root(&app.files, &app.ui, folder, {frecency_dir = ui.palette_files_frecency_dir()})   // when the folder changes
 //   // when palette_chosen returns c.source == &app.files.source:
 //   ui.palette_files_opened(&app.ui, app.files.index, c.id)
+//
+// palette_files_root opens and closes the index itself; palette_files_set gives one the caller owns.
 
 import "base:runtime"
 import "core:strings"
+import "core:sync"
 import filesearch "../filesearch"
 import "../fsx"
 import i18n "../i18n"
 import lucide "../lucide"
+import "../platform"
 
 // Default maximum results returned per palette query.
 PALETTE_FILES_LIMIT_DEFAULT :: 50
@@ -32,11 +36,49 @@ Palette_Files_Options :: struct {
 
 // Reusable '/' palette source backed by a filesearch.Index. Keep at a stable address while registered with the palette.
 Palette_Files :: struct {
-	source: Palette_Source,
-	index:  filesearch.Index,
-	root:   string, // owned (runtime.heap_allocator)
-	dirs:   bool,
-	limit:  int,
+	source:   Palette_Source,
+	index:    filesearch.Index,
+	root:     string, // owned (runtime.heap_allocator)
+	dirs:     bool,
+	limit:    int,
+	// palette_files_root's index (read them; palette_files_root and palette_files_set write them)
+	owned:    bool,   // `index` was opened here: it is closed here
+	opening:  bool,   // an index for `root` opens on a chore
+	scanning: bool,   // its first scan had not ended when it came (a search answers from what is scanned so far)
+	scanned:  int,    // the files its scan had read when it came
+	serial:   u64,    // the last root asked: an answer for an older one is closed, not taken
+	link:     ^Palette_Files_Link,
+}
+
+// Where the suite keeps its one frecency store, under the user's data folder: a file opened in one program ranks higher in
+// every other (src/md/features/file-search.md).
+PALETTE_FILES_FRECENCY_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + "filesearch"
+
+// What palette_files_root opens.
+Palette_Files_Root_Options :: struct {
+	frecency_dir: string, // the LMDB folder ("": no frecency; palette_files_frecency_dir(): the suite's)
+	watch:        bool,   // keep the index true with a watcher of the folder
+	allow_home:   bool,   // the root may be the user's home folder
+	wait_ms:      int,    // on the chore, wait up to this for the first scan before the index is given (0: at once)
+}
+
+// The source's side of its open jobs: a job that ends after the source changed root or was destroyed finds it here
+// (pf nil: destroyed). Counted: freed by the last of the source and its jobs, on any thread.
+@(private)
+Palette_Files_Link :: struct {
+	pf:   ^Palette_Files,
+	refs: int,
+}
+
+@(private = "file")
+Palette_Files_Root_Job :: struct {
+	link:     ^Palette_Files_Link,
+	serial:   u64,
+	root:     string,
+	options:  Palette_Files_Root_Options, // (frecency_dir owned)
+	index:    filesearch.Index,
+	scanning: bool,
+	scanned:  int,
 }
 
 @(private = "file")
@@ -84,11 +126,111 @@ palette_files_add :: proc(p: ^Command_Palette, pf: ^Palette_Files, o := Palette_
 // palette queries the new index immediately.
 palette_files_set :: proc(pf: ^Palette_Files, index: filesearch.Index, root := "") {
 	a := runtime.heap_allocator()
-	if pf.index == index && pf.root == root { return }
+	if !pf.owned && !pf.opening && pf.index == index && pf.root == root { return }
+	// (an index palette_files_root opened, or one still opening for it, gives way to the caller's)
+	palette_files_let_go(pf)
 	delete(pf.root, a)
 	pf.root = root != "" ? strings.clone(root, a) : ""
 	pf.index = index
 	pf.source.version += 1
+}
+
+// The index of `root`, opened by the source itself on a chore and closed by it: when the folder changes, when root is
+// "" (no index: the source answers nothing), at palette_files_destroy. The same root again does nothing. Until the new
+// index comes, the source answers nothing: never the old folder's files. Call it on the interface's thread of `s`.
+// Without GT_FILESEARCH it does nothing.
+palette_files_root :: proc(pf: ^Palette_Files, s: ^State, root: string, o := Palette_Files_Root_Options{}) {
+	if !filesearch.available() { return }
+	if pf.root == root && (pf.opening || (pf.owned && pf.index != 0)) { return }
+	a := runtime.heap_allocator()
+	palette_files_let_go(pf)
+	delete(pf.root, a)
+	pf.root = root != "" ? strings.clone(root, a) : ""
+	pf.source.version += 1
+	if root == "" { return }
+	if pf.link == nil {
+		pf.link = new(Palette_Files_Link, a)
+		pf.link^ = {pf = pf, refs = 1}
+	}
+	pf.opening = true
+	sync.atomic_add(&pf.link.refs, 1)
+	j := new(Palette_Files_Root_Job, a)
+	j^ = {link = pf.link, serial = pf.serial, root = strings.clone(root, a), options = o}
+	j.options.frecency_dir = o.frecency_dir != "" ? strings.clone(o.frecency_dir, a) : ""
+	task(s, palette_files_root_work, palette_files_root_done, j, palette_files_root_lost)
+}
+
+// The suite's frecency folder (PALETTE_FILES_FRECENCY_FOLDER under the user's data folder; temporary memory). "": none.
+palette_files_frecency_dir :: proc() -> string {
+	return platform.user_dir(.Data, PALETTE_FILES_FRECENCY_FOLDER, context.temp_allocator)
+}
+
+// The source lets its index go: an owned one is closed on a chore, one still opening is dropped when it comes (the
+// serial moves on). A caller's index (palette_files_set) is left to the caller.
+@(private = "file")
+palette_files_let_go :: proc(pf: ^Palette_Files) {
+	pf.serial += 1
+	if pf.owned && pf.index != 0 { palette_files_close_later(pf.index) }
+	pf.index, pf.owned, pf.opening, pf.scanning, pf.scanned = 0, false, false, false, 0
+}
+
+// filesearch.close stops a watcher and frees the index: on a chore, else (the chores stopping) here.
+@(private = "file")
+palette_files_close_later :: proc(index: filesearch.Index) {
+	if index == 0 { return }
+	if !chore_add(proc(d: rawptr) { filesearch.close(filesearch.Index(uintptr(d))) }, rawptr(uintptr(index))) {
+		filesearch.close(index)
+	}
+}
+
+@(private = "file")
+palette_files_link_release :: proc(link: ^Palette_Files_Link) {
+	if sync.atomic_sub(&link.refs, 1) == 1 { free(link, runtime.heap_allocator()) }
+}
+
+@(private = "file")
+palette_files_root_work :: proc(d: rawptr) {
+	j := (^Palette_Files_Root_Job)(d)
+	idx, err := filesearch.open({root = j.root, frecency_dir = j.options.frecency_dir, watch = j.options.watch, allow_home = j.options.allow_home})
+	if err != .None || idx == 0 { return }
+	j.index = idx
+	ready := j.options.wait_ms > 0 && filesearch.wait_ready(idx, j.options.wait_ms)
+	st := filesearch.state(idx)
+	j.scanning, j.scanned = !ready && st.scanning, st.scanned
+}
+
+// (the interface's thread)
+@(private = "file")
+palette_files_root_done :: proc(d: rawptr, _: u64) {
+	j := (^Palette_Files_Root_Job)(d)
+	pf := j.link.pf
+	if pf == nil || j.serial != pf.serial {
+		// (the source was destroyed, or it was asked another root meanwhile: this index is no one's)
+		palette_files_close_later(j.index)
+	} else {
+		pf.index, pf.owned, pf.opening = j.index, j.index != 0, false
+		pf.scanning, pf.scanned = j.scanning, j.scanned
+		pf.source.version += 1
+	}
+	j.index = 0
+	palette_files_root_free(j)
+}
+
+// (the State went before the answer: any thread; the source is not touched, it may be gone)
+@(private = "file")
+palette_files_root_lost :: proc(d: rawptr) {
+	j := (^Palette_Files_Root_Job)(d)
+	if j.index != 0 { filesearch.close(j.index) }
+	palette_files_root_free(j)
+}
+
+@(private = "file")
+palette_files_root_free :: proc(j: ^Palette_Files_Root_Job) {
+	a := runtime.heap_allocator()
+	palette_files_link_release(j.link)
+	delete(j.root, a)
+	delete(j.options.frecency_dir, a)
+	free(j, a)
 }
 
 // Records a chosen file path in the index's LMDB frecency store on a background chore so the interface thread never
@@ -101,8 +243,14 @@ palette_files_opened :: proc(s: ^State, index: filesearch.Index, path: string) {
 	task(s, palette_files_open_work, nil, j, palette_files_open_free)
 }
 
-// Frees memory owned by `pf` (does not close `pf.index`, which belongs to the caller).
+// Frees what `pf` owns: the index palette_files_root opened (closed), an index still opening (closed when it comes). An
+// index given by palette_files_set is the caller's: not closed.
 palette_files_destroy :: proc(pf: ^Palette_Files) {
+	palette_files_let_go(pf)
+	if pf.link != nil {
+		pf.link.pf = nil
+		palette_files_link_release(pf.link)
+	}
 	delete(pf.root, runtime.heap_allocator())
 	pf^ = {}
 }

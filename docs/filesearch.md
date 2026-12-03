@@ -39,7 +39,26 @@ if err == .None {
 
 `ui.palette_files_add(&p, &pf, o)` registers a `filesearch.Index` as a searching `/` (`Palette_Prefix.Paths`) source
 on `ui.Command_Palette` (`Palette_Files_Options`, `PALETTE_FILES_LIMIT_DEFAULT`). Both search and frecency updates
-(`ui.palette_files_opened`) run on background chores so the interface thread never touches disk or LMDB. Update the
-active index with `ui.palette_files_set(&pf, idx, root)` and free owned state with `ui.palette_files_destroy(&pf)`.
+(`ui.palette_files_opened`) run on background chores so the interface thread never touches disk or LMDB.
+
+The index of a folder, opened and closed by the source:
+
+```odin
+ui.palette_files_add(&app.palette, &app.files)
+// each time the program's folder changes ("": none), on the interface's thread
+ui.palette_files_root(&app.files, &app.ui, folder, {frecency_dir = ui.palette_files_frecency_dir(), watch = true})
+// at the end: closes the index it opened
+ui.palette_files_destroy(&app.files)
+```
+
+- `ui.palette_files_root(&pf, s, root, o)` opens `root`'s index on a chore (`Palette_Files_Root_Options`: `frecency_dir`,
+  `watch`, `allow_home`, `wait_ms` for the first scan on the chore). A new root closes the old index on a chore; an
+  answer for an older root, or for a source destroyed meanwhile, is closed and never taken. The same root again does
+  nothing; `""` closes the index. Read `pf.index`, `pf.opening`, `pf.scanning` and `pf.scanned` to show its state or to
+  search the same index yourself.
+- `ui.palette_files_frecency_dir()` is the suite's frecency folder (`PALETTE_FILES_FRECENCY_FOLDER` under the user's
+  data folder): a file opened in one program ranks higher in the others.
+- `ui.palette_files_set(&pf, idx, root)` gives an index the caller opened and closes itself.
+- `ui.palette_files_destroy(&pf)` frees what the source owns and closes the index `palette_files_root` opened.
 
 Design and platform measurements: [src/md/features/file-search.md](../src/md/features/file-search.md).

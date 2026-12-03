@@ -41,6 +41,12 @@ Written ourselves, the same would be months for less: the rule is an established
 - **One frecency for the person, not one per program.** The LMDB database lives in the vendor's data folder
   (`<data>/FromentSoftware/filesearch`), shared: a file opened in classeur comes first in the launcher. LMDB is made
   for several processes reading and writing one database.
+- **The palette source owns the index of a folder** (`ui.palette_files_root`): it opens it on a chore when the folder
+  changes, closes the old one on a chore, and closes it at its destroy. Each program had written this life again
+  (classeur's `deep_find.odin`); plume needed it too. The hard case is an answer that comes late: a folder asked
+  after it, or the source destroyed meanwhile. Each ask moves a serial; a job holds a counted link to the source, which
+  the destroy cuts; a late answer is closed, never taken. Until the new index comes, the source answers nothing, never
+  the old folder's files. `palette_files_set` stays for a caller that shares its own index (a search of its own on it).
 - **A program says what it opened** (`note_opened`): fff cannot see a file open in another program, and the system's
   "recent files" are a different list on each system.
 
