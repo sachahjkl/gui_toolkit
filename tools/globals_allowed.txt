@@ -531,6 +531,10 @@ toolbox/notices.odin TOOLKIT_NOTICES const  # the toolkit's works and their lice
 toolbox/notices.odin TOOLKIT_CRATE_LICENCES const  # the crates without a licence file and the toolkit's copies of theirs, a table
 toolbox/notices.odin ACCESSKIT_LICENCE_FILES const  # AccessKit's licence files in the toolkit, a table
 toolbox/notices.odin ALLOC_STDLIB_LICENCE_FILES const  # alloc-stdlib's licence file in the toolkit, a table
+toolbox/notices.odin FFF_LICENCE_FILES const  # fff's licence file in the toolkit, a table
+toolbox/notices.odin HEED_LICENCE_FILES const  # heed's licence file in the toolkit, a table
+toolbox/notices.odin LMDB_LICENCE_FILES const  # lmdb-master-sys's and LMDB's licence files in the toolkit, a table
+toolbox/notices.odin GLIDESORT_LICENCE_FILES const  # glidesort's licence file in the toolkit, a table
 toolbox/notices.odin NOTICES_TARGETS const  # the targets whose crates the notices give, a table
 toolbox/notices.odin WEAK_COPYLEFT const  # the licences whose crates are listed with their source, a table
 toolbox/tool.odin running_program process  # the tool whose command runs (one dispatch per process)
