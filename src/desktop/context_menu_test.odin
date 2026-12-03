@@ -62,6 +62,10 @@ context_menu_prunes_verbs_empty_submenus_and_separators :: proc(t: ^testing.T) {
 	}
 }
 
+// Ends a run whose on_ready never comes, as the session's default bound does (docs/testing.md, "Barriers, never sleeps").
+@(private = "file")
+CONTEXT_MENU_READY_BOUND :: 60 * time.Second
+
 @(test)
 context_menu_worker_lifecycle :: proc(t: ^testing.T) {
 	State :: struct {
@@ -73,7 +77,6 @@ context_menu_worker_lifecycle :: proc(t: ^testing.T) {
 	}
 	st: State
 	m: Context_Menu
-	defer context_menu_destroy(&m)
 
 	serial := context_menu_query(&m, {paths = {"/nonexistent/sample.txt"}}, proc(user: rawptr, serial: u64, items: []Context_Item) {
 		st := (^State)(user)
@@ -86,18 +89,25 @@ context_menu_worker_lifecycle :: proc(t: ^testing.T) {
 	}, &st)
 	testing.expect(t, serial > 0, "query returns positive serial")
 
-	deadline := time.tick_add(time.tick_now(), 2 * time.Second)
+	// A barrier, not a latency check: the first query of a process loads the system shell, whose time no code bounds
+	// (it passed 2 s on a loaded CI runner). The bound only ends a run where on_ready never comes.
+	start := time.tick_now()
 	sync.lock(&st.lock)
-	for !st.got && time.tick_diff(time.tick_now(), deadline) > 0 {
-		_ = sync.cond_wait_with_timeout(&st.done, &st.lock, 50 * time.Millisecond)
+	for !st.got && time.tick_since(start) < CONTEXT_MENU_READY_BOUND {
+		_ = sync.cond_wait_with_timeout(&st.done, &st.lock, CONTEXT_MENU_READY_BOUND - time.tick_since(start))
 	}
-	got, got_serial, items := st.got, st.serial, st.items
 	sync.unlock(&st.lock)
 
-	defer context_items_destroy(items, runtime.heap_allocator())
-	testing.expect(t, got, "worker called on_ready")
-	testing.expect_value(t, got_serial, serial)
 	context_menu_clear(&m)
+	// Join the worker before reading: an on_ready that comes after the bound then writes before the read, and its
+	// items are freed, not leaked.
+	context_menu_destroy(&m)
+	sync.lock(&st.lock)
+	got, got_serial, items := st.got, st.serial, st.items
+	sync.unlock(&st.lock)
+	defer context_items_destroy(items, runtime.heap_allocator())
+	testing.expectf(t, got, "worker called on_ready within %v", CONTEXT_MENU_READY_BOUND)
+	testing.expect_value(t, got_serial, serial)
 }
 
 @(test)
