@@ -5,6 +5,20 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.377.0] - 2026-12-03 19:01
+
+### Added
+- **`syntax`: Lex and formula**: `.lex` files are coloured as Lex (its reserved words, `//` comments) and `.fm` files as
+formula (its keywords and types, nested `/* */` comments); `guess` knows both. A block comment inside a block comment now
+ends at its own close in Odin and formula (`Language.block_nests`).
+
+### Changed
+- **`term`: a grid resized fast stays still**: the grid is anchored at its box's top left (past `Style.pad`), not centered,
+and keeps its columns and rows while the box moves; once the box has rested for `REST_MS` (150 ms) it takes the new size
+once, and the source is told it once. A shell resized fast no longer shakes nor folds its lines at each frame.
+The whole box, the band past the cells included, is painted with the screen's own background, not `Style.background`.
+`ZOOM_REST_MS` is now `REST_MS`: it covers the zoom and the box.
+
 ## [0.376.0] - 2026-12-03 16:33
 
 ### Added
@@ -5547,6 +5561,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.377.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.377.0
 [0.376.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.376.0
 [0.375.1]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.375.1
 [0.375.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.375.0
