@@ -62,6 +62,14 @@ native_parts_per_option :: proc(t: ^testing.T) {
 	}
 	// (the defines stay the program's: the features give theirs as before)
 	testing.expect(t, slice.equal(feature_defines(p.features, .Linux, ""), []string{"-define:TOOLKIT_DEVTOOLS=true"}))
+	// (libghostty-vt is Zig's: no program's Rust library carries it)
+	p.features += {.Vt}
+	for target in ([]runtime.Odin_OS_Type{.Windows, .Linux, .Darwin}) {
+		testing.expectf(t, slice.equal(native_parts(p, target), []string{"vt"}), "%v: vt", target)
+	}
+	p.native_carried = false
+	testing.expect(t, slice.equal(native_parts(p, .Linux), []string{"text", "mermaid", "vt"}))
+	testing.expect(t, slice.equal(feature_defines(p.features, .Windows, ""), []string{"-define:TOOLKIT_DEVTOOLS=true", "-define:GT_VT=true"}))
 }
 
 // The options add their steps, and only theirs.
@@ -153,6 +161,10 @@ linker_flag_per_system :: proc(t: ^testing.T) {
 	testing.expect_value(t, linker_flag(p, .Windows, "build", true), "-extra-linker-flags:" + WINDOWS_STATIC_VCRUNTIME + " " + WINDOWS_FORCE_MULTIPLE)
 	testing.expect_value(t, linker_flag(p, .Linux, "build", false), LINUX_LINK_FLAG)   // (Linux allows them already)
 	p.link.force_multiple = false
+	// (libghostty-vt carries Zig's compiler_rt: the same builtins as Rust's, taken once)
+	p.features += {.Vt}
+	testing.expect_value(t, linker_flag(p, .Windows, "build", true), "-extra-linker-flags:" + WINDOWS_STATIC_VCRUNTIME + " " + WINDOWS_FORCE_MULTIPLE)
+	p.features -= {.Vt}
 
 	// (on this system, the build's line has that one flag and no other)
 	o := sample_options()

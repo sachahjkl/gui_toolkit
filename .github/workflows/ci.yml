@@ -2,9 +2,9 @@ name: CI
 
 # Parallel CI pipeline:
 #   build          CHANGELOG fragments, docs, shaders (Shokado), parallel -o:minimal Windows examples, timelines, console launcher
-#   windows-prep   restores or builds Windows native lib (-profile:ci), emoji font, and D3D12+WARP runtime (saves caches before tests)
+#   windows-prep   restores or builds Windows native lib (-profile:ci), libghostty-vt, emoji font, and D3D12+WARP runtime (saves caches before tests)
 #   windows-tests  4 balanced shards of tools/run_tests on Windows WARP 1.0.22 (Direct3D 12)
-#   linux-nix      builds and pushes .#odin, .#shokado, .#native, .#test-fonts, and devShell to cache.froment.software + nix flake check
+#   linux-nix      builds and pushes .#odin, .#shokado, .#native (with libghostty-vt), .#test-fonts, and devShell to cache.froment.software + nix flake check
 #   linux-checks   parallel odin check (Linux, Windows, wasm32, tools, apps), shaders, docs, parallel -o:minimal examples, cross-target checks
 #   linux-tests    4 balanced shards of tools/run_tests on Linux lavapipe under Vulkan validation
 #   linux-desktop  virtual desktop tests (X11, RandR, Wayland) under Vulkan validation
@@ -113,9 +113,9 @@ jobs:
   # Prepares and saves the Windows native library (-profile:ci, no fat LTO), emoji font, and D3D12+WARP runtime once
   # before the sharded test matrix runs. Warm runs hit all three caches in ~15 seconds without installing Odin.
   windows-prep:
-    name: Windows prep (native lib, emoji, D3D12)
+    name: Windows prep (native lib, libghostty-vt, emoji, D3D12)
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
 
@@ -127,6 +127,16 @@ jobs:
             build/native/gt_native.lib
             build/native/STAMP
           key: native-windows-ci-v2-${{ hashFiles('native/**') }}
+
+      # (libghostty-vt, tests/vt's: Zig and Ghostty pinned in tools/tk/native_vt.odin)
+      - name: Restore libghostty-vt cache
+        id: cache-vt
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/native/ghostty-vt-static.lib
+            build/native/VT_STAMP
+          key: vt-windows-v1-${{ hashFiles('tools/tk/native_vt.odin') }}
 
       - name: Restore emoji font cache
         id: cache-emoji
@@ -146,11 +156,11 @@ jobs:
           key: d3d12-windows-debug-v1-${{ hashFiles('tools/tk/d3d12_runtime.odin') }}
 
       - name: Setup Odin and MSVC (on cache miss)
-        if: steps.cache-native.outputs.cache-hit != 'true' || steps.cache-emoji.outputs.cache-hit != 'true' || steps.cache-d3d12.outputs.cache-hit != 'true'
+        if: steps.cache-native.outputs.cache-hit != 'true' || steps.cache-vt.outputs.cache-hit != 'true' || steps.cache-emoji.outputs.cache-hit != 'true' || steps.cache-d3d12.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-odin
 
       - name: Build tools/tk (on cache miss)
-        if: steps.cache-native.outputs.cache-hit != 'true' || steps.cache-emoji.outputs.cache-hit != 'true' || steps.cache-d3d12.outputs.cache-hit != 'true'
+        if: steps.cache-native.outputs.cache-hit != 'true' || steps.cache-vt.outputs.cache-hit != 'true' || steps.cache-emoji.outputs.cache-hit != 'true' || steps.cache-d3d12.outputs.cache-hit != 'true'
         shell: pwsh
         timeout-minutes: 3
         run: New-Item -ItemType Directory -Force build | Out-Null; odin build tools/tk -vet -out:build/tk.exe
@@ -199,6 +209,22 @@ jobs:
             build/native/STAMP
           key: native-windows-ci-v2-${{ hashFiles('native/**') }}
 
+      # (the release's gt-vt archive when there is one, else Zig builds it)
+      - name: libghostty-vt (on cache miss)
+        if: steps.cache-vt.outputs.cache-hit != 'true'
+        shell: pwsh
+        timeout-minutes: 15
+        run: ./build/tk.exe build_native -features:vt
+
+      - name: Save libghostty-vt cache
+        if: steps.cache-vt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/native/ghostty-vt-static.lib
+            build/native/VT_STAMP
+          key: vt-windows-v1-${{ hashFiles('tools/tk/native_vt.odin') }}
+
   tests:
     name: Tests (WARP shard ${{ matrix.shard }}/4)
     needs: [windows-prep]
@@ -220,6 +246,14 @@ jobs:
             build/native/gt_native.lib
             build/native/STAMP
           key: native-windows-ci-v2-${{ hashFiles('native/**') }}
+
+      - name: Restore libghostty-vt cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/native/ghostty-vt-static.lib
+            build/native/VT_STAMP
+          key: vt-windows-v1-${{ hashFiles('tools/tk/native_vt.odin') }}
 
       - name: Restore emoji font cache
         uses: actions/cache/restore@v6
@@ -362,6 +396,7 @@ jobs:
             export VK_DRIVER_FILES="$TOOLKIT_TEST_LAVAPIPE"
             odin build tools/tk -out:build/tk
             ./build/tk build_native
+            ./build/tk build_native -features:vt
             odin run tools/run_tests -vet -out:build/run_tests -- -shard:${{ matrix.shard }}/4 -jobs:4
           '
 

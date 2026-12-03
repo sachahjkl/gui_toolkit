@@ -74,7 +74,7 @@
     # The toolkit's one native static library (native/gt: text, mermaid, webp, pdf, filesearch, jpeg) as its own derivation.
     # Source is restricted to ./native via lib.fileset so Odin, shader, doc, or tool edits never invalidate this build.
     # Downstream flakes importing gui_toolkit reuse $out/lib/libgt_native.a straight from cache.froment.software.
-    native = pkgs.stdenv.mkDerivation {
+    nativeRust = pkgs.stdenv.mkDerivation {
       pname = "gt-native";
       version = "0.1.0";
       src = lib.fileset.toSource {
@@ -117,6 +117,87 @@
         } | sha256sum | awk '{print $1}' > $out/lib/STAMP
         runHook postInstall
       '';
+    };
+
+    # Zig, as tools/tk/native_vt.odin fetches it: its release by version and SHA-256 (nixpkgs 26.05 has no Zig 0.17).
+    # A static binary: nothing to patch.
+    zig = pkgs.stdenvNoCC.mkDerivation {
+      pname = "zig";
+      version = "0.17.0";
+      src = pkgs.fetchurl {
+        url = "https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz";
+        sha256 = "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026";
+      };
+      dontConfigure = true;
+      dontBuild = true;
+      dontFixup = true;
+      installPhase = ''
+        mkdir -p $out/lib/zig $out/bin
+        cp -r . $out/lib/zig
+        ln -s $out/lib/zig/zig $out/bin/zig
+      '';
+    };
+
+    # Ghostty's terminal emulation (libghostty-vt, gt:vt), as tools/tk/native_vt.odin builds it: the commit of its tag
+    # vt-1.0.0, ReleaseFast, for the target Odin links with. Its VT_STAMP is the one tk writes (VT_STAMP there).
+    ghosttyCommit = "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec";
+    ghosttySrc = pkgs.fetchFromGitHub {
+      owner = "ghostty-org";
+      repo = "ghostty";
+      rev = ghosttyCommit;
+      hash = "sha256-XHatB+PU7Os1/inapleBdUThGCAGhRnqT0o0EWpNa3s=";
+    };
+    # The packages of its build.zig.zon, fetched once (a fixed output): its build makes no request.
+    ghosttyDeps = pkgs.stdenvNoCC.mkDerivation {
+      name = "ghostty-vt-1.0.0-zig-packages";
+      src = ghosttySrc;
+      nativeBuildInputs = [zig];
+      dontConfigure = true;
+      dontFixup = true;
+      SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+      buildPhase = ''
+        export HOME="$TMPDIR"
+        export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-cache"
+        zig build --fetch=all
+      '';
+      installPhase = ''
+        cp -r "$ZIG_GLOBAL_CACHE_DIR/p" $out
+      '';
+      outputHashMode = "recursive";
+      outputHashAlgo = "sha256";
+      outputHash = "sha256-FCYhIMDe9KNa1Qz2iZ5cfK1U+QwDGt6DdP1Wa3DpiEI=";
+    };
+    vt = pkgs.stdenvNoCC.mkDerivation {
+      pname = "libghostty-vt";
+      version = "1.0.0";
+      src = ghosttySrc;
+      nativeBuildInputs = [zig];
+      dontConfigure = true;
+      dontFixup = true;
+      buildPhase = ''
+        runHook preBuild
+        export HOME="$TMPDIR"
+        # the fetched packages as Zig's own cache has them
+        export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-cache"
+        mkdir -p "$ZIG_GLOBAL_CACHE_DIR"
+        cp -r ${ghosttyDeps} "$ZIG_GLOBAL_CACHE_DIR/p"
+        chmod -R u+w "$ZIG_GLOBAL_CACHE_DIR"
+        zig build -Demit-lib-vt=true -Doptimize=ReleaseFast -Dtarget=x86_64-linux-gnu
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        install -Dm644 "$(find zig-out/lib -name libghostty-vt.a | head -1)" $out/lib/libghostty-vt.a
+        echo "ghostty ${ghosttyCommit} zig 0.17.0 x86_64-linux-gnu ReleaseFast" > $out/lib/VT_STAMP
+        runHook postInstall
+      '';
+    };
+
+    # What GT_NATIVE_PREBUILT names: the Rust library and libghostty-vt side by side in lib/, each with its stamp (STAMP,
+    # VT_STAMP). Two derivations: a change of one builds only that one.
+    native = pkgs.symlinkJoin {
+      name = "gt-native-0.1.0";
+      paths = [nativeRust vt];
     };
 
     # What the examples and the tests open with dlopen.
@@ -164,7 +245,8 @@
     };
   in {
     packages.${system} = {
-      inherit odin shokado native;
+      inherit odin shokado native zig vt;
+      native-rust = nativeRust;
       # the fonts the tests find, whatever the machine has (CI: FONTCONFIG_FILE=$(nix build .#test-fonts ...)): the text and
       # the color glyphs' tests look for these
       test-fonts = pkgs.makeFontsConf {fontDirectories = with pkgs; [dejavu_fonts noto-fonts-color-emoji];};

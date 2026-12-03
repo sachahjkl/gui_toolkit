@@ -118,12 +118,14 @@ build_app :: proc(root, app: string, debug: bool, devtools := false, minimal := 
 	return build_program(root, "apps", app, debug, devtools, app_exe(app), minimal = minimal)
 }
 
-// Prepares prerequisites shared across program builds (Linux: native library; Windows: D3D12 Agility SDK).
+// Prepares prerequisites shared across program builds (Linux: native library and libghostty-vt, which tests/vt links;
+// Windows: D3D12 Agility SDK).
 @(private = "file")
 prepare_program_prereqs :: proc(root: string) -> string {
 	_ = os.make_directory_all(join({root, "build"}))
 	when ODIN_OS != .Windows {
-		return build_native_default(root)
+		if why := build_native_default(root); why != "" { return why }
+		return build_vt_lib(root, force = false)
 	} else {
 		return fetch_d3d12(join({root, "build"}))
 	}

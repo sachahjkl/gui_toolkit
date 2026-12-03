@@ -14,7 +14,9 @@ one. Before, only Tower had a terminal, and its pseudo-terminals ran on the open
 - **`gt:vt`: the emulation.** libghostty-vt, Ghostty's terminal emulation, as Tower already uses it: the bytes of the
   child go in, a grid of cells, a scrollback, modes and a selection come out, and its encoders turn keys and the mouse
   into bytes as Ghostty does. It moves from Tower into the toolkit: its binding, its pinned build (Ghostty by commit,
-  Zig by version and SHA-256), and the `term.Source` that reads its cells. Tower then takes it from here.
+  Zig by version and SHA-256), and the `term.Source` that reads its cells. Tower then takes it from here. A
+  `vt.Terminal` knows no child: what it sends back (keys, a paste, the mouse, its answers) and its title and new size
+  go to the program's callbacks, which `ui`'s side gives to `gt:pty` ([docs/vt.md](../../../docs/vt.md)).
 - **`gt:term`: the grid on the screen**, as it is (src/md/features/term-rows.md, term-resize.md).
 - **`ui`'s side: a `Local_Terminal`** joins the three: a reader thread per child posts what it read to the interface's
   thread, which feeds the emulation and asks a frame; the grid's keys go to the child; the size goes to the child once

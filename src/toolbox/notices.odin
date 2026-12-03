@@ -7,6 +7,7 @@ import cli "../cli"
 //
 //   - gui_toolkit (MIT) and its attributions (NOTICE.md), the fonts it embeds (Roboto, Paper Mono), Lucide's icons;
 //   - Odin's core library (the compiler's root, `odin root`);
+//   - the toolkit's works of the program's features (FEATURE_NOTICES: libghostty-vt with Feature.Vt);
 //   - the works the program states (Project.works): a library it links or a font it embeds, with its licence's text;
 //   - the Rust crates of the toolkit's native libraries the program links (native_crates of Project.features) and of its
 //     own (Project.crates): those a library's build links (not its build scripts' crates, not a procedural macro, not a
@@ -67,6 +68,12 @@ Notice_Crate :: struct {
 	{"Paper Mono (the embedded monospace font)", "OFL-1.1", "src/font/data/PaperMono-OFL.txt"},
 	{"Lucide (the icons)", "ISC", "src/lucide/LICENSE.txt"},
 	{"The Nix snowflake (the setup's screen for a copy from the Nix store)", "CC-BY-4.0", "src/setup/nix-snowflake-LICENSE.txt"},
+}
+
+// The toolkit's works a feature links that are not Rust crates: the feature, the work, its licence, the file in the
+// toolkit's checkout.
+@(rodata) FEATURE_NOTICES := [?]struct{ feature: Feature, work: [3]string }{
+	{.Vt, {"libghostty-vt (Ghostty's terminal emulation, gt:vt)", "MIT", "src/vt/GHOSTTY-LICENSE.txt"}},
 }
 
 // The licence texts of crates the toolkit links that ship no licence file in their package (their repositories have
@@ -133,6 +140,12 @@ third_party_notices :: proc(p: Project, out: string, check_only := false) -> (wh
 	odin_text, oerr := os.read_entire_file(odin_licence, context.temp_allocator)
 	if code != 0 || oerr != nil { return fmt.tprintf("Odin's licence cannot be read (%s)", odin_licence) }
 	append(&works, Notice_Work{"Odin's core library", "BSD-3-Clause", slice.clone([]string{string(odin_text)}, context.temp_allocator)})
+	for f in FEATURE_NOTICES {
+		if f.feature not_in p.features { continue }
+		data, err := os.read_entire_file(fmt.tprintf("%s/%s", gt, f.work[2]), context.temp_allocator)
+		if err != nil { return fmt.tprintf("%s/%s cannot be read", gt, f.work[2]) }
+		append(&works, Notice_Work{f.work[0], f.work[1], slice.clone([]string{string(data)}, context.temp_allocator)})
+	}
 	given := make(map[string]string, 8, context.temp_allocator)   // a crate's name: the licence text the program gives it
 	for c in TOOLKIT_CRATE_LICENCES {
 		texts := make([dynamic]string, context.temp_allocator)

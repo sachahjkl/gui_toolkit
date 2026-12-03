@@ -337,6 +337,14 @@ the_notices_of_a_programs_crates_and_works :: proc(t: ^testing.T) {
 	testing.expect(t, strings.count(text, crate) >= 2, "the program's crate's licence")
 	testing.expect_value(t, third_party_notices(p, out, check_only = true), "")
 
+	// (a feature's work that is not a crate: the terminal's emulation, Ghostty's licence)
+	p.features = {.Vt}
+	testing.expect_value(t, third_party_notices(p, out), "")
+	data, _ = os.read_entire_file(out, context.temp_allocator)
+	testing.expect(t, strings.contains(string(data), "- libghostty-vt (Ghostty's terminal emulation, gt:vt): MIT\n"), "the feature's work in the list")
+	testing.expect(t, strings.contains(string(data), "Mitchell Hashimoto, Ghostty contributors"), "Ghostty's licence")
+	p.features = {}
+
 	p.works = {{name = "nothing", licence = "MIT"}}
 	testing.expect(t, strings.contains(third_party_notices(p, out), "neither or both"))
 }

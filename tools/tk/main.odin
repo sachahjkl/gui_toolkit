@@ -1,11 +1,14 @@
 // tk: the toolkit's tools that build, fetch and draw what the code needs, one program with a command each.
 //   odin run tools/tk -- <command> [flags]        (or odin build tools/tk -out:build/tk.exe once, then build/tk <command>)
 //
-//   build_native [-features:text,mermaid,a11y,webp,pdf,filesearch] [-force]
+//   build_native [-features:text,mermaid,a11y,webp,pdf,filesearch,jpeg,vt] [-force]
 //                                             the native library (native/gt, cargo) with the parts asked (none named: all of this
 //                                             system's) -> build/native/gt_native.lib (libgt_native.a); nothing to do when
 //                                             build/native/STAMP is the hash of its crates' sources, their Cargo.lock, the parts
-//                                             and tools/tk/native.odin. webp: libwebp from its C sources, built into the program
+//                                             and tools/tk/native.odin. webp: libwebp from its C sources, built into the program.
+//                                             vt: libghostty-vt, a library of its own beside it (Zig, pinned Ghostty; native_vt.odin)
+//   vt_package [-out:dir]                     libghostty-vt built with Zig, packed as gt-vt-<os>-x64 with VT_STAMP and .sha256
+//   gen_vt [-check] [-headers:dir]            src/vt/vt_gen.odin from libghostty-vt's headers (build/vt/ghostty/include/ghostty/vt)
 //   fetch_emoji [-dest:dir] [-unicode]        Noto Color Emoji COLR v1 (pinned by commit and SHA-256, its SVG table dropped) and OFL.txt
 //                                             -> build/emoji; -unicode: also Unicode 18.0's emoji-test.txt and emoji-data.txt
 //                                             -odin: the compiler whose vendor folder it is (default: odin on the PATH)
@@ -95,8 +98,10 @@ import "core:strings"
 import toolbox "../../src/toolbox"
 
 COMMANDS := []toolbox.Command {
-	{name = "build_native", usage = "[-features:text,mermaid,a11y,webp,pdf,filesearch] [-profile:release|ci] [-fallback-profile:ci] [-force]: the native library (native/gt) via GT_NATIVE_PREBUILT, local STAMP, GitHub Release archive, or cargo -> build/native", checked = true, flags = {"features:", "profile:", "fallback-profile:", "force"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build_native(args)) }},
+	{name = "build_native", usage = "[-features:text,mermaid,a11y,webp,pdf,filesearch,jpeg,vt] [-profile:release|ci] [-fallback-profile:ci] [-force]: the native library (native/gt) via GT_NATIVE_PREBUILT, local STAMP, GitHub Release archive, or cargo -> build/native; vt: libghostty-vt beside it the same way, or with Zig", checked = true, flags = {"features:", "profile:", "fallback-profile:", "force"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_build_native(args)) }},
 	{name = "native_package", usage = "[-out:dir] [-pack-only]: packs gt-native-<os>-x64 archive (library + source STAMP) and .sha256 for GitHub Releases", checked = true, flags = {"out:", "pack-only"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_native_package(args)) }},
+	{name = "vt_package", usage = "[-out:dir]: builds libghostty-vt with Zig and packs gt-vt-<os>-x64 archive (library + VT_STAMP) and .sha256 for GitHub Releases", checked = true, flags = {"out:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_vt_package(args)) }},
+	{name = "gen_vt", usage = "[-check] [-headers:dir]: src/vt/vt_gen.odin from the headers of the libghostty-vt build/vt holds; -check: fails when the file differs", checked = true, flags = {"check", "headers:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_gen_vt(args)) }},
 	{name = "fetch_emoji", usage = "[-dest:dir] [-unicode]: Noto Color Emoji COLR v1 and OFL.txt -> build/emoji; -unicode: Unicode's emoji files too", checked = true, flags = {"dest:", "unicode"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(run_fetch_emoji(args)) }},
 	{name = "fetch_shokado", usage = "[-dest:dir]: Shokado, the shader compiler, its release for this system as pinned -> build/shokado", checked = true, flags = {"dest:"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(fetch_shokado(toolbox.flag_value(args, "dest", join({toolkit_root(), SHOKADO_DEST})))) }},
 	{name = "fetch_d3d12", usage = "[-dest:dir] [-check] [-debug]: the Agility SDK (-> <dest>/D3D12) and WARP (-> <dest>) as pinned, default build/; -debug: also d3d12SDKLayers.dll; -check: only checks", checked = true, flags = {"dest:", "check", "debug"}, run = proc(args: []string) -> cli.Exit { return toolbox.done(fetch_d3d12(toolbox.flag_value(args, "dest", join({toolkit_root(), "build"})), toolbox.has_flag(args, "check"), toolbox.has_flag(args, "debug"))) }},
@@ -182,16 +187,19 @@ find_file :: proc(dir, name, within: string) -> string {
 	return ""
 }
 
+// The Rust parts with cargo (build_native_lib), then the part vt with Zig (build_vt_lib): two static libraries.
 run_build_native :: proc(args: []string) -> string {
 	features, why := native_features(toolbox.flag_value(args, "features", NATIVE_DEFAULT))
 	if why != "" { return why }
-	return build_native_lib(
-		toolkit_root(),
-		features,
-		toolbox.has_flag(args, "force"),
-		toolbox.flag_value(args, "profile"),
-		toolbox.flag_value(args, "fallback-profile"),
-	)
+	force := toolbox.has_flag(args, "force")
+	rust := features
+	vt := len(features) > 0 && features[len(features) - 1] == VT_PART   // (native_features puts it last)
+	if vt { rust = features[:len(features) - 1] }
+	if len(rust) > 0 {
+		if w := build_native_lib(toolkit_root(), rust, force, toolbox.flag_value(args, "profile"), toolbox.flag_value(args, "fallback-profile")); w != "" { return w }
+	}
+	if vt { return build_vt_lib(toolkit_root(), force) }
+	return ""
 }
 
 run_fetch_emoji :: proc(args: []string) -> string {

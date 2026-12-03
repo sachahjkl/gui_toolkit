@@ -37,7 +37,7 @@ LINUX_ONLY :: Oses{.Linux}
 EVERYWHERE :: Oses{.Windows, .Linux}
 
 // The libraries a step links, which a CI step builds before it.
-Need :: enum { None, Native_Lib, Emoji }   // (Native_Lib: build/native, tools/tk build_native)
+Need :: enum { None, Native_Lib, Emoji, Vt }   // (Native_Lib: build/native, tools/tk build_native; Vt: its part vt, libghostty-vt)
 
 
 Step :: struct {
@@ -136,6 +136,7 @@ STEPS := []Step{
 	// (text = true: watermark_text's test draws the embedded face; WebP: the native library's part webp, built in)
 	{name = "image", text = true, need = .Native_Lib, defines = {"IMAGE_WEBP=true", "IMAGE_JPEG=true"}, oses = EVERYWHERE},
 	{name = "pdf", need = .Native_Lib, defines = {"GT_PDF=true"}, oses = EVERYWHERE},   // (the native library's part pdf, built in)
+	{name = "vt", need = .Vt, text = true, defines = {"GT_VT=true"}, oses = EVERYWHERE},   // (libghostty-vt, the native library's part vt; gt:term links the text backend)
 	{name = "filesearch", need = .Native_Lib, one = true, text = true, defines = {"GT_FILESEARCH=true"}, oses = EVERYWHERE},   // (the native library's part filesearch, fff-search)
 	{name = "h264", oses = EVERYWHERE},
 	{name = "mux", oses = EVERYWHERE},
@@ -638,6 +639,7 @@ missing_need :: proc(n: Need) -> string {
 	case .None: return ""
 	case .Native_Lib: file = ODIN_OS == .Windows ? "build/native/gt_native.lib" : "build/native/libgt_native.a"
 	case .Emoji: file = "build/emoji/NotoColorEmoji-COLRv1.ttf"
+	case .Vt: file = ODIN_OS == .Windows ? "build/native/ghostty-vt-static.lib" : "build/native/libghostty-vt.a"
 	}
 	return os.exists(file) ? "" : fmt.tprintf("%s is not there: build it first", file)
 }
@@ -648,7 +650,10 @@ run_step :: proc(s: ^Step, o: ^Run_Options) -> Result {
 	need := s.need
 	if s.text && ODIN_OS == .Linux && need == .None { need = .Native_Lib }
 	if o.check != "" { need = .None }   // (a check links nothing)
-	if why := missing_need(need); why != "" {
+	why := missing_need(need)
+	// (a step of its own library that draws text links the native one too)
+	if why == "" && need == .Vt && s.text && ODIN_OS == .Linux { why = missing_need(.Native_Lib) }
+	if why != "" {
 		r.why = why
 	} else {
 		carry_out(s, o, &r)

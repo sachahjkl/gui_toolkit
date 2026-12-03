@@ -25,8 +25,33 @@ Because `gt_native` is a static archive, an archive compiled with all OS default
 - **Linux**: `release.yml` compiles `libgt_native.a` inside `debian:bookworm` (glibc 2.36) so the static archive links on Ubuntu 22.04+, Debian 12+, NixOS, Arch, and Fedora without newer glibc symbol dependencies, then packages `gt-native-linux-x64.tar.gz` (`libgt_native.a` + `STAMP`) and `.sha256`.
 - **Nix**: `ci.yml` builds and pushes `.#odin`, `.#shokado`, `.#native`, `.#test-fonts`, and `devShells.default` to `https://cache.froment.software` so Nix flakes reuse exact store paths without building Rust.
 
+## The part vt: libghostty-vt
+
+`gt:vt`'s emulation is Ghostty's, a Zig library: `tk build_native -features:vt` makes `libghostty-vt.a`
+(`ghostty-vt-static.lib`) beside `gt_native` in `build/native` (tools/tk/native_vt.odin).
+
+- **Its own library, not a part of gt_native.** Zig builds it, not cargo: one archive would tie a change of a crate to a
+  rebuild of Ghostty, and the reverse. A program links both: Zig's `compiler_rt` and Rust's `compiler_builtins` define the
+  same builtins, which Linux takes once already (`--allow-multiple-definition`) and Windows with `/FORCE:MULTIPLE`
+  (`Feature.Vt` adds it).
+- **Its stamp is its pin** (`VT_STAMP`: `ghostty <commit> zig <version> <target> ReleaseFast`): no source of it is in this
+  repository to hash. A new commit or Zig is a new stamp.
+- **The same four tiers**, with its own files: `GT_NATIVE_PREBUILT`'s `lib/libghostty-vt.a` and `lib/VT_STAMP`, then
+  `build/native`, then the release archive `gt-vt-<os>-x64` (its `.sha256`, its `VT_STAMP`), then Zig in `build/vt`. A
+  separate archive: a program that needs only one of the libraries downloads only that one, and each is checked by its
+  own stamp.
+- **Nix:** `.#vt` builds it from the same commit with Zig 0.17.0 pinned by its release's SHA-256 (nixpkgs 26.05 has no
+  Zig 0.17); Ghostty's Zig packages are one fixed-output derivation. `.#native` joins `.#native-rust` and `.#vt`: one
+  `GT_NATIVE_PREBUILT` serves both, and a change of one rebuilds only that one.
+- **Linux release:** built on the runner, not in debian:bookworm: Zig targets `x86_64-linux-gnu` with its own glibc
+  headers, so the archive does not depend on the build machine's glibc.
+
 ## Refused
 
 - Skipping `STAMP` verification on downloaded archives: an unreleased edit to `native/` on a branch still carries the last released `ui.VERSION` and must never link a stale archive silently.
 - Putting `.#native` inside `devShells.default`: developers editing `native/` locally would block on a sandboxed Nix Rust rebuild just to enter `nix develop`.
 - Keeping fat LTO in CI/dev builds: fat LTO costs 10x wall-clock time on Windows for zero correctness benefit in tests.
+- libghostty-vt inside `libgt_native.a` (a Rust crate that builds it through Zig): cargo would run Zig at each build of
+  the crates, and the stamp of the Rust sources would say nothing of Ghostty's pin.
+- Zig from a second, unstable nixpkgs input: the flake keeps one nixpkgs; Zig's own release, pinned as `tk` pins it, is
+  the same binary on every path.

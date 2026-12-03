@@ -118,16 +118,18 @@ archive_symbol_members :: proc(nm_output, symbol: string, allocator := context.t
 	return out[:]
 }
 
-// The features of a `-features:` value ("text,mermaid"), each one of NATIVE_FEATURES, in their order; why not.
+// The features of a `-features:` value ("text,mermaid,vt"), each one of NATIVE_FEATURES or VT_PART, in their order
+// (vt last); why not.
 native_features :: proc(text: string) -> (features: []string, why: string) {
 	out := make([dynamic]string, context.temp_allocator)
 	asked := strings.split(text, ",", context.temp_allocator)
 	for a in asked {
 		f := strings.trim_space(a)
-		if f == "" { continue }
-		if !slice.contains(NATIVE_FEATURES[:], f) { return nil, fmt.tprintf("no part %q of the native library (%s)", f, strings.join(NATIVE_FEATURES[:], ", ", context.temp_allocator)) }
+		if f == "" || f == VT_PART { continue }
+		if !slice.contains(NATIVE_FEATURES[:], f) { return nil, fmt.tprintf("no part %q of the native library (%s, %s)", f, strings.join(NATIVE_FEATURES[:], ", ", context.temp_allocator), VT_PART) }
 	}
 	for f in NATIVE_FEATURES { for a in asked { if strings.trim_space(a) == f { append(&out, f); break } } }
+	for a in asked { if strings.trim_space(a) == VT_PART { append(&out, VT_PART); break } }
 	if len(out) == 0 { return nil, "no part of the native library asked" }
 	return out[:], ""
 }
@@ -152,12 +154,12 @@ install_prebuilt_lib :: proc(src_lib, dst_out, dst_file, stamp_file, stamp_value
 	return ""
 }
 
-// Checks a prebuilt directory (either `<dir>/lib/<lib>` + `<dir>/lib/STAMP` or `<dir>/<lib>` + `<dir>/STAMP`)
+// Checks a prebuilt directory (either `<dir>/lib/<lib>` + `<dir>/lib/<stamp_name>` or `<dir>/<lib>` + `<dir>/<stamp_name>`)
 // against `expected_src_stamp`. Returns the matching library path and true if valid.
-prebuilt_dir_match :: proc(dir, lib_name, expected_src_stamp: string) -> (lib_path: string, ok: bool) {
+prebuilt_dir_match :: proc(dir, lib_name, expected_src_stamp: string, stamp_name := RUST_STAMP) -> (lib_path: string, ok: bool) {
 	candidates := [2][2]string{
-		{join({dir, "lib", lib_name}), join({dir, "lib", RUST_STAMP})},
-		{join({dir, lib_name}), join({dir, RUST_STAMP})},
+		{join({dir, "lib", lib_name}), join({dir, "lib", stamp_name})},
+		{join({dir, lib_name}), join({dir, stamp_name})},
 	}
 	for c in candidates {
 		if toolbox.stamp_holds(c[0], c[1], expected_src_stamp) {
@@ -170,7 +172,7 @@ prebuilt_dir_match :: proc(dir, lib_name, expected_src_stamp: string) -> (lib_pa
 // Verifies an already-downloaded prebuilt archive at `archive_path` against `expected_sha` and `expected_src_stamp`,
 // extracts it into a temporary directory, and installs `<lib_name>` into `dst_out`/`dst_file`.
 // Returns "" on success, else why it was rejected.
-install_verified_native_archive :: proc(archive_path, expected_sha, expected_src_stamp, lib_name, dst_out, dst_file, stamp_file, stamp_value: string) -> string {
+install_verified_native_archive :: proc(archive_path, expected_sha, expected_src_stamp, lib_name, dst_out, dst_file, stamp_file, stamp_value: string, stamp_name := RUST_STAMP) -> string {
 	got_sha, sha_ok := toolbox.sha256_file(archive_path)
 	if !sha_ok || got_sha != expected_sha {
 		return fmt.tprintf("SHA-256 mismatch (%s, expected %s)", got_sha, expected_sha)
@@ -185,13 +187,12 @@ install_verified_native_archive :: proc(archive_path, expected_sha, expected_src
 		extracted = toolbox.run({toolbox.system_program("tar"), "-xzf", archive_path, "-C", unpack})
 	}
 	if !extracted { return "archive extraction failed" }
-	pre_lib, matched := prebuilt_dir_match(unpack, lib_name, expected_src_stamp)
-	if !matched { return "STAMP mismatch with current native/ sources" }
+	pre_lib, matched := prebuilt_dir_match(unpack, lib_name, expected_src_stamp, stamp_name)
+	if !matched { return fmt.tprintf("%s mismatch with what this checkout builds", stamp_name) }
 	return install_prebuilt_lib(pre_lib, dst_out, dst_file, stamp_file, stamp_value)
 }
 
 // Best-effort download helper without --retry-all-errors so HTTP 404 on an unreleased version fails immediately.
-@(private = "file")
 fetch_optional_file :: proc(url, dst: string) -> bool {
 	curl := toolbox.system_program("curl")
 	if toolbox.run({curl, "-fsSL", "--connect-timeout", "10", "--max-time", "120", "-o", dst, url}) {
@@ -204,35 +205,42 @@ fetch_optional_file :: proc(url, dst: string) -> bool {
 // toolkit release version (`src/ui/version.odin`). Returns true if installed, else false and a short reason.
 @(private = "file")
 try_fetch_release_native :: proc(root, out, file, stamp_file, asked, full_stamp, src_stamp: string) -> (ok: bool, reason: string) {
+	return fetch_release_archive(root, NATIVE_ARCHIVE_NAME, NATIVE_LIB_FILE, RUST_STAMP, src_stamp, out, file, stamp_file, full_stamp, fmt.tprintf("%s (%s)", NATIVE_NAME, asked))
+}
+
+// Downloads `archive_name` of the release tagged with the checkout's version, checks its .sha256 and the stamp
+// `stamp_name` it holds against `src_stamp`, and installs `lib_name` from it as `file` with `stamp_value` in `stamp_file`.
+// `what`: the library, as the log names it.
+fetch_release_archive :: proc(root, archive_name, lib_name, stamp_name, src_stamp, out, file, stamp_file, stamp_value, what: string) -> (ok: bool, reason: string) {
 	version, vwhy := toolkit_version(root)
 	if vwhy != "" || version == "" { return false, "toolkit version unreadable" }
 	base := strings.trim_space(os.get_env(NATIVE_RELEASE_URL_ENV, context.temp_allocator))
 	if base == "" { base = NATIVE_RELEASE_URL_DEFAULT }
 	base = strings.trim_right(base, "/")
-	archive_url := fmt.tprintf("%s/v%s/%s", base, version, NATIVE_ARCHIVE_NAME)
+	archive_url := fmt.tprintf("%s/v%s/%s", base, version, archive_name)
 	sha_url := fmt.tprintf("%s.sha256", archive_url)
 
 	work, werr := unique_temp_dir("gt-native-dl")
 	if werr != nil { return false, "temp dir failed" }
 	defer _ = os.remove_all(work)
 
-	sha_path := join({work, fmt.tprintf("%s.sha256", NATIVE_ARCHIVE_NAME)})
+	sha_path := join({work, fmt.tprintf("%s.sha256", archive_name)})
 	if !fetch_optional_file(sha_url, sha_path) {
-		return false, fmt.tprintf("v%s %s.sha256 not found", version, NATIVE_ARCHIVE_NAME)
+		return false, fmt.tprintf("v%s %s.sha256 not found", version, archive_name)
 	}
 	sha_bytes, rerr := os.read_entire_file(sha_path, context.temp_allocator)
 	if rerr != nil { return false, "cannot read checksum file" }
 	expected_sha, sha_valid := parse_sha256_line(string(sha_bytes))
 	if !sha_valid { return false, "invalid checksum file" }
 
-	archive_path := join({work, NATIVE_ARCHIVE_NAME})
+	archive_path := join({work, archive_name})
 	if !fetch_optional_file(archive_url, archive_path) {
-		return false, fmt.tprintf("v%s %s download failed", version, NATIVE_ARCHIVE_NAME)
+		return false, fmt.tprintf("v%s %s download failed", version, archive_name)
 	}
-	if why := install_verified_native_archive(archive_path, expected_sha, src_stamp, NATIVE_LIB_FILE, out, file, stamp_file, full_stamp); why != "" {
+	if why := install_verified_native_archive(archive_path, expected_sha, src_stamp, lib_name, out, file, stamp_file, stamp_value, stamp_name); why != "" {
 		return false, why
 	}
-	fmt.printfln("%s (%s) fetched from release v%s", NATIVE_NAME, asked, version)
+	fmt.printfln("%s fetched from release v%s", what, version)
 	return true, ""
 }
 
@@ -376,30 +384,35 @@ run_native_package :: proc(args: []string) -> string {
 	if !os.exists(lib_path) { return fmt.tprintf("%s is missing", lib_path) }
 	src_stamp, ok := native_source_stamp(root)
 	if !ok { return "native source stamp cannot be computed" }
+	return pack_archive(out, NATIVE_ARCHIVE_NAME, lib_path, NATIVE_LIB_FILE, RUST_STAMP, src_stamp)
+}
 
+// Packs the library at `lib_path` (as `lib_name`) and a file `stamp_name` that holds `stamp` into <out>/<archive_name>
+// (a zip on Windows, a .tar.gz elsewhere), and its SHA-256 into <archive>.sha256 beside it.
+pack_archive :: proc(out, archive_name, lib_path, lib_name, stamp_name, stamp: string) -> string {
 	_ = os.make_directory_all(out)
 	stage, serr := unique_temp_dir("gt-native-stage")
 	if serr != nil { return fmt.tprintf("cannot create staging dir: %v", serr) }
 	defer _ = os.remove_all(stage)
 
-	if os.copy_file(join({stage, NATIVE_LIB_FILE}), lib_path) != nil { return "cannot stage native library" }
-	if !toolbox.write_if_changed(join({stage, RUST_STAMP}), fmt.tprintf("%s\n", src_stamp)) { return "cannot stage STAMP" }
+	if os.copy_file(join({stage, lib_name}), lib_path) != nil { return fmt.tprintf("cannot stage %s", lib_name) }
+	if !toolbox.write_if_changed(join({stage, stamp_name}), fmt.tprintf("%s\n", stamp)) { return fmt.tprintf("cannot stage %s", stamp_name) }
 
-	archive_path := join({out, NATIVE_ARCHIVE_NAME})
+	archive_path := join({out, archive_name})
 	_ = os.remove(archive_path)
 	when ODIN_OS == .Windows {
-		if !toolbox.run({toolbox.system_program("tar"), "-a", "-cf", archive_path, "-C", stage, NATIVE_LIB_FILE, RUST_STAMP}) {
+		if !toolbox.run({toolbox.system_program("tar"), "-a", "-cf", archive_path, "-C", stage, lib_name, stamp_name}) {
 			return fmt.tprintf("cannot pack %s", archive_path)
 		}
 	} else {
-		if !toolbox.run({toolbox.system_program("tar"), "-czf", archive_path, "-C", stage, NATIVE_LIB_FILE, RUST_STAMP}) {
+		if !toolbox.run({toolbox.system_program("tar"), "-czf", archive_path, "-C", stage, lib_name, stamp_name}) {
 			return fmt.tprintf("cannot pack %s", archive_path)
 		}
 	}
 	sha, sha_ok := toolbox.sha256_file(archive_path)
 	if !sha_ok { return fmt.tprintf("cannot hash %s", archive_path) }
 	sha_path := fmt.tprintf("%s.sha256", archive_path)
-	if !toolbox.write_if_changed(sha_path, fmt.tprintf("%s  %s\n", sha, NATIVE_ARCHIVE_NAME)) {
+	if !toolbox.write_if_changed(sha_path, fmt.tprintf("%s  %s\n", sha, archive_name)) {
 		return fmt.tprintf("cannot write %s", sha_path)
 	}
 	fmt.printfln("packed %s (%s)", archive_path, sha)

@@ -75,6 +75,7 @@ Feature :: enum u8 {
 	Pdf,                // PDF files opened, rendered and written (GT_PDF=true, native/pdf): gt:pdf, hayro built into the program
 	Filesearch,         // fast file search over directory trees (GT_FILESEARCH=true, native/filesearch): gt:filesearch, fff-search built in
 	Jpeg,               // JPEG decoded fast, whole or at 1/2, 1/4, 1/8 (IMAGE_JPEG=true, native/jpeg): zune-jpeg and jpeg-decoder built in
+	Vt,                 // a terminal's emulation (GT_VT=true, gt:vt): libghostty-vt, the native part vt, a Zig library of its own
 }
 Features :: bit_set[Feature; u16]
 
@@ -192,7 +193,8 @@ odin_command :: proc(p: Project, verb: string, pkg := "", extra: []string = nil,
 // The one -extra-linker-flags of an odin command of the program built for `target` ("": none). Odin keeps only the
 // last such flag, so every source of a linker flag goes in this one: on Linux LINUX_LINK (the native text backend and
 // a program's own Rust library carry the same Rust standard library) and, in a release with Link.strip, -s; on Windows the static C
-// runtime with Link.static_vcruntime, /FORCE:MULTIPLE with Link.force_multiple. check links nothing: none.
+// runtime with Link.static_vcruntime, /FORCE:MULTIPLE with Link.force_multiple or Feature.Vt (Zig's compiler_rt in
+// libghostty-vt beside Rust's compiler_builtins). check links nothing: none.
 linker_flag :: proc(p: Project, target: runtime.Odin_OS_Type, verb: string, release: bool) -> string {
 	if verb == "check" { return "" }
 	parts := make([dynamic]string, context.temp_allocator)
@@ -202,7 +204,7 @@ linker_flag :: proc(p: Project, target: runtime.Odin_OS_Type, verb: string, rele
 		if release && p.link.strip { append(&parts, "-s") }
 	case .Windows:
 		if p.link.static_vcruntime { append(&parts, WINDOWS_STATIC_VCRUNTIME) }
-		if p.link.force_multiple { append(&parts, WINDOWS_FORCE_MULTIPLE) }
+		if p.link.force_multiple || .Vt in p.features { append(&parts, WINDOWS_FORCE_MULTIPLE) }
 	}
 	if len(parts) == 0 { return "" }
 	return fmt.tprintf("-extra-linker-flags:%s", strings.join(parts[:], " ", context.temp_allocator))
@@ -240,6 +242,7 @@ feature_defines :: proc(features: Features, target: runtime.Odin_OS_Type, lucide
 	if .Pdf in features { append(&out, "-define:GT_PDF=true") }
 	if .Filesearch in features { append(&out, "-define:GT_FILESEARCH=true") }
 	if .Jpeg in features { append(&out, "-define:IMAGE_JPEG=true") }
+	if .Vt in features { append(&out, "-define:GT_VT=true") }
 	return out[:]
 }
 
@@ -319,12 +322,17 @@ thumbnailer_command :: proc(p: Project, release: bool) -> []string {
 }
 
 // The parts of the toolkit's native library (tk build_native -features:) a program built for `target` links: the text
-// backend (on Windows only with Native_Text: DirectWrite is the default there), AccessKit on Windows, Mermaid, WebP, PDF.
-// None with Project.native_carried: the program's own Rust library carries them. A procedure of the target, not of
+// backend (on Windows only with Native_Text: DirectWrite is the default there), AccessKit on Windows, Mermaid, WebP, PDF,
+// file search, JPEG, and vt (libghostty-vt). None of the Rust ones with Project.native_carried: the program's own Rust
+// library carries them. A procedure of the target, not of
 // ODIN_OS: the test reads every system's from one.
 native_parts :: proc(p: Project, target: runtime.Odin_OS_Type) -> []string {
 	parts := make([dynamic]string, context.temp_allocator)
-	if p.native_carried { return parts[:] }
+	// (libghostty-vt is Zig's, never in a program's Rust library: native_carried does not carry it)
+	if p.native_carried {
+		if .Vt in p.features { append(&parts, "vt") }
+		return parts[:]
+	}
 	if target != .Windows || .Native_Text in p.features { append(&parts, "text") }
 	if target == .Windows && .Accessibility in p.features { append(&parts, "a11y") }
 	if .Mermaid in p.features { append(&parts, "mermaid") }
@@ -332,6 +340,7 @@ native_parts :: proc(p: Project, target: runtime.Odin_OS_Type) -> []string {
 	if .Pdf in p.features { append(&parts, "pdf") }
 	if .Filesearch in p.features { append(&parts, "filesearch") }
 	if .Jpeg in p.features { append(&parts, "jpeg") }
+	if .Vt in p.features { append(&parts, "vt") }
 	return parts[:]
 }
 

@@ -421,8 +421,8 @@ returned, then `check` read freed lists and crashed).
   [src/md/infrastructure/native-library.md](../src/md/infrastructure/native-library.md)).
 - `native_parts(p, target)` is the parts of the toolkit's native library a program built for `target` links: `text`
   off Windows, or with `Native_Text`; `a11y` on Windows with `Accessibility`; `mermaid` with `Mermaid`; `webp` with
-  `Webp`; `pdf` with `Pdf`. None with `native_carried`: the program's own Rust library carries them, and
-  `build_native` makes only the resource, the launcher and the Lucide subset.
+  `Webp`; `pdf` with `Pdf`; `vt` with `Vt`. None of the Rust ones with `native_carried`: the program's own Rust
+  library carries them, and `build_native` makes only the resource, the launcher, the Lucide subset and `vt`.
 - `thumbnailer_path(p)` is the provider, `<name>_thumbnails.dll` beside `program` (the name gt:desktop gives it beside
   the installed executable). `thumbnailer_command(p, release)` is `odin build <thumbnailer> -build-mode:dll` with the
   collections and the features' defines, `-o:speed` for a release, else `-debug -o:none`; not `windows_flags`: the DLL
@@ -445,6 +445,7 @@ the crates of the notices (`native_crates(features)`) follow from it. What each 
 | `Lucide_Subset` | `LUCIDE_SUBSET=<path>`, once the file is made, but for `check` | `lucide_subset(p)` | |
 | `No_Fallback_Fonts` | `FONT_EMBED_FALLBACK=false` | | |
 | `Webp` | `IMAGE_WEBP=true` | `tk build_native`, part `webp`: libwebp inside the program, every system | `native/webp` (libwebp, BSD) |
+| `Vt` | `GT_VT=true`; Windows: `/FORCE:MULTIPLE` | `tk build_native`, part `vt`: libghostty-vt, a Zig library of its own beside `gt_native` ([vt.md](vt.md)) | none: libghostty-vt (MIT) as a work |
 
 ```odin
 p := toolbox.Project{name = "classeur", src = "src", program = "build/classeur", features = {.Mermaid, .Lucide_Subset},
@@ -608,6 +609,7 @@ own code at `out` (`NOTICES_FILE`, `THIRD-PARTY-NOTICES`), or with `check_only` 
 
 - gui_toolkit (MIT) and its attributions (`NOTICE.md`), Roboto, Paper Mono and Lucide's icons, from the toolkit's checkout;
 - Odin's core library (`<odin root>/LICENSE`, BSD-3-Clause);
+- the toolkit's works of the project's features that are not crates (`FEATURE_NOTICES`): libghostty-vt (MIT) with `Vt`;
 - the program's works (`p.works`), in their order;
 - the Rust crates of the project's features (`native_crates(p.features)`) and of its own libraries (`p.crates`): `cargo
   metadata` of each (`--locked`, for `NOTICES_TARGETS`: Linux and Windows together), the crates the library links
