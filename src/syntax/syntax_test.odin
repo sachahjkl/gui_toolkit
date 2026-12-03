@@ -117,7 +117,7 @@ the_new_languages_are_guessed :: proc(t: ^testing.T) {
 // lex and formula, the author's two languages: their files, a guess from a snippet, and the class of each kind of run.
 @(test)
 lex_and_formula_have_their_colours :: proc(t: ^testing.T) {
-	for f in ([][2]string{{"pins.lex", "Lex"}, {"lexicon.lex", "Lex"}, {"hello.fm", "formula"}, {"src/models/schema.fm", "formula"}}) {
+	for f in ([][2]string{{"pins.lex", "Lex"}, {"lexicon.lex", "Lex"}, {"hello.fm", "Formula"}, {"src/models/schema.fm", "Formula"}}) {
 		l, ok := language_of_file(f[0])
 		testing.expectf(t, ok && l.label == f[1] && l.highlight, "%s: %s, want %s", f[0], l.label, f[1])
 	}
@@ -140,7 +140,7 @@ lex_and_formula_have_their_colours :: proc(t: ^testing.T) {
 	lex, _ := guess("let\n  cfg = base with { memory = base.memory + 512 KiB }\nin\n  [cfg.host] |> join_text(\" · \")")
 	testing.expectf(t, lex.label == "Lex", "a lex snippet: %s", lex.label)
 	fm, _ := guess("module hello\n\nsquare :: proc(a: int) -> int { return a * a }\n\nmain :: proc() -> int { return square(4) + 26 }")
-	testing.expectf(t, fm.label == "formula", "a formula snippet: %s", fm.label)
+	testing.expectf(t, fm.label == "Formula", "a formula snippet: %s", fm.label)
 }
 
 // One Keyword and one Comment or Str in a line of each new language; the rules of the data languages.

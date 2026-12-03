@@ -60,7 +60,7 @@ LANGUAGES := [?]Language{
 	},
 	{
 		// formula: the author's low-level language, Odin's family (~/Projects/formula, src/lexer.c's keywords, docs.c's types)
-		names = {"formula", "fm"}, extensions = {"fm"}, label = "formula", highlight = true, line_comment = "//", block_open = "/*", block_close = "*/", block_nests = true, sigil = '#', char_quote = true,
+		names = {"formula", "fm"}, extensions = {"fm"}, label = "Formula", highlight = true, line_comment = "//", block_open = "/*", block_close = "*/", block_nests = true, sigil = '#', char_quote = true,
 		// (Odin's signs and its own `module` line: a formula text scores above Odin's, an Odin text ties and Odin, before it, wins)
 		signs = {":: proc", ":: struct", ":= ", "proc ", "proc(", "#partial", "or_return", "module "},
 		keywords = {"module", "import", "foreign", "proc", "return", "if", "else", "for", "in", "not_in", "is", "do", "switch", "case", "when", "where", "defer", "using", "struct", "union", "enum", "bit_set", "distinct", "cast", "transmute", "auto_cast", "or_else", "or_return", "or_break", "or_continue", "break", "continue", "fallthrough", "context", "push_context", "nil", "true", "false"},
