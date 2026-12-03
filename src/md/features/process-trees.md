@@ -115,6 +115,20 @@ more) and before the closing quote.
 Both are one pure procedure (`windows_command_line`), tested on every system with the inputs of Rust's
 `tests/ui/std/windows-bat-args.rs`.
 
+## A tree on a terminal (`tree_start_terminal`)
+
+`gt:pty`'s child is a tree too, with a pseudo-terminal in place of its three ends. One spawn, not a second one beside
+the keeper's: the terminal is only another way to give the ends.
+
+- **Linux.** The secondary end goes to the keeper as its three ends, and the spec carries a flag. The child, after its
+  `setsid`, takes its input as its controlling terminal (`TIOCSCTTY`): job control and `/dev/tty` need it, and a
+  program that opens nothing (`sleep`) would have no terminal. The keeper then puts `/dev/null` on its own three ends:
+  held by the keeper, the secondary end would close only at the keeper's end, after the group's kill, and the program's
+  reader would see the child's end late.
+- **Windows.** The pseudo console goes in the attribute list (`PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`) in place of the
+  handle list: the child inherits no handle. No `CREATE_NO_WINDOW`: with it the child gets no console, not the pseudo
+  one. `STARTF_USESTDHANDLES` with null handles: else a child of a program whose own ends are redirected takes those.
+- **Elsewhere**: `io.Error.Unsupported`.
 ## Refused
 
 - **`PR_SET_PDEATHSIG` alone.** It reaches the child, not its children, and it follows the forking thread.

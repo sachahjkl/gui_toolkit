@@ -6,6 +6,7 @@ package tk_process
 // alone (tree_other.odin).
 //
 //	tree_start   starts the child of `desc` in a tree of its own (a blocking call: never on the interface's thread)
+//	tree_start_terminal  the same, on a pseudo-terminal that becomes the child's terminal (gt:pty starts its children so)
 //	tree_signal  a signal to every process of the tree (Windows: Terminate and Kill only, both the job's end)
 //	tree_kill    ends every process of the tree at once
 //	tree_wait    waits for the child's end, up to a time limit (0: only asks; negative: no limit)

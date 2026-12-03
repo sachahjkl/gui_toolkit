@@ -62,9 +62,23 @@ JOBOBJECT_EXTENDED_LIMIT_INFORMATION :: struct {
 tree_start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (t: Tree, err: os.Error) {
 	base.blocking("process.tree_start", loc)
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()   // (as start)
+	return tree_start_console(desc, nil, "process.tree_start")
+}
+
+// `terminal`: a pseudo console (HPCON). It is the child's console and its three ends; desc.stdin, stdout and stderr are
+// not used. The caller keeps it and closes it (ClosePseudoConsole) when the tree is done.
+tree_start_terminal :: proc(desc: os.Process_Desc, terminal: uintptr, loc := #caller_location) -> (t: Tree, err: os.Error) {
+	base.blocking("process.tree_start_terminal", loc)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if terminal == 0 { return {}, os.General_Error.Invalid_File }
+	return tree_start_console(desc, win.HANDLE(terminal), "process.tree_start_terminal")
+}
+
+@(private = "file")
+tree_start_console :: proc(desc: os.Process_Desc, console: win.HANDLE, what: string) -> (t: Tree, err: os.Error) {
 	if len(desc.command) == 0 { return {}, os.General_Error.Invalid_Command }
 	if !base.may_start(desc.command[0]) {
-		fmt.eprintfln("process.tree_start: %s refused: %s", desc.command[0], base.restricted_reason())
+		fmt.eprintfln("%s: %s refused: %s", what, desc.command[0], base.restricted_reason())
 		return {}, io.Error.Permission_Denied
 	}
 	resolved, found := resolve(desc.command[0], desc.env)
@@ -79,10 +93,12 @@ tree_start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (t: Tree, 
 		win.CloseHandle(job)
 		return {}, os.Platform_Error(e)
 	}
-	ends := [3]^os.File{desc.stdin, desc.stdout, desc.stderr}
+	// (on a console the child inherits nothing: no end to make inheritable)
+	ends: [3]^os.File
+	if console == nil { ends = {desc.stdin, desc.stdout, desc.stderr} }
 	sync.lock(&start_lock)
 	before := ends_inherit(ends)
-	process, thread, pid, cerr := create_process(desc, resolved, true)
+	process, thread, pid, cerr := create_process(desc, resolved, true, console)
 	ends_restore(ends, before)
 	sync.unlock(&start_lock)
 	if cerr != nil {

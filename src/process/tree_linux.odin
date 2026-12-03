@@ -29,6 +29,10 @@ import base "../base"
 @(private = "file") FD_CLOEXEC :: 1
 // Tree.process.handle once the keeper's pidfd is closed (the keeper reaped).
 @(private = "file") NO_PIDFD :: ~uintptr(0)
+// The spec's flags. TERMINAL: the child's standard input is a pseudo-terminal's secondary end, which becomes its
+// controlling terminal.
+@(private = "file") SPEC_TERMINAL :: u32(1)
+@(private = "file") TIOCSCTTY :: 0x540E
 // The signals the keeper ignores (a terminal's Ctrl+C and hangup reach the program's group; the life pipe ends the
 // tree then), and that the child gets back as default.
 @(private = "file") KEEPER_IGNORES :: [?]linux.Signal{.SIGINT, .SIGTERM, .SIGHUP, .SIGQUIT, .SIGPIPE}
@@ -36,14 +40,31 @@ import base "../base"
 tree_start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (t: Tree, err: os.Error) {
 	base.blocking("process.tree_start", loc)
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()   // (as start)
+	null, nerr := linux.open("/dev/null", {.RDWR, .CLOEXEC})
+	if nerr != .NONE { return {}, os.Platform_Error(nerr) }
+	defer linux.close(null)
+	return tree_start_ends(desc, {end_fd(desc.stdin, null), end_fd(desc.stdout, null), end_fd(desc.stderr, null)}, 0, "process.tree_start")
+}
+
+// `terminal`: the secondary end of a pseudo-terminal (its descriptor). It is the child's three ends and its controlling
+// terminal; desc.stdin, stdout and stderr are not used. The caller keeps it and closes it after the start.
+tree_start_terminal :: proc(desc: os.Process_Desc, terminal: uintptr, loc := #caller_location) -> (t: Tree, err: os.Error) {
+	base.blocking("process.tree_start_terminal", loc)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fd := linux.Fd(terminal)
+	return tree_start_ends(desc, {fd, fd, fd}, SPEC_TERMINAL, "process.tree_start_terminal")
+}
+
+@(private = "file")
+tree_start_ends :: proc(desc: os.Process_Desc, ends: [3]linux.Fd, flags: u32, what: string) -> (t: Tree, err: os.Error) {
 	if len(desc.command) == 0 { return {}, os.General_Error.Invalid_Command }
 	if !base.may_start(desc.command[0]) {
-		fmt.eprintfln("process.tree_start: %s refused: %s", desc.command[0], base.restricted_reason())
+		fmt.eprintfln("%s: %s refused: %s", what, desc.command[0], base.restricted_reason())
 		return {}, io.Error.Permission_Denied
 	}
 	resolved, found := resolve(desc.command[0], desc.env)
 	if !found { return {}, os.General_Error.Not_Exist }
-	spec := spec_encode(resolved, desc.working_dir, desc.command, desc.env)
+	spec := spec_encode(resolved, desc.working_dir, desc.command, desc.env, flags)
 
 	life, spec_pipe, report: [2]linux.Fd
 	if e := linux.pipe2(&life, {.CLOEXEC}); e != .NONE { return {}, os.Platform_Error(e) }
@@ -55,18 +76,13 @@ tree_start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (t: Tree, 
 		close_all(life[:]); close_all(spec_pipe[:])
 		return {}, os.Platform_Error(e)
 	}
-	null, nerr := linux.open("/dev/null", {.RDWR, .CLOEXEC})
-	if nerr != .NONE {
-		close_all(life[:]); close_all(spec_pipe[:]); close_all(report[:])
-		return {}, os.Platform_Error(nerr)
-	}
-	fds := [6]linux.Fd{end_fd(desc.stdin, null), end_fd(desc.stdout, null), end_fd(desc.stderr, null), life[0], spec_pipe[0], report[1]}
+	fds := [6]linux.Fd{ends[0], ends[1], ends[2], life[0], spec_pipe[0], report[1]}
 	argv := cstrings({executable_path(), KEEPER_ARG})
 	envp := environment_cstrings()
 	sync.lock(&start_lock)
 	keeper, serr := spawn_raw("/proc/self/exe", argv, envp, nil, fds[:])
 	sync.unlock(&start_lock)
-	close_all({null, life[0], spec_pipe[0], report[1]})
+	close_all({life[0], spec_pipe[0], report[1]})
 	if serr != .NONE {
 		close_all({life[1], spec_pipe[1], report[0]})
 		return {}, os.Platform_Error(serr)
@@ -174,13 +190,15 @@ write_all :: proc(fd: linux.Fd, data: []u8) {
 	}
 }
 
-// What the keeper runs: the counts of the arguments and of the environment (ENV_INHERIT: the keeper's own), then the
-// path, the folder, the arguments and the environment, each a length and its bytes. In temp memory.
+// What the keeper runs: its flags (SPEC_*), the counts of the arguments and of the environment (ENV_INHERIT: the
+// keeper's own), then the path, the folder, the arguments and the environment, each a length and its bytes. In temp
+// memory.
 @(private = "file")
-spec_encode :: proc(path, dir: string, argv: []string, env: []string) -> []u8 {
+spec_encode :: proc(path, dir: string, argv: []string, env: []string, flags: u32) -> []u8 {
 	b := make([dynamic]u8, context.temp_allocator)
 	put_u32 :: proc(b: ^[dynamic]u8, v: u32) { v := v; append(b, ..([^]u8)(&v)[:4]) }
 	put :: proc(b: ^[dynamic]u8, s: string) { put_u32(b, u32(len(s))); append(b, s) }
+	put_u32(&b, flags)
 	put_u32(&b, u32(len(argv)))
 	if env == nil {
 		put_u32(&b, ENV_INHERIT)
@@ -203,6 +221,7 @@ spec_encode :: proc(path, dir: string, argv: []string, env: []string) -> []u8 {
 Spec :: struct {
 	path, dir: cstring,
 	argv, envp: [^]cstring,
+	flags:      u32,
 }
 
 @(private = "file")
@@ -221,6 +240,7 @@ spec_decode :: proc(data: []u8) -> (s: Spec, ok: bool) {
 		rest^ = rest[n:]
 		return s, true
 	}
+	s.flags = get_u32(&rest) or_return
 	argc := get_u32(&rest) or_return
 	envc := get_u32(&rest) or_return
 	if argc == 0 || int(argc) > len(data) || (envc != ENV_INHERIT && int(envc) > len(data)) { return }
@@ -294,6 +314,14 @@ keeper_main :: proc() -> i32 {
 		got += n
 	}
 	linux.close(exec_pipe[0])
+	if spec.flags & SPEC_TERMINAL != 0 {
+		// (the keeper's three ends are the terminal's secondary end too: held here, the program's reader would see the
+		// terminal's end only at the keeper's, and the keeper outlives the child by its group's kill)
+		if null, e := linux.open("/dev/null", {.RDWR}); e == .NONE {
+			for fd in 0 ..< 3 { _, _ = linux.dup2(null, linux.Fd(fd)) }
+			if null > 2 { linux.close(null) }
+		}
+	}
 	if got == size_of(code) {
 		report(KEEP_REPORT, REPORT_ERROR, code)
 		info: linux.Sig_Info
@@ -354,6 +382,11 @@ tree_child :: proc "contextless" (spec: Spec, keeper: linux.Pid, exec_report: li
 	// at its first read of /dev/tty (a git prompt); without a terminal, that open fails at once. The session's id is
 	// the group's: kill(-pid) reaches the group)
 	if _, e := linux.setsid(); e != .NONE { fail(exec_report, e) }
+	// (a session leader without a controlling terminal takes the one it names: the pseudo-terminal on its input. A
+	// shell's job control and a program's /dev/tty need it)
+	if spec.flags & SPEC_TERMINAL != 0 {
+		if r := linux.ioctl(0, TIOCSCTTY, 0); int(r) < 0 { fail(exec_report, linux.Errno(-int(r))) }
+	}
 	_ = linux.prctl(PR_SET_PDEATHSIG, uint(linux.Signal.SIGKILL), 0, 0, 0)
 	// (the keeper ended before the setting: nothing would kill this child at its end)
 	if linux.getppid() != keeper { linux.exit_group(127) }

@@ -21,6 +21,7 @@ foreign kernel32_spawn {
 }
 
 @(private = "file") PROC_THREAD_ATTRIBUTE_HANDLE_LIST :: 0x20002
+@(private = "file") PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE :: 0x20016
 
 @(private = "file")
 STARTUPINFOEXW :: struct {
@@ -50,15 +51,16 @@ resolve :: proc(name: string, env: []string) -> (path: string, ok: bool) {
 
 @(private)
 spawn :: proc(desc: os.Process_Desc, resolved: string) -> (p: os.Process, err: os.Error) {
-	process, thread, pid := create_process(desc, resolved, false) or_return
+	process, thread, pid := create_process(desc, resolved, false, nil) or_return
 	win.CloseHandle(thread)
 	return {pid = int(pid), handle = uintptr(process)}, nil
 }
 
 // CreateProcessW for `desc`, run by the file `resolved`: no console window; suspended when asked (a tree assigns it
-// to its job first). Called under start_lock, the ends made inheritable by the caller.
+// to its job first). Called under start_lock, the ends made inheritable by the caller. `console` (a pseudo console,
+// HPCON) replaces the three ends: the child inherits no handle and gets its console from the attribute list.
 @(private)
-create_process :: proc(desc: os.Process_Desc, resolved: string, suspended: bool) -> (process, thread: win.HANDLE, pid: win.DWORD, err: os.Error) {
+create_process :: proc(desc: os.Process_Desc, resolved: string, suspended: bool, console: win.HANDLE) -> (process, thread: win.HANDLE, pid: win.DWORD, err: os.Error) {
 	system: [win.MAX_PATH]u16
 	n := win.GetSystemDirectoryW(raw_data(system[:]), win.MAX_PATH)
 	system_dir, _ := win.utf16_to_utf8(system[:n], context.temp_allocator)
@@ -69,6 +71,7 @@ create_process :: proc(desc: os.Process_Desc, resolved: string, suspended: bool)
 	if env == nil { env, _ = os.environ(context.temp_allocator) }
 	block := environment_block(env)
 
+	if console != nil { return create_console_process(cl, raw_data(block), desc.working_dir, suspended, console) }
 	null: win.HANDLE
 	if desc.stdin == nil || desc.stdout == nil || desc.stderr == nil {
 		sa := win.SECURITY_ATTRIBUTES{nLength = size_of(win.SECURITY_ATTRIBUTES), bInheritHandle = true}
@@ -119,6 +122,37 @@ create_process :: proc(desc: os.Process_Desc, resolved: string, suspended: bool)
 	line := win.utf8_to_wstring(cl.line, context.temp_allocator)
 	// (count 0: nothing to inherit, and no list)
 	if !win.CreateProcessW(app, line, nil, nil, count > 0, flags, raw_data(block), dir, &si.StartupInfo, &pi) {
+		return nil, nil, 0, os.Platform_Error(win.GetLastError())
+	}
+	return pi.hProcess, pi.hThread, pi.dwProcessId, nil
+}
+
+// A child on a pseudo console. No CREATE_NO_WINDOW: with it the child gets no console at all, not the pseudo one. The
+// standard handles are named and null: without STARTF_USESTDHANDLES a child of a program whose own ends are redirected
+// takes those ends instead of the pseudo console's.
+@(private = "file")
+create_console_process :: proc(cl: Command_Line, block: [^]u16, working_dir: string, suspended: bool, console: win.HANDLE) -> (process, thread: win.HANDLE, pid: win.DWORD, err: os.Error) {
+	si := STARTUPINFOEXW{StartupInfo = {cb = size_of(STARTUPINFOEXW), dwFlags = win.STARTF_USESTDHANDLES}}
+	flags := win.DWORD(win.CREATE_UNICODE_ENVIRONMENT | win.EXTENDED_STARTUPINFO_PRESENT)
+	if suspended { flags |= win.CREATE_SUSPENDED }
+	size: win.SIZE_T
+	_ = InitializeProcThreadAttributeList(nil, 1, 0, &size)
+	list := make([]u8, size, context.temp_allocator)
+	if !InitializeProcThreadAttributeList(raw_data(list), 1, 0, &size) {
+		return nil, nil, 0, os.Platform_Error(win.GetLastError())
+	}
+	si.lpAttributeList = raw_data(list)
+	defer DeleteProcThreadAttributeList(si.lpAttributeList)
+	// (the value is the HPCON itself, not a pointer to it)
+	if !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, rawptr(console), size_of(win.HANDLE), nil, nil) {
+		return nil, nil, 0, os.Platform_Error(win.GetLastError())
+	}
+	dir: win.wstring
+	if working_dir != "" { dir = win.utf8_to_wstring(working_dir, context.temp_allocator) }
+	pi: win.PROCESS_INFORMATION
+	app := win.utf8_to_wstring(cl.application, context.temp_allocator)
+	line := win.utf8_to_wstring(cl.line, context.temp_allocator)
+	if !win.CreateProcessW(app, line, nil, nil, false, flags, block, dir, &si.StartupInfo, &pi) {
 		return nil, nil, 0, os.Platform_Error(win.GetLastError())
 	}
 	return pi.hProcess, pi.hThread, pi.dwProcessId, nil

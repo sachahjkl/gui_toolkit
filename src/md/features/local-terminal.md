@@ -33,6 +33,21 @@ one. Before, only Tower had a terminal, and its pseudo-terminals ran on the open
 - **The child ends with the program**: its process tree (Linux: its group; Windows: a job object), so a shell left open
   is never orphaned.
 
+## `gt:pty`'s choices
+
+- **The secondary end by `TIOCGPTPEER`**, not by its path (`ptsname`, then `open`): no other process can open the
+  path between the unlock and the open. Linux 4.13; the toolkit already needs 5.3 (`pidfd_open`).
+- **A read wakes on a pipe of its own.** `close` does not wake a thread that waits in `read`, and closing a descriptor
+  that another thread reads races with its reuse. `stop` writes one byte on the wake pipe; `destroy` closes after
+  the reader returned.
+- **Windows closes the console when the child ends.** The console's host keeps the output's pipe open after the child
+  ends, so a read would wait for ever; a wait on the child's process (`RegisterWaitForSingleObject`) closes the console
+  then, and the read sees the pipe's end as on Linux.
+- **Two locks, not one.** `wait` may wait without a limit on the reader's thread; `stop` must still kill. The kill and
+  the wait touch different fields of the tree, each under its own lock.
+- **The exit code is a shell's**: 128 + the signal when a signal ended the child, so a program shows one number.
+- **`TERM` is the caller's.** The package passes the environment as it is given: the emulator, not the terminal, knows
+  which `TERM` it answers to.
 ## Refused
 
 - **A terminal per program** (Tower's own, plume's own): the same edge cases solved twice, and drifting apart.

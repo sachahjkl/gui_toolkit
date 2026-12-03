@@ -4,12 +4,18 @@ package tk_process
 
 // Elsewhere the tree is the child alone (process-trees.md, "Elsewhere"): no group, no keeper, no job.
 
+import "core:io"
 import "core:os"
 import "core:time"
 
 tree_start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (t: Tree, err: os.Error) {
 	p := start(desc, loc) or_return
 	return Tree{process = p, pid = p.pid}, nil
+}
+
+// No pseudo-terminal here yet: gt:pty is Linux's and Windows'.
+tree_start_terminal :: proc(desc: os.Process_Desc, terminal: uintptr, loc := #caller_location) -> (t: Tree, err: os.Error) {
+	return {}, io.Error.Unsupported
 }
 
 tree_signal :: proc(t: ^Tree, sig: Signal) -> bool {

@@ -155,6 +155,8 @@ STEPS := []Step{
 	{name = "process_start", oses = EVERYWHERE, one = true},
 	// (gt:process's trees and gt:rpc's peer: the test program started again as the tree's child, the peer's child)
 	{name = "process_tree", oses = EVERYWHERE},
+	// (gt:pty's children on pseudo-terminals; one at a time: a test counts the process's open descriptors)
+	{name = "pty", oses = LINUX_ONLY, one = true},
 	{name = "rpc", oses = EVERYWHERE},
 	{name = "hotkey", oses = EVERYWHERE},
 	{name = "overlay", oses = EVERYWHERE},   // (the pure parts: no window opens)
