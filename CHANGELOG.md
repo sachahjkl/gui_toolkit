@@ -5,6 +5,21 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.380.1] - 2026-12-03 21:16
+
+### Added
+- **`store.writer_put_merged(&w, data, merge, user)`**: the next write reads the file first, on the worker, and writes what `merge` makes of the file and the content put (`store.Merge_Proc`).
+
+### Removed
+- **`ui.CHOICE_CLOSE_BOUND`**: `ui.choice_memory_close` no longer waits for a read with a bound (see Fixed).
+
+### Fixed
+- **`ui.choice_memory_close` keeps a choice made before the file was read, however busy the chores are**: the writer reads the file on its own thread just before its write and merges it. The close waited 2 s for a read on the shared chores, and a choice was lost when they were held.
+- **A strip's tabs give way widest first**: in a strip a little short for its tabs, one cap comes down over the widest,
+as a browser's tabs; a short title keeps all its words while a long one is cut. Before, each tab gave in proportion to
+what it could, and a short one lost its last letters beside wide ones.
+- **Windows: a program with `Feature.Vt` and a Rust library links**: the builtins that Rust's `compiler_builtins` and libghostty-vt's `compiler_rt` both define are weak in COFF, and radlink (Error 024) and link.exe (LNK1227) refused them, `/FORCE:MULTIPLE` or not. `toolbox.vt_dedup` now takes them out of the Rust library before the link (the toolkit's `gt_native.lib`, or a carried library named in the new `Link.rust_libs`), and `Feature.Vt` no longer adds `/FORCE:MULTIPLE`. See docs/toolbox.md.
+
 ## [0.380.0] - 2026-12-03 20:34
 
 ### Added
@@ -5615,6 +5630,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.380.1]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.1
 [0.380.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.0
 [0.379.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.379.0
 [0.378.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.378.0
