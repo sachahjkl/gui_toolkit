@@ -46,7 +46,9 @@ scene_build :: proc(s: ^session.Session) {
 			draw.image(dc, t, b.rect)
 		}
 	}, sc
-	if !sc.opened {
+	// Open the menu only after the logo finishes decoding so the search band's caret blink clock does not advance by a
+	// non-deterministic number of wait frames before the before/after capture.
+	if !sc.opened && ui.logo_ready(s.state) {
 		sc.opened = true
 		ui.menu_open("###rest_menu", ui.Vec2{200, 20})
 	}
@@ -71,10 +73,8 @@ scene_start :: proc(t: ^testing.T, sc: ^Scene) -> (s: ^session.Session, before: 
 	for i in 0 ..< 64 { icon[i * 4], icon[i * 4 + 1], icon[i * 4 + 2], icon[i * 4 + 3] = 30, 200, 120, 255 }
 	items := [?]desktop.Context_Item{{id = 1, label = "With an icon", icon = {rgba = icon[:], size = {8, 8}}}}
 	ui.shell_menu_apply(&sc.menu, 1, desktop.context_items_clone(items[:], runtime.heap_allocator()))
-	began = time.tick_now()
-	for !ui.logo_ready(s.state) && time.tick_since(began) < BOUND { session.frame(s) }
-	testing.expect(t, ui.logo_ready(s.state), "the logo is decoded")
-	session.frames(s, 3)
+	session.wait_until(s, proc(s: ^session.Session) -> bool { return ui.logo_ready(s.state) }, "the logo decoded", BOUND)
+	session.wait_idle(s)
 	testing.expect(t, session.find_text(s, "With an icon") != nil, "the menu shows its item")
 	before = session.capture(s)
 	return
