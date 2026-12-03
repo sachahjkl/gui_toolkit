@@ -102,6 +102,25 @@ palette_files_root_follows_the_folder :: proc(t: ^testing.T) {
 	testing.expect_value(t, first_hit(s, "invoice"), "")
 }
 
+// A query that found a file finds it again after a query that found nothing: at reopening, the answer to the other query
+// is the source's snapshot, and the list ranked from it is not the answer to this query.
+@(test)
+palette_files_root_same_query_again :: proc(t: ^testing.T) {
+	a := one_file_tree(t, "again", "invoice.odin")
+	defer { _ = fsx.remove_tree(a); delete(a) }
+	app: Root_App
+	defer { ui.palette_destroy(&app.pal); ui.palette_files_destroy(&app.files); ui.views_destroy(&app.views) }
+	s := session.start(t, {build = root_build, user = &app, no_renderer = true, size = {800, 600}})
+	session.frames(s, 2)
+	ui.palette_files_root(&app.files, s.state, a, {wait_ms = 5_000})
+	session.wait_until(s, index_came, "the index")
+	testing.expect(t, strings.has_suffix(first_hit(s, "invoice"), "invoice.odin"), "found")
+	testing.expect_value(t, first_hit(s, "schema"), "")
+	testing.expect(t, strings.has_suffix(first_hit(s, "invoice"), "invoice.odin"), "found again")
+	testing.expect_value(t, first_hit(s, "schema"), "")
+	testing.expect(t, strings.has_suffix(first_hit(s, "invoice"), "invoice.odin"), "found a third time")
+}
+
 // The source destroyed while its index still opens: the answer comes to no one, the index is closed, nothing leaks.
 @(test)
 palette_files_root_destroyed_while_opening :: proc(t: ^testing.T) {

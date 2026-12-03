@@ -317,8 +317,11 @@ the toolkit lacked. The answers, one API per need:
 - **A hidden command's key does nothing**, and its chord goes on to another reader: the action does not exist in this
   state. The program reads it with `command_pressed(c, disabled = hidden || disabled)`, one value for the palette and
   the keys.
-- **`palette_ranked_for(p, text)`** for tests: whether the list shown was ranked for that text. A test reading the
-  palette's private state was refused.
+- **`palette_ranked_for(p, text)`** for tests: whether the list shown answers that text. A test reading the
+  palette's private state was refused. It is true only when no source in the query's scope has a question in flight:
+  a searching source's snapshot can be its answer to another query ("/schema" before a close, "/invoice" at the next
+  opening), and the list ranked from it at once is no answer. One key says that a ranking is current: the text, the
+  generation of the snapshots and the memory's version. The ranking's start and this function read the same key.
 
 ## Refused alternatives
 

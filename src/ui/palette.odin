@@ -589,21 +589,31 @@ palette_row :: proc(p: ^Command_Palette, i: int) -> (src: ^Palette_Source, id: s
 // The row selected (ok false: none).
 palette_selected :: proc(p: ^Command_Palette) -> (src: ^Palette_Source, id: string, ok: bool) { return palette_row(p, p.sel) }
 
+// Whether the last ranking asked is the one of the field's text, every snapshot and the usage memory as they are: the
+// one key of a ranking. palette_rank_start starts none while it holds; palette_answered reads it.
+@(private = "file")
+palette_ranked_current :: proc(p: ^Command_Palette) -> bool {
+	return p.ranked.valid && p.ranked.text == p.text && p.ranked.generation == p.generation && p.ranked.memory_version == palette_memory(p).version
+}
+
 // Whether the list shown answers the question being asked: no source in its scope has a question in flight, and the
 // ranking of their answers came (none in flight, made after the last answer). Its dialog waits for it as it opens.
+// (A searching source's snapshot can be its answer to another query, kept from a former opening: the list ranked from it
+// at once is no answer while the question for this query is in flight.)
 @(private)
 palette_answered :: proc(p: ^Command_Palette) -> bool {
-	if p.shown == nil || p.pending != 0 || !p.ranked.valid || p.ranked.generation != p.generation { return false }
+	if p.shown == nil || p.pending != 0 || !palette_ranked_current(p) { return false }
 	for src, i in p.sources {
 		if palette_in_scope(p.prefix, src.prefix, src.plain) && src.read != nil && p.states[i].asked != 0 { return false }
 	}
 	return true
 }
 
-// Whether the list shown was ranked for the field's text `text`, and no ranking is in flight: what a test waits for
-// after it typed (the list on screen is the one of that text).
+// Whether the list shown answers the field's text `text`: ranked for it, from the answers of every source in its scope
+// to it, and nothing in flight. What a test waits for after it typed or opened (the list on screen is the one of that
+// text).
 palette_ranked_for :: proc(p: ^Command_Palette, text: string) -> bool {
-	return p.ranked.valid && p.ranked.text == text && p.pending == 0 && p.shown != nil
+	return p.text == text && palette_answered(p)
 }
 
 // The usage memory of the file at `path` (its state folder's palette_choices.txt; "": in memory only), read on the
@@ -900,8 +910,8 @@ palette_state_free :: proc(st: ^Palette_Source_State) {
 // starts none). The list shown stays until its answer comes; the ranking it replaces stops at its next look.
 @(private = "file")
 palette_rank_start :: proc(p: ^Command_Palette) {
+	if palette_ranked_current(p) { return }
 	memory := palette_memory(p)
-	if p.ranked.valid && p.ranked.text == p.text && p.ranked.generation == p.generation && p.ranked.memory_version == memory.version { return }
 	delete(p.ranked.text)
 	p.ranked = {valid = true, text = strings.clone(p.text), generation = p.generation, memory_version = memory.version}
 	link := palette_link_of(p)

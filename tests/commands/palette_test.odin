@@ -334,6 +334,37 @@ a_stale_answer_is_dropped :: proc(t: ^testing.T) {
 	testing.expect(t, answer_last(&paths, items), "this opening's is kept")
 }
 
+// The same query at a new opening: the searching source's snapshot is its answer to the query between ("/zzz", nothing).
+// The list ranked from it at once is not this query's answer: palette_ranked_for waits for the source's answer.
+@(test)
+the_same_query_at_a_new_opening :: proc(t: ^testing.T) {
+	f: Fx
+	if !testing.expect(t, open(&f), "fonts") { return }
+	defer close(&f)
+	items := []ui.Palette_Item{{id = "abc", title = "abc"}}
+	paths: Test_Source
+	source_make(&paths, "path", "Paths", .Paths, items, later = true, searches = true)
+	r: Run
+	append(&r.sources, &paths)
+	defer run_free(&r)
+	defer source_free(&paths)
+	ask :: proc(t: ^testing.T, f: ^Fx, r: ^Run, paths: ^Test_Source, typed: string, found: []ui.Palette_Item) -> int {
+		open_palette(t, f, r, typed)
+		testing.expect(t, !ui.palette_ranked_for(&r.pal, typed), "the source's answer is not come")
+		testing.expect(t, answer_last(paths, found), "the answer is kept")
+		settle(t, f, r)
+		testing.expect(t, ui.palette_ranked_for(&r.pal, typed), "ranked for the answer")
+		n := ui.palette_row_count(&r.pal)
+		ui.use(&f.s)
+		ui.palette_close(&r.pal)
+		settle_closed(t, f, r)
+		return n
+	}
+	testing.expect_value(t, ask(t, &f, &r, &paths, "/abc", items), 1)
+	testing.expect_value(t, ask(t, &f, &r, &paths, "/zzz", nil), 0)
+	testing.expect_value(t, ask(t, &f, &r, &paths, "/abc", items), 1)
+}
+
 // A stale ranking: one that a newer opening replaced comes back and is dropped (and freed).
 @(test)
 a_stale_ranking_is_dropped :: proc(t: ^testing.T) {
