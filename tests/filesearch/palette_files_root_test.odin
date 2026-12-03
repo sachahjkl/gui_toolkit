@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import filesearch "gt:filesearch"
 import "gt:fsx"
 import "gt:testkit/session"
 import "gt:ui"
@@ -39,10 +40,12 @@ one_file_tree :: proc(t: ^testing.T, tag, name: string) -> string {
 	return strings.clone(base)
 }
 
+// The index came and its first scan ended: a search reads the whole folder (on a slow machine the index can come before
+// its scan is done, wait_ms being a bound, not a promise).
 @(private = "file")
 index_came :: proc(s: ^session.Session) -> bool {
 	app := (^Root_App)(s.user)
-	return !app.files.opening && app.files.index != 0
+	return !app.files.opening && app.files.index != 0 && !filesearch.state(app.files.index).scanning
 }
 
 // The first result of "/<query>" (its id, the file's path), once the palette ranked it ("": none).
