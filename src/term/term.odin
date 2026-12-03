@@ -99,7 +99,7 @@ Mouse_Input :: struct {
 	pos:    [2]f32,    // in the grid's box, from its top left, inside it
 	size:   [2]f32,    // the box
 	cell:   [2]f32,    // a cell
-	pad_lo: [2]f32,    // between the box and the cells: at its left and its top (the grid is centered: grid_origin)
+	pad_lo: [2]f32,    // between the box and the cells: at its left and its top (the pad: grid_origin)
 	pad_hi: [2]f32,    // ... at its right and its bottom
 }
 
@@ -134,7 +134,7 @@ Style :: struct {
 	font:         tk_font.Font_Id,
 	font_bold:    tk_font.Font_Id,
 	font_size:    f32,   // at zoom 1
-	pad:          f32,   // between the box and the cells, at least (what the cells leave goes half on each side)
+	pad:          f32,   // between the box's top left and the cells (what the cells leave goes to the right and the bottom)
 	background:   Color,
 	selection:    Color,
 	faint:        f32,   // the alpha of a faint cell's text, times its colour's
@@ -166,9 +166,10 @@ Mark :: struct { from, to: u16, color: Color, strike: bool }          // an unde
 
 ZOOM_MIN     :: 0.5
 ZOOM_MAX     :: 3
-// A zoom at rest after this long without a step: the grid then takes its new size. Each new number of columns wraps
-// every row of the scrollback again, thousands of them: not at every notch of the wheel.
-ZOOM_REST_MS :: 150.0
+// The room at rest after this long without a new box size or zoom: the grid then takes its new size. Each new number of
+// columns wraps every row of the scrollback again, thousands of them: not at every frame of a drag or notch of the wheel
+// (src/md/features/term-resize.md).
+REST_MS :: 150.0
 KEY_BYTES    :: 128   // the most a key or a mouse event is encoded in
 
 View :: struct {
@@ -178,14 +179,15 @@ View :: struct {
 	// program gives the zone a memory (zone.memory) and build a key, if each shell keeps its own zoom.
 	zone:      ui.Zoom_Zone,
 	zoom:      f32,      // times Style.font_size: the zone's, as the last build read it
-	zoom_ms:   f64,      // when it last changed (0: never)
+	moved_ms:  f64,      // when the zoom or the box's size last changed (0: never): the grid's size waits for REST_MS after it
+	box_size:  [2]f32,   // the box's size at the last build
 	hold:      bool,     // the program awaits a whole new picture (a size just given): the last one drawn stays until then
 	cols, rows: int,     // the grid, as the source was last told
 	fitted:    bool,     // laid out once: until then its size says nothing
 	// As last built
 	box:       ui.Key,
 	rect:      draw.Rect,
-	origin:    [2]f32,   // the top left of the cells: the grid centered in the box (grid_origin)
+	origin:    [2]f32,   // the top left of the cells: the box's, past the pad (grid_origin)
 	metrics:   Metrics,
 	style:     Style,
 	focused:   bool,     // its box has the keyboard: a solid cursor

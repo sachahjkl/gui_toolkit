@@ -350,17 +350,17 @@ contains :: proc(v: ^View, p: [2]f32) -> bool { return draw.rect_contains(v.rect
 // The zoom
 
 // Its zoom (a menu's Zoom in: ui.zoom_zone_by(&v.zone, step) does the same), within ZOOM_MIN and ZOOM_MAX, in its zone:
-// remembered under the zone's key when it has a memory. The grid keeps its size until the zoom rests (ZOOM_REST_MS).
+// remembered under the zone's key when it has a memory. The grid keeps its size until the zoom rests (REST_MS).
 zoom_set :: proc(v: ^View, zoom: f32) {
 	ui.zoom_zone_set(&v.zone, zoom)
 	zoom_follow(v)
 }
 
-// The zone's zoom, taken by the grid: a change starts the rest (ZOOM_REST_MS) before the grid takes its new size.
+// The zone's zoom, taken by the grid: a change starts the rest (REST_MS) before the grid takes its new size.
 @(private)
 zoom_follow :: proc(v: ^View) {
 	z := ui.zoom_zone_value(&v.zone)
 	if z == v.zoom { return }
 	v.zoom = z
-	v.zoom_ms = ui.now_ms()
+	v.moved_ms = ui.now_ms()
 }

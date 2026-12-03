@@ -55,10 +55,15 @@ selection starts once the pointer leaves that cell (`Extend`), the release ends 
 
 ## Where the cells are
 
-The grid holds as many whole cells as its box takes, at least `Style.pad` from each edge. What the cells leave goes half on
-each side: the grid is centered (`grid_origin(&v, rect)`, kept in `v.origin` at each build), not drawn from the top left
-with an empty band under its last row. The pointer reads the cell under it from there (`cell_at`), and a program that
-tracks the mouse is told the margin on each side (`Mouse_Input.pad_lo`: left and top, `pad_hi`: right and bottom).
+The grid holds as many whole cells as its box takes, at least `Style.pad` from each edge. It starts at the box's top left,
+past `Style.pad` (`grid_origin(&v, rect)`, kept in `v.origin` at each build); what the cells leave goes to the right and
+under the last row. The pointer reads the cell under it from there (`cell_at`), and a program that tracks the mouse is
+told the margin on each side (`Mouse_Input.pad_lo`: left and top, `pad_hi`: right and bottom).
+
+When the box moves (a window or a panel resized), the grid stays anchored at that corner and keeps its columns and rows
+until the box has rested for `REST_MS`: then it takes the box's size once, and the source is told it once
+(`resize` with `changed`). A larger box shows a wider band meanwhile, a smaller one clips. The first size is at once. Why:
+[src/md/features/term-resize.md](../src/md/features/term-resize.md).
 
 ## The rows drawn
 
@@ -91,7 +96,8 @@ reads. A grid moved to another window replays its pictures there (they upload in
 - The wheel scrolls the rows shown by the lines the system says; Ctrl and the wheel are the interface's, which zooms
   the zone under the pointer (`.Ignored`).
 - The grid keeps its size while the zoom moves and takes its new number of columns once the zoom has rested for
-  `ZOOM_REST_MS`: each new number wraps every row of the scrollback again. `build` asks for that frame itself.
+  `REST_MS`, as for a box that moves: each new number wraps every row of the scrollback again. `build` asks for that
+  frame itself.
 
 ## Tests
 

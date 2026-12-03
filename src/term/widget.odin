@@ -15,10 +15,6 @@ build :: proc(v: ^View, style: Style, take_focus := false, zoom_key := "") -> (b
 	v.style = style
 	ui.zoom_zone(&v.zone, zoom_key)
 	zoom_follow(v)
-	// (the grid takes its new size once the zoom rests: a frame then, with no input to wake it)
-	if s := ui.current_state(); s != nil && v.zoom_ms != 0 {
-		if left := ZOOM_REST_MS - (ui.now_ms() - v.zoom_ms); left > 0 { ui.wake_within(s, int(math.ceil(left)) + 1) }
-	}
 	ui.next({width = ui.fill(), height = ui.fill(), cursor = .Text})
 	b = ui.build_box({.Clickable, .Focusable, .Clip, .View_Scroll_Y, .View_Clamp_Y}, "###term_box")
 	sig = ui.signal(b)
@@ -26,6 +22,10 @@ build :: proc(v: ^View, style: Style, take_focus := false, zoom_key := "") -> (b
 	v.box, v.rect, v.focused = b.key, b.rect, ui.focus_key() == b.key
 	metrics_set(v)
 	fit(v, b.rect)
+	// (the grid takes its new size once the room rests: a frame then, with no input to wake it)
+	if s := ui.current_state(); s != nil && v.moved_ms != 0 {
+		if left := REST_MS - (ui.now_ms() - v.moved_ms); left > 0 { ui.wake_within(s, int(math.ceil(left)) + 1) }
+	}
 	v.origin = grid_origin(v, b.rect)
 	scroll_sync(v, b)
 	// a selection's drag near or past the top or the bottom scrolls the scrollback, and reaches the rows that come
@@ -58,31 +58,30 @@ metrics_set :: proc(v: ^View) {
 	m.ascent = fm.ascent
 }
 
-// The grid follows its box: as many cells as it holds. A zoom that moves keeps the size the grid has, drawn in the new
-// cells, until it rests (ZOOM_REST_MS).
+// The grid follows its box: as many cells as it holds, once the room rests (REST_MS after the last new box size or zoom).
+// Until then it keeps the size it has, from the same corner (src/md/features/term-resize.md). The first size is at once.
 @(private)
 fit :: proc(v: ^View, r: draw.Rect) {
 	m := &v.metrics
 	if m.cell_w <= 0 || r.max.x - r.min.x < 1 { return }
-	if v.fitted && v.zoom_ms != 0 && ui.now_ms() - v.zoom_ms < ZOOM_REST_MS { return }
+	size := r.max - r.min
+	if size != v.box_size {
+		if v.box_size != {} { v.moved_ms = ui.now_ms() }
+		v.box_size = size
+	}
+	if v.fitted && v.moved_ms != 0 && ui.now_ms() - v.moved_ms < REST_MS { return }
 	pad := v.style.pad
 	cols := int(clamp((r.max.x - r.min.x - 2 * pad) / m.cell_w, 2, 1000))
 	rows := int(clamp((r.max.y - r.min.y - 2 * pad) / m.cell_h, 2, 1000))
 	size_set(v, cols, rows, {int(m.cell_w), int(m.cell_h)})
 }
 
-// Where the cells start in `r`: the grid centered in it. The box holds whole cells; what is left of a cell, and the pad, goes
-// half on each side, not all under the last row (an empty band at the bottom that the prompt never reached). Whole pixels:
-// a cell's edges stay on the pixel grid.
+// Where the cells start in `r`: its top left, past the pad, in whole pixels (a cell's edges stay on the pixel grid). What
+// the whole cells leave goes to the right and under the last row: a box that moves never moves the grid
+// (src/md/features/term-resize.md).
 grid_origin :: proc(v: ^View, r: draw.Rect) -> [2]f32 {
-	m := &v.metrics
-	w, h := f32(v.cols) * m.cell_w, f32(v.rows) * m.cell_h
-	// (a grid larger than its box, a zoom that moves: from its top left, as the cells have no room to be centered in)
-	x := max(math.floor((r.max.x - r.min.x - w) * 0.5), v.style.pad)
-	y := max(math.floor((r.max.y - r.min.y - h) * 0.5), v.style.pad)
-	if w + 2 * v.style.pad > r.max.x - r.min.x { x = v.style.pad }
-	if h + 2 * v.style.pad > r.max.y - r.min.y { y = v.style.pad }
-	return r.min + {x, y}
+	pad := math.round(v.style.pad)
+	return {math.floor(r.min.x) + pad, math.floor(r.min.y) + pad}
 }
 
 // The grid's size in cells, told to the source (the build does it; a test, or a program that lays the grid out itself).

@@ -368,11 +368,11 @@ rows_are_pictures_of_their_content :: proc(t: ^testing.T) { unwatched.run(t, pro
 	testing.expect_value(t, len(g.v.pictures), 4)
 }) }
 
-// The grid is centered in its box: what the whole cells leave goes half on each side, not all under the last row (an empty
-// band at the bottom the prompt never reached). The pointer finds the cell drawn under it, and a program that tracks the
-// mouse is told the margin on each side.
+// The grid starts at its box's top left, past the pad: what the whole cells leave goes to the right and the bottom (a box
+// that moves never moves the grid: src/md/features/term-resize.md). The pointer finds the cell drawn under it, and a
+// program that tracks the mouse is told the margin on each side.
 @(test)
-the_grid_is_centered_in_its_box :: proc(t: ^testing.T) {
+the_grid_starts_at_its_box_s_corner :: proc(t: ^testing.T) {
 	f := Fake{lines = {"abc", "", "", ""}, modes = {.Mouse_Tracking}}
 	defer delete(f.out)
 	Told :: struct { lo, hi: [2]f32 }
@@ -389,12 +389,12 @@ the_grid_is_centered_in_its_box :: proc(t: ^testing.T) {
 	v.rect = {{100, 50}, {760, 140}}   // (660 by 90: 640 by 64 of cells, 20 and 26 pixels left)
 	v.metrics.cell_w, v.metrics.cell_h = 8, 16
 	v.origin = term.grid_origin(&v, v.rect)
-	testing.expect_value(t, v.origin, [2]f32{110, 63})
-	testing.expect_value(t, term.cell_at(&v, {110 + 8 * 3 + 1, 63 + 16 * 2 + 1}), [2]int{3, 2})
+	testing.expect_value(t, v.origin, [2]f32{106, 56})
+	testing.expect_value(t, term.cell_at(&v, {106 + 8 * 3 + 1, 56 + 16 * 2 + 1}), [2]int{3, 2})
 	term.event(&v, {kind = .Mouse_Press, button = .Left, pos = {130, 70}})
-	testing.expect_value(t, told.lo, [2]f32{10, 13})
-	testing.expect_value(t, told.hi, [2]f32{10, 13})
-	// a box too small for its cells (a zoom that moves): from its corner and the pad, as the cells have no room to be centered in
+	testing.expect_value(t, told.lo, [2]f32{6, 6})
+	testing.expect_value(t, told.hi, [2]f32{14, 20})
+	// a box too small for its cells (a box that moves): from the same corner, the cells clipped at the right and the bottom
 	v.rect = {{0, 0}, {600, 60}}
 	testing.expect_value(t, term.grid_origin(&v, v.rect), [2]f32{6, 6})
 }
