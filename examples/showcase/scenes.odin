@@ -429,13 +429,13 @@ menus_build :: proc(app: ^App, em: f32) {
 
 @(private = "file")
 themes_build :: proc(app: ^App, em: f32) {
-	heading(fmt.tprintf("%d themes, five finishes", len(app.themes)), "Every theme in its own colours: its surface, its text and its hues. The last two are a user's, from the themes file beside the settings. A finish says how surfaces are painted: flat, a gradient, glass, machined or edged.", em)
+	heading(fmt.tprintf("%d themes, four finishes", len(app.themes)), "Every theme in its own colours: its surface, its text and its hues. The last two are a user's, from the themes file beside the settings. A finish says how surfaces are painted: flat, a gradient, machined or edged.", em)
 	// (the look's three parts: the finish, the version and the corners; each group goes on a new line whole when the
 	// page is too narrow for them)
 	gap := math.round(em * ui.ITEM_GAP)
 	if ui.flow({math.round(em * 2), math.round(em * ui.SPACE_2)}, "###look") {
 		if look_group("Finish", em) {
-			finishes := [5]string{"Flat", "Gradient", "Glass", "Machined", "Edged"}
+			finishes := [4]string{"Flat", "Gradient", "Machined", "Edged"}
 			f := int(app.choice.finish)
 			ui.next({height = ui.px(ui.control_height())})
 			if ui.segmented("###finish", finishes[:], &f) { app.choice.finish = ui.Finish(f) }

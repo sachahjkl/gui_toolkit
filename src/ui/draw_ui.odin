@@ -507,17 +507,8 @@ truncate :: proc(s: ^State, b: ^Box, avail: f32) -> (text: string, width: f32, c
 @(private = "file") MACHINED_TOP_WHITE :: 0.10
 @(private = "file") MACHINED_BOTTOM_BLACK :: 0.14
 @(private = "file") MACHINED_RIM_ALPHA :: 0.16
-// .Glass: the gloss of a saturated (not bright) fill; the four stops of the two halves, top to bottom; the inner rim's alpha.
-@(private = "file") GLASS_BRIGHT_LUM :: 0.6
-@(private = "file") GLASS_SATURATED_GLOSS :: 0.6
-@(private = "file") GLASS_TOP_WHITE :: 0.75
-@(private = "file") GLASS_MID_WHITE :: 0.35
-@(private = "file") GLASS_LOWER_BLACK :: 0.06
-@(private = "file") GLASS_BOTTOM_WHITE :: 0.22
-@(private = "file") GLASS_RIM_ALPHA :: 0.55
-// A face pressed in (sunk): glass keeps this little of its gloss; a lit face's top is shaded by this share of its
-// bottom's darkening, its bottom lit by this share of its top's lightening.
-@(private = "file") GLASS_SUNK_GLOSS_LOSS :: 0.7
+// A face pressed in (sunk): a lit face's top is shaded by this share of its bottom's darkening, its bottom lit by this
+// share of its top's lightening.
 @(private = "file") SUNK_TOP_SHADE :: 1.2
 @(private = "file") SUNK_BOTTOM_LIGHT :: 0.4
 
@@ -529,7 +520,7 @@ paint_rect :: proc(dc: ^draw.Context, r: Rect, c: Color, radius: f32, k: f32 = 1
 
 // paint_rect with a radius per corner (draw.rect_corners' order). `rim` false: the face alone, no lit line round it
 // (a box that declares its sides, a bar: box_rimmed). `sunk` (0..1): pressed in: a lit face inverts (its top shaded, its
-// bottom lit, no rim), glass loses most of its gloss.
+// bottom lit, no rim).
 paint_rect_corners :: proc(dc: ^draw.Context, r: Rect, c: Color, radii: [4]f32, k: f32 = 1, rim := true, sunk: f32 = 0) {
 	s := gs()
 	paint := s.theme != nil ? s.theme.relief.face : .Plain
@@ -537,9 +528,6 @@ paint_rect_corners :: proc(dc: ^draw.Context, r: Rect, c: Color, radii: [4]f32, 
 		draw.rect_corners(dc, r, colors4(c), radii)
 		return
 	}
-	white := Color{1, 1, 1, c.a}
-	black := Color{0, 0, 0, c.a}
-	px := max(1, math.round(s.scale))
 	rk: f32 = rim ? k : 0
 	switch paint {
 	case .Plain:
@@ -547,20 +535,6 @@ paint_rect_corners :: proc(dc: ^draw.Context, r: Rect, c: Color, radii: [4]f32, 
 		lit_face(dc, r, c, radii, MACHINED_TOP_WHITE * k, MACHINED_BOTTOM_BLACK * k, MACHINED_RIM_ALPHA * rk, sunk)
 	case .Lit:
 		lit_face(dc, r, c, radii, GRADIENT_TOP_WHITE * k, GRADIENT_BOTTOM_BLACK * k, GRADIENT_RIM_ALPHA * rk, sunk)
-	case .Gloss:
-		mid := math.round((r.min.y + r.max.y) * 0.5)
-		// saturated fills keep more of their colour so white text stays readable on them
-		lum := LUMA_R * c.r + LUMA_G * c.g + LUMA_B * c.b
-		gloss := k * (lum > GLASS_BRIGHT_LUM ? 1 : GLASS_SATURATED_GLOSS) * (1 - GLASS_SUNK_GLOSS_LOSS * sunk)
-		t0 := draw.mix(c, white, GLASS_TOP_WHITE * gloss)
-		t1 := draw.mix(c, white, GLASS_MID_WHITE * gloss)
-		b0 := draw.mix(c, black, GLASS_LOWER_BLACK * gloss)
-		b1 := draw.mix(c, white, GLASS_BOTTOM_WHITE * gloss)
-		lim := min((r.max.y - r.min.y) * 0.5, (r.max.x - r.min.x) * 0.5)
-		rr := [4]f32{min(radii[0], lim), min(radii[1], lim), min(radii[2], lim), min(radii[3], lim)}
-		draw.rect_corners(dc, {r.min, {r.max.x, mid}}, {t0, t1, t0, t1}, {rr[0], 0, rr[2], 0})
-		draw.rect_corners(dc, {{r.min.x, mid}, r.max}, {b0, b1, b0, b1}, {0, rr[1], 0, rr[3]})
-		if rim && sunk < 1 { draw.rect_corners(dc, draw.rect_pad(r, -px), colors4(tuned({1, 1, 1, GLASS_RIM_ALPHA * k * c.a * (1 - sunk)}, Color{c.r, c.g, c.b, 1})), radii_grown(rr, -px), px) }
 	}
 }
 
@@ -582,7 +556,7 @@ lit_face :: proc(dc: ^draw.Context, r: Rect, c: Color, radii: [4]f32, up, down, 
 	draw.rect_corners(dc, draw.rect_pad(r, -p), {lit, {1, 1, 1, 0}, lit, {1, 1, 1, 0}}, radii_grown(radii, -p), p)
 }
 
-// Whether a finish draws its rim (the lit line round a raised face, glass's white edge) on a box. The rim belongs to a
+// Whether a finish draws its rim (the lit line round a raised face) on a box. The rim belongs to a
 // raised face that stands on its own (a button, a card, a chip, a dialog). A box that declares its sides (.Draw_Side_*)
 // has those lines alone: a rim inset by a pixel doubled them, and framed the sides it left open. A box flush with an
 // edge of the window (a bar, a sidebar) has the window's edge there: a rim framed it, and drew a second line under the

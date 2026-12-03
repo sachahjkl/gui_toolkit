@@ -30,7 +30,7 @@ names every standard preference.
 |---|---|---|---|
 | `appearance.theme` | Program | the program's themes | `appearance_read`, `ui.theme_show` |
 | `appearance.mode` | Program (`system`) | `system`, `dark`, `light` | `ui.theme_show` |
-| `appearance.finish` | Program (`machined`) | `machined`, `edged`, `flat`, `gradient`, `glass` | `ui.theme_show` |
+| `appearance.finish` | Program (`machined`) | `machined`, `edged`, `flat`, `gradient` | `ui.theme_show` |
 | `appearance.glow` | Program (1) | 0 to 1, shown 0 to 100 % (a `Fraction`) | `ui.theme_show` (`Theme_Choice.glow`) |
 | `appearance.font_size` | Program (14 px) | 10 to 24 px | the program's base style |
 | `appearance.zoom` | 1 | 0.5 to 3 | `ui.set_zoom` |

@@ -16,7 +16,7 @@ The experiment's file stays on its branch; what it found is here. Its gaps, each
 | # | Gap | Then | Now |
 |---|---|---|---|
 | 1 | the corner radius | each widget's em constant (`CONTROL_RADIUS_EM` 0.45, cards, menus, dialogs), times the rounding; square only in a finish | layer 1 |
-| 2 | the bevel geometry | each finish's private constants (`BEVEL_*`, `EDGED_*`, `PLATE_*`, `GRADIENT_*`, `GLASS_*`, `ROW_*`) | layer 6: rings for a bevel, the finishes' extras |
+| 2 | the bevel geometry | each finish's private constants (`BEVEL_*`, `EDGED_*`, `PLATE_*`, `GRADIENT_*`, `ROW_*`) | layer 6: rings for a bevel, the finishes' extras |
 | 3 | the focus style | a ring of `FOCUS_RING_PX` 1.5 and a glow of 5 px, the colour alone the theme's | layer 3 |
 | 4 | the selection per control | one accent, each selection's alpha fixed; `list_row` and `menu_row` pop `selected` before the label | layer 2 |
 | 5 | the motion | the program's and the person's only | layer 4 |
@@ -157,10 +157,10 @@ A relief is two parts.
 frame, `machined_box`'s rimmed bar) then draws its rings.
 
 `Finish` stays: its values are the names of the presets `RELIEF_FLAT` (the zero value), `RELIEF_GRADIENT`,
-`RELIEF_GLASS`, `RELIEF_MACHINED` and `RELIEF_EDGED`, so a program's setting still picks one. `RELIEF_BEVEL` is a preset
+`RELIEF_MACHINED` and `RELIEF_EDGED`, so a program's setting still picks one. `RELIEF_BEVEL` is a preset
 of rings alone, with no finish name: a theme gives it.
 
-### Why the five finishes are their extras, not rings
+### Why the finishes are their extras, not rings
 
 The first test of the design was: every finish drawn from rings gives today's pixels. No finish passes it, so each
 preset keeps its code as its extra and its rings are empty. A preset that moves a pixel is worse than an extra. What
@@ -180,8 +180,7 @@ does not reduce to rings of the face:
   its focus), and the gradients of the faces run from their top to their bottom. A well's focus ring is its lit rim's
   pixel outside its dark edge, never the edge itself: the outline keeps its place, focused or not. **Why.** The rim
   faded out and the edge turned to the accent: a focused field looked a pixel smaller on each side (two at 1.875).
-- **Glass's gloss** is two half-faces of four stops, and **Gradient's** lit face is a gradient with a rim fading down
-  its sides (`lit_face`): no ring at all.
+- **Gradient's** lit face is a gradient with a rim fading down its sides (`lit_face`): no ring at all.
 
 Written as data, each of these would add a field per case, and the "rings" would become the old code as a table. So
 the presets carry the flags (what used to be `finish ==` tests) and their extra; a theme that wants another look gives

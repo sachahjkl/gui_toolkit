@@ -32,7 +32,6 @@ Bench_Scene :: struct {
 
 SCENES := [?]Bench_Scene{
 	{"controls",       .Showcase,      {"--scene=controls", "--theme=Midnight", "--size=1280x720"}},
-	{"controls_glass", .Showcase,      {"--scene=controls", "--theme=Aero", "--finish=glass", "--size=1280x720"}},
 	{"settings",       .Showcase,      {"--scene=settings", "--theme=Graphite", "--page=appearance", "--size=1280x720"}},
 	{"graph",          .Showcase,      {"--scene=graph", "--theme=Graphite", "--size=1280x720"}},
 	{"themes",         .Showcase,      {"--scene=themes", "--theme=Graphite", "--size=1280x720"}},

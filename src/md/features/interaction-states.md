@@ -17,13 +17,13 @@ The toolkit drew every state of a `.Draw_Hot_Effects` box as one translucent fil
 ## The rule
 
 A state changes the **face** of the box that has it, and nothing else. The face is what the box draws as its surface:
-its background, painted by the finish (`paint_rect_corners`: flat, gradient, glass), or its relief (machined, edged).
+its background, painted by the finish (`paint_rect_corners`: flat, gradient), or its relief (machined, edged).
 Its rect and its radii are the box's: whatever reacts is exactly the widget's geometry.
 
 | State | What the face does |
 |---|---|
 | Hover | lifts one step toward the theme's tint (`Slot.Hover`: white on a dark palette, black on a light one), by the tags' `hover_fill` (a fraction in sRGB values). A border lifts by `hover_border`. |
-| Press (the button held on it) | sinks: the deeper step `press_fill`; a gradient or a lit face inverts (its top darker, its bottom lighter, no rim); glass loses most of its gloss; a machined or edged key goes in (`machined_bevel`'s pressed form). |
+| Press (the button held on it) | sinks: the deeper step `press_fill`; a gradient or a lit face inverts (its top darker, its bottom lighter, no rim); a machined or edged key goes in (`machined_bevel`'s pressed form). |
 | Toggled (`.Held`: a tool that is on, a pressed toggle button) | the sunk face of a press, at rest. Under the pointer it lifts half a hover step. |
 | Chosen (a selected row, the current tab, the chosen segment) | its own face: the theme's `selected` colour (a tint of the accent) as the row's background, or the widget's own plate (a tab, a segment). Under the pointer it lifts one step more. |
 
@@ -35,7 +35,7 @@ toggled tool under the pointer lifts less than a free one, a press goes to the p
 A ghost button, a row of a list, a menu's item, a tab not chosen: there is no face at rest. Under the pointer the face
 appears, in the box's shape: the colour of what is under it (`box_under` of its parent) stepped toward the tint, opaque.
 It appears with the hover's ease; once settled it is opaque, not a veil. A tag's `hover_sheen` (0..1) says whether the
-face that appears is raised: the ghost and glyph buttons and the tabs are (in the gradient and glass finishes the
+face that appears is raised: the ghost and glyph buttons and the tabs are (in the gradient finish the
 finish's light at that strength; machined and edged, the key rises out of the plate: `machined_bevel` faded in); rows
 are not (a row is flat).
 
@@ -86,8 +86,6 @@ angle". A row now draws its face as a control does, inside its box (row_face.odi
   for among the row's siblings, and only while they are in the list's view: a cost bound by the rows shown, not by the
   rows selected.
 - **In the finish.** Flat: a plain fill. Gradient: a soft vertical gradient and a faint lit line along its top.
-  Glass: a calm gloss (its upper part a little whiter), a thin rim of light, and for a selection a fine edge of the
-  accent, as a selection of the system's glass did: the full glossy plate of a button was too loud behind text.
   Machined: a low plate, its top lit and its bottom shaded, faint under the pointer, stronger when selected. Edged: the
   same drawn crisp, a lit hairline on top and a shade line under it. Pressed, the light turns over (lit_face's sunk).
 - **Selected.** The selection's tint (`selected`, or `weak_selected` when the list does not have the keyboard or the

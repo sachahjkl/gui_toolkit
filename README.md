@@ -52,7 +52,7 @@ few lines (`examples/hello`), the backends and options, the tests, the versions,
 | ![The settings page: the themes as cards, the user's own under them](docs/screenshots/showcase_settings_advanced.webp) | ![A node graph and its inspector, Glacier light, edged](docs/screenshots/showcase_graph_light.webp) |
 | **Settings**: `prefs_page` with the standard sets, groups, the folded Advanced part, search, export | **Node graph**: `gt:flowgraph`, `ui.node_graph`, `ui.node_inspector` |
 | ![Toasts over the graph: saved, copied, slow, failed](docs/screenshots/showcase_toasts.webp) | ![Every theme as a card, the finishes and versions](docs/screenshots/showcase_themes.webp) |
-| **Toasts**: `ui.announce` | **26 themes** and a user's own, five finishes, dark and light |
+| **Toasts**: `ui.announce` | **26 themes** and a user's own, four finishes, dark and light |
 | ![The edged finish on Kernel](docs/screenshots/showcase_controls_edged.webp) | ![Data: 20,000-row virtualized table and file tree](docs/screenshots/data.png) |
 | **Edged**: the machined reliefs drawn crisp, square corners | **Data** (`examples/fidget`): a 20,000-row virtualized table (groups with totals, sort, filter, resize), a tree |
 
@@ -147,7 +147,7 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
   [docs/themes.md](docs/themes.md). `(tags -> color)` patterns, `apply_palette` expands a palette; colors cross-fade
   when it changes. Interaction states (hover, press, focus, selection) show at once, as visible steps per role
   (`hover_fill`, `press_fill`: a fraction of the way to the tint in sRGB values, right in both blend spaces);
-  `Theme.transition_ms` brings back short fades. Finishes: flat, gradient (Bootstrap 2), glass (Aero), optionally over
+  `Theme.transition_ms` brings back short fades. Finishes: flat, gradient (Bootstrap 2, Aero), optionally over
   a translucent window with the Windows 11 acrylic backdrop, machined (bevelled buttons, sunken wells, carved lines,
   raised plates; the default of the standard settings), or edged (the same reliefs drawn crisp, square corners).
 - **Colours by meaning**: a button says its `intent` (Primary, Info, Success, Warning, Danger, Cancel) and its `face`

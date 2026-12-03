@@ -21,10 +21,6 @@ Row_Joins :: struct { above, below: bool }
 @(private = "file") ROW_GRADIENT_BOTTOM_BLACK :: 0.05
 @(private = "file") ROW_GRADIENT_RIM_ALPHA :: 0.12
 @(private = "file") ROW_HOVER_SHARE :: 0.5
-// Glass: the upper part this much whiter, the rim of light, the selection's edge of the accent (its alpha).
-@(private = "file") ROW_GLASS_TOP_WHITE :: 0.22
-@(private = "file") ROW_GLASS_RIM_ALPHA :: 0.45
-@(private = "file") ROW_GLASS_EDGE_ALPHA :: 0.45
 // Machined and edged: a low plate. Its top lit and bottom shaded (sRGB steps), its lit rim and its edge (relief alphas).
 @(private = "file") ROW_PLATE_TOP_WHITE :: 0.06
 @(private = "file") ROW_PLATE_BOTTOM_BLACK :: 0.08
@@ -133,8 +129,7 @@ row_draw :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
 	defer if joined { draw.pop_clip(dc) }
 	// a selected face is a plate, one under the pointer alone a hint of it
 	k: f32 = chosen ? 1 : ROW_HOVER_SHARE
-	accent := color_from_tags(s, b.tags_key, "accent")
-	row_face_paint(dc, run, run_radii, f.color, k, f.sunk, chosen ? accent : Color{})
+	row_face_paint(dc, run, run_radii, f.color, k, f.sunk)
 	if chosen {
 		if mark := color_from_tags(s, b.tags_key, "row_mark"); mark.a > ROW_EPS {
 			// (it fades with the selection: the share of the selection's colour shown)
@@ -145,8 +140,8 @@ row_draw :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
 }
 
 // Paints a row's face `c` on `r` in the relief shown (its Row_Paint): `k` its strength (1 selected, less under the pointer alone),
-// `sunk` pressed in, `edge` the accent's fine edge of a selection in glass (alpha 0: none).
-row_face_paint :: proc(dc: ^draw.Context, r: Rect, radii: [4]f32, c: Color, k, sunk: f32, edge := Color{}) {
+// `sunk` pressed in.
+row_face_paint :: proc(dc: ^draw.Context, r: Rect, radii: [4]f32, c: Color, k, sunk: f32) {
 	s := gs()
 	paint := s.theme != nil ? s.theme.relief.row : .Plain
 	if r.max.y - r.min.y < 2 || c.a <= ROW_EPS { return }
@@ -156,23 +151,6 @@ row_face_paint :: proc(dc: ^draw.Context, r: Rect, radii: [4]f32, c: Color, k, s
 		draw.rect_corners(dc, r, colors4(c), radii)
 	case .Gradient:
 		lit_face(dc, r, c, radii, ROW_GRADIENT_TOP_WHITE * k, ROW_GRADIENT_BOTTOM_BLACK * k, ROW_GRADIENT_RIM_ALPHA * k, sunk)
-	case .Glass:
-		// a calm gloss: the upper part a little whiter, the lower the colour itself; a rim of light; a selection's
-		// fine edge of the accent (the full plate of a button, its gloss and its white rim, shouted behind text)
-		top := srgb_step(c, {1, 1, 1, 1}, ROW_GLASS_TOP_WHITE * k * (1 - sunk))
-		mid := draw.mix(top, c, 0.6)
-		h := r.max.y - r.min.y
-		split := math.round(r.min.y + h * 0.5)
-		draw.rect_corners(dc, {r.min, {r.max.x, split}}, {top, mid, top, mid}, {radii[0], 0, radii[2], 0})
-		draw.rect_corners(dc, {{r.min.x, split}, r.max}, colors4(c), {0, radii[1], 0, radii[3]})
-		if sunk < 1 && h >= 4 {
-			lit := tuned({1, 1, 1, ROW_GLASS_RIM_ALPHA * k * c.a * (1 - sunk)}, top)
-			draw.rect_corners(dc, draw.rect_pad(r, -p), {lit, {1, 1, 1, 0}, lit, {1, 1, 1, 0}}, radii_grown(radii, -p), p)
-		}
-		if edge.a > ROW_EPS {
-			e := Color{edge.r, edge.g, edge.b, ROW_GLASS_EDGE_ALPHA * c.a}
-			draw.rect_corners(dc, r, colors4(tuned(e, c)), radii, p)
-		}
 	case .Machined:
 		top := srgb_step(c, {1, 1, 1, 1}, ROW_PLATE_TOP_WHITE * k)
 		bot := relief_darken(c, ROW_PLATE_BOTTOM_BLACK * k)

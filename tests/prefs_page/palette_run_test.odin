@@ -20,7 +20,7 @@ import "gt:ui"
 @(private = "file")
 RUN_DEFS := [?]config.Def{
 	{name = "look.theme", description = "The colours of the window.", kind = .String, default = {s = "Graphite"}, value_kind = .Theme},
-	{name = "look.style", description = "How surfaces are drawn.", kind = .String, default = {s = "flat"}, choices = {"flat", "machined", "glass"}},
+	{name = "look.style", description = "How surfaces are drawn.", kind = .String, default = {s = "flat"}, choices = {"flat", "machined", "edged"}},
 	{name = "look.delay", description = "How long a tip waits.", kind = .Int, default = {i = 300}, bounded = true, min = 0, max = 2000, value_kind = .Duration},
 	{name = "look.edge", description = "The colour of an edge.", kind = .String, default = {s = "#336699"}, value_kind = .Color},
 	{name = "net.proxy", description = "Where the requests go.", kind = .String, default = {s = ""}},
@@ -280,11 +280,11 @@ the_row_that_runs_is_its_item :: proc(t: ^testing.T) {
 	run_level_is(s, &app, .Control)
 	_, id, _, _ = ui.palette_run_item(&app.pal)
 	session.key(s, .Down)
-	session.wait_until(s, &app, proc(s: ^session.Session, app: ^Run_App) -> bool { return config.string_of(&app.prefs, "look.style") == "glass" }, "glass written")
+	session.wait_until(s, &app, proc(s: ^session.Session, app: ^Run_App) -> bool { return config.string_of(&app.prefs, "look.style") == "edged" }, "edged written")
 	app.pages = RUN_PAGES_NET[:]
 	app.settings.source.version += 1
 	run_level_is(s, &app, .Closed)
-	testing.expect_value(t, config.string_of(&app.prefs, "look.style"), "glass")
+	testing.expect_value(t, config.string_of(&app.prefs, "look.style"), "edged")
 	testing.expect(t, ui.palette_is_open(&app.pal), "the palette stays")
 }
 
@@ -299,11 +299,11 @@ escape_leaves_a_value_written_by_another_path :: proc(t: ^testing.T) {
 	run_level_is(s, &app, .Control)
 	session.key(s, .Down)
 	session.wait_until(s, &app, proc(s: ^session.Session, app: ^Run_App) -> bool { return config.string_of(&app.prefs, "look.style") == "machined" }, "machined")
-	_ = config.set_from_string(&app.prefs, "look.style", "glass", .User)   // (a sync, the page)
+	_ = config.set_from_string(&app.prefs, "look.style", "edged", .User)   // (a sync, the page)
 	session.key(s, .Escape)
 	run_level_is(s, &app, .Closed)
 	session.frames(s, 2)
-	testing.expect_value(t, config.string_of(&app.prefs, "look.style"), "glass")
+	testing.expect_value(t, config.string_of(&app.prefs, "look.style"), "edged")
 }
 
 // A value typed: the field holds the value's text with its unit; Enter writes it, a refused one stays with its reason;
@@ -624,10 +624,10 @@ a_click_on_a_setting_s_row_keeps_it :: proc(t: ^testing.T) {
 	run_open_on(s, &app, ":style", "look.style")
 	session.key(s, .Return)
 	run_level_is(s, &app, .Control)
-	session.wait_until(s, proc(s: ^session.Session) -> bool { return session.find_text(s, "Glass") != nil }, "its choices")
-	session.click_text(s, "Glass")
+	session.wait_until(s, proc(s: ^session.Session) -> bool { return session.find_text(s, "Edged") != nil }, "its choices")
+	session.click_text(s, "Edged")
 	run_level_is(s, &app, .Closed)
-	testing.expect_value(t, config.string_of(&app.prefs, "look.style"), "glass")
+	testing.expect_value(t, config.string_of(&app.prefs, "look.style"), "edged")
 	testing.expect(t, ui.palette_is_open(&app.pal), "the palette stays, on its list")
 	testing.expect_value(t, ui.line_edit_string(&app.pal.field), ":style")
 }

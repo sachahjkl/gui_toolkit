@@ -122,7 +122,7 @@ FONT_SIZE_MIN :: 10
 FONT_SIZE_MAX :: 24
 
 // (static: the registry keeps the slices of a Def)
-@(private = "file", rodata) FINISH_CHOICES := [?]string{"machined", "edged", "flat", "gradient", "glass"}   // the ones a program means first
+@(private = "file", rodata) FINISH_CHOICES := [?]string{"machined", "edged", "flat", "gradient"}   // the ones a program means first
 @(private = "file", rodata) MODE_CHOICES := [?]string{"system", "dark", "light"}
 @(private = "file", rodata) ANIMATION_CHOICES := [?]string{"system", "on", "off"}
 @(private = "file", rodata) SMOOTH_CHOICES := [?]string{"follow", "on", "off"}
@@ -262,8 +262,8 @@ standard_register :: proc(prefs: ^config.Prefs, sets: Standard, defaults: Standa
 		})
 		append(&defs, config.Def{
 			name = FINISH_PREF, title = i18n.later("Finish"), kind = .String, default = {s = d.finish},
-			description = i18n.later("How surfaces are drawn. Machined: bevelled buttons, sunken fields, carved lines. Edged: the same reliefs, crisp, with square corners. Flat: plain surfaces and thin lines. Gradient: faces lit from the top. Glass: glossy faces."),
-			choices = FINISH_CHOICES[:], choice_labels = labels(a, i18n.later("Machined"), i18n.later("Edged"), i18n.later("Flat"), i18n.later("Gradient"), i18n.later("Glass")), tags = FINISH_TAGS[:],
+			description = i18n.later("How surfaces are drawn. Machined: bevelled buttons, sunken fields, carved lines. Edged: the same reliefs, crisp, with square corners. Flat: plain surfaces and thin lines. Gradient: faces lit from the top."),
+			choices = FINISH_CHOICES[:], choice_labels = labels(a, i18n.later("Machined"), i18n.later("Edged"), i18n.later("Flat"), i18n.later("Gradient")), tags = FINISH_TAGS[:],
 		})
 		append(&defs, config.Def{
 			name = GLOW_PREF, title = i18n.later("Glow"), kind = .Float, value_kind = .Fraction, default = {f = decimal(d.glow)}, bounded = true, min = 0, max = 1,

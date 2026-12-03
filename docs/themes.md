@@ -34,7 +34,7 @@ cross-fade, the glow jumps.
 | `hues` | accent, blue, purple, green, yellow, red, cyan, rose |
 
 `versions` says which versions a theme has: `Both`, `Dark_Only` or `Light_Only`. A theme can impose its finish
-(`finish`: Aero is `Glass`, Bootstrap `Gradient`), let the page show the system's backdrop (`translucent`), and name the
+(`finish`: Aero and Bootstrap are `Gradient`), let the page show the system's backdrop (`translucent`), and name the
 text on its accent (`accent_text`; 0 picks the darkest step or the brightest text, whichever reads better on it).
 
 ![Every theme of ui.THEMES as a card in its own colours, then two of a user's (examples/showcase)](screenshots/showcase_themes.webp)
@@ -171,7 +171,7 @@ reader.
 | `palette_of(name, light)` | a palette of `THEMES` by name: examples and tests |
 | `theme_wants_light(mode)` | whether a mode shows the light version now (`System`: `platform.dark_mode_preferred`) |
 | `theme_mode_of(name)`, `THEME_MODE_NAMES` | the modes by name: "system", "dark", "light" |
-| `finish_of(name)`, `FINISH_NAMES` | the finishes by name: "flat", "gradient", "glass", "machined", "edged" |
+| `finish_of(name)`, `FINISH_NAMES` | the finishes by name: "flat", "gradient", "machined", "edged" |
 
 The palette takes, from a version: `bg` = bg0, `bar` = bg1, `panel` = bg2, `panel2` = bg3, `border` = line,
 `well` = well, `faint`, `weak`, `text` and `bright`, `accent`, `good` = green, `warn` = yellow, `bad` = red.
@@ -217,14 +217,13 @@ commented template, opens it in the system's editor and reads it again when it c
 | Machined, light (Champagne) | Edged (Kernel) |
 |---|---|
 | ![The machined finish on Champagne's light version](screenshots/showcase_controls_light.webp) | ![The edged finish on Kernel](screenshots/showcase_controls_edged.webp) |
-| **Glass** (Aero) | **Gradient** (Bootstrap) |
-| ![The glass finish of Aero](screenshots/showcase_controls_glass.webp) | ![The gradient finish of Bootstrap](screenshots/showcase_controls_gradient.webp) |
+| **Gradient** (Bootstrap) | |
+| ![The gradient finish of Bootstrap](screenshots/showcase_controls_gradient.webp) | |
 
 | Finish | Raised surfaces (buttons, bars) | Sunken ones (fields) | Separators |
 |---|---|---|---|
 | `Flat` | plain colour | plain colour, thin edge | a line |
 | `Gradient` | a shade: the face a few percent lighter at its top than at its bottom, a fine lit line along its top; the text as on the plain colour | plain | a line |
-| `Glass` | a glossy upper half, a white rim | plain | a line |
 | `Machined` | bevelled: a soft shadow, a lit rim, a dark edge, engraved text; pressed, it sinks. Panels (cards, dialogs, menus, tooltips) are plates: a shaded face, a lit rim, a shadow | a well: inner shadow, lit lip, a ring of the accent when focused. Check boxes, radios, switches, sliders and progress bars are wells, what is on a raised key or a lit face in them | a carved groove |
 | `Edged` | the machined reliefs drawn crisp, nothing blurred: a dark hairline around, a lit line along the top, a shade along the bottom; pressed, the shade along the top. Panels: a lit line along their top, a shadow | a well: a dark hairline around, dark lines under its top, a lit lip under it | a carved groove |
 
@@ -243,7 +242,7 @@ radius the rounding setting scales and the edged finish leaves).
 ### Reliefs
 
 A finish is the name of a relief preset: `ui.relief_of(finish)` gives it (`RELIEF_FLAT`, `RELIEF_GRADIENT`,
-`RELIEF_GLASS`, `RELIEF_MACHINED`, `RELIEF_EDGED`). `Theme.relief` is the relief drawn: `apply_palette` sets it from the
+`RELIEF_MACHINED`, `RELIEF_EDGED`). `Theme.relief` is the relief drawn: `apply_palette` sets it from the
 theme's `look.relief` when it has one, else from the palette's finish. A `ui.Relief` is:
 
 | Field | What it says |
@@ -326,7 +325,6 @@ the page's colour); its outline is the `border`, its light the finish's, its cor
 |---|---|---|
 | `Flat` | the face a step toward the tint | a deeper step |
 | `Gradient` | the face lifts, its shade and lit line kept | the shade turns over: its top darker, its bottom lighter, no lit line |
-| `Glass` | the face lifts, its gloss kept | most of the gloss goes, the white rim too |
 | `Machined`, `Edged` | the bevel's face lighter and its rim brighter; a well's face lifts and its lit rim brightens; a ghost's key rises out of the plate | the key goes in |
 
 A row's face (a list's, a table's, a menu's, the palette's, a sidebar's: [widgets.md](widgets.md), "States") is inset
@@ -337,7 +335,6 @@ under the pointer alone half as much.
 |---|---|
 | `Flat` | a plain fill |
 | `Gradient` | a soft gradient (its top 5 % toward white, its bottom 5 % toward black) and a faint lit line along its top |
-| `Glass` | its upper half a little whiter, a thin rim of light; selected, a fine edge of the accent (no glossy plate: it was loud behind text) |
 | `Machined` | a low plate: its top lit, its bottom shaded, a lit line along its top; selected, a faint dark edge |
 | `Edged` | the same, crisp: a lit hairline along its top, a shade line along its bottom |
 

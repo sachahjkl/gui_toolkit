@@ -111,7 +111,7 @@ flags count): a program's own draw of a button reads them.
 Each widget draws its states in its own design and on its own geometry, never as a layer over it
 ([interaction-states](../src/md/features/interaction-states.md)). Under the pointer a face lifts a step toward the
 theme's tint (lighter on a dark palette, darker on a light one); pressed it sinks (a gradient or a lit face turns over,
-glass loses its gloss, a machined key goes in); a toggled one (`.Held`) stays sunk and lifts half a step under the
+a machined key goes in); a toggled one (`.Held`) stays sunk and lifts half a step under the
 pointer. A press shows at once and eases out on release; a hover eases in and out with the theme's transition.
 
 - A box of a program's own with `.Draw_Hot_Effects` gets this from its face with no code: its background lifts and
@@ -125,8 +125,8 @@ pointer. A press shows at once and eases out on release; a hover eases in and ou
 - A row (`.Row`: a row of a list, a table, a menu, the palette, a file browser's places, a sidebar) draws its face
   inset in it, `ROW_FACE_INSET_EM` from its sides and `ROW_FACE_GAP_PX` from its top and bottom, rounded as a row
   (the box's radius, the theme's `shape_of(.Row)` by default, scaled by the rounding setting; at most half the face's height),
-  in the finish: a plain fill (flat), a soft gradient and a faint lit line (gradient), a calm gloss with a fine edge of
-  the accent (glass), a low plate (machined, edged). The content does not move. Selected rows that touch (`.Chosen`)
+  in the finish: a plain fill (flat), a soft gradient and a faint lit line (gradient), a low plate
+  (machined, edged). The content does not move. Selected rows that touch (`.Chosen`)
   are one rounded block. A navigation's selected row (tag `nav`: a sidebar's page, a place, the palette's row) has a
   short bar of the accent at its leading edge (theme: `row_mark`). A zebra stripe or a row's `tint` stays square, from
   edge to edge, under the face. Square rows: `rounding` 0, the edged finish, or `next({radius = 0})` before the row.
@@ -546,7 +546,7 @@ focused inside one); `segmented` and `font_picker` do the same.
 A `segmented` control with no width from `next` asks for its labels' width and gives way down to a dropdown's. In a row
 that cannot hold its labels it is a dropdown of the same choices, at the room the row has; when the row holds them
 again it is a segmented control again. The size it asks is the same in both forms, so it stays in one form from one
-frame to the next. Seven kinds of value in a narrow window, or the five finishes on a narrow themes page, need no choice
+frame to the next. Seven kinds of value in a narrow window, or the four finishes on a narrow themes page, need no choice
 of the program's.
 
 The chosen label of a pill `segmented` always reads on its key (WCAG AA, 4.5): when the theme's `accent_text` does not,

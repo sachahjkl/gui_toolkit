@@ -324,7 +324,7 @@ a_machined_rule_keeps_its_lit_line :: proc(t: ^testing.T) { unwatched.run(t, pro
 // the top bar's (box_rimmed). The same for a panel off the window's edges: it declares its sides too.
 @(test)
 a_bar_with_declared_sides_has_no_frame :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
-	for finish in ([]ui.Finish{.Machined, .Edged, .Gradient, .Glass}) {
+	for finish in ([]ui.Finish{.Machined, .Edged, .Gradient}) {
 		p := ui.palette_of("Midnight", false)
 		p.finish = finish
 		s := session.start(t, {size = BAR_WINDOW, palette = p, build = proc(s: ^session.Session) {
@@ -345,8 +345,8 @@ a_bar_with_declared_sides_has_no_frame :: proc(t: ^testing.T) { unwatched.run(t,
 			r := session.get(s, id).rect
 			cx, cy := int(r.min.x + r.max.x) / 2, int(r.min.y + r.max.y) / 2
 			// (1 and 2 px in: where the rim was; the face further in, on the same row, or down its height carried back by
-			// its slope from 5 and 9 px in: a face lit from above changes along its height, glass's top half by about a
-			// level a pixel on a box 120 px tall, and a rim is a line tens of levels apart)
+			// its slope from 5 and 9 px in: a face lit from above changes along its height, by about a level a pixel
+			// on a box 120 px tall, and a rim is a line tens of levels apart)
 			f5, f9 := session.pixel(img, cx, int(r.min.y) + 5), session.pixel(img, cx, int(r.min.y) + 9)
 			for d in 1 ..= 2 {
 				top := session.pixel(img, cx, int(r.min.y) + d)
@@ -367,7 +367,7 @@ a_bar_with_declared_sides_has_no_frame :: proc(t: ^testing.T) { unwatched.run(t,
 // its own keeps its rim (box_rimmed).
 @(test)
 a_row_in_a_framed_face_has_no_rim :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
-	for finish in ([]ui.Finish{.Machined, .Edged, .Gradient, .Glass}) {
+	for finish in ([]ui.Finish{.Machined, .Edged, .Gradient}) {
 		p := ui.palette_of("Midnight", false)
 		p.finish = finish
 		s := session.start(t, {size = BAR_WINDOW, palette = p, build = proc(s: ^session.Session) {

@@ -30,7 +30,7 @@ Theme_Def :: struct {
 	name:        string,
 	dark, light: Theme_Colors,
 	versions:    Theme_Versions,
-	finish:      Maybe(Finish),   // the finish it is made for (Aero: Glass); nil: the program's choice
+	finish:      Maybe(Finish),   // the finish it is made for (Bootstrap: Gradient); nil: the program's choice
 	translucent: bool,            // its page has alpha < 1: the system's backdrop shows through (Palette.translucent)
 	accent_text: u32,             // the text on its accent; 0: of its darkest and brightest, the one that reads better
 	look:        Theme_Look,      // its form beside its colours (theme_look.odin); {}: the toolkit's
@@ -387,10 +387,10 @@ THEMES := [?]Theme_Def{
 	{"Everforest",
 		{{0x272e33ff, 0x2d353bff, 0x343f44ff, 0x343f44ff, 0x3d484dff, 0x475258ff}, {0x7a8478ff, 0x9da9a0ff, 0xd3c6aaff, 0xfdf6e3ff},
 			{0xa7c080ff, 0x7fbbb3ff, 0xd699b6ff, 0xa7c080ff, 0xdbbc7fff, 0xe67e80ff, 0x83c092ff, 0xe69875ff}}, {}, .Dark_Only, nil, false, 0, {}},
-	// Windows 7: sky-blue glass behind white panels, glossy silver buttons, Aero blue for selection
+	// Windows 7: a sky-blue backdrop behind white panels, lit silver buttons, Aero blue for selection
 	{"Aero", {},
 		{{0xe9eef5ff, 0xb9d1ee8c, 0x6fa3dcb0, 0xfbfcfeff, 0xe3e9f1ff, 0x8ea6c6ff}, {0x8193a8ff, 0x4f6178ff, 0x1b2633ff, 0x000000ff},
-			{0x2f86dbff, 0x2f86dbff, 0x7a5cc7ff, 0x2e9e45ff, 0xd08c00ff, 0xd13b2eff, 0x1f8fa3ff, 0xc2477aff}}, .Light_Only, .Glass, true, 0xffffffff, {}},
+			{0x2f86dbff, 0x2f86dbff, 0x7a5cc7ff, 0x2e9e45ff, 0xd08c00ff, 0xd13b2eff, 0x1f8fa3ff, 0xc2477aff}}, .Light_Only, .Gradient, true, 0xffffffff, {}},
 	// Bootstrap 2 (2012): white page, grey wells, gradient buttons with embossed text, blue focus glow
 	{"Bootstrap", {},
 		{{0xf5f5f5ff, 0xffffffff, 0xf5f5f5ff, 0xf5f5f5ff, 0xe9e9e9ff, 0xccccccff}, {0xb0b0b0ff, 0x8a8a8aff, 0x333333ff, 0x000000ff},
@@ -537,7 +537,7 @@ init_themes :: proc "contextless" () {
 }
 
 // The finishes by their names, for settings.
-FINISH_NAMES := [Finish]string{.Flat = "flat", .Gradient = "gradient", .Glass = "glass", .Machined = "machined", .Edged = "edged"}
+FINISH_NAMES := [Finish]string{.Flat = "flat", .Gradient = "gradient", .Machined = "machined", .Edged = "edged"}
 
 // The finish of a name of FINISH_NAMES (ASCII case ignored); Flat for any other.
 finish_of :: proc(name: string) -> Finish {

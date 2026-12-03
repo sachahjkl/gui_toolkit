@@ -23,19 +23,18 @@ Relief_Ring :: struct {
 Relief_Rings :: [RELIEF_RINGS]Relief_Ring
 
 // What a finish draws by code of its own, beside or in place of rings: what of its look is not rings (blurred shadows,
-// alphas of black and white over what is under, edges drawn as filled rounded shapes, glossy halves).
-Relief_Extra :: enum u8 { None, Gradient, Glass, Machined, Edged }
+// alphas of black and white over what is under, edges drawn as filled rounded shapes).
+Relief_Extra :: enum u8 { None, Gradient, Machined, Edged }
 
 // How a surface a widget paints itself (paint_rect: an accent fill, a raised face of the flat path) is lit.
 Face_Paint :: enum u8 {
 	Plain,    // a plain fill
 	Lit,      // a lit face, softly (the gradient finish's)
 	Strong,   // a lit face, a little stronger (the machined and edged finishes' accent fills)
-	Gloss,    // a glossy upper half (glass)
 }
 
 // How a row's face (row_face.odin) is painted.
-Row_Paint :: enum u8 { Plain, Gradient, Glass, Machined, Edged }
+Row_Paint :: enum u8 { Plain, Gradient, Machined, Edged }
 
 // A relief. Its zero value is the flat finish: plain faces, a thin edge, no light.
 Relief :: struct {
@@ -57,7 +56,6 @@ Relief :: struct {
 
 RELIEF_FLAT     :: Relief{}
 RELIEF_GRADIENT :: Relief{sheen = true, face = .Lit, row = .Gradient, extra = .Gradient}
-RELIEF_GLASS    :: Relief{sheen = true, face = .Gloss, row = .Glass, extra = .Glass}
 RELIEF_MACHINED :: Relief{carved = true, sheen = true, engrave = true, face = .Strong, row = .Machined, extra = .Machined}
 RELIEF_EDGED    :: Relief{carved = true, square = true, sheen = true, face = .Strong, row = .Edged, extra = .Edged}
 
@@ -84,7 +82,6 @@ relief_of :: proc(f: Finish) -> Relief {
 	switch f {
 	case .Flat:     return RELIEF_FLAT
 	case .Gradient: return RELIEF_GRADIENT
-	case .Glass:    return RELIEF_GLASS
 	case .Machined: return RELIEF_MACHINED
 	case .Edged:    return RELIEF_EDGED
 	}

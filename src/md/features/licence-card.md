@@ -185,7 +185,7 @@ readers make need the rings' corners).
 ## Tests
 
 - **One picture per finish and per theme**: the Licence page with a registered licence, in each finish (Flat, Gradient,
-  Glass, Machined, Edged) on a dark and a light theme, compared with references (`tests/licence_card`): the flat card
+  Machined, Edged) on a dark and a light theme, compared with references (`tests/licence_card`): the flat card
   on every device, the foil on a GPU of its own. On WARP (the Windows runners' software rasterizer) a foil frame takes
   seconds and its pixels are not a GPU's: the foil pictures are not taken there, and the motion tests draw the card flat
   (its motion does not depend on the foil). The pictures are compared on Linux only: the references are its text,

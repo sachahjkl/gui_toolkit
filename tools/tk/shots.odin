@@ -11,7 +11,7 @@ package tk
 //   -width   the width of the pictures (default 1400; 0: as rendered); a wider picture is made smaller, a narrower one stays
 //
 // finish_shots [-build] [-out:folder] [-page:N] [-theme:N]: a picture of a page of fidget (0: the controls, 1: the inputs) in
-// each finish (flat, gradient, glass, machined), into build/finish_shots by default: to look at what a change of a finish does.
+// each finish (flat, gradient, machined), into build/finish_shots by default: to look at what a change of a finish does.
 //
 // theme_shots [-build] [-out:folder] [-page:name] [-find:text] [-only:name,name]: a picture of a page of examples/whatsnew in every
 // theme of ui.THEMES (its dark version, or its only one), with no window (--headless): to look at what a change of colours does in
@@ -50,7 +50,6 @@ SHOWCASE_SHOTS := []Shot {
 	{name = "showcase_controls", example = "showcase", args = {"--headless", "--scene=controls", "--theme=Midnight", "--size=1280x680"}, webp = true},
 	{name = "showcase_controls_light", example = "showcase", args = {"--headless", "--scene=controls", "--theme=Champagne", "--light", "--size=1280x680"}, webp = true},
 	{name = "showcase_controls_edged", example = "showcase", args = {"--headless", "--scene=controls", "--theme=Kernel", "--finish=edged", "--size=1280x680"}, webp = true},
-	{name = "showcase_controls_glass", example = "showcase", args = {"--headless", "--scene=controls", "--theme=Aero", "--size=1280x680"}, webp = true},
 	{name = "showcase_controls_gradient", example = "showcase", args = {"--headless", "--scene=controls", "--theme=Bootstrap", "--size=1280x680"}, webp = true},
 	// (an active step turns for ever: the program is never at rest, so a time)
 	{name = "showcase_steppers", example = "showcase", args = {"--headless", "--scene=steppers", "--theme=Graphite", "--size=1280x720"}, ms = 1500, webp = true},
@@ -342,7 +341,7 @@ theme_shot :: proc(exe, name: string, o: Theme_Shots_Options) -> string {
 	return ""
 }
 
-FINISHES :: [?]string{"flat", "gradient", "glass", "machined"}
+FINISHES :: [?]string{"flat", "gradient", "machined"}
 
 run_finish_shots :: proc(args: []string) -> string {
 	root := toolkit_root()

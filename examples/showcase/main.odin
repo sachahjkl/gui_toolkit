@@ -4,7 +4,7 @@
 //   odin run tools/tk -- build showcase
 //   build/showcase --scene=graph                      a scene by its name (SCENE_NAMES)
 //   build/showcase --theme="Tokyo Night" --light      a theme of ui.THEMES (or of THEMES_OF_THE_USER), its light version
-//   build/showcase --finish=edged                     flat, gradient, glass, machined (the default), edged
+//   build/showcase --finish=edged                     flat, gradient, machined (the default), edged
 //   build/showcase --page=scrolling --advanced        the settings scene: the page shown, its Advanced part unfolded
 //   build/showcase --scene=views --views=floating     the views scene: docked (panels), floating (and a floating
 //                                                     window), dialog (and a dialog), tabs (every terminal)

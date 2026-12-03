@@ -15,7 +15,7 @@ Face_State :: struct { hot, pressing, toggled: f32 }
 Face :: struct {
 	color:  Color,   // its colour (alpha 0: no face)
 	sheen:  f32,     // the finish's light on it (0: a plain colour)
-	sunk:   f32,     // 0..1: pressed in (a lit face inverts, glass loses its gloss, a key goes in)
+	sunk:   f32,     // 0..1: pressed in (a lit face inverts, a key goes in)
 	rim:    bool,    // the finish's lit line round it (box_rimmed)
 	raised: bool,    // a face that appears under the pointer as a key (a ghost button: its tags' hover_sheen)
 	appear: f32,     // 0..1: how far a face that has no colour at rest has appeared

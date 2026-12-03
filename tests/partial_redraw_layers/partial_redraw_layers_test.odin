@@ -439,19 +439,17 @@ quiet_build :: proc(s: ^session.Session) {
 	}
 }
 
-// One test per finish and format: all five finishes in one test passed session.TEST_LIMIT (5 minutes) on WARP
+// One test per finish and format: all the finishes in one test passed session.TEST_LIMIT (5 minutes) on WARP
 // once page held the buttons and panels.
-#assert(len(ui.Finish) == 5)
+#assert(len(ui.Finish) == 4)
 
 @(test) quiet_buttons_flat :: proc(t: ^testing.T) { quiet_scene(t, false, .Flat) }
 @(test) quiet_buttons_gradient :: proc(t: ^testing.T) { quiet_scene(t, false, .Gradient) }
-@(test) quiet_buttons_glass :: proc(t: ^testing.T) { quiet_scene(t, false, .Glass) }
 @(test) quiet_buttons_machined :: proc(t: ^testing.T) { quiet_scene(t, false, .Machined) }
 @(test) quiet_buttons_edged :: proc(t: ^testing.T) { quiet_scene(t, false, .Edged) }
 
 @(test) quiet_buttons_half_flat :: proc(t: ^testing.T) { quiet_scene(t, true, .Flat) }
 @(test) quiet_buttons_half_gradient :: proc(t: ^testing.T) { quiet_scene(t, true, .Gradient) }
-@(test) quiet_buttons_half_glass :: proc(t: ^testing.T) { quiet_scene(t, true, .Glass) }
 @(test) quiet_buttons_half_machined :: proc(t: ^testing.T) { quiet_scene(t, true, .Machined) }
 @(test) quiet_buttons_half_edged :: proc(t: ^testing.T) { quiet_scene(t, true, .Edged) }
 

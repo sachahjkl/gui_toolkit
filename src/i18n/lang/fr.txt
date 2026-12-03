@@ -909,8 +909,8 @@ fr Clair
 en Finish
 fr Finition
 
-en How surfaces are drawn. Machined: bevelled buttons, sunken fields, carved lines. Edged: the same reliefs, crisp, with square corners. Flat: plain surfaces and thin lines. Gradient: faces lit from the top. Glass: glossy faces.
-fr Le dessin des surfaces. Usinée : boutons biseautés, champs en creux, lignes gravées. Nette : les mêmes reliefs, francs, aux coins carrés. Plate : surfaces unies et lignes fines. Dégradé : faces éclairées par le haut. Verre : faces brillantes.
+en How surfaces are drawn. Machined: bevelled buttons, sunken fields, carved lines. Edged: the same reliefs, crisp, with square corners. Flat: plain surfaces and thin lines. Gradient: faces lit from the top.
+fr Le dessin des surfaces. Usinée : boutons biseautés, champs en creux, lignes gravées. Nette : les mêmes reliefs, francs, aux coins carrés. Plate : surfaces unies et lignes fines. Dégradé : faces éclairées par le haut.
 
 en Machined
 fr Usinée
@@ -923,9 +923,6 @@ fr Plate
 
 en Gradient
 fr Dégradé
-
-en Glass
-fr Verre
 
 en Glow
 fr Halo

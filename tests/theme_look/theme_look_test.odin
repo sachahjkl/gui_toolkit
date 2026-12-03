@@ -336,10 +336,8 @@ the_finishes_are_presets :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, ui.relief_of(.Flat), ui.Relief{})
 	testing.expect_value(t, ui.relief_of(.Gradient).face, ui.Face_Paint.Lit)
-	testing.expect_value(t, ui.relief_of(.Glass).face, ui.Face_Paint.Gloss)
 	testing.expect_value(t, ui.relief_of(.Machined).face, ui.Face_Paint.Strong)
 	testing.expect_value(t, ui.relief_of(.Edged).face, ui.Face_Paint.Strong)
-	testing.expect_value(t, ui.relief_of(.Glass).row, ui.Row_Paint.Glass)
 	testing.expect_value(t, ui.relief_of(.Edged).row, ui.Row_Paint.Edged)
 	// the finish picks the preset; a theme's own relief wins over it
 	th: ui.Theme

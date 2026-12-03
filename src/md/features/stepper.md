@@ -37,8 +37,7 @@ nodes per program, in a row of a list, several programs installing at once.
 - **Colours from the palette, overridable per stepper** (`Stepper_Colors`) and **per label** (`Stepper_Step.color`, or an
   intent's hue made readable on the page). Done words are a tint of the text toward the success hue, not the hue: a
   list of green labels shouts. Failed words are the danger hue made readable: a failure must be seen.
-- **The disc is a face of the finish** (`paint_rect_corners` without a rim), flat with Glass, whose two halves are not
-  a disc.
+- **The disc is a face of the finish** (`paint_rect_corners` without a rim).
 
 ## Subtle points
 
