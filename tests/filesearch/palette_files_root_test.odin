@@ -41,30 +41,25 @@ one_file_tree :: proc(t: ^testing.T, tag, name: string) -> string {
 }
 
 // The index came and its first scan ended: a search reads the whole folder (on a slow machine the index can come before
-// its scan is done, wait_ms being a bound, not a promise).
+// its scan is done, wait_ms being a bound, not a promise; and before the scan began, the state says not scanning).
 @(private = "file")
 index_came :: proc(s: ^session.Session) -> bool {
 	app := (^Root_App)(s.user)
-	return !app.files.opening && app.files.index != 0 && !filesearch.state(app.files.index).scanning
+	if app.files.opening || app.files.index == 0 { return false }
+	// (a scan not begun yet says it is not scanning, with nothing read: the folder's one file read is the scan's end)
+	st := filesearch.state(app.files.index)
+	return !st.scanning && st.scanned >= 1
 }
 
-// The first result of "/<query>" (its id, the file's path), once the palette ranked it ("": none).
+// The first file the source's index finds for `query` ("": none): the index's own search, the one the palette's
+// source asks (palette_files_source_searches_and_records_open covers the palette's side).
 @(private = "file")
 first_hit :: proc(s: ^session.Session, query: string) -> string {
 	app := (^Root_App)(s.user)
-	typed := fmt.tprintf("/%s", query)
-	ui.palette_open(&app.pal, typed)
-	session.wait_until(s, typed, proc(s: ^session.Session, typed: string) -> bool {
-		return ui.palette_ranked_for(&(^Root_App)(s.user).pal, typed)
-	}, "the palette's answer")
-	id := ""
-	if ui.palette_row_count(&app.pal) > 0 {
-		_, row, ok := ui.palette_row(&app.pal, 0)
-		if ok { id = strings.clone(row, context.temp_allocator) }
-	}
-	ui.palette_close(&app.pal)
-	session.frames(s, 1)
-	return id
+	if app.files.index == 0 { return "" }
+	page, err := filesearch.search(app.files.index, query, {limit = 5}, context.temp_allocator)
+	if err != .None || len(page.hits) == 0 { return "" }
+	return page.hits[0].path
 }
 
 @(test)
