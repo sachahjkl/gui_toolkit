@@ -74,11 +74,24 @@ Notice_Crate :: struct {
 @(rodata) ACCESSKIT_LICENCE_FILES := [?]string{"native/a11y/licences/accesskit-LICENSE-MIT", "native/a11y/licences/accesskit-LICENSE-APACHE", "native/a11y/licences/accesskit-LICENSE.chromium"}
 // (alloc-stdlib: hayro's Brotli decoder's; alloc-no-stdlib, of the same repository, ships the text)
 @(rodata) ALLOC_STDLIB_LICENCE_FILES := [?]string{"native/pdf/licences/alloc-stdlib-LICENSE"}
+// (filesearch: fff's crates and its LMDB store; lmdb-master-sys's own code is Apache-2.0, the LMDB it builds OpenLDAP's)
+@(rodata) FFF_LICENCE_FILES := [?]string{"native/filesearch/licences/fff-LICENSE"}
+@(rodata) HEED_LICENCE_FILES := [?]string{"native/filesearch/licences/heed-LICENSE"}
+@(rodata) LMDB_LICENCE_FILES := [?]string{"src/font/data/Roboto-LICENSE.txt", "native/filesearch/licences/lmdb-OpenLDAP-LICENSE"}
+@(rodata) GLIDESORT_LICENCE_FILES := [?]string{"native/filesearch/licences/glidesort-LICENSE-MIT"}
 TOOLKIT_CRATE_LICENCES := [?]struct{ crate: string, files: []string }{
 	{"accesskit", ACCESSKIT_LICENCE_FILES[:]},
 	{"accesskit_consumer", ACCESSKIT_LICENCE_FILES[:]},
 	{"accesskit_windows", ACCESSKIT_LICENCE_FILES[:]},
 	{"alloc-stdlib", ALLOC_STDLIB_LICENCE_FILES[:]},
+	{"fff-grep", FFF_LICENCE_FILES[:]},
+	{"fff-query-parser", FFF_LICENCE_FILES[:]},
+	{"fff-search", FFF_LICENCE_FILES[:]},
+	{"glidesort", GLIDESORT_LICENCE_FILES[:]},
+	{"heed", HEED_LICENCE_FILES[:]},
+	{"heed-traits", HEED_LICENCE_FILES[:]},
+	{"heed-types", HEED_LICENCE_FILES[:]},
+	{"lmdb-master-sys", LMDB_LICENCE_FILES[:]},
 }
 
 // The `notices` command of a project's tool: `notices` writes THIRD-PARTY-NOTICES, `notices --check` fails when it is not
