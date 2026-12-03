@@ -92,3 +92,13 @@ store.writer_close(&w)
 ```
 
 `writer_open` takes the same `wait_ms`, `most_ms`, `private` and `on_failed` as `open`.
+
+A content that must not replace what the file holds, while the program never read the file (it quits before its read
+came), goes with `writer_put_merged`. The worker reads the file just before it writes, off the interface's thread, and
+writes what `merge` makes of both. The `user` pointer lives until that write. A `writer_put` after it replaces both.
+
+```odin
+merge :: proc(user: rawptr, disk: []byte, data: []byte, b: ^strings.Builder) { ... }   // disk: empty when no file
+store.writer_put_merged(&w, data, merge, &state)
+store.writer_close(&w)                     // waits for that write
+```

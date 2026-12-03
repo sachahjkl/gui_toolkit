@@ -181,6 +181,39 @@ a_writer_writes_the_last_content :: proc(t: ^testing.T) {
 	testing.expect_value(t, file_text(path), `{}`)
 }
 
+// A content put merged is merged with the file as the worker finds it just before it writes (none: an empty text); a
+// plain put after it replaces both.
+@(test)
+a_writer_merges_with_the_file_before_it_writes :: proc(t: ^testing.T) {
+	root := fresh_dir("gui_toolkit_store_merged")
+	defer fsx.remove_tree(root)
+	path := fmt.tprintf("%s/choices.txt", root)
+	join :: proc(user: rawptr, disk: []byte, data: []byte, b: ^strings.Builder) {
+		sync.atomic_add((^int)(user), 1)
+		strings.write_bytes(b, disk)
+		strings.write_string(b, "+")
+		strings.write_bytes(b, data)
+	}
+	merges := 0
+	w: store.Writer
+	store.writer_open(&w, path, wait_ms = WAIT_LONG_MS, most_ms = WAIT_LONG_MS)
+	store.writer_put_merged(&w, transmute([]byte)string("a"), join, &merges)
+	store.writer_flush(&w)
+	testing.expect_value(t, file_text(path), "+a")
+	testing.expect(t, fsx.write_atomic(path, transmute([]byte)string("disk")))
+	store.writer_put_merged(&w, transmute([]byte)string("b"), join, &merges)
+	store.writer_close(&w)
+	testing.expect_value(t, file_text(path), "disk+b")
+	testing.expect_value(t, sync.atomic_load(&merges), 2)
+
+	store.writer_open(&w, path, wait_ms = WAIT_LONG_MS, most_ms = WAIT_LONG_MS)
+	store.writer_put_merged(&w, transmute([]byte)string("c"), join, &merges)
+	store.writer_put(&w, transmute([]byte)string("d"))
+	store.writer_close(&w)
+	testing.expect_value(t, file_text(path), "d")
+	testing.expect_value(t, sync.atomic_load(&merges), 2)
+}
+
 // A write that fails is said, on the worker, with the file's path.
 @(test)
 a_failed_write_is_said :: proc(t: ^testing.T) {

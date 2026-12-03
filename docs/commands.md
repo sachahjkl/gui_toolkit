@@ -260,7 +260,7 @@ ui.choice_memory_close(&app.choices)                 // the program's end: the f
 | `choice_bonus(&m, key, query, now_ms = 0) -> f64` | what it adds to a ranked score: with nothing typed, its weight; while typing, its weight times `CHOICE_BONUS_WEIGHT` (6), at most `CHOICE_BONUS_MOST` (30): a good match still beats a frequent poor one |
 | `choice_recent(&m, keys, most = CHOICE_RECENT_MOST) -> []int` | the indices in `keys` of the choices made, the heaviest first, at most `most` (5) |
 | `choice_memory_text(&m)`, `choice_memory_merge(&m, text)` | the file's text; adds a file's choices (a choice in both: counts added, the later time). False: not such a file |
-| `choice_memory_flush(&m)`, `choice_memory_close(&m)` | write now and wait for the disk; that, and free (the memory is zero after). A choice made before the file was read (a quick quit) is kept: the close has a chore read the file, waits for it (`CHOICE_CLOSE_BOUND`, 2 s), merges and writes both; past the bound it leaves the file as it is |
+| `choice_memory_flush(&m)`, `choice_memory_close(&m)` | write now and wait for the disk; that, and free (the memory is zero after). A choice made before the file was read (a quick quit) is kept: the writer reads the file on its thread just before its write and writes both (`store.writer_put_merged`) |
 
 The interface's thread never touches the file. A task reads it, and a `store.Writer` writes it on its own thread,
 atomically, once the choices rest one second (five at most): [store.md](store.md). Until the read comes, a choice changes

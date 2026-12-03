@@ -151,71 +151,20 @@ choice_memory_release :: proc(m: ^Choice_Memory) {
 	free(sh, a)
 }
 
-// How long choice_memory_close waits for the file's read it needs (a choice made before the file was read).
-CHOICE_CLOSE_BOUND :: 2 * time.Second
-
-// The read of choice_memory_close: on a chore, the closing thread waiting on `done`; the last of the two frees it.
-@(private = "file")
-Choice_Close_Read :: struct {
-	path:  string,
-	data:  []byte,
-	found: bool,
-	done:  sync.Sema,
-	refs:  int,   // (atomic)
-}
-
-// The file's text read on a chore, the caller waiting within CHOICE_CLOSE_BOUND (ok false: past it, or no chore). A file
-// that is not there is an empty text, ok true. The text is the caller's (heap).
-@(private = "file")
-choice_read_now :: proc(path: string) -> (text: string, ok: bool) {
-	a := runtime.heap_allocator()
-	r := new(Choice_Close_Read, a)
-	r^ = {path = strings.clone(path, a), refs = 2}
-	release :: proc(r: ^Choice_Close_Read) {
-		if sync.atomic_sub(&r.refs, 1) != 1 { return }
-		a := runtime.heap_allocator()
-		delete(r.path, a)
-		delete(r.data, a)
-		free(r, a)
-	}
-	work :: proc(d: rawptr) {
-		r := (^Choice_Close_Read)(d)
-		r.data, r.found = fsx.read_all(r.path, runtime.heap_allocator())
-		sync.sema_post(&r.done)
-		release(r)
-	}
-	if !chore_add(work, r) {
-		r.refs = 1
-		release(r)
-		return "", false
-	}
-	if !sync.sema_wait_with_timeout(&r.done, CHOICE_CLOSE_BOUND) {
-		release(r)
-		return "", false
-	}
-	text = strings.clone(string(r.data), a)
-	release(r)
-	return text, true
-}
-
 // Writes the choices now and waits for the disk: a program's end, a test.
 choice_memory_flush :: proc(m: ^Choice_Memory) {
 	if m.saving { store.writer_flush(&m.writer) }
 }
 
 // Writes what changed (it waits for the disk), ends the writer and frees the memory. It is zero after. A choice made
-// before the file was read (a program that quits at once, a window closed before its next build) is not lost: a chore
-// reads the file now, the closing thread waits for it (CHOICE_CLOSE_BOUND, as it waits for the writer), merges it and
-// writes both. Past the bound the file stays as it is: a write then would lose the choices it holds.
+// before the file was read (a program that quits at once, a window closed before its next build) is not lost: the
+// writer reads the file on its thread just before it writes, and writes both (store.writer_put_merged). The close waits
+// for that write as for any other. (A read on a chore, waited for 2 s, lost the choice when the chores were held.)
 choice_memory_close :: proc(m: ^Choice_Memory) {
 	if m.read != nil {
 		if m.noted && m.saving {
-			if data, ok := choice_read_now(m.read.path); ok {
-				_ = choice_memory_merge(m, data)
-				delete(data, runtime.heap_allocator())
-				m.loaded, m.noted = true, false
-				choice_save(m)
-			}
+			store.writer_put_merged(&m.writer, transmute([]byte)choice_memory_text(m), choice_merge_file, &m.options)
+			m.noted = false
 		}
 		m.read.memory = nil
 		choice_read_release(m.read)
@@ -347,6 +296,19 @@ choice_trim :: proc(m: ^Choice_Memory, keep: string, now: i64) {
 		k, _ := delete_key(&m.entries, victim)
 		delete(k, runtime.heap_allocator())
 	}
+}
+
+// (on the writer's thread, at a close) The memory's text and the file's, merged as a read's answer merges them.
+@(private = "file")
+choice_merge_file :: proc(user: rawptr, disk: []byte, data: []byte, b: ^strings.Builder) {
+	both := Choice_Memory{options = (^Choice_Memory_Options)(user)^}
+	defer {
+		for k in both.entries { delete(k, runtime.heap_allocator()) }
+		delete(both.entries)
+	}
+	_ = choice_memory_merge(&both, string(data))
+	_ = choice_memory_merge(&both, string(disk))
+	strings.write_string(b, choice_memory_text(&both))
 }
 
 @(private = "file")

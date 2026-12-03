@@ -275,9 +275,11 @@ the toolkit lacked. The answers, one API per need:
 - **One usage memory per file for the process** (`choice_memory_acquire`, counted). Two windows of one program each
   wrote the whole file, and the last to close won. A merge at each write was refused: two writers still race between
   the read and the write. The windows that share it build on one interface thread.
-- **A choice made before the file was read is not lost** at a quick quit: the close has a chore read the file, waits
-  for it within a bound (it waits for the writer anyway), merges and writes. Past the bound the file is left as it is:
-  a write of the new choice alone would lose the file's.
+- **A choice made before the file was read is not lost** at a quick quit: the close hands the writer the memory's
+  text to merge with the file (`store.writer_put_merged`); the writer reads the file on its own thread just before it
+  writes, and the close waits for that write as for any other. A read on a chore, waited for within 2 s, was refused:
+  the chores are shared, and when they were held (a Windows CI runner) the bound passed and the choice was lost. A
+  write of the new choice alone was refused too: it loses the file's.
 - **A question can be ended from any thread.** Off the palette's interface thread, the end is posted there through
   the link (which holds the window's Task_Box). A window gone refuses the post: the end lets go of the handle and frees
   the answer where it is, so nothing is left at a program's end. An end that read the palette's state from a chore (a

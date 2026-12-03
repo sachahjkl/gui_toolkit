@@ -5,6 +5,7 @@ package commands_test
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "core:time"
 import "gt:font"
@@ -167,6 +168,49 @@ a_choice_made_before_the_file_was_read_is_written_at_close :: proc(t: ^testing.T
 	data, _ := fsx.read_all(path, context.temp_allocator)
 	testing.expect_value(t, string(data), fmt.tprintf("%s\n3\t%d\tkill\n1\t%d\topen\n", ui.CHOICE_FILE_HEADER, T0, T0 + 1))
 }
+
+// The chores all held (a slow scan of a new file, a share that does not answer): a close still keeps a choice made before
+// the file was read. The close's read was a chore it waited 2 s for: past that it left the file as it was, and the
+// choice was lost (a Windows CI runner).
+@(test)
+a_close_keeps_its_choice_while_the_chores_are_held :: proc(t: ^testing.T) {
+	fx := new(Memory_Fx)
+	defer free(fx)
+	font.init(&fx.fonts)
+	defer font.destroy(&fx.fonts)
+	ui.init(&fx.s, &fx.fonts, &fx.theme)
+	defer ui.destroy(&fx.s)
+	root := fmt.tprintf("%s/gui_toolkit_choices_held_%d", fsx.temp_dir(context.temp_allocator), os.get_pid())
+	fsx.make_dirs(root)
+	defer { _ = os.remove_all(root) }
+	path := fmt.tprintf("%s/choices.txt", root)
+	testing.expect(t, fsx.write_atomic(path, transmute([]byte)fmt.tprintf("%s\n3\t%d\tkill\n", ui.CHOICE_FILE_HEADER, T0)))
+
+	Gate :: struct { open: bool, ended: int }   // (atomic)
+	gate: Gate
+	hold :: proc(d: rawptr) {
+		g := (^Gate)(d)
+		began := time.tick_now()
+		for !sync.atomic_load(&g.open) && time.tick_since(began) < HOLD_BOUND { time.sleep(time.Millisecond) }
+		sync.atomic_add(&g.ended, 1)
+	}
+	// (every thread the chores have or may start: the file's read waits behind them)
+	held := ui.CHORES_THREADS + ui.CHORES_GROW
+	for _ in 0 ..< held { ui.task(&fx.s, hold, nil, &gate) }
+	m: ui.Choice_Memory
+	ui.choice_memory_open(&m, &fx.s, path)
+	ui.choice_note(&m, "open", T0 + 1)
+	ui.choice_memory_close(&m)
+	data, _ := fsx.read_all(path, context.temp_allocator)
+	testing.expect_value(t, string(data), fmt.tprintf("%s\n3\t%d\tkill\n1\t%d\topen\n", ui.CHOICE_FILE_HEADER, T0, T0 + 1))
+
+	sync.atomic_store(&gate.open, true)
+	began := time.tick_now()
+	for sync.atomic_load(&gate.ended) < held && time.tick_since(began) < HOLD_BOUND { time.sleep(time.Millisecond) }
+	testing.expect_value(t, sync.atomic_load(&gate.ended), held)
+}
+
+@(private = "file") HOLD_BOUND :: 10 * time.Second
 
 // The palettes of a program's windows that give one file share one memory: one write holds both windows' choices (two
 // memories each wrote the whole file, the last to close won).

@@ -36,6 +36,10 @@ Entry :: struct {
 // What the worker's write ends in, on the worker's thread: a program posts it to its interface (ui.post).
 Failed_Proc :: #type proc(user: rawptr, path: string)
 
+// On the worker, just before its write: the file's content as it is on the disk (empty: no file, or unreadable) and the
+// content put; what it writes in `b` is written.
+Merge_Proc :: #type proc(user: rawptr, disk: []byte, data: []byte, b: ^strings.Builder)
+
 // The worker: one file written later. A program does not touch its fields.
 Saver :: struct {
 	path:      string,          // ("": nowhere, no worker)
@@ -46,6 +50,8 @@ Saver :: struct {
 	user:      rawptr,
 	owner:     rawptr,
 	produce:   proc(owner: rawptr, b: ^strings.Builder),   // the file's content, under the mutex
+	merge:     Merge_Proc,      // the next write reads the file and merges it first (writer_put_merged)
+	merge_user: rawptr,
 	mutex:     sync.Mutex,
 	changed:   sync.Cond,       // a change, a flush or the close: the worker looks again
 	written:   sync.Cond,       // a write ended: a flush waiting looks again
@@ -192,6 +198,19 @@ writer_put :: proc(w: ^Writer, data: []byte) {
 	sync.guard(&w.saver.mutex)
 	clear(&w.data)
 	append(&w.data, ..data)
+	w.saver.merge, w.saver.merge_user = nil, nil
+	saver_touch(&w.saver)
+}
+
+// The file's whole content next (copied), merged with the file's own: the worker reads the file just before it writes,
+// and writes what `merge` makes of both. For content that must not replace what the file holds while it was never read
+// (a program that quits before its read came). `user` lives until that write (writer_flush, writer_close). A writer_put
+// after it replaces both.
+writer_put_merged :: proc(w: ^Writer, data: []byte, merge: Merge_Proc, user: rawptr) {
+	sync.guard(&w.saver.mutex)
+	clear(&w.data)
+	append(&w.data, ..data)
+	w.saver.merge, w.saver.merge_user = merge, user
 	saver_touch(&w.saver)
 }
 
@@ -342,10 +361,20 @@ saver_run :: proc(data: rawptr) {
 		}
 		strings.builder_reset(&b)
 		v.produce(v.owner, &b)
+		merge, merge_user := v.merge, v.merge_user
+		v.merge, v.merge_user = nil, nil
 		v.dirty, v.writing = false, true
 		sync.mutex_unlock(&v.mutex)
 
-		ok := saver_write(v, b.buf[:])
+		data := b.buf[:]
+		if merge != nil {
+			// (read without the mutex: a put never waits on the disk)
+			disk, _ := fsx.read_all(v.path, context.temp_allocator)
+			merged := strings.builder_make(context.temp_allocator)
+			merge(merge_user, disk, data, &merged)
+			data = merged.buf[:]
+		}
+		ok := saver_write(v, data)
 		if !ok && v.on_failed != nil { v.on_failed(v.user, v.path) }
 		free_all(context.temp_allocator)
 
