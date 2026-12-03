@@ -276,11 +276,12 @@ damage_environment :: proc(r: ^Renderer, f: Frame_Data) -> u64 {
 }
 
 // Whether a partial frame is not presented: a region of nothing leaves the window as it is. Not when a capture waits for
-// this frame (its copy is taken from the frame's texture, which a skipped frame does not have), and not before a newly
-// created, remade, resized or previously occluded swap chain has presented at least one full frame (`presented_full`).
+// this frame: its copy is taken from the frame's texture, which a skipped frame does not have (DevTools' screenshots
+// failed once a frame drew nothing). A newly shown or remade surface resets `frame_ready = false` so `partial` is false
+// on its first frame and it always draws and presents full.
 @(private)
 damage_skips_present :: proc(r: ^Renderer, partial: bool) -> bool {
-	return partial && r.damage.count == 0 && !r.capture.requested && r.present.presented_full
+	return partial && r.damage.count == 0 && !r.capture.requested
 }
 
 @(private)

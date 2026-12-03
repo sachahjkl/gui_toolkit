@@ -50,8 +50,8 @@ So the rest is the CPU stage again, entered from a running renderer.
   them aborts the process. On Windows, a hidden window also drops its Vulkan surface when the Vulkan fallback is active,
   so `hide_window` and `show_window` bump `Window.shown_again` as X11 and Wayland do; `host_frame` then calls
   `surface_remake`, which clears `hidden`, recreates the Vulkan surface, restores `surface_handles` and `hwnd` when in
-  the CPU stage, and resets `presented_full` so the first frame after showing always presents full (`damage_skips_present`
-  requires `presented_full`). The end of the stage, and a Surface refreshed after a new device, make no surface for a
+  the CPU stage, and resets `frame_ready` and `presented_full` so the first frame after showing always draws and presents
+  full. The end of the stage, and a Surface refreshed after a new device, make no surface for a
   hidden window; `surface_remake` makes it when the window shows. (Before, only the stage of a start knew it, as
   `cpu.hidden`, which this replaces.)
 - **Where the CPU stage is** (`CPU_FIRST`): Linux on Vulkan, and Windows builds that include Direct3D 12 (including when

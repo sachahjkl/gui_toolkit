@@ -138,10 +138,13 @@ surface_drop :: proc(r: ^Renderer) {
 
 // The window of the current surface came back on the screen (platform.show_window after a hide): a surface on its native
 // handles now (new ones on Wayland, recreated VkSurfaceKHR on Vulkan), configured at the next frame. On Direct3D the
-// swap chain survives, while `hidden` clears and `presented_full` resets so the first frame after showing presents full.
+// swap chain survives, while `hidden` clears and `frame_ready` / `presented_full` reset so the first frame after showing
+// draws and presents full.
 surface_remake :: proc(r: ^Renderer, handles: platform.Surface_Handles) {
 	r.hidden = false
 	r.present.presented_full = false
+	when HAS_D3D12  { r.d12_window.frame_ready = false }
+	when HAS_VULKAN { r.vk.frame_ready = false }
 	when CPU_FIRST {
 		// (no device yet, or at rest: the stage's end makes the surface on these handles, or the window's refresh after it)
 		if r.cpu.active {
