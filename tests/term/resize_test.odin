@@ -6,6 +6,7 @@ package term_test
 import "core:testing"
 import "gt:term"
 import "gt:testkit/session"
+import "gt:testkit/unwatched"
 import "gt:ui"
 
 @(private = "file")
@@ -71,3 +72,33 @@ a_grid_dragged_fast_stays_anchored_and_resizes_once :: proc(t: ^testing.T) {
 	if len(g.told) == 1 { testing.expect_value(t, g.told[0], last) }
 	testing.expect_value(t, g.offsets[len(g.offsets) - 1], anchor)
 }
+
+// The band the whole cells leave (and a box larger than the grid while it moves) has the screen's own background, which
+// its program may have set: the box looks like more of the screen, never like a frame around it.
+@(test)
+the_band_has_the_screen_s_background :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	Grid :: struct { f: Fake, v: term.View, size: [2]f32 }
+	g := new(Grid)
+	defer free(g)
+	g.f = Fake{lines = {"one", "two", "", ""}, dirty = .All}
+	defer delete(g.f.out)
+	term.init(&g.v, fake_source(&g.f), 80, 4)
+	defer term.destroy(&g.v)
+	g.size = {300, 120}
+	s := session.start(t, {size = {400, 200}, user = g, build = proc(s: ^session.Session) {
+		g := (^Grid)(s.user)
+		ui.next({width = ui.px(g.size.x), height = ui.px(g.size.y)})
+		if ui.column(id = "###holder") {
+			// (the program's colour is green; the screen's, the fake's picture, is black)
+			term.build(&g.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+				pad = 4, background = {0, 1, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1})
+		}
+	}})
+	session.advance(s, 400)
+	g.size = {390, 190}   // (larger: the grid keeps its cells until the box rests)
+	session.frames(s, 2)
+	img := session.capture(s)
+	// (past the grid's last column and row, clear of the scroll bar at the box's right edge)
+	band := session.pixel(img, 350, 150)
+	testing.expectf(t, session.near(band, {0, 0, 0, 255}, 8), "the band past the grid is the screen's black, not %v", band)
+})}

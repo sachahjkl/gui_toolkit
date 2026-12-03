@@ -17,6 +17,10 @@ pixels at every frame and its lines folded and unfolded, "not anchored".
   larger box shows a wider band, a smaller one clips the last columns and rows (the box clips).
 - **The first size is at once.** A grid not laid out yet (`fitted` false) takes its box's size in its first build: a
   shell starts at the size it will have.
+- **The band is the screen's own background.** The widget paints its whole box with the picture's background
+  (`Picture.background`, which the program in the shell may set), not the program's `Style.background`: the band the
+  cells leave, and a box larger than the grid while it moves, look like more of the screen, never like a frame around
+  it. `Style.background` is painted only until the first picture.
 - **One rest for the box and the zoom.** Both are "the room changed": one clock (`moved_ms`), one wake at its end.
 
 ## Refused

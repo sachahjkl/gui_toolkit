@@ -55,7 +55,7 @@ Cursor :: struct {
 Picture :: struct {
 	dirty:      Dirty,
 	foreground: Color,   // the text of a cell without its own background: an inverse cell takes it as background
-	background: Color,
+	background: Color,   // the screen's: the whole box is painted with it, the band past the cells too (alpha 0: the style's)
 	cursor:     Cursor,
 }
 
@@ -135,7 +135,7 @@ Style :: struct {
 	font_bold:    tk_font.Font_Id,
 	font_size:    f32,   // at zoom 1
 	pad:          f32,   // between the box's top left and the cells (what the cells leave goes to the right and the bottom)
-	background:   Color,
+	background:   Color,   // the box until the source gives a picture (then the picture's background)
 	selection:    Color,
 	faint:        f32,   // the alpha of a faint cell's text, times its colour's
 	cursor_alpha: f32,   // the alpha of a block cursor

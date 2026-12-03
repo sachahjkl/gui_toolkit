@@ -124,8 +124,11 @@ scroll_sync :: proc(v: ^View, b: ^ui.Box) {
 draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	v := (^View)(user)
 	st := &v.style
-	draw.rect(dc, b.rect, st.background)
-	if !refresh(v) { return }
+	// (the whole box in the screen's own background, which its program may have set: the band the cells leave, and a
+	// box larger than the grid while it moves, look like more of the screen; the style's until a picture comes)
+	has := refresh(v)
+	draw.rect(dc, b.rect, has && v.picture.background.a > 0 ? v.picture.background : st.background)
+	if !has { return }
 	origin := grid_origin(v, b.rect)   // (this frame's rect: the build's may be a layout old)
 	v.draws += 1
 	m := &v.metrics

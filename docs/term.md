@@ -62,7 +62,9 @@ told the margin on each side (`Mouse_Input.pad_lo`: left and top, `pad_hi`: righ
 
 When the box moves (a window or a panel resized), the grid stays anchored at that corner and keeps its columns and rows
 until the box has rested for `REST_MS`: then it takes the box's size once, and the source is told it once
-(`resize` with `changed`). A larger box shows a wider band meanwhile, a smaller one clips. The first size is at once. Why:
+(`resize` with `changed`). A larger box shows a wider band meanwhile, a smaller one clips. The whole box, the band
+included, is painted with the screen's background (`Picture.background`, which the program in the shell may set):
+the band looks like more of the screen. `Style.background` is painted only until the first picture. The first size is at once. Why:
 [src/md/features/term-resize.md](../src/md/features/term-resize.md).
 
 ## The rows drawn
