@@ -5,6 +5,13 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.375.1] - 2026-12-03 10:40
+
+### Fixed
+- **Windows blank/white window after hiding and reopening**: `platform.hide_window` and `platform.show_window` on Windows now bump `Window.shown_again` so `host.host_frame` calls `render.surface_remake` (recreating the Vulkan surface and swap chain when the Vulkan fallback is active and clearing `hidden`); `cpu_stage_begin` and `d12_rest_end` now preserve the HWND and clear `lost` before remaking the swap chain and uploading textures and heaps after device rest; and `damage_skips_present` requires `presented_full` so a newly created or remade swap chain never skips its first full present.
+- **`text_reveal` bubble padding on `text_pad = 0` labels and tabs**: `ui` now floors the horizontal and vertical padding inside the `"..."` text-reveal popup (normal and dense), keeping the revealed text and Copy/Close buttons inset cleanly from all four borders even when opened from `ui.tabs_ex` tabs or other zero-padded labels.
+- **Exact horizontal continuity across adjacent highlighted text runs**: `ui.text_edit` (`draw_highlighted_line`) and `ui.rich_paragraph` (`rich_paint_text`) no longer round each colored run's starting `x` to integer logical pixels, removing ±1 px seam jitter between adjacent syntax-highlighted tokens and rich-text fragments (especially at fractional DPI scales such as 1.25×).
+
 ## [0.375.0] - 2026-12-02 22:31
 
 ### Changed
@@ -5533,6 +5540,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.375.1]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.375.1
 [0.375.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.375.0
 [0.374.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.374.0
 [0.373.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.373.0

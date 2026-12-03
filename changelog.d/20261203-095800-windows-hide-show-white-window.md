@@ -1,3 +1,0 @@
-type: Fixed
-
-**Windows blank/white window after hiding and reopening**: `platform.hide_window` and `platform.show_window` on Windows now bump `Window.shown_again` so `host.host_frame` calls `render.surface_remake` (recreating the Vulkan surface and swap chain when the Vulkan fallback is active and clearing `hidden`); `cpu_stage_begin` and `d12_rest_end` now preserve the HWND and clear `lost` before remaking the swap chain and uploading textures and heaps after device rest; and `damage_skips_present` requires `presented_full` so a newly created or remade swap chain never skips its first full present.
