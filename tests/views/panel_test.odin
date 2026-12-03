@@ -1499,9 +1499,21 @@ the_strip_of_a_narrow_stack :: proc(t: ^testing.T) {
 		scrolls := right != nil && right.transparency < 1
 		if w == 700 {
 			testing.expect(t, !scrolls, "at 700 px the tabs fit, narrower: no arrow")
+			// (the widest give way first, under one cap: a tab keeps its width, or it is cut to the cap the widest share;
+			// src/ui/strip.odin, strip_give)
+			widest, cap: f32
 			for name, i in tabs {
 				b := built(s, name)
-				testing.expectf(t, b != nil && b.rect.max.x - b.rect.min.x < natural[i] - 1, "at 700 px %s gave way", name)
+				if b == nil { continue }
+				cap = max(cap, b.rect.max.x - b.rect.min.x)
+				widest = max(widest, natural[i])
+			}
+			testing.expectf(t, cap < widest - 1, "at 700 px the widest tab gave way: %v of %v", cap, widest)
+			for name, i in tabs {
+				b := built(s, name)
+				if b == nil { continue }
+				now := b.rect.max.x - b.rect.min.x
+				testing.expectf(t, abs(now - natural[i]) <= 1 || abs(now - cap) <= 1, "at 700 px %s keeps its width (%v) or is at the cap (%v): %v", name, natural[i], cap, now)
 			}
 		}
 		// (a tab cut by an arrow's band shows its words, or nothing of it shows)

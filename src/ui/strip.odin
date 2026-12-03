@@ -189,10 +189,12 @@ strip_least :: proc(view: ^Box, a: Axis) {
 	}
 }
 
-// The layout (layout_violations, along the view's own axis): choices too long for the view give way first, each by
-// what it may give (shrinkable: a tab's words down to their least, cut with an ellipsis), in proportion to it; what
-// is still too long scrolls. A strip of tabs then shows every tab, narrower, before an arrow hides any; a choice that
-// keeps its size (a chip, a button's words) gives nothing.
+// The layout (layout_violations, along the view's own axis): choices too long for the view give way first, the widest
+// first: one cap comes down over them all, each at most its own size and at least what it keeps (shrinkable: a tab's
+// words down to their least, cut with an ellipsis), until they fit. A short title keeps all its words while a long one
+// is cut, as a browser's tabs; before, each gave in proportion to what it could, and a short tab lost its last letters
+// beside wide ones. What is still too long scrolls. A choice that keeps its size (a chip, a button's words) gives
+// nothing.
 @(private)
 strip_give :: proc(view: ^Box, a: Axis) {
 	i := int(a)
@@ -205,10 +207,28 @@ strip_give :: proc(view: ^Box, a: Axis) {
 	}
 	violation := total - avail
 	if violation <= STRIP_HIDDEN_PX || budget <= 0 { return }
-	take := min(violation, budget)
+	// the cap: the sizes it leaves, each between what the choice keeps and its own size, sum to what the view holds (or
+	// every choice at what it keeps, when even that is too long). Found by halving: a strip holds a few dozen choices.
+	sum_under :: proc(view: ^Box, a: Axis, cap: f32) -> (sum: f32) {
+		i := int(a)
+		for c := view.first; c != nil; c = c.next {
+			if is_floating(c, a) { continue }
+			keep := c.size[i] - shrinkable(c, a)
+			sum += max(keep, min(c.size[i], cap))
+		}
+		return
+	}
+	lo, hi: f32 = 0, 0
+	for c := view.first; c != nil; c = c.next { if !is_floating(c, a) { hi = max(hi, c.size[i]) } }
+	for _ in 0 ..< 40 {
+		mid := (lo + hi) * 0.5
+		if sum_under(view, a, mid) > avail { hi = mid } else { lo = mid }
+	}
+	cap := lo
 	for c := view.first; c != nil; c = c.next {
 		if is_floating(c, a) { continue }
-		c.size[i] -= take * shrinkable(c, a) / budget
+		keep := c.size[i] - shrinkable(c, a)
+		c.size[i] = max(keep, min(c.size[i], cap))
 	}
 }
 

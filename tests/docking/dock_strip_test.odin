@@ -44,3 +44,37 @@ a_stacks_tabs_too_many_scroll_with_arrows :: proc(t: ^testing.T) {
 	menu := session.get(s, "dock_menu_btn")
 	testing.expectf(t, menu.rect.max.x <= 260.5 && menu.rect.min.x >= view.rect.max.x - 0.5, "the menu's button after the tabs: %v", menu.rect)
 }
+
+// A strip a little short for its tabs: the widest give way first, down to the width of the others; a short title keeps
+// all its words while a long one is cut (as a browser's tabs do).
+@(test)
+the_widest_tabs_give_way_first :: proc(t: ^testing.T) {
+	Wide_App :: struct { dock: ui.Dock }
+	WIDE_TITLES := [?]string{"", "a_rather_long_file_name_of_the_project.odin", "another_long_name_for_the_second.odin", "short.txt"}
+	@(static) titles: [4]string
+	titles = WIDE_TITLES
+	app: Wide_App
+	ui.dock_init(&app.dock)
+	defer ui.dock_destroy(&app.dock)
+	testing.expect(t, ui.dock_parse(&app.dock, "dock1 [a,b,*c]", id_of, nil))
+	s := session.start(t, {user = &app, size = {700, 300}, no_renderer = true, build = proc(s: ^session.Session) {
+		app := (^Wide_App)(s.user)
+		ui.dock_begin(&app.dock, "###dock", {title = proc(user: rawptr, id: u32) -> string { return titles[id] }, user = app})
+		for p in u32(1) ..= 3 { if ui.dock_panel(&app.dock, p) { ui.label("content###content") } }
+		ui.dock_end(&app.dock)
+	}})
+	session.wait_idle(s)
+	leaf := app.dock.main
+	title_of :: proc(d: ^ui.Dock, leaf: i32, p: u32) -> ^ui.Box {
+		tb := ui.box_from_key(ui.dock_tab_key(d, leaf, p))
+		for b := tb.first; b != nil; b = b.next {
+			for c := b.first; c != nil; c = c.next { if c.key == ui.key_from_string(b.key, "###dock_title") { return c } }
+		}
+		return nil
+	}
+	short := title_of(&app.dock, leaf, 3)
+	long := title_of(&app.dock, leaf, 1)
+	if !testing.expect(t, short != nil && long != nil, "the titles' boxes") { return }
+	testing.expectf(t, short.size.x >= short.text_dim.x - 0.5, "short.txt keeps all its words: %v of %v", short.size.x, short.text_dim.x)
+	testing.expectf(t, long.size.x < long.text_dim.x - 1, "the long title is cut: %v of %v", long.size.x, long.text_dim.x)
+}

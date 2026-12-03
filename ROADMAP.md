@@ -18,6 +18,11 @@
 
 ## Next
 
+- **A group of any grids.** `terminal.Group` routes a window's events to the toolkit's local terminals only; a
+  program with grids of its own (Tower's remote shells and command outputs) keeps its own routing. A group of
+  `term.View`s, the local terminal one case of it, with Tower's rules: no pointer under a floating window or a veil, the
+  main window's overlays covering, an application's shortcut through the shell, a press in a shell shown in a dialog
+  that outlives the dialog.
 - **Suite-wide naming and documentation pass.** Uniformise program name casing across every program, README, site and
   Atelier's catalogue, and add the newest programs (Plume, Galerie, Ardoise) everywhere the suite is listed.
 - **Every program on `ui.about_modal`.** Plume, Galerie, Ardoise, Tower, Feuille, Classeur, Cliche, Socle, Inspecteur,
