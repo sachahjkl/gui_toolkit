@@ -138,7 +138,14 @@ a_watched_folder_tells_its_changes :: proc(t: ^testing.T) {
 	start = time.tick_now()
 	for !seen_folder(s, before, two) && time.tick_since(start) < WATCH_BOUND { _ = sync.sema_wait_with_timeout(&s.sema, WATCH_RETRY) }
 	testing.expect(t, seen_folder(s, before, two), "the folder's removal is told")
-	fsx.make_dirs(two)
+	// On Windows a removed folder can briefly stay delete-pending until the watcher thread closes its change handle.
+	start = time.tick_now()
+	made := false
+	for !made && time.tick_since(start) < WATCH_BOUND {
+		made = fsx.make_dirs(two)
+		if !made { time.sleep(WATCH_RETRY) }
+	}
+	testing.expect(t, made, "the folder can be made again")
 	before = seen_count(s)
 	fsx.watch_set(&s.w, other)
 	// (watched again: told as a folder newly watched, then its changes; a dead watch kept would tell neither)

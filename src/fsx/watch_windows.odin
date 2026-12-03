@@ -61,7 +61,11 @@ apply :: proc(w: ^Watch, wanted: []string) -> (added: []string) {
 	a := runtime.heap_allocator()
 	keep := make(map[string]bool, len(wanted), context.temp_allocator)
 	for p in wanted { keep[p] = true }
-	for i := len(n.handles) - 1; i >= 0; i -= 1 { if n.paths[i] not_in keep { drop(n, i) } }
+	for i := len(n.handles) - 1; i >= 0; i -= 1 {
+		if n.paths[i] not_in keep || win.GetFileAttributesW(win.utf8_to_wstring(n.paths[i], context.temp_allocator)) == win.INVALID_FILE_ATTRIBUTES {
+			drop(n, i)
+		}
+	}
 	have := make(map[string]bool, len(n.paths), context.temp_allocator)
 	for p in n.paths { have[p] = true }
 	out := make([dynamic]string, context.temp_allocator)
@@ -113,10 +117,8 @@ watch_wait :: proc(w: ^Watch, allocator := context.temp_allocator) -> (changed: 
 		if p not_in found { found[strings.clone(p, context.temp_allocator)] = true }
 		// (the folder went, or waits to go while this notification holds it: forgotten, so the next watch_set of its
 		// path, a folder made again there, watches it again instead of keeping a dead notification, as inotify's IGNORED)
-		if win.GetFileAttributesW(win.utf8_to_wstring(p, context.temp_allocator)) == win.INVALID_FILE_ATTRIBUTES {
+		if win.GetFileAttributesW(win.utf8_to_wstring(p, context.temp_allocator)) == win.INVALID_FILE_ATTRIBUTES || !win.FindNextChangeNotification(n.handles[i]) {
 			drop(&w.native, i)
-		} else {
-			win.FindNextChangeNotification(n.handles[i])
 		}
 	}
 	return watch_found_list(found, allocator), false
