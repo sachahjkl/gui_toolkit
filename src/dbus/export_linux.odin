@@ -29,17 +29,20 @@ Exported :: struct {
 // registration replaces an earlier one).
 export_object :: proc(c: ^Conn, path: string, handler: Object_Handler, user: rawptr) {
 	if c == nil { return }
-	if c.exports == nil { c.exports = new([dynamic]Exported) }
+	if c.exports == nil {
+		c.exports = new([dynamic]Exported, c.allocator)
+		c.exports^ = make([dynamic]Exported, c.allocator)
+	}
 	for &e in c.exports {
 		if e.path == path { e.handler = handler; e.user = user; return }
 	}
-	append(c.exports, Exported{path = strings.clone(path), handler = handler, user = user})
+	append(c.exports, Exported{path = strings.clone(path, c.allocator), handler = handler, user = user})
 }
 
 export_remove :: proc(c: ^Conn, path: string) {
 	if c == nil || c.exports == nil { return }
 	for &e, i in c.exports {
-		if e.path == path { delete(e.path); unordered_remove(c.exports, i); return }
+		if e.path == path { delete(e.path, c.allocator); unordered_remove(c.exports, i); return }
 	}
 }
 

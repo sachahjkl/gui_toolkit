@@ -64,10 +64,10 @@ half, against the same program.
   and a link that a user put in that folder would lead the deletions elsewhere.
 - Uninstall starts the verb from the installed program: the prompt names a file of Program Files or `/opt`. Install,
   and the Uninstall of a broken install whose program is gone, start it from the copy that runs, the download: that is
-  the trust of any installer. Residual risk: a program of the
-  user that changes the downloaded file between the click and the consent. And on Windows, a library put beside the
-  download: Windows loads the libraries that the program imports from its own folder first, before
-  `dll_search_restrict` runs (ROADMAP: `/DEPENDENTLOADFLAG`).
+  the trust of any installer. On Windows, every program built through `toolbox` links with `/DEPENDENTLOADFLAG:0x800`
+  (`WINDOWS_LOAD_SYSTEM32`, Windows 10 1607 and later), so Windows loads its statically imported libraries from
+  System32 only, never from the download's folder before `dll_search_restrict` runs. Residual risk: a program of the
+  user that changes the downloaded file between the click and the consent.
 
 ## Moving from one scope to the other
 

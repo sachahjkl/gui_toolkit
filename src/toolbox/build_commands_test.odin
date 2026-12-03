@@ -139,7 +139,8 @@ defines_on_every_command :: proc(t: ^testing.T) {
 	testing.expect(t, slice.contains(test_lines(o, "sample.test_a")[0], defines[0]))
 }
 
-// One linker flag per command, from every source (Odin keeps only the last one given); none for check; the options
+// One linker flag per command, from every source (Odin keeps only the last one given); none for check; Windows build
+// carries WINDOWS_LOAD_SYSTEM32 (test does not, so WARP beside the test executable stays loadable); the other options
 // change nothing unless set.
 @(test)
 linker_flag_per_system :: proc(t: ^testing.T) {
@@ -147,18 +148,20 @@ linker_flag_per_system :: proc(t: ^testing.T) {
 	testing.expect_value(t, linker_flag(p, .Linux, "build", true), LINUX_LINK_FLAG)
 	testing.expect_value(t, linker_flag(p, .Linux, "test", false), LINUX_LINK_FLAG)
 	testing.expect_value(t, linker_flag(p, .Linux, "check", false), "")
-	testing.expect_value(t, linker_flag(p, .Windows, "build", true), "")
+	testing.expect_value(t, linker_flag(p, .Windows, "build", true), "-extra-linker-flags:" + WINDOWS_LOAD_SYSTEM32)
+	testing.expect_value(t, linker_flag(p, .Windows, "test", false), "")
 	testing.expect_value(t, linker_flag(p, .Darwin, "build", true), "")
 
 	p.link = {static_vcruntime = true, strip = true}
 	testing.expect_value(t, linker_flag(p, .Linux, "build", true), LINUX_LINK_FLAG + " -s")
 	testing.expect_value(t, linker_flag(p, .Linux, "build", false), LINUX_LINK_FLAG)
-	testing.expect_value(t, linker_flag(p, .Windows, "build", false), "-extra-linker-flags:" + WINDOWS_STATIC_VCRUNTIME)
+	testing.expect_value(t, linker_flag(p, .Windows, "build", false), "-extra-linker-flags:" + WINDOWS_LOAD_SYSTEM32 + " " + WINDOWS_STATIC_VCRUNTIME)
 	testing.expect_value(t, linker_flag(p, .Windows, "test", false), "-extra-linker-flags:" + WINDOWS_STATIC_VCRUNTIME)
 	testing.expect_value(t, linker_flag(p, .Windows, "check", false), "")
 	testing.expect_value(t, linker_flag(p, .Darwin, "build", true), "")
 	p.link.force_multiple = true
-	testing.expect_value(t, linker_flag(p, .Windows, "build", true), "-extra-linker-flags:" + WINDOWS_STATIC_VCRUNTIME + " " + WINDOWS_FORCE_MULTIPLE)
+	testing.expect_value(t, linker_flag(p, .Windows, "build", true), "-extra-linker-flags:" + WINDOWS_LOAD_SYSTEM32 + " " + WINDOWS_STATIC_VCRUNTIME + " " + WINDOWS_FORCE_MULTIPLE)
+	testing.expect_value(t, linker_flag(p, .Windows, "test", true), "-extra-linker-flags:" + WINDOWS_STATIC_VCRUNTIME + " " + WINDOWS_FORCE_MULTIPLE)
 	testing.expect_value(t, linker_flag(p, .Linux, "build", false), LINUX_LINK_FLAG)   // (Linux allows them already)
 	p.link.force_multiple = false
 	// (libghostty-vt carries Zig's compiler_rt: the same builtins as Rust's, taken once)

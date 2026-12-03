@@ -150,6 +150,8 @@ build_program_cmd :: proc(root, folder, name: string, debug, devtools, minimal: 
 	if devtools { append(&args, "-define:GT_ELEVATED_UNRESTRICTED=true") }
 	when ODIN_OS == .Windows {
 		append(&args, "-subsystem:windows")
+		// (shipped demos and apps load static imports from System32 only; devtools builds run on CI beside WARP's d3d10warp.dll)
+		if !devtools { append(&args, fmt.aprintf("-extra-linker-flags:%s", toolbox.WINDOWS_LOAD_SYSTEM32, allocator = allocator)) }
 		rc := fmt.aprintf("%s/%s/%s/%s.rc", root, folder, name, name, allocator = allocator)
 		if os.exists(rc) { append(&args, fmt.aprintf("-resource:%s", rc, allocator = allocator)) }
 	} else {

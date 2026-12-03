@@ -34,10 +34,6 @@
   [src/md/features/tree-view.md](src/md/features/tree-view.md).
 - **The file tree's operations under way, shown.** A long copy or move of a file tree shows its progress in its row
   and in the window's taskbar button, and can be stopped.
-- **A session test's leak count without the D-Bus connection.** `testkit/session` counts the process's D-Bus session
-  connection (`dbus` `conn_linux.odin` hello, `call_linux.odin` `call_wait`) as 4 blocks not freed in the first session of
-  a process. The bus connection is then opened and closed outside the test's count, or left out of it: a program's
-  first session test stops failing on a leak that is not its own.
 - **opencode native becomes Tower.** Tower gives its earlier identity (`Setup_Options.earlier`) and calls
   `setup.adopt_earlier` at its start; its release publishes the earlier feed (`toolbox.update_earlier`), with versions
   above opencode native's. A person's install, settings and updates carry over. Intent:
@@ -50,10 +46,6 @@
   the installed program elevated (`--system update <file>`), which checks the signature again with its own key and
   places the file, in one prompt per update. Until then such an install says that an administrator updates it. Intent:
   [src/md/features/install-scope.md](src/md/features/install-scope.md).
-- **The elevated verb loads its libraries from System32 only.** Windows loads the libraries that a program imports from
-  the program's folder first, before `dll_search_restrict` runs: a library put beside the download is loaded by the
-  elevated verb of an install for everyone. Linking with `/DEPENDENTLOADFLAG:0x800` (Windows 10 1607 and later) closes
-  it for every program. Intent: [src/md/features/install-scope.md](src/md/features/install-scope.md).
 - **The programs offer the install for everyone.** Each program takes the new gui_toolkit: most change nothing
   (`Setup_Options.scopes` is every scope by default); a task manager calls `task_manager_start(args)` and drops its
   hand-off; a program that must stay per person gives `scopes = {.User}`. `--install --everyone` on the command line

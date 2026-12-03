@@ -1,7 +1,11 @@
 #+build linux
 package dbus
 
+import "base:runtime"
+import "core:fmt"
+import "core:mem"
 import "core:mem/virtual"
+import "core:strings"
 import "core:sys/linux"
 import "core:sys/posix"
 import "core:testing"
@@ -24,7 +28,13 @@ test_conn :: proc(t: ^testing.T) -> (c: ^Conn, peer: linux.Fd) {
 	pair: [2]linux.Fd
 	testing.expect_value(t, linux.socketpair(.UNIX, .STREAM, .HOPOPT, &pair), linux.Errno.NONE)
 	c = new(Conn)
+	c.allocator = context.allocator
 	c.fd, c.serial, c.state = i32(pair[0]), 1, .Ready
+	c.in_buf = make([dynamic]u8, c.allocator)
+	c.waiters = make([dynamic]Waiter, c.allocator)
+	c.reply_arenas = make([dynamic]^virtual.Arena, c.allocator)
+	c.subs = make([dynamic]Subscription, c.allocator)
+	c.pending = make([dynamic]Pending, c.allocator)
 	_ = virtual.arena_init_growing(&c.msg_arena)
 	set_nonblocking(c.fd)
 	return c, pair[1]
@@ -351,4 +361,144 @@ the_serial_wraps_past_zero :: proc(t: ^testing.T) {
 	testing.expect(t, call_noreply(c, "d", "/p", "i.f", "m", "", nil))
 	testing.expect(t, call_noreply(c, "d", "/p", "i.f", "m", "", nil), "the one after the last")
 	testing.expect_value(t, c.serial, u32(2))
+}
+
+@(private = "file")
+Mock_Bus :: struct {
+	listener: linux.Fd,
+	accepts:  int,
+}
+
+// Speaks SASL EXTERNAL, Hello and ordinary method calls over a Unix socket for one test.
+@(private = "file")
+mock_bus_serve :: proc(b: ^Mock_Bus) {
+	for _ in 0 ..< b.accepts {
+		sa: linux.Sock_Addr_Un
+		peer, err := linux.accept(b.listener, &sa, {})
+		if err != .NONE { return }
+		mock_bus_peer(peer)
+		linux.close(peer)
+	}
+}
+
+@(private = "file")
+mock_bus_peer :: proc(peer: linux.Fd) {
+	// credentials NUL byte, AUTH EXTERNAL line, then BEGIN line
+	nul: [1]u8
+	if n, err := linux.recv(peer, nul[:], {}); err != .NONE || n != 1 { return }
+	line_buf: [AUTH_LINE_BYTES]u8
+	if !strings.has_prefix(read_line(i32(peer), line_buf[:], TEST_CALL_MS), "AUTH EXTERNAL ") { return }
+	ok_line := "OK 0123456789abcdef\r\n"
+	if !send_all(i32(peer), transmute([]u8)ok_line) { return }
+	if read_line(i32(peer), line_buf[:], TEST_CALL_MS) != "BEGIN" { return }
+
+	in_buf := make([dynamic]u8, context.temp_allocator)
+	chunk: [4096]u8
+	for {
+		n, err := linux.recv(peer, chunk[:], {})
+		if err == .EINTR { continue }
+		if err != .NONE || n <= 0 { return }
+		append(&in_buf, ..chunk[:n])
+		for len(in_buf) >= MIN_MESSAGE_BYTES {
+			msg, total, parsed := parse_message(in_buf[:], context.temp_allocator)
+			if !parsed {
+				if total < 0 { return }
+				break
+			}
+			copy(in_buf[:], in_buf[total:])
+			resize(&in_buf, len(in_buf) - total)
+			if msg.type == .Method_Call && (msg.flags & FLAG_NO_REPLY_EXPECTED) == 0 {
+				says(peer, msg.serial, msg.member == "Hello" ? ":1.42" : "ok")
+			}
+		}
+	}
+}
+
+// Every allocation a connection owns (unique_name, waiters, reply arenas, buffers, subscriptions, exported objects)
+// lives on the allocator passed to connect_bus_address, never leaking into context.allocator (e.g. a test's tracking
+// allocator around the process-global session bus), and conn_close frees every block on that same allocator.
+@(test)
+a_connection_stays_on_its_own_allocator :: proc(t: ^testing.T) {
+	listener, err := linux.socket(.UNIX, .STREAM, {}, .HOPOPT)
+	testing.expect_value(t, err, linux.Errno.NONE)
+	defer linux.close(listener)
+	sock_path := fmt.tprintf("/tmp/gui_toolkit_dbus_alloc_test_%d", posix.getpid())
+	sock_cstr := strings.clone_to_cstring(sock_path, context.temp_allocator)
+	linux.unlink(sock_cstr)
+	defer linux.unlink(sock_cstr)
+	sa: linux.Sock_Addr_Un
+	sa.sun_family = .UNIX
+	copy(sa.sun_path[:], sock_path)
+	testing.expect_value(t, linux.bind(listener, &sa), linux.Errno.NONE)
+	testing.expect_value(t, linux.listen(listener, 4), linux.Errno.NONE)
+
+	bus := Mock_Bus{listener = listener, accepts = 2}
+	th := thread.create_and_start_with_poly_data(&bus, mock_bus_serve)
+	defer { thread.join(th); thread.destroy(th) }
+
+	addr := fmt.tprintf("unix:path=%s", sock_path)
+
+	// 1. Heap-allocated connection (as platform.session_bus opens it) under a tracking context.allocator: zero blocks tracked.
+	{
+		outer: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&outer, context.allocator)
+		defer mem.tracking_allocator_destroy(&outer)
+
+		saved := context.allocator
+		context.allocator = mem.tracking_allocator(&outer)
+		defer context.allocator = saved
+
+		c := connect_bus_address(addr, runtime.heap_allocator())
+		if !testing.expect(t, c != nil && conn_name(c) == ":1.42", "connected and Hello answered") { return }
+		testing.expect_value(t, len(outer.allocation_map), 0)
+
+		sub := subscribe(c, "org.test", "/p", "i.f", "Sig", nil, nil)
+		testing.expect(t, sub != 0)
+		export_object(c, "/obj", nil, nil)
+		msg, ok := call(c, "org.test", "/p", "i.f", "Ping", "", nil, TEST_CALL_MS)
+		testing.expect(t, ok && text_of(&msg) == "ok")
+		testing.expect_value(t, len(outer.allocation_map), 0)
+		testing.expect_value(t, len(outer.bad_free_array), 0)
+
+		export_remove(c, "/obj")
+		unsubscribe(c, sub)
+		conn_close(c)
+		testing.expect_value(t, len(outer.allocation_map), 0)
+		testing.expect_value(t, len(outer.bad_free_array), 0)
+	}
+
+	// 2. Explicit tracking allocator for Conn while context.allocator is a separate tracking allocator:
+	//    every Conn allocation lands on conn_track, nothing on outer, and conn_close frees every block cleanly.
+	{
+		outer: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&outer, context.allocator)
+		defer mem.tracking_allocator_destroy(&outer)
+
+		conn_track: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&conn_track, context.allocator)
+		defer mem.tracking_allocator_destroy(&conn_track)
+
+		saved := context.allocator
+		context.allocator = mem.tracking_allocator(&outer)
+		defer context.allocator = saved
+
+		c := connect_bus_address(addr, mem.tracking_allocator(&conn_track))
+		if !testing.expect(t, c != nil && conn_name(c) == ":1.42", "connected on conn_track") { return }
+		testing.expect(t, len(conn_track.allocation_map) > 0)
+		testing.expect_value(t, len(outer.allocation_map), 0)
+
+		// Leave a subscription, an exported object, and a pending async call live so conn_close cleans them all up.
+		testing.expect(t, subscribe(c, "org.test", "/p", "i.f", "Sig", nil, nil) != 0)
+		export_object(c, "/obj", nil, nil)
+		testing.expect(t, call_async(c, "org.test", "/p", "i.f", "Async", "", nil, nil, nil, TEST_CALL_MS))
+		msg, ok := call(c, "org.test", "/p", "i.f", "Ping", "", nil, TEST_CALL_MS)
+		testing.expect(t, ok && text_of(&msg) == "ok")
+		testing.expect_value(t, len(outer.allocation_map), 0)
+
+		conn_close(c)
+		testing.expect_value(t, len(outer.allocation_map), 0)
+		testing.expect_value(t, len(outer.bad_free_array), 0)
+		testing.expect_value(t, len(conn_track.allocation_map), 0)
+		testing.expect_value(t, len(conn_track.bad_free_array), 0)
+	}
 }

@@ -15,6 +15,10 @@ import "../platform"
 // the all-features prebuilt libgt_native.a (matching MSVC /OPT:REF on Windows).
 LINUX_LINK      :: "-Wl,--allow-multiple-definition -Wl,--gc-sections"
 LINUX_LINK_FLAG :: "-extra-linker-flags:" + LINUX_LINK
+// Windows: statically linked DLL imports are resolved from System32 only, never the executable's folder (Windows 10
+// 1607+): closes DLL planting beside a downloaded executable before dll_search_restrict runs. Applied to "build" only,
+// not "test": test executables run in build/ beside WARP's d3d10warp.dll and do not ship or elevate from a download.
+WINDOWS_LOAD_SYSTEM32 :: "/DEPENDENTLOADFLAG:0x800"
 // Windows: the C runtime linked in, as Odin links its own (Link.static_vcruntime).
 WINDOWS_STATIC_VCRUNTIME :: "/NODEFAULTLIB:vcruntime.lib /DEFAULTLIB:libvcruntime.lib"
 // Windows: a symbol two static libraries both define is taken once (Link.force_multiple), as LINUX_LINK does on Linux.
@@ -192,8 +196,9 @@ odin_command :: proc(p: Project, verb: string, pkg := "", extra: []string = nil,
 
 // The one -extra-linker-flags of an odin command of the program built for `target` ("": none). Odin keeps only the
 // last such flag, so every source of a linker flag goes in this one: on Linux LINUX_LINK (the native text backend and
-// a program's own Rust library carry the same Rust standard library) and, in a release with Link.strip, -s; on Windows the static C
-// runtime with Link.static_vcruntime, /FORCE:MULTIPLE with Link.force_multiple or Feature.Vt (Zig's compiler_rt in
+// a program's own Rust library carry the same Rust standard library) and, in a release with Link.strip, -s; on Windows
+// WINDOWS_LOAD_SYSTEM32 on "build" (not "test": tests run in build/ beside WARP's d3d10warp.dll), the static C runtime
+// with Link.static_vcruntime, /FORCE:MULTIPLE with Link.force_multiple or Feature.Vt (Zig's compiler_rt in
 // libghostty-vt beside Rust's compiler_builtins). check links nothing: none.
 linker_flag :: proc(p: Project, target: runtime.Odin_OS_Type, verb: string, release: bool) -> string {
 	if verb == "check" { return "" }
@@ -203,6 +208,8 @@ linker_flag :: proc(p: Project, target: runtime.Odin_OS_Type, verb: string, rele
 		append(&parts, LINUX_LINK)
 		if release && p.link.strip { append(&parts, "-s") }
 	case .Windows:
+		// (build only, not test: tests run in build/ beside WARP's d3d10warp.dll and do not ship or elevate)
+		if verb == "build" { append(&parts, WINDOWS_LOAD_SYSTEM32) }
 		if p.link.static_vcruntime { append(&parts, WINDOWS_STATIC_VCRUNTIME) }
 		if p.link.force_multiple || .Vt in p.features { append(&parts, WINDOWS_FORCE_MULTIPLE) }
 	}

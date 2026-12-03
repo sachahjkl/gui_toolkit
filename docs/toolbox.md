@@ -400,7 +400,10 @@ returned, then `check` read freed lists and crashed).
   keeps only the last such flag, so every source goes in this one: on Linux `LINUX_LINK` (`--allow-multiple-definition` for
   duplicate Rust standard library symbols and `--gc-sections` so unused crates in prebuilt `libgt_native.a` are stripped;
   `LINUX_LINK_FLAG` is its flag alone) and, in a release with
-  `link.strip`, `-s`; on Windows `WINDOWS_STATIC_VCRUNTIME` with `link.static_vcruntime` and `WINDOWS_FORCE_MULTIPLE` with `link.force_multiple`. `check` gets none.
+  `link.strip`, `-s`; on Windows `WINDOWS_LOAD_SYSTEM32` (`/DEPENDENTLOADFLAG:0x800`, resolving static imports from
+  System32 only) for `build` (not `test`, so tests beside WARP's `d3d10warp.dll` still load it),
+  `WINDOWS_STATIC_VCRUNTIME` with `link.static_vcruntime`, and `WINDOWS_FORCE_MULTIPLE` with `link.force_multiple`.
+  `check` gets none.
 - `windows_flags(p, linked)` is what `build_windows` made, for a Windows odin command: the console launcher
   (`-define:GT_CONSOLE_LAUNCHER=<file>` and `GT_CONSOLE_LAUNCHER_MARK`: gt:desktop embeds it and writes it with the PATH
   entry), the thumbnail provider with `thumbnailer` (`-define:GT_THUMBNAIL_DLL=<file>`: gt:desktop embeds it and writes

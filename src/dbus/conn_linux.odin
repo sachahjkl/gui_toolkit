@@ -95,9 +95,12 @@ connect_bus_address :: proc(addr: string, allocator := context.allocator, unix_f
 	if !connect_bounded(fd, &sa, addrlen) { close(fd); return nil }
 	set_nonblocking(fd)
 	c := new(Conn, allocator)
+	c.allocator = allocator
 	c.fd = fd
 	c.serial = 1
 	c.in_buf = make([dynamic]u8, allocator)
+	c.waiters = make([dynamic]Waiter, allocator)
+	c.reply_arenas = make([dynamic]^virtual.Arena, allocator)
 	c.subs = make([dynamic]Subscription, allocator)
 	c.pending = make([dynamic]Pending, allocator)
 	_ = virtual.arena_init_growing(&c.msg_arena)
@@ -144,17 +147,18 @@ conn_close :: proc(c: ^Conn) {
 	if c == nil { return }
 	assert(c.running == 0, "conn_close from one of the connection's handlers")
 	conn_lost(c)
-	for s in c.subs { delete(s.rule); delete(s.iface); delete(s.member); delete(s.path) }
+	a := c.allocator
+	for s in c.subs { delete(s.rule, a); delete(s.iface, a); delete(s.member, a); delete(s.path, a) }
 	delete(c.subs)
-	if c.exports != nil { for e in c.exports { delete(e.path) }; delete(c.exports^); free(c.exports) }
+	if c.exports != nil { for e in c.exports { delete(e.path, a) }; delete(c.exports^); free(c.exports, a) }
 	delete(c.pending)
 	delete(c.in_buf)
-	delete(c.unique_name)
+	delete(c.unique_name, a)
 	virtual.arena_destroy(&c.msg_arena)
 	delete(c.waiters)
-	for a in c.reply_arenas { virtual.arena_destroy(a); free(a) }
+	for arena in c.reply_arenas { virtual.arena_destroy(arena); free(arena, a) }
 	delete(c.reply_arenas)
-	free(c)
+	free(c, a)
 }
 
 ////////////////////////////////
@@ -345,6 +349,6 @@ hello :: proc(c: ^Conn) -> bool {
 	if !ok || msg.type != .Method_Return { return false }
 	r := msg_reader(&msg)
 	name := r_string(&r)
-	c.unique_name = strings.clone(name)
+	c.unique_name = strings.clone(name, c.allocator)
 	return c.unique_name != ""
 }

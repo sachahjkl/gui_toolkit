@@ -91,6 +91,7 @@ Conn_State :: enum u8 {
 
 // A connection to a bus. Opaque to callers; its fd is given out through conn_fd.
 Conn :: struct {
+	allocator:   runtime.Allocator, // owns every heap allocation of this connection, freed in conn_close
 	bus:         Bus_Kind,
 	state:       Conn_State,
 	fd:          i32,         // the Unix socket, -1 once Lost

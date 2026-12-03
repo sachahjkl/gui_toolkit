@@ -33,7 +33,7 @@ call_wait :: proc(c: ^Conn, serial: u32, timeout_ms: int) -> (msg: Message, ok: 
 	limit := timeout_ms > 0 ? timeout_ms : DEFAULT_CALL_TIMEOUT_MS
 	depth := len(c.waiters)
 	if depth == len(c.reply_arenas) {
-		a := new(virtual.Arena)
+		a := new(virtual.Arena, c.allocator)
 		_ = virtual.arena_init_growing(a)
 		append(&c.reply_arenas, a)
 	}
@@ -254,8 +254,8 @@ subscribe :: proc(c: ^Conn, sender, path, iface, member: string, handler: Signal
 	}
 	c.next_sub_id += 1
 	append(&c.subs, Subscription{
-		rule = strings.clone(rule), iface = strings.clone(iface), member = strings.clone(member),
-		path = strings.clone(path), handler = handler, user = user, id = c.next_sub_id,
+		rule = strings.clone(rule, c.allocator), iface = strings.clone(iface, c.allocator), member = strings.clone(member, c.allocator),
+		path = strings.clone(path, c.allocator), handler = handler, user = user, id = c.next_sub_id,
 	})
 	return c.next_sub_id
 }
@@ -266,7 +266,7 @@ unsubscribe :: proc(c: ^Conn, id: u32) {
 		w := writer_make(context.temp_allocator)
 		w_string(&w, s.rule)
 		call_noreply(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RemoveMatch", "s", w.buf[:])
-		delete(s.rule); delete(s.iface); delete(s.member); delete(s.path)
+		delete(s.rule, c.allocator); delete(s.iface, c.allocator); delete(s.member, c.allocator); delete(s.path, c.allocator)
 		unordered_remove(&c.subs, i)
 		return
 	}
