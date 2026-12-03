@@ -5,6 +5,13 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.376.0] - 2026-12-03 16:33
+
+### Added
+- **`ui.palette_files_root`**: the files source of the palette opens the index of a folder on a chore and closes it when
+the folder changes or at its destroy. A late answer, for a folder asked before or a source destroyed meanwhile, is
+closed and never taken. `ui.palette_files_frecency_dir` gives the suite's frecency folder.
+
 ## [0.375.1] - 2026-12-03 10:40
 
 ### Fixed
@@ -5540,6 +5547,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.376.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.376.0
 [0.375.1]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.375.1
 [0.375.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.375.0
 [0.374.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.374.0
