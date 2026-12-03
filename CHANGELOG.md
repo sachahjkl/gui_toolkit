@@ -5,6 +5,11 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.380.2] - 2026-12-03 22:12
+
+### Fixed
+- **`toolbox.vt_dedup` keeps the Rust library's imports**: in 0.380.1 the archive it wrote pointed every symbol of an import library's members (`__imp_ProcessPrng`, `__NULL_IMPORT_DESCRIPTOR_kernel32`, `kernel32_NULL_THUNK_DATA`...) at the first member of the same name, and a Windows link with `Feature.Vt` failed on them. The symbols now keep their own members, found by offset.
+
 ## [0.380.1] - 2026-12-03 21:16
 
 ### Added
@@ -5630,6 +5635,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.380.2]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.2
 [0.380.1]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.1
 [0.380.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.0
 [0.379.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.379.0
