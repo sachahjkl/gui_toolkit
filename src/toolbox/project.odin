@@ -95,10 +95,12 @@ project_systems :: proc(p: Project) -> Systems { return card(p.systems) > 0 ? p.
 Link :: struct {
 	static_vcruntime: bool,   // Windows: the C runtime linked in (WINDOWS_STATIC_VCRUNTIME): no vcruntime140.dll to ship
 	strip:            bool,   // Linux: a release build has no symbol table (-s): a panic says its place without it
-	// Windows: two static libraries that each carry their compiler's runtime (Rust's compiler_builtins in the native
-	// library, Zig's compiler_rt in libghostty-vt) define the same builtins, the same code; COFF has no weak symbol for
-	// them, so the linker refuses (WINDOWS_FORCE_MULTIPLE). Off by default: elsewhere two definitions are a mistake to see.
+	// Windows: a symbol two static libraries both define is taken once (WINDOWS_FORCE_MULTIPLE). Off by default: two
+	// definitions are a mistake to see. Not for Feature.Vt's builtins, which are weak in COFF: vt_dedup takes them out.
 	force_multiple:   bool,
+	// Windows, with native_carried and Feature.Vt: the program's own Rust static libraries, from its root
+	// ("build/native/tower_native.lib"). vt_dedup takes out of them the builtins libghostty-vt defines.
+	rust_libs:        []string,
 }
 
 // The rules of a program's console launcher (the toolkit's tools/console_launcher). Every program with a window has one
@@ -198,8 +200,7 @@ odin_command :: proc(p: Project, verb: string, pkg := "", extra: []string = nil,
 // last such flag, so every source of a linker flag goes in this one: on Linux LINUX_LINK (the native text backend and
 // a program's own Rust library carry the same Rust standard library) and, in a release with Link.strip, -s; on Windows
 // WINDOWS_LOAD_SYSTEM32 on "build" (not "test": tests run in build/ beside WARP's d3d10warp.dll), the static C runtime
-// with Link.static_vcruntime, /FORCE:MULTIPLE with Link.force_multiple or Feature.Vt (Zig's compiler_rt in
-// libghostty-vt beside Rust's compiler_builtins). check links nothing: none.
+// with Link.static_vcruntime, /FORCE:MULTIPLE with Link.force_multiple (not for Feature.Vt: vt_dedup). check links nothing: none.
 linker_flag :: proc(p: Project, target: runtime.Odin_OS_Type, verb: string, release: bool) -> string {
 	if verb == "check" { return "" }
 	parts := make([dynamic]string, context.temp_allocator)
@@ -211,7 +212,7 @@ linker_flag :: proc(p: Project, target: runtime.Odin_OS_Type, verb: string, rele
 		// (build only, not test: tests run in build/ beside WARP's d3d10warp.dll and do not ship or elevate)
 		if verb == "build" { append(&parts, WINDOWS_LOAD_SYSTEM32) }
 		if p.link.static_vcruntime { append(&parts, WINDOWS_STATIC_VCRUNTIME) }
-		if p.link.force_multiple || .Vt in p.features { append(&parts, WINDOWS_FORCE_MULTIPLE) }
+		if p.link.force_multiple { append(&parts, WINDOWS_FORCE_MULTIPLE) }
 	}
 	if len(parts) == 0 { return "" }
 	return fmt.tprintf("-extra-linker-flags:%s", strings.join(parts[:], " ", context.temp_allocator))

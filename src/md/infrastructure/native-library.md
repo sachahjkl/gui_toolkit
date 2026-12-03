@@ -32,8 +32,27 @@ Because `gt_native` is a static archive, an archive compiled with all OS default
 
 - **Its own library, not a part of gt_native.** Zig builds it, not cargo: one archive would tie a change of a crate to a
   rebuild of Ghostty, and the reverse. A program links both: Zig's `compiler_rt` and Rust's `compiler_builtins` define the
-  same builtins, which Linux takes once already (`--allow-multiple-definition`) and Windows with `/FORCE:MULTIPLE`
-  (`Feature.Vt` adds it).
+  same builtins. Linux takes them once already (`--allow-multiple-definition`). Windows does not: see the next point.
+- **Windows: the Rust library loses the builtins libghostty-vt defines** (`toolbox.vt_dedup`, after the program's
+  `prepare`, before every odin command of a program with `Feature.Vt`). LLVM writes these builtins in COFF as weak
+  externals (`.weak.<symbol>.default` records): radlink refuses the second one (Error 024) and link.exe stops (LNK1227),
+  `/FORCE:MULTIPLE` or not. The rule, Tower's (where it was found): a `compiler_builtins-*` member of the
+  Rust library goes when one of its symbols is one of libghostty-vt's, constant pools (`__xmm@`, `__real@`...), weak
+  aliases and `__imp_` aside. libghostty-vt keeps its `compiler_rt.obj`: one object of every builtin, which it needs
+  (`__extendxftf2`) and which cannot be split. The libraries: the toolkit's `gt_native.lib` when the program links its
+  Rust parts, else the program's own (`Link.rust_libs`, with `native_carried`).
+  - **The archive is written by the toolbox**, not by `lib.exe /REMOVE`: no tool of MSVC's to find on the path, and the
+    step and its test run on Linux too. Both linker members are written again (the first in big-endian, the second
+    sorted by name), the long names kept as they are; an archive with members it does not know (`/<ECSYMBOLS>/`) is
+    refused, not guessed.
+  - **In place, once:** a library stripped has nothing left to strip; the next build finds it so and writes nothing.
+    The library's stamp stays: what it was built from did not change.
+  - **An executable that links the stripped library links libghostty-vt too**: the builtins taken out are there only.
+    A program with `Feature.Vt` links `gt:vt` in what it builds; a part of it that links the Rust library alone (a
+    thumbnail provider without `gt:vt`) would miss them, and links `gt:vt` or is built from another checkout.
+  - **No `/FORCE:MULTIPLE` with `Feature.Vt`.** It covers only strong duplicates, and the builtins are the only
+    duplicates of the two libraries; Tower links without it since the strip. Kept, it would hide a real duplicate
+    and make link.exe warn that the image may not run (LNK4088). `Link.force_multiple` stays for a program that wants it.
 - **Its stamp is its pin** (`VT_STAMP`: `ghostty <commit> zig <version> <target> ReleaseFast`): no source of it is in this
   repository to hash. A new commit or Zig is a new stamp.
 - **The same four tiers**, with its own files: `GT_NATIVE_PREBUILT`'s `lib/libghostty-vt.a` and `lib/VT_STAMP`, then
@@ -53,5 +72,9 @@ Because `gt_native` is a static archive, an archive compiled with all OS default
 - Keeping fat LTO in CI/dev builds: fat LTO costs 10x wall-clock time on Windows for zero correctness benefit in tests.
 - libghostty-vt inside `libgt_native.a` (a Rust crate that builds it through Zig): cargo would run Zig at each build of
   the crates, and the stamp of the Rust sources would say nothing of Ghostty's pin.
+- Removing `compiler_rt.obj` from libghostty-vt instead of members of the Rust library: it is one object with every
+  builtin, some of which (`__extendxftf2`) Rust's `compiler_builtins` does not define.
+- A stripped copy beside the Rust library: the library's `foreign import` names one file, the same for every program
+  of the checkout; a second file would need a second import chosen by a define.
 - Zig from a second, unstable nixpkgs input: the flake keeps one nixpkgs; Zig's own release, pinned as `tk` pins it, is
   the same binary on every path.

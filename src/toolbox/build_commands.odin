@@ -313,6 +313,8 @@ program_prepare :: proc(o: Build_Options, release := false) -> bool {
 	if o.pinned_odin && !odin_is_pinned() { return false }
 	if !build_native(o.project, release) { return false }
 	if o.prepare != nil && !o.prepare(o.project) { return false }
+	// (after prepare: a carried Rust library is the program's, built there)
+	if !vt_dedup(o.project) { return false }
 	// (odin makes no folder for its output)
 	_ = os.make_directory_all(BUILD_DIR)
 	_ = os.make_directory_all(dir_of(o.program))

@@ -368,7 +368,7 @@ that are not flags; a lone `-` is plain).
 | `collections` | more collections than `gt`: a name and its folder |
 | `defines` | what every odin command of the program gets, on every system (`check` too, of every system) |
 | `linux_defines` | what every odin command of the program gets on Linux |
-| `link` | what the linker gets beyond the toolkit's own, a `Link`: `static_vcruntime` (Windows: the C runtime linked in, no `vcruntime140.dll` to ship), `strip` (Linux: a release build has no symbol table), `force_multiple` (Windows: `/FORCE:MULTIPLE`, for two static libraries that each carry their compiler's runtime, as Rust's and Zig's) |
+| `link` | what the linker gets beyond the toolkit's own, a `Link`: `static_vcruntime` (Windows: the C runtime linked in, no `vcruntime140.dll` to ship), `strip` (Linux: a release build has no symbol table), `force_multiple` (Windows: `/FORCE:MULTIPLE`, a symbol two static libraries define taken once; not for `Vt`'s builtins, see `vt_dedup`), `rust_libs` (Windows, with `native_carried` and `Vt`: the program's own Rust static libraries, from its root, `"build/native/tower_native.lib"`, which `vt_dedup` strips) |
 | `launcher` | Windows: the rules of its console launcher, a `Launcher` (below) |
 | `thumbnailer` | its thumbnail provider's package, a folder of the program's tree (`""`: none): Windows builds it as a DLL the program embeds (below) |
 | `licence` | its licence, for its notices (`""`: MIT) |
@@ -404,6 +404,16 @@ returned, then `check` read freed lists and crashed).
   System32 only) for `build` (not `test`, so tests beside WARP's `d3d10warp.dll` still load it),
   `WINDOWS_STATIC_VCRUNTIME` with `link.static_vcruntime`, and `WINDOWS_FORCE_MULTIPLE` with `link.force_multiple`.
   `check` gets none.
+- `vt_dedup(p)`: on Windows, for a program with `Vt`, takes out of its Rust static libraries the `compiler_builtins-*`
+  members that define a builtin libghostty-vt's `compiler_rt` defines too. LLVM writes these builtins as weak externals
+  in COFF, which radlink (Error 024) and link.exe (LNK1227) refuse twice, `/FORCE:MULTIPLE` or not. The libraries
+  (`vt_dedup_libs(p, target)`): the program's `link.rust_libs` with `native_carried`, else the toolkit's
+  `build/native/gt_native.lib` when it links a Rust part. In place, once: a library stripped is left alone. `program_prepare`
+  runs it after the program's `prepare` (which builds a carried library); a tool with its own odin command calls it
+  after building its Rust library. An executable that links a library stripped links `gt:vt` too: the builtins are
+  only there. Its parts, for a tool of its own: `coff_dedup_file(rust_lib, vt_lib) -> (removed, why)`,
+  `coff_overlapping_builtins(rust, vt)` (the rule), `coff_archive_without(data, members)` (the archive written again,
+  both linker members, without `lib.exe`, on any system), `coff_archive_symbols(data)`.
 - `windows_flags(p, linked)` is what `build_windows` made, for a Windows odin command: the console launcher
   (`-define:GT_CONSOLE_LAUNCHER=<file>` and `GT_CONSOLE_LAUNCHER_MARK`: gt:desktop embeds it and writes it with the PATH
   entry), the thumbnail provider with `thumbnailer` (`-define:GT_THUMBNAIL_DLL=<file>`: gt:desktop embeds it and writes
@@ -448,7 +458,7 @@ the crates of the notices (`native_crates(features)`) follow from it. What each 
 | `Lucide_Subset` | `LUCIDE_SUBSET=<path>`, once the file is made, but for `check` | `lucide_subset(p)` | |
 | `No_Fallback_Fonts` | `FONT_EMBED_FALLBACK=false` | | |
 | `Webp` | `IMAGE_WEBP=true` | `tk build_native`, part `webp`: libwebp inside the program, every system | `native/webp` (libwebp, BSD) |
-| `Vt` | `GT_VT=true`; Windows: `/FORCE:MULTIPLE` | `tk build_native`, part `vt`: libghostty-vt, a Zig library of its own beside `gt_native` ([vt.md](vt.md)) | none: libghostty-vt (MIT) as a work |
+| `Vt` | `GT_VT=true` | `tk build_native`, part `vt`: libghostty-vt, a Zig library of its own beside `gt_native` ([vt.md](vt.md)); Windows: `vt_dedup` strips the Rust library's builtins that libghostty-vt defines | none: libghostty-vt (MIT) as a work |
 
 ```odin
 p := toolbox.Project{name = "classeur", src = "src", program = "build/classeur", features = {.Mermaid, .Lucide_Subset},

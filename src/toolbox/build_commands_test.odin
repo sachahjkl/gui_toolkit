@@ -164,9 +164,9 @@ linker_flag_per_system :: proc(t: ^testing.T) {
 	testing.expect_value(t, linker_flag(p, .Windows, "test", true), "-extra-linker-flags:" + WINDOWS_STATIC_VCRUNTIME + " " + WINDOWS_FORCE_MULTIPLE)
 	testing.expect_value(t, linker_flag(p, .Linux, "build", false), LINUX_LINK_FLAG)   // (Linux allows them already)
 	p.link.force_multiple = false
-	// (libghostty-vt carries Zig's compiler_rt: the same builtins as Rust's, taken once)
+	// (libghostty-vt's builtins, weak in COFF, are taken out of the Rust library by vt_dedup: no /FORCE:MULTIPLE for them)
 	p.features += {.Vt}
-	testing.expect_value(t, linker_flag(p, .Windows, "build", true), "-extra-linker-flags:" + WINDOWS_LOAD_SYSTEM32 + " " + WINDOWS_STATIC_VCRUNTIME + " " + WINDOWS_FORCE_MULTIPLE)
+	testing.expect_value(t, linker_flag(p, .Windows, "build", true), "-extra-linker-flags:" + WINDOWS_LOAD_SYSTEM32 + " " + WINDOWS_STATIC_VCRUNTIME)
 	p.features -= {.Vt}
 
 	// (on this system, the build's line has that one flag and no other)
