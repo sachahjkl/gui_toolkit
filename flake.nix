@@ -90,6 +90,9 @@
         pkgs.rustc
         pkgs.rustPlatform.cargoSetupHook
       ];
+      # Keep vendored static C libraries (libgit2, libz, libwebp) self-contained inside libgt_native.a on nixpkgs 26.11+
+      # where cargoSetupHook's cargoUseSystemLibs otherwise forces LIBGIT2_NO_VENDOR=1 and LIBZ_SYS_STATIC=0.
+      dontCargoUseSystemLibs = true;
       buildPhase = ''
         runHook preBuild
         cargo build --release --offline --locked --lib \
