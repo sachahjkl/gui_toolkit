@@ -5,6 +5,23 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.379.0] - 2026-12-03 20:05
+
+### Added
+- **Sticky parent rows in `ui.tree` and `ui.file_tree`**: while a tree scrolls, open ancestor branches stay pinned at the
+top of the viewport (capped at 5 rows and 40 % of the viewport height), glide smoothly off as their last child leaves
+view, and remain interactive (click to reveal, click the chevron to collapse, right-click for the context menu, and drop
+targets). Keyboard scrolling and `ui.tree_reveal` reserve room for the sticky stack so revealed rows are never hidden
+behind it. `Tree.no_sticky` disables sticky rows, and `ui.tree_sticky` lets callers customize sticky rows with the same
+`Tree_Row_Options`.
+
+### Fixed
+- **`syntax`: Formula's label**: Formula is named with a capital, as every other language of the list.
+- **`dbus`: connection allocations stay on the connection's allocator**: `dbus.Conn` keeps the allocator passed to `connect_bus` and `connect_bus_address`, and uses it for `unique_name`, `waiters`, `reply_arenas`, subscriptions, exported objects, and `conn_close`. On Linux, `platform.session_bus` no longer leaks 4 blocks into the first `testkit/session` test's tracking allocator.
+
+### Security
+- **`toolbox`: Windows builds link with `/DEPENDENTLOADFLAG:0x800`**: `linker_flag` adds `WINDOWS_LOAD_SYSTEM32` (`/DEPENDENTLOADFLAG:0x800`) to every Windows `build` (and `tk` adds it to shipped Windows demos and apps), so Windows loads statically imported DLLs from System32 only and never from a download folder before `base.dll_search_restrict` runs. Windows `test` builds omit it so tests beside WARP's `d3d10warp.dll` keep loading it.
+
 ## [0.378.0] - 2026-12-03 19:51
 
 ### Added
@@ -5587,6 +5604,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.379.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.379.0
 [0.378.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.378.0
 [0.377.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.377.0
 [0.376.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.376.0
