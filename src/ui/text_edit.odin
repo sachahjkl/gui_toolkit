@@ -424,24 +424,26 @@ draw_highlighted_line :: proc(dc: ^draw.Context, d: ^Text_Edit_Draw, b: ^Box, s:
 	if hl.spans != nil { hl.spans(hl.user, para_text, l.para, &spans) }
 
 	// one left-to-right pass over the visual line: each byte that a span covers is drawn in the span's colour, the rest in
-	// the text colour. Each run is positioned at the x of its first byte (caret_x_on keeps glyph advances exact), so this
-	// is pixel-identical to the plain draw where no span applies, and it never overwrites the selection highlight.
+	// the text colour. Only the line origin is rounded (matching the plain draw); each run sits at exact
+	// line_x0 + caret_x_on(...) so draw.text snaps consistently on the physical pixel grid with no per-run seam jitter.
+	line_x0 := math.round(text_x0)
+	line_y := math.round(y + baseline_off)
 	pos := l.start
-	draw_run :: proc(dc: ^draw.Context, d: ^Text_Edit_Draw, b: ^Box, l: Visual_Line, text_x0, y, baseline_off: f32, lo, hi: int, col: Color) {
+	draw_run :: proc(dc: ^draw.Context, d: ^Text_Edit_Draw, b: ^Box, l: Visual_Line, line_x0, line_y: f32, lo, hi: int, col: Color) {
 		if hi <= lo { return }
-		x := text_x0 + caret_x_on(d.text, l, b, lo)
-		draw.text(dc, b.font, b.font_size, {math.round(x), math.round(y + baseline_off)}, col, d.text[lo:hi])
+		x := line_x0 + caret_x_on(d.text, l, b, lo)
+		draw.text(dc, b.font, b.font_size, {x, line_y}, col, d.text[lo:hi])
 	}
 	for sp in spans {
 		ds := clamp(para_start + sp.start, l.start, l.end)
 		de := clamp(para_start + sp.end, l.start, l.end)
 		if de <= ds { continue }
-		if ds > pos { draw_run(dc, d, b, l, text_x0, y, baseline_off, pos, ds, b.text_color) }   // gap before the span
+		if ds > pos { draw_run(dc, d, b, l, line_x0, line_y, pos, ds, b.text_color) }   // gap before the span
 		col := sp.color == {} ? b.text_color : sp.color
-		draw_run(dc, d, b, l, text_x0, y, baseline_off, ds, de, col)
+		draw_run(dc, d, b, l, line_x0, line_y, ds, de, col)
 		pos = de
 	}
-	if pos < l.end { draw_run(dc, d, b, l, text_x0, y, baseline_off, pos, l.end, b.text_color) }
+	if pos < l.end { draw_run(dc, d, b, l, line_x0, line_y, pos, l.end, b.text_color) }
 	_ = line_text
 	if hl.error_line != nil && l.first && hl.error_line(hl.user, l.para) {
 		col := hl.error == {} ? d.error_color : hl.error

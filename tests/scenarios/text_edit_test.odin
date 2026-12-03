@@ -5,6 +5,7 @@ package scenarios_test
 import "core:math"
 import "core:strings"
 import "core:testing"
+import "gt:draw"
 import "gt:font"
 import "gt:platform"
 import "gt:testkit/session"
@@ -536,4 +537,100 @@ a_search_launcher_opens_its_search :: proc(t: ^testing.T) { unwatched.run(t, pro
 	testing.expect_value(t, l.opened, 1)
 	session.key(s, .Return)
 	testing.expect_value(t, l.opened, 2)
+}) }
+
+// Adjacent highlighted runs on one line (in text_edit and rich_paragraph) keep exact subpixel x continuity at fractional
+// DPI (1.25x) instead of rounding each run's start to integer logical pixels and injecting seam jitter.
+@(test)
+highlighted_runs_keep_exact_subpixel_x :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	LINE :: "fn alpha(beta, gamma) { return delta; }"
+	// Six colored spans interleaved with plain gaps -> 12 non-empty adjacent runs on one line.
+	SPANS := [?]ui.Text_Span{
+		{start = 0,  end = 2,  color = {0.9, 0.3, 0.3, 1}},   // "fn"
+		{start = 3,  end = 8,  color = {0.3, 0.7, 0.9, 1}},   // "alpha"
+		{start = 9,  end = 13, color = {0.8, 0.7, 0.3, 1}},   // "beta"
+		{start = 15, end = 20, color = {0.8, 0.7, 0.3, 1}},   // "gamma"
+		{start = 24, end = 30, color = {0.9, 0.3, 0.3, 1}},   // "return"
+		{start = 31, end = 36, color = {0.4, 0.8, 0.5, 1}},   // "delta"
+	}
+	RUN_STARTS := [?]int{0, 2, 3, 8, 9, 13, 15, 20, 24, 30, 31, 36}
+
+	// 1. ui.text_edit with syntax highlight spans at 1.25x DPI.
+	Edit_State :: struct {
+		area:  ui.Text_Edit,
+		hl:    ui.Text_Highlight,
+		spans: []ui.Text_Span,
+	}
+	es := Edit_State{spans = SPANS[:]}
+	es.hl = ui.Text_Highlight{
+		user = &es,
+		spans = proc(user: rawptr, text: string, line: int, out: ^[dynamic]ui.Text_Span) {
+			es := (^Edit_State)(user)
+			for sp in es.spans { append(out, sp) }
+		},
+	}
+	ui.text_edit_set(&es.area, LINE)
+	defer ui.text_edit_destroy(&es.area)
+	s := session.start(t, {size = {700, 160}, dpi_scale = 1.25, user = &es, build = proc(s: ^session.Session) {
+		es := (^Edit_State)(s.user)
+		ui.next({width = ui.px(660), height = ui.px(100)})
+		ui.text_edit("###hl", &es.area, {highlight = &es.hl})
+	}})
+	box := session.get(s, "hl")
+	marks: [dynamic]draw.Text_Mark
+	defer delete(marks)
+	dc := session.draw_context(s)
+	dc.text_marks = &marks
+	session.frame(s)
+	dc.text_marks = nil
+
+	if testing.expect_value(t, len(marks), len(RUN_STARTS)) {
+		x0 := marks[0].pos.x
+		fractional := false
+		for lo, i in RUN_STARTS {
+			want := font.x_from_index(dc.fonts, box.font, box.font_size, LINE, lo)
+			got := marks[i].pos.x - x0
+			testing.expectf(t, abs(got - want) < 1e-3, "text_edit run %d (byte %d): pos.x offset %.4f != exact %.4f", i, lo, got, want)
+			if abs(marks[i].pos.x - math.round(marks[i].pos.x)) > 0.05 { fractional = true }
+		}
+		testing.expect(t, fractional, "at least one highlighted text_edit run lands at fractional x (not integer-rounded)")
+	}
+
+	// 2. ui.rich_paragraph with adjacent colored runs on one line at 1.25x DPI.
+	RICH_PIECES := [?]string{"fn", " ", "alpha", "(", "beta", ", ", "gamma", ") { ", "return", " ", "delta", "; }"}
+	Rich_State :: struct {
+		runs: []ui.Rich_Run,
+	}
+	runs: [len(RICH_PIECES)]ui.Rich_Run
+	for piece, i in RICH_PIECES {
+		runs[i] = ui.Rich_Run{
+			text  = piece,
+			style = {color = i % 2 == 0 ? ui.Color{0.9, 0.4, 0.3, 1} : ui.Color{0.3, 0.7, 0.9, 1}},
+		}
+	}
+	rs := Rich_State{runs = runs[:]}
+	s2 := session.start(t, {size = {700, 120}, dpi_scale = 1.25, user = &rs, build = proc(s: ^session.Session) {
+		rs := (^Rich_State)(s.user)
+		ui.next({width = ui.px(660)})
+		ui.rich_paragraph("###rp", rs.runs)
+	}})
+	rbox := session.get(s2, "rp")
+	clear(&marks)
+	dc2 := session.draw_context(s2)
+	dc2.text_marks = &marks
+	session.frame(s2)
+	dc2.text_marks = nil
+
+	if testing.expect_value(t, len(marks), len(RICH_PIECES)) {
+		x0 := marks[0].pos.x
+		want: f32 = 0
+		fractional := false
+		for piece, i in RICH_PIECES {
+			got := marks[i].pos.x - x0
+			testing.expectf(t, abs(got - want) < 1e-3, "rich_paragraph run %d (%q): pos.x offset %.4f != exact %.4f", i, piece, got, want)
+			if abs(marks[i].pos.x - math.round(marks[i].pos.x)) > 0.05 { fractional = true }
+			want += font.text_width(dc2.fonts, rbox.font, rbox.font_size, piece)
+		}
+		testing.expect(t, fractional, "at least one rich_paragraph run lands at fractional x (not integer-rounded)")
+	}
 }) }

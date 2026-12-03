@@ -716,7 +716,8 @@ rich_paint_text :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
 			x0, x1 := o.x + f.x, o.x + f.x + f.width
 			col := d.colors[f.run]
 			if col.a == 0 || s.sel_painting { col = b.text_color }
-			base := Vec2{math.round(x0), o.y + li.baseline}
+			// Keep exact subpixel x across adjacent runs on a line; draw.text snaps glyphs on the physical pixel grid.
+			base := Vec2{x0, o.y + li.baseline}
 			draw.text(dc, f.face, f.size, base, col, r.text[f.start:f.end])
 			m := font.metrics(s.fonts, f.face, f.size)
 			th := max(1, math.round(m.underline_thickness))
@@ -733,7 +734,7 @@ rich_paint_text :: proc(s: ^State, dc: ^draw.Context, b: ^Box) {
 			}
 		}
 		if li.ellipsis_x > 0 {
-			draw.text(dc, li.ellipsis_face, li.ellipsis_size, {math.round(o.x + li.ellipsis_x), o.y + li.baseline}, b.text_color, "…")
+			draw.text(dc, li.ellipsis_face, li.ellipsis_size, {o.x + li.ellipsis_x, o.y + li.baseline}, b.text_color, "…")
 		}
 	}
 }
