@@ -12,6 +12,7 @@ import "core:testing"
 Test_Member :: struct {
 	name: string,
 	syms: []string,
+	body: string,   // ("": its name)
 }
 
 // A COFF-style archive: "!<arch>\n", the first linker member "/", the second (Microsoft's) when asked, the long names
@@ -37,7 +38,7 @@ test_archive :: proc(members: []Test_Member, gnu_longnames := false, second := f
 	offsets := make([]u32, len(members), context.temp_allocator)
 	for m, i in members {
 		offsets[i] = u32(pos)
-		pos += even(60 + len(m.name))
+		pos += even(60 + len(test_body(m)))
 	}
 	out := make([dynamic]byte, 0, pos, context.temp_allocator)
 	header :: proc(out: ^[dynamic]byte, name: string, size: int) {
@@ -79,17 +80,20 @@ test_archive :: proc(members: []Test_Member, gnu_longnames := false, second := f
 		pad(&out)
 	}
 	for m, i in members {
-		header(&out, fields[i], len(m.name))
-		append(&out, m.name)
+		header(&out, fields[i], len(test_body(m)))
+		append(&out, test_body(m))
 		pad(&out)
 	}
 	return out[:]
 }
 
+@(private = "file")
+test_body :: proc(m: Test_Member) -> string { return m.body != "" ? m.body : m.name }
+
 // A member and its symbols, copied: a literal's slices live in the frame that made them.
 @(private = "file")
 member :: proc(name: string, syms: ..string) -> Test_Member {
-	return {name, slice.clone(syms, context.temp_allocator)}
+	return {name = name, syms = slice.clone(syms, context.temp_allocator)}
 }
 
 @(private = "file")
@@ -230,6 +234,37 @@ coff_dedup_writes_the_archive_without_them :: proc(t: ^testing.T) {
 		testing.expect_value(t, len(left), 0)
 		// (the long names stay as they were: a member kept still finds its own)
 		testing.expect_value(t, names[0].member, "tower_native-abc.cgu.0.rcgu.o")
+	}
+}
+
+// An import library's members all bear the DLL's name: the short import objects (windows-sys's raw-dylib, std's) and
+// the NULL_IMPORT_DESCRIPTOR and NULL_THUNK_DATA objects. A symbol is its member's by its offset, never by its name:
+// by the name, every symbol of kernel32.dll pointed at its first member, and radlink found no __imp_ProcessPrng
+// (plume's Windows build, gui_toolkit 0.380.1).
+@(test)
+coff_dedup_keeps_import_members_of_one_name :: proc(t: ^testing.T) {
+	for second in ([]bool{false, true}) {
+		all := make([]Test_Member, 6, context.temp_allocator)
+		all[0] = member("my_crate-abc.cgu.0.rcgu.o", "crate_fn")
+		all[1] = member("compiler_builtins-aaa.cgu.007.rcgu.o", "__udivti3")
+		all[2] = member("kernel32.dll", "__imp_ProcessPrng", "ProcessPrng"); all[2].body = "import ProcessPrng"
+		all[3] = member("kernel32.dll", "__imp_GetLastError", "GetLastError"); all[3].body = "import GetLastError"
+		all[4] = member("kernel32.dll", "__NULL_IMPORT_DESCRIPTOR"); all[4].body = "null import descriptor"
+		all[5] = member("kernel32.dll", "\x7fkernel32_NULL_THUNK_DATA"); all[5].body = "null thunk data!"
+		kept := make([]Test_Member, 5, context.temp_allocator)
+		kept[0] = all[0]
+		copy(kept[1:], all[2:])
+		rust := test_archive(all, second = second)
+		vt := test_archive(vt_sample())
+		remove, _ := coff_overlapping_builtins(rust, vt, context.temp_allocator)
+		testing.expect(t, slice.equal(remove, []string{"compiler_builtins-aaa.cgu.007.rcgu.o"}), fmt.tprint(remove))
+		out, why := coff_archive_without(rust, remove, context.temp_allocator)
+		if !testing.expect_value(t, why, "") { continue }
+		got, _ := test_read(out)
+		want, _ := test_read(test_archive(kept, second = second))
+		testing.expectf(t, slice.equal(got.bodies[:], want.bodies[:]), "%v: the members kept: %v", second, got.bodies)
+		testing.expectf(t, slice.equal(got.first[:], want.first[:]), "%v: each symbol at its own member: %v", second, got.first)
+		testing.expectf(t, slice.equal(got.second[:], want.second[:]), "%v: the second linker member: %v", second, got.second)
 	}
 }
 

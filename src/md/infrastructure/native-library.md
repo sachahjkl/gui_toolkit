@@ -45,6 +45,11 @@ Because `gt_native` is a static archive, an archive compiled with all OS default
     step and its test run on Linux too. Both linker members are written again (the first in big-endian, the second
     sorted by name), the long names kept as they are; an archive with members it does not know (`/<ECSYMBOLS>/`) is
     refused, not guessed.
+  - **Every entry of the symbol table stays but those of the members taken out**, its member found by its offset and
+    moved to where that member now starts. Never by its name: the members of an import library all bear the DLL's name
+    (windows-sys's and std's short import objects, `__NULL_IMPORT_DESCRIPTOR`, `<dll>_NULL_THUNK_DATA`). By the name,
+    0.380.1 pointed each of their symbols at the first member of that name, and radlink found no `__imp_ProcessPrng`.
+    The second linker member must name as many symbols as the first, else the archive is refused.
   - **In place, once:** a library stripped has nothing left to strip; the next build finds it so and writes nothing.
     The library's stamp stays: what it was built from did not change.
   - **An executable that links the stripped library links libghostty-vt too**: the builtins taken out are there only.

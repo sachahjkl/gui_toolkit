@@ -84,33 +84,64 @@ ar_special :: proc(m: Ar_Member) -> bool {
 	return m.raw_name == "/" || m.raw_name == "//"
 }
 
-// The symbols of the first linker member of a COFF (or GNU) archive and the members that define them. An archive
-// without a linker member has none (ok).
-coff_archive_symbols :: proc(data: []byte, allocator := context.allocator) -> (symbols: []Coff_Symbol, ok: bool) {
-	members, parsed := ar_members(data)
-	if !parsed { return }
+// An entry of the first linker member: a symbol and the offset of the member that defines it.
+@(private = "file")
+Ar_Entry :: struct {
+	name:   string,
+	offset: int,
+}
+
+// The entries of the first linker member, in its order (none without one). The member is found by its offset: the
+// members of an import library all bear the DLL's name.
+@(private = "file")
+first_linker_entries :: proc(members: []Ar_Member) -> (entries: []Ar_Entry, ok: bool) {
 	first: []byte
-	has_first := false
-	by_offset := make(map[int]string, len(members), context.temp_allocator)
-	for m in members {
-		if m.raw_name == "/" && !has_first { first, has_first = m.body, true; continue }
-		if !ar_special(m) { by_offset[m.offset] = m.name }
-	}
-	if !has_first { return nil, true }
+	found := false
+	for m in members { if m.raw_name == "/" { first, found = m.body, true; break } }
+	if !found { return nil, true }
 	if len(first) < 4 { return }
 	count := int(endian.get_u32(first[0:4], .Big) or_else 0)
 	strings_at := 4 + count * 4
 	if strings_at > len(first) { return }
-	out := make([dynamic]Coff_Symbol, 0, count, allocator)
+	out := make([]Ar_Entry, count, context.temp_allocator)
 	at := strings_at
 	for i in 0 ..< count {
-		offset := int(endian.get_u32(first[4 + i * 4:8 + i * 4], .Big) or_else 0)
 		if at >= len(first) { return }
 		end := at
 		for end < len(first) && first[end] != 0 { end += 1 }
-		name := string(first[at:end])
+		out[i] = {string(first[at:end]), int(endian.get_u32(first[4 + i * 4:8 + i * 4], .Big) or_else 0)}
 		at = end + 1
-		if member, found := by_offset[offset]; found { append(&out, Coff_Symbol{name = name, member = member}) }
+	}
+	return out, true
+}
+
+// The symbol count of the second linker member (Microsoft's), -1 without one.
+@(private = "file")
+second_linker_count :: proc(members: []Ar_Member) -> (count: int, ok: bool) {
+	seen := 0
+	for m in members {
+		if m.raw_name != "/" { continue }
+		seen += 1
+		if seen < 2 { continue }
+		if len(m.body) < 4 { return }
+		n := int(endian.get_u32(m.body[0:4], .Little) or_else 0)
+		at := 4 + 4 * n
+		if at + 4 > len(m.body) { return }
+		return int(endian.get_u32(m.body[at:at + 4], .Little) or_else 0), true
+	}
+	return -1, true
+}
+
+// The symbols of the first linker member of a COFF (or GNU) archive and the members that define them. An archive
+// without a linker member has none (ok).
+coff_archive_symbols :: proc(data: []byte, allocator := context.allocator) -> (symbols: []Coff_Symbol, ok: bool) {
+	members := ar_members(data) or_return
+	entries := first_linker_entries(members) or_return
+	by_offset := make(map[int]string, len(members), context.temp_allocator)
+	for m in members { if !ar_special(m) { by_offset[m.offset] = m.name } }
+	out := make([dynamic]Coff_Symbol, 0, len(entries), allocator)
+	for e in entries {
+		if member, found := by_offset[e.offset]; found { append(&out, Coff_Symbol{name = e.name, member = member}) }
 	}
 	return out[:], true
 }
@@ -177,24 +208,32 @@ coff_archive_without :: proc(data: []byte, remove: []string, allocator := contex
 		}
 	}
 	if !first_seen || members[0].raw_name != "/" { return nil, "no linker member first" }
-	symbols := coff_archive_symbols(data, context.temp_allocator) or_else nil
+	entries, eok := first_linker_entries(members)
+	if !eok { return nil, "a first linker member it cannot read" }
+	// (the second linker member names the same symbols: one that does not is an archive it does not know)
+	if n, nok := second_linker_count(members); !nok || (n >= 0 && n != len(entries)) {
+		return nil, fmt.tprintf("the linker members disagree: %d symbols in the first, %d in the second", len(entries), n)
+	}
 	gone := make(map[string]struct{}, len(remove), context.temp_allocator)
 	for r in remove { gone[r] = {} }
 
+	// Every entry of the original table is kept but those of a member taken out, its offset moved to where its
+	// member now starts. By offset: an import library's members all bear the DLL's name, so a member's name does not
+	// say which member a symbol is (the short import objects, NULL_IMPORT_DESCRIPTOR, NULL_THUNK_DATA).
 	kept := make([dynamic]Ar_Member, context.temp_allocator)
-	index_of := make(map[string]int, len(members), context.temp_allocator)   // (by its name: the symbols name theirs)
+	index_at := make(map[int]int, len(members), context.temp_allocator)
 	for m in members {
 		if ar_special(m) || m.name in gone { continue }
-		if m.name not_in index_of { index_of[m.name] = len(kept) }
+		index_at[m.offset] = len(kept)
 		append(&kept, m)
 	}
 	table := make([dynamic]Ar_Symbol, context.temp_allocator)
 	strings_size := 0
-	for s in symbols {
-		at, found := index_of[s.member]
-		if !found { continue }
-		append(&table, Ar_Symbol{s.name, at})
-		strings_size += len(s.name) + 1
+	for e in entries {
+		at, found := index_at[e.offset]
+		if !found { continue }   // (its member taken out)
+		append(&table, Ar_Symbol{e.name, at})
+		strings_size += len(e.name) + 1
 	}
 	if len(kept) > int(max(u16)) { return nil, "more members than the second linker member can name" }
 
