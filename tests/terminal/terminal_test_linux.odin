@@ -10,6 +10,8 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:testing"
+import "gt:platform"
+import "gt:term"
 import "gt:terminal"
 import "gt:testkit/session"
 import "gt:ui"
@@ -244,3 +246,61 @@ a_command_that_does_not_exist_fails :: proc(t: ^testing.T) {
 	finish(s, f)
 }
 
+
+// Two grids side by side in one group: the keys go to the one with the keyboard only, a press taken by one keeps its
+// release even over the other, and the events no grid took stay for the interface.
+@(test)
+a_group_routes_the_keys_and_the_pointer :: proc(t: ^testing.T) {
+	Two :: struct { g: terminal.Group, a, b: ^terminal.Terminal }
+	two := new(Two)
+	defer free(two)
+	s := session.start(t, {user = two, size = {900, 400}, build = proc(s: ^session.Session) {
+		two := (^Two)(s.user)
+		if two.a == nil { return }
+		style := term.Style{fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+			pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1}
+		terminal.group_begin(&two.g, s.state)
+		ui.next({width = ui.fill(), height = ui.fill()})
+		if ui.row(id = "###two") {
+			ui.next({width = ui.px(440), height = ui.fill()})
+			if ui.column(id = "###left") { terminal.build(two.a, style, take_focus = true) }
+			ui.next({width = ui.px(440), height = ui.fill()})
+			if ui.column(id = "###right") { terminal.build(two.b, style) }
+		}
+		terminal.group_end(&two.g, s.state)
+	}})
+	two.a = terminal.start(s.state, {command = {"sh"}})
+	two.b = terminal.start(s.state, {command = {"sh"}})
+	terminal.group_add(&two.g, two.a)
+	terminal.group_add(&two.g, two.b)
+	defer {
+		terminal.group_destroy(&two.g)
+		two.a, two.b = nil, nil
+		session.wait_until(s, proc(s: ^session.Session) -> bool { return terminal.live() == 0 }, "the terminals to end")
+	}
+	session.wait_until(s, two, proc(s: ^session.Session, two: ^Two) -> bool {
+		return terminal.state(two.a) == .Running && terminal.state(two.b) == .Running && two.g.focused == two.a
+	}, "both shells, the left one with the keyboard")
+
+	// the keys: to the left grid only
+	events := make([dynamic]platform.Event, context.temp_allocator)
+	for c in "echo LEFT_ONLY" { append(&events, platform.Event{kind = .Text, text = c}) }
+	append(&events, platform.Event{kind = .Key_Press, key = .Return})
+	kept := terminal.group_events(&two.g, s.state, events[:])
+	testing.expect_value(t, len(kept), 0)
+	session.wait_until(s, two, proc(s: ^session.Session, two: ^Two) -> bool { return strings.contains(terminal.text(two.a), "\nLEFT_ONLY") }, "the left shell's answer")
+	testing.expect(t, !strings.contains(terminal.text(two.b), "LEFT_ONLY"), "the right shell got nothing")
+
+	// a press on the left grid, its release over the right one: the left grid takes both
+	left, right := terminal.view(two.a).rect, terminal.view(two.b).rect
+	at_left := (left.min + left.max) * 0.5
+	at_right := (right.min + right.max) * 0.5
+	kept = terminal.group_events(&two.g, s.state, []platform.Event{{kind = .Mouse_Press, button = .Left, pos = at_left, buttons = {.Left}}})
+	testing.expect(t, two.g.pressed == two.a, "the left grid holds the press")
+	kept = terminal.group_events(&two.g, s.state, []platform.Event{{kind = .Mouse_Release, button = .Left, pos = at_right}})
+	testing.expect(t, two.g.pressed == nil, "the release ended the left grid's press")
+
+	// an event over no grid, and a key once no grid has the keyboard, stay for the interface
+	kept = terminal.group_events(&two.g, s.state, []platform.Event{{kind = .Mouse_Press, button = .Left, pos = {890, 390}}})
+	testing.expect_value(t, len(kept), 1)
+}

@@ -57,6 +57,26 @@ The program declares `toolbox.Feature.Vt` ([vt.md](vt.md#the-program)). Without 
 | `cols`, `rows` | the size until the grid is laid out (0: 80 by 24) |
 | `user`, `on_title`, `on_exit`, `on_fail` | the callbacks, on the interface's thread. `on_exit` and `on_fail` come once |
 
+## A program's terminals: the group
+
+A program with several terminals, in one window or several, gives each window's events to its `Group` before the
+interface sees them. The keys go to the grid with the keyboard, the pointer to the grid under it, and the moves and the
+release of a press to the grid that took it, wherever the pointer goes. A grid not built in its window's last build
+(its view closed, under another tab) has neither. Copy and paste are done by the group; a right click's menu goes to
+`on_menu`.
+
+```odin
+group: terminal.Group                       // the program's, with on_menu and user if it has a menu
+terminal.group_add(&group, t)               // after start; destroy takes it out
+
+// each window's input hook, before the interface:
+events = terminal.group_events(&group, &win.state, events)
+// each window's build:
+terminal.group_begin(&group, &win.state); ...terminal.build(t, ...)...; terminal.group_end(&group, &win.state)
+
+terminal.group_destroy(&group)              // destroys the terminals still in it
+```
+
 ## The child's environment
 
 This process's environment, without its `TERM` and `COLORTERM` (they describe the terminal this process runs in), then
