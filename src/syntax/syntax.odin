@@ -25,6 +25,7 @@ Language :: struct {
 	line_comment: string,
 	block_open:   string,
 	block_close:  string,
+	block_nests:  bool,       // a block comment inside a block comment closes before its own (Odin, formula)
 	sigil:        byte,       // a directive's first byte (Odin's #foreign, an @attribute), 0: none
 	char_quote:   bool,       // ' quotes a character or a string
 	variable:     byte,       // a variable's first byte ($ in PowerShell and the shell), coloured as a type; 0: none
@@ -53,9 +54,17 @@ Span :: struct {
 @(rodata)
 LANGUAGES := [?]Language{
 	{
-		names = {"odin"}, extensions = {"odin"}, label = "Odin", highlight = true, signs = {":: proc", ":: struct", ":= ", "proc ", "proc(", "package ", "import \"core:", "#partial", "or_return"}, line_comment = "//", block_open = "/*", block_close = "*/", sigil = '#', char_quote = true,
+		names = {"odin"}, extensions = {"odin"}, label = "Odin", highlight = true, signs = {":: proc", ":: struct", ":= ", "proc ", "proc(", "package ", "import \"core:", "#partial", "or_return"}, line_comment = "//", block_open = "/*", block_close = "*/", block_nests = true, sigil = '#', char_quote = true,
 		keywords = {"package", "import", "proc", "return", "if", "else", "for", "switch", "case", "in", "when", "defer", "using", "struct", "union", "enum", "bit_set", "map", "distinct", "foreign", "cast", "transmute", "auto_cast", "or_else", "or_return", "break", "continue", "fallthrough", "do", "dynamic", "context", "nil", "true", "false", "matrix", "bit_field"},
 		types = {"int", "uint", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "f16", "f32", "f64", "bool", "b8", "b16", "b32", "b64", "byte", "rune", "string", "cstring", "rawptr", "uintptr", "any", "typeid", "complex64", "complex128"},
+	},
+	{
+		// formula: the author's low-level language, Odin's family (~/Projects/formula, src/lexer.c's keywords, docs.c's types)
+		names = {"formula", "fm"}, extensions = {"fm"}, label = "formula", highlight = true, line_comment = "//", block_open = "/*", block_close = "*/", block_nests = true, sigil = '#', char_quote = true,
+		// (Odin's signs and its own `module` line: a formula text scores above Odin's, an Odin text ties and Odin, before it, wins)
+		signs = {":: proc", ":: struct", ":= ", "proc ", "proc(", "#partial", "or_return", "module "},
+		keywords = {"module", "import", "foreign", "proc", "return", "if", "else", "for", "in", "not_in", "is", "do", "switch", "case", "when", "where", "defer", "using", "struct", "union", "enum", "bit_set", "distinct", "cast", "transmute", "auto_cast", "or_else", "or_return", "or_break", "or_continue", "break", "continue", "fallthrough", "context", "push_context", "nil", "true", "false"},
+		types = {"bool", "b8", "b16", "b32", "b64", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "int", "uint", "uintptr", "rune", "byte", "f32", "f64", "rawptr", "string", "cstring", "typeid", "u16le", "u32le", "u64le", "i16le", "i32le", "i64le", "u16be", "u32be", "u64be", "i16be", "i32be", "i64be"},
 	},
 	{
 		names = {"zig"}, extensions = {"zig", "zon"}, label = "Zig", highlight = true, line_comment = "//", sigil = '@', char_quote = true,
@@ -197,6 +206,11 @@ LANGUAGES := [?]Language{
 		names = {"go", "golang"}, extensions = {"go"}, label = "Go", highlight = true, signs = {"func ", ":= ", "package ", "fmt.", "err != nil", "chan ", "go func", "[]string"}, line_comment = "//", block_open = "/*", block_close = "*/", char_quote = true,
 		keywords = {"package", "import", "func", "return", "if", "else", "for", "range", "switch", "case", "default", "break", "continue", "go", "defer", "select", "chan", "map", "struct", "interface", "type", "var", "const", "nil", "true", "false", "fallthrough", "goto"},
 		types = {"int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "string", "bool", "byte", "rune", "error", "any"},
+	},
+	{
+		// Lex: the author's typed, lazy expression language (~/Projects/lex: its ten reserved words, `//` comments only)
+		names = {"lex"}, extensions = {"lex"}, label = "Lex", highlight = true, signs = {"|> ", " with {", "let\n", " MiB", " KiB"}, line_comment = "//",
+		keywords = {"let", "in", "with", "if", "then", "else", "match", "for", "true", "false"},
 	},
 	// Known by guess (markdown_like, diff_like), not coloured: a program shows them its own way.
 	{names = {"markdown", "md"}, extensions = {"md", "markdown"}, label = "Markdown"},
@@ -574,7 +588,7 @@ spans :: proc(src: string, l: Language, out: ^[dynamic]Span) {
 		c := src[i]
 		// (the block first: Lua's "--[[" opens with its line comment "--")
 		if l.block_open != "" && strings.has_prefix(src[i:], l.block_open) {
-			i = span_to(out, .Comment, src, i, l.block_close)
+			i = l.block_nests ? nested_block_to(out, src, i, l.block_open, l.block_close) : span_to(out, .Comment, src, i, l.block_close)
 			continue
 		}
 		if l.line_comment != "" && strings.has_prefix(src[i:], l.line_comment) {
@@ -678,6 +692,32 @@ span_to :: proc(out: ^[dynamic]Span, class: Class, src: string, i: int, close: s
 	stop := k < 0 ? len(src) : i + 1 + k + len(close)
 	span(out, class, i, stop)
 	return stop
+}
+
+// A block comment from `i` whose inner blocks open and close in turn: it ends at the close of its own open (the text's
+// end when none).
+@(private = "file")
+nested_block_to :: proc(out: ^[dynamic]Span, src: string, i: int, open, close: string) -> int {
+	depth := 0
+	j := i
+	for j < len(src) {
+		switch {
+		case strings.has_prefix(src[j:], open):
+			depth += 1
+			j += len(open)
+		case strings.has_prefix(src[j:], close):
+			depth -= 1
+			j += len(close)
+			if depth == 0 {
+				span(out, .Comment, i, j)
+				return j
+			}
+		case:
+			j += 1
+		}
+	}
+	span(out, .Comment, i, len(src))
+	return len(src)
 }
 
 // The end of a variable at `i`: $name, ${name...} to its brace, $(NAME) (a Makefile's), $@ $< $^ $? (the automatic ones

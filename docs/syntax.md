@@ -15,7 +15,7 @@ syntax.spans(text, l, &spans)                    // {start, end, class}: in orde
 |---|---|
 | `Keyword` | the language's `keywords`, a `[section]`, a tag's name, an `@rule` |
 | `Str` | a string or a character (`"`, `` ` ``, `'` when `char_quote`), cut at its line unless raw; a key's plain value |
-| `Comment` | `line_comment` to the end of its line, `block_open` to `block_close` |
+| `Comment` | `line_comment` to the end of its line, `block_open` to `block_close` (nested blocks with `block_nests`: Odin, formula) |
 | `Func` | a name followed by `(`, a directive (`sigil`), C's `#` lines (`preprocessor`); a name given a value: a key, an attribute, a property |
 | `Type` | the language's `types`, a number, a `$variable` (`variable`), a name that looks like a type (`Capital` then a small letter) |
 
@@ -23,7 +23,7 @@ syntax.spans(text, l, &spans)                    // {start, end, class}: in orde
 
 | Kind | Languages |
 |---|---|
-| Code | Odin, Zig, C (and C++'s files), C#, Java, Kotlin, Swift, Dart, JavaScript and TypeScript, PHP, PowerShell, SQL, Rust, Nix, the shell, Ruby, Lua, Python, Go |
+| Code | Odin, formula (`.fm`), Zig, C (and C++'s files), C#, Java, Kotlin, Swift, Dart, JavaScript and TypeScript, PHP, PowerShell, SQL, Rust, Nix, the shell, Ruby, Lua, Python, Go, Lex (`.lex`) |
 | Data and configuration | JSON, TOML, INI (`.ini`, `.cfg`, `.conf`, `.desktop`, systemd units), YAML, Dockerfile, Makefile |
 | Markup | HTML, XML (`.xml`, `.svg`, `.xaml`, `.csproj`, `.plist`...), CSS |
 | Known, not coloured | Markdown, Diff (`highlight = false`: a label only) |
