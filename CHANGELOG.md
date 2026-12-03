@@ -5,6 +5,11 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.381.0] - 2026-12-03 23:21
+
+### Removed
+- **The Glass finish** (`Finish.Glass`, `RELIEF_GLASS`, `Face_Paint.Gloss`, `Row_Paint.Glass`): the settings offer Machined, Edged, Flat and Gradient. A saved `appearance.finish` of `glass` is no longer a choice: the program shows its default finish. The Aero theme now brings the Gradient finish.
+
 ## [0.380.3] - 2026-12-03 22:45
 
 ### Fixed
@@ -5640,6 +5645,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.381.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.381.0
 [0.380.3]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.3
 [0.380.2]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.2
 [0.380.1]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.1
