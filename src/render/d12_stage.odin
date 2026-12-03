@@ -116,6 +116,9 @@ d12_rest_end :: proc(r: ^Renderer) -> bool {
 		}
 	}
 	r.d12.inst_page = inst_page
+	if r.hwnd == nil && r.surface_handles.hwnd != nil { r.hwnd = win.HWND(r.surface_handles.hwnd) }
+	// Clear r.lost for the fresh device so frame clears and stage uploads (textures, heaps) are not skipped.
+	r.lost = false
 	ok := d12_init_pipeline(r)
 	if ok {
 		if r.hwnd == nil {
@@ -125,9 +128,11 @@ d12_rest_end :: proc(r: ^Renderer) -> bool {
 			ok = d12_window_remake(r)
 		}
 	}
+	ok = ok && !r.lost
 	if !ok {
 		d12_release_device(r, r.textures[:])
 		r.d12.inst_page = inst_page
+		r.lost = true
 		return false
 	}
 	d12_stage_upload(r)

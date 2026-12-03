@@ -69,6 +69,7 @@ Native_Window :: struct {
 	off_place:      [4]int,         // emulated outer rectangle (left, top, width, height): what getBounds reports
 	altgr:           AltGr_State,    // filters synthetic Left Ctrl + Right Alt on AltGr layouts (altgr.odin)
 	shown_once:      bool,           // true after first show_window/hide_window/open_overlay (unshown first-frame windows are not occluded)
+	hidden:          bool,           // true while hidden by hide_window; show_window bumps shown_again so host_frame calls surface_remake
 	occluded:        bool,           // cached result of z-order / visibility / cloak check (occlusion_win32.odin)
 	occlusion_dirty: bool,           // true until is_window_occluded re-evaluates z-order
 }
@@ -455,6 +456,11 @@ show_window :: proc(w: ^Window) {
 		if w.want_maximized { w.off_state = .Maximized; w.want_maximized = false }
 		return
 	}
+	if w.hidden {
+		w.hidden = false
+		w.shown_again += 1
+		w.paint_requested = true
+	}
 	if w.overlay {
 		// (On_Demand takes the keyboard only when clicked. Exclusive takes it at each showing: shown again without it, a
 		// region chooser's Escape did nothing until a first click)
@@ -481,7 +487,8 @@ hide_window :: proc(w: ^Window) {
 	if w.offscreen { return }
 	w.shown_once = true
 	w.occlusion_dirty = true
-	win.ShowWindow(w.hwnd, win.SW_HIDE)   // (a DXGI swap chain survives it: shown_again stays)
+	if win.IsWindowVisible(w.hwnd) { w.hidden = true }
+	win.ShowWindow(w.hwnd, win.SW_HIDE)
 }
 
 // Brings an already-shown window to the front and gives it the keyboard focus (the user asked to switch to it). A no-op
@@ -499,6 +506,7 @@ raise_window :: proc(w: ^Window) {
 	if win.IsIconic(w.hwnd) { win.ShowWindow(w.hwnd, win.SW_RESTORE) }
 	win.BringWindowToTop(w.hwnd)
 	win.SetForegroundWindow(w.hwnd)
+	w.occlusion_dirty = true
 }
 
 // Whether the window is on screen (mapped and not minimized). An offscreen window is never "visible" in this sense.

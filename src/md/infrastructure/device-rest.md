@@ -47,13 +47,21 @@ So the rest is the CPU stage again, entered from a running renderer.
   waits for the device. Measured below. A CPU frame at a wake is in ROADMAP.md, Later.
 - **A hidden window is a state of its Window_Target** (`hidden`): set by `surface_drop`, cleared by `surface_remake`.
   A window hidden on Wayland has no surface any more: its handles name a destroyed `wl_surface`, and a surface made on
-  them aborts the process. The end of the stage, and a Surface refreshed after a new device, make no surface for a
+  them aborts the process. On Windows, a hidden window also drops its Vulkan surface when the Vulkan fallback is active,
+  so `hide_window` and `show_window` bump `Window.shown_again` as X11 and Wayland do; `host_frame` then calls
+  `surface_remake`, which clears `hidden`, recreates the Vulkan surface, restores `surface_handles` and `hwnd` when in
+  the CPU stage, and resets `presented_full` so the first frame after showing always presents full (`damage_skips_present`
+  requires `presented_full`). The end of the stage, and a Surface refreshed after a new device, make no surface for a
   hidden window; `surface_remake` makes it when the window shows. (Before, only the stage of a start knew it, as
   `cpu.hidden`, which this replaces.)
-- **Where the CPU stage is** (`CPU_FIRST`): Linux on Vulkan, Windows on Direct3D 12. A Direct3D 12 rest waits for the
-  queue, lets the other windows' swap chains, the canvas's pools, the read-backs, the heaps and the device go, and keeps
-  the texture slots. Its end makes the swap chain again on the window's HWND, which a hidden window keeps. A Windows build
-  on Vulkan does not rest. The measured cost is a Linux driver's; an idle Windows device's is not measured (ROADMAP.md, Later).
+- **Where the CPU stage is** (`CPU_FIRST`): Linux on Vulkan, and Windows builds that include Direct3D 12 (including when
+  runtime selection chooses Vulkan). A Direct3D 12 rest waits for the queue, lets the other windows' swap chains, the
+  canvas's pools, the read-backs, the heaps and the device go, and keeps the texture slots. `cpu_stage_begin` records
+  `hwnd` alongside `surface_handles`, and `d12_rest_end` recovers `hwnd` from `surface_handles` if needed and clears
+  `lost` before creating pipelines, remaking the swap chain and uploading the stage's textures and heaps (matching
+  `vk_rest_end`), so a tray program started hidden (`--hidden`) that rests before its first frame still wakes with a
+  windowed swap chain and uploaded textures. A Windows build compiled for Vulkan only does not rest. The measured cost
+  is a Linux driver's; an idle Windows device's is not measured (ROADMAP.md, Later).
 
 ## The host rests by itself
 

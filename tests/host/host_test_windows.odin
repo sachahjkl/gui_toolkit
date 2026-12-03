@@ -119,3 +119,37 @@ a_second_window_reads_its_input_with_the_renderer_given_back :: proc(t: ^testing
 	testing.expect_value(t, b.shown, b.win.size)
 	testing.expect_value(t, ui.now_ms(), p.clock)   // (between frames, the first window's interface is the current one)
 }
+
+// Hiding and showing a real Windows window bumps shown_again so host_frame calls surface_remake, clears hidden,
+// recreates the Vulkan surface when the Vulkan fallback is active, and presents a full frame again.
+@(test)
+a_hidden_window_remakes_its_surface_when_shown_again :: proc(t: ^testing.T) {
+	p: Probe
+	defer delete(p.seen)
+	sh: host.Shared
+	a := new(host.Host)
+	defer free(a)
+	if !host.host_open(a, &sh, {title = "host hide show", size = SIZE}, probe_build, &p) { testing.fail_now(t, "no window") }
+	defer host.host_close(a)
+	ui.set_clock(&a.state, &p.clock)
+	a.background = {0, 0.5, 1, 1}
+	host.host_show(a)
+	step(a)
+	before_shown_again := a.win.shown_again
+	host.host_hide(a)
+	testing.expect(t, sh.r.hidden, "host_hide marks the renderer surface hidden")
+	host.host_show(a)
+	testing.expect_value(t, a.win.shown_again, before_shown_again + 1)
+	testing.expect(t, render.capture_request(&sh.r), "a capture after re-showing")
+	pixels: []u8
+	status := render.Capture_Status.Pending
+	for i := 0; i < 100 && status == .Pending; i += 1 {
+		a.settle = max(a.settle, 1)
+		step(a)
+		pixels, _, status = render.capture_poll(&sh.r)
+	}
+	testing.expect(t, !sh.r.hidden, "host_frame remade the surface after show")
+	testing.expect_value(t, status, render.Capture_Status.Ready)
+	if len(pixels) >= 4 { testing.expectf(t, pixels[2] > 200 && pixels[0] < 50, "the window drew after re-showing: %v", pixels[:4]) }
+	delete(pixels)
+}

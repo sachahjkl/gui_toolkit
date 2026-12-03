@@ -6,6 +6,7 @@ package render
 import "core:os"
 import "core:sync"
 @(require) import "core:time"
+@(require) import win "core:sys/windows"
 @(require) import base "../base"
 import "../platform"
 
@@ -135,6 +136,7 @@ cpu_stage_begin :: proc(r: ^Renderer, w: ^platform.Window, surface: platform.Sur
 		}
 		r.cpu = {active = true, window = w, init = {surface = surface, transparent = transparent, space = space}}
 		r.surface_handles = surface
+		when HAS_D3D12 { r.hwnd = win.HWND(surface.hwnd) }
 		r.size = size
 		r.transparent, r.transparent_asked = transparent, transparent
 		r.space = space

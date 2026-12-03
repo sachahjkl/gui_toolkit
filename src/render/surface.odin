@@ -124,8 +124,8 @@ surface_use :: proc(r: ^Renderer, s: ^Surface) {
 }
 
 // The window of the current surface leaves the screen (platform.hide_window): its surface and swap chain go before the
-// window's native surface does (Wayland destroys it). No frame is drawn until surface_remake. Direct3D's swap chain
-// survives a hide: nothing to do.
+// window's native surface does (Wayland destroys it, and Vulkan drops its VkSurfaceKHR). No frame is drawn until
+// surface_remake. Direct3D's swap chain survives a hide, while `hidden` still tracks visibility.
 surface_drop :: proc(r: ^Renderer) {
 	r.hidden = true
 	when CPU_FIRST {
@@ -137,12 +137,18 @@ surface_drop :: proc(r: ^Renderer) {
 }
 
 // The window of the current surface came back on the screen (platform.show_window after a hide): a surface on its native
-// handles now (new ones on Wayland), configured at the next frame. Direct3D: nothing to do.
+// handles now (new ones on Wayland, recreated VkSurfaceKHR on Vulkan), configured at the next frame. On Direct3D the
+// swap chain survives, while `hidden` clears and `presented_full` resets so the first frame after showing presents full.
 surface_remake :: proc(r: ^Renderer, handles: platform.Surface_Handles) {
 	r.hidden = false
+	r.present.presented_full = false
 	when CPU_FIRST {
 		// (no device yet, or at rest: the stage's end makes the surface on these handles, or the window's refresh after it)
-		if r.cpu.active { r.surface_handles = handles; return }
+		if r.cpu.active {
+			r.surface_handles = handles
+			when HAS_D3D12 { if handles.hwnd != nil { r.hwnd = win.HWND(handles.hwnd) } }
+			return
+		}
 	}
 	when HAS_VULKAN { if is_vulkan(r) { vk_surface_make_again(r, handles) } }
 }
