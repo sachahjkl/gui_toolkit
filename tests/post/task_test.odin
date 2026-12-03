@@ -156,3 +156,23 @@ a_chore_that_asks_for_more_while_the_chores_stop_is_refused :: proc(t: ^testing.
 	testing.expect_value(t, sync.atomic_load(&d.late), 0)
 	testing.expect(t, ui.chores_stop())
 }
+
+// A thread of the program's own holds a link: its post runs at a drain while the State lives; once the State is
+// destroyed, a post through the link is lost (lost runs at once), and the link is still released without a crash.
+@(test)
+a_link_posts_while_its_state_lives_and_is_lost_after :: proc(t: ^testing.T) {
+	r := new(Task_Run)
+	defer free(r)
+	font.init(&r.fonts)
+	defer font.destroy(&r.fonts)
+	ui.init(&r.s, &r.fonts, &r.theme)
+	link := ui.task_link(&r.s)
+	ui.task_link_post(link, done, r, lost)
+	ui.drain_posts(&r.s)
+	testing.expect_value(t, r.done, 1)
+	ui.destroy(&r.s)
+	ui.task_link_post(link, done, r, lost)
+	testing.expect_value(t, sync.atomic_load(&r.lost), 1)
+	testing.expect_value(t, r.done, 1)
+	ui.task_link_release(link)
+}

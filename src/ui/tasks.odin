@@ -135,6 +135,26 @@ task_post :: proc(box: ^Task_Box, done: Post_Proc, data: rawptr, lost: tasks.Wor
 	task_run(t)
 }
 
+// A link from a thread of the program's own (a reader that lives as long as a child) to the interface's thread of `s`.
+// The link is counted: it outlives `s`. After ui.destroy, a post through it is lost (`lost` runs), never run on a
+// State freed. Take it on the interface's thread; post and release it from any thread. Each task_link is one release.
+task_link :: proc(s: ^State) -> ^Task_Box {
+	b := task_box_of(s)
+	sync.atomic_add(&b.refs, 1)
+	return b
+}
+
+// `done(data, 0)` at the start of the next build of the link's State, on its interface's thread; `lost(data)` instead
+// when that State is gone, or goes before the answer runs (nil: nothing). Any thread.
+task_link_post :: proc(link: ^Task_Box, done: Post_Proc, data: rawptr, lost: tasks.Work = nil) {
+	task_post(link, done, data, lost)
+}
+
+// The link is no longer used. Any thread.
+task_link_release :: proc(link: ^Task_Box) {
+	if link != nil { task_box_release(link) }
+}
+
 // `work(data)` on the chores, nothing posted back (the caller waits on its own condition, with a bound). False: the
 // chores refused it (a stop began meanwhile); `work` does not run.
 @(private)

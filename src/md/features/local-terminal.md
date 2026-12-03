@@ -18,9 +18,10 @@ one. Before, only Tower had a terminal, and its pseudo-terminals ran on the open
   `vt.Terminal` knows no child: what it sends back (keys, a paste, the mouse, its answers) and its title and new size
   go to the program's callbacks, which `ui`'s side gives to `gt:pty` ([docs/vt.md](../../../docs/vt.md)).
 - **`gt:term`: the grid on the screen**, as it is (src/md/features/term-rows.md, term-resize.md).
-- **`ui`'s side: a `Local_Terminal`** joins the three: a reader thread per child posts what it read to the interface's
-  thread, which feeds the emulation and asks a frame; the grid's keys go to the child; the size goes to the child once
-  the grid rests (term-resize.md); the end of the child is posted with its code.
+- **`gt:terminal`: a `Terminal`** joins the three ([docs/terminal.md](../../../docs/terminal.md)): a reader thread per
+  child posts what it read to the interface's thread, which feeds the emulation and asks a frame; the grid's keys go to
+  the child; the size goes to the child once the grid rests (term-resize.md); the end of the child is posted with its
+  code. A package of its own, not `ui`: `ui` stays free of `vt` and `pty`, and a program without a terminal links none.
 
 ## Decisions
 
@@ -50,6 +51,37 @@ one. Before, only Tower had a terminal, and its pseudo-terminals ran on the open
 - **The exit code is a shell's**: 128 + the signal when a signal ended the child, so a program shows one number.
 - **`TERM` is the caller's.** The package passes the environment as it is given: the emulator, not the terminal, knows
   which `TERM` it answers to.
+## `gt:terminal`'s choices
+
+- **Two halves: the interface's `Terminal` and a shared `Core`.** The `Terminal` holds what only the interface's
+  thread touches (the emulation, the grid, the state the program reads) and is freed at once by `destroy`. The `Core`
+  holds what the threads share (the pseudo-terminal, the queues, the threads), on the heap, counted with atomics: the
+  `Terminal`, the start's chore, each thread and each post in flight hold one reference. The last one frees it, on
+  whichever thread lets it go. `Core.t` leads back to the `Terminal`; `destroy` clears it, and every posted answer
+  looks at it first, so an answer that comes late touches nothing freed.
+- **Posts through a counted link to the State (`ui.task_link`).** A reader lives as long as its child, longer than a
+  `ui.task`: it posts through the State's task box, counted, which outlives `ui.destroy`. A post whose State is gone
+  is lost, and its loss releases its reference. A raw `ui.post` with a pointer to the State would write into a State
+  freed.
+- **Three threads per child, and a chore for the start.** The reader waits in `read`; the writer waits in `write` while
+  the child does not read; the keeper takes the size, `stop` and the end. The keeper is apart from the writer because a
+  write that waits must still be ended: its `pty.stop` kills the child, the write fails, the reader sees the end. The
+  start's chore makes the threads (a thread made on the interface's thread is a system call). At `destroy` the keeper
+  stops the child, joins the reader and the writer, destroys the pseudo-terminal, releases its reference, and frees
+  its own thread (self-cleaning): nothing waits for it.
+- **A destroy before the start answered** marks the `Core` closing; the chore sees it after `pty.start` and destroys
+  the pseudo-terminal itself, without starting threads.
+- **One post at a time for the output, a bounded inbox.** The reader appends to the inbox and posts only when no post
+  waits: a child that writes fast costs one post per frame, not one per read. Beyond `INBOX_MOST` (1 MiB) the reader
+  waits for a frame to take it: `yes` fills no memory, and the interface's queue never fills with its posts.
+- **The size from the emulation's `resized`**, which `gt:term` calls once the grid rests: the keeper tells the child the
+  last size it finds, and a size asked before the child started is the one it starts with.
+- **`TERM` and `COLORTERM` are the emulation's**: `xterm-256color` and `truecolor` replace this process's (which describe
+  the terminal the program was started from); the program's `env` comes last and wins.
+- **`live()` counts the `Core`s not yet freed**: the one global, a process's count (atomic). A test, or a program's
+  end, waits on it with a bound. Refused: a `destroy` that waits for the threads (the interface would wait for a child
+  that does not die at once).
+
 ## Refused
 
 - **A terminal per program** (Tower's own, plume's own): the same edge cases solved twice, and drifting apart.

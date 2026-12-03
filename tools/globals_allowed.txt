@@ -464,6 +464,7 @@ platform/x11_pen_linux.odin xi thread  # a library and what was made with it on 
 process/start.odin start_lock process  # one start of a child at a time in the process: os.process_start is not safe from two threads (fork; Windows' inheritable handles)
 process/console_windows.odin console_out process  # the parent's console, attached once for the process (console_once)
 process/console_windows.odin console_once process  # the attachment of the parent's console: once for the process
+terminal/terminal.odin live_cores process  # the terminals whose child, threads or posts have not all ended, any app's (atomic)
 qr/qr.odin MODE_BITS const  # a table of ISO/IEC 18004 (the mode indicators)
 qr/qr.odin COUNT_BITS const  # a table of ISO/IEC 18004 (the bits of the character count)
 qr/qr.odin ECC_PER_BLOCK const  # a table of ISO/IEC 18004 (table 9)

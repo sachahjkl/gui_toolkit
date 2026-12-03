@@ -95,6 +95,7 @@ Platform and system
   process.md          process: the program's process
   rpc.md              rpc: a JSON-RPC peer over a child's pipes
   pty.md              pty: a child on a pseudo-terminal
+  terminal.md         terminal: a local terminal
   crash.md            crash: crash reports
   crash_bar.md        crash_bar: the last crash, said at the start
   log.md              log: a program's log

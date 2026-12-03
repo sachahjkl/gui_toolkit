@@ -137,6 +137,8 @@ STEPS := []Step{
 	{name = "image", text = true, need = .Native_Lib, defines = {"IMAGE_WEBP=true", "IMAGE_JPEG=true"}, oses = EVERYWHERE},
 	{name = "pdf", need = .Native_Lib, defines = {"GT_PDF=true"}, oses = EVERYWHERE},   // (the native library's part pdf, built in)
 	{name = "vt", need = .Vt, text = true, defines = {"GT_VT=true"}, oses = EVERYWHERE},   // (libghostty-vt, the native library's part vt; gt:term links the text backend)
+	// (gt:terminal: children on pseudo-terminals shown in a session's grid; one at a time: one session, live() is the process's)
+	{name = "terminal", need = .Vt, one = true, text = true, defines = {"GT_VT=true"}, oses = LINUX_ONLY},
 	{name = "filesearch", need = .Native_Lib, one = true, text = true, defines = {"GT_FILESEARCH=true"}, oses = EVERYWHERE},   // (the native library's part filesearch, fff-search)
 	{name = "h264", oses = EVERYWHERE},
 	{name = "mux", oses = EVERYWHERE},

@@ -42,10 +42,6 @@
   `setup.adopt_earlier` at its start; its release publishes the earlier feed (`toolbox.update_earlier`), with versions
   above opencode native's. A person's install, settings and updates carry over. Intent:
   [src/md/features/identity-change.md](src/md/features/identity-change.md).
-- **A local terminal.** A program runs a command in a pseudo-terminal (Linux `openpty` and `forkpty`, Windows ConPTY)
-  and shows it in `gt:term`'s grid, with the keys and the size of the view sent to it: an agent that logs in through
-  a terminal (`gemini`, `claude`, `codex` before their ACP mode works) is logged in inside Tower. The child runs as a
-  `process.tree_start` tree, so it ends with the program. Design: [src/md/features/local-terminal.md](src/md/features/local-terminal.md).
 - **A picture's upload off the interface's thread.** A large picture's premultiplication and copy run on the decode's
   worker: Direct3D 11 makes the texture with its pixels there (a free-threaded device), Vulkan copies them from a
   buffer that worker fills; the interface's thread only registers it. The staged upload's 2 ms a frame goes too. Intent:

@@ -32,6 +32,14 @@ ui.task(&app.ui, save_work, save_done, new_clone(Save{path = path, text = text})
 The data of a task is the caller's until `done` or `lost` runs: allocate it with an allocator other threads may use
 (the heap), not the frame's temporary memory.
 
+A thread of the program's own (a reader that lives as long as a child, [terminal.md](terminal.md)) posts through a link:
+
+| Procedure | |
+|---|---|
+| `task_link(s) -> ^Task_Box` | on the interface's thread: a counted link to `s`, which outlives it |
+| `task_link_post(link, done, data, lost = nil)` | any thread: `done(data, 0)` at `s`'s next build; `lost(data)` instead when `s` is destroyed, before or after the post |
+| `task_link_release(link)` | any thread: one per `task_link` |
+
 ## The system's programs and dialogs
 
 | Procedure | |
