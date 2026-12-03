@@ -5,6 +5,17 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.380.0] - 2026-12-03 20:34
+
+### Added
+- **`ui.dock`: the usual keys of tabs**: from anywhere in a stack, Ctrl+Page Down / Page Up show the next or the previous
+panel, Ctrl+Shift+Page Down / Page Up move the panel shown along the strip, Alt+1 to Alt+8 show the first to eighth,
+Alt+9 the last. `platform.Key.Grave` is the key ` (a terminal panel's usual key), on Linux and Windows.
+
+### Fixed
+- **`ui.dock`: a tab's close button follows its words**: 0.2 em after the words or their "…" (`DOCK_TITLE_CLOSE_GAP_EM`),
+not a whole pad: a truncated tab had a wide blank before its cross.
+
 ## [0.379.0] - 2026-12-03 20:05
 
 ### Added
@@ -5604,6 +5615,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.380.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.0
 [0.379.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.379.0
 [0.378.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.378.0
 [0.377.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.377.0
