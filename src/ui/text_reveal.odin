@@ -23,6 +23,11 @@ REVEAL_PAD_EM :: 0.2
 @(private = "file") REVEAL_BUTTON_EM :: 1.3
 // Between the ellipsis and the bubble, in ems.
 @(private = "file") REVEAL_GAP_EM :: 0.3
+// Minimum horizontal and vertical padding inside the bubble, in ems, so text_pad = 0 labels and tabs are never flush.
+@(private = "file") REVEAL_MIN_PAD_X_EM       :: 0.45
+@(private = "file") REVEAL_MIN_PAD_X_DENSE_EM :: 0.35
+@(private = "file") REVEAL_MIN_PAD_Y_EM       :: 0.32
+@(private = "file") REVEAL_MIN_PAD_Y_DENSE_EM :: 0.25
 @(private = "file") REVEAL_SALT :: 0x7e7e_a1ee_5ca1_ab1e
 
 // The bubble open: a copy of the whole text (heap), and the ellipsis it came from (window pixels); the text's face, size
@@ -90,11 +95,15 @@ text_reveal_build :: proc(s: ^State) {
 	push_tags_isolated("floating")
 	push_style_copy()
 	defer { pop_style(); pop_tags(); pop_parent() }
-	// (the text at its own face and size, its inset the bubble's padding, as a tooltip's)
+	// (the text at its own face and size; floor the bubble's X and Y padding so text_pad = 0 labels and tabs are never flush)
 	st := top_style()
-	if r.size > 0 { st.font, st.font_size, st.text_pad = r.font, r.size, r.pad }
+	if r.size > 0 { st.font, st.font_size = r.font, r.size }
 	em := st.font_size
-	pad := st.text_pad
+	min_pad_x := max(math.round(em * (r.dense ? REVEAL_MIN_PAD_X_DENSE_EM : REVEAL_MIN_PAD_X_EM)), 1)
+	min_pad_y := max(math.round(em * (r.dense ? REVEAL_MIN_PAD_Y_DENSE_EM : REVEAL_MIN_PAD_Y_EM)), 1)
+	pad_x := max(r.pad, min_pad_x)
+	pad_y := max(math.round(r.pad * 0.5), min_pad_y)
+	st.text_pad = pad_x
 	// (under the ellipsis, its right edge on it; above it when there is no room under; inside the window)
 	prev := s.boxes[bubble_key] or_else nil
 	size := prev != nil ? prev.size : Vec2{em * REVEAL_MAX_WIDTH_EM * 0.5, em * 4}
@@ -109,25 +118,29 @@ text_reveal_build :: proc(s: ^State) {
 	a11y_default(p, {role = .Dialog, name = r.text})
 	push_parent(p)
 	defer pop_parent()
-	// (one row: the text, then Copy and the cross after it, at its first line's height. The text's box is as wide as
-	// the text and its inset: a box of the text's width alone wrapped a short word inside itself ("Bézi / er"). It
-	// wraps past REVEAL_MAX_WIDTH_EM between words only: a word wider than that widens the bubble, up to the window)
+	// (one row padded on all four sides: the text, then Copy and the cross after it, at its first line's height.
+	// Wraps past REVEAL_MAX_WIDTH_EM between words only: a word wider than that widens the bubble, up to the window)
 	side := math.round(em * REVEAL_BUTTON_EM)
-	buttons := 2 * side + pad
-	room := max(s.window_size.x - buttons - 2 * pad, em)
-	w := text_width(st.font, st.font_size, r.text) + 2 * pad
-	widest := widest_word_cached(st.font, st.font_size, r.text) + 2 * pad
+	gap_x := max(math.round(pad_x * 0.5), 2)
+	buttons := 2 * side + gap_x
+	room := max(s.window_size.x - buttons - 2 * pad_x - 1, em)
+	w := text_width(st.font, st.font_size, r.text)
+	widest := widest_word_cached(st.font, st.font_size, r.text)
 	width := min(min(w, max(em * REVEAL_MAX_WIDTH_EM, widest)), room)
+	spacer(px(pad_y))
 	next({width = children_sum(), height = children_sum(), axis = .X})
 	if row(id = "###reveal_row") {
-		next({width = px(math.ceil(width) + 1), height = text_size(), text_pad = pad})
+		spacer(px(pad_x))
+		next({width = px(math.ceil(width) + 1), height = text_size(), text_pad = 0})
 		paragraph(fmt.tprintf("%s###reveal_text", text_shown(r.text)))
+		spacer(px(gap_x))
 		// (two small glyphs after the text, no words: the bubble is the text's, not its buttons')
 		next({width = px(side), height = px(side)})
 		if button("###reveal_copy", icon = lucide.COPY, o = {icon_font = lucide_icons(), tip = i18n.tr("Copy")}).clicked { copy = true }
 		next({width = px(side), height = px(side)})
 		if button("###reveal_close", icon = lucide.X, o = {icon_font = lucide_icons(), tip = i18n.tr("Close")}).clicked { text_reveal_close(s) }
-		spacer(px(math.round(pad * 0.5)))
+		spacer(px(pad_x))
 	}
+	spacer(px(pad_y))
 	if copy && s.clipboard_set != nil && r.open { s.clipboard_set(r.text) }
 }

@@ -10,10 +10,12 @@ ellipsis opens the whole text.
 - The ellipsis of a cut text is a target of its own. The pointer over it is a hand and lights it in the accent colour.
   A click on it opens a **reveal**: a bubble under the ellipsis, with the whole text, selectable, and two small glyphs
   after it, Copy and close, without words. The bubble is the text's; buttons with words made it heavy.
-- **One line for a short text, sized to it.** The text shows at its own face and size, its box as wide as the text and
-  its inset (a box of the text's width alone wrapped "Bézier" into "Bézi / er"); Copy and the cross follow it on its
-  line, a line high, and never take its room. The bubble's padding is the text's inset, as a tooltip's: no spacers
-  around it. Opened from a dense scope (`Box.dense`), the bubble is dense: the dense size and inset, square corners.
+- **One line for a short text, sized to it.** The text shows at its own face and size, its box as wide as the text
+  (a box of the text's width alone wrapped "Bézier" into "Bézi / er"); Copy and the cross follow it on its line, a line
+  high, and never take its room. The bubble pads its row on all four sides using at least a minimum em-scaled X/Y inset
+  (keeping `Box.text_pad` when larger) so tabs and `text_pad = 0` labels never render text or action glyphs flush
+  against the popup border. Opened from a dense scope (`Box.dense`), the bubble is dense: the dense size, tighter
+  minimum inset, and square corners.
 - **A long text wraps between words only**, past `REVEAL_MAX_WIDTH_EM`: it makes the bubble taller, not as wide as
   the window. A word wider than that widens the bubble to it (`widest_word_cached`), up to the window; never broken
   inside. Refused: the glyphs only for a long text (one bubble, one look), and over the text (they hid its end).

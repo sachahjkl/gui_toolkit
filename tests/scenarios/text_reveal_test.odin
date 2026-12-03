@@ -119,7 +119,45 @@ short_word_check :: proc(t: ^testing.T, dense: bool) {
 	testing.expectf(t, th <= line + 2 * text.text_pad, "dense=%v: one line: %v px for a %v px text", dense, th, w.font_size)
 	testing.expectf(t, copy.rect.min.x >= text.rect.max.x - 1, "dense=%v: Copy after the text", dense)
 	bh := bubble.rect.max.y - bubble.rect.min.y
-	testing.expectf(t, bh <= max(th, copy.rect.max.y - copy.rect.min.y) + 4, "dense=%v: the bubble a line high: %v, its text %v", dense, bh, th)
+	testing.expectf(t, bh <= max(th, copy.rect.max.y - copy.rect.min.y) + w.font_size, "dense=%v: the bubble a line high plus padding: %v, its text %v", dense, bh, th)
 	tw := ui.text_width(text.font, text.font_size, "Bézier")
 	testing.expectf(t, text.rect.max.x - text.rect.min.x >= tw + 2 * text.text_pad, "dense=%v: the word and its inset fit", dense)
 }
+
+// A cut box with text_pad = 0 (tabs, compact labels) still opens the reveal bubble with positive X and Y padding on all
+// four sides so neither the revealed text nor the Copy/Close buttons sit flush against the bubble border.
+@(test)
+a_zero_pad_cut_text_still_pads_its_reveal_bubble :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	for dense in ([?]bool{false, true}) {
+		Run :: struct { dense: bool }
+		r := Run{dense}
+		s := session.start(t, {size = {600, 400}, user = &r, build = proc(s: ^session.Session) {
+			r := (^Run)(s.user)
+			ui.spacer(ui.px(40))
+			tab_label :: proc() {
+				ui.next({width = ui.px(70), height = ui.px(24), text_pad = 0})
+				ui.label("Long tab title that truncates###zero_pad")
+			}
+			if r.dense {
+				if ui.dense_scope() { tab_label() }
+			} else {
+				tab_label()
+			}
+		}})
+		session.frames(s, 3)
+		lbl := session.get(s, "zero_pad")
+		if !testing.expectf(t, lbl.ellipsis != {}, "dense=%v: zero-pad label is cut", dense) { return }
+		session.click_at(s, (lbl.ellipsis.min + lbl.ellipsis.max) * 0.5)
+		session.frames(s, 3)
+		bubble := session.get(s, "text_reveal")
+		text := session.get(s, "reveal_text")
+		copy := session.get(s, "reveal_copy")
+		close := session.get(s, "reveal_close")
+		testing.expectf(t, text.rect.min.x - bubble.rect.min.x >= 3, "dense=%v: left inset %.1f", dense, text.rect.min.x - bubble.rect.min.x)
+		testing.expectf(t, bubble.rect.max.x - close.rect.max.x >= 3, "dense=%v: right inset %.1f", dense, bubble.rect.max.x - close.rect.max.x)
+		testing.expectf(t, text.rect.min.y - bubble.rect.min.y >= 2, "dense=%v: top text inset %.1f", dense, text.rect.min.y - bubble.rect.min.y)
+		testing.expectf(t, bubble.rect.max.y - text.rect.max.y >= 2, "dense=%v: bottom text inset %.1f", dense, bubble.rect.max.y - text.rect.max.y)
+		testing.expectf(t, copy.rect.min.y - bubble.rect.min.y >= 2, "dense=%v: top button inset %.1f", dense, copy.rect.min.y - bubble.rect.min.y)
+		testing.expectf(t, bubble.rect.max.y - close.rect.max.y >= 2, "dense=%v: bottom button inset %.1f", dense, bubble.rect.max.y - close.rect.max.y)
+	}
+}) }
