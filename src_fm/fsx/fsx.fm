@@ -1,0 +1,404 @@
+module fsx
+
+// Safe filesystem helpers built directly on `formula:os`, `formula:path`,
+// `formula:glob`, `formula:sort`, and `gt:tasks`: atomic document writes
+// preserving permissions on Linux, sorted directory listings, recursive glob
+// walks (sync and async via `gt:tasks`), and human byte-size formatting.
+
+import "base:intrinsics"
+import "base:target"
+import "formula:format"
+import "formula:glob"
+import "formula:linux"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:sort"
+import "formula:strings"
+import "gt:tasks"
+
+LINUX_SYS_RENAME :: uintptr(82)
+LINUX_SYS_CHMOD  :: uintptr(90)
+
+Entry :: struct {
+	name:         string,
+	full_path:    string,
+	extension:    string,
+	size_bytes:   i64,
+	is_directory: bool,
+}
+
+Sort_By :: enum u8 {
+	Name = 0,
+	Size = 1,
+}
+
+@(private)
+append_str_buf :: proc "contextless" (dst: []u8, pos: ^int, s: string) {
+	for b in transmute([]u8)s {
+		if pos^ >= len(dst) do return
+		dst[pos^] = b
+		pos^ += 1
+	}
+}
+
+@(private)
+append_u64_buf :: proc "contextless" (dst: []u8, pos: ^int, val: u64) {
+	tmp: [24]u8
+	n := 0
+	v := val
+	if v == 0 {
+		tmp[0] = '0'
+		n = 1
+	} else {
+		for v > 0 && n < len(tmp) {
+			tmp[n] = u8('0' + (v % 10))
+			v /= 10
+			n += 1
+		}
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		if pos^ >= len(dst) do return
+		dst[pos^] = tmp[i]
+		pos^ += 1
+	}
+}
+
+// Formats a byte count into compact human-readable text (`"0 B"`, `"1.5 KB"`, `"4.2 MB"`, `"2.10 GB"`).
+// Writes directly into `out` (works with any buffer >= 16 bytes, zero overhead).
+format_bytes :: proc "contextless" (size_bytes: i64, out: []u8) -> string {
+	if len(out) == 0 do return ""
+	sz := size_bytes
+	if sz < 0 do sz = 0
+	pos := 0
+	if sz < 1024 {
+		append_u64_buf(out, &pos, u64(sz))
+		append_str_buf(out, &pos, " B")
+		return transmute(string)(out[:pos])
+	}
+	if sz < 1024 * 1024 {
+		tenths := (u64(sz) * 10 + 512) / 1024
+		append_u64_buf(out, &pos, tenths / 10)
+		append_str_buf(out, &pos, ".")
+		append_u64_buf(out, &pos, tenths % 10)
+		append_str_buf(out, &pos, " KB")
+		return transmute(string)(out[:pos])
+	}
+	if sz < 1024 * 1024 * 1024 {
+		tenths := (u64(sz) * 10 + 512 * 1024) / (1024 * 1024)
+		append_u64_buf(out, &pos, tenths / 10)
+		append_str_buf(out, &pos, ".")
+		append_u64_buf(out, &pos, tenths % 10)
+		append_str_buf(out, &pos, " MB")
+		return transmute(string)(out[:pos])
+	}
+	hundredths := (u64(sz) * 100 + 512 * 1024 * 1024) / (1024 * 1024 * 1024)
+	append_u64_buf(out, &pos, hundredths / 100)
+	append_str_buf(out, &pos, ".")
+	rem := hundredths % 100
+	if rem < 10 do append_str_buf(out, &pos, "0")
+	append_u64_buf(out, &pos, rem)
+	append_str_buf(out, &pos, " GB")
+	return transmute(string)(out[:pos])
+}
+
+@(private)
+to_cstring :: proc "contextless" (s: string, buf: []u8) -> bool {
+	if len(s) + 1 > len(buf) do return false
+	if len(s) > 0 do _ = memory.bytes_copy(buf[:len(s)], transmute([]u8)s)
+	buf[len(s)] = 0
+	return true
+}
+
+// Atomically writes `data` to `target_path` using a sibling temp file + rename,
+// preserving existing Unix file permissions when `target_path` already exists.
+write_file_atomic :: proc(target_path: string, data: []u8) -> bool {
+	if len(target_path) == 0 do return false
+
+	when target.OS == .Linux {
+		dst_c: [4096]u8
+		if !to_cstring(target_path, dst_c[:]) do return false
+
+		mode := u32(0o644)
+		had_existing := false
+		st: linux.File_Status
+		if linux.file_status(&dst_c[0], &st) == 0 {
+			mode = st.mode & 0o777
+			had_existing = true
+		}
+
+		// Build unique sibling temp path: `<target_path>.tmp.<pid>.<ns>`.
+		tmp_buf: [4096]u8
+		tmp_arena := memory.arena_make(tmp_buf[:])
+		pid := linux.process_identifier()
+		ns := os.monotonic_nanoseconds()
+		fargs := [3]format.Value{format.value(target_path), format.value(pid), format.value(ns)}
+		tmp_path, fmt_ok := format.format_arena(&tmp_arena, "{0}.tmp.{1}.{2}", fargs[:])
+		if !fmt_ok do return false
+
+		tmp_c: [4096]u8
+		if !to_cstring(tmp_path, tmp_c[:]) do return false
+
+		flags := linux.O_WRONLY | linux.O_CREAT | linux.O_TRUNC
+		fd := linux.file_open(&tmp_c[0], flags, mode)
+		if fd < 0 do return false
+
+		written := 0
+		write_ok := true
+		for written < len(data) {
+			n := linux.write_bytes(i32(fd), data[written:])
+			if n <= 0 {
+				write_ok = false
+				break
+			}
+			written += int(n)
+		}
+		_ = linux.file_close(i32(fd))
+
+		if !write_ok {
+			_ = linux.file_unlink(&tmp_c[0])
+			return false
+		}
+		if had_existing {
+			_ = intrinsics.syscall(LINUX_SYS_CHMOD, uintptr(&tmp_c[0]), uintptr(mode))
+		}
+		rc := i64(intrinsics.syscall(LINUX_SYS_RENAME, uintptr(&tmp_c[0]), uintptr(&dst_c[0])))
+		if rc != 0 {
+			_ = linux.file_unlink(&tmp_c[0])
+			return false
+		}
+		return true
+	} else {
+		// Fallback on non-Linux targets until `formula:os` exposes `rename_file`.
+		return os.write_entire_file(target_path, data)
+	}
+}
+
+@(private)
+ascii_compare_ci :: proc "contextless" (a: string, b: string) -> int {
+	na := len(a)
+	nb := len(b)
+	n := na if na < nb else nb
+	for i in 0 ..< n {
+		ca := strings.ascii_lower_byte(a[i])
+		cb := strings.ascii_lower_byte(b[i])
+		if ca < cb do return -1
+		if ca > cb do return 1
+	}
+	if na < nb do return -1
+	if na > nb do return 1
+	return 0
+}
+
+@(private)
+entry_less_dirs_first_name :: proc(a: Entry, b: Entry) -> bool {
+	if a.is_directory != b.is_directory do return a.is_directory
+	return ascii_compare_ci(a.name, b.name) < 0
+}
+
+@(private)
+entry_less_name :: proc(a: Entry, b: Entry) -> bool {
+	return ascii_compare_ci(a.name, b.name) < 0
+}
+
+@(private)
+entry_less_dirs_first_size :: proc(a: Entry, b: Entry) -> bool {
+	if a.is_directory != b.is_directory do return a.is_directory
+	if a.size_bytes != b.size_bytes do return a.size_bytes > b.size_bytes
+	return ascii_compare_ci(a.name, b.name) < 0
+}
+
+// Lists `dir_path` into `arena`, populating sizes and extensions and sorting
+// via `formula:sort.pdq_sort` (or `hodgepodge_sort`).
+list_directory_sorted :: proc(
+	arena:          ^memory.Arena,
+	dir_path:       string,
+	include_hidden: bool = false,
+	dirs_first:     bool = true,
+	sort_by:        Sort_By = .Name,
+) -> (entries: []Entry, ok: bool) {
+	if arena == nil || len(dir_path) == 0 do return nil, false
+	raw, raw_ok := os.list_directory(arena, dir_path)
+	if !raw_ok do return nil, false
+
+	// Count visible entries first.
+	count := 0
+	for item in raw {
+		if !include_hidden && len(item.name) > 0 && item.name[0] == '.' do continue
+		count += 1
+	}
+	out, alloc_ok := memory.arena_allocate_slice(arena, Entry, count)
+	if !alloc_ok do return nil, false
+
+	idx := 0
+	for item in raw {
+		if !include_hidden && len(item.name) > 0 && item.name[0] == '.' do continue
+		full, j_ok := path.join(arena, dir_path, item.name)
+		if !j_ok do full = item.name
+		sz := i64(0)
+		if !item.is_directory {
+			if fsz, sz_ok := os.file_size(full); sz_ok {
+				sz = fsz
+			}
+		}
+		out[idx] = Entry{
+			name         = item.name,
+			full_path    = full,
+			extension    = "" if item.is_directory else path.extension(item.name),
+			size_bytes   = sz,
+			is_directory = item.is_directory,
+		}
+		idx += 1
+	}
+	res := out[:idx]
+	if sort_by == .Size {
+		sort.hodgepodge_sort(res, entry_less_dirs_first_size)
+	} else if dirs_first {
+		sort.pdq_sort(res, entry_less_dirs_first_name)
+	} else {
+		sort.pdq_sort(res, entry_less_name)
+	}
+	return res, true
+}
+
+@(private)
+walk_glob_recurse :: proc(
+	arena:          ^memory.Arena,
+	dir_path:       string,
+	rel_prefix:     string,
+	pattern:        string,
+	depth:          int,
+	max_depth:      int,
+	include_hidden: bool,
+	out:            []string,
+	out_count:      ^int,
+) {
+	if depth > max_depth || out_count^ >= len(out) do return
+	raw, ok := os.list_directory(arena, dir_path)
+	if !ok do return
+
+	for item in raw {
+		if out_count^ >= len(out) do return
+		if !include_hidden && len(item.name) > 0 && item.name[0] == '.' do continue
+		full, ok_f := path.join(arena, dir_path, item.name)
+		if !ok_f do continue
+		rel := item.name
+		if len(rel_prefix) > 0 {
+			if joined, ok_r := path.join(arena, rel_prefix, item.name); ok_r {
+				rel = joined
+			}
+		}
+		if item.is_directory {
+			walk_glob_recurse(arena, full, rel, pattern, depth + 1, max_depth, include_hidden, out, out_count)
+		} else {
+			matched := len(pattern) == 0 || glob.match_path(pattern, rel) || glob.match(pattern, item.name)
+			if matched {
+				out[out_count^] = full
+				out_count^ += 1
+			}
+		}
+	}
+}
+
+@(private)
+string_less :: proc(a: string, b: string) -> bool {
+	return ascii_compare_ci(a, b) < 0
+}
+
+// Recursively walks `root` up to `max_depth` and returns all file paths matching `pattern`
+// sorted deterministically via `formula:sort.pdq_sort`.
+walk_glob :: proc(
+	arena:          ^memory.Arena,
+	root:           string,
+	pattern:        string = "*",
+	max_depth:      int = 8,
+	max_results:    int = 4096,
+	include_hidden: bool = false,
+) -> (matches: []string, ok: bool) {
+	if arena == nil || len(root) == 0 do return nil, false
+	cap_n := max_results if max_results > 0 else 1
+	out, a_ok := memory.arena_allocate_slice(arena, string, cap_n)
+	if !a_ok do return nil, false
+	count := 0
+	walk_glob_recurse(arena, root, "", pattern, 0, max_depth, include_hidden, out, &count)
+	res := out[:count]
+	sort.pdq_sort(res, string_less)
+	return res, true
+}
+
+// ============================================================================
+// Non-Blocking Async Directory Listing and Glob Walk via `gt:tasks`
+// ============================================================================
+
+Async_List_Job :: struct {
+	dir_path:       string,
+	include_hidden: bool,
+	dirs_first:     bool,
+	sort_by:        Sort_By,
+	arena_backing:  []u8,
+	entries:        []Entry,
+	ok:             bool,
+}
+
+Async_Walk_Job :: struct {
+	root:           string,
+	pattern:        string,
+	max_depth:      int,
+	max_results:    int,
+	include_hidden: bool,
+	arena_backing:  []u8,
+	matches:        []string,
+	ok:             bool,
+}
+
+run_list_job :: proc(job: ^Async_List_Job) -> bool {
+	if job == nil || len(job.arena_backing) == 0 do return false
+	arena := memory.arena_make(job.arena_backing)
+	entries, ok := list_directory_sorted(&arena, job.dir_path, job.include_hidden, job.dirs_first, job.sort_by)
+	job.entries = entries
+	job.ok = ok
+	return ok
+}
+
+run_walk_job :: proc(job: ^Async_Walk_Job) -> bool {
+	if job == nil || len(job.arena_backing) == 0 do return false
+	arena := memory.arena_make(job.arena_backing)
+	matches, ok := walk_glob(&arena, job.root, job.pattern, job.max_depth, job.max_results, job.include_hidden)
+	job.matches = matches
+	job.ok = ok
+	return ok
+}
+
+@(private)
+list_job_task_proc :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Async_List_Job)(user_data)
+		ok := run_list_job(job)
+		res.ok = ok
+		res.value_int = i64(len(job.entries)) if ok else 0
+		res.value_ptr = user_data
+	}
+}
+
+@(private)
+walk_job_task_proc :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Async_Walk_Job)(user_data)
+		ok := run_walk_job(job)
+		res.ok = ok
+		res.value_int = i64(len(job.matches)) if ok else 0
+		res.value_ptr = user_data
+	}
+}
+
+// Submits a non-blocking directory listing onto `pool` so the UI thread never blocks on disk I/O.
+submit_list_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: u32, job: ^Async_List_Job) -> tasks.Task_Ticket {
+	return tasks.pool_submit(pool, channel, list_job_task_proc, rawptr(job))
+}
+
+// Submits a non-blocking recursive glob walk onto `pool`.
+submit_walk_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: u32, job: ^Async_Walk_Job) -> tasks.Task_Ticket {
+	return tasks.pool_submit(pool, channel, walk_job_task_proc, rawptr(job))
+}

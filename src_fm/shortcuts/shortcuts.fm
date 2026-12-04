@@ -1,0 +1,359 @@
+module shortcuts
+
+// Keyboard chord parser (`Ctrl+Shift+P`, `Alt+Left`, `F5`), scoped command
+// registry (`.Global`, `.Window`, `.Widget`), conflict detection, and
+// canonical chord-to-label formatting for shortcut sheets and command palettes.
+
+import "formula:strings"
+import "gt:base"
+
+MAX_BINDINGS :: 128
+
+Scope :: enum u8 {
+	Global = 0,
+	Window = 1,
+	Widget = 2,
+}
+
+Chord :: struct {
+	key:       base.Key,
+	modifiers: base.Modifiers,
+}
+
+Binding :: struct {
+	id:       string,
+	label:    string,
+	category: string,
+	scope:    Scope,
+	chord:    Chord,
+	enabled:  bool,
+}
+
+Conflict :: struct {
+	first_index:  int,
+	second_index: int,
+	chord:        Chord,
+	scope:        Scope,
+}
+
+Registry :: struct {
+	bindings: [MAX_BINDINGS]Binding,
+	count:    int,
+}
+
+chord_is_valid :: proc "contextless" (c: Chord) -> bool {
+	return c.key != .None
+}
+
+chord_equal :: proc "contextless" (a: Chord, b: Chord) -> bool {
+	return a.key == b.key &&
+		a.modifiers.ctrl == b.modifiers.ctrl &&
+		a.modifiers.shift == b.modifiers.shift &&
+		a.modifiers.alt == b.modifiers.alt &&
+		a.modifiers.super == b.modifiers.super
+}
+
+@(private)
+parse_key_token :: proc "contextless" (tok: string) -> (key: base.Key, ok: bool) {
+	if len(tok) == 0 do return .None, false
+	if len(tok) == 1 {
+		b := tok[0]
+		if b >= 'a' && b <= 'z' do b = b - 'a' + 'A'
+		if b >= 'A' && b <= 'Z' {
+			return base.Key(u16(b)), true
+		}
+		if b >= '0' && b <= '9' {
+			return base.Key(u16(b)), true
+		}
+		switch b {
+		case ',': return .Comma, true
+		case '-': return .Minus, true
+		case '.': return .Period, true
+		case '/': return .Slash, true
+		case ';': return .Semicolon, true
+		case '=': return .Equal, true
+		case '[': return .Bracket_Left, true
+		case '\\': return .Backslash, true
+		case ']': return .Bracket_Right, true
+		case '`': return .Grave, true
+		}
+		return .None, false
+	}
+
+	if strings.ascii_equal_fold(tok, "Esc") || strings.ascii_equal_fold(tok, "Escape") do return .Escape, true
+	if strings.ascii_equal_fold(tok, "Enter") || strings.ascii_equal_fold(tok, "Return") do return .Enter, true
+	if strings.ascii_equal_fold(tok, "Tab") do return .Tab, true
+	if strings.ascii_equal_fold(tok, "Backspace") || strings.ascii_equal_fold(tok, "Bksp") do return .Backspace, true
+	if strings.ascii_equal_fold(tok, "Del") || strings.ascii_equal_fold(tok, "Delete") do return .Delete, true
+	if strings.ascii_equal_fold(tok, "Space") do return .Space, true
+	if strings.ascii_equal_fold(tok, "Left") do return .Left, true
+	if strings.ascii_equal_fold(tok, "Right") do return .Right, true
+	if strings.ascii_equal_fold(tok, "Up") do return .Up, true
+	if strings.ascii_equal_fold(tok, "Down") do return .Down, true
+	if strings.ascii_equal_fold(tok, "Home") do return .Home, true
+	if strings.ascii_equal_fold(tok, "End") do return .End, true
+	if strings.ascii_equal_fold(tok, "PageUp") || strings.ascii_equal_fold(tok, "PgUp") do return .Page_Up, true
+	if strings.ascii_equal_fold(tok, "PageDown") || strings.ascii_equal_fold(tok, "PgDn") do return .Page_Down, true
+	if strings.ascii_equal_fold(tok, "Insert") || strings.ascii_equal_fold(tok, "Ins") do return .Insert, true
+	if strings.ascii_equal_fold(tok, "Plus") do return .Equal, true
+	if strings.ascii_equal_fold(tok, "Minus") do return .Minus, true
+	if strings.ascii_equal_fold(tok, "Slash") do return .Slash, true
+	if strings.ascii_equal_fold(tok, "Backslash") do return .Backslash, true
+	if strings.ascii_equal_fold(tok, "Comma") do return .Comma, true
+	if strings.ascii_equal_fold(tok, "Period") do return .Period, true
+
+	// Function keys F1..F12.
+	if (tok[0] == 'F' || tok[0] == 'f') && len(tok) <= 3 {
+		if num, ok_n := strings.parse_int(tok[1:]); ok_n && num >= 1 && num <= 12 {
+			return base.Key(u16(base.Key.F1) + u16(num - 1)), true
+		}
+	}
+	return .None, false
+}
+
+// Parses a human-readable chord such as `"Ctrl+Shift+P"`, `"Alt+Left"`, or `"F12"`.
+chord_parse :: proc "contextless" (text: string) -> (chord: Chord, ok: bool) {
+	trimmed := strings.trim_space(text)
+	if len(trimmed) == 0 do return Chord{}, false
+
+	rest := trimmed
+	for len(rest) > 0 {
+		part, after, found := strings.cut_byte(rest, '+')
+		tok := strings.trim_space(part)
+		if len(tok) == 0 do return Chord{}, false
+
+		if found {
+			if strings.ascii_equal_fold(tok, "Ctrl") || strings.ascii_equal_fold(tok, "Control") {
+				chord.modifiers.ctrl = true
+			} else if strings.ascii_equal_fold(tok, "Shift") {
+				chord.modifiers.shift = true
+			} else if strings.ascii_equal_fold(tok, "Alt") || strings.ascii_equal_fold(tok, "Option") {
+				chord.modifiers.alt = true
+			} else if strings.ascii_equal_fold(tok, "Super") || strings.ascii_equal_fold(tok, "Cmd") || strings.ascii_equal_fold(tok, "Meta") || strings.ascii_equal_fold(tok, "Win") {
+				chord.modifiers.super = true
+			} else {
+				return Chord{}, false
+			}
+			rest = after
+		} else {
+			k, k_ok := parse_key_token(tok)
+			if !k_ok do return Chord{}, false
+			chord.key = k
+			return chord, true
+		}
+	}
+	return Chord{}, false
+}
+
+@(private)
+key_name :: proc "contextless" (k: base.Key) -> string {
+	switch k {
+	case .None:          return ""
+	case .Escape:        return "Esc"
+	case .Enter:         return "Enter"
+	case .Tab:           return "Tab"
+	case .Backspace:     return "Backspace"
+	case .Delete:        return "Del"
+	case .Space:         return "Space"
+	case .Left:          return "Left"
+	case .Right:         return "Right"
+	case .Up:            return "Up"
+	case .Down:          return "Down"
+	case .Home:          return "Home"
+	case .End:           return "End"
+	case .Page_Up:       return "PgUp"
+	case .Page_Down:     return "PgDn"
+	case .Insert:        return "Ins"
+	case .Comma:         return ","
+	case .Minus:         return "-"
+	case .Period:        return "."
+	case .Slash:         return "/"
+	case .Digit_0:       return "0"
+	case .Digit_1:       return "1"
+	case .Digit_2:       return "2"
+	case .Digit_3:       return "3"
+	case .Digit_4:       return "4"
+	case .Digit_5:       return "5"
+	case .Digit_6:       return "6"
+	case .Digit_7:       return "7"
+	case .Digit_8:       return "8"
+	case .Digit_9:       return "9"
+	case .Semicolon:     return ";"
+	case .Equal:         return "="
+	case .A:             return "A"
+	case .B:             return "B"
+	case .C:             return "C"
+	case .D:             return "D"
+	case .E:             return "E"
+	case .F:             return "F"
+	case .G:             return "G"
+	case .H:             return "H"
+	case .I:             return "I"
+	case .J:             return "J"
+	case .K:             return "K"
+	case .L:             return "L"
+	case .M:             return "M"
+	case .N:             return "N"
+	case .O:             return "O"
+	case .P:             return "P"
+	case .Q:             return "Q"
+	case .R:             return "R"
+	case .S:             return "S"
+	case .T:             return "T"
+	case .U:             return "U"
+	case .V:             return "V"
+	case .W:             return "W"
+	case .X:             return "X"
+	case .Y:             return "Y"
+	case .Z:             return "Z"
+	case .Bracket_Left:  return "["
+	case .Backslash:     return "\\"
+	case .Bracket_Right: return "]"
+	case .Grave:         return "`"
+	case .F1:            return "F1"
+	case .F2:            return "F2"
+	case .F3:            return "F3"
+	case .F4:            return "F4"
+	case .F5:            return "F5"
+	case .F6:            return "F6"
+	case .F7:            return "F7"
+	case .F8:            return "F8"
+	case .F9:            return "F9"
+	case .F10:           return "F10"
+	case .F11:           return "F11"
+	case .F12:           return "F12"
+	}
+	return ""
+}
+
+@(private)
+append_into :: proc "contextless" (dst: []u8, pos: ^int, text: string) {
+	bytes := transmute([]u8)text
+	for b in bytes {
+		if pos^ >= len(dst) do return
+		dst[pos^] = b
+		pos^ += 1
+	}
+}
+
+// Formats a chord in canonical order (`Ctrl+Alt+Shift+Super+Key`) into `out`.
+chord_format :: proc "contextless" (c: Chord, out: []u8) -> string {
+	if c.key == .None || len(out) == 0 do return ""
+	pos := 0
+	if c.modifiers.ctrl  do append_into(out, &pos, "Ctrl+")
+	if c.modifiers.alt   do append_into(out, &pos, "Alt+")
+	if c.modifiers.shift do append_into(out, &pos, "Shift+")
+	if c.modifiers.super do append_into(out, &pos, "Super+")
+	append_into(out, &pos, key_name(c.key))
+	return transmute(string)(out[:pos])
+}
+
+registry_init :: proc "contextless" (r: ^Registry) {
+	if r == nil do return
+	r^ = Registry{}
+}
+
+// Registers a command shortcut from a chord string (e.g. `"Ctrl+Shift+P"`).
+registry_register :: proc "contextless" (
+	r:          ^Registry,
+	id:         string,
+	label:      string,
+	chord_text: string,
+	scope:      Scope = .Global,
+	category:   string = "General",
+) -> bool {
+	if r == nil || len(id) == 0 || r.count >= MAX_BINDINGS do return false
+	ch, ok := chord_parse(chord_text)
+	if !ok do return false
+	r.bindings[r.count] = Binding{
+		id       = id,
+		label    = label,
+		category = category,
+		scope    = scope,
+		chord    = ch,
+		enabled  = true,
+	}
+	r.count += 1
+	return true
+}
+
+registry_rebind :: proc "contextless" (r: ^Registry, id: string, chord_text: string) -> bool {
+	if r == nil do return false
+	ch, ok := chord_parse(chord_text)
+	if !ok do return false
+	for i in 0 ..< r.count {
+		if r.bindings[i].id == id {
+			r.bindings[i].chord = ch
+			return true
+		}
+	}
+	return false
+}
+
+// Finds all chord collisions between enabled bindings sharing the same scope
+// or overlapping with `.Global`. Writes up to `len(out)` conflicts and returns total found.
+registry_find_conflicts :: proc "contextless" (r: ^Registry, out: []Conflict) -> int {
+	if r == nil do return 0
+	found := 0
+	for i in 0 ..< r.count {
+		if !r.bindings[i].enabled || !chord_is_valid(r.bindings[i].chord) do continue
+		for j := i + 1; j < r.count; j += 1 {
+			if !r.bindings[j].enabled || !chord_is_valid(r.bindings[j].chord) do continue
+			if !chord_equal(r.bindings[i].chord, r.bindings[j].chord) do continue
+			same_scope := r.bindings[i].scope == r.bindings[j].scope
+			global_clash := r.bindings[i].scope == .Global || r.bindings[j].scope == .Global
+			if same_scope || global_clash {
+				if found < len(out) {
+					out[found] = Conflict{
+						first_index  = i,
+						second_index = j,
+						chord        = r.bindings[i].chord,
+						scope        = r.bindings[i].scope if same_scope else .Global,
+					}
+				}
+				found += 1
+			}
+		}
+	}
+	return found
+}
+
+// Matches a `Key_Down` input event against enabled bindings up to `active_scope`.
+// Narrower scopes win precedence: `.Widget` > `.Window` > `.Global`.
+registry_match_event :: proc "contextless" (
+	r:            ^Registry,
+	ev:           base.Input_Event,
+	active_scope: Scope = .Window,
+) -> (binding_index: int, id: string, matched: bool) {
+	if r == nil || ev.kind != .Key_Down || ev.key == .None do return -1, "", false
+	target := Chord{key = ev.key, modifiers = ev.modifiers}
+
+	best_idx := -1
+	best_scope := -1
+	for i in 0 ..< r.count {
+		b := r.bindings[i]
+		if !b.enabled do continue
+		if int(b.scope) > int(active_scope) do continue
+		if chord_equal(b.chord, target) {
+			if int(b.scope) > best_scope {
+				best_scope = int(b.scope)
+				best_idx = i
+			}
+		}
+	}
+	if best_idx >= 0 {
+		return best_idx, r.bindings[best_idx].id, true
+	}
+	return -1, "", false
+}
+
+// Formats the active shortcut for `id` into `buf` for menus, tooltips, and command palettes.
+registry_label_for :: proc "contextless" (r: ^Registry, id: string, buf: []u8) -> string {
+	if r == nil do return ""
+	for i in 0 ..< r.count {
+		if r.bindings[i].id == id && r.bindings[i].enabled {
+			return chord_format(r.bindings[i].chord, buf)
+		}
+	}
+	return ""
+}

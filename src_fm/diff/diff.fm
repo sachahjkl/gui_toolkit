@@ -1,0 +1,375 @@
+module diff
+
+// Fast arena-backed Myers O((N+M)D) line diff over slices with common
+// prefix/suffix trimming and unified hunk grouping. Zero globals.
+
+import "formula:hash"
+import "formula:memory"
+
+Edit_Kind :: enum u8 {
+	Equal  = 0,
+	Insert = 1,
+	Delete = 2,
+}
+
+Edit :: struct {
+	kind:      Edit_Kind,
+	old_index: int, // -1 for Insert
+	new_index: int, // -1 for Delete
+	line:      string,
+}
+
+Hunk :: struct {
+	old_start:  int, // 0-based line index in old
+	old_count:  int,
+	new_start:  int, // 0-based line index in new
+	new_count:  int,
+	edit_start: int, // index into Result.edits
+	edit_count: int,
+}
+
+Result :: struct {
+	edits:   []Edit,
+	hunks:   []Hunk,
+	added:   int,
+	deleted: int,
+	equal:   int,
+	ok:      bool,
+}
+
+// Splits `text` into lines (stripping trailing '\r') inside `arena`.
+split_lines :: proc "contextless" (arena: ^memory.Arena, text: string) -> (lines: []string, ok: bool) {
+	if arena == nil do return nil, false
+	if len(text) == 0 do return nil, true
+
+	count := 1
+	for i in 0 ..< len(text) {
+		if text[i] == '\n' do count += 1
+	}
+	out, a_ok := memory.arena_allocate_slice(arena, string, count)
+	if !a_ok do return nil, false
+
+	idx := 0
+	start := 0
+	for i in 0 ..< len(text) {
+		if text[i] == '\n' {
+			end := i
+			if end > start && text[end - 1] == '\r' do end -= 1
+			out[idx] = text[start:end]
+			idx += 1
+			start = i + 1
+		}
+	}
+	end := len(text)
+	if end > start && text[end - 1] == '\r' do end -= 1
+	out[idx] = text[start:end]
+	idx += 1
+	return out[:idx], true
+}
+
+@(private)
+lines_equal :: proc "contextless" (a: string, ha: u64, b: string, hb: u64) -> bool {
+	if ha != hb || len(a) != len(b) do return false
+	return a == b
+}
+
+// Computes a minimal line edit script and grouped diff hunks between `old_lines`
+// and `new_lines` using Myers' shortest edit script algorithm inside `arena`.
+diff_lines :: proc "contextless" (
+	arena:         ^memory.Arena,
+	old_lines:     []string,
+	new_lines:     []string,
+	context_lines: int = 3,
+	max_edits:     int = 4096,
+) -> Result {
+	if arena == nil do return Result{ok = false}
+	n_all := len(old_lines)
+	m_all := len(new_lines)
+
+	// Hash lines once so equality checks reject mismatches in O(1).
+	old_h, ok_oh := memory.arena_allocate_slice(arena, u64, n_all)
+	new_h, ok_nh := memory.arena_allocate_slice(arena, u64, m_all)
+	if !ok_oh || !ok_nh do return Result{ok = false}
+	for i in 0 ..< n_all do old_h[i] = hash.fnv1a_64_string(old_lines[i])
+	for j in 0 ..< m_all do new_h[j] = hash.fnv1a_64_string(new_lines[j])
+
+	// Trim identical prefix and suffix.
+	prefix := 0
+	for prefix < n_all && prefix < m_all && lines_equal(old_lines[prefix], old_h[prefix], new_lines[prefix], new_h[prefix]) {
+		prefix += 1
+	}
+	suffix := 0
+	for suffix < (n_all - prefix) && suffix < (m_all - prefix) &&
+		lines_equal(old_lines[n_all - 1 - suffix], old_h[n_all - 1 - suffix], new_lines[m_all - 1 - suffix], new_h[m_all - 1 - suffix]) {
+		suffix += 1
+	}
+
+	n := n_all - prefix - suffix
+	m := m_all - prefix - suffix
+	max_d := n + m
+	if max_d > max_edits do max_d = max_edits
+
+	// Allocate output edits worst-case `n_all + m_all`.
+	edits, ok_ed := memory.arena_allocate_slice(arena, Edit, n_all + m_all)
+	if !ok_ed do return Result{ok = false}
+	edit_len := 0
+
+	// Emit common prefix.
+	for i in 0 ..< prefix {
+		edits[edit_len] = Edit{kind = .Equal, old_index = i, new_index = i, line = old_lines[i]}
+		edit_len += 1
+	}
+
+	// Run Myers on the trimmed middle `[prefix .. prefix+n)` vs `[prefix .. prefix+m)`.
+	if n == 0 {
+		for j in 0 ..< m {
+			edits[edit_len] = Edit{kind = .Insert, old_index = -1, new_index = prefix + j, line = new_lines[prefix + j]}
+			edit_len += 1
+		}
+	} else if m == 0 {
+		for i in 0 ..< n {
+			edits[edit_len] = Edit{kind = .Delete, old_index = prefix + i, new_index = -1, line = old_lines[prefix + i]}
+			edit_len += 1
+		}
+	} else {
+		// Store Myers V snapshots in a scratch region of the arena.
+		mark := memory.arena_mark(arena)
+		offset := max_d
+		v_width := 2 * max_d + 1
+		v, ok_v := memory.arena_allocate_slice(arena, int, v_width)
+		// Trace holds `(d + 1)` snapshots of only `[-d..d]` -> total `(max_d + 1)^2` ints.
+		// To keep arena usage bounded, store each d's slice compactly.
+		trace_cap := (max_d + 1) * (max_d + 1)
+		trace, ok_t := memory.arena_allocate_slice(arena, int, trace_cap)
+		if !ok_v || !ok_t {
+			memory.arena_reset(arena, mark)
+			// Fallback: delete all old middle, insert all new middle.
+			for i in 0 ..< n {
+				edits[edit_len] = Edit{kind = .Delete, old_index = prefix + i, new_index = -1, line = old_lines[prefix + i]}
+				edit_len += 1
+			}
+			for j in 0 ..< m {
+				edits[edit_len] = Edit{kind = .Insert, old_index = -1, new_index = prefix + j, line = new_lines[prefix + j]}
+				edit_len += 1
+			}
+		} else {
+			found_d := -1
+			for d := 0; d <= max_d; d += 1 {
+				// Save compact snapshot for step d at base `d * d` with length `2*d + 1`?
+				// Actually sum_{i=0}^{d-1} (2i+1) = d^2! Exact triangular packing!
+				base_d := d * d
+				for k := -d; k <= d; k += 2 {
+					x := 0
+					if k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1]) {
+						x = v[offset + k + 1]
+					} else {
+						x = v[offset + k - 1] + 1
+					}
+					y := x - k
+					for x < n && y < m && lines_equal(old_lines[prefix + x], old_h[prefix + x], new_lines[prefix + y], new_h[prefix + y]) {
+						x += 1
+						y += 1
+					}
+					v[offset + k] = x
+					trace[base_d + (k + d)] = x
+					if x >= n && y >= m {
+						found_d = d
+						break
+					}
+				}
+				if found_d >= 0 do break
+			}
+
+			if found_d < 0 {
+				// Exceeded `max_d`: graceful linear fallback.
+				for i in 0 ..< n {
+					edits[edit_len] = Edit{kind = .Delete, old_index = prefix + i, new_index = -1, line = old_lines[prefix + i]}
+					edit_len += 1
+				}
+				for j in 0 ..< m {
+					edits[edit_len] = Edit{kind = .Insert, old_index = -1, new_index = prefix + j, line = new_lines[prefix + j]}
+					edit_len += 1
+				}
+			} else {
+				// Backtrack from (n, m) to (0, 0) collecting reverse edits into temporary slice.
+				rev, ok_r := memory.arena_allocate_slice(arena, Edit, n + m)
+				if ok_r {
+					rev_len := 0
+					x := n
+					y := m
+					for d := found_d; d > 0; d -= 1 {
+						k := x - y
+						prev_base := (d - 1) * (d - 1)
+						prev_k := 0
+						if k == -d {
+							prev_k = k + 1
+						} else if k == d {
+							prev_k = k - 1
+						} else {
+							v_left := trace[prev_base + (k - 1 + (d - 1))]
+							v_up := trace[prev_base + (k + 1 + (d - 1))]
+							if v_left < v_up {
+								prev_k = k + 1
+							} else {
+								prev_k = k - 1
+							}
+						}
+						prev_x := trace[prev_base + (prev_k + (d - 1))]
+						prev_y := prev_x - prev_k
+
+						// Diagonal snake of equal lines.
+						for x > prev_x && y > prev_y {
+							x -= 1
+							y -= 1
+							rev[rev_len] = Edit{kind = .Equal, old_index = prefix + x, new_index = prefix + y, line = old_lines[prefix + x]}
+							rev_len += 1
+						}
+						if x == prev_x {
+							y -= 1
+							rev[rev_len] = Edit{kind = .Insert, old_index = -1, new_index = prefix + y, line = new_lines[prefix + y]}
+							rev_len += 1
+						} else {
+							x -= 1
+							rev[rev_len] = Edit{kind = .Delete, old_index = prefix + x, new_index = -1, line = old_lines[prefix + x]}
+							rev_len += 1
+						}
+					}
+					// Remaining initial d=0 snake.
+					for x > 0 && y > 0 {
+						x -= 1
+						y -= 1
+						rev[rev_len] = Edit{kind = .Equal, old_index = prefix + x, new_index = prefix + y, line = old_lines[prefix + x]}
+						rev_len += 1
+					}
+					// Reverse into `edits`.
+					for i := rev_len - 1; i >= 0; i -= 1 {
+						edits[edit_len] = rev[i]
+						edit_len += 1
+					}
+				}
+			}
+			memory.arena_reset(arena, mark)
+		}
+	}
+
+	// Emit common suffix.
+	for s in 0 ..< suffix {
+		oi := n_all - suffix + s
+		ni := m_all - suffix + s
+		edits[edit_len] = Edit{kind = .Equal, old_index = oi, new_index = ni, line = old_lines[oi]}
+		edit_len += 1
+	}
+
+	final_edits := edits[:edit_len]
+	added := 0
+	deleted := 0
+	equal := 0
+	for e in final_edits {
+		switch e.kind {
+		case .Equal:  equal += 1
+		case .Insert: added += 1
+		case .Delete: deleted += 1
+		}
+	}
+
+	// Group non-equal edits into unified hunks with `context_lines`.
+	ctx := context_lines if context_lines >= 0 else 0
+	// First pass: count hunks.
+	hunk_count := 0
+	i := 0
+	for i < len(final_edits) {
+		if final_edits[i].kind == .Equal {
+			i += 1
+			continue
+		}
+		hunk_count += 1
+		// Advance past edits separated by <= 2*ctx equal lines.
+		for i < len(final_edits) {
+			if final_edits[i].kind != .Equal {
+				i += 1
+				continue
+			}
+			eq_run := 0
+			for i + eq_run < len(final_edits) && final_edits[i + eq_run].kind == .Equal {
+				eq_run += 1
+			}
+			if i + eq_run >= len(final_edits) || eq_run > 2 * ctx {
+				i += eq_run
+				break
+			}
+			i += eq_run
+		}
+	}
+
+	hunks, ok_h := memory.arena_allocate_slice(arena, Hunk, hunk_count)
+	if !ok_h do return Result{edits = final_edits, added = added, deleted = deleted, equal = equal, ok = true}
+
+	hi := 0
+	i = 0
+	for i < len(final_edits) && hi < hunk_count {
+		if final_edits[i].kind == .Equal {
+			i += 1
+			continue
+		}
+		start := i - ctx
+		if start < 0 do start = 0
+		end := i
+		for end < len(final_edits) {
+			if final_edits[end].kind != .Equal {
+				end += 1
+				continue
+			}
+			eq_run := 0
+			for end + eq_run < len(final_edits) && final_edits[end + eq_run].kind == .Equal {
+				eq_run += 1
+			}
+			if end + eq_run >= len(final_edits) || eq_run > 2 * ctx {
+				tail := ctx if eq_run > ctx else eq_run
+				end += tail
+				i = end
+				break
+			}
+			end += eq_run
+		}
+		if end >= len(final_edits) {
+			i = len(final_edits)
+		}
+
+		// Compute old_start/new_start and counts for `[start, end)`.
+		old_s := -1
+		new_s := -1
+		old_c := 0
+		new_c := 0
+		for k in start ..< end {
+			e := final_edits[k]
+			if e.kind == .Equal || e.kind == .Delete {
+				if old_s < 0 do old_s = e.old_index
+				old_c += 1
+			}
+			if e.kind == .Equal || e.kind == .Insert {
+				if new_s < 0 do new_s = e.new_index
+				new_c += 1
+			}
+		}
+		if old_s < 0 do old_s = 0
+		if new_s < 0 do new_s = 0
+		hunks[hi] = Hunk{
+			old_start  = old_s,
+			old_count  = old_c,
+			new_start  = new_s,
+			new_count  = new_c,
+			edit_start = start,
+			edit_count = end - start,
+		}
+		hi += 1
+	}
+
+	return Result{
+		edits   = final_edits,
+		hunks   = hunks[:hi],
+		added   = added,
+		deleted = deleted,
+		equal   = equal,
+		ok      = true,
+	}
+}

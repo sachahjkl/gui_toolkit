@@ -1,0 +1,214 @@
+module ui
+
+// Dockable split containers (`dock_split`) and draggable/closable pane tabs
+// (`pane_tabs`) with live horizontal reorder and dirty-indicator dots.
+
+import "gt:base"
+import "gt:font"
+import "gt:render"
+
+Pane_Tab :: struct {
+	id:       u64,
+	title:    string,
+	closable: bool,
+	dirty:    bool,
+}
+
+Pane_Tabs_State :: struct {
+	dragging_index: int, // -1 when idle
+	drag_start_x:   f32,
+	drag_active:    bool,
+}
+
+Pane_Tabs_Result :: struct {
+	active_changed: bool,
+	closed_index:   int, // -1 if none closed
+	reordered:      bool,
+	moved_from:     int,
+	moved_to:       int,
+}
+
+pane_tabs_state_init :: proc "contextless" (ps: ^Pane_Tabs_State) {
+	if ps == nil do return
+	ps^ = Pane_Tabs_State{dragging_index = -1}
+}
+
+// Renders a tab bar supporting closable tabs, dirty markers, and drag-to-reorder.
+pane_tabs :: proc "contextless" (
+	s:            ^State,
+	id_key:       string,
+	tabs_list:    []Pane_Tab,
+	active_index: ^int,
+	ps:           ^Pane_Tabs_State = nil,
+) -> Pane_Tabs_Result {
+	res := Pane_Tabs_Result{closed_index = -1, moved_from = -1, moved_to = -1}
+	if s == nil || active_index == nil || len(tabs_list) == 0 do return res
+
+	_ = base.id_push_str(&s.ids, id_key)
+	defer base.id_pop(&s.ids)
+
+	fs := font_size(s)
+	lh := font.font_line_height(s.font_sys, fs)
+	bar_h := lh + 16.0
+	parent := current_container(s)
+	w := parent.content_rect.width if parent != nil else s.viewport.width
+	r := layout_alloc(s, w, bar_h)
+
+	if s.draw_list != nil {
+		render.draw_fill_rect(s.draw_list, r, s.theme.well)
+		render.draw_fill_rect(s.draw_list, base.Rect{x = r.x, y = r.y + r.height - 1.0, width = r.width, height = 1.0}, s.theme.border)
+	}
+
+	if active_index^ < 0 do active_index^ = 0
+	if active_index^ >= len(tabs_list) do active_index^ = len(tabs_list) - 1
+
+	drag_wid := base.id_hash_str(&s.ids, "__tab_drag")
+	x := r.x + 2.0
+	tab_x0: [32]f32
+	tab_x1: [32]f32
+	tracked_n := len(tabs_list) if len(tabs_list) <= 32 else 32
+
+	for i in 0 ..< len(tabs_list) {
+		tab := tabs_list[i]
+		tw, _ := font.font_measure_text(s.font_sys, tab.title, fs)
+		extra := f32(22.0)
+		if tab.closable do extra += 18.0
+		if tab.dirty do extra += 10.0
+		tab_w := tw + extra
+		if tab_w < 64.0 do tab_w = 64.0
+		tab_r := base.Rect{x = x, y = r.y + 2.0, width = tab_w, height = r.height - 2.0}
+		if i < tracked_n {
+			tab_x0[i] = tab_r.x
+			tab_x1[i] = tab_r.x + tab_r.width
+		}
+
+		close_r := base.Rect{x = tab_r.x + tab_r.width - 20.0, y = tab_r.y + (tab_r.height - 16.0) * 0.5, width = 16.0, height = 16.0}
+		close_hov := tab.closable && base.rect_contains(close_r, s.mouse_pos)
+		hovered := base.rect_contains(tab_r, s.mouse_pos)
+
+		if close_hov && s.mouse_pressed && s.mouse_button == .Left {
+			res.closed_index = i
+		} else if hovered && s.mouse_pressed && s.mouse_button == .Left {
+			if active_index^ != i {
+				active_index^ = i
+				res.active_changed = true
+			}
+			if ps != nil {
+				ps.dragging_index = i
+				ps.drag_start_x = s.mouse_pos.x
+				ps.drag_active = false
+				s.active_id = drag_wid
+			}
+		}
+
+		is_sel := active_index^ == i
+		is_dragged := ps != nil && ps.drag_active && ps.dragging_index == i
+		if s.draw_list != nil {
+			bg := s.theme.surface_raised if is_dragged else (s.theme.surface if is_sel else (s.theme.surface_raised if hovered else s.theme.well))
+			if is_sel || hovered || is_dragged {
+				render.draw_rounded_rect(s.draw_list, tab_r, s.theme.radius_sm, bg)
+			}
+			if is_sel {
+				render.draw_fill_rect(s.draw_list, base.Rect{x = tab_r.x + 3.0, y = tab_r.y + tab_r.height - 2.5, width = tab_r.width - 6.0, height = 2.5}, s.theme.accent)
+			}
+			tx := tab_r.x + 10.0
+			ty := tab_r.y + (tab_r.height - lh) * 0.5
+			if tab.dirty {
+				render.draw_circle(s.draw_list, base.Vec2{x = tx + 3.0, y = tab_r.y + tab_r.height * 0.5}, 3.0, s.theme.warn)
+				tx += 10.0
+			}
+			ink := s.theme.text if is_sel else s.theme.text_weak
+			render.draw_text(s.draw_list, tx, ty, tab.title, fs, ink)
+			if tab.closable {
+				if close_hov {
+					render.draw_rounded_rect(s.draw_list, close_r, 3.0, s.theme.surface_raised)
+				}
+				cink := s.theme.danger if close_hov else s.theme.text_faint
+				render.draw_text(s.draw_list, close_r.x + 4.0, close_r.y + (close_r.height - lh) * 0.5, "x", fs, cink)
+			}
+		}
+		x += tab_w + 3.0
+	}
+
+	// Live horizontal tab reordering while dragging across sibling tab midpoints.
+	if ps != nil && ps.dragging_index >= 0 && ps.dragging_index < tracked_n {
+		if s.mouse_down && s.active_id == drag_wid {
+			dx := s.mouse_pos.x - ps.drag_start_x
+			if dx > 6.0 || dx < -6.0 {
+				ps.drag_active = true
+			}
+			if ps.drag_active {
+				cur := ps.dragging_index
+				target := cur
+				for i in 0 ..< tracked_n {
+					mid := 0.5 * (tab_x0[i] + tab_x1[i])
+					if cur < i && s.mouse_pos.x > mid {
+						target = i
+					} else if cur > i && s.mouse_pos.x < mid {
+						target = i
+						break
+					}
+				}
+				if target != cur {
+					moved := tabs_list[cur]
+					if cur < target {
+						for k := cur; k < target; k += 1 do tabs_list[k] = tabs_list[k + 1]
+					} else {
+						for k := cur; k > target; k -= 1 do tabs_list[k] = tabs_list[k - 1]
+					}
+					tabs_list[target] = moved
+					if active_index^ == cur {
+						active_index^ = target
+					}
+					res.reordered = true
+					res.moved_from = cur
+					res.moved_to = target
+					ps.dragging_index = target
+					ps.drag_start_x = s.mouse_pos.x
+					s.want_redraw = true
+				}
+			}
+		} else {
+			ps.dragging_index = -1
+			ps.drag_active = false
+		}
+	}
+
+	return res
+}
+
+// ============================================================================
+// Dock Split (Persistent Ratio + Orientation Wrapper Over `split_pane`)
+// ============================================================================
+
+Dock_Split :: struct {
+	horizontal: bool,
+	ratio:      f32,
+	min_ratio:  f32,
+	max_ratio:  f32,
+}
+
+dock_split_make :: proc "contextless" (horizontal: bool = true, ratio: f32 = 0.5, min_ratio: f32 = 0.15, max_ratio: f32 = 0.85) -> Dock_Split {
+	return Dock_Split{
+		horizontal = horizontal,
+		ratio      = ratio,
+		min_ratio  = min_ratio,
+		max_ratio  = max_ratio,
+	}
+}
+
+dock_split_begin :: proc "contextless" (s: ^State, id_key: string, dock: ^Dock_Split, height: f32 = 260.0) -> bool {
+	if s == nil || dock == nil do return false
+	if dock.min_ratio <= 0.0 do dock.min_ratio = 0.15
+	if dock.max_ratio <= dock.min_ratio do dock.max_ratio = 0.85
+	if dock.ratio <= 0.0 do dock.ratio = 0.5
+	return split_pane_begin(s, id_key, dock.horizontal, &dock.ratio, height, dock.min_ratio, dock.max_ratio)
+}
+
+dock_split_second :: proc "contextless" (s: ^State) {
+	split_pane_second(s)
+}
+
+dock_split_end :: proc "contextless" (s: ^State) {
+	split_pane_end(s)
+}

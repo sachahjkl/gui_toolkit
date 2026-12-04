@@ -1,6 +1,6 @@
 # Pure-Formula Rewrite (`src_fm/`)
 
-Wave 1 starts the pure-Formula rewrite of `gui_toolkit` beside the existing Odin tree (`src/`) so both stacks can be benchmarked side by side until migration completes. The rewrite deletes redundant infrastructure layers by building directly on the Formula standard library, keeps zero global UI state, never blocks the UI thread, and compiles without C, Rust, or Zig toolchains.
+Waves 1 and 2 implement the pure-Formula rewrite of `gui_toolkit` beside the existing Odin tree (`src/`) so both stacks can be benchmarked side by side until migration completes. The rewrite deletes redundant infrastructure layers by building directly on the Formula standard library, keeps zero global UI state, never blocks the UI thread, and compiles without C, Rust, or Zig toolchains.
 
 ## Layered Module Graph
 
@@ -9,23 +9,43 @@ Wave 1 starts the pure-Formula rewrite of `gui_toolkit` beside the existing Odin
 ```
 gt:base  ──►  gt:tasks
    │             │
+   ├──► gt:undo
+   ├──► gt:shortcuts
+   ├──► gt:diff
+   ├──► gt:syntax
+   ├──► gt:fsx ──► gt:config
    ├──► gt:platform
    ├──► gt:font
    │       │
    └──► gt:render
            │
-        gt:ui
+        gt:ui  (imports undo, syntax, fsx, tasks)
            │
-        gt:host
+           ├──► gt:markdown
+           ├──► gt:prefs_page (imports config, shortcuts)
+           └──► gt:host
 ```
 
-- **`gt:base`**: `Vec2`, `Rect`, `Color` (sRGB/RGBA8 + linear WCAG AA contrast and `selection_ink` via `formula:color`), hierarchical FNV-1a/Wyhash `Id_Stack` (`"Visible###id"` splitting), input events and fixed `Event_Ring`, easing curves (`cubic_bezier`, `Tween`).
+### Wave 1 Core (7 modules)
+
+- **`gt:base`**: `Vec2`, `Rect`, `Color` (sRGB/RGBA8 + linear WCAG AA contrast and `selection_ink` via `formula:color`), hierarchical FNV-1a/Wyhash `Id_Stack` (`"Visible###id"` splitting), full keyboard/mouse input events and fixed `Event_Ring`, easing curves (`cubic_bezier`, `Tween`).
 - **`gt:tasks`**: Non-blocking background worker pool over `formula:threads` and `formula:sync` with per-channel atomic serials so stale task answers drop automatically on the UI thread.
 - **`gt:platform`**: Unified window and event contract with three backends: deterministic zero-window `Headless` (clock + synthetic event injection), raw Linux X11 over `AF_UNIX` (`formula:linux`, zero Xlib, zero libc), and native Windows Win32 (`formula:windows`, `user32.dll`/`gdi32.dll`, zero MSVC).
 - **`gt:font`**: TrueType/OpenType glyph rasterizer and fixed-memory LRU alpha glyph atlas over `formula:font`, with an embedded 5x7 ASCII bitmap fallback so headless tests need zero disk I/O.
-- **`gt:render`**: Immediate-mode 2D draw command list (`Fill_Rect`, `Rounded_Rect`, `Border_Rect`, `Text_Run`, `Clip_Push`/`Clip_Pop`, `Image_Blit`, `Line`, `Circle`) and a fast clipped software framebuffer rasterizer (`0x00RRGGBB` / `BGRA8` native to X11 `PutImage` and Win32 `StretchDIBits`, plus `RGBA8` export) using 64-bit paired span fills and analytic SDF anti-aliasing.
-- **`gt:ui`**: Zero-global immediate-mode layout engine (`State` owned per window), O(1) hash-keyed persistent widget state, layout containers (`row`, `column`, `grid`, `scroll_area`, `split_pane`, `spacer`), theme presets (`Dark`, `Light`, `Ember`, `Paper` with verified WCAG AA >= 4.5:1 `selection_ink`), interactive widgets (`label`, `button`, `line_edit`, `checkbox`, `toggle`, `slider`, `progress_bar`, `tabs`, `virtual_list`, `tree_view` with O(depth) sticky parents, `dropdown`, `modal`), and `command_palette` with `fuzzy_score` and `Frecency`.
+- **`gt:render`**: Immediate-mode 2D draw command list (`Fill_Rect`, `Rounded_Rect`, `Border_Rect`, `Text_Run`, `Clip_Push`/`Clip_Pop`, `Image_Blit`, `Line`, `Circle`) and a fast clipped software framebuffer rasterizer (`0x00RRGGBB` / `BGRA8` native to X11 `PutImage` and Win32 `StretchDIBits`, plus `RGBA8` export). Wave 2 adds 4x unrolled 64-bit opaque span fills, hoisted SWAR 4x unrolled alpha blends, horizontal straight-band SDF splits for rounded rects/borders, division-free opaque glyph blits, and early empty-clip rejection.
+- **`gt:ui`**: Zero-global immediate-mode layout engine (`State` owned per window), O(1) hash-keyed persistent widget state, layout containers (`row`, `column`, `grid`, `scroll_area`, `split_pane`, `dock_split`, `spacer`), theme presets (`Dark`, `Light`, `Ember`, `Paper` with verified WCAG AA >= 4.5:1 `selection_ink`), interactive widgets (`label`, `button`, `line_edit`, `checkbox`, `toggle`, `slider`, `progress_bar`, `tabs`, `pane_tabs`, `virtual_list`, `tree_view` with O(depth) sticky parents, `dropdown`, `modal`, `popover`, `context_menu`, `toast_host`, `data_table` for 100k+ rows with `formula:sort.pdq_sort`/resize/multi-select/rubber-band, `text_area` with line numbers/`gt:undo`/`gt:syntax`, `file_browser` with async `gt:fsx` via `gt:tasks`, and `command_palette` with `fuzzy_score` and `Frecency`).
 - **`gt:host`**: Application host lifecycle (`Shared`, `Host`, `host_open`, `host_close`, `host_frame`, `hosts_wait`) matching `examples/hello/main.odin`.
+
+### Wave 2 Shared App-Ready Layer (8 modules)
+
+- **`gt:undo`**: Bounded command/snapshot undo-redo stack with nested transaction grouping, time-window coalescing, payload compaction, and savepoint dirty-state tracking.
+- **`gt:shortcuts`**: Keyboard chord parser (`Ctrl+Shift+P`, `Alt+Left`, `F1..F12`), scoped command registry (`.Global`, `.Window`, `.Widget` precedence), conflict detection, and canonical chord formatting.
+- **`gt:fsx`**: Safe filesystem helpers built on `formula:os`, `formula:path`, `formula:glob`, `formula:sort`, and `gt:tasks`: atomic `temp + rename` document writes preserving Linux permissions, sorted directory listings (`pdq_sort`/`hodgepodge_sort`), recursive glob walks, non-blocking async task submissions, and human byte-size formatting.
+- **`gt:config`**: Typed JSON preference store built on `formula:json`, `gt:fsx`, and `gt:tasks` with schema defaults, dirty flag, zero-reallocation `io.Slice_Writer` serialization, atomic writes, and async non-blocking save helper.
+- **`gt:diff`**: Arena-backed Myers `O((N+M)D)` line diff with FNV-1a line hashing, common prefix/suffix trimming, `.Equal`/`.Insert`/`.Delete` edit script, and unified hunk grouping.
+- **`gt:syntax`**: Single-pass incremental line-by-line tokenizer (`Formula`, `Odin`, `C`, `Markdown`, `JSON`, `Lex`, `Shell`) emitting compact `Span { start, length, kind }` arrays with dark/light palettes and multi-line block-comment/raw-string state.
+- **`gt:markdown`**: Pure-Formula CommonMark-subset block and inline parser plus `gt:ui` renderer (headings, paragraphs, fenced code blocks with `gt:syntax`, lists, blockquotes, pipe tables, horizontal rules, bold/italic/code/links) with zero external C/Rust dependencies.
+- **`gt:prefs_page`**: Reusable Settings/Preferences page (`Theme` switcher, font size, density, `gt:shortcuts` keybindings sheet with conflict detection, and a 120-sample Diagnostics frame-time ring sparkline).
 
 ## Mapping the 85 Odin Packages
 
@@ -65,9 +85,9 @@ gt:base  ──►  gt:tasks
 | `ui`, `undo`, `notices`, `crash_bar` (core) | `gt:ui` | Zero-global immediate layout, themes, widgets, virtual list, sticky tree, palette |
 | `host` | `gt:host` | Window + UI state + renderer + shared resources |
 
-### Deferred to Later Waves (52 specialized / app-domain packages)
+### Deferred to Later Waves (49 specialized / app-domain packages)
 
-Media and document codecs (`gif`, `exif`, `h264`, `mux`, `pdf`, `svg`, `qr`, `ocr`, `image`, `pictures`, `capture`, `film`, `ink`, `marks`), rich content (`markdown`, `mermaid`, `syntax`, `flowgraph`, `lucide`, `i18n`), terminal and scripting (`pty`, `vt`, `term`, `terminal`, `js`, `plugins`, `plugin_api`, `rpc`, `cdp`, `devtools`, `debug`), desktop integration and distribution (`desktop`, `file_request`, `filesearch`, `location`, `prefs_page`, `secrets`, `setup`, `shell_thumbnail`, `console_launcher`, `crash`, `instance`, `licence`, `remote`, `update`, `changelog`, `release`, `site`, `toolbox`). These port incrementally onto the Wave 1 core without bloating core GUI startup or binary size.
+Media and document codecs (`gif`, `exif`, `h264`, `mux`, `pdf`, `svg`, `qr`, `ocr`, `image`, `pictures`, `capture`, `film`, `ink`, `marks`), rich content (`mermaid`, `flowgraph`, `lucide`, `i18n`), terminal and scripting (`pty`, `vt`, `term`, `terminal`, `js`, `plugins`, `plugin_api`, `rpc`, `cdp`, `devtools`, `debug`), desktop integration and distribution (`desktop`, `file_request`, `filesearch`, `location`, `secrets`, `setup`, `shell_thumbnail`, `console_launcher`, `crash`, `instance`, `licence`, `remote`, `update`, `changelog`, `release`, `site`, `toolbox`). Wave 2 ported `undo`, `shortcuts`, `config`, `fsx`, `diff`, `syntax`, `markdown`, and `prefs_page` onto the Wave 1 core.
 
 ## Refused Designs
 

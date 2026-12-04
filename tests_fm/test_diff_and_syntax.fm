@@ -1,0 +1,105 @@
+module test_diff_and_syntax
+
+import "formula:memory"
+import "gt:diff"
+import "gt:syntax"
+
+// run: test_myers_diff_and_hunks() == 1
+test_myers_diff_and_hunks :: proc() -> int {
+	backing: [131072]u8
+	arena := memory.arena_make(backing[:])
+
+	// 1. Identical inputs -> 0 hunks, all Equal.
+	same_a := [3]string{"alpha", "beta", "gamma"}
+	r_same := diff.diff_lines(&arena, same_a[:], same_a[:], 2)
+	if !r_same.ok || r_same.added != 0 || r_same.deleted != 0 || r_same.equal != 3 || len(r_same.hunks) != 0 do return 0
+
+	// 2. Mixed insert + delete + equal lines with common prefix and suffix.
+	old_txt := "line1\nline2\nold_a\nline4\nline5\nline6\nline7\nold_b\nend"
+	new_txt := "line1\nline2\nnew_a1\nnew_a2\nline4\nline5\nline6\nline7\nend"
+	old_l, ok1 := diff.split_lines(&arena, old_txt)
+	new_l, ok2 := diff.split_lines(&arena, new_txt)
+	if !ok1 || !ok2 do return 0
+
+	res := diff.diff_lines(&arena, old_l, new_l, 1)
+	if !res.ok do return 0
+	if res.added != 2 || res.deleted != 2 || res.equal != 7 do return 0
+	// Two edits separated by 4 equal lines with context=1 -> 2 distinct hunks!
+	if len(res.hunks) != 2 do return 0
+
+	// Reconstructing new lines from Equal + Insert edits must match `new_l` exactly.
+	ni := 0
+	for e in res.edits {
+		if e.kind == .Equal || e.kind == .Insert {
+			if ni >= len(new_l) || e.line != new_l[ni] do return 0
+			ni += 1
+		}
+	}
+	if ni != len(new_l) do return 0
+	return 1
+}
+
+@(private)
+has_token_kind :: proc "contextless" (spans: []syntax.Span, kind: syntax.Token_Kind) -> bool {
+	for sp in spans {
+		if sp.kind == kind do return true
+	}
+	return false
+}
+
+// run: test_syntax_languages_and_multiline_state() == 1
+test_syntax_languages_and_multiline_state :: proc() -> int {
+	spans: [64]syntax.Span
+
+	if syntax.language_from_path("editor.fm") != .Formula do return 0
+	if syntax.language_from_path("main.odin") != .Odin do return 0
+	if syntax.language_from_path("core.c") != .C do return 0
+	if syntax.language_from_path("README.md") != .Markdown do return 0
+	if syntax.language_from_path("prefs.json") != .Json do return 0
+	if syntax.language_from_path("rules.lex") != .Lex do return 0
+	if syntax.language_from_path("build.sh") != .Shell do return 0
+
+	// 1. Formula single line + nested block comments.
+	st: syntax.Line_State
+	n1 := syntax.tokenize_line(.Formula, `main :: proc(x: int) -> bool { return foo("hi", 42) } // ok`, &st, spans[:])
+	if n1 == 0 do return 0
+	if !has_token_kind(spans[:n1], .Keyword) || !has_token_kind(spans[:n1], .Type) do return 0
+	if !has_token_kind(spans[:n1], .String) || !has_token_kind(spans[:n1], .Number) do return 0
+	if !has_token_kind(spans[:n1], .Function) || !has_token_kind(spans[:n1], .Comment) do return 0
+
+	// Multi-line nested block comment in Formula (`/* outer /* inner */` stays open!).
+	_ = syntax.tokenize_line(.Formula, "/* outer /* inner */", &st, spans[:])
+	if st.comment_depth != 1 do return 0
+	n_cont := syntax.tokenize_line(.Formula, "still comment */ return 0", &st, spans[:])
+	if st.comment_depth != 0 || !has_token_kind(spans[:n_cont], .Comment) || !has_token_kind(spans[:n_cont], .Keyword) do return 0
+
+	// 2. JSON keys vs string values vs numbers vs booleans.
+	st_j: syntax.Line_State
+	nj := syntax.tokenize_line(.Json, `{"theme": "Dark", "size": 14, "ok": true}`, &st_j, spans[:])
+	if !has_token_kind(spans[:nj], .Key) || !has_token_kind(spans[:nj], .String) do return 0
+	if !has_token_kind(spans[:nj], .Number) || !has_token_kind(spans[:nj], .Keyword) do return 0
+
+	// 3. C preprocessor directive + Shell variable + Lex keyword + Markdown heading.
+	st_c: syntax.Line_State
+	nc := syntax.tokenize_line(.C, "#include <stdio.h>", &st_c, spans[:])
+	if !has_token_kind(spans[:nc], .Directive) do return 0
+
+	st_sh: syntax.Line_State
+	nsh := syntax.tokenize_line(.Shell, "if [ -f $HOME/a ]; then # check", &st_sh, spans[:])
+	if !has_token_kind(spans[:nsh], .Keyword) || !has_token_kind(spans[:nsh], .Key) || !has_token_kind(spans[:nsh], .Comment) do return 0
+
+	st_lx: syntax.Line_State
+	nlx := syntax.tokenize_line(.Lex, "rule ident [a-z]+ # match", &st_lx, spans[:])
+	if !has_token_kind(spans[:nlx], .Keyword) || !has_token_kind(spans[:nlx], .Comment) do return 0
+
+	st_md: syntax.Line_State
+	nmd := syntax.tokenize_line(.Markdown, "## Section", &st_md, spans[:])
+	if !has_token_kind(spans[:nmd], .Heading) do return 0
+
+	// Palettes provide distinct colors for dark & light themes.
+	p_dark := syntax.palette_default(true)
+	p_light := syntax.palette_default(false)
+	if syntax.token_color(&p_dark, .Plain) == syntax.token_color(&p_light, .Plain) do return 0
+
+	return 1
+}

@@ -1,0 +1,104 @@
+module test_undo_and_shortcuts
+
+import "gt:base"
+import "gt:shortcuts"
+import "gt:undo"
+
+// run: test_undo_grouping_coalesce_savepoint() == 1
+test_undo_grouping_coalesce_savepoint :: proc() -> int {
+	slab: [4096]u8
+	st: undo.Stack
+	undo.stack_init(&st, slab[:], 64, 500)
+
+	if undo.stack_is_dirty(&st) || undo.stack_can_undo(&st) || undo.stack_can_redo(&st) do return 0
+
+	// 1. Push with coalescing inside 500 ms window.
+	if !undo.stack_push_string(&st, 1, "a", "ab", 1, 2, 7, 1000) do return 0
+	if !undo.stack_push_string(&st, 1, "ab", "abc", 2, 3, 7, 1200) do return 0
+	if st.count != 1 || !undo.stack_is_dirty(&st) do return 0
+
+	// Savepoint prevents coalescing across saved boundary.
+	undo.stack_mark_saved(&st)
+	if undo.stack_is_dirty(&st) do return 0
+	if !undo.stack_push_string(&st, 1, "abc", "abcd", 3, 4, 7, 1250) do return 0
+	if st.count != 2 || !undo.stack_is_dirty(&st) do return 0
+
+	// Undo once lands back on savepoint -> clean!
+	step1 := undo.stack_undo_step(&st)
+	if !step1.ok || transmute(string)step1.before != "abc" || undo.stack_is_dirty(&st) do return 0
+
+	// Redo restores "abcd" and dirty again.
+	r1 := undo.stack_redo_step(&st)
+	if !r1.ok || transmute(string)r1.after != "abcd" || !undo.stack_is_dirty(&st) do return 0
+
+	// 2. Transaction group: two edits undo and redo atomically.
+	undo.stack_begin_group(&st)
+	if !undo.stack_push_string(&st, 2, "x1", "y1") do return 0
+	if !undo.stack_push_string(&st, 2, "x2", "y2") do return 0
+	undo.stack_end_group(&st)
+
+	g_u1 := undo.stack_undo_step(&st)
+	if !g_u1.ok || !g_u1.more_in_group || transmute(string)g_u1.before != "x2" do return 0
+	g_u2 := undo.stack_undo_step(&st)
+	if !g_u2.ok || g_u2.more_in_group || transmute(string)g_u2.before != "x1" do return 0
+
+	g_r1 := undo.stack_redo_step(&st)
+	if !g_r1.ok || !g_r1.more_in_group || transmute(string)g_r1.after != "y1" do return 0
+	g_r2 := undo.stack_redo_step(&st)
+	if !g_r2.ok || g_r2.more_in_group || transmute(string)g_r2.after != "y2" do return 0
+
+	// 3. Bounded eviction under tiny capacity.
+	small_slab: [64]u8
+	bounded: undo.Stack
+	undo.stack_init(&bounded, small_slab[:], 3, 0)
+	for i in 0 ..< 8 {
+		if !undo.stack_push_string(&bounded, 1, "old", "new", i64(i), i64(i + 1)) do return 0
+	}
+	if bounded.count > 3 || bounded.cursor != bounded.count do return 0
+	return 1
+}
+
+// run: test_shortcuts_parse_format_scope_conflicts() == 1
+test_shortcuts_parse_format_scope_conflicts :: proc() -> int {
+	// Parse & canonical format checks.
+	c1, ok1 := shortcuts.chord_parse("ctrl+shift+p")
+	if !ok1 || !c1.modifiers.ctrl || !c1.modifiers.shift || c1.key != .P do return 0
+	buf: [64]u8
+	if shortcuts.chord_format(c1, buf[:]) != "Ctrl+Shift+P" do return 0
+
+	c2, ok2 := shortcuts.chord_parse("Alt+Left")
+	if !ok2 || !c2.modifiers.alt || c2.key != .Left do return 0
+	if shortcuts.chord_format(c2, buf[:]) != "Alt+Left" do return 0
+
+	c3, ok3 := shortcuts.chord_parse("F12")
+	if !ok3 || c3.key != .F12 || shortcuts.chord_format(c3, buf[:]) != "F12" do return 0
+
+	_, bad := shortcuts.chord_parse("Ctrl+NotAKey")
+	if bad do return 0
+
+	// Registry scope precedence: .Widget overrides .Window overrides .Global.
+	reg: shortcuts.Registry
+	shortcuts.registry_init(&reg)
+	if !shortcuts.registry_register(&reg, "global.save", "Global Save", "Ctrl+S", .Global) do return 0
+	if !shortcuts.registry_register(&reg, "widget.save", "Widget Save", "Ctrl+S", .Widget) do return 0
+	if !shortcuts.registry_register(&reg, "win.find", "Find", "Ctrl+F", .Window) do return 0
+
+	// Conflict detection catches Global vs Widget clash on Ctrl+S.
+	confs: [8]shortcuts.Conflict
+	nc := shortcuts.registry_find_conflicts(&reg, confs[:])
+	if nc != 1 || confs[0].first_index != 0 || confs[0].second_index != 1 do return 0
+
+	ev_s := base.Input_Event{kind = .Key_Down, key = .S, modifiers = base.Modifiers{ctrl = true}}
+	_, id_w, m_w := shortcuts.registry_match_event(&reg, ev_s, .Widget)
+	if !m_w || id_w != "widget.save" do return 0
+
+	_, id_win, m_win := shortcuts.registry_match_event(&reg, ev_s, .Window)
+	if !m_win || id_win != "global.save" do return 0
+
+	// Rebind clears the conflict.
+	if !shortcuts.registry_rebind(&reg, "widget.save", "Ctrl+Shift+S") do return 0
+	if shortcuts.registry_find_conflicts(&reg, confs[:]) != 0 do return 0
+	if shortcuts.registry_label_for(&reg, "widget.save", buf[:]) != "Ctrl+Shift+S" do return 0
+
+	return 1
+}

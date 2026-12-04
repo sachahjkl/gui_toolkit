@@ -1,0 +1,259 @@
+module test_wave2_widgets
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "gt:base"
+import gt_font "gt:font"
+import "gt:render"
+import "gt:syntax"
+import "gt:tasks"
+import "gt:ui"
+import "gt:undo"
+
+@(private)
+W2_Env :: struct {
+	state:  ^ui.State,
+	fs:     ^gt_font.Font_System,
+	dl:     render.Draw_List,
+	events: base.Event_Ring,
+}
+
+@(private)
+w2_env_init :: proc "contextless" (arena: ^memory.Arena) -> (env: W2_Env, ok: bool) {
+	st, ok1 := memory.arena_allocate(arena, ui.State)
+	fs, ok2 := memory.arena_allocate(arena, gt_font.Font_System)
+	atlas, ok3 := memory.arena_allocate_bytes(arena, 128 * 128, 8)
+	scratch, ok4 := memory.arena_allocate_bytes(arena, 4096, 8)
+	cmds, ok5 := memory.arena_allocate_slice(arena, render.Draw_Command, 1024)
+	txt, ok6 := memory.arena_allocate_bytes(arena, 16384, 8)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 do return W2_Env{}, false
+	ui.state_init(st, .Dark)
+	_ = gt_font.font_init(fs, atlas, 128, 128, scratch)
+	env.state = st
+	env.fs = fs
+	render.draw_list_init(&env.dl, cmds, txt)
+	base.event_ring_clear(&env.events)
+	return env, true
+}
+
+@(private)
+tbl_cell_cb :: proc "contextless" (user_data: rawptr, row: int, col: int, buf: []u8) -> string {
+	keys := (^[]ui.Table_Sort_Key)(user_data)^
+	if row < 0 || row >= len(keys) do return ""
+	arena := memory.arena_make(buf)
+	if col == 0 {
+		a := [1]format.Value{format.value(keys[row].row_index)}
+		if s, ok := format.format_arena(&arena, "R{0}", a[:]); ok do return s
+	} else {
+		a := [1]format.Value{format.value(keys[row].num_key)}
+		if s, ok := format.format_arena(&arena, "{0}", a[:]); ok do return s
+	}
+	return ""
+}
+
+// run: test_data_table_100k_sort_and_selection() == 1
+test_data_table_100k_sort_and_selection :: proc() -> int {
+	backing: [262144]u8
+	arena := memory.arena_make(backing[:])
+	env, ok := w2_env_init(&arena)
+	if !ok do return 0
+
+	N :: 100_000
+	keys_bytes, ok_kb := os.memory_allocate(N * size_of(ui.Table_Sort_Key))
+	if !ok_kb do return 0
+	defer _ = os.memory_free(keys_bytes)
+	keys := ([^]ui.Table_Sort_Key)(raw_data(keys_bytes))[:N]
+	for i in 0 ..< N {
+		keys[i] = ui.Table_Sort_Key{row_index = i, num_key = i64((i * 7919) % 100003)}
+	}
+
+	bits_bytes, ok_bb := os.memory_allocate(((N + 63) / 64) * 8)
+	if !ok_bb do return 0
+	defer _ = os.memory_free(bits_bytes)
+	bits := ([^]u64)(raw_data(bits_bytes))[:(N + 63) / 64]
+
+	cols := [2]ui.Table_Column{
+		{title = "Row", width = 140.0, min_width = 60.0, sortable = true},
+		{title = "Score", width = 160.0, min_width = 60.0, sortable = true, align_right = true},
+	}
+	ts: ui.Data_Table_State
+	ui.table_state_init(&ts, true, bits)
+
+	vp := base.rect(0.0, 0.0, 640.0, 360.0)
+	// Click column 1 header (x=200, y=12) -> triggers sort!
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(200.0, 12.0), button = .Left})
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	keys_slice := keys
+	tr := ui.data_table(env.state, "dt100k", cols[:], N, &ts, tbl_cell_cb, rawptr(&keys_slice), 22.0, 260.0)
+	ui.end_frame(env.state)
+
+	if !tr.sort_changed || tr.sort_col != 1 || tr.sort_dir != .Asc do return 0
+	// Must only lay out O(visible) rows out of 100,000!
+	if (tr.visible_last - tr.visible_first) > 20 || (tr.visible_last - tr.visible_first) < 8 do return 0
+
+	// Sort all 100k rows via `formula:sort.pdq_sort` and verify monotonic ascending order.
+	ui.table_sort_keys_numeric(keys, false)
+	for i in 1 ..< 500 {
+		if keys[i - 1].num_key > keys[i].num_key do return 0
+	}
+	if keys[0].num_key > keys[N - 1].num_key do return 0
+
+	// Rubber-band drag across rows 0..3 inside body (header_h ~ 26, rows 22px each).
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Up, position = base.vec2(200.0, 12.0), button = .Left})
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	_ = ui.data_table(env.state, "dt100k", cols[:], N, &ts, tbl_cell_cb, rawptr(&keys_slice), 22.0, 260.0)
+	ui.end_frame(env.state)
+
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(40.0, 40.0), button = .Left})
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	_ = ui.data_table(env.state, "dt100k", cols[:], N, &ts, tbl_cell_cb, rawptr(&keys_slice), 22.0, 260.0)
+	ui.end_frame(env.state)
+
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Move, position = base.vec2(120.0, 110.0)})
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	tr_band := ui.data_table(env.state, "dt100k", cols[:], N, &ts, tbl_cell_cb, rawptr(&keys_slice), 22.0, 260.0)
+	ui.end_frame(env.state)
+	if !ts.rubber_active || tr_band.selected_cnt < 3 do return 0
+
+	return 1
+}
+
+// run: test_text_area_typing_and_undo_redo() == 1
+test_text_area_typing_and_undo_redo :: proc() -> int {
+	backing: [262144]u8
+	arena := memory.arena_make(backing[:])
+	env, ok := w2_env_init(&arena)
+	if !ok do return 0
+
+	doc_buf: [2048]u8
+	slab: [4096]u8
+	us: undo.Stack
+	undo.stack_init(&us, slab[:])
+	ta: ui.Text_Area
+	ui.text_area_init(&ta, doc_buf[:], .Formula, &us, true)
+	ui.text_area_set(&ta, "hi")
+
+	vp := base.rect(0.0, 0.0, 640.0, 320.0)
+	// Click inside text_area to focus, then type '!', Enter, 'o', 'k'.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(200.0, 20.0), button = .Left})
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Text_Input, codepoint = '!'})
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Enter})
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Text_Input, codepoint = 'o'})
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Text_Input, codepoint = 'k'})
+
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	r1 := ui.text_area(env.state, "ed", &ta, 200.0)
+	ui.end_frame(env.state)
+	if !r1.focused do return 10
+	if !r1.changed do return 11
+	if r1.line_count != 2 do return 12
+	if ui.text_area_string(&ta) != "hi!\nok" do return 13
+
+	// Ctrl+Z twice removes 'k' then 'o' -> "hi!\n".
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Z, modifiers = base.Modifiers{ctrl = true}})
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Z, modifiers = base.Modifiers{ctrl = true}})
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	_ = ui.text_area(env.state, "ed", &ta, 200.0)
+	ui.end_frame(env.state)
+	if ui.text_area_string(&ta) != "hi!\n" do return 14
+
+	// Ctrl+Y redoes 'o' -> "hi!\no".
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Y, modifiers = base.Modifiers{ctrl = true}})
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	_ = ui.text_area(env.state, "ed", &ta, 200.0)
+	ui.end_frame(env.state)
+	if ui.text_area_string(&ta) != "hi!\no" do return 15
+
+	return 1
+}
+
+// run: test_popover_context_menu_toast_tabs_and_file_browser() == 1
+test_popover_context_menu_toast_tabs_and_file_browser :: proc() -> int {
+	backing: [262144]u8
+	arena := memory.arena_make(backing[:])
+	env, ok := w2_env_init(&arena)
+	if !ok do return 0
+
+	vp := base.rect(0.0, 0.0, 640.0, 400.0)
+
+	// 1. Popover clamping near bottom-right flips above anchor & clamps inside viewport.
+	anchor := base.rect(580.0, 360.0, 40.0, 24.0)
+	pop_r := ui.popover_compute_rect(vp, anchor, 200.0, 120.0)
+	if pop_r.x + pop_r.width > vp.width || pop_r.y + pop_r.height > vp.height || pop_r.y >= anchor.y do return 0
+
+	// Outside click dismisses open popover.
+	pop_open := true
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(10.0, 10.0), button = .Left})
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	if ui.popover_begin(env.state, "pop", anchor, &pop_open, 200.0, 120.0) {
+		ui.popover_end(env.state)
+	}
+	ui.end_frame(env.state)
+	if pop_open do return 0
+
+	// 2. Context menu selection.
+	cm: ui.Context_Menu
+	ui.context_menu_open(&cm, base.vec2(100.0, 100.0))
+	mitems := [2]ui.Menu_Item{
+		{id = "copy", label = "Copy", shortcut = "Ctrl+C"},
+		{id = "paste", label = "Paste", shortcut = "Ctrl+V"},
+	}
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(120.0, 114.0), button = .Left})
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	chosen_i, chosen_ok := ui.context_menu(env.state, "cm", &cm, mitems[:])
+	ui.end_frame(env.state)
+	if !chosen_ok || chosen_i != 0 || cm.open do return 0
+
+	// 3. Toast host auto-expiry over dt ticks.
+	th: ui.Toast_Host
+	ui.toast_push(&th, "Saved", .Success, 0.5)
+	if ui.toast_active_count(&th) != 1 do return 0
+	ui.begin_frame(env.state, vp, &env.events, 0.3, env.fs, &env.dl)
+	if ui.toast_host_draw(env.state, &th) != 1 do return 0
+	ui.end_frame(env.state)
+	ui.begin_frame(env.state, vp, &env.events, 0.3, env.fs, &env.dl)
+	if ui.toast_host_draw(env.state, &th) != 0 do return 0
+	ui.end_frame(env.state)
+
+	// 4. Pane tabs drag reorder + close.
+	tabs := [3]ui.Pane_Tab{
+		{id = 1, title = "Alpha", closable = true},
+		{id = 2, title = "Beta", closable = true},
+		{id = 3, title = "Gamma", closable = true},
+	}
+	ps: ui.Pane_Tabs_State
+	ui.pane_tabs_state_init(&ps)
+	act := 0
+	// Press on tab 0 (around x=30, y=14) and drag right past tab 1 midpoint (~x=150).
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(30.0, 14.0), button = .Left})
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	_ = ui.pane_tabs(env.state, "pt", tabs[:], &act, &ps)
+	ui.end_frame(env.state)
+
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Move, position = base.vec2(170.0, 14.0)})
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	pr := ui.pane_tabs(env.state, "pt", tabs[:], &act, &ps)
+	ui.end_frame(env.state)
+	if !pr.reordered || tabs[0].id != 2 || act == 0 do return 0
+
+	// 5. Async File Browser via `gt:tasks` (strictly non-blocking!).
+	pool: tasks.Task_Pool
+	fb_arena: [32768]u8
+	fb: ui.File_Browser
+	ui.file_browser_init(&fb, fb_arena[:], "src_fm", 4)
+	if !ui.file_browser_navigate(&fb, &pool, "src_fm") || !fb.loading do return 0
+	if !tasks.pool_step_inline(&pool) do return 0
+	if !ui.file_browser_poll(&fb, &pool) || fb.loading || len(fb.entries) == 0 do return 0
+
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	fbr := ui.file_browser(env.state, "fb", &fb, &pool, 260.0)
+	ui.end_frame(env.state)
+	if fbr.loading || fb.filtered_len == 0 do return 0
+
+	return 1
+}

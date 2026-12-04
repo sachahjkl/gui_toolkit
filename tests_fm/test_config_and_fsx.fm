@@ -1,0 +1,160 @@
+module test_config_and_fsx
+
+import "base:target"
+import "formula:format"
+import "formula:linux"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "gt:config"
+import "gt:fsx"
+import "gt:tasks"
+
+@(private)
+make_temp_dir :: proc(arena: ^memory.Arena, tag: string) -> (dir_path: string, ok: bool) {
+	ns := os.monotonic_nanoseconds()
+	fargs := [2]format.Value{format.value(tag), format.value(ns)}
+	p, f_ok := format.format_arena(arena, "/tmp/gt_fm_{0}_{1}", fargs[:])
+	if !f_ok do return "", false
+	if !os.make_directory(p) do return "", false
+	return p, true
+}
+
+// run: test_fsx_atomic_write_list_walk_and_async() == 1
+test_fsx_atomic_write_list_walk_and_async :: proc() -> int {
+	backing: [262144]u8
+	arena := memory.arena_make(backing[:])
+
+	// 1. Human byte-size formatting.
+	fbuf: [32]u8
+	if fsx.format_bytes(0, fbuf[:]) != "0 B" do return 10
+	if fsx.format_bytes(512, fbuf[:]) != "512 B" do return 11
+	if fsx.format_bytes(1536, fbuf[:]) != "1.5 KB" do return 12
+	if fsx.format_bytes(2 * 1024 * 1024, fbuf[:]) != "2.0 MB" do return 13
+
+	// 2. Temp directory tree for atomic writes, sorted listing, and recursive glob walk.
+	root, ok_root := make_temp_dir(&arena, "fsx")
+	if !ok_root do return 14
+	defer _ = os.remove_tree(root)
+
+	sub, ok_sub := path.join(&arena, root, "sub_dir")
+	if !ok_sub || !os.make_directory(sub) do return 15
+
+	file_a, _ := path.join(&arena, root, "beta.fm")
+	file_b, _ := path.join(&arena, root, "alpha.txt")
+	file_c, _ := path.join(&arena, sub, "nested.fm")
+
+	if !fsx.write_file_atomic(file_a, transmute([]u8)string("v1")) do return 16
+	if !fsx.write_file_atomic(file_a, transmute([]u8)string("v2_atomic")) do return 17
+	if !fsx.write_file_atomic(file_b, transmute([]u8)string("hello world")) do return 18
+	if !fsx.write_file_atomic(file_c, transmute([]u8)string("module nested")) do return 19
+
+	read_a, ok_ra := os.read_entire_file(&arena, file_a)
+	if !ok_ra || transmute(string)read_a != "v2_atomic" do return 20
+
+	// Verify Linux file permissions exist and are valid after atomic write.
+	when target.OS == .Linux {
+		cpath: [512]u8
+		_ = memory.bytes_copy(cpath[:len(file_a)], transmute([]u8)file_a)
+		cpath[len(file_a)] = 0
+		st: linux.File_Status
+		if linux.file_status(&cpath[0], &st) != 0 do return 21
+		if (st.mode & 0o600) != 0o600 do return 22
+	}
+
+	// 3. Sorted directory listing (dirs first: sub_dir, alpha.txt, beta.fm).
+	entries, ok_list := fsx.list_directory_sorted(&arena, root, false, true, .Name)
+	if !ok_list || len(entries) != 3 do return 23
+	if !entries[0].is_directory || entries[0].name != "sub_dir" do return 24
+	if entries[1].name != "alpha.txt" || entries[2].name != "beta.fm" do return 25
+
+	// 4. Recursive glob walk matching `*.fm`.
+	fm_files, ok_walk := fsx.walk_glob(&arena, root, "*.fm", 4, 64)
+	if !ok_walk || len(fm_files) != 2 do return 26
+
+	// 5. Async non-blocking listing & walk via `gt:tasks` (deterministic inline step).
+	pool: tasks.Task_Pool
+	job_arena: [32768]u8
+	list_job := fsx.Async_List_Job{dir_path = root, dirs_first = true, arena_backing = job_arena[:]}
+	t1 := fsx.submit_list_async(&pool, 2, &list_job)
+	if !t1.ok do return 27
+	if !tasks.pool_step_inline(&pool) do return 28
+	res1, has1 := tasks.pool_poll(&pool)
+	if !has1 || !res1.ok || res1.value_int != 3 || len(list_job.entries) != 3 do return 29
+
+	walk_arena: [32768]u8
+	walk_job := fsx.Async_Walk_Job{root = root, pattern = "*.fm", max_depth = 4, max_results = 32, arena_backing = walk_arena[:]}
+	t2 := fsx.submit_walk_async(&pool, 3, &walk_job)
+	if !t2.ok do return 30
+	if !tasks.pool_step_inline(&pool) do return 31
+	res2, has2 := tasks.pool_poll(&pool)
+	if !has2 || !res2.ok || res2.value_int != 2 do return 32
+
+	return 1
+}
+
+// run: test_config_store_json_and_async_save() == 1
+test_config_store_json_and_async_save :: proc() -> int {
+	backing: [131072]u8
+	arena := memory.arena_make(backing[:])
+
+	root, ok_root := make_temp_dir(&arena, "cfg")
+	if !ok_root do return 40
+	defer _ = os.remove_tree(root)
+	cfg_path, _ := path.join(&arena, root, "prefs.json")
+
+	store: config.Store
+	config.store_init(&store)
+	_ = config.define_string(&store, "theme", "Dark")
+	_ = config.define_int(&store, "tab_size", 4)
+	_ = config.define_float(&store, "font_size", 14.0)
+	_ = config.define_bool(&store, "word_wrap", false)
+
+	if store.dirty do return 41
+	// Setting the same value must NOT mark dirty.
+	_ = config.set_int(&store, "tab_size", 4)
+	if store.dirty do return 42
+
+	_ = config.set_string(&store, "theme", "Ember")
+	_ = config.set_int(&store, "tab_size", 2)
+	_ = config.set_bool(&store, "word_wrap", true)
+	if !store.dirty do return 43
+
+	// Atomic file save clears dirty.
+	if !config.save_file(&store, &arena, cfg_path) do return 44
+	if store.dirty do return 45
+
+	// Reload into a fresh store with schema defaults.
+	loaded: config.Store
+	config.store_init(&loaded)
+	_ = config.define_string(&loaded, "theme", "Dark")
+	_ = config.define_int(&loaded, "tab_size", 4)
+	_ = config.define_float(&loaded, "font_size", 14.0)
+	_ = config.define_bool(&loaded, "word_wrap", false)
+	if !config.load_file(&loaded, &arena, cfg_path) do return 46
+	if config.get_string(&loaded, "theme") != "Ember" do return 47
+	if config.get_int(&loaded, "tab_size") != 2 do return 48
+	if !config.get_bool(&loaded, "word_wrap") do return 49
+
+	// Reset to defaults restores schema values and marks dirty.
+	config.reset_to_defaults(&loaded)
+	if !loaded.dirty || config.get_string(&loaded, "theme") != "Dark" || config.get_int(&loaded, "tab_size") != 4 do return 50
+
+	// Async non-blocking save via `gt:tasks`.
+	pool: tasks.Task_Pool
+	save_job: config.Async_Save_Job
+	ticket := config.save_async(&pool, 5, &loaded, cfg_path, &save_job)
+	if !ticket.ok || loaded.dirty do return 51
+	if !tasks.pool_step_inline(&pool) do return 52
+	res, has := tasks.pool_poll(&pool)
+	if !has || !res.ok || !save_job.ok do return 53
+
+	// Verify file on disk reflects reset defaults ("Dark").
+	verify: config.Store
+	config.store_init(&verify)
+	_ = config.define_string(&verify, "theme", "Paper")
+	if !config.load_file(&verify, &arena, cfg_path) do return 54
+	if config.get_string(&verify, "theme") != "Dark" do return 55
+
+	return 1
+}

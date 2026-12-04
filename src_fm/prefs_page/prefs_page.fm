@@ -1,0 +1,305 @@
+module prefs_page
+
+// Reusable Settings / Preferences page shared across desktop applications:
+// Theme preset switcher, font size slider, spacing density selector,
+// searchable/conflict-checked keybindings sheet, and a live Diagnostics
+// frame-time ring with sparkline visualization. Zero globals.
+
+import "formula:format"
+import "formula:memory"
+import "gt:base"
+import "gt:config"
+import "gt:font"
+import "gt:render"
+import "gt:shortcuts"
+import "gt:ui"
+
+FRAME_RING_CAPACITY :: 120
+
+Density :: enum u8 {
+	Compact     = 0,
+	Normal      = 1,
+	Comfortable = 2,
+}
+
+Frame_Sample :: struct {
+	layout_us: f32,
+	raster_us: f32,
+}
+
+Frame_Ring :: struct {
+	samples: [FRAME_RING_CAPACITY]Frame_Sample,
+	head:    int,
+	count:   int,
+}
+
+State :: struct {
+	section:     int, // 0 = Appearance, 1 = Keybindings, 2 = Diagnostics
+	preset_idx:  int, // 0..3 matching ui.Theme_Preset
+	font_size:   f32,
+	density_idx: int, // 0..2 matching Density
+	show_fps:    bool,
+	diagnostics: Frame_Ring,
+}
+
+Result :: struct {
+	changed:       bool,
+	theme_changed: bool,
+	reset_clicked: bool,
+}
+
+state_init :: proc "contextless" (p: ^State, preset: ui.Theme_Preset = .Dark) {
+	if p == nil do return
+	p^ = State{
+		section     = 0,
+		preset_idx  = int(preset),
+		font_size   = 14.0,
+		density_idx = int(Density.Normal),
+		show_fps    = true,
+	}
+}
+
+frame_ring_push :: proc "contextless" (ring: ^Frame_Ring, layout_us: f32, raster_us: f32) {
+	if ring == nil do return
+	ring.samples[ring.head] = Frame_Sample{layout_us = layout_us, raster_us = raster_us}
+	ring.head = (ring.head + 1) % FRAME_RING_CAPACITY
+	if ring.count < FRAME_RING_CAPACITY do ring.count += 1
+}
+
+frame_ring_stats :: proc "contextless" (ring: ^Frame_Ring) -> (avg_total_us: f32, max_total_us: f32, avg_layout_us: f32, avg_raster_us: f32) {
+	if ring == nil || ring.count == 0 do return 0.0, 0.0, 0.0, 0.0
+	sum_l := f32(0.0)
+	sum_r := f32(0.0)
+	max_t := f32(0.0)
+	for i in 0 ..< ring.count {
+		s := ring.samples[i]
+		t := s.layout_us + s.raster_us
+		sum_l += s.layout_us
+		sum_r += s.raster_us
+		if t > max_t do max_t = t
+	}
+	inv := 1.0 / f32(ring.count)
+	avg_layout_us = sum_l * inv
+	avg_raster_us = sum_r * inv
+	avg_total_us = avg_layout_us + avg_raster_us
+	max_total_us = max_t
+	return avg_total_us, max_total_us, avg_layout_us, avg_raster_us
+}
+
+density_spacing :: proc "contextless" (d: Density) -> f32 {
+	switch d {
+	case .Compact:     return 5.0
+	case .Normal:      return 8.0
+	case .Comfortable: return 12.0
+	}
+	return 8.0
+}
+
+// Applies the current preferences onto a `ui.State` theme immediately.
+apply_to_ui :: proc "contextless" (p: ^State, s: ^ui.State) {
+	if p == nil || s == nil do return
+	idx := p.preset_idx
+	if idx < 0 || idx > 3 do idx = 0
+	s.theme = ui.theme_preset(ui.Theme_Preset(idx))
+	fs := base.clamp_f32(p.font_size, 10.0, 24.0)
+	s.theme.font_size = fs
+	d_idx := p.density_idx
+	if d_idx < 0 || d_idx > 2 do d_idx = 1
+	s.theme.spacing = density_spacing(Density(d_idx))
+}
+
+// Registers default preference keys in a `gt:config` store.
+register_config_defaults :: proc "contextless" (store: ^config.Store) {
+	if store == nil do return
+	_ = config.define_int(store, "theme.preset", 0)
+	_ = config.define_float(store, "ui.font_size", 14.0)
+	_ = config.define_int(store, "ui.density", 1)
+	_ = config.define_bool(store, "diagnostics.show_fps", true)
+}
+
+load_from_config :: proc "contextless" (p: ^State, store: ^config.Store) {
+	if p == nil || store == nil do return
+	p.preset_idx = int(config.get_int(store, "theme.preset", 0))
+	p.font_size = f32(config.get_float(store, "ui.font_size", 14.0))
+	p.density_idx = int(config.get_int(store, "ui.density", 1))
+	p.show_fps = config.get_bool(store, "diagnostics.show_fps", true)
+}
+
+sync_to_config :: proc "contextless" (p: ^State, store: ^config.Store) {
+	if p == nil || store == nil do return
+	_ = config.set_int(store, "theme.preset", i64(p.preset_idx))
+	_ = config.set_float(store, "ui.font_size", f64(p.font_size))
+	_ = config.set_int(store, "ui.density", i64(p.density_idx))
+	_ = config.set_bool(store, "diagnostics.show_fps", p.show_fps)
+}
+
+// Renders the complete reusable Preferences page.
+draw :: proc "contextless" (
+	s:      ^ui.State,
+	id_key: string,
+	p:      ^State,
+	reg:    ^shortcuts.Registry = nil,
+) -> Result {
+	res := Result{}
+	if s == nil || p == nil do return res
+
+	_ = base.id_push_str(&s.ids, id_key)
+	defer base.id_pop(&s.ids)
+
+	sec_names := [3]string{"Appearance", "Keybindings", "Diagnostics"}
+	_ = ui.tabs(s, "sec_tabs", sec_names[:], &p.section)
+
+	if p.section == 0 {
+		// Appearance: Theme switcher, font size, density, reset.
+		theme_names := [4]string{"Dark", "Light", "Ember", "Paper"}
+		density_names := [3]string{"Compact", "Normal", "Comfortable"}
+
+		if ui.row_begin(s, 10.0) {
+			_ = ui.label(s, "Theme:")
+			if ui.dropdown(s, "theme_dd", theme_names[:], &p.preset_idx) {
+				res.changed = true
+				res.theme_changed = true
+			}
+			// Quick theme preset buttons for 1-click switching.
+			for i in 0 ..< 4 {
+				intent := ui.Button_Intent.Primary if p.preset_idx == i else ui.Button_Intent.Secondary
+				if ui.button(s, theme_names[i], theme_names[i], intent).clicked {
+					if p.preset_idx != i {
+						p.preset_idx = i
+						res.changed = true
+						res.theme_changed = true
+					}
+				}
+			}
+			ui.row_end(s)
+		}
+
+		if ui.row_begin(s, 10.0) {
+			buf: [128]u8
+			a := memory.arena_make(buf[:])
+			fargs := [1]format.Value{format.value(f64(p.font_size))}
+			lbl, _ := format.format_arena(&a, "Font Size ({0:.0f} px):", fargs[:])
+			_ = ui.label(s, lbl)
+			if ui.slider(s, "font_sz", &p.font_size, 11.0, 22.0) {
+				res.changed = true
+				res.theme_changed = true
+			}
+			ui.row_end(s)
+		}
+
+		if ui.row_begin(s, 10.0) {
+			_ = ui.label(s, "Density:")
+			for i in 0 ..< 3 {
+				intent := ui.Button_Intent.Primary if p.density_idx == i else ui.Button_Intent.Secondary
+				if ui.button(s, density_names[i], density_names[i], intent).clicked {
+					if p.density_idx != i {
+						p.density_idx = i
+						res.changed = true
+						res.theme_changed = true
+					}
+				}
+			}
+			ui.row_end(s)
+		}
+
+		if ui.row_begin(s, 10.0) {
+			if ui.toggle(s, "fps_tog", "Show Diagnostics Overlay", &p.show_fps) {
+				res.changed = true
+			}
+			if ui.button(s, "reset_btn", "Reset Defaults", .Danger).clicked {
+				p.preset_idx = int(ui.Theme_Preset.Dark)
+				p.font_size = 14.0
+				p.density_idx = int(Density.Normal)
+				p.show_fps = true
+				res.changed = true
+				res.theme_changed = true
+				res.reset_clicked = true
+			}
+			ui.row_end(s)
+		}
+
+		if res.theme_changed {
+			apply_to_ui(p, s)
+		}
+	} else if p.section == 1 {
+		// Keybindings sheet from `gt:shortcuts`.
+		if reg == nil || reg.count == 0 {
+			_ = ui.label(s, "No shortcuts registered.", true)
+		} else {
+			conflicts: [16]shortcuts.Conflict
+			n_conf := shortcuts.registry_find_conflicts(reg, conflicts[:])
+			if n_conf > 0 {
+				cbuf: [128]u8
+				ca := memory.arena_make(cbuf[:])
+				cargs := [1]format.Value{format.value(n_conf)}
+				if warn_txt, ok := format.format_arena(&ca, "Warning: {0} shortcut conflict(s) detected", cargs[:]); ok {
+					_ = ui.label(s, warn_txt)
+				}
+			}
+
+			fs := ui.font_size(s)
+			lh := font.font_line_height(s.font_sys, fs)
+			row_h := lh + 8.0
+			vl := ui.virtual_list_begin(s, "keys_list", reg.count, row_h, 210.0)
+			chord_buf: [48]u8
+			for i in vl.first ..< vl.last {
+				b := reg.bindings[i]
+				rr := ui.virtual_list_row_rect(vl, i)
+				if s.draw_list != nil {
+					bg := s.theme.surface if (i & 1) == 0 else s.theme.well
+					render.draw_fill_rect(s.draw_list, rr, bg)
+					ty := rr.y + (rr.height - lh) * 0.5
+					render.draw_text(s.draw_list, rr.x + 8.0, ty, b.label, fs, s.theme.text)
+					scope_txt := "Global" if b.scope == .Global else ("Window" if b.scope == .Window else "Widget")
+					render.draw_text(s.draw_list, rr.x + rr.width * 0.52, ty, scope_txt, fs, s.theme.text_weak)
+					ch_txt := shortcuts.chord_format(b.chord, chord_buf[:])
+					sw, _ := font.font_measure_text(s.font_sys, ch_txt, fs)
+					pill := base.Rect{x = rr.x + rr.width - sw - 16.0, y = rr.y + 2.0, width = sw + 10.0, height = rr.height - 4.0}
+					render.draw_rounded_rect(s.draw_list, pill, 3.0, s.theme.surface_raised)
+					render.draw_text(s.draw_list, pill.x + 5.0, ty, ch_txt, fs, s.theme.accent)
+				}
+			}
+			ui.virtual_list_end(s, vl, reg.count)
+		}
+	} else {
+		// Diagnostics: frame-time ring stats + sparkline.
+		avg_t, max_t, avg_l, avg_r := frame_ring_stats(&p.diagnostics)
+		sbuf: [256]u8
+		sa := memory.arena_make(sbuf[:])
+		sargs := [4]format.Value{
+			format.value(f64(avg_t)),
+			format.value(f64(avg_l)),
+			format.value(f64(avg_r)),
+			format.value(f64(max_t)),
+		}
+		if stats_line, ok := format.format_arena(&sa, "Avg: {0:.1f} us (layout {1:.1f} us + raster {2:.1f} us) | Max: {3:.1f} us", sargs[:]); ok {
+			_ = ui.label(s, stats_line)
+		}
+
+		// Render frame-time sparkline graph.
+		parent_w := s.containers[s.container_len - 1].content_rect.width
+		graph_r := ui.layout_alloc(s, parent_w, 120.0)
+		if s.draw_list != nil {
+			render.draw_rounded_rect(s.draw_list, graph_r, s.theme.radius_sm, s.theme.well)
+			render.draw_border_rect(s.draw_list, graph_r, s.theme.radius_sm, 1.0, s.theme.border)
+			if p.diagnostics.count > 0 {
+				scale_max := max_t if max_t > 100.0 else 100.0
+				inner := base.rect_inset(graph_r, 6.0, 6.0)
+				bar_w := inner.width / f32(FRAME_RING_CAPACITY)
+				if bar_w < 1.0 do bar_w = 1.0
+				start_idx := (p.diagnostics.head - p.diagnostics.count + FRAME_RING_CAPACITY) % FRAME_RING_CAPACITY
+				for i in 0 ..< p.diagnostics.count {
+					idx := (start_idx + i) % FRAME_RING_CAPACITY
+					smp := p.diagnostics.samples[idx]
+					tot := smp.layout_us + smp.raster_us
+					frac := base.clamp_f32(tot / scale_max, 0.02, 1.0)
+					bh := inner.height * frac
+					bx := inner.x + f32(i) * bar_w
+					bar_col := s.theme.good if tot < 8000.0 else (s.theme.warn if tot < 16666.0 else s.theme.danger)
+					render.draw_fill_rect(s.draw_list, base.Rect{x = bx, y = inner.y + inner.height - bh, width = bar_w - 0.5 if bar_w > 1.5 else bar_w, height = bh}, bar_col)
+				}
+			}
+		}
+	}
+	return res
+}

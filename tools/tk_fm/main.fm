@@ -1,7 +1,7 @@
 module tk_fm
 
 // Pure-Formula project automation tool for `gui_toolkit` (`src_fm/`):
-//   tk_fm build <hello_fm|bench_ui_fm|all> [--release]
+//   tk_fm build <hello_fm|bench_ui_fm|showcase_fm|all> [--release]
 //   tk_fm test [--release]
 //   tk_fm bench
 //   tk_fm check
@@ -44,11 +44,15 @@ cmd_build :: proc(arena: ^memory.Arena, formula_bin: string, target: string, rel
 	if target == "bench_ui_fm" || target == "bench" {
 		return build_one(arena, formula_bin, "examples/bench_ui_fm/build.fm", "build/fm", release)
 	}
+	if target == "showcase_fm" || target == "showcase" {
+		return build_one(arena, formula_bin, "examples/showcase_fm/build.fm", "build/fm", release)
+	}
 	if target == "all" {
 		if !build_one(arena, formula_bin, "examples/hello_fm/build.fm", "build/fm", release) do return false
-		return build_one(arena, formula_bin, "examples/bench_ui_fm/build.fm", "build/fm", release)
+		if !build_one(arena, formula_bin, "examples/bench_ui_fm/build.fm", "build/fm", release) do return false
+		return build_one(arena, formula_bin, "examples/showcase_fm/build.fm", "build/fm", release)
 	}
-	_ = os.write_standard_error("tk_fm: unknown build target (expected hello_fm, bench_ui_fm, or all)\n")
+	_ = os.write_standard_error("tk_fm: unknown build target (expected hello_fm, bench_ui_fm, showcase_fm, or all)\n")
 	return false
 }
 
@@ -67,18 +71,23 @@ cmd_bench :: proc(arena: ^memory.Arena, formula_bin: string) -> bool {
 	t1 := os.monotonic_nanoseconds()
 	if !cmd_build(arena, formula_bin, "bench_ui_fm", true) do return false
 	t2 := os.monotonic_nanoseconds()
+	if !cmd_build(arena, formula_bin, "showcase_fm", true) do return false
+	t3 := os.monotonic_nanoseconds()
 
 	hello_ms := f64(t1 - t0) / 1_000_000.0
 	bench_ms := f64(t2 - t1) / 1_000_000.0
-	fargs := [2]format.Value{format.value(hello_ms), format.value(bench_ms)}
-	if line, ok := format.format_arena(arena, "tk_fm bench: release build hello_fm={0:.1f} ms, bench_ui_fm={1:.1f} ms\n", fargs[:]); ok {
+	show_ms := f64(t3 - t2) / 1_000_000.0
+	fargs := [3]format.Value{format.value(hello_ms), format.value(bench_ms), format.value(show_ms)}
+	if line, ok := format.format_arena(arena, "tk_fm bench: release build hello_fm={0:.1f} ms, bench_ui_fm={1:.1f} ms, showcase_fm={2:.1f} ms\n", fargs[:]); ok {
 		_ = os.write_standard_output(line)
 	}
 
 	h_args := [1]string{"--frames=100"}
 	if !run_step(arena, "build/fm/hello_fm", h_args[:]) do return false
 	b_args := [1]string{"--frames=100"}
-	return run_step(arena, "build/fm/bench_ui_fm", b_args[:])
+	if !run_step(arena, "build/fm/bench_ui_fm", b_args[:]) do return false
+	s_args := [1]string{"--frames=100"}
+	return run_step(arena, "build/fm/showcase_fm", s_args[:])
 }
 
 cmd_check :: proc(arena: ^memory.Arena, formula_bin: string) -> bool {
@@ -89,13 +98,15 @@ cmd_check :: proc(arena: ^memory.Arena, formula_bin: string) -> bool {
 	h_args := [1]string{"--frames=10"}
 	if !run_step(arena, "build/fm/hello_fm", h_args[:]) do return false
 	b_args := [1]string{"--frames=10"}
-	return run_step(arena, "build/fm/bench_ui_fm", b_args[:])
+	if !run_step(arena, "build/fm/bench_ui_fm", b_args[:]) do return false
+	s_args := [1]string{"--frames=10"}
+	return run_step(arena, "build/fm/showcase_fm", s_args[:])
 }
 
 print_usage :: proc() {
 	_ = os.write_standard_output("tk_fm - pure-Formula gui_toolkit automation tool\n")
 	_ = os.write_standard_output("Usage:\n")
-	_ = os.write_standard_output("  tk_fm build <hello_fm|bench_ui_fm|all> [--release]\n")
+	_ = os.write_standard_output("  tk_fm build <hello_fm|bench_ui_fm|showcase_fm|all> [--release]\n")
 	_ = os.write_standard_output("  tk_fm test [--release]\n")
 	_ = os.write_standard_output("  tk_fm bench\n")
 	_ = os.write_standard_output("  tk_fm check\n")
