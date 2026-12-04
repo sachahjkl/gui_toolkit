@@ -15,6 +15,7 @@ import "core:path/filepath"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import ascii "../ascii"
 
 // libghostty-vt on Windows, in the toolkit's build/native (tk build_native -features:vt).
 VT_WINDOWS_LIB :: "build/native/ghostty-vt-static.lib"
@@ -357,7 +358,7 @@ vt_dedup_copy :: proc(lib: string, dir := VT_DEDUP_DIR) -> string { return fmt.t
 // The define a foreign import of the Rust library `lib` reads its path from: <STEM>_LIB ("gt_native.lib": GT_NATIVE_LIB,
 // "tower_native.lib": TOWER_NATIVE_LIB). Its default in the import is the original's relative path.
 vt_dedup_define :: proc(lib: string) -> string {
-	return fmt.tprintf("%s_LIB", strings.to_upper(filepath.stem(lib), context.temp_allocator))
+	return fmt.tprintf("%s_LIB", ascii.upper(filepath.stem(lib)))
 }
 
 // What an odin command of the program built for `target` gets to link the copies vt_dedup made in place of the
