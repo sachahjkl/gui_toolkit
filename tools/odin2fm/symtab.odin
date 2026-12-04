@@ -13,6 +13,7 @@ Container_Kind :: enum u8 {
 	Source_Place,
 	Tick,
 	RW_Mutex,
+	Json_Object,
 }
 
 Type_Info :: struct {
@@ -314,6 +315,8 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				return Type_Info{kind = .Tick, type_name = "Tick", raw_type = raw}
 			case "RW_Mutex":
 				return Type_Info{kind = .RW_Mutex, type_name = "RW_Mutex", raw_type = raw}
+			case "Object":
+				return Type_Info{kind = .Json_Object, type_name = "json.Object", raw_type = raw}
 			}
 		}
 		return Type_Info{raw_type = raw}
@@ -349,6 +352,9 @@ symtab_map_kv_types :: proc(pkg: ^Package_Symtab, ti: Type_Info) -> (key_ti, val
 
 @(private = "file")
 is_known_string_returning_call :: proc(pkg_expr: ^ast.Expr, field_name: string) -> bool {
+	if id, ok := pkg_expr.derived_expr.(^ast.Ident); ok && id.name == "slice" {
+		return false
+	}
 	switch field_name {
 	case "clone", "clone_or_empty", "to_string", "allocator_builder_to_string",
 	     "concatenate", "to_lower", "to_upper", "trim", "trim_space",
@@ -467,7 +473,7 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				return symtab_elem_type(pkg, base_ti)
 			}
 			return {}
-		case .String, .Source_Place, .Tick, .RW_Mutex:
+		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object:
 			return {}
 		}
 
@@ -515,6 +521,12 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 	case ^ast.Or_Else_Expr:
 		return symtab_infer_expr(pkg, ss, src, e.x, file_globals)
 
+	case ^ast.Or_Return_Expr:
+		return symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
+
+	case ^ast.Or_Branch_Expr:
+		return symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
+
 	case ^ast.Call_Expr:
 		if bd, is_bd := e.expr.derived_expr.(^ast.Basic_Directive); is_bd && bd.name == "location" {
 			return Type_Info{kind = .Source_Place, type_name = "Source_Place", raw_type = "Source_Place"}
@@ -559,6 +571,23 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				return Type_Info{type_name = "strings.Builder"}
 			case "tick_now":
 				return Type_Info{kind = .Tick, type_name = "Tick"}
+			case "clone":
+				if pkg_id, is_pkg := se.expr.derived_expr.(^ast.Ident); is_pkg && pkg_id.name == "slice" {
+					if len(e.args) >= 1 {
+						src_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals)
+						return Type_Info{
+							kind       = .Slice,
+							elem_type  = src_ti.elem_type,
+							elem_expr  = src_ti.elem_expr,
+							origin_src = src_ti.origin_src,
+						}
+					}
+					return Type_Info{kind = .Slice}
+				}
+			case "object":
+				if pkg_id, is_pkg := se.expr.derived_expr.(^ast.Ident); is_pkg && strings.contains(pkg_id.name, "json") {
+					return Type_Info{kind = .Json_Object, type_name = "json.Object"}
+				}
 			}
 			if is_known_string_returning_call(se.expr, se.field.name) {
 				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}

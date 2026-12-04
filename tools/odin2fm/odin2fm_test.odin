@@ -1201,7 +1201,7 @@ check_target :: proc() -> bool {
 	testing.expect(t, strings.contains(out, `import "base:target"`))
 	testing.expect(t, strings.contains(out, "BLOCKING_CHECK :: #config(TOOLKIT_BLOCKING_CHECK, #config(DEBUG, false))"))
 	testing.expect(t, strings.contains(out, "DEVTOOLS :: #config(TOOLKIT_DEVTOOLS, #config(DEBUG, false) || #config(TEST, false))"))
-	testing.expect(t, strings.contains(out, `SEP :: ";" when target.OS == .Windows else ":"`))
+	testing.expect(t, strings.contains(out, "when target.OS == .Windows {\n\tSEP :: \";\"\n} else {\n\tSEP :: \":\"\n}"))
 	testing.expect(t, strings.contains(out, "IS_LE :: target.ENDIAN == .Little"))
 	testing.expect(t, strings.contains(out, "when target.OS == .Linux && target.ARCH == .amd64"))
 	testing.expect(t, strings.contains(out, "return IS_LE && !#config(DEBUG, false)"))
@@ -1816,4 +1816,216 @@ collide :: proc(math: int, os: int, log: int, p: string, lvl: runtime.Logger_Lev
 	testing.expect(t, strings.contains(out, `import fm_log "formula:log"`))
 	testing.expect(t, strings.contains(out, "lvl: fm_log.Level) -> [4]fm_math.Float16"))
 	testing.expect(t, strings.contains(out, "abs, _ := fm_os.path_abs(context.allocator, p)"))
+}
+
+@(test)
+test_wave7_os_env_and_slice_clone :: proc(t: ^testing.T) {
+	src := `package wave7_os_slice
+
+import "core:os"
+import "core:slice"
+import "base:runtime"
+
+env_and_slice :: proc(alloc: runtime.Allocator, items: []int) -> []int {
+	a := os.get_env("HOME")
+	b := os.get_env("PATH", context.temp_allocator)
+	c := os.get_env(key = "USER", allocator = alloc)
+	v1, ok1 := os.lookup_env("CI")
+	v2, ok2 := os.lookup_env("TERM", alloc)
+	_, _, _, _, _, _, _ = a, b, c, v1, ok1, v2, ok2
+
+	s1 := slice.clone(items)
+	s2 := slice.clone(items, alloc)
+	s3, err3 := slice.clone(items, alloc)
+	s4: []int
+	err4: runtime.Allocator_Error
+	s4, err4 = slice.clone(items, context.temp_allocator)
+	s5 := slice.clone(items, alloc) or_else nil
+	delete(s1)
+	_, _, _, _, _, _ = s2, s3, err3, s4, err4, s5
+	return slice.clone(items, alloc)
+}
+
+clone_two_ret :: proc(items: []int, alloc: runtime.Allocator) -> ([]int, bool) {
+	return slice.clone(items, alloc)
+}
+
+clone_or_return :: proc(items: []int, alloc: runtime.Allocator) -> (out: []int, ok: bool) {
+	out = slice.clone(items, alloc) or_return
+	return out, true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	testing.expectf(t, strings.contains(out, `a := os.get_env(context.allocator, "HOME")`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, `b := os.get_env(context.allocator, "PATH")`))
+	testing.expect(t, strings.contains(out, `c := os.get_env(alloc, "USER")`))
+	testing.expect(t, strings.contains(out, `v1, ok1 := os.lookup_env(context.allocator, "CI")`))
+	testing.expect(t, strings.contains(out, `v2, ok2 := os.lookup_env(alloc, "TERM")`))
+
+	testing.expect(t, strings.contains(out, `s1 := slice.clone_or_nil(context.allocator, items)`))
+	testing.expect(t, strings.contains(out, `s2 := slice.clone_or_nil(alloc, items)`))
+	testing.expect(t, strings.contains(out, `s3, err3 := slice.clone(alloc, items)`))
+	testing.expect(t, strings.contains(out, `s4, err4 = slice.clone(context.allocator, items)`))
+	testing.expect(t, strings.contains(out, `s5 := slice.clone(alloc, items) or_else nil`))
+	testing.expect(t, strings.contains(out, `memory.allocator_free_slice(context.allocator, s1)`))
+	testing.expect(t, strings.contains(out, `return slice.clone_or_nil(alloc, items)`))
+	testing.expect(t, strings.contains(out, `return slice.clone(alloc, items)`))
+	testing.expect(t, strings.contains(out, `out = slice.clone(alloc, items) or_return`))
+}
+
+@(test)
+test_wave7_clear_strings_write_and_time :: proc(t: ^testing.T) {
+	src := `package wave7_misc
+
+import "base:runtime"
+import "core:strings"
+import "core:time"
+
+misc :: proc(a: ^[dynamic]int, b: ^strings.Builder, now: time.Time) -> i64 {
+	clear_dynamic_array(a)
+	runtime.clear_dynamic_array(a)
+	strings.write_u64(b, 42)
+	strings.write_i64(b, -7)
+	return time.time_to_unix(now)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, `import "formula:collections"`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, "collections.array_alloc_clear(a)"))
+	testing.expect_value(t, strings.count(out, "collections.array_alloc_clear(a)"), 2)
+	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_uint(b, u64(42))"))
+	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_int(b, i64(-7))"))
+	testing.expect(t, strings.contains(out, "return time.time_unix_seconds(now)"))
+}
+
+@(test)
+test_wave7_json_parse_and_object_tracking :: proc(t: ^testing.T) {
+	src := `package wave7_json
+
+import "core:encoding/json"
+import "base:runtime"
+
+Holder :: struct {
+	obj: json.Object,
+}
+
+read_json :: proc(raw: string, bytes: []u8, alloc: runtime.Allocator, p: json.Object, h: ^Holder) -> (val: json.Value, ok: bool) {
+	v1, _ := json.parse_string(raw)
+	v2, _ := json.parse_string(raw, parse_integers = true, allocator = alloc)
+	v3, _ := json.parse_string(raw, .JSON, true, alloc)
+	v4, _ := json.parse(bytes, parse_integers = true, allocator = context.temp_allocator)
+	_, _, _ = v2, v3, v4
+
+	obj, is_obj := v1.(json.Object)
+	if !is_obj { return nil, false }
+	cur := obj["a"] or_else nil
+	got, found := obj["b"]
+	has_c := "c" in obj
+	no_d := "d" not_in p
+	n := len(obj)
+	sub, has_sub := h.obj["nested"].(json.Object)
+	if has_sub {
+		_ = sub["leaf"]
+	}
+	root := v1.(json.Object) or_return
+	nodes := root["nodes"].(json.Object) or_return
+	_ = nodes["first"]
+
+	switch x in v1 {
+	case json.Object:
+		for k, item in x {
+			_, _ = k, item
+		}
+		_ = x["inside_switch"] or_else nil
+	}
+
+	_, _, _, _, _ = cur, got, found, has_c, no_d
+	_ = n
+	return obj["ret"] or_return, true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	testing.expectf(t, strings.contains(out, `v1, _ := json.parse_value(context.allocator, transmute([]u8)(raw))`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, `v2, _ := json.parse_value(alloc, transmute([]u8)(raw))`))
+	testing.expect(t, strings.contains(out, `v3, _ := json.parse_value(alloc, transmute([]u8)(raw))`))
+	testing.expect(t, strings.contains(out, `v4, _ := json.parse_value(context.allocator, bytes)`))
+
+	testing.expect(t, strings.contains(out, `cur := json.object_get(&obj, "a") or_else nil`))
+	testing.expect(t, strings.contains(out, `got, found := json.object_get(&obj, "b")`))
+	testing.expect(t, strings.contains(out, `has_c := json.object_has(&obj, "c")`))
+	testing.expect(t, strings.contains(out, `no_d := !json.object_has(&p, "d")`))
+	testing.expect(t, strings.contains(out, `n := obj.count`))
+	testing.expect(t, strings.contains(out, `sub, has_sub := (json.object_get(&h.obj, "nested") or_else nil).(json.Object)`))
+	testing.expect(t, strings.contains(out, `_ = (json.object_get(&sub, "leaf") or_else nil)`))
+	testing.expect(t, strings.contains(out, `nodes := (json.object_get(&root, "nodes") or_else nil).(json.Object) or_return`))
+	testing.expect(t, strings.contains(out, `_ = (json.object_get(&nodes, "first") or_else nil)`))
+	testing.expect(t, strings.contains(out, `for _me0 in x.entries { if _me0.state != .Occupied do continue; k := _me0.key; item := _me0.value;`))
+	testing.expect(t, strings.contains(out, `_ = json.object_get(&x, "inside_switch") or_else nil`))
+	testing.expect(t, strings.contains(out, `return json.object_get(&obj, "ret") or_return, true`))
+}
+
+@(test)
+test_wave7_mem_dynamic_arena_and_top_level_when :: proc(t: ^testing.T) {
+	src := `package wave7_arena_when
+
+import "core:mem"
+
+SYSTEM_RASTERIZER :: false
+@(private = "file") FONT_BACKEND_DEFAULT :: "dwrite" when SYSTEM_RASTERIZER else "native"
+DEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, "atlas" when SYSTEM_RASTERIZER else "slug") // preserve comment
+@(private) ARCH_STR :: "x86_64" when ODIN_ARCH == .amd64 else "aarch64" when ODIN_ARCH == .arm64 else ""
+
+use_arena :: proc(os: int, heap: mem.Allocator) {
+	_ = os
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena, heap, heap, 4096, 2048, 16)
+	defer mem.dynamic_arena_destroy(&arena)
+	a := mem.dynamic_arena_allocator(&arena)
+	_ = a
+	mem.dynamic_arena_reset(&arena)
+	mem.dynamic_arena_free_all(&arena)
+
+	small: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&small, heap, heap)
+	mem.dynamic_arena_destroy(&small)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	// Collision-safe auto-import of formula:os because param is named `os`.
+	testing.expectf(t, strings.contains(out, `import fm_os "formula:os"`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, "arena: fm_os.Growing_Arena"))
+	testing.expect(t, strings.contains(out, "fm_os.growing_arena_init(&arena, 4096)"))
+	testing.expect(t, strings.contains(out, "defer fm_os.growing_arena_destroy(&arena)"))
+	testing.expect(t, strings.contains(out, "a := fm_os.growing_arena_allocator(&arena)"))
+	testing.expect(t, strings.contains(out, "fm_os.growing_arena_free_all(&arena)"))
+	testing.expect_value(t, strings.count(out, "fm_os.growing_arena_free_all(&arena)"), 2)
+	testing.expect(t, strings.contains(out, "fm_os.growing_arena_init(&small)"))
+
+	// Top-level const ternary when expansion with comment preservation.
+	testing.expect(t, strings.contains(out, "when SYSTEM_RASTERIZER {\n\t@(private = \"file\") FONT_BACKEND_DEFAULT :: \"dwrite\"\n} else {\n\t@(private = \"file\") FONT_BACKEND_DEFAULT :: \"native\"\n}"))
+	testing.expect(t, strings.contains(out, "when SYSTEM_RASTERIZER {\n\tDEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, \"atlas\")\n} else {\n\tDEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, \"slug\")\n} // preserve comment"))
+	testing.expect(t, strings.contains(out, "when target.ARCH == .amd64 {\n\t@(private) ARCH_STR :: \"x86_64\"\n} else when target.ARCH == .arm64 {\n\t@(private) ARCH_STR :: \"aarch64\"\n} else {\n\t@(private) ARCH_STR :: \"\"\n}"))
 }
