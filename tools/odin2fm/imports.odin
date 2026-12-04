@@ -26,6 +26,7 @@ BUILTIN_IMPORT_MAPPINGS := [?]Import_Mapping{
 	{"core:strconv",         "formula:strconv",  "strconv"},
 	{"core:testing",         "formula:testing",  "testing"},
 	{"core:time",            "formula:temporal", "time"},
+	{"core:time/datetime",   "formula:temporal", "datetime"},
 	{"core:sync",            "formula:sync",     "sync"},
 	{"core:thread",          "formula:threads",  "thread"},
 	{"core:mem",             "formula:memory",   "mem"},

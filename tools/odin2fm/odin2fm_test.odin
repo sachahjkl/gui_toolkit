@@ -1147,7 +1147,7 @@ work :: proc(st: ^State, v: #simd[16]u8, s: string, nums: []int, alloc := contex
 	testing.expect(t, strings.contains(out, "virtual.growing_arena_temp_end(tmp)"))
 	testing.expect(t, strings.contains(out, "virtual.growing_arena_free_all(&st.va)"))
 	testing.expect(t, strings.contains(out, "virtual.growing_arena_destroy(&st.va)"))
-	testing.expect(t, strings.contains(out, "_ = os.growing_arena_init(&st.ra, 0, alloc)"))
+	testing.expect(t, strings.contains(out, "_ = os.growing_arena_init(&st.ra)"))
 	testing.expect(t, strings.contains(out, "ra_alloc := os.growing_arena_allocator(&st.ra)"))
 	testing.expect(t, strings.contains(out, "rtmp := os.growing_arena_temp_begin(&st.ra)"))
 	testing.expect(t, strings.contains(out, "os.growing_arena_temp_end(rtmp)"))
@@ -3209,4 +3209,204 @@ exercise :: proc(dir, name, text: string, seed, msg, sig_in: []u8, alloc := cont
 	testing.expectf(t, strings.contains(out, "ed25519.ed25519_sign(_k^, _msg)"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 	testing.expectf(t, strings.contains(out, "ed25519.ed25519_verify(_k^, _msg, _s)"), "got:\n%s", out)
+}
+
+@(test)
+test_wave13_self_alias_strings_case_and_runtime :: proc(t: ^testing.T) {
+	src := `package wave13_basic
+
+import "base:runtime"
+import "core:strings"
+
+Allocator :: runtime.Allocator
+
+Item :: struct {
+	x: int,
+}
+
+exercise :: proc(s: string, item: ^Item, blk: rawptr, alloc: Allocator) -> string {
+	tree: runtime.Arena
+	if runtime.arena_init(&tree, 0, alloc) != nil { return "" }
+	defer runtime.arena_destroy(&tree)
+
+	w := context
+	w.logger = runtime.default_logger()
+	_ = w
+
+	runtime.mem_free_with_size(item, size_of(Item), alloc)
+	runtime.mem_free_with_size(blk, 4096, alloc)
+
+	a := strings.to_lower(s, context.temp_allocator)
+	b := strings.to_upper(s)
+	c := strings.to_lower(s, allocator = alloc)
+	_ = b
+	_ = c
+	return a
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["strip_self_alias"], 1)
+	testing.expect_value(t, stats.rule_counts["runtime_arena_init_to_os"], 1)
+	testing.expect_value(t, stats.rule_counts["runtime_default_logger_to_lit"], 1)
+	testing.expect_value(t, stats.rule_counts["runtime_mem_free_with_size"], 2)
+	testing.expect_value(t, stats.rule_counts["strings_to_lower_alloc"], 2)
+	testing.expect_value(t, stats.rule_counts["strings_to_upper_alloc"], 1)
+
+	testing.expectf(t, !strings.contains(out, "Allocator :: Allocator"), "cyclic alias remained:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if !os.growing_arena_init(&tree)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "w.logger = Logger{}"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "memory.allocator_free_ptr(alloc, item)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "memory.allocator_free_bytes(alloc, ([^]u8)(blk)[:4096])"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "a := strings.to_lower_alloc(context.allocator, s)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "b := strings.to_upper_alloc(context.allocator, s)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "c := strings.to_lower_alloc(alloc, s)"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave13_sha2_and_crypto_hash :: proc(t: ^testing.T) {
+	src := `package wave13_crypto
+
+import "core:crypto/sha2"
+import "core:crypto/hash"
+
+digest_both :: proc(data: []u8, text: string, alloc := context.allocator) -> []u8 {
+	ctx: sha2.Context_256
+	sha2.init_256(&ctx)
+	sha2.update(&ctx, data)
+	out: [sha2.DIGEST_SIZE_256]u8
+	sha2.final(&ctx, out[:])
+	_ = out
+
+	hctx: hash.Context
+	hash.init(&hctx, .SHA256)
+	hash.update(&hctx, data)
+	hout: [32]u8
+	hash.final(&hctx, hout[:])
+	_ = hout
+
+	d1 := hash.hash_bytes(.SHA256, data, alloc)
+	_ = d1
+	return hash.hash_string(.SHA256, text, context.temp_allocator)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["sha2_symbol"], 2)
+	testing.expect_value(t, stats.rule_counts["sha2_call"], 3)
+	testing.expect_value(t, stats.rule_counts["crypto_hash_symbol"], 1)
+	testing.expect_value(t, stats.rule_counts["crypto_hash_call"], 5)
+
+	testing.expectf(t, strings.contains(out, "ctx: sha2.Sha256_State"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "ctx = sha2.sha256_init()"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "sha2.sha256_update(&ctx, data)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "out: [sha2.SHA256_DIGEST_SIZE]u8"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "sha2.sha256_final(&ctx)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "hctx: hash.Sha256_State"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "hctx = hash.sha256_init()"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "hash.sha256_update(&hctx, data)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "hash.sha256_hash_bytes(_in)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "hash.sha256_hash_string(_in)"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave13_optional_ok_posix_time_and_os_read_link :: proc(t: ^testing.T) {
+	src := `package wave13_sys
+
+import "core:os"
+import "core:sys/posix"
+import "core:time"
+import "core:time/datetime"
+
+read_be16 :: proc "contextless" (d: []u8, at: int) -> (v: int, ok: bool) #optional_ok {
+	if at < 0 || at > len(d) - 2 { return }
+	return int(d[at]) << 8 | int(d[at + 1]), true
+}
+
+use_opt :: proc(d: []u8) -> (res: int, ok: bool) {
+	a, b := read_be16(d, 0), read_be16(d, 2)
+	v, vok := read_be16(d, 4)
+	c := read_be16(d, 6) or_return
+	if !vok { return 0, false }
+	return a + b + v + c, true
+}
+
+use_sys :: proc(fd: posix.FD, prev: posix.sigaction_t, sig: posix.Signal, path: string) -> i64 {
+	fds: [2]posix.FD
+	if posix.pipe(&fds) != .OK { return -1 }
+	flags := posix.fcntl(fd, .GETFL)
+	if flags >= 0 { _ = posix.fcntl(fd, .SETFL, flags) }
+
+	h := prev.sa_handler
+	h(sig)
+
+	to, rerr := os.read_link(path, context.temp_allocator)
+	if rerr != nil || to == "" { return -1 }
+	td, terr := os.temp_directory(context.temp_allocator)
+	_ = terr == nil ? td : ""
+	if os.remove(path) == nil { _ = os.rename(path, to) }
+	_ = os.remove_all(path)
+
+	now := time.now()
+	y, mo, day := time.date(now)
+	hr, mn, sc := time.clock_from_time(now)
+	_ = y + mo + day + hr + mn + sc
+	_ = time.to_unix_nanoseconds(now)
+	_ = time.diff(now, time.unix(10, 5))
+	_ = time.since(now)
+	time.sleep(5 * time.Millisecond)
+
+	dt, derr := datetime.components_to_datetime(2026, 1, 2, 3, 4, 5)
+	if derr != nil { return 0 }
+	ts, tok := time.datetime_to_time(dt)
+	return tok ? time.to_unix_nanoseconds(ts) : 0
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["optional_ok_unwrap"], 2)
+	testing.expect_value(t, stats.rule_counts["posix_pipe_ok_to_zero"], 1)
+	testing.expect_value(t, stats.rule_counts["posix_fcntl_call"], 2)
+	testing.expect_value(t, stats.rule_counts["posix_sa_handler_call"], 1)
+	testing.expect_value(t, stats.rule_counts["time_sleep_to_threads"], 1)
+	testing.expect_value(t, stats.rule_counts["time_date_clock"], 2)
+	testing.expect_value(t, stats.rule_counts["time_diff"], 1)
+	testing.expect_value(t, stats.rule_counts["time_since"], 1)
+	testing.expect_value(t, stats.rule_counts["time_unix"], 1)
+	testing.expect_value(t, stats.rule_counts["time_to_unix_nanoseconds"], 2)
+	testing.expect_value(t, stats.rule_counts["datetime_components_to_datetime"], 1)
+	testing.expect_value(t, stats.rule_counts["time_datetime_to_time"], 1)
+	testing.expect_value(t, stats.rule_counts["os_remove_to_remove_file"], 1)
+	testing.expect_value(t, stats.rule_counts["os_rename_to_rename_file"], 1)
+	testing.expect_value(t, stats.rule_counts["os_remove_all_to_remove_tree"], 1)
+
+	testing.expectf(t, strings.contains(out, `a, b := (proc "contextless" (_v: int, _ok: bool) -> int { return _v })(read_be16(d, 0)), (proc "contextless" (_v: int, _ok: bool) -> int { return _v })(read_be16(d, 2))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "v, vok := read_be16(d, 4)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "c := read_be16(d, 6) or_return"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if posix.pipe(&fds) != 0"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "flags := posix.fcntl(fd, posix.F_GETFL)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "posix.fcntl(fd, posix.F_SETFL, int(flags))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `(transmute(proc "c" (posix.Signal))(h))(sig)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if rerr != .None || to == \"\""), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_ = terr == .None ? td : \"\""), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if os.remove_file(path) { _ = os.rename_file(path, to) }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_ = os.remove_tree(path)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "threads.sleep_milliseconds(i64(5 * time.Millisecond) / 1_000_000)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `import datetime "formula:temporal"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if !derr { return 0 }"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 }

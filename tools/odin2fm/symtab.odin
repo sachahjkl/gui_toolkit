@@ -11,6 +11,8 @@ BUILTIN_BUILTIN_PKG  :: "base:builtin"
 BUILTIN_OS_PKG       :: "formula:os"
 BUILTIN_BASE64_PKG   :: "formula:encoding/base64"
 BUILTIN_FILEPATH_PKG :: "formula:path"
+BUILTIN_DATETIME_PKG :: "formula:temporal/datetime"
+BUILTIN_RUNTIME_PKG  :: "base:runtime"
 
 Container_Kind :: enum u8 {
 	Other = 0,
@@ -58,11 +60,12 @@ Struct_Info :: struct {
 
 // AST-free package summary retained across the whole project for cross-package type lookups.
 Exported_Package :: struct {
-	dir:          string,
-	structs:      map[string]Struct_Info,
-	type_aliases: map[string]Type_Info,
-	globals:      map[string]Type_Info,
-	proc_returns: map[string][]Type_Info,
+	dir:               string,
+	structs:           map[string]Struct_Info,
+	type_aliases:      map[string]Type_Info,
+	globals:           map[string]Type_Info,
+	proc_returns:      map[string][]Type_Info,
+	optional_ok_procs: map[string]bool,
 }
 
 Project_Index :: struct {
@@ -73,14 +76,15 @@ Project_Index :: struct {
 }
 
 Package_Symtab :: struct {
-	project:       ^Project_Index,
-	pkg_dir:       string,
-	structs:       map[string]Struct_Info,
-	type_aliases:  map[string]Type_Info,
-	globals:       map[string]Type_Info,
-	proc_returns:  map[string][]Type_Info,
-	defined_procs: map[string]bool,
-	top_names:     map[string]bool,
+	project:           ^Project_Index,
+	pkg_dir:           string,
+	structs:           map[string]Struct_Info,
+	type_aliases:      map[string]Type_Info,
+	globals:           map[string]Type_Info,
+	proc_returns:      map[string][]Type_Info,
+	optional_ok_procs: map[string]bool,
+	defined_procs:     map[string]bool,
+	top_names:         map[string]bool,
 }
 
 Scope_Frame :: struct {
@@ -98,6 +102,7 @@ symtab_init :: proc(pkg: ^Package_Symtab, allocator := context.allocator) {
 	pkg.type_aliases = make(map[string]Type_Info, 32, allocator)
 	pkg.globals = make(map[string]Type_Info, 64, allocator)
 	pkg.proc_returns = make(map[string][]Type_Info, 64, allocator)
+	pkg.optional_ok_procs = make(map[string]bool, 16, allocator)
 	pkg.defined_procs = make(map[string]bool, 64, allocator)
 	pkg.top_names = make(map[string]bool, 128, allocator)
 }
@@ -114,6 +119,7 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 		delete(rets)
 	}
 	delete(pkg.proc_returns)
+	delete(pkg.optional_ok_procs)
 	delete(pkg.defined_procs)
 	delete(pkg.top_names)
 }
@@ -267,6 +273,7 @@ project_index_destroy :: proc(idx: ^Project_Index) {
 			delete(rets)
 		}
 		delete(epkg.proc_returns)
+		delete(epkg.optional_ok_procs)
 		free(epkg)
 	}
 	delete(idx.packages_by_dir)
@@ -302,7 +309,8 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 	}
 	if len(resolved_dir) > 0 {
 		if resolved_dir == BUILTIN_POSIX_PKG || resolved_dir == BUILTIN_JSON_PKG || resolved_dir == BUILTIN_BUILTIN_PKG ||
-		   resolved_dir == BUILTIN_OS_PKG || resolved_dir == BUILTIN_BASE64_PKG || resolved_dir == BUILTIN_FILEPATH_PKG {
+		   resolved_dir == BUILTIN_OS_PKG || resolved_dir == BUILTIN_BASE64_PKG || resolved_dir == BUILTIN_FILEPATH_PKG ||
+		   resolved_dir == BUILTIN_DATETIME_PKG || resolved_dir == BUILTIN_RUNTIME_PKG {
 			out.pkg_dir = resolved_dir
 		} else {
 			out.pkg_dir = project_index_own(idx, resolved_dir)
@@ -363,6 +371,12 @@ resolve_file_import_dirs :: proc(
 			continue
 		case "core:path/filepath", "formula:path":
 			out^[alias] = BUILTIN_FILEPATH_PKG
+			continue
+		case "core:time/datetime":
+			out^[alias] = BUILTIN_DATETIME_PKG
+			continue
+		case "base:runtime":
+			out^[alias] = BUILTIN_RUNTIME_PKG
 			continue
 		}
 
@@ -425,6 +439,7 @@ project_index_add_package :: proc(
 	epkg.type_aliases = make(map[string]Type_Info, len(local_pkg.type_aliases))
 	epkg.globals = make(map[string]Type_Info, len(local_pkg.globals))
 	epkg.proc_returns = make(map[string][]Type_Info, len(local_pkg.proc_returns))
+	epkg.optional_ok_procs = make(map[string]bool, len(local_pkg.optional_ok_procs))
 
 	for sname, si in local_pkg.structs {
 		esi := Struct_Info{
@@ -451,6 +466,9 @@ project_index_add_package :: proc(
 			erets[i] = export_type_info(idx, &local_pkg, clean_abs, rti)
 		}
 		epkg.proc_returns[project_index_own(idx, pname)] = erets
+	}
+	for pname in local_pkg.optional_ok_procs {
+		epkg.optional_ok_procs[project_index_own(idx, pname)] = true
 	}
 
 	idx.packages_by_dir[clean_abs] = epkg
@@ -482,7 +500,7 @@ symtab_lookup_builtin_posix_field :: proc(struct_name: string, field_name: strin
 		}
 	case "sigaction_t":
 		switch field_name {
-		case "sa_handler":  return Type_Info{type_name = "rawptr", raw_type = "rawptr"}, true
+		case "sa_handler":  return Type_Info{pkg_dir = BUILTIN_POSIX_PKG, type_name = "sa_handler", raw_type = "rawptr"}, true
 		case "sa_restorer": return Type_Info{type_name = "rawptr", raw_type = "rawptr"}, true
 		case "sa_flags":    return Type_Info{type_name = "i32", raw_type = "i32"}, true
 		}
@@ -1079,7 +1097,14 @@ symtab_infer_expr :: proc(
 						}
 					}
 				}
-				if target_dir == BUILTIN_OS_PKG && se.field.name == "write_entire_file" {
+				if target_dir == BUILTIN_OS_PKG {
+					switch se.field.name {
+					case "write_entire_file", "remove", "rename", "remove_all",
+					     "make_directory", "make_directory_all", "set_env", "unset_env":
+						return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
+					}
+				}
+				if target_dir == BUILTIN_RUNTIME_PKG && se.field.name == "arena_init" {
 					return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 				}
 				if target_dir == BUILTIN_BASE64_PKG && se.field.name == "encode" {
@@ -1231,6 +1256,31 @@ symtab_infer_multi_rhs :: proc(
 						out := make([]Type_Info, 2, allocator)
 						out[0] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
 						out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+						return out
+					}
+					if target_dir == BUILTIN_OS_PKG {
+						switch se.field.name {
+						case "read_link", "temp_directory", "get_working_directory", "get_executable_path":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
+							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						case "open", "create":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{is_ptr = true, type_name = "os.File", raw_type = "^os.File"}
+							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						case "stat", "lstat":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{type_name = "os.File_Info", raw_type = "os.File_Info"}
+							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						}
+					}
+					if target_dir == BUILTIN_DATETIME_PKG && se.field.name == "components_to_datetime" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{type_name = "Plain_Date_Time", raw_type = "Plain_Date_Time"}
+						out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 						return out
 					}
 					if target_dir == BUILTIN_OS_PKG && (se.field.name == "read_all_directory_by_path" || se.field.name == "read_directory_by_path") {
@@ -1514,6 +1564,9 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 				if pl, is_pl := s.values[idx].derived_expr.(^ast.Proc_Lit); is_pl {
 					rets := proc_return_types(pkg, src, pl.type, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
+					if pl.type != nil && .Optional_Ok in pl.type.tags && len(rets) == 2 {
+						pkg.optional_ok_procs[id.name] = true
+					}
 					continue
 				}
 				if is_type_decl_rhs(s.values[idx]) {
@@ -1525,6 +1578,9 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 				if pt, is_pt := s.type.derived_expr.(^ast.Proc_Type); is_pt && !s.is_mutable {
 					rets := proc_return_types(pkg, src, pt, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
+					if .Optional_Ok in pt.tags && len(rets) == 2 {
+						pkg.optional_ok_procs[id.name] = true
+					}
 					continue
 				}
 				ti := symtab_type_from_expr(pkg, src, s.type, nil, file_imports)
