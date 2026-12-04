@@ -118,6 +118,7 @@ Auto_Import_Kind :: enum u8 {
 	Memory,
 	Os,
 	Math,
+	Target,
 }
 
 @(private = "file")
@@ -154,6 +155,12 @@ AUTO_IMPORT_SPECS := [Auto_Import_Kind]Auto_Import_Spec{
 		candidates   = {"math", "fm_math", "fm_math_"},
 		stat_key     = "auto_import_math",
 	},
+	.Target = {
+		formula_path = "base:target",
+		default_name = "target",
+		candidates   = {"target", "fm_target", "fm_target_"},
+		stat_key     = "auto_import_target",
+	},
 }
 
 @(private = "file")
@@ -185,6 +192,8 @@ Rewriter :: struct {
 	slice_aliases:      map[string]bool,
 	virtual_aliases:    map[string]bool,
 	linux_aliases:      map[string]bool,
+	mem_aliases:        map[string]bool,
+	sync_aliases:       map[string]bool,
 	map_iter_counter:   int,
 }
 
@@ -215,6 +224,8 @@ rewriter_destroy :: proc(r: ^Rewriter) {
 	delete(r.slice_aliases)
 	delete(r.virtual_aliases)
 	delete(r.linux_aliases)
+	delete(r.mem_aliases)
+	delete(r.sync_aliases)
 	for s in r.scratch {
 		delete(s)
 	}
@@ -326,6 +337,8 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 	r.slice_aliases = make(map[string]bool, 4)
 	r.virtual_aliases = make(map[string]bool, 4)
 	r.linux_aliases = make(map[string]bool, 4)
+	r.mem_aliases = make(map[string]bool, 4)
+	r.sync_aliases = make(map[string]bool, 4)
 
 	used_aliases := make(map[string]bool, len(file.imports) + 8, context.temp_allocator)
 	local_names := make(map[string]bool, 32, context.temp_allocator)
@@ -355,13 +368,18 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 			r.auto_imports[.Collections].has_import = true
 			r.auto_imports[.Collections].alias = alias
 		case "formula:memory":
+			r.mem_aliases[alias] = true
 			r.auto_imports[.Memory].has_import = true
 			r.auto_imports[.Memory].alias = alias
 		case "core:mem":
+			r.mem_aliases[alias] = true
 			if !r.auto_imports[.Memory].has_import {
 				r.auto_imports[.Memory].has_import = true
 				r.auto_imports[.Memory].alias = alias
 			}
+		case "base:target":
+			r.auto_imports[.Target].has_import = true
+			r.auto_imports[.Target].alias = alias
 		case "core:os", "formula:os":
 			r.os_aliases[alias] = true
 			r.auto_imports[.Os].has_import = true
@@ -393,6 +411,8 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 			r.virtual_aliases[alias] = true
 		case "core:sys/linux", "formula:linux":
 			r.linux_aliases[alias] = true
+		case "core:sync", "formula:sync":
+			r.sync_aliases[alias] = true
 		}
 	}
 
@@ -1014,6 +1034,44 @@ check_identifier_collision :: proc(r: ^Rewriter, id: ^ast.Ident, depth: int) {
 	}
 }
 
+// Rewrites Odin compile-time target constants (`ODIN_OS`, `ODIN_ARCH`, `ODIN_ENDIAN`, `ODIN_DEBUG`, `ODIN_TEST`).
+@(private = "file")
+try_rewrite_odin_target_const :: proc(r: ^Rewriter, id: ^ast.Ident, depth: int) -> bool {
+	if id == nil do return false
+	if !is_builtin_unshadowed(r, id.name) do return false
+	if r.pkg != nil && id.name in r.pkg.top_names do return false
+
+	switch id.name {
+	case "ODIN_OS":
+		tgt := use_auto_import(r, .Target)
+		rep := rewriter_owned(r, fmt.aprintf("%s.OS", tgt))
+		edit_replace(&r.edits, id.pos.offset, id.end.offset, rep, depth)
+		inc_rule(r.stats, "odin_target_const")
+		return true
+	case "ODIN_ARCH":
+		tgt := use_auto_import(r, .Target)
+		rep := rewriter_owned(r, fmt.aprintf("%s.ARCH", tgt))
+		edit_replace(&r.edits, id.pos.offset, id.end.offset, rep, depth)
+		inc_rule(r.stats, "odin_target_const")
+		return true
+	case "ODIN_ENDIAN":
+		tgt := use_auto_import(r, .Target)
+		rep := rewriter_owned(r, fmt.aprintf("%s.ENDIAN", tgt))
+		edit_replace(&r.edits, id.pos.offset, id.end.offset, rep, depth)
+		inc_rule(r.stats, "odin_target_const")
+		return true
+	case "ODIN_DEBUG":
+		edit_replace(&r.edits, id.pos.offset, id.end.offset, "#config(DEBUG, false)", depth)
+		inc_rule(r.stats, "odin_debug_to_config")
+		return true
+	case "ODIN_TEST":
+		edit_replace(&r.edits, id.pos.offset, id.end.offset, "#config(TEST, false)", depth)
+		inc_rule(r.stats, "odin_test_to_config")
+		return true
+	}
+	return false
+}
+
 // Rewrites float literals that Formula's lexer rejects (e.g. `1.` -> `1.0`, `.5` -> `0.5`).
 @(private = "file")
 check_basic_lit :: proc(r: ^Rewriter, lit: ^ast.Basic_Lit, depth: int) {
@@ -1241,15 +1299,31 @@ safe_formula_ident :: proc(name: string) -> string {
 }
 
 @(private = "file")
-is_strings_clone_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr) -> bool {
-	if e == nil do return false
+Strings_Two_Val_Kind :: enum u8 {
+	None,
+	Clone,
+	Concatenate,
+	Replace_All,
+}
+
+@(private = "file")
+classify_strings_two_val_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr) -> Strings_Two_Val_Kind {
+	if e == nil do return .None
 	se, is_se := e.expr.derived_expr.(^ast.Selector_Expr)
-	if !is_se || se.field == nil || se.field.name != "clone" do return false
+	if !is_se || se.field == nil do return .None
 	pkg_id, is_id := se.expr.derived_expr.(^ast.Ident)
 	if !is_id || !(pkg_id.name in r.strings_aliases) || scope_has_local(&r.scopes, pkg_id.name) {
-		return false
+		return .None
 	}
-	return len(e.args) >= 1 && len(e.args) <= 2
+	switch se.field.name {
+	case "clone":
+		if len(e.args) >= 1 && len(e.args) <= 2 do return .Clone
+	case "concatenate":
+		if len(e.args) >= 1 && len(e.args) <= 2 do return .Concatenate
+	case "replace_all":
+		if len(e.args) >= 3 && len(e.args) <= 4 do return .Replace_All
+	}
+	return .None
 }
 
 @(private = "file")
@@ -1296,6 +1370,141 @@ rewrite_strings_clone_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, two_value: b
 		inc_rule(r.stats, "strings_clone_two_value")
 	} else {
 		inc_rule(r.stats, "strings_clone_or_empty")
+	}
+}
+
+@(private = "file")
+rewrite_strings_concatenate_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, two_value: bool, depth: int) {
+	se := e.expr.derived_expr.(^ast.Selector_Expr)
+	pkg_id := se.expr.derived_expr.(^ast.Ident)
+
+	parts_expr: ^ast.Expr
+	alloc_expr: ^ast.Expr
+	for arg in e.args {
+		if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+			if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+				switch fid.name {
+				case "allocator": alloc_expr = fv.value
+				case "a", "parts": parts_expr = fv.value
+				}
+				continue
+			}
+		}
+		if parts_expr == nil {
+			parts_expr = arg
+		} else if alloc_expr == nil {
+			alloc_expr = arg
+		}
+	}
+	if parts_expr == nil do return
+
+	visit_expr(r, parts_expr, false, false, depth + 1)
+	if alloc_expr != nil {
+		visit_expr(r, alloc_expr, false, false, depth + 1)
+	}
+
+	parts_txt := edits_apply_range(r.src, parts_expr.pos.offset, parts_expr.end.offset, &r.edits, context.temp_allocator)
+	// Wrap untyped compound literal `{a, b}` as `[]string{a, b}` because Formula requires explicit slice type.
+	unwrapped := parts_expr
+	for {
+		if pe, is_pe := unwrapped.derived_expr.(^ast.Paren_Expr); is_pe {
+			unwrapped = pe.expr
+			continue
+		}
+		break
+	}
+	if cl, is_cl := unwrapped.derived_expr.(^ast.Comp_Lit); is_cl && cl.type == nil {
+		cl_txt := edits_apply_range(r.src, cl.pos.offset, cl.end.offset, &r.edits, context.temp_allocator)
+		parts_txt = fmt.tprintf("[]string%s", cl_txt)
+	}
+
+	alloc_txt := "context.allocator"
+	if alloc_expr != nil {
+		alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+	}
+
+	edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+	rep: string
+	if two_value {
+		rep = rewriter_owned(r, fmt.aprintf("%s.concatenate(%s, %s)", pkg_id.name, alloc_txt, parts_txt))
+		inc_rule(r.stats, "strings_concatenate_two_value")
+	} else {
+		rep = rewriter_owned(r, fmt.aprintf("(%s.concatenate(%s, %s) or_else \"\")", pkg_id.name, alloc_txt, parts_txt))
+		inc_rule(r.stats, "strings_concatenate")
+	}
+	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+}
+
+@(private = "file")
+rewrite_strings_replace_all_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, two_value: bool, depth: int) {
+	se := e.expr.derived_expr.(^ast.Selector_Expr)
+	pkg_id := se.expr.derived_expr.(^ast.Ident)
+
+	s_expr: ^ast.Expr
+	old_expr: ^ast.Expr
+	new_expr: ^ast.Expr
+	alloc_expr: ^ast.Expr
+	for arg in e.args {
+		if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+			if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+				switch fid.name {
+				case "allocator": alloc_expr = fv.value
+				case "s":         s_expr = fv.value
+				case "old":       old_expr = fv.value
+				case "new":       new_expr = fv.value
+				}
+				continue
+			}
+		}
+		if s_expr == nil {
+			s_expr = arg
+		} else if old_expr == nil {
+			old_expr = arg
+		} else if new_expr == nil {
+			new_expr = arg
+		} else if alloc_expr == nil {
+			alloc_expr = arg
+		}
+	}
+	if s_expr == nil || old_expr == nil || new_expr == nil do return
+
+	visit_expr(r, s_expr, false, false, depth + 1)
+	visit_expr(r, old_expr, false, false, depth + 1)
+	visit_expr(r, new_expr, false, false, depth + 1)
+	if alloc_expr != nil {
+		visit_expr(r, alloc_expr, false, false, depth + 1)
+	}
+
+	s_txt := edits_apply_range(r.src, s_expr.pos.offset, s_expr.end.offset, &r.edits, context.temp_allocator)
+	old_txt := edits_apply_range(r.src, old_expr.pos.offset, old_expr.end.offset, &r.edits, context.temp_allocator)
+	new_txt := edits_apply_range(r.src, new_expr.pos.offset, new_expr.end.offset, &r.edits, context.temp_allocator)
+	alloc_txt := "context.allocator"
+	if alloc_expr != nil {
+		alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+	}
+
+	edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+	rep: string
+	if two_value {
+		rep = rewriter_owned(r, fmt.aprintf("%s.replace_all(%s, %s, %s, %s)", pkg_id.name, alloc_txt, s_txt, old_txt, new_txt))
+		inc_rule(r.stats, "strings_replace_all")
+	} else {
+		rep = rewriter_owned(r, fmt.aprintf("(%s.replace_all(%s, %s, %s, %s) or_else \"\")", pkg_id.name, alloc_txt, s_txt, old_txt, new_txt))
+		inc_rule(r.stats, "strings_replace_all_one_value")
+	}
+	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+}
+
+@(private = "file")
+rewrite_strings_two_val_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, kind: Strings_Two_Val_Kind, two_value: bool, depth: int) {
+	switch kind {
+	case .None:
+	case .Clone:
+		rewrite_strings_clone_call(r, e, two_value, depth)
+	case .Concatenate:
+		rewrite_strings_concatenate_call(r, e, two_value, depth)
+	case .Replace_All:
+		rewrite_strings_replace_all_call(r, e, two_value, depth)
 	}
 }
 
@@ -1396,13 +1605,15 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 					return
 				}
 			}
-			// Handle 2-value `res, err = strings.clone(s, alloc)` -> `res, err = strings.clone(alloc, s)`.
-			if call, is_call := s.rhs[0].derived_expr.(^ast.Call_Expr); is_call && is_strings_clone_call(r, call) {
-				for e in s.lhs {
-					visit_expr(r, e, false, in_control_header, depth + 1)
+			// Handle 2-value `res, err = strings.{clone,concatenate,replace_all}(...)`.
+			if call, is_call := s.rhs[0].derived_expr.(^ast.Call_Expr); is_call {
+				if sk := classify_strings_two_val_call(r, call); sk != .None {
+					for e in s.lhs {
+						visit_expr(r, e, false, in_control_header, depth + 1)
+					}
+					rewrite_strings_two_val_call(r, call, sk, true, depth + 1)
+					return
 				}
-				rewrite_strings_clone_call(r, call, true, depth + 1)
-				return
 			}
 		}
 		for e in s.lhs {
@@ -1469,6 +1680,14 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		}
 
 	case ^ast.Return_Stmt:
+		if len(s.results) == 1 {
+			if call, is_call := s.results[0].derived_expr.(^ast.Call_Expr); is_call {
+				if classify_strings_two_val_call(r, call) == .Replace_All {
+					rewrite_strings_replace_all_call(r, call, true, depth + 1)
+					return
+				}
+			}
+		}
 		for res in s.results {
 			visit_expr(r, res, false, false, depth + 1)
 		}
@@ -1746,15 +1965,17 @@ visit_value_decl :: proc(r: ^Rewriter, vd: ^ast.Value_Decl, is_top_level: bool, 
 				}
 				handled_special_rhs = true
 			}
-		} else if call, is_call := vd.values[0].derived_expr.(^ast.Call_Expr); is_call && is_strings_clone_call(r, call) {
-			rewrite_strings_clone_call(r, call, true, depth + 1)
-			if id0, ok0 := vd.names[0].derived_expr.(^ast.Ident); ok0 {
-				scope_set(&r.scopes, id0.name, Type_Info{kind = .String, type_name = "string"})
+		} else if call, is_call := vd.values[0].derived_expr.(^ast.Call_Expr); is_call {
+			if sk := classify_strings_two_val_call(r, call); sk != .None {
+				rewrite_strings_two_val_call(r, call, sk, true, depth + 1)
+				if id0, ok0 := vd.names[0].derived_expr.(^ast.Ident); ok0 {
+					scope_set(&r.scopes, id0.name, Type_Info{kind = .String, type_name = "string"})
+				}
+				if id1, ok1 := vd.names[1].derived_expr.(^ast.Ident); ok1 {
+					scope_set(&r.scopes, id1.name, {})
+				}
+				handled_special_rhs = true
 			}
-			if id1, ok1 := vd.names[1].derived_expr.(^ast.Ident); ok1 {
-				scope_set(&r.scopes, id1.name, {})
-			}
-			handled_special_rhs = true
 		}
 	}
 
@@ -1903,6 +2124,9 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 
 	#partial switch e in expr.derived_expr {
 	case ^ast.Ident:
+		if !in_type_pos && try_rewrite_odin_target_const(r, e, depth) {
+			return
+		}
 		check_identifier_collision(r, e, depth)
 
 	case ^ast.Basic_Lit:
@@ -2058,6 +2282,11 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 					return
 				}
 			}
+			if pkg_id.name in r.mem_aliases && e.field.name == "Allocator" {
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, "Allocator", depth)
+				inc_rule(r.stats, "mem_allocator_to_prelude")
+				return
+			}
 			if pkg_id.name in r.virtual_aliases {
 				if mapped, ok := map_virtual_arena_name(e.field.name); ok {
 					edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, mapped, depth)
@@ -2077,10 +2306,10 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 			}
 		}
 		visit_expr(r, e.expr, false, false, depth + 1)
-		visit_expr(r, e.field, false, false, depth + 1)
+		check_identifier_collision(r, e.field, depth + 1)
 
 	case ^ast.Implicit_Selector_Expr:
-		visit_expr(r, e.field, false, false, depth + 1)
+		check_identifier_collision(r, e.field, depth + 1)
 
 	case ^ast.Selector_Call_Expr:
 		// Odin `obj->Method(a, b)` -> Formula `obj.Method(obj, a, b)`.
@@ -2215,14 +2444,35 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		visit_expr(r, e.y, false, false, depth + 1)
 
 	case ^ast.Or_Else_Expr:
+		if call, is_call := e.x.derived_expr.(^ast.Call_Expr); is_call {
+			if sk := classify_strings_two_val_call(r, call); sk != .None {
+				rewrite_strings_two_val_call(r, call, sk, true, depth + 1)
+				visit_expr(r, e.y, false, in_control_header, depth + 1)
+				return
+			}
+		}
 		visit_expr(r, e.x, false, in_control_header, depth + 1)
 		visit_expr(r, e.y, false, in_control_header, depth + 1)
 
 	case ^ast.Or_Return_Expr:
+		if call, is_call := e.expr.derived_expr.(^ast.Call_Expr); is_call {
+			if sk := classify_strings_two_val_call(r, call); sk != .None {
+				rewrite_strings_two_val_call(r, call, sk, true, depth + 1)
+				return
+			}
+		}
 		visit_expr(r, e.expr, false, in_control_header, depth + 1)
 
 	case ^ast.Or_Branch_Expr:
-		visit_expr(r, e.expr, false, in_control_header, depth + 1)
+		if call, is_call := e.expr.derived_expr.(^ast.Call_Expr); is_call {
+			if sk := classify_strings_two_val_call(r, call); sk != .None {
+				rewrite_strings_two_val_call(r, call, sk, true, depth + 1)
+			} else {
+				visit_expr(r, e.expr, false, in_control_header, depth + 1)
+			}
+		} else {
+			visit_expr(r, e.expr, false, in_control_header, depth + 1)
+		}
 		if e.label != nil {
 			// Formula's `or_break` / `or_continue` parser does not accept a trailing label.
 			tok_end := e.token.pos.offset + len(e.token.text)
@@ -2751,6 +3001,15 @@ try_rewrite_make_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, depth: int) -> bo
 }
 
 @(private = "file")
+is_byte_dynamic_array :: proc(pkg: ^Package_Symtab, ti: Type_Info) -> bool {
+	if ti.kind != .Dynamic_Array do return false
+	elem := strings.trim_space(ti.elem_type)
+	if elem == "u8" || elem == "byte" do return true
+	elem_ti := symtab_elem_type(pkg, ti)
+	return elem_ti.type_name == "u8" || elem_ti.type_name == "byte"
+}
+
+@(private = "file")
 try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: bool, depth: int) -> bool {
 	id, is_id := e.expr.derived_expr.(^ast.Ident)
 	if !is_id || len(e.args) < 1 || !is_builtin_unshadowed(r, id.name) {
@@ -2758,6 +3017,37 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 	}
 
 	switch id.name {
+	case "append_string", "append_strings":
+		if len(e.args) < 2 do return false
+		for arg in e.args {
+			visit_expr(r, arg, false, false, depth + 1)
+		}
+		coll := use_auto_import(r, .Collections)
+		arg0_txt := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
+		if len(e.args) == 2 {
+			arg1_txt := edits_apply_range(r.src, e.args[1].pos.offset, e.args[1].end.offset, &r.edits, context.temp_allocator)
+			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+			rep := rewriter_owned(r, fmt.aprintf("%s.array_alloc_append_slice(%s, transmute([]u8)(%s))", coll, arg0_txt, arg1_txt))
+			edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+			inc_rule(r.stats, "append_string_to_bytes")
+			return true
+		}
+		if is_expr_stmt {
+			b := strings.builder_make(context.temp_allocator)
+			for arg, i in e.args[1:] {
+				if i > 0 do strings.write_string(&b, "; ")
+				atxt := edits_apply_range(r.src, arg.pos.offset, arg.end.offset, &r.edits, context.temp_allocator)
+				fmt.sbprintf(&b, "%s.array_alloc_append_slice(%s, transmute([]u8)(%s))", coll, arg0_txt, atxt)
+			}
+			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+			rep := rewriter_owned(r, strings.clone(strings.to_string(b)))
+			edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+			inc_rule(r.stats, "append_string_to_bytes")
+			return true
+		}
+		record_flag(r.stats, r.filename, e.pos, "append_multi_string_expr", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 56)])
+		return false
+
 	case "append", "append_elem", "append_elems":
 		if len(e.args) < 2 do return false
 		if len(e.args) == 2 {
@@ -2781,20 +3071,58 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 				inc_rule(r.stats, "append_slice")
 				return true
 			}
+			arr_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+			arg1_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[1])
 			visit_expr(r, e.args[0], false, false, depth + 1)
 			visit_expr(r, e.args[1], false, false, depth + 1)
 			coll := use_auto_import(r, .Collections)
+			if is_byte_dynamic_array(r.pkg, arr_ti) && arg1_ti.kind == .String {
+				arg0_txt := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
+				arg1_txt := edits_apply_range(r.src, e.args[1].pos.offset, e.args[1].end.offset, &r.edits, context.temp_allocator)
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("%s.array_alloc_append_slice(%s, transmute([]u8)(%s))", coll, arg0_txt, arg1_txt))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "append_string_to_bytes")
+				return true
+			}
 			callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_append", coll))
 			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
 			inc_rule(r.stats, "append_elem")
 			return true
 		}
-		// Multi-argument `append(&a, x, y, ...)`: lower to `array_alloc_append_slice(&a, []T{x, y, ...})` when elem type is known.
+		// Multi-argument `append(&a, x, y, ...)`: handle string args into byte arrays, or lower to `array_alloc_append_slice(&a, []T{x, y, ...})`.
 		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		has_string_arg := false
+		if is_byte_dynamic_array(r.pkg, ti) {
+			for arg in e.args[1:] {
+				if symtab_infer_expr(r.pkg, &r.scopes, r.src, arg).kind == .String {
+					has_string_arg = true
+					break
+				}
+			}
+		}
 		for arg in e.args {
 			visit_expr(r, arg, false, false, depth + 1)
 		}
 		coll := use_auto_import(r, .Collections)
+		if has_string_arg && is_expr_stmt {
+			arg0_txt := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
+			b := strings.builder_make(context.temp_allocator)
+			for arg, i in e.args[1:] {
+				if i > 0 do strings.write_string(&b, "; ")
+				atxt := edits_apply_range(r.src, arg.pos.offset, arg.end.offset, &r.edits, context.temp_allocator)
+				if symtab_infer_expr(r.pkg, &r.scopes, r.src, arg).kind == .String {
+					fmt.sbprintf(&b, "%s.array_alloc_append_slice(%s, transmute([]u8)(%s))", coll, arg0_txt, atxt)
+				} else {
+					fmt.sbprintf(&b, "%s.array_alloc_append(%s, %s)", coll, arg0_txt, atxt)
+				}
+			}
+			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+			rep := rewriter_owned(r, strings.clone(strings.to_string(b)))
+			edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+			inc_rule(r.stats, "append_string_to_bytes")
+			return true
+		}
 		if ti.kind == .Dynamic_Array && len(ti.elem_type) > 0 && !strings.contains(ti.elem_type, "[dynamic]") && !strings.contains(ti.elem_type, "map[") {
 			arg0_txt := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
 			b := strings.builder_make(context.temp_allocator)
@@ -2924,6 +3252,22 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 		edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
 		inc_rule(r.stats, "unordered_remove_dynamic_array")
 		return true
+
+	case "remove_range":
+		if len(e.args) != 3 do return false
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		if ti.kind == .Dynamic_Array {
+			for arg in e.args {
+				visit_expr(r, arg, false, false, depth + 1)
+			}
+			coll := use_auto_import(r, .Collections)
+			callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_remove_range", coll))
+			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+			inc_rule(r.stats, "remove_range_dynamic_array")
+			return true
+		}
+		record_flag(r.stats, r.filename, e.pos, "untracked_remove_range", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 48)])
+		return false
 
 	case "delete_key":
 		if len(e.args) != 2 do return false
@@ -3398,6 +3742,30 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 				rewrite_strings_clone_call(r, e, false, depth)
 				return true
 			}
+		case "concatenate":
+			if len(e.args) >= 1 && len(e.args) <= 2 {
+				rewrite_strings_concatenate_call(r, e, false, depth)
+				return true
+			}
+		case "replace_all":
+			if len(e.args) >= 3 && len(e.args) <= 4 {
+				rewrite_strings_replace_all_call(r, e, false, depth)
+				return true
+			}
+		case "index":
+			if len(e.args) == 2 {
+				for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "index_string", depth)
+				inc_rule(r.stats, "strings_index_to_index_string")
+				return true
+			}
+		case "last_index":
+			if len(e.args) == 2 {
+				for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "last_index_string", depth)
+				inc_rule(r.stats, "strings_last_index_to_last_index_string")
+				return true
+			}
 		case "split":
 			if len(e.args) >= 2 && len(e.args) <= 3 {
 				return rewrite_strings_split_call(r, e, pkg_id.name, "split_alloc", true, depth)
@@ -3427,10 +3795,52 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 	}
 
 	if pkg_id.name in r.simd_aliases {
-		if field == "extract_msbs" {
+		switch field {
+		case "extract_msbs":
 			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
 			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mask_u8", depth)
 			inc_rule(r.stats, "simd_extract_msbs_to_mask_u8")
+			return true
+		case "lanes_lt", "lanes_gt", "lanes_le", "lanes_ge", "lanes_eq", "lanes_ne":
+			if len(e.args) == 2 {
+				op: string
+				switch field {
+				case "lanes_lt": op = "<"
+				case "lanes_gt": op = ">"
+				case "lanes_le": op = "<="
+				case "lanes_ge": op = ">="
+				case "lanes_eq": op = "=="
+				case "lanes_ne": op = "!="
+				}
+				visit_expr(r, e.args[0], false, false, depth + 1)
+				visit_expr(r, e.args[1], false, false, depth + 1)
+				lhs := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
+				rhs := edits_apply_range(r.src, e.args[1].pos.offset, e.args[1].end.offset, &r.edits, context.temp_allocator)
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("(%s %s %s)", lhs, op, rhs))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "simd_lanes_cmp")
+				return true
+			}
+		}
+	}
+
+	if pkg_id.name in r.sync_aliases {
+		switch field {
+		case "lock":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mutex_lock", depth)
+			inc_rule(r.stats, "sync_mutex_op")
+			return true
+		case "unlock":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mutex_unlock", depth)
+			inc_rule(r.stats, "sync_mutex_op")
+			return true
+		case "try_lock":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mutex_try_lock", depth)
+			inc_rule(r.stats, "sync_mutex_op")
 			return true
 		}
 	}

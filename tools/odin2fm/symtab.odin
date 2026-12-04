@@ -391,6 +391,13 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 		}
 		return symtab_infer_expr(pkg, ss, src, e.y)
 
+	case ^ast.Ternary_When_Expr:
+		ti := symtab_infer_expr(pkg, ss, src, e.x)
+		if ti.kind != .Other || len(ti.type_name) > 0 {
+			return ti
+		}
+		return symtab_infer_expr(pkg, ss, src, e.y)
+
 	case ^ast.Or_Else_Expr:
 		return symtab_infer_expr(pkg, ss, src, e.x)
 

@@ -1175,3 +1175,218 @@ init :: proc(a: ^vmem.Arena) {
 	testing.expect(t, strings.contains(out_vmem, "_ = vmem.growing_arena_init(a)"))
 	testing.expect(t, strings.contains(out_vmem, "vmem.growing_arena_destroy(a)"))
 }
+
+@(test)
+test_wave4_target_constants :: proc(t: ^testing.T) {
+	src := `package target_wave4
+
+BLOCKING_CHECK :: #config(TOOLKIT_BLOCKING_CHECK, ODIN_DEBUG)
+DEVTOOLS :: #config(TOOLKIT_DEVTOOLS, ODIN_DEBUG || ODIN_TEST)
+SEP :: ";" when ODIN_OS == .Windows else ":"
+IS_LE :: ODIN_ENDIAN == .Little
+
+check_target :: proc() -> bool {
+	when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
+		return IS_LE && !ODIN_DEBUG
+	}
+	return false
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect(t, strings.contains(out, `import "base:target"`))
+	testing.expect(t, strings.contains(out, "BLOCKING_CHECK :: #config(TOOLKIT_BLOCKING_CHECK, #config(DEBUG, false))"))
+	testing.expect(t, strings.contains(out, "DEVTOOLS :: #config(TOOLKIT_DEVTOOLS, #config(DEBUG, false) || #config(TEST, false))"))
+	testing.expect(t, strings.contains(out, `SEP :: ";" when target.OS == .Windows else ":"`))
+	testing.expect(t, strings.contains(out, "IS_LE :: target.ENDIAN == .Little"))
+	testing.expect(t, strings.contains(out, "when target.OS == .Linux && target.ARCH == .amd64"))
+	testing.expect(t, strings.contains(out, "return IS_LE && !#config(DEBUG, false)"))
+
+	// Collision-safe auto-import when a local/parameter is named `target`.
+	src_collide := `package target_collide
+
+draw :: proc(target: int) -> bool {
+	return target > 0 && ODIN_OS == .Linux
+}
+`
+	out_col, stats_col, ok_col := run_translate(src_collide)
+	defer delete(out_col)
+	defer stats_destroy(&stats_col)
+
+	testing.expect(t, ok_col)
+	testing.expect(t, strings.contains(out_col, `import fm_target "base:target"`))
+	testing.expect(t, strings.contains(out_col, "return target > 0 && fm_target.OS == .Linux"))
+
+	// Reuse existing explicit `base:target` import without duplicating.
+	src_existing := `package target_existing
+
+import tgt "base:target"
+
+is_win :: proc() -> bool {
+	return ODIN_OS == .Windows && tgt.ARCH == .amd64
+}
+`
+	out_ex, stats_ex, ok_ex := run_translate(src_existing)
+	defer delete(out_ex)
+	defer stats_destroy(&stats_ex)
+
+	testing.expect(t, ok_ex)
+	testing.expect_value(t, strings.count(out_ex, `"base:target"`), 1)
+	testing.expect(t, strings.contains(out_ex, "return tgt.OS == .Windows && tgt.ARCH == .amd64"))
+}
+
+@(test)
+test_wave4_layer_blockers :: proc(t: ^testing.T) {
+	src := `package layer_wave4
+
+import "core:mem"
+import "core:simd"
+import "core:strings"
+import "core:sync"
+
+Holder :: struct {
+	alloc: mem.Allocator,
+	buf:   [dynamic]u8,
+	raw:   [dynamic]byte,
+	names: [dynamic]string,
+	lock:  sync.Mutex,
+}
+
+make_alloc :: proc(a: mem.Allocator) -> mem.Allocator {
+	return mem.Allocator{data = a.data, procedure = a.procedure}
+}
+
+simd_ops :: proc(a, b, c: #simd[16]u8) -> #simd[16]u8 {
+	r := simd.lanes_lt(a - b, c) | simd.lanes_gt(a, b) | simd.lanes_le(a, c)
+	r |= simd.lanes_ge(b, c) | simd.lanes_eq(a, c) | simd.lanes_ne(b, c)
+	return r
+}
+
+string_ops :: proc(s, a, b: string, parts: []string, alloc := context.allocator) -> (string, bool) {
+	c1 := strings.concatenate({a, "/", b}, context.temp_allocator)
+	c2 := strings.concatenate({c1, "!"}, alloc)
+	c3 := strings.concatenate(parts)
+	c4, c4_ok := strings.concatenate({a, b}, alloc)
+	c4, c4_ok = strings.concatenate(parts, alloc)
+	c5 := strings.concatenate({a, b}, alloc) or_else "fb"
+	_ = c2; _ = c3; _ = c4; _ = c4_ok; _ = c5
+
+	r1, _ := strings.replace_all(s, "\\", "/", context.temp_allocator)
+	r1, _ = strings.replace_all(r1, "-", "_")
+	r2 := strings.replace_all(r1, "a", "b", alloc) or_else ""
+	_ = r2
+
+	i1 := strings.index(s, "needle")
+	i2 := strings.last_index(s, "tail")
+	_ = i1; _ = i2
+
+	return strings.replace_all(s, "x", "y", alloc)
+}
+
+array_and_sync_ops :: proc(h: ^Holder, out: ^[dynamic]u8, kind: string) {
+	sync.lock(&h.lock)
+	defer sync.unlock(&h.lock)
+	if sync.try_lock(&h.lock) {
+		sync.unlock(&h.lock)
+	}
+
+	remove_range(&h.buf, 0, len(h.buf) - 1)
+	remove_range(out, 1, 3)
+
+	append(out, kind)
+	append(&h.buf, "IHDR")
+	append(&h.raw, kind)
+	append(&h.buf, "a", "b")
+	append_string(&h.buf, kind)
+	append(&h.buf, u8(0))
+	append(&h.names, "keep-string-elem")
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	// mem.Allocator -> Allocator
+	testing.expect(t, strings.contains(out, "alloc: Allocator,"))
+	testing.expect(t, strings.contains(out, "make_alloc :: proc(a: Allocator) -> Allocator"))
+	testing.expect(t, strings.contains(out, "return Allocator{data = a.data, procedure = a.procedure}"))
+
+	// simd.lanes_* -> comparison operators
+	testing.expect(t, strings.contains(out, "r := (a - b < c) | (a > b) | (a <= c)"))
+	testing.expect(t, strings.contains(out, "r |= (b >= c) | (a == c) | (b != c)"))
+
+	// strings.concatenate / replace_all / index / last_index
+	testing.expect(t, strings.contains(out, `c1 := (strings.concatenate(context.allocator, []string{a, "/", b}) or_else "")`))
+	testing.expect(t, strings.contains(out, `c2 := (strings.concatenate(alloc, []string{c1, "!"}) or_else "")`))
+	testing.expect(t, strings.contains(out, `c3 := (strings.concatenate(context.allocator, parts) or_else "")`))
+	testing.expect(t, strings.contains(out, `c4, c4_ok := strings.concatenate(alloc, []string{a, b})`))
+	testing.expect(t, strings.contains(out, `c4, c4_ok = strings.concatenate(alloc, parts)`))
+	testing.expect(t, strings.contains(out, `c5 := strings.concatenate(alloc, []string{a, b}) or_else "fb"`))
+	testing.expect(t, strings.contains(out, `r1, _ := strings.replace_all(context.allocator, s, "\\", "/")`))
+	testing.expect(t, strings.contains(out, `r1, _ = strings.replace_all(context.allocator, r1, "-", "_")`))
+	testing.expect(t, strings.contains(out, `r2 := strings.replace_all(alloc, r1, "a", "b") or_else ""`))
+	testing.expect(t, strings.contains(out, `i1 := strings.index_string(s, "needle")`))
+	testing.expect(t, strings.contains(out, `i2 := strings.last_index_string(s, "tail")`))
+	testing.expect(t, strings.contains(out, `return strings.replace_all(alloc, s, "x", "y")`))
+
+	// sync.lock / unlock / try_lock
+	testing.expect(t, strings.contains(out, "sync.mutex_lock(&h.lock)"))
+	testing.expect(t, strings.contains(out, "defer sync.mutex_unlock(&h.lock)"))
+	testing.expect(t, strings.contains(out, "if sync.mutex_try_lock(&h.lock)"))
+
+	// remove_range
+	testing.expect(t, strings.contains(out, "collections.array_alloc_remove_range(&h.buf, 0, h.buf.count - 1)"))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_remove_range(out, 1, 3)"))
+
+	// append(&byte_arr, str_arg) and append_string
+	testing.expect(t, strings.contains(out, "collections.array_alloc_append_slice(out, transmute([]u8)(kind))"))
+	testing.expect(t, strings.contains(out, `collections.array_alloc_append_slice(&h.buf, transmute([]u8)("IHDR"))`))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_append_slice(&h.raw, transmute([]u8)(kind))"))
+	testing.expect(t, strings.contains(out, `collections.array_alloc_append_slice(&h.buf, transmute([]u8)("a")); collections.array_alloc_append_slice(&h.buf, transmute([]u8)("b"))`))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_append_slice(&h.buf, transmute([]u8)(kind))"))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_append(&h.buf, u8(0))"))
+	testing.expect(t, strings.contains(out, `collections.array_alloc_append(&h.names, "keep-string-elem")`))
+}
+
+@(test)
+test_wave4_import_mappings :: proc(t: ^testing.T) {
+	src := `package imp_wave4
+
+import "core:sys/posix"
+import "core:c/libc"
+import "core:container/queue"
+import "core:crypto/sha2"
+import "core:crypto/hash"
+import "core:crypto/ed25519"
+import "core:image/png"
+import core_png "core:image/png"
+import "core:image/bmp"
+import "core:image/jpeg"
+import "core:math/linalg"
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, len(stats.unmapped_imports), 0)
+	testing.expect(t, strings.contains(out, `import "formula:posix"`))
+	testing.expect(t, strings.contains(out, `import libc "formula:posix"`))
+	testing.expect(t, strings.contains(out, `import queue "formula:collections"`))
+	testing.expect(t, strings.contains(out, `import sha2 "formula:crypto"`))
+	testing.expect(t, strings.contains(out, `import hash "formula:crypto"`))
+	testing.expect(t, strings.contains(out, `import ed25519 "formula:crypto"`))
+	testing.expect(t, strings.contains(out, `import png "formula:image"`))
+	testing.expect(t, strings.contains(out, `import core_png "formula:image"`))
+	testing.expect(t, strings.contains(out, `import bmp "formula:image"`))
+	testing.expect(t, strings.contains(out, `import jpeg "formula:image"`))
+	testing.expect(t, strings.contains(out, `import linalg "formula:math"`))
+}
