@@ -45,7 +45,9 @@ Task_Pool :: struct {
 	running:         Atomic(u32),
 
 	// Per-channel latest issued serial; any result with serial < current is stale and dropped.
-	channel_serials: [MAX_CHANNELS]Atomic(u64),
+	channel_serials:   [MAX_CHANNELS]Atomic(u64),
+	// Per-channel active executing worker count (used by `pool_cancel_and_wait`).
+	channel_in_flight: [MAX_CHANNELS]Atomic(u32),
 
 	job_lock:        sync.Spin_Lock,
 	jobs:            [QUEUE_SIZE]Task_Job,
@@ -95,11 +97,15 @@ pool_worker_main :: proc "contextless" (raw: rawptr) {
 			continue
 		}
 
-		// Skip executing work already superseded by a newer serial on the same channel.
+		// Publish in-flight count BEFORE reading channel serial (Seq_Cst Dekker protocol)
+		// so `pool_cancel_and_wait` can never miss a worker about to enter `job.procedure`.
 		ch := int(job.channel)
-		if ch >= 0 && ch < MAX_CHANNELS {
-			latest := pool.channel_serials[ch].load(.Acquire)
+		valid_ch := ch >= 0 && ch < MAX_CHANNELS
+		if valid_ch {
+			_ = pool.channel_in_flight[ch].add(1, .Seq_Cst)
+			latest := pool.channel_serials[ch].load(.Seq_Cst)
 			if job.serial < latest {
+				_ = pool.channel_in_flight[ch].sub(1, .Seq_Cst)
 				_ = pool.dropped_stale.add(1, .Acq_Rel)
 				continue
 			}
@@ -117,6 +123,9 @@ pool_worker_main :: proc "contextless" (raw: rawptr) {
 		res.serial = job.serial
 		_ = pool.completed_count.add(1, .Acq_Rel)
 		pool_push_result(pool, res)
+		if valid_ch {
+			_ = pool.channel_in_flight[ch].sub(1, .Seq_Cst)
+		}
 	}
 }
 
@@ -154,7 +163,25 @@ pool_stop :: proc(pool: ^Task_Pool) {
 // Cancels any in-flight or queued work on `channel` by advancing its serial.
 pool_cancel_channel :: proc "contextless" (pool: ^Task_Pool, channel: u32) -> u64 {
 	if pool == nil || int(channel) >= MAX_CHANNELS do return 0
-	return pool.channel_serials[int(channel)].add(1, .Acq_Rel) + 1
+	return pool.channel_serials[int(channel)].add(1, .Seq_Cst) + 1
+}
+
+// Returns the number of workers currently executing a job on `channel`.
+pool_channel_in_flight :: proc "contextless" (pool: ^Task_Pool, channel: u32) -> u32 {
+	if pool == nil || int(channel) >= MAX_CHANNELS do return 0
+	return pool.channel_in_flight[int(channel)].load(.Acquire)
+}
+
+// Cancels queued work on `channel` and waits until every worker currently
+// executing a job on `channel` finishes, making it safe to free caller buffers.
+pool_cancel_and_wait :: proc "contextless" (pool: ^Task_Pool, channel: u32) -> u64 {
+	if pool == nil || int(channel) >= MAX_CHANNELS do return 0
+	ch := int(channel)
+	serial := pool.channel_serials[ch].add(1, .Seq_Cst) + 1
+	for pool.channel_in_flight[ch].load(.Seq_Cst) != 0 {
+		threads.sleep_milliseconds(1)
+	}
+	return serial
 }
 
 // Submits a background chore on `channel` (0..MAX_CHANNELS-1).
@@ -222,9 +249,12 @@ pool_step_inline :: proc "contextless" (pool: ^Task_Pool) -> bool {
 	job, has_job := pool_pop_job(pool)
 	if !has_job do return false
 	ch := int(job.channel)
-	if ch >= 0 && ch < MAX_CHANNELS {
-		latest := pool.channel_serials[ch].load(.Acquire)
+	valid_ch := ch >= 0 && ch < MAX_CHANNELS
+	if valid_ch {
+		_ = pool.channel_in_flight[ch].add(1, .Seq_Cst)
+		latest := pool.channel_serials[ch].load(.Seq_Cst)
 		if job.serial < latest {
+			_ = pool.channel_in_flight[ch].sub(1, .Seq_Cst)
 			_ = pool.dropped_stale.add(1, .Acq_Rel)
 			return true
 		}
@@ -237,5 +267,8 @@ pool_step_inline :: proc "contextless" (pool: ^Task_Pool) -> bool {
 	res.serial = job.serial
 	_ = pool.completed_count.add(1, .Acq_Rel)
 	pool_push_result(pool, res)
+	if valid_ch {
+		_ = pool.channel_in_flight[ch].sub(1, .Seq_Cst)
+	}
 	return true
 }

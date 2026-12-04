@@ -1194,3 +1194,130 @@ command_palette :: proc "contextless" (
 	container_end(s)
 	return chosen_index, chosen
 }
+
+// ============================================================================
+// Image Box (RGBA8 / BGRA8 Clipped Thumbnail & Preview Widget)
+// ============================================================================
+
+Image_Fit :: enum u8 {
+	Contain = 0, // preserve aspect ratio, fit inside box (letterboxed)
+	Cover   = 1, // preserve aspect ratio, fill entire box (center-cropped via clip)
+	Stretch = 2, // stretch to fill box exactly
+	Pixel   = 3, // 1:1 source pixel size, centered in box (clipped if larger)
+}
+
+// Computes the destination rect inside `box` for an image of `(src_w, src_h)` using `fit_mode`.
+image_fit_rect :: proc "contextless" (box: base.Rect, src_w: int, src_h: int, fit_mode: Image_Fit) -> base.Rect {
+	if src_w <= 0 || src_h <= 0 || base.rect_is_empty(box) do return base.Rect{}
+	sw := f32(src_w)
+	sh := f32(src_h)
+	switch fit_mode {
+	case .Stretch:
+		return box
+	case .Pixel:
+		return base.Rect{
+			x      = box.x + (box.width - sw) * 0.5,
+			y      = box.y + (box.height - sh) * 0.5,
+			width  = sw,
+			height = sh,
+		}
+	case .Contain:
+		scale_x := box.width / sw
+		scale_y := box.height / sh
+		scale := scale_x if scale_x < scale_y else scale_y
+		w := sw * scale
+		h := sh * scale
+		return base.Rect{
+			x      = box.x + (box.width - w) * 0.5,
+			y      = box.y + (box.height - h) * 0.5,
+			width  = w,
+			height = h,
+		}
+	case .Cover:
+		scale_x := box.width / sw
+		scale_y := box.height / sh
+		scale := scale_x if scale_x > scale_y else scale_y
+		w := sw * scale
+		h := sh * scale
+		return base.Rect{
+			x      = box.x + (box.width - w) * 0.5,
+			y      = box.y + (box.height - h) * 0.5,
+			width  = w,
+			height = h,
+		}
+	}
+	return box
+}
+
+// Draws an RGBA8 pixel buffer (such as decoded `formula:image.Image.pixels`) inside
+// a layout box with aspect-preserving fit mode and optional bilinear/nearest filtering.
+image_box :: proc "contextless" (
+	s:          ^State,
+	id_key:     string,
+	pixels:     []u8,
+	src_w:      int,
+	src_h:      int,
+	fit_mode:   Image_Fit = .Contain,
+	filter:     render.Image_Filter = .Bilinear,
+	tint_alpha: u8 = 255,
+) -> base.Rect {
+	if s == nil do return base.Rect{}
+	wid := base.id_hash_str(&s.ids, id_key)
+	s.last_widget_id = wid
+	def_w := f32(src_w) if src_w > 0 else f32(64.0)
+	def_h := f32(src_h) if src_h > 0 else f32(64.0)
+	box := layout_alloc(s, def_w, def_h)
+	if base.rect_contains(box, s.mouse_pos) {
+		s.hot_id = wid
+	}
+	if s.draw_list != nil && src_w > 0 && src_h > 0 && len(pixels) >= src_w * src_h * 4 {
+		dst := image_fit_rect(box, src_w, src_h, fit_mode)
+		if !base.rect_is_empty(dst) {
+			need_clip := fit_mode == .Cover || fit_mode == .Pixel
+			if need_clip {
+				render.draw_clip_push(s.draw_list, box)
+			}
+			render.draw_image_blit_rgba8(s.draw_list, dst, pixels, src_w, src_h, tint_alpha, filter)
+			if need_clip {
+				render.draw_clip_pop(s.draw_list)
+			}
+		}
+	}
+	return box
+}
+
+// Draws a BGRA8 (`0xAARRGGBB`) `[]u32` pixel buffer inside a layout box using `fit_mode`.
+image_box_bgra8 :: proc "contextless" (
+	s:          ^State,
+	id_key:     string,
+	pixels:     []u32,
+	src_w:      int,
+	src_h:      int,
+	fit_mode:   Image_Fit = .Contain,
+	filter:     render.Image_Filter = .Bilinear,
+	tint_alpha: u8 = 255,
+) -> base.Rect {
+	if s == nil do return base.Rect{}
+	wid := base.id_hash_str(&s.ids, id_key)
+	s.last_widget_id = wid
+	def_w := f32(src_w) if src_w > 0 else f32(64.0)
+	def_h := f32(src_h) if src_h > 0 else f32(64.0)
+	box := layout_alloc(s, def_w, def_h)
+	if base.rect_contains(box, s.mouse_pos) {
+		s.hot_id = wid
+	}
+	if s.draw_list != nil && src_w > 0 && src_h > 0 && len(pixels) >= src_w * src_h {
+		dst := image_fit_rect(box, src_w, src_h, fit_mode)
+		if !base.rect_is_empty(dst) {
+			need_clip := fit_mode == .Cover || fit_mode == .Pixel
+			if need_clip {
+				render.draw_clip_push(s.draw_list, box)
+			}
+			render.draw_image_blit_bgra8(s.draw_list, dst, pixels, src_w, src_h, tint_alpha, filter)
+			if need_clip {
+				render.draw_clip_pop(s.draw_list)
+			}
+		}
+	}
+	return box
+}

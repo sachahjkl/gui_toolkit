@@ -26,19 +26,32 @@ Draw_Command_Kind :: enum u8 {
 	Circle       = 8,
 }
 
+Image_Format :: enum u8 {
+	BGRA8_Opaque = 0, // []u32 0x00RRGGBB (alpha=0 treated as opaque 255)
+	BGRA8        = 1, // []u32 0xAARRGGBB (little-endian B,G,R,A bytes; alpha=0 transparent)
+	RGBA8        = 2, // []u8  packed [R, G, B, A, ...] (native `formula:image.Image.pixels`)
+}
+
+Image_Filter :: enum u8 {
+	Nearest  = 0,
+	Bilinear = 1,
+}
+
 Draw_Command :: struct {
-	kind:       Draw_Command_Kind,
-	rect:       base.Rect,
-	p0:         base.Vec2,
-	p1:         base.Vec2,
-	color:      base.Color,
-	radius:     f32,
-	thickness:  f32,
-	pixel_size: f32,
-	text:       string,
-	image:      []u32,
-	image_w:    int,
-	image_h:    int,
+	kind:         Draw_Command_Kind,
+	image_format: Image_Format,
+	image_filter: Image_Filter,
+	rect:         base.Rect,
+	p0:           base.Vec2,
+	p1:           base.Vec2,
+	color:        base.Color,
+	radius:       f32,
+	thickness:    f32,
+	pixel_size:   f32,
+	text:         string,
+	image:        []u8,
+	image_w:      int,
+	image_h:      int,
 }
 
 Draw_List :: struct {
@@ -120,16 +133,64 @@ draw_clip_pop :: proc "contextless" (list: ^Draw_List) {
 	_ = draw_push(list, Draw_Command{kind = .Clip_Pop})
 }
 
-draw_image_blit :: proc "contextless" (list: ^Draw_List, dst: base.Rect, pixels: []u32, width: int, height: int, tint_alpha: u8 = 255) {
+draw_image_blit :: proc "contextless" (
+	list:       ^Draw_List,
+	dst:        base.Rect,
+	pixels:     []u32,
+	width:      int,
+	height:     int,
+	tint_alpha: u8 = 255,
+	filter:     Image_Filter = .Nearest,
+	format:     Image_Format = .BGRA8_Opaque,
+) {
 	if tint_alpha == 0 || width <= 0 || height <= 0 || len(pixels) < width * height || base.rect_is_empty(dst) do return
+	raw_bytes := ([^]u8)(raw_data(pixels))[:width * height * 4]
 	_ = draw_push(list, Draw_Command{
-		kind    = .Image_Blit,
-		rect    = dst,
-		image   = pixels,
-		image_w = width,
-		image_h = height,
-		color   = base.Color{r = 255, g = 255, b = 255, a = tint_alpha},
+		kind         = .Image_Blit,
+		rect         = dst,
+		image        = raw_bytes,
+		image_w      = width,
+		image_h      = height,
+		image_format = format,
+		image_filter = filter,
+		color        = base.Color{r = 255, g = 255, b = 255, a = tint_alpha},
 	})
+}
+
+// Queues a clipped, scaled RGBA8 pixel buffer blit (`formula:image.Image.pixels`) with alpha blending.
+draw_image_blit_rgba8 :: proc "contextless" (
+	list:       ^Draw_List,
+	dst:        base.Rect,
+	rgba_bytes: []u8,
+	width:      int,
+	height:     int,
+	tint_alpha: u8 = 255,
+	filter:     Image_Filter = .Bilinear,
+) {
+	if tint_alpha == 0 || width <= 0 || height <= 0 || len(rgba_bytes) < width * height * 4 || base.rect_is_empty(dst) do return
+	_ = draw_push(list, Draw_Command{
+		kind         = .Image_Blit,
+		rect         = dst,
+		image        = rgba_bytes,
+		image_w      = width,
+		image_h      = height,
+		image_format = .RGBA8,
+		image_filter = filter,
+		color        = base.Color{r = 255, g = 255, b = 255, a = tint_alpha},
+	})
+}
+
+// Queues a clipped, scaled BGRA8 (`0xAARRGGBB`) pixel buffer blit honoring per-pixel alpha.
+draw_image_blit_bgra8 :: proc "contextless" (
+	list:       ^Draw_List,
+	dst:        base.Rect,
+	pixels:     []u32,
+	width:      int,
+	height:     int,
+	tint_alpha: u8 = 255,
+	filter:     Image_Filter = .Bilinear,
+) {
+	draw_image_blit(list, dst, pixels, width, height, tint_alpha, filter, .BGRA8)
 }
 
 draw_line :: proc "contextless" (list: ^Draw_List, p0: base.Vec2, p1: base.Vec2, thickness: f32, color: base.Color) {
@@ -609,35 +670,187 @@ raster_line :: proc "contextless" (fb: ^Framebuffer, clip: Int_Rect, p0: base.Ve
 }
 
 @(private)
+blit_composite :: proc "contextless" (fb_ptr: [^]u32, dst_idx: int, r: u32, g: u32, b: u32, src_a: u32, tint_a: u32) {
+	eff_a := src_a
+	if tint_a < 255 {
+		p := src_a * tint_a + 128
+		eff_a = (p + (p >> 8)) >> 8
+	}
+	if eff_a == 0 do return
+	if eff_a >= 255 {
+		fb_ptr[dst_idx] = (r << 16) | (g << 8) | b
+	} else {
+		fb_ptr[dst_idx] = blend_pixel_u32(fb_ptr[dst_idx], r, g, b, eff_a)
+	}
+}
+
+@(private)
 raster_image_blit :: proc "contextless" (fb: ^Framebuffer, clip: Int_Rect, cmd: Draw_Command) {
 	box := int_rect_intersect(int_rect_from_rect(cmd.rect), clip)
 	if box.x0 >= box.x1 || box.y0 >= box.y1 do return
 	dst_w := cmd.rect.width
 	dst_h := cmd.rect.height
-	if dst_w <= 0.0 || dst_h <= 0.0 do return
+	sw := cmd.image_w
+	sh := cmd.image_h
+	if dst_w <= 0.0 || dst_h <= 0.0 || sw <= 0 || sh <= 0 do return
 	tint_a := u32(cmd.color.a)
+	if tint_a == 0 do return
 
-	for y in box.y0 ..< box.y1 {
-		sy := int(((f32(y) + 0.5 - cmd.rect.y) / dst_h) * f32(cmd.image_h))
-		if sy < 0 do sy = 0
-		if sy >= cmd.image_h do sy = cmd.image_h - 1
-		src_row := sy * cmd.image_w
-		dst_row := y * fb.width
-		for x in box.x0 ..< box.x1 {
-			sx := int(((f32(x) + 0.5 - cmd.rect.x) / dst_w) * f32(cmd.image_w))
-			if sx < 0 do sx = 0
-			if sx >= cmd.image_w do sx = cmd.image_w - 1
-			px := cmd.image[src_row + sx]
-			src_a := (px >> 24) & 0xFF
-			if src_a == 0 do src_a = 255 // treat 0x00RRGGBB surfaces as opaque
-			eff_a := (src_a * tint_a + 127) / 255
-			if eff_a == 255 {
-				fb.pixels[dst_row + x] = px & 0x00FFFFFF
-			} else if eff_a > 0 {
-				r := (px >> 16) & 0xFF
-				g := (px >> 8) & 0xFF
-				b := px & 0xFF
-				fb.pixels[dst_row + x] = blend_pixel_u32(fb.pixels[dst_row + x], r, g, b, eff_a)
+	if len(cmd.image) < sw * sh * 4 do return
+	is_rgba := cmd.image_format == .RGBA8
+
+	fb_ptr := raw_data(fb.pixels)
+	fb_w := fb.width
+	step_x := i64((f64(sw) / f64(dst_w)) * 65536.0)
+	step_y := i64((f64(sh) / f64(dst_h)) * 65536.0)
+
+	if cmd.image_filter == .Nearest {
+		u_start := i64(((f64(box.x0) + 0.5 - f64(cmd.rect.x)) / f64(dst_w)) * f64(sw) * 65536.0)
+		v := i64(((f64(box.y0) + 0.5 - f64(cmd.rect.y)) / f64(dst_h)) * f64(sh) * 65536.0)
+
+		if is_rgba {
+			src_ptr := raw_data(cmd.image)
+			for y in box.y0 ..< box.y1 {
+				sy := int(v >> 16)
+				if sy < 0 do sy = 0
+				if sy >= sh do sy = sh - 1
+				v += step_y
+				src_row := sy * sw
+				dst_row := y * fb_w
+				u := u_start
+				for x in box.x0 ..< box.x1 {
+					sx := int(u >> 16)
+					if sx < 0 do sx = 0
+					if sx >= sw do sx = sw - 1
+					u += step_x
+					off := (src_row + sx) * 4
+					blit_composite(fb_ptr, dst_row + x, u32(src_ptr[off]), u32(src_ptr[off + 1]), u32(src_ptr[off + 2]), u32(src_ptr[off + 3]), tint_a)
+				}
+			}
+		} else {
+			src_ptr := ([^]u32)(raw_data(cmd.image))
+			treat_zero_opaque := cmd.image_format == .BGRA8_Opaque
+			for y in box.y0 ..< box.y1 {
+				sy := int(v >> 16)
+				if sy < 0 do sy = 0
+				if sy >= sh do sy = sh - 1
+				v += step_y
+				src_row := sy * sw
+				dst_row := y * fb_w
+				u := u_start
+				for x in box.x0 ..< box.x1 {
+					sx := int(u >> 16)
+					if sx < 0 do sx = 0
+					if sx >= sw do sx = sw - 1
+					u += step_x
+					px := src_ptr[src_row + sx]
+					src_a := (px >> 24) & 0xFF
+					if treat_zero_opaque && src_a == 0 do src_a = 255
+					blit_composite(fb_ptr, dst_row + x, (px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF, src_a, tint_a)
+				}
+			}
+		}
+		return
+	}
+
+	// Bilinear 16.16 fixed-point sampling (division-free inner loop).
+	u_start := i64((((f64(box.x0) + 0.5 - f64(cmd.rect.x)) / f64(dst_w)) * f64(sw) - 0.5) * 65536.0)
+	v := i64((((f64(box.y0) + 0.5 - f64(cmd.rect.y)) / f64(dst_h)) * f64(sh) - 0.5) * 65536.0)
+	max_u := i64(sw - 1) << 16
+	max_v := i64(sh - 1) << 16
+
+	if is_rgba {
+		src_ptr := raw_data(cmd.image)
+		for y in box.y0 ..< box.y1 {
+			cv := v
+			if cv < 0 do cv = 0
+			if cv > max_v do cv = max_v
+			v += step_y
+			iy0 := int(cv >> 16)
+			iy1 := (iy0 + 1) if (iy0 + 1 < sh) else iy0
+			fy := u32((cv >> 8) & 0xFF)
+			inv_fy := 256 - fy
+			row0 := iy0 * sw
+			row1 := iy1 * sw
+			dst_row := y * fb_w
+			u := u_start
+			for x in box.x0 ..< box.x1 {
+				cu := u
+				if cu < 0 do cu = 0
+				if cu > max_u do cu = max_u
+				u += step_x
+				ix0 := int(cu >> 16)
+				ix1 := (ix0 + 1) if (ix0 + 1 < sw) else ix0
+				fx := u32((cu >> 8) & 0xFF)
+				inv_fx := 256 - fx
+				w00 := inv_fx * inv_fy
+				w10 := fx * inv_fy
+				w01 := inv_fx * fy
+				w11 := fx * fy
+
+				o00 := (row0 + ix0) * 4
+				o10 := (row0 + ix1) * 4
+				o01 := (row1 + ix0) * 4
+				o11 := (row1 + ix1) * 4
+
+				r := (u32(src_ptr[o00]) * w00 + u32(src_ptr[o10]) * w10 + u32(src_ptr[o01]) * w01 + u32(src_ptr[o11]) * w11 + 32768) >> 16
+				g := (u32(src_ptr[o00 + 1]) * w00 + u32(src_ptr[o10 + 1]) * w10 + u32(src_ptr[o01 + 1]) * w01 + u32(src_ptr[o11 + 1]) * w11 + 32768) >> 16
+				b := (u32(src_ptr[o00 + 2]) * w00 + u32(src_ptr[o10 + 2]) * w10 + u32(src_ptr[o01 + 2]) * w01 + u32(src_ptr[o11 + 2]) * w11 + 32768) >> 16
+				a := (u32(src_ptr[o00 + 3]) * w00 + u32(src_ptr[o10 + 3]) * w10 + u32(src_ptr[o01 + 3]) * w01 + u32(src_ptr[o11 + 3]) * w11 + 32768) >> 16
+				blit_composite(fb_ptr, dst_row + x, r, g, b, a, tint_a)
+			}
+		}
+	} else {
+		src_ptr := ([^]u32)(raw_data(cmd.image))
+		treat_zero_opaque := cmd.image_format == .BGRA8_Opaque
+		for y in box.y0 ..< box.y1 {
+			cv := v
+			if cv < 0 do cv = 0
+			if cv > max_v do cv = max_v
+			v += step_y
+			iy0 := int(cv >> 16)
+			iy1 := (iy0 + 1) if (iy0 + 1 < sh) else iy0
+			fy := u32((cv >> 8) & 0xFF)
+			inv_fy := 256 - fy
+			row0 := iy0 * sw
+			row1 := iy1 * sw
+			dst_row := y * fb_w
+			u := u_start
+			for x in box.x0 ..< box.x1 {
+				cu := u
+				if cu < 0 do cu = 0
+				if cu > max_u do cu = max_u
+				u += step_x
+				ix0 := int(cu >> 16)
+				ix1 := (ix0 + 1) if (ix0 + 1 < sw) else ix0
+				fx := u32((cu >> 8) & 0xFF)
+				inv_fx := 256 - fx
+				w00 := inv_fx * inv_fy
+				w10 := fx * inv_fy
+				w01 := inv_fx * fy
+				w11 := fx * fy
+
+				p00 := src_ptr[row0 + ix0]
+				p10 := src_ptr[row0 + ix1]
+				p01 := src_ptr[row1 + ix0]
+				p11 := src_ptr[row1 + ix1]
+
+				a00 := (p00 >> 24) & 0xFF
+				a10 := (p10 >> 24) & 0xFF
+				a01 := (p01 >> 24) & 0xFF
+				a11 := (p11 >> 24) & 0xFF
+				if treat_zero_opaque {
+					if a00 == 0 do a00 = 255
+					if a10 == 0 do a10 = 255
+					if a01 == 0 do a01 = 255
+					if a11 == 0 do a11 = 255
+				}
+
+				r := (((p00 >> 16) & 0xFF) * w00 + ((p10 >> 16) & 0xFF) * w10 + ((p01 >> 16) & 0xFF) * w01 + ((p11 >> 16) & 0xFF) * w11 + 32768) >> 16
+				g := (((p00 >> 8) & 0xFF) * w00 + ((p10 >> 8) & 0xFF) * w10 + ((p01 >> 8) & 0xFF) * w01 + ((p11 >> 8) & 0xFF) * w11 + 32768) >> 16
+				b := ((p00 & 0xFF) * w00 + (p10 & 0xFF) * w10 + (p01 & 0xFF) * w01 + (p11 & 0xFF) * w11 + 32768) >> 16
+				a := (a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11 + 32768) >> 16
+				blit_composite(fb_ptr, dst_row + x, r, g, b, a, tint_a)
 			}
 		}
 	}

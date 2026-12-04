@@ -6,8 +6,11 @@ module platform
 // - X11 (`x11_linux.fm`): raw AF_UNIX X11 client over `formula:linux` (zero Xlib/libc).
 // - Win32 (`win32_windows.fm`): native `user32.dll`/`gdi32.dll` over `formula:windows`.
 
+import "formula:memory"
 import "formula:os"
 import "gt:base"
+
+CLIPBOARD_CAPACITY :: 16384
 
 Window_Backend :: enum u8 {
 	Headless = 0,
@@ -23,15 +26,18 @@ Window_Config :: struct {
 }
 
 Window :: struct {
-	backend:    Window_Backend,
-	width:      int,
-	height:     int,
-	closed:     bool,
-	visible:    bool,
-	dark_title: bool,
-	clock_ns:   i64,
-	events:     base.Event_Ring,
-	native:     Backend_State,
+	backend:       Window_Backend,
+	width:         int,
+	height:        int,
+	closed:        bool,
+	visible:       bool,
+	dark_title:    bool,
+	clock_ns:      i64,
+	events:        base.Event_Ring,
+	clipboard_buf: [CLIPBOARD_CAPACITY]u8,
+	clipboard_len: int,
+	clipboard_set: bool,
+	native:        Backend_State,
 }
 
 // Opens a window. When `cfg.headless` is true, stays strictly in memory with
@@ -144,4 +150,40 @@ window_present :: proc(win: ^Window, pixels: []u32, width: int, height: int) -> 
 		return width > 0 && height > 0 && len(pixels) >= width * height
 	}
 	return native_window_present(win, pixels, width, height)
+}
+
+// Copies UTF-8 `text` into the clipboard (deterministic in-memory buffer for Headless,
+// system CLIPBOARD selection on X11, or in-window fallback on Win32 until Win32 clipboard
+// symbols are added to `formula:windows`).
+clipboard_set_text :: proc(win: ^Window, text: string) -> bool {
+	if win == nil do return false
+	src := transmute([]u8)text
+	n := len(src)
+	if n > CLIPBOARD_CAPACITY do n = CLIPBOARD_CAPACITY
+	if n > 0 {
+		_ = memory.bytes_copy(win.clipboard_buf[:n], src[:n])
+	}
+	win.clipboard_len = n
+	win.clipboard_set = true
+	if win.backend != .Headless {
+		_ = native_clipboard_set_text(win, transmute(string)(win.clipboard_buf[:n]))
+	}
+	return true
+}
+
+// Reads UTF-8 clipboard text into `dst`, returning `(slice, true)` when text is available.
+clipboard_get_text :: proc(win: ^Window, dst: []u8) -> (text: string, ok: bool) {
+	if win == nil do return "", false
+	if win.backend != .Headless {
+		if native_txt, native_ok := native_clipboard_get_text(win, dst); native_ok {
+			return native_txt, true
+		}
+	}
+	if !win.clipboard_set do return "", false
+	n := win.clipboard_len
+	if n > len(dst) do n = len(dst)
+	if n > 0 {
+		_ = memory.bytes_copy(dst[:n], win.clipboard_buf[:n])
+	}
+	return transmute(string)(dst[:n]), true
 }

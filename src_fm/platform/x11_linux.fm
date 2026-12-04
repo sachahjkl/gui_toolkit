@@ -5,24 +5,32 @@ module platform
 // ZPixmap PutImage presentation in bounded 16-row strips, and input events.
 
 import "formula:linux"
+import "formula:memory"
 import "gt:base"
 
 NATIVE_BACKEND :: Window_Backend.X11
 
-X11_REQ_CREATE_WINDOW :: u8(1)
-X11_REQ_MAP_WINDOW    :: u8(8)
-X11_REQ_INTERN_ATOM   :: u8(16)
-X11_REQ_CHANGE_PROP   :: u8(18)
-X11_REQ_CREATE_GC     :: u8(55)
-X11_REQ_PUT_IMAGE     :: u8(72)
+X11_REQ_CREATE_WINDOW       :: u8(1)
+X11_REQ_MAP_WINDOW          :: u8(8)
+X11_REQ_INTERN_ATOM         :: u8(16)
+X11_REQ_CHANGE_PROP         :: u8(18)
+X11_REQ_GET_PROP            :: u8(20)
+X11_REQ_SET_SELECTION_OWNER :: u8(22)
+X11_REQ_CONVERT_SELECTION   :: u8(24)
+X11_REQ_SEND_EVENT          :: u8(25)
+X11_REQ_CREATE_GC           :: u8(55)
+X11_REQ_PUT_IMAGE           :: u8(72)
 
-X11_EVT_KEY_PRESS      :: u8(2)
-X11_EVT_KEY_RELEASE    :: u8(3)
-X11_EVT_BUTTON_PRESS   :: u8(4)
-X11_EVT_BUTTON_RELEASE :: u8(5)
-X11_EVT_MOTION_NOTIFY  :: u8(6)
-X11_EVT_CONFIGURE      :: u8(22)
-X11_EVT_CLIENT_MESSAGE :: u8(33)
+X11_EVT_KEY_PRESS         :: u8(2)
+X11_EVT_KEY_RELEASE       :: u8(3)
+X11_EVT_BUTTON_PRESS      :: u8(4)
+X11_EVT_BUTTON_RELEASE    :: u8(5)
+X11_EVT_MOTION_NOTIFY     :: u8(6)
+X11_EVT_CONFIGURE         :: u8(22)
+X11_EVT_SELECTION_CLEAR   :: u8(29)
+X11_EVT_SELECTION_REQUEST :: u8(30)
+X11_EVT_SELECTION_NOTIFY  :: u8(31)
+X11_EVT_CLIENT_MESSAGE    :: u8(33)
 
 X11_CW_EVENT_MASK :: u32(0x00000800)
 X11_EVENT_MASK    :: u32(0x00000001 | 0x00000002 | 0x00000004 | 0x00000008 | 0x00000040 | 0x00008000 | 0x00020000)
@@ -38,15 +46,21 @@ X11_Unix_Address :: struct {
 #assert(size_of(X11_Unix_Address) == 110)
 
 Backend_State :: struct {
-	socket_fd:      i32,
-	resource_base:  u32,
-	root_window:    u32,
-	root_visual:    u32,
-	root_depth:     u8,
-	window_id:      u32,
-	gc_id:          u32,
-	wm_delete_atom: u32,
-	scratch:        []u8,
+	socket_fd:        i32,
+	resource_base:    u32,
+	root_window:      u32,
+	root_visual:      u32,
+	root_depth:       u8,
+	window_id:        u32,
+	gc_id:            u32,
+	wm_delete_atom:   u32,
+	atom_clipboard:   u32,
+	atom_utf8_string: u32,
+	atom_targets:     u32,
+	atom_text:        u32,
+	atom_clip_prop:   u32,
+	owns_clipboard:   bool,
+	scratch:          []u8,
 }
 
 @(private)
@@ -403,6 +417,12 @@ native_window_open :: proc(win: ^Window, title: string, width: int, height: int)
 	wm_proto := x11_intern_atom(fd, "WM_PROTOCOLS")
 	wm_del := x11_intern_atom(fd, "WM_DELETE_WINDOW")
 	x.wm_delete_atom = wm_del
+	x.atom_clipboard = x11_intern_atom(fd, "CLIPBOARD")
+	x.atom_utf8_string = x11_intern_atom(fd, "UTF8_STRING")
+	x.atom_targets = x11_intern_atom(fd, "TARGETS")
+	x.atom_text = x11_intern_atom(fd, "TEXT")
+	x.atom_clip_prop = x11_intern_atom(fd, "GT_CLIPBOARD")
+	x.owns_clipboard = false
 	if wm_proto != 0 && wm_del != 0 {
 		prop: [28]u8
 		prop[0] = X11_REQ_CHANGE_PROP
@@ -446,6 +466,162 @@ native_window_close :: proc(win: ^Window) {
 	}
 }
 
+@(private)
+x11_drain_bytes :: proc(fd: i32, count: int) -> bool {
+	if count <= 0 do return true
+	sink: [256]u8
+	rem := count
+	for rem > 0 {
+		chunk := rem if rem < len(sink) else len(sink)
+		if !x11_read_exact(fd, sink[:chunk]) do return false
+		rem -= chunk
+	}
+	return true
+}
+
+@(private)
+x11_handle_selection_request :: proc(win: ^Window, ev: []u8) {
+	x := &win.native
+	if x.socket_fd <= 0 do return
+	req_time := x11_get_u32_le(ev, 4)
+	requestor := x11_get_u32_le(ev, 12)
+	selection := x11_get_u32_le(ev, 16)
+	target := x11_get_u32_le(ev, 20)
+	prop := x11_get_u32_le(ev, 24)
+	if prop == 0 do prop = target
+
+	reply_prop := u32(0)
+	if selection == x.atom_clipboard && x.owns_clipboard {
+		if target == x.atom_targets && x.atom_targets != 0 {
+			cp: [36]u8
+			cp[0] = X11_REQ_CHANGE_PROP
+			cp[1] = 0 // Replace
+			x11_put_u16_le(cp[:], 2, 9)
+			x11_put_u32_le(cp[:], 4, requestor)
+			x11_put_u32_le(cp[:], 8, prop)
+			x11_put_u32_le(cp[:], 12, X11_ATOM_ATOM)
+			cp[16] = 32
+			x11_put_u32_le(cp[:], 20, 3)
+			x11_put_u32_le(cp[:], 24, x.atom_targets)
+			x11_put_u32_le(cp[:], 28, x.atom_utf8_string)
+			x11_put_u32_le(cp[:], 32, X11_ATOM_STRING)
+			if x11_write_all(x.socket_fd, cp[:]) {
+				reply_prop = prop
+			}
+		} else if target == x.atom_utf8_string || target == X11_ATOM_STRING || (x.atom_text != 0 && target == x.atom_text) {
+			clen := win.clipboard_len
+			if clen < 0 do clen = 0
+			if clen > CLIPBOARD_CAPACITY do clen = CLIPBOARD_CAPACITY
+			pad_len := (clen + 3) &~ 3
+			total := 24 + pad_len
+			if len(x.scratch) >= total {
+				pkt := x.scratch
+				pkt[0] = X11_REQ_CHANGE_PROP
+				pkt[1] = 0 // Replace
+				x11_put_u16_le(pkt, 2, u16(total / 4))
+				x11_put_u32_le(pkt, 4, requestor)
+				x11_put_u32_le(pkt, 8, prop)
+				x11_put_u32_le(pkt, 12, target)
+				pkt[16] = 8
+				pkt[17] = 0
+				pkt[18] = 0
+				pkt[19] = 0
+				x11_put_u32_le(pkt, 20, u32(clen))
+				if clen > 0 {
+					_ = memory.bytes_copy(pkt[24 : 24 + clen], win.clipboard_buf[:clen])
+				}
+				for i in clen ..< pad_len {
+					pkt[24 + i] = 0
+				}
+				if x11_write_all(x.socket_fd, pkt[:total]) {
+					reply_prop = prop
+				}
+			}
+		}
+	}
+
+	se: [44]u8
+	se[0] = X11_REQ_SEND_EVENT
+	se[1] = 0 // propagate = false
+	x11_put_u16_le(se[:], 2, 11)
+	x11_put_u32_le(se[:], 4, requestor)
+	x11_put_u32_le(se[:], 8, 0)
+	se[12] = X11_EVT_SELECTION_NOTIFY
+	x11_put_u32_le(se[:], 16, req_time)
+	x11_put_u32_le(se[:], 20, requestor)
+	x11_put_u32_le(se[:], 24, selection)
+	x11_put_u32_le(se[:], 28, target)
+	x11_put_u32_le(se[:], 32, reply_prop)
+	_ = x11_write_all(x.socket_fd, se[:])
+}
+
+@(private)
+x11_dispatch_event :: proc(win: ^Window, ev: []u8) {
+	code := ev[0] & 0x7F
+	if ev[0] == 1 {
+		// Drain trailing words of an unexpected reply so the X11 stream stays aligned.
+		extra := int(x11_get_u32_le(ev, 4)) * 4
+		_ = x11_drain_bytes(win.native.socket_fd, extra)
+		return
+	}
+	if code == X11_EVT_CLIENT_MESSAGE {
+		atom := x11_get_u32_le(ev, 12)
+		if atom == win.native.wm_delete_atom {
+			_ = window_inject_event(win, base.Input_Event{kind = .Close})
+		}
+	} else if code == X11_EVT_SELECTION_CLEAR {
+		sel := x11_get_u32_le(ev, 12)
+		if sel == win.native.atom_clipboard {
+			win.native.owns_clipboard = false
+		}
+	} else if code == X11_EVT_SELECTION_REQUEST {
+		x11_handle_selection_request(win, ev)
+	} else if code == X11_EVT_CONFIGURE {
+		nw := int(x11_get_u16_le(ev, 20))
+		nh := int(x11_get_u16_le(ev, 22))
+		if nw > 0 && nh > 0 && (nw != win.width || nh != win.height) {
+			_ = window_inject_event(win, base.Input_Event{kind = .Resize, width = nw, height = nh})
+		}
+	} else if code == X11_EVT_MOTION_NOTIFY {
+		px := f32(i16(x11_get_u16_le(ev, 24)))
+		py := f32(i16(x11_get_u16_le(ev, 26)))
+		_ = window_inject_event(win, base.Input_Event{kind = .Mouse_Move, position = base.Vec2{x = px, y = py}})
+	} else if code == X11_EVT_BUTTON_PRESS || code == X11_EVT_BUTTON_RELEASE {
+		btn_code := ev[1]
+		px := f32(i16(x11_get_u16_le(ev, 24)))
+		py := f32(i16(x11_get_u16_le(ev, 26)))
+		if code == X11_EVT_BUTTON_PRESS && (btn_code == 4 || btn_code == 5) {
+			dy := f32(1.0) if btn_code == 4 else f32(-1.0)
+			_ = window_inject_event(win, base.Input_Event{
+				kind     = .Mouse_Wheel,
+				position = base.Vec2{x = px, y = py},
+				wheel    = base.Vec2{x = 0.0, y = dy},
+			})
+		} else {
+			btn := base.Mouse_Button.Left
+			if btn_code == 2 do btn = .Middle
+			else if btn_code == 3 do btn = .Right
+			kind := base.Input_Event_Kind.Mouse_Down if code == X11_EVT_BUTTON_PRESS else base.Input_Event_Kind.Mouse_Up
+			_ = window_inject_event(win, base.Input_Event{kind = kind, position = base.Vec2{x = px, y = py}, button = btn})
+		}
+	} else if code == X11_EVT_KEY_PRESS || code == X11_EVT_KEY_RELEASE {
+		state := x11_get_u16_le(ev, 28)
+		mods := base.Modifiers{
+			shift = (state & 0x01) != 0,
+			ctrl  = (state & 0x04) != 0,
+			alt   = (state & 0x08) != 0,
+		}
+		key, ch := x11_map_keycode(ev[1])
+		kind := base.Input_Event_Kind.Key_Down if code == X11_EVT_KEY_PRESS else base.Input_Event_Kind.Key_Up
+		_ = window_inject_event(win, base.Input_Event{kind = kind, key = key, modifiers = mods})
+		if code == X11_EVT_KEY_PRESS && ch != 0 && !mods.ctrl && !mods.alt {
+			out_ch := ch
+			if mods.shift && ch >= 'a' && ch <= 'z' do out_ch = ch - 32
+			_ = window_inject_event(win, base.Input_Event{kind = .Text_Input, codepoint = out_ch, modifiers = mods})
+		}
+	}
+}
+
 native_window_poll :: proc(win: ^Window, timeout_ms: int) {
 	if win == nil || win.native.socket_fd <= 0 do return
 	fds := [1]linux.Poll_Descriptor{
@@ -461,57 +637,114 @@ native_window_poll :: proc(win: ^Window, timeout_ms: int) {
 			win.closed = true
 			break
 		}
-		code := ev[0] & 0x7F
-		if code == X11_EVT_CLIENT_MESSAGE {
-			atom := x11_get_u32_le(ev[:], 12)
-			if atom == win.native.wm_delete_atom {
-				_ = window_inject_event(win, base.Input_Event{kind = .Close})
-			}
-		} else if code == X11_EVT_CONFIGURE {
-			nw := int(x11_get_u16_le(ev[:], 20))
-			nh := int(x11_get_u16_le(ev[:], 22))
-			if nw > 0 && nh > 0 && (nw != win.width || nh != win.height) {
-				_ = window_inject_event(win, base.Input_Event{kind = .Resize, width = nw, height = nh})
-			}
-		} else if code == X11_EVT_MOTION_NOTIFY {
-			px := f32(i16(x11_get_u16_le(ev[:], 24)))
-			py := f32(i16(x11_get_u16_le(ev[:], 26)))
-			_ = window_inject_event(win, base.Input_Event{kind = .Mouse_Move, position = base.Vec2{x = px, y = py}})
-		} else if code == X11_EVT_BUTTON_PRESS || code == X11_EVT_BUTTON_RELEASE {
-			btn_code := ev[1]
-			px := f32(i16(x11_get_u16_le(ev[:], 24)))
-			py := f32(i16(x11_get_u16_le(ev[:], 26)))
-			if code == X11_EVT_BUTTON_PRESS && (btn_code == 4 || btn_code == 5) {
-				dy := f32(1.0) if btn_code == 4 else f32(-1.0)
-				_ = window_inject_event(win, base.Input_Event{
-					kind     = .Mouse_Wheel,
-					position = base.Vec2{x = px, y = py},
-					wheel    = base.Vec2{x = 0.0, y = dy},
-				})
-			} else {
-				btn := base.Mouse_Button.Left
-				if btn_code == 2 do btn = .Middle
-				else if btn_code == 3 do btn = .Right
-				kind := base.Input_Event_Kind.Mouse_Down if code == X11_EVT_BUTTON_PRESS else base.Input_Event_Kind.Mouse_Up
-				_ = window_inject_event(win, base.Input_Event{kind = kind, position = base.Vec2{x = px, y = py}, button = btn})
-			}
-		} else if code == X11_EVT_KEY_PRESS || code == X11_EVT_KEY_RELEASE {
-			state := x11_get_u16_le(ev[:], 28)
-			mods := base.Modifiers{
-				shift = (state & 0x01) != 0,
-				ctrl  = (state & 0x04) != 0,
-				alt   = (state & 0x08) != 0,
-			}
-			key, ch := x11_map_keycode(ev[1])
-			kind := base.Input_Event_Kind.Key_Down if code == X11_EVT_KEY_PRESS else base.Input_Event_Kind.Key_Up
-			_ = window_inject_event(win, base.Input_Event{kind = kind, key = key, modifiers = mods})
-			if code == X11_EVT_KEY_PRESS && ch != 0 && !mods.ctrl && !mods.alt {
-				out_ch := ch
-				if mods.shift && ch >= 'a' && ch <= 'z' do out_ch = ch - 32
-				_ = window_inject_event(win, base.Input_Event{kind = .Text_Input, codepoint = out_ch, modifiers = mods})
-			}
-		}
+		x11_dispatch_event(win, ev[:])
 	}
+}
+
+native_clipboard_set_text :: proc(win: ^Window, text: string) -> bool {
+	_ = text
+	if win == nil || win.native.socket_fd <= 0 || win.native.atom_clipboard == 0 do return false
+	x := &win.native
+	req: [16]u8
+	req[0] = X11_REQ_SET_SELECTION_OWNER
+	x11_put_u16_le(req[:], 2, 4)
+	x11_put_u32_le(req[:], 4, x.window_id)
+	x11_put_u32_le(req[:], 8, x.atom_clipboard)
+	x11_put_u32_le(req[:], 12, 0) // CurrentTime
+	if !x11_write_all(x.socket_fd, req[:]) do return false
+	x.owns_clipboard = true
+	return true
+}
+
+native_clipboard_get_text :: proc(win: ^Window, dst: []u8) -> (text: string, ok: bool) {
+	if win == nil || win.native.socket_fd <= 0 || win.native.atom_clipboard == 0 do return "", false
+	x := &win.native
+	// Fast path: this window already owns CLIPBOARD.
+	if x.owns_clipboard && win.clipboard_set {
+		n := win.clipboard_len
+		if n > len(dst) do n = len(dst)
+		if n > 0 do _ = memory.bytes_copy(dst[:n], win.clipboard_buf[:n])
+		return transmute(string)(dst[:n]), true
+	}
+
+	target_atom := x.atom_utf8_string if x.atom_utf8_string != 0 else X11_ATOM_STRING
+	prop_atom := x.atom_clip_prop if x.atom_clip_prop != 0 else target_atom
+
+	conv: [24]u8
+	conv[0] = X11_REQ_CONVERT_SELECTION
+	x11_put_u16_le(conv[:], 2, 6)
+	x11_put_u32_le(conv[:], 4, x.window_id)
+	x11_put_u32_le(conv[:], 8, x.atom_clipboard)
+	x11_put_u32_le(conv[:], 12, target_atom)
+	x11_put_u32_le(conv[:], 16, prop_atom)
+	x11_put_u32_le(conv[:], 20, 0) // CurrentTime
+	if !x11_write_all(x.socket_fd, conv[:]) do return "", false
+
+	// Wait up to 150 ms for SelectionNotify while safely servicing interleaved events.
+	fds := [1]linux.Poll_Descriptor{
+		{descriptor = x.socket_fd, events = linux.POLLIN},
+	}
+	got_prop := u32(0)
+	got_notify := false
+	for _ in 0 ..< 30 {
+		ready := linux.poll_wait(fds[:], 5)
+		if ready <= 0 do continue
+		ev: [32]u8
+		if !x11_read_exact(x.socket_fd, ev[:]) {
+			win.closed = true
+			return "", false
+		}
+		code := ev[0] & 0x7F
+		if code == X11_EVT_SELECTION_NOTIFY {
+			got_prop = x11_get_u32_le(ev[:], 20)
+			got_notify = true
+			break
+		}
+		x11_dispatch_event(win, ev[:])
+	}
+	if !got_notify || got_prop == 0 do return "", false
+
+	// Read and delete the converted property from our window.
+	gp: [24]u8
+	gp[0] = X11_REQ_GET_PROP
+	gp[1] = 1 // delete = true
+	x11_put_u16_le(gp[:], 2, 6)
+	x11_put_u32_le(gp[:], 4, x.window_id)
+	x11_put_u32_le(gp[:], 8, got_prop)
+	x11_put_u32_le(gp[:], 12, 0) // AnyPropertyType
+	x11_put_u32_le(gp[:], 16, 0) // long_offset
+	x11_put_u32_le(gp[:], 20, u32(CLIPBOARD_CAPACITY / 4))
+	if !x11_write_all(x.socket_fd, gp[:]) do return "", false
+
+	for _ in 0 ..< 32 {
+		ev: [32]u8
+		if !x11_read_exact(x.socket_fd, ev[:]) {
+			win.closed = true
+			return "", false
+		}
+		if ev[0] == 1 {
+			fmt := ev[1]
+			extra_bytes := int(x11_get_u32_le(ev[:], 4)) * 4
+			val_len := int(x11_get_u32_le(ev[:], 16))
+			if fmt != 8 || val_len < 0 || val_len > extra_bytes {
+				_ = x11_drain_bytes(x.socket_fd, extra_bytes)
+				return "", false
+			}
+			copy_n := val_len
+			if copy_n > len(dst) do copy_n = len(dst)
+			if copy_n > 0 {
+				if !x11_read_exact(x.socket_fd, dst[:copy_n]) do return "", false
+			}
+			_ = x11_drain_bytes(x.socket_fd, extra_bytes - copy_n)
+			return transmute(string)(dst[:copy_n]), true
+		}
+		if ev[0] == 0 {
+			// X11 protocol error packet (32 bytes already consumed).
+			return "", false
+		}
+		x11_dispatch_event(win, ev[:])
+	}
+	return "", false
 }
 
 native_window_wait :: proc(win: ^Window, timeout_ms: int) {

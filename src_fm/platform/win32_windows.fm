@@ -144,3 +144,20 @@ native_window_present :: proc(win: ^Window, pixels: []u32, width: int, height: i
 	if win == nil || win.native.hdc == nil do return false
 	return windows.framebuffer_present(win.native.hdc, pixels, width, height)
 }
+
+// Win32 OS clipboard requires user32.dll (`OpenClipboard`, `EmptyClipboard`,
+// `SetClipboardData`, `GetClipboardData`, `CloseClipboard`, `CF_UNICODETEXT`)
+// and kernel32.dll (`GlobalAlloc`, `GlobalLock`, `GlobalUnlock`, `GlobalFree`,
+// `GMEM_MOVEABLE`) in `formula:windows`. Until exported, falls back cleanly to
+// the window's in-memory clipboard buffer.
+native_clipboard_set_text :: proc(win: ^Window, text: string) -> bool {
+	_ = win
+	_ = text
+	return false
+}
+
+native_clipboard_get_text :: proc(win: ^Window, dst: []u8) -> (text: string, ok: bool) {
+	_ = win
+	_ = dst
+	return "", false
+}

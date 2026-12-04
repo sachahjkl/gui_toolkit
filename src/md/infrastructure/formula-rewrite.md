@@ -1,6 +1,6 @@
 # Pure-Formula Rewrite (`src_fm/`)
 
-Waves 1 and 2 implement the pure-Formula rewrite of `gui_toolkit` beside the existing Odin tree (`src/`) so both stacks can be benchmarked side by side until migration completes. The rewrite deletes redundant infrastructure layers by building directly on the Formula standard library, keeps zero global UI state, never blocks the UI thread, and compiles without C, Rust, or Zig toolchains.
+Waves 1, 2, and 3 implement the pure-Formula rewrite of `gui_toolkit` beside the existing Odin tree (`src/`) so both stacks can be benchmarked side by side until migration completes. The rewrite deletes redundant infrastructure layers by building directly on the Formula standard library, keeps zero global UI state, never blocks the UI thread, and compiles without C, Rust, or Zig toolchains.
 
 ## Layered Module Graph
 
@@ -46,6 +46,15 @@ gt:base  ──►  gt:tasks
 - **`gt:syntax`**: Single-pass incremental line-by-line tokenizer (`Formula`, `Odin`, `C`, `Markdown`, `JSON`, `Lex`, `Shell`) emitting compact `Span { start, length, kind }` arrays with dark/light palettes and multi-line block-comment/raw-string state.
 - **`gt:markdown`**: Pure-Formula CommonMark-subset block and inline parser plus `gt:ui` renderer (headings, paragraphs, fenced code blocks with `gt:syntax`, lists, blockquotes, pipe tables, horizontal rules, bold/italic/code/links) with zero external C/Rust dependencies.
 - **`gt:prefs_page`**: Reusable Settings/Preferences page (`Theme` switcher, font size, density, `gt:shortcuts` keybindings sheet with conflict detection, and a 120-sample Diagnostics frame-time ring sparkline).
+
+### Wave 3 Shared App-Requested Primitives
+
+- **Same-frame overlay guard (`gt:ui`)**: `Context_Menu` and `Popover` store `opened_frame: u64` (`context_menu_open_at`, `popover_open_at`, `popover_begin_state`) so opening and drawing an overlay on the same right-click frame never dismisses it immediately, while Escape and subsequent outside clicks close it.
+- **`gt:ui.data_table` full mouse and keyboard UX**: Adds `double_clicked_row` (400 ms threshold), `right_clicked_row`, and focused keyboard navigation (`Up`, `Down`, `Page_Up`, `Page_Down`, `Home`, `End`) with immediate same-frame scroll-into-view.
+- **`gt:tasks.pool_cancel_and_wait`**: Tracks active workers per channel (`channel_in_flight: [MAX_CHANNELS]Atomic(u32)`) using a sequentially consistent Dekker check against `channel_serials` so tab or window teardown cancels pending jobs and waits until active channel workers finish before callers free buffers.
+- **`gt:fsx.Entry` metadata**: Populates `mtime_unix: i64`, `mode: u32`, and `is_symlink: bool` via `stat_entry_metadata` (using `newfstatat(..., AT_SYMLINK_NOFOLLOW)` on Linux and `Find_Data_W` on Windows) and adds `Sort_By.Modified`.
+- **`gt:platform` clipboard API**: Adds `clipboard_set_text` and `clipboard_get_text` with a deterministic 16 KiB in-memory buffer for Headless tests, raw X11 `CLIPBOARD` selection ownership/`SelectionRequest`/`ConvertSelection` on Linux, and an in-window fallback on Windows until `formula:windows` exports Win32 clipboard and global-memory symbols.
+- **Fast `gt:render.Image_Blit` and `gt:ui.image_box`**: Uses 16.16 fixed-point nearest-neighbor and bilinear scaling with alpha blending for clipped RGBA8 (`[]u8`, compatible with `formula:image.Image.pixels`) and BGRA8 (`[]u32`) buffers without increasing `size_of(Draw_Command)`, paired with `ui.image_box` (`Contain`, `Cover`, `Stretch`, `Pixel`).
 
 ## Mapping the 85 Odin Packages
 

@@ -15,22 +15,28 @@ import "formula:os"
 import "formula:path"
 import "formula:sort"
 import "formula:strings"
+import "formula:windows"
 import "gt:tasks"
 
 LINUX_SYS_RENAME :: uintptr(82)
 LINUX_SYS_CHMOD  :: uintptr(90)
+LINUX_S_IFLNK    :: u32(0o120000)
 
 Entry :: struct {
 	name:         string,
 	full_path:    string,
 	extension:    string,
 	size_bytes:   i64,
+	mtime_unix:   i64,
+	mode:         u32,
 	is_directory: bool,
+	is_symlink:   bool,
 }
 
 Sort_By :: enum u8 {
-	Name = 0,
-	Size = 1,
+	Name     = 0,
+	Size     = 1,
+	Modified = 2,
 }
 
 @(private)
@@ -208,8 +214,75 @@ entry_less_dirs_first_size :: proc(a: Entry, b: Entry) -> bool {
 	return ascii_compare_ci(a.name, b.name) < 0
 }
 
-// Lists `dir_path` into `arena`, populating sizes and extensions and sorting
-// via `formula:sort.pdq_sort` (or `hodgepodge_sort`).
+@(private)
+entry_less_dirs_first_mtime :: proc(a: Entry, b: Entry) -> bool {
+	if a.is_directory != b.is_directory do return a.is_directory
+	if a.mtime_unix != b.mtime_unix do return a.mtime_unix > b.mtime_unix
+	return ascii_compare_ci(a.name, b.name) < 0
+}
+
+// Queries size, Unix modification time (seconds), permission mode bits, directory
+// flag, and symlink flag for `full_path`.
+stat_entry_metadata :: proc(full_path: string) -> (size_bytes: i64, mtime_unix: i64, mode: u32, is_directory: bool, is_symlink: bool, ok: bool) {
+	if len(full_path) == 0 do return 0, 0, 0, false, false, false
+	when target.OS == .Linux {
+		cpath: [4096]u8
+		if !to_cstring(full_path, cpath[:]) do return 0, 0, 0, false, false, false
+		lst: linux.File_Status
+		if linux.file_status_no_follow(&cpath[0], &lst) != 0 do return 0, 0, 0, false, false, false
+		is_sym := (lst.mode & linux.S_IFMT) == LINUX_S_IFLNK
+		is_dir := (lst.mode & linux.S_IFMT) == linux.S_IFDIR
+		sz := i64(0) if is_dir else lst.size
+		mtime := lst.modification_seconds
+		md := lst.mode & 0o7777
+		if is_sym {
+			tst: linux.File_Status
+			if linux.file_status(&cpath[0], &tst) == 0 {
+				is_dir = (tst.mode & linux.S_IFMT) == linux.S_IFDIR
+				sz = i64(0) if is_dir else tst.size
+				mtime = tst.modification_seconds
+				md = tst.mode & 0o7777
+			}
+		}
+		return sz, mtime, md, is_dir, is_sym, true
+	} else when target.OS == .Windows {
+		wide: [1024]u16
+		bytes := transmute([]u8)full_path
+		if len(bytes) >= len(wide) do return 0, 0, 0, false, false, false
+		for i in 0 ..< len(bytes) {
+			ch := bytes[i]
+			wide[i] = '\\' if ch == '/' else u16(ch)
+		}
+		wide[len(bytes)] = 0
+		fd: windows.Find_Data_W
+		h, found := windows.find_first_file(&wide[0], &fd)
+		if !found do return 0, 0, 0, false, false, false
+		_ = windows.find_close(h)
+		is_dir := (fd.file_attributes & windows.FILE_ATTRIBUTE_DIRECTORY) != 0
+		is_sym := (fd.file_attributes & windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0
+		sz := i64(0) if is_dir else ((i64(fd.file_size_high) << 32) | i64(fd.file_size_low))
+		ft := (u64(fd.last_write_high) << 32) | u64(fd.last_write_low)
+		mtime := i64(0)
+		// Convert 100ns ticks since 1601-01-01 to Unix epoch seconds (1970-01-01).
+		if ft >= 116_444_736_000_000_000 {
+			mtime = i64((ft - 116_444_736_000_000_000) / 10_000_000)
+		}
+		md := u32(0o755) if is_dir else u32(0o644)
+		return sz, mtime, md, is_dir, is_sym, true
+	} else {
+		is_dir := os.is_directory(full_path)
+		sz := i64(0)
+		if !is_dir {
+			if fsz, sz_ok := os.file_size(full_path); sz_ok {
+				sz = fsz
+			}
+		}
+		return sz, 0, 0, is_dir, false, true
+	}
+}
+
+// Lists `dir_path` into `arena`, populating metadata (size, mtime, mode, symlink)
+// and sorting via `formula:sort.pdq_sort` (or `hodgepodge_sort`).
 list_directory_sorted :: proc(
 	arena:          ^memory.Arena,
 	dir_path:       string,
@@ -236,7 +309,17 @@ list_directory_sorted :: proc(
 		full, j_ok := path.join(arena, dir_path, item.name)
 		if !j_ok do full = item.name
 		sz := i64(0)
-		if !item.is_directory {
+		mtime := i64(0)
+		md := u32(0)
+		is_dir := item.is_directory
+		is_sym := false
+		if m_sz, m_mtime, m_mode, m_dir, m_sym, m_ok := stat_entry_metadata(full); m_ok {
+			sz = m_sz
+			mtime = m_mtime
+			md = m_mode
+			is_dir = m_dir
+			is_sym = m_sym
+		} else if !item.is_directory {
 			if fsz, sz_ok := os.file_size(full); sz_ok {
 				sz = fsz
 			}
@@ -244,15 +327,20 @@ list_directory_sorted :: proc(
 		out[idx] = Entry{
 			name         = item.name,
 			full_path    = full,
-			extension    = "" if item.is_directory else path.extension(item.name),
+			extension    = "" if is_dir else path.extension(item.name),
 			size_bytes   = sz,
-			is_directory = item.is_directory,
+			mtime_unix   = mtime,
+			mode         = md,
+			is_directory = is_dir,
+			is_symlink   = is_sym,
 		}
 		idx += 1
 	}
 	res := out[:idx]
 	if sort_by == .Size {
 		sort.hodgepodge_sort(res, entry_less_dirs_first_size)
+	} else if sort_by == .Modified {
+		sort.hodgepodge_sort(res, entry_less_dirs_first_mtime)
 	} else if dirs_first {
 		sort.pdq_sort(res, entry_less_dirs_first_name)
 	} else {

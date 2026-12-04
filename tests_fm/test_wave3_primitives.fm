@@ -1,0 +1,554 @@
+// host: linux
+module test_wave3_primitives
+
+import "base:intrinsics"
+import "formula:format"
+import "formula:image"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:threads"
+import "gt:base"
+import gt_font "gt:font"
+import "gt:fsx"
+import "gt:platform"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+@(private)
+LINUX_SYS_SYMLINK :: uintptr(88)
+@(private)
+LINUX_SYS_CHMOD   :: uintptr(90)
+
+@(private)
+W3_Env :: struct {
+	state:  ^ui.State,
+	fs:     ^gt_font.Font_System,
+	dl:     render.Draw_List,
+	events: base.Event_Ring,
+}
+
+@(private)
+w3_env_init :: proc "contextless" (arena: ^memory.Arena) -> (env: W3_Env, ok: bool) {
+	st, ok1 := memory.arena_allocate(arena, ui.State)
+	fs, ok2 := memory.arena_allocate(arena, gt_font.Font_System)
+	atlas, ok3 := memory.arena_allocate_bytes(arena, 128 * 128, 8)
+	scratch, ok4 := memory.arena_allocate_bytes(arena, 4096, 8)
+	cmds, ok5 := memory.arena_allocate_slice(arena, render.Draw_Command, 1024)
+	txt, ok6 := memory.arena_allocate_bytes(arena, 16384, 8)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 do return W3_Env{}, false
+	ui.state_init(st, .Dark)
+	_ = gt_font.font_init(fs, atlas, 128, 128, scratch)
+	env.state = st
+	env.fs = fs
+	render.draw_list_init(&env.dl, cmds, txt)
+	base.event_ring_clear(&env.events)
+	return env, true
+}
+
+@(private)
+w3_table_cell :: proc "contextless" (user_data: rawptr, row: int, col: int, buf: []u8) -> string {
+	_ = user_data
+	arena := memory.arena_make(buf)
+	if col == 0 {
+		a := [1]format.Value{format.value(row)}
+		if s, ok := format.format_arena(&arena, "Item {0}", a[:]); ok do return s
+	} else {
+		a := [1]format.Value{format.value(row * 10)}
+		if s, ok := format.format_arena(&arena, "{0} B", a[:]); ok do return s
+	}
+	return ""
+}
+
+// 1. Same-frame context_menu & Popover right-click open fix
+// run: test_wave3_same_frame_context_menu_and_popover() == 1
+test_wave3_same_frame_context_menu_and_popover :: proc() -> int {
+	backing: [262144]u8
+	arena := memory.arena_make(backing[:])
+	env, ok := w3_env_init(&arena)
+	if !ok do return 10
+
+	vp := base.rect(0.0, 0.0, 640.0, 400.0)
+	items := [3]ui.Menu_Item{
+		{id = "open", label = "Open"},
+		{separator = true},
+		{id = "delete", label = "Delete", shortcut = "Del"},
+	}
+
+	// Right-click at (120, 120): open and draw context_menu on the SAME frame.
+	cm: ui.Context_Menu
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(120.0, 120.0), button = .Right})
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	if env.state.mouse_pressed && env.state.mouse_button == .Right {
+		ui.context_menu_open_at(env.state, &cm, env.state.mouse_pos)
+	}
+	idx0, ok0 := ui.context_menu(env.state, "cm_same", &cm, items[:])
+	ui.end_frame(env.state)
+	// Must NOT dismiss on the opening frame!
+	if ok0 || idx0 != -1 || !cm.open || cm.opened_frame != env.state.frame_index do return 11
+
+	// Next frame: outside left-click at (10, 10) MUST dismiss it.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(10.0, 10.0), button = .Left})
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	_, ok1 := ui.context_menu(env.state, "cm_same", &cm, items[:])
+	ui.end_frame(env.state)
+	if ok1 || cm.open do return 12
+
+	// Also verify default `context_menu_open(&cm, pos)` (without frame arg) on a right-click frame stays open.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(140.0, 140.0), button = .Right})
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	ui.context_menu_open(&cm, env.state.mouse_pos)
+	_, ok2 := ui.context_menu(env.state, "cm_same", &cm, items[:])
+	ui.end_frame(env.state)
+	if ok2 || !cm.open do return 13
+
+	// Escape dismisses immediately on any frame.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Escape})
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	_, _ = ui.context_menu(env.state, "cm_same", &cm, items[:])
+	ui.end_frame(env.state)
+	if cm.open do return 14
+
+	// Popover stateful same-frame open must stay open on click frame and dismiss on next-frame outside click.
+	pop: ui.Popover
+	anchor := base.rect(200.0, 80.0, 60.0, 24.0)
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(10.0, 10.0), button = .Right})
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	ui.popover_open_at(env.state, &pop, anchor)
+	opened_draw := ui.popover_begin_state(env.state, "pop_same", &pop, 180.0, 100.0)
+	if opened_draw {
+		ui.popover_end(env.state)
+	}
+	ui.end_frame(env.state)
+	if !opened_draw || !pop.open do return 15
+
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(10.0, 10.0), button = .Left})
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	still_draw := ui.popover_begin_state(env.state, "pop_same", &pop, 180.0, 100.0)
+	if still_draw {
+		ui.popover_end(env.state)
+	}
+	ui.end_frame(env.state)
+	if still_draw || pop.open do return 16
+
+	return 1
+}
+
+// 2. data_table double-click, right-click, and keyboard nav with auto-scroll
+// run: test_wave3_data_table_ux() == 1
+test_wave3_data_table_ux :: proc() -> int {
+	backing: [262144]u8
+	arena := memory.arena_make(backing[:])
+	env, ok := w3_env_init(&arena)
+	if !ok do return 20
+
+	cols := [2]ui.Table_Column{
+		{title = "Name", width = 200.0, min_width = 60.0, sortable = true},
+		{title = "Size", width = 120.0, min_width = 60.0, sortable = true, align_right = true},
+	}
+	ts: ui.Data_Table_State
+	ui.table_state_init(&ts)
+
+	vp := base.rect(0.0, 0.0, 640.0, 360.0)
+	TOTAL :: 200
+	ROW_H :: f32(20.0)
+	VIEW_H :: f32(160.0)
+
+	// Measure header height on an idle frame: font_size=14 -> lh=14 -> header_h=26.
+	// Row 0 sits at y=[26..46), Row 1 at y=[46..66), Row 2 at y=[66..86), Row 3 at y=[86..106).
+	ui.begin_frame(env.state, vp, &env.events, 0.016, env.fs, &env.dl)
+	_ = ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+
+	// First left-click on row 1 (y=55): single click, NOT double click.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(50.0, 55.0), button = .Left})
+	ui.begin_frame(env.state, vp, &env.events, 0.016, env.fs, &env.dl)
+	r1 := ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if r1.clicked_row != 1 || r1.double_clicked_row != -1 || ts.selected_row != 1 do return 21
+
+	// Second left-click on row 1 within 200ms (< 400ms): MUST fire double_clicked_row == 1!
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Up, position = base.vec2(50.0, 55.0), button = .Left})
+	ui.begin_frame(env.state, vp, &env.events, 0.050, env.fs, &env.dl)
+	_ = ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(50.0, 55.0), button = .Left})
+	ui.begin_frame(env.state, vp, &env.events, 0.100, env.fs, &env.dl)
+	r2 := ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if r2.clicked_row != 1 || r2.double_clicked_row != 1 do return 22
+
+	// Third click right away (50ms later) must NOT trigger another double-click.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(50.0, 55.0), button = .Left})
+	ui.begin_frame(env.state, vp, &env.events, 0.050, env.fs, &env.dl)
+	r3 := ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if r3.clicked_row != 1 || r3.double_clicked_row != -1 do return 23
+
+	// Click again after 500ms (> 400ms): must NOT trigger double-click.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(50.0, 55.0), button = .Left})
+	ui.begin_frame(env.state, vp, &env.events, 0.500, env.fs, &env.dl)
+	r4 := ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if r4.double_clicked_row != -1 do return 24
+
+	// Right-click on row 3 (y=95): sets right_clicked_row == 3 and selects row 3.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Mouse_Down, position = base.vec2(50.0, 95.0), button = .Right})
+	ui.begin_frame(env.state, vp, &env.events, 0.016, env.fs, &env.dl)
+	r5 := ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if r5.right_clicked_row != 3 || ts.selected_row != 3 do return 25
+
+	// Keyboard Down -> row 4, Up -> row 3.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Down})
+	ui.begin_frame(env.state, vp, &env.events, 0.016, env.fs, &env.dl)
+	_ = ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if ts.selected_row != 4 do return 26
+
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Up})
+	ui.begin_frame(env.state, vp, &env.events, 0.016, env.fs, &env.dl)
+	_ = ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if ts.selected_row != 3 do return 27
+
+	// Page_Down twice -> advances selection and auto-scrolls viewport so selected row is visible!
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Page_Down})
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Page_Down})
+	ui.begin_frame(env.state, vp, &env.events, 0.016, env.fs, &env.dl)
+	r_pd := ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if ts.selected_row <= 10 || r_pd.visible_first == 0 do return 28
+	if ts.selected_row < r_pd.visible_first || ts.selected_row >= r_pd.visible_last do return 29
+
+	// End -> jumps to last row (199) and auto-scrolls to bottom.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .End})
+	ui.begin_frame(env.state, vp, &env.events, 0.016, env.fs, &env.dl)
+	r_end := ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if ts.selected_row != TOTAL - 1 || r_end.visible_last != TOTAL || r_end.visible_first <= 100 do return 30
+
+	// Page_Up moves upward from 199.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Page_Up})
+	ui.begin_frame(env.state, vp, &env.events, 0.016, env.fs, &env.dl)
+	r_pu := ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if ts.selected_row >= TOTAL - 1 || ts.selected_row < r_pu.visible_first || ts.selected_row >= r_pu.visible_last do return 31
+
+	// Home -> jumps back to row 0 and auto-scrolls to top.
+	_ = base.event_ring_push(&env.events, base.Input_Event{kind = .Key_Down, key = .Home})
+	ui.begin_frame(env.state, vp, &env.events, 0.016, env.fs, &env.dl)
+	r_home := ui.data_table(env.state, "dt_ux", cols[:], TOTAL, &ts, w3_table_cell, nil, ROW_H, VIEW_H)
+	ui.end_frame(env.state)
+	if ts.selected_row != 0 || r_home.visible_first != 0 do return 32
+
+	return 1
+}
+
+// 3. gt:tasks.pool_cancel_and_wait concurrent safety
+@(private)
+Cancel_Wait_Ctx :: struct {
+	entered:  Atomic(u32),
+	finished: Atomic(u32),
+	payload:  i64,
+}
+
+@(private)
+slow_worker_proc :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := (^Cancel_Wait_Ctx)(user_data)
+	ctx.entered.store(1, .Release)
+	threads.sleep_milliseconds(15)
+	ctx.payload = 4242
+	res.value_int = ctx.payload
+	ctx.finished.store(1, .Release)
+}
+
+@(private)
+should_not_run_proc :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	flag := (^Atomic(u32))(user_data)
+	flag.store(1, .Release)
+	res.value_int = 999
+}
+
+@(private)
+other_channel_proc :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	_ = user_data
+	res.value_int = 777
+}
+
+// run: test_wave3_tasks_cancel_and_wait() == 1
+test_wave3_tasks_cancel_and_wait :: proc() -> int {
+	backing, ok := os.memory_allocate(size_of(tasks.Task_Pool))
+	if !ok do return 40
+	defer _ = os.memory_free(backing)
+	pool := (^tasks.Task_Pool)(raw_data(backing))
+
+	if !tasks.pool_start(pool, 2) do return 41
+	defer tasks.pool_stop(pool)
+
+	ctx: Cancel_Wait_Ctx
+	t1 := tasks.pool_submit(pool, 7, slow_worker_proc, rawptr(&ctx))
+	if !t1.ok do return 42
+
+	// Bounded wait until worker is actively executing inside `slow_worker_proc`.
+	for _ in 0 ..< 500 {
+		if ctx.entered.load(.Acquire) != 0 do break
+		threads.sleep_milliseconds(1)
+	}
+	if ctx.entered.load(.Acquire) == 0 do return 43
+	if tasks.pool_channel_in_flight(pool, 7) < 1 do return 44
+
+	// Concurrently submit work on an independent channel 8.
+	t_other := tasks.pool_submit(pool, 8, other_channel_proc, nil)
+	if !t_other.ok do return 45
+
+	// Cancel channel 7 and wait until active worker exits before touching/freeing ctx!
+	cancel_serial := tasks.pool_cancel_and_wait(pool, 7)
+	if cancel_serial <= t1.serial do return 46
+	if ctx.finished.load(.Acquire) != 1 do return 47
+	if ctx.payload != 4242 do return 48
+	if tasks.pool_channel_in_flight(pool, 7) != 0 do return 49
+
+	// Queue a job that is immediately cancelled before stepping on a fresh inline pool.
+	inline_pool: tasks.Task_Pool
+	ran_flag: Atomic(u32)
+	_ = tasks.pool_submit(&inline_pool, 5, should_not_run_proc, rawptr(&ran_flag))
+	_ = tasks.pool_cancel_and_wait(&inline_pool, 5)
+	for tasks.pool_step_inline(&inline_pool) {}
+	if ran_flag.load(.Acquire) != 0 do return 50
+
+	// Channel 8 on the live pool must deliver its result unaffected; channel 7 must yield no stale result.
+	got_other := false
+	for _ in 0 ..< 500 {
+		for {
+			r, has := tasks.pool_poll(pool)
+			if !has do break
+			if r.channel == 7 do return 51
+			if r.channel == 8 && r.value_int == 777 do got_other = true
+		}
+		if got_other do break
+		threads.sleep_milliseconds(1)
+	}
+	if !got_other do return 52
+	return 1
+}
+
+// 4. gt:fsx.Entry mtime_unix, mode, and is_symlink metadata
+// run: test_wave3_fsx_entry_metadata() == 1
+test_wave3_fsx_entry_metadata :: proc() -> int {
+	backing: [262144]u8
+	arena := memory.arena_make(backing[:])
+
+	ns := os.monotonic_nanoseconds()
+	fargs := [1]format.Value{format.value(ns)}
+	root, ok_fmt := format.format_arena(&arena, "/tmp/gt_fm_w3_meta_{0}", fargs[:])
+	if !ok_fmt || !os.make_directory(root) do return 60
+	defer _ = os.remove_tree(root)
+
+	sub, _ := path.join(&arena, root, "adir")
+	if !os.make_directory(sub) do return 61
+
+	file_p, _ := path.join(&arena, root, "hello.txt")
+	if !fsx.write_file_atomic(file_p, transmute([]u8)string("hello")) do return 62
+
+	// Set explicit permission bits 0o751 on hello.txt.
+	file_c: [1024]u8
+	_ = memory.bytes_copy(file_c[:len(file_p)], transmute([]u8)file_p)
+	file_c[len(file_p)] = 0
+	if i64(intrinsics.syscall(LINUX_SYS_CHMOD, uintptr(&file_c[0]), uintptr(u32(0o751)))) != 0 do return 63
+
+	// Create symlink `link.txt -> hello.txt`.
+	link_p, _ := path.join(&arena, root, "link.txt")
+	link_c: [1024]u8
+	_ = memory.bytes_copy(link_c[:len(link_p)], transmute([]u8)link_p)
+	link_c[len(link_p)] = 0
+	target_name := "hello.txt"
+	tgt_c: [64]u8
+	_ = memory.bytes_copy(tgt_c[:len(target_name)], transmute([]u8)target_name)
+	tgt_c[len(target_name)] = 0
+	if i64(intrinsics.syscall(LINUX_SYS_SYMLINK, uintptr(&tgt_c[0]), uintptr(&link_c[0]))) != 0 do return 64
+
+	entries, ok_list := fsx.list_directory_sorted(&arena, root, false, true, .Name)
+	if !ok_list || len(entries) != 3 do return 65
+
+	// Order (dirs first, alphabetical): adir, hello.txt, link.txt.
+	e_dir := entries[0]
+	e_file := entries[1]
+	e_link := entries[2]
+	if !e_dir.is_directory || e_dir.is_symlink || e_dir.mtime_unix < 1_600_000_000 || (e_dir.mode & 0o700) != 0o700 do return 66
+	if e_file.name != "hello.txt" || e_file.is_directory || e_file.is_symlink do return 67
+	if e_file.size_bytes != 5 || e_file.mtime_unix < 1_600_000_000 || e_file.mode != 0o751 do return 68
+	if e_link.name != "link.txt" || !e_link.is_symlink || e_link.is_directory do return 69
+	if e_link.size_bytes != 5 || e_link.mtime_unix < 1_600_000_000 do return 70
+
+	// Modified sort succeeds and keeps directories first.
+	entries_mod, ok_mod := fsx.list_directory_sorted(&arena, root, false, true, .Modified)
+	if !ok_mod || len(entries_mod) != 3 || !entries_mod[0].is_directory do return 71
+
+	return 1
+}
+
+// 5. Headless clipboard round-trip (0 OS windows)
+// run: test_wave3_headless_clipboard() == 1
+test_wave3_headless_clipboard :: proc() -> int {
+	win: platform.Window
+	if !platform.window_open(&win, platform.Window_Config{title = "clip", width = 320, height = 240, headless = true}) do return 80
+	defer platform.window_close(&win)
+
+	buf: [256]u8
+	// Unset clipboard returns false.
+	if _, has := platform.clipboard_get_text(&win, buf[:]); has do return 81
+
+	// Round-trip ASCII text.
+	if !platform.clipboard_set_text(&win, "Hello, Formula Clipboard!") do return 82
+	got, ok1 := platform.clipboard_get_text(&win, buf[:])
+	if !ok1 || got != "Hello, Formula Clipboard!" do return 83
+
+	// Bounded truncation when destination buffer is smaller than clipboard contents.
+	small: [5]u8
+	trunc, ok2 := platform.clipboard_get_text(&win, small[:])
+	if !ok2 || trunc != "Hello" do return 84
+
+	// UTF-8 round-trip.
+	utf8_sample := "café — 日本語 123"
+	if !platform.clipboard_set_text(&win, utf8_sample) do return 85
+	got_u8, ok3 := platform.clipboard_get_text(&win, buf[:])
+	if !ok3 || got_u8 != utf8_sample do return 86
+
+	// Empty string round-trip.
+	if !platform.clipboard_set_text(&win, "") do return 87
+	got_empty, ok4 := platform.clipboard_get_text(&win, buf[:])
+	if !ok4 || len(got_empty) != 0 do return 88
+
+	return 1
+}
+
+// 6. Fast Image_Blit (RGBA8 + BGRA8, nearest & bilinear, alpha blend, clip) + ui.image_box checksum
+// run: test_wave3_image_blit_and_image_box() == 1
+test_wave3_image_blit_and_image_box :: proc() -> int {
+	backing: [524288]u8
+	arena := memory.arena_make(backing[:])
+	env, ok := w3_env_init(&arena)
+	if !ok do return 90
+
+	// Build a 4x4 RGBA8 image, PNG-encode and decode it through `formula:image`.
+	src, err_mk := image.image_make(&arena, 4, 4)
+	if err_mk != .None do return 91
+	for y in 0 ..< 4 {
+		for x in 0 ..< 4 {
+			if y < 2 && x < 2 {
+				_ = image.image_pixel_set(&src, x, y, 255, 0, 0, 255)     // opaque red
+			} else if y < 2 && x >= 2 {
+				_ = image.image_pixel_set(&src, x, y, 0, 0, 255, 255)     // opaque blue
+			} else if y >= 2 && x < 2 {
+				_ = image.image_pixel_set(&src, x, y, 0, 255, 0, 128)     // 50% green
+			} else {
+				_ = image.image_pixel_set(&src, x, y, 255, 255, 255, 0)   // fully transparent
+			}
+		}
+	}
+	png_bytes, err_enc := image.png_encode(&arena, src)
+	if err_enc != .None do return 92
+	dec, err_dec := image.png_decode(&arena, png_bytes)
+	if err_dec != .None || dec.width != 4 || dec.height != 4 do return 93
+
+	fb_px, ok_fb := memory.arena_allocate_slice(&arena, u32, 64 * 64)
+	if !ok_fb do return 94
+	fb: render.Framebuffer
+	if !render.framebuffer_init(&fb, fb_px, 64, 64) do return 95
+
+	bg := base.color_rgb(40, 40, 40)
+	bg_u32 := (u32(bg.r) << 16) | (u32(bg.g) << 8) | u32(bg.b)
+
+	// 6a. Clipped nearest-neighbor RGBA8 scale (4x4 -> 32x32 at (8, 8), clipped to x < 36).
+	render.draw_list_clear(&env.dl)
+	render.draw_clip_push(&env.dl, base.rect(8.0, 8.0, 28.0, 32.0))
+	render.draw_image_blit_rgba8(&env.dl, base.rect(8.0, 8.0, 32.0, 32.0), dec.pixels, dec.width, dec.height, 255, .Nearest)
+	render.draw_clip_pop(&env.dl)
+	render.framebuffer_clear(&fb, bg)
+	render.rasterize(&fb, &env.dl, env.fs)
+	sum_nearest := render.framebuffer_checksum(&fb)
+
+	// Top-left (12, 12): opaque red.
+	if fb.pixels[12 * 64 + 12] != 0x00FF0000 do return 96
+	// Top-right inside clip (30, 12): opaque blue.
+	if fb.pixels[12 * 64 + 30] != 0x000000FF do return 97
+	// Outside clip (38, 12): must remain background.
+	if fb.pixels[12 * 64 + 38] != bg_u32 do return 98
+	// Bottom-left (12, 30): 50% green over (40,40,40) -> R~20, G~148, B~20.
+	bl := fb.pixels[30 * 64 + 12]
+	bl_r := (bl >> 16) & 0xFF
+	bl_g := (bl >> 8) & 0xFF
+	bl_b := bl & 0xFF
+	if bl_r < 18 || bl_r > 22 || bl_g < 145 || bl_g > 152 || bl_b < 18 || bl_b > 22 do return 99
+	// Bottom-right (30, 30): alpha=0 transparent -> must remain exact background!
+	if fb.pixels[30 * 64 + 30] != bg_u32 do return 100
+
+	// 6b. Bilinear RGBA8 scale (4x4 -> 32x32): smooth transition across red/blue seam at x=23..24.
+	render.draw_list_clear(&env.dl)
+	render.draw_image_blit_rgba8(&env.dl, base.rect(8.0, 8.0, 32.0, 32.0), dec.pixels, dec.width, dec.height, 255, .Bilinear)
+	render.framebuffer_clear(&fb, bg)
+	render.rasterize(&fb, &env.dl, env.fs)
+	sum_bilinear_1 := render.framebuffer_checksum(&fb)
+
+	// Seam pixel (23, 12) must blend red and blue smoothly.
+	seam := fb.pixels[12 * 64 + 23]
+	seam_r := (seam >> 16) & 0xFF
+	seam_b := seam & 0xFF
+	if seam_r < 50 || seam_b < 50 do return 101
+	if sum_bilinear_1 == 0 || sum_bilinear_1 == sum_nearest do return 102
+
+	// Deterministic re-render produces bit-exact identical checksum.
+	render.framebuffer_clear(&fb, bg)
+	render.rasterize(&fb, &env.dl, env.fs)
+	sum_bilinear_2 := render.framebuffer_checksum(&fb)
+	if sum_bilinear_1 != sum_bilinear_2 do return 103
+
+	// 6c. BGRA8 true-alpha blit (transparent pixel stays background).
+	bgra_src := [4]u32{
+		0xFFFF0000, // opaque red
+		0x0000FF00, // transparent (alpha=0)
+		0xFF0000FF, // opaque blue
+		0x80FFFFFF, // 50% white
+	}
+	render.draw_list_clear(&env.dl)
+	render.draw_image_blit_bgra8(&env.dl, base.rect(0.0, 0.0, 16.0, 16.0), bgra_src[:], 2, 2, 255, .Nearest)
+	render.framebuffer_clear(&fb, bg)
+	render.rasterize(&fb, &env.dl, env.fs)
+	if fb.pixels[2 * 64 + 2] != 0x00FF0000 do return 104
+	if fb.pixels[2 * 64 + 12] != bg_u32 do return 105
+
+	// 6d. `ui.image_box` with `.Contain` aspect ratio preservation and `.Cover` clipping.
+	fit_r := ui.image_fit_rect(base.rect(0.0, 0.0, 100.0, 50.0), 40, 40, .Contain)
+	if fit_r.x != 25.0 || fit_r.y != 0.0 || fit_r.width != 50.0 || fit_r.height != 50.0 do return 106
+	cov_r := ui.image_fit_rect(base.rect(0.0, 0.0, 100.0, 50.0), 40, 40, .Cover)
+	if cov_r.x != 0.0 || cov_r.y != -25.0 || cov_r.width != 100.0 || cov_r.height != 100.0 do return 107
+
+	render.draw_list_clear(&env.dl)
+	ui.begin_frame(env.state, base.rect(0.0, 0.0, 64.0, 64.0), &env.events, 1.0 / 60.0, env.fs, &env.dl)
+	ui.next(env.state, ui.Layout_Hint{width = ui.px(48.0), height = ui.px(32.0)})
+	box := ui.image_box(env.state, "thumb", dec.pixels, dec.width, dec.height, .Contain, .Bilinear)
+	ui.end_frame(env.state)
+	if box.width != 48.0 || box.height != 32.0 do return 108
+
+	render.framebuffer_clear(&fb, bg)
+	render.rasterize(&fb, &env.dl, env.fs)
+	sum_box1 := render.framebuffer_checksum(&fb)
+	render.framebuffer_clear(&fb, bg)
+	render.rasterize(&fb, &env.dl, env.fs)
+	sum_box2 := render.framebuffer_checksum(&fb)
+	if sum_box1 == 0 || sum_box1 != sum_box2 do return 109
+	// Left letterbox bar (x=2, y=16) stays background; center-left (x=14, y=6) has image red!
+	if fb.pixels[16 * 64 + 2] != bg_u32 do return 110
+	if fb.pixels[6 * 64 + 14] == bg_u32 do return 111
+
+	return 1
+}

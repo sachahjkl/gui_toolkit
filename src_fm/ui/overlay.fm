@@ -45,14 +45,43 @@ popover_compute_rect :: proc "contextless" (
 	return base.Rect{x = x, y = y, width = w, height = h}
 }
 
+Popover :: struct {
+	open:         bool,
+	anchor:       base.Rect,
+	rect:         base.Rect,
+	opened_frame: u64,
+}
+
+popover_open :: proc "contextless" (pop: ^Popover, anchor: base.Rect, opened_frame: u64 = 0) {
+	if pop == nil do return
+	pop.open = true
+	pop.anchor = anchor
+	pop.opened_frame = opened_frame
+}
+
+popover_open_at :: proc "contextless" (s: ^State, pop: ^Popover, anchor: base.Rect) {
+	if pop == nil do return
+	pop.open = true
+	pop.anchor = anchor
+	pop.opened_frame = s.frame_index if s != nil else 0
+}
+
+popover_close :: proc "contextless" (pop: ^Popover) {
+	if pop == nil do return
+	pop.open = false
+	pop.opened_frame = 0
+}
+
 // Opens an anchored, viewport-clamped popover container. Close with `popover_end(s)`.
+// Pass `opened_frame = s.frame_index` when opening on the current frame to prevent same-frame outside-click dismissal.
 popover_begin :: proc "contextless" (
-	s:      ^State,
-	id_key: string,
-	anchor: base.Rect,
-	open:   ^bool,
-	width:  f32 = 240.0,
-	height: f32 = 160.0,
+	s:            ^State,
+	id_key:       string,
+	anchor:       base.Rect,
+	open:         ^bool,
+	width:        f32 = 240.0,
+	height:       f32 = 160.0,
+	opened_frame: u64 = 0,
 ) -> bool {
 	if s == nil || open == nil || !open^ do return false
 	_ = base.id_push_str(&s.ids, id_key)
@@ -66,7 +95,8 @@ popover_begin :: proc "contextless" (
 	}
 
 	pop_r := popover_compute_rect(s.viewport, anchor, width, height)
-	if s.mouse_pressed && !base.rect_contains(pop_r, s.mouse_pos) && !base.rect_contains(anchor, s.mouse_pos) {
+	same_frame := opened_frame != 0 && s.frame_index == opened_frame
+	if !same_frame && s.mouse_pressed && !base.rect_contains(pop_r, s.mouse_pos) && !base.rect_contains(anchor, s.mouse_pos) {
 		open^ = false
 		base.id_pop(&s.ids)
 		return false
@@ -82,6 +112,26 @@ popover_begin :: proc "contextless" (
 	c := container_push(s, .Column, pop_r, 8.0, 4.0)
 	if c == nil {
 		base.id_pop(&s.ids)
+		return false
+	}
+	return true
+}
+
+// Opens a stateful `Popover` with automatic same-frame click protection. Close with `popover_end(s)`.
+popover_begin_state :: proc "contextless" (
+	s:      ^State,
+	id_key: string,
+	pop:    ^Popover,
+	width:  f32 = 240.0,
+	height: f32 = 160.0,
+) -> bool {
+	if s == nil || pop == nil || !pop.open do return false
+	if pop.opened_frame == 0 {
+		pop.opened_frame = s.frame_index
+	}
+	pop.rect = popover_compute_rect(s.viewport, pop.anchor, width, height)
+	if !popover_begin(s, id_key, pop.anchor, &pop.open, width, height, pop.opened_frame) {
+		if !pop.open do pop.opened_frame = 0
 		return false
 	}
 	return true
@@ -106,20 +156,30 @@ Menu_Item :: struct {
 }
 
 Context_Menu :: struct {
-	open:   bool,
-	anchor: base.Vec2,
-	rect:   base.Rect,
+	open:         bool,
+	anchor:       base.Vec2,
+	rect:         base.Rect,
+	opened_frame: u64,
 }
 
-context_menu_open :: proc "contextless" (menu: ^Context_Menu, pos: base.Vec2) {
+context_menu_open :: proc "contextless" (menu: ^Context_Menu, pos: base.Vec2, opened_frame: u64 = 0) {
 	if menu == nil do return
 	menu.open = true
 	menu.anchor = pos
+	menu.opened_frame = opened_frame
+}
+
+context_menu_open_at :: proc "contextless" (s: ^State, menu: ^Context_Menu, pos: base.Vec2) {
+	if menu == nil do return
+	menu.open = true
+	menu.anchor = pos
+	menu.opened_frame = s.frame_index if s != nil else 0
 }
 
 context_menu_close :: proc "contextless" (menu: ^Context_Menu) {
 	if menu == nil do return
 	menu.open = false
+	menu.opened_frame = 0
 }
 
 // Draws and handles a context menu. Returns `(chosen_index, true)` on selection.
@@ -136,9 +196,16 @@ context_menu :: proc "contextless" (
 	for i in 0 ..< s.key_count {
 		if s.key_events[i].kind == .Key_Down && s.key_events[i].key == .Escape {
 			menu.open = false
+			menu.opened_frame = 0
 			return -1, false
 		}
 	}
+
+	explicit_same_frame := menu.opened_frame != 0 && s.frame_index == menu.opened_frame
+	if menu.opened_frame == 0 {
+		menu.opened_frame = s.frame_index
+	}
+	same_frame := s.frame_index == menu.opened_frame
 
 	fs := font_size(s)
 	lh := font.font_line_height(s.font_sys, fs)
@@ -166,8 +233,10 @@ context_menu :: proc "contextless" (
 	r := popover_compute_rect(s.viewport, anchor_r, max_w, total_h)
 	menu.rect = r
 
-	if s.mouse_pressed && !base.rect_contains(r, s.mouse_pos) {
+	// Never dismiss by outside click on the frame the menu opened (e.g. same-frame right-click).
+	if !same_frame && s.mouse_pressed && !base.rect_contains(r, s.mouse_pos) {
 		menu.open = false
+		menu.opened_frame = 0
 		return -1, false
 	}
 
@@ -190,8 +259,9 @@ context_menu :: proc "contextless" (
 		}
 		ir := base.Rect{x = r.x + 4.0, y = y, width = r.width - 8.0, height = row_h}
 		hovered := !it.disabled && base.rect_contains(ir, s.mouse_pos)
-		if hovered && s.mouse_pressed && s.mouse_button == .Left {
+		if !explicit_same_frame && hovered && s.mouse_pressed && s.mouse_button == .Left {
 			menu.open = false
+			menu.opened_frame = 0
 			return i, true
 		}
 		if s.draw_list != nil {
