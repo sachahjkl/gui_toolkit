@@ -22,6 +22,8 @@ Translate_Stats :: struct {
 	parse_errors:     int,
 	lines_converted:  int,
 	assets_copied:    int,
+	tests_skipped:    int,
+	tests_split:      int,
 	rule_counts:      map[string]int,
 	unmapped_imports: map[string]int,
 	flagged_counts:   map[string]int,
@@ -30,7 +32,14 @@ Translate_Stats :: struct {
 }
 
 Translate_Options :: struct {
-	import_map: map[string]Import_Map_Entry,
+	import_map:      map[string]Import_Map_Entry,
+	skip_tests:      bool,
+	split_tests_dir: string,
+}
+
+Source_Input :: struct {
+	filename: string,
+	src:      string,
 }
 
 stats_init :: proc(s: ^Translate_Stats, allocator := context.allocator) {
@@ -105,12 +114,19 @@ record_unmapped_import :: proc(s: ^Translate_Stats, file: string, pos: tokenizer
 
 @(private = "file")
 Rewriter :: struct {
-	src:      string,
-	filename: string,
-	opts:     ^Translate_Options,
-	stats:    ^Translate_Stats,
-	edits:    Edit_List,
-	scratch:  [dynamic]string, // heap strings referenced by edits, freed after apply
+	src:                    string,
+	filename:               string,
+	opts:                   ^Translate_Options,
+	stats:                  ^Translate_Stats,
+	pkg:                    ^Package_Symtab,
+	scopes:                 Scope_Stack,
+	edits:                  Edit_List,
+	scratch:                [dynamic]string, // heap strings referenced by edits, freed after apply
+	collections_alias:      string,
+	has_collections_import: bool,
+	used_collections:       bool,
+	math_aliases:           map[string]bool,
+	runtime_aliases:        map[string]bool,
 }
 
 @(private = "file")
@@ -122,10 +138,208 @@ rewriter_owned :: proc(r: ^Rewriter, s: string) -> string {
 @(private = "file")
 rewriter_destroy :: proc(r: ^Rewriter) {
 	edit_list_destroy(&r.edits)
+	scope_stack_destroy(&r.scopes)
+	delete(r.math_aliases)
+	delete(r.runtime_aliases)
 	for s in r.scratch {
 		delete(s)
 	}
 	delete(r.scratch)
+}
+
+@(private = "file")
+is_builtin_unshadowed :: proc(r: ^Rewriter, name: string) -> bool {
+	if scope_has_local(&r.scopes, name) do return false
+	if r.pkg != nil {
+		if name in r.pkg.defined_procs || name in r.pkg.globals {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
+	r.math_aliases = make(map[string]bool, 4)
+	r.runtime_aliases = make(map[string]bool, 4)
+
+	used_aliases := make(map[string]bool, len(file.imports) + 4, context.temp_allocator)
+
+	for imp in file.imports {
+		if imp == nil do continue
+		raw_path := unquote_string(imp.relpath.text)
+		alias := imp.name.text
+		if len(alias) == 0 {
+			if r.opts != nil {
+				if entry, ok := r.opts.import_map[raw_path]; ok && len(entry.default_alias) > 0 {
+					alias = entry.default_alias
+				} else {
+					alias = import_path_default_alias(raw_path)
+				}
+			} else {
+				alias = import_path_default_alias(raw_path)
+			}
+		}
+		used_aliases[alias] = true
+
+		if raw_path == "formula:collections" {
+			r.has_collections_import = true
+			r.collections_alias = alias
+		} else if raw_path == "core:math" {
+			r.math_aliases[alias] = true
+		} else if raw_path == "base:runtime" {
+			r.runtime_aliases[alias] = true
+		}
+	}
+
+	if !r.has_collections_import {
+		candidates := [?]string{"collections", "fm_collections", "fm_collections_"}
+		chosen := "fm_collections_"
+		for cand in candidates {
+			if file.pkg_name == cand do continue
+			if cand in used_aliases do continue
+			if r.pkg != nil && cand in r.pkg.top_names do continue
+			chosen = cand
+			break
+		}
+		r.collections_alias = chosen
+	}
+}
+
+@(private = "file")
+inject_collections_import :: proc(r: ^Rewriter, file: ^ast.File) {
+	if !r.used_collections || r.has_collections_import do return
+
+	var_import: string
+	if r.collections_alias == "collections" {
+		var_import = `import "formula:collections"`
+	} else {
+		var_import = fmt.tprintf(`import %s "formula:collections"`, r.collections_alias)
+	}
+
+	last_imp: ^ast.Import_Decl
+	for decl in file.decls {
+		if imp, ok := decl.derived_stmt.(^ast.Import_Decl); ok {
+			last_imp = imp
+		}
+	}
+
+	if last_imp != nil {
+		_, line_end := line_span_at(r.src, last_imp.end.offset)
+		ins: string
+		if line_end == len(r.src) && (line_end == 0 || r.src[line_end - 1] != '\n') {
+			ins = rewriter_owned(r, fmt.aprintf("\n%s\n", var_import))
+		} else {
+			ins = rewriter_owned(r, fmt.aprintf("%s\n", var_import))
+		}
+		edit_open(&r.edits, line_end, ins, 0)
+		inc_rule(r.stats, "auto_import_collections")
+		return
+	}
+
+	if file.pkg_decl != nil {
+		_, line_end := line_span_at(r.src, file.pkg_decl.end.offset)
+		ins: string
+		if line_end == len(r.src) && (line_end == 0 || r.src[line_end - 1] != '\n') {
+			ins = rewriter_owned(r, fmt.aprintf("\n\n%s\n", var_import))
+		} else {
+			ins = rewriter_owned(r, fmt.aprintf("\n%s\n", var_import))
+		}
+		edit_open(&r.edits, line_end, ins, 0)
+		inc_rule(r.stats, "auto_import_collections")
+	}
+}
+
+@(private = "file")
+is_simple_postfix_expr :: proc(expr: ^ast.Expr) -> bool {
+	if expr == nil do return false
+	#partial switch _ in expr.derived_expr {
+	case ^ast.Ident, ^ast.Selector_Expr, ^ast.Index_Expr, ^ast.Call_Expr, ^ast.Paren_Expr:
+		return true
+	}
+	return false
+}
+
+// Formats an already-visited container expression as a pointer argument (`&a`, or `p` if already a pointer / `p^`).
+@(private = "file")
+ptr_arg_text :: proc(r: ^Rewriter, expr: ^ast.Expr, ti: Type_Info) -> string {
+	if expr == nil do return ""
+	#partial switch e in expr.derived_expr {
+	case ^ast.Paren_Expr:
+		return ptr_arg_text(r, e.expr, ti)
+	case ^ast.Unary_Expr:
+		if e.op.kind == .And {
+			return edits_apply_range(r.src, expr.pos.offset, expr.end.offset, &r.edits, context.temp_allocator)
+		}
+	case ^ast.Deref_Expr:
+		// `p^` -> `p` directly because `p` is already a pointer to the container.
+		return edits_apply_range(r.src, e.expr.pos.offset, e.expr.end.offset, &r.edits, context.temp_allocator)
+	}
+	inner := edits_apply_range(r.src, expr.pos.offset, expr.end.offset, &r.edits, context.temp_allocator)
+	if ti.is_ptr {
+		return inner
+	}
+	if is_simple_postfix_expr(expr) {
+		return fmt.tprintf("&%s", inner)
+	}
+	return fmt.tprintf("&(%s)", inner)
+}
+
+// Formats an already-visited expression for field access (`x.count` / `x.capacity`).
+@(private = "file")
+postfix_base_text :: proc(r: ^Rewriter, expr: ^ast.Expr) -> string {
+	if expr == nil do return ""
+	if d, is_d := expr.derived_expr.(^ast.Deref_Expr); is_d {
+		inner := edits_apply_range(r.src, d.expr.pos.offset, d.expr.end.offset, &r.edits, context.temp_allocator)
+		if is_simple_postfix_expr(d.expr) {
+			return inner
+		}
+		return fmt.tprintf("(%s)", inner)
+	}
+	inner := edits_apply_range(r.src, expr.pos.offset, expr.end.offset, &r.edits, context.temp_allocator)
+	if is_simple_postfix_expr(expr) {
+		return inner
+	}
+	return fmt.tprintf("(%s)", inner)
+}
+
+@(private = "file")
+map_math_call :: proc(name: string) -> (mapped: string, ok: bool) {
+	switch name {
+	case "floor":  return "floor_f64", true
+	case "ceil":   return "ceiling_f64", true
+	case "round":  return "round_f64", true
+	case "trunc":  return "truncate_f64", true
+	case "sqrt":   return "square_root", true
+	case "abs":    return "absolute", true
+	case "sin":    return "sin_f64", true
+	case "cos":    return "cos_f64", true
+	case "tan":    return "tan_f64", true
+	case "sincos": return "sincos_f64", true
+	case "atan":   return "atan_f64", true
+	case "atan2":  return "atan2_f64", true
+	case "asin":   return "asin_f64", true
+	case "acos":   return "acos_f64", true
+	case "pow":    return "pow_f64", true
+	case "exp":    return "exp_f64", true
+	case "ln":     return "log_f64", true
+	case "log2":   return "log2_f64", true
+	case "log10":  return "log10_f64", true
+	}
+	return "", false
+}
+
+@(private = "file")
+is_primitive_type_name :: proc(name: string) -> bool {
+	switch name {
+	case "bool", "b8", "b16", "b32", "b64",
+	     "int", "uint", "uintptr", "byte", "rune", "string", "cstring", "rawptr",
+	     "i8", "i16", "i32", "i64", "i128",
+	     "u8", "u16", "u32", "u64", "u128",
+	     "f16", "f32", "f64":
+		return true
+	}
+	return false
 }
 
 // Built-in compiler attributes recognized directly by Formula v0.5.1's parser.
@@ -657,8 +871,117 @@ visit_field_list :: proc(r: ^Rewriter, fl: ^ast.Field_List, is_struct_fields: bo
 		visit_expr(r, field.type, true, false, depth + 1)
 		visit_expr(r, field.default_value, false, false, depth + 1)
 
+		// Annotate untyped procedure default parameters (e.g. `allocator := context.allocator`
+		// -> `allocator: Allocator = context.allocator`) so Formula's checker knows the param type.
+		if !is_struct_fields && field.type == nil && field.default_value != nil && len(field.names) > 0 {
+			annotate_untyped_default_param(r, field, depth)
+		}
+
 		if field.end.offset > prefix_lo {
 			prefix_lo = field.end.offset
+		}
+	}
+}
+
+@(private = "file")
+annotate_untyped_default_param :: proc(r: ^Rewriter, field: ^ast.Field, depth: int) {
+	def := field.default_value
+	if def == nil || len(field.names) == 0 do return
+
+	inferred_type := ""
+	#partial switch d in def.derived_expr {
+	case ^ast.Selector_Expr:
+		if is_context_expr(d.expr) && d.field != nil {
+			if d.field.name == "allocator" || d.field.name == "temp_allocator" {
+				inferred_type = "Allocator"
+			}
+		}
+	case ^ast.Basic_Directive:
+		if d.name == "caller_location" {
+			// Formula v0.5.1 natively supports `loc := #caller_location`.
+			inc_rule(r.stats, "keep_caller_location_param")
+			return
+		}
+	case ^ast.Comp_Lit:
+		if d.type != nil {
+			inferred_type = edits_apply_range(r.src, d.type.pos.offset, d.type.end.offset, &r.edits, context.temp_allocator)
+		}
+	case ^ast.Basic_Lit:
+		#partial switch d.tok.kind {
+		case .String:  inferred_type = "string"
+		case .Integer: inferred_type = "int"
+		case .Float:   inferred_type = "f64"
+		case .Rune:    inferred_type = "rune"
+		}
+	case ^ast.Ident:
+		if d.name == "true" || d.name == "false" {
+			inferred_type = "bool"
+		}
+	case ^ast.Call_Expr:
+		if id, ok := d.expr.derived_expr.(^ast.Ident); ok && is_primitive_type_name(id.name) {
+			inferred_type = id.name
+		}
+	}
+
+	if len(inferred_type) == 0 do return
+
+	last_name := field.names[len(field.names) - 1]
+	search_lo := last_name.end.offset
+	search_hi := def.pos.offset
+	colon_eq := find_token_in_span(r.src, search_lo, search_hi, ":=")
+	if colon_eq < 0 do return
+
+	rep := rewriter_owned(r, fmt.aprintf(": %s =", inferred_type))
+	edit_replace(&r.edits, search_lo, colon_eq + 2, rep, depth)
+	inc_rule(r.stats, "annotate_default_param")
+}
+
+@(private = "file")
+bind_range_vars :: proc(r: ^Rewriter, vals: []^ast.Expr, container_ti: Type_Info) {
+	if len(vals) == 0 do return
+	extract_ident_and_ref :: proc(expr: ^ast.Expr) -> (name: string, by_ref: bool) {
+		if expr == nil do return "", false
+		if u, is_u := expr.derived_expr.(^ast.Unary_Expr); is_u && u.op.kind == .And {
+			if id, ok := u.expr.derived_expr.(^ast.Ident); ok {
+				return id.name, true
+			}
+			return "", true
+		}
+		if id, ok := expr.derived_expr.(^ast.Ident); ok {
+			return id.name, false
+		}
+		return "", false
+	}
+
+	switch container_ti.kind {
+	case .Dynamic_Array, .Slice, .Fixed_Array:
+		name0, ref0 := extract_ident_and_ref(vals[0])
+		if len(name0) > 0 {
+			elem_ti := symtab_elem_type(r.pkg, container_ti)
+			if ref0 do elem_ti.is_ptr = true
+			scope_set(&r.scopes, name0, elem_ti)
+		}
+	case .Map:
+		key_ti, val_ti := symtab_map_kv_types(r.pkg, container_ti)
+		name0, ref0 := extract_ident_and_ref(vals[0])
+		if len(name0) > 0 {
+			if ref0 do key_ti.is_ptr = true
+			scope_set(&r.scopes, name0, key_ti)
+		}
+		if len(vals) >= 2 {
+			name1, ref1 := extract_ident_and_ref(vals[1])
+			if len(name1) > 0 {
+				if ref1 do val_ti.is_ptr = true
+				scope_set(&r.scopes, name1, val_ti)
+			}
+		}
+	case .Other:
+		// Register names with empty Type_Info so shadowing of outer locals/globals is still tracked.
+		for v in vals {
+			name, _ := extract_ident_and_ref(v)
+			if len(name) > 0 {
+				scope_set(&r.scopes, name, {})
+			}
 		}
 	}
 }
@@ -705,6 +1028,56 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		visit_stmt(r, s.stmt, is_top_level, depth + 1, in_control_header)
 
 	case ^ast.Assign_Stmt:
+		// Handle `m[k] = v` -> `collections.map_alloc_set(&m, k, v)` when `m` is a tracked Map.
+		if s.op.kind == .Eq && len(s.lhs) == 1 && len(s.rhs) == 1 {
+			if idx, is_idx := s.lhs[0].derived_expr.(^ast.Index_Expr); is_idx {
+				ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, idx.expr)
+				if ti.kind == .Map {
+					visit_expr(r, idx.expr, false, false, depth + 1)
+					visit_expr(r, idx.index, false, false, depth + 1)
+					visit_expr(r, s.rhs[0], false, in_control_header, depth + 1)
+					ptr_txt := ptr_arg_text(r, idx.expr, ti)
+					key_txt := edits_apply_range(r.src, idx.index.pos.offset, idx.index.end.offset, &r.edits, context.temp_allocator)
+					val_txt := edits_apply_range(r.src, s.rhs[0].pos.offset, s.rhs[0].end.offset, &r.edits, context.temp_allocator)
+					r.used_collections = true
+					edit_discard_range(&r.edits, s.pos.offset, s.end.offset)
+					rep := rewriter_owned(r, fmt.aprintf("%s.map_alloc_set(%s, %s, %s)", r.collections_alias, ptr_txt, key_txt, val_txt))
+					edit_replace(&r.edits, s.pos.offset, s.end.offset, rep, depth)
+					inc_rule(r.stats, "map_set")
+					return
+				}
+			}
+		}
+		// Flag compound assignment on map index (`m[k] += v`) for Pass 2.
+		if s.op.kind != .Eq && len(s.lhs) == 1 {
+			if idx, is_idx := s.lhs[0].derived_expr.(^ast.Index_Expr); is_idx {
+				ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, idx.expr)
+				if ti.kind == .Map {
+					record_flag(r.stats, r.filename, s.pos, "map_compound_assign", r.src[s.pos.offset:min(s.end.offset, s.pos.offset + 48)])
+				}
+			}
+		}
+		// Handle `v, ok = m[k]` -> `v, ok = collections.map_alloc_get(&m, k)` when `m` is a tracked Map.
+		if s.op.kind == .Eq && len(s.lhs) == 2 && len(s.rhs) == 1 {
+			if idx, is_idx := s.rhs[0].derived_expr.(^ast.Index_Expr); is_idx {
+				ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, idx.expr)
+				if ti.kind == .Map {
+					for e in s.lhs {
+						visit_expr(r, e, false, in_control_header, depth + 1)
+					}
+					visit_expr(r, idx.expr, false, false, depth + 1)
+					visit_expr(r, idx.index, false, false, depth + 1)
+					ptr_txt := ptr_arg_text(r, idx.expr, ti)
+					key_txt := edits_apply_range(r.src, idx.index.pos.offset, idx.index.end.offset, &r.edits, context.temp_allocator)
+					r.used_collections = true
+					edit_discard_range(&r.edits, idx.pos.offset, idx.end.offset)
+					rep := rewriter_owned(r, fmt.aprintf("%s.map_alloc_get(%s, %s)", r.collections_alias, ptr_txt, key_txt))
+					edit_replace(&r.edits, idx.pos.offset, idx.end.offset, rep, depth)
+					inc_rule(r.stats, "map_get")
+					return
+				}
+			}
+		}
 		for e in s.lhs {
 			visit_expr(r, e, false, in_control_header, depth + 1)
 		}
@@ -718,6 +1091,8 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 			strip_stmt_label(r, s.label, s.open.offset, depth)
 			record_flag(r.stats, r.filename, s.label.pos, "labeled_block", r.src[s.label.pos.offset:s.label.end.offset])
 		}
+		scope_push(&r.scopes)
+		defer scope_pop(&r.scopes)
 		for child, idx in s.stmts {
 			// Formula's parser greedily treats `{` after an identifier/selector statement on the
 			// previous line as a compound literal (`ident { ... }`). Insert `;` before bare blocks.
@@ -735,6 +1110,8 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 			strip_stmt_label(r, s.label, s.if_pos.offset, depth)
 			record_flag(r.stats, r.filename, s.label.pos, "labeled_if", r.src[s.label.pos.offset:s.label.end.offset])
 		}
+		scope_push(&r.scopes)
+		defer scope_pop(&r.scopes)
 		visit_stmt(r, s.init, false, depth + 1, true)
 		visit_expr(r, s.cond, false, true, depth + 1)
 		visit_stmt(r, s.body, false, depth + 1)
@@ -773,6 +1150,8 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		visit_stmt(r, s.stmt, false, depth + 1)
 
 	case ^ast.For_Stmt:
+		scope_push(&r.scopes)
+		defer scope_pop(&r.scopes)
 		visit_stmt(r, s.init, false, depth + 1, true)
 		visit_expr(r, s.cond, false, true, depth + 1)
 		visit_stmt(r, s.post, false, depth + 1, true)
@@ -792,11 +1171,25 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 				record_flag(r.stats, r.filename, u.pos, "for_in_second_by_ref", r.src[u.pos.offset:u.end.offset])
 			}
 		}
+		scope_push(&r.scopes)
+		defer scope_pop(&r.scopes)
 		visit_stmt(r, s.init, false, depth + 1, true)
 		for v in s.vals {
 			visit_expr(r, v, false, false, depth + 1)
 		}
+		container_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, s.expr)
 		visit_expr(r, s.expr, false, true, depth + 1)
+		if container_ti.kind == .Dynamic_Array && s.expr != nil {
+			ptr_txt := ptr_arg_text(r, s.expr, container_ti)
+			r.used_collections = true
+			edit_discard_range(&r.edits, s.expr.pos.offset, s.expr.end.offset)
+			rep := rewriter_owned(r, fmt.aprintf("%s.array_alloc_slice(%s)", r.collections_alias, ptr_txt))
+			edit_replace(&r.edits, s.expr.pos.offset, s.expr.end.offset, rep, depth)
+			inc_rule(r.stats, "for_in_dynamic_array")
+		} else if container_ti.kind == .Map && s.expr != nil {
+			record_flag(r.stats, r.filename, s.pos, "map_for_in", r.src[s.expr.pos.offset:min(s.expr.end.offset, s.expr.pos.offset + 48)])
+		}
+		bind_range_vars(r, s.vals, container_ti)
 		visit_stmt(r, s.body, false, depth + 1)
 
 	case ^ast.Unroll_Range_Stmt:
@@ -811,12 +1204,31 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 			edit_open(&r.edits, s.in_pos.offset, "_ ", depth)
 			inc_rule(r.stats, "for_in_blank_var")
 		}
+		scope_push(&r.scopes)
+		defer scope_pop(&r.scopes)
 		visit_expr(r, s.val0, false, false, depth + 1)
 		visit_expr(r, s.val1, false, false, depth + 1)
+		container_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, s.expr)
 		visit_expr(r, s.expr, false, true, depth + 1)
+		if container_ti.kind == .Dynamic_Array && s.expr != nil {
+			ptr_txt := ptr_arg_text(r, s.expr, container_ti)
+			r.used_collections = true
+			edit_discard_range(&r.edits, s.expr.pos.offset, s.expr.end.offset)
+			rep := rewriter_owned(r, fmt.aprintf("%s.array_alloc_slice(%s)", r.collections_alias, ptr_txt))
+			edit_replace(&r.edits, s.expr.pos.offset, s.expr.end.offset, rep, depth)
+			inc_rule(r.stats, "for_in_dynamic_array")
+		}
+		uvals := [2]^ast.Expr{s.val0, s.val1}
+		if s.val1 != nil {
+			bind_range_vars(r, uvals[:2], container_ti)
+		} else if s.val0 != nil {
+			bind_range_vars(r, uvals[:1], container_ti)
+		}
 		visit_stmt(r, s.body, false, depth + 1)
 
 	case ^ast.Switch_Stmt:
+		scope_push(&r.scopes)
+		defer scope_pop(&r.scopes)
 		visit_stmt(r, s.init, false, depth + 1, true)
 		visit_expr(r, s.cond, false, true, depth + 1)
 		visit_stmt(r, s.body, false, depth + 1)
@@ -831,6 +1243,8 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 				}
 			}
 		}
+		scope_push(&r.scopes)
+		defer scope_pop(&r.scopes)
 		visit_stmt(r, s.tag, false, depth + 1, true)
 		visit_expr(r, s.expr, false, true, depth + 1)
 		visit_stmt(r, s.body, false, depth + 1)
@@ -839,6 +1253,8 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		for item in s.list {
 			visit_expr(r, item, false, false, depth + 1)
 		}
+		scope_push(&r.scopes)
+		defer scope_pop(&r.scopes)
 		for child, idx in s.body {
 			if idx > 0 {
 				if blk, is_blk := child.derived_stmt.(^ast.Block_Stmt); is_blk && !blk.uses_do && blk.label == nil {
@@ -850,6 +1266,12 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		}
 
 	case ^ast.Using_Stmt:
+		for item in s.list {
+			ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, item)
+			if len(ti.type_name) > 0 {
+				scope_bind_struct_using(r.pkg, &r.scopes, ti.type_name)
+			}
+		}
 		if len(s.list) > 1 {
 			// Formula `Stmt_Using` accepts one expression per `using` statement; split into separate statements.
 			for item in s.list {
@@ -906,9 +1328,69 @@ visit_value_decl :: proc(r: ^Rewriter, vd: ^ast.Value_Decl, is_top_level: bool, 
 		visit_expr(r, name, false, false, depth + 1)
 	}
 	visit_expr(r, vd.type, true, false, depth + 1)
-	for val in vd.values {
-		// Check whether this is a top-level type alias `Name :: SomeType` or proc/struct/enum/union.
-		visit_expr(r, val, false, in_control_header, depth + 1)
+
+	// Handle `v, ok := m[k]` -> `v, ok := collections.map_alloc_get(&m, k)` when `m` is a tracked Map.
+	handled_map_get := false
+	if !is_top_level && vd.is_mutable && len(vd.names) == 2 && len(vd.values) == 1 {
+		if idx, is_idx := vd.values[0].derived_expr.(^ast.Index_Expr); is_idx {
+			map_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, idx.expr)
+			if map_ti.kind == .Map {
+				visit_expr(r, idx.expr, false, false, depth + 1)
+				visit_expr(r, idx.index, false, false, depth + 1)
+				ptr_txt := ptr_arg_text(r, idx.expr, map_ti)
+				key_txt := edits_apply_range(r.src, idx.index.pos.offset, idx.index.end.offset, &r.edits, context.temp_allocator)
+				r.used_collections = true
+				edit_discard_range(&r.edits, idx.pos.offset, idx.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("%s.map_alloc_get(%s, %s)", r.collections_alias, ptr_txt, key_txt))
+				edit_replace(&r.edits, idx.pos.offset, idx.end.offset, rep, depth)
+				inc_rule(r.stats, "map_get")
+
+				_, val_ti := symtab_map_kv_types(r.pkg, map_ti)
+				if id0, ok0 := vd.names[0].derived_expr.(^ast.Ident); ok0 {
+					scope_set(&r.scopes, id0.name, val_ti)
+				}
+				if id1, ok1 := vd.names[1].derived_expr.(^ast.Ident); ok1 {
+					scope_set(&r.scopes, id1.name, {})
+				}
+				handled_map_get = true
+			}
+		}
+	}
+
+	if !handled_map_get {
+		// Resolve inferred local types BEFORE visiting values (or from original AST) and bind AFTER visiting values
+		// so `x := make([dynamic]int)` or `x := x` resolves RHS in the outer scope.
+		inferred_locals: []Type_Info
+		if !is_top_level {
+			inferred_locals = make([]Type_Info, len(vd.names), context.temp_allocator)
+			decl_ti: Type_Info
+			if vd.type != nil {
+				decl_ti = symtab_type_from_expr(r.pkg, r.src, vd.type)
+			}
+			for _, i in vd.names {
+				if vd.type != nil {
+					inferred_locals[i] = decl_ti
+				} else if i < len(vd.values) {
+					inferred_locals[i] = symtab_infer_expr(r.pkg, &r.scopes, r.src, vd.values[i])
+				}
+			}
+		}
+
+		for val in vd.values {
+			// Check whether this is a top-level type alias `Name :: SomeType` or proc/struct/enum/union.
+			visit_expr(r, val, false, in_control_header, depth + 1)
+		}
+
+		if !is_top_level {
+			for name, i in vd.names {
+				if id, ok := name.derived_expr.(^ast.Ident); ok {
+					scope_set(&r.scopes, id.name, inferred_locals[i])
+					if vd.is_using && len(inferred_locals[i].type_name) > 0 {
+						scope_bind_struct_using(r.pkg, &r.scopes, inferred_locals[i].type_name)
+					}
+				}
+			}
+		}
 	}
 
 	// Formula's top-level `parse_declaration_body` expects a single identifier per declaration.
@@ -1054,6 +1536,9 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		for wc in e.where_clauses {
 			visit_expr(r, wc, false, false, depth + 1)
 		}
+		scope_push(&r.scopes, true)
+		defer scope_pop(&r.scopes)
+		scope_bind_proc_sig(r.pkg, &r.scopes, r.src, e.type)
 		visit_stmt(r, e.body, false, depth + 1)
 
 	case ^ast.Proc_Type:
@@ -1097,6 +1582,27 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		visit_expr(r, e.expr, in_type_pos, in_control_header, depth + 1)
 
 	case ^ast.Binary_Expr:
+		if e.op.kind == .In || e.op.kind == .Not_In {
+			rhs_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.right)
+			if rhs_ti.kind == .Map {
+				visit_expr(r, e.left, false, false, depth + 1)
+				visit_expr(r, e.right, false, false, depth + 1)
+				key_txt := edits_apply_range(r.src, e.left.pos.offset, e.left.end.offset, &r.edits, context.temp_allocator)
+				ptr_txt := ptr_arg_text(r, e.right, rhs_ti)
+				r.used_collections = true
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep: string
+				if e.op.kind == .In {
+					rep = rewriter_owned(r, fmt.aprintf("%s.map_alloc_has(%s, %s)", r.collections_alias, ptr_txt, key_txt))
+					inc_rule(r.stats, "map_in")
+				} else {
+					rep = rewriter_owned(r, fmt.aprintf("!%s.map_alloc_has(%s, %s)", r.collections_alias, ptr_txt, key_txt))
+					inc_rule(r.stats, "map_not_in")
+				}
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				return
+			}
+		}
 		visit_expr(r, e.left, false, in_control_header, depth + 1)
 		visit_expr(r, e.right, false, in_control_header, depth + 1)
 
@@ -1116,6 +1622,21 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		visit_expr(r, e.expr, in_type_pos, false, depth + 1)
 
 	case ^ast.Selector_Expr:
+		// Rewrite `context.temp_allocator` -> `context.allocator` with diagnostic counter for Pass 2.
+		if is_context_expr(e.expr) && e.field != nil && e.field.name == "temp_allocator" {
+			edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, "allocator", depth)
+			inc_rule(r.stats, "temp_allocator_to_allocator")
+			record_flag(r.stats, r.filename, e.pos, "temp_allocator", "context.temp_allocator")
+			return
+		}
+		// Rewrite `runtime.Allocator` -> `Allocator` (Formula prelude).
+		if pkg_id, is_id := e.expr.derived_expr.(^ast.Ident); is_id && e.field != nil && e.field.name == "Allocator" {
+			if pkg_id.name in r.runtime_aliases && !scope_has_local(&r.scopes, pkg_id.name) {
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, "Allocator", depth)
+				inc_rule(r.stats, "runtime_allocator_to_prelude")
+				return
+			}
+		}
 		visit_expr(r, e.expr, false, false, depth + 1)
 		visit_expr(r, e.field, false, false, depth + 1)
 
@@ -1154,8 +1675,15 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		}
 
 	case ^ast.Index_Expr:
+		base_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.expr)
 		visit_expr(r, e.expr, false, false, depth + 1)
 		visit_expr(r, e.index, false, false, depth + 1)
+		if base_ti.kind == .Dynamic_Array && e.expr != nil {
+			edit_close(&r.edits, e.expr.end.offset, ".data", depth)
+			inc_rule(r.stats, "dynamic_array_index")
+		} else if base_ti.kind == .Map {
+			record_flag(r.stats, r.filename, e.pos, "map_single_index_read", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 48)])
+		}
 
 	case ^ast.Matrix_Index_Expr:
 		record_flag(r.stats, r.filename, e.pos, "matrix_index", r.src[e.pos.offset:e.end.offset])
@@ -1167,9 +1695,25 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		visit_expr(r, e.expr, false, false, depth + 1)
 
 	case ^ast.Slice_Expr:
+		base_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.expr)
 		visit_expr(r, e.expr, false, false, depth + 1)
 		visit_expr(r, e.low, false, false, depth + 1)
 		visit_expr(r, e.high, false, false, depth + 1)
+		if base_ti.kind == .Dynamic_Array && e.expr != nil {
+			ptr_txt := ptr_arg_text(r, e.expr, base_ti)
+			r.used_collections = true
+			if e.low == nil && e.high == nil {
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("%s.array_alloc_slice(%s)", r.collections_alias, ptr_txt))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "dynamic_array_slice")
+			} else {
+				edit_discard_range(&r.edits, e.expr.pos.offset, e.expr.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("%s.array_alloc_slice(%s)", r.collections_alias, ptr_txt))
+				edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, rep, depth)
+				inc_rule(r.stats, "dynamic_array_subslice")
+			}
+		}
 
 	case ^ast.Call_Expr:
 		// Rewrite Odin `#exists(path)` -> `false /* #exists(path) */` (not supported by Formula's parser).
@@ -1188,6 +1732,13 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				record_flag(r.stats, r.filename, e.pos, "must_tail", "#must_tail")
 			}
 		}
+		if try_rewrite_make_call(r, e, depth) {
+			return
+		}
+		if try_rewrite_collection_builtin(r, e, depth) {
+			return
+		}
+		try_rewrite_math_call(r, e, depth)
 		visit_expr(r, e.expr, false, false, depth + 1)
 		for arg in e.args {
 			visit_expr(r, arg, false, false, depth + 1)
@@ -1287,11 +1838,26 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		visit_expr(r, e.elem, true, false, depth + 1)
 
 	case ^ast.Dynamic_Array_Type:
-		// Formula parses `[dynamic]T` as an array type with ident `dynamic`, then fails in checker.
-		// Keep syntax intact for readability and record in the diagnostic manifest.
-		record_flag(r.stats, r.filename, e.pos, "dynamic_array_type", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 40)])
-		visit_expr(r, e.tag, false, false, depth + 1)
-		visit_expr(r, e.elem, true, false, depth + 1)
+		// Lower `[dynamic]T` -> `collections.Array(T)` with zero-conflict span edits so nesting composes.
+		// For `#soa[dynamic]T`, preserve `#soa` in a comment so Formula does not glue `#soa` to `collections`.
+		if e.elem != nil {
+			r.used_collections = true
+			if e.tag != nil {
+				tag_txt := r.src[e.tag.pos.offset:e.tag.end.offset]
+				open_txt := rewriter_owned(r, fmt.aprintf("/* %s */ %s.Array(", tag_txt, r.collections_alias))
+				start_off := min(e.pos.offset, e.tag.pos.offset)
+				edit_replace(&r.edits, start_off, e.elem.pos.offset, open_txt, depth)
+				edit_close(&r.edits, e.elem.end.offset, ")", depth)
+				inc_rule(r.stats, "rewrite_soa_dynamic_array_type")
+				record_flag(r.stats, r.filename, e.pos, "soa_dynamic_array", r.src[start_off:min(e.end.offset, start_off + 40)])
+			} else {
+				open_txt := rewriter_owned(r, fmt.aprintf("%s.Array(", r.collections_alias))
+				edit_replace(&r.edits, e.open.offset, e.elem.pos.offset, open_txt, depth)
+				edit_close(&r.edits, e.elem.end.offset, ")", depth)
+				inc_rule(r.stats, "rewrite_dynamic_array_type")
+			}
+			visit_expr(r, e.elem, true, false, depth + 1)
+		}
 
 	case ^ast.Fixed_Capacity_Dynamic_Array_Type:
 		// Formula cannot parse `[dynamic; N]T` (semicolon inside array brackets).
@@ -1305,14 +1871,14 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		visit_expr(r, e.elem, true, false, depth + 1)
 
 	case ^ast.Map_Type:
-		// Formula's parser does not accept `map[K]V`.
-		// Rewrite `map[K]V` -> `Map(K, V)` cleanly with zero-conflict span edits so nesting composes.
+		// Lower `map[K]V` -> `collections.Map(K, V)` cleanly with zero-conflict span edits so nesting composes.
 		if e.key != nil && e.value != nil {
-			edit_replace(&r.edits, e.pos.offset, e.key.pos.offset, "Map(", depth)
+			r.used_collections = true
+			open_txt := rewriter_owned(r, fmt.aprintf("%s.Map(", r.collections_alias))
+			edit_replace(&r.edits, e.pos.offset, e.key.pos.offset, open_txt, depth)
 			edit_replace(&r.edits, e.key.end.offset, e.value.pos.offset, ", ", depth)
 			edit_close(&r.edits, e.value.end.offset, ")", depth)
 			inc_rule(r.stats, "rewrite_map_type")
-			record_flag(r.stats, r.filename, e.pos, "map_type", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 48)])
 			visit_expr(r, e.key, true, false, depth + 1)
 			visit_expr(r, e.value, true, false, depth + 1)
 		}
@@ -1432,6 +1998,483 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 	}
 }
 
+@(private = "file")
+try_rewrite_make_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, depth: int) -> bool {
+	id, is_id := e.expr.derived_expr.(^ast.Ident)
+	if !is_id || id.name != "make" || len(e.args) < 1 || !is_builtin_unshadowed(r, "make") {
+		return false
+	}
+
+	if dat, is_da := e.args[0].derived_expr.(^ast.Dynamic_Array_Type); is_da && dat.elem != nil {
+		visit_expr(r, dat.elem, true, false, depth + 1)
+
+		pos_args := make([dynamic]^ast.Expr, 0, len(e.args), context.temp_allocator)
+		len_expr: ^ast.Expr
+		cap_expr: ^ast.Expr
+		alloc_expr: ^ast.Expr
+
+		for arg in e.args[1:] {
+			if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+				if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+					switch fid.name {
+					case "allocator": alloc_expr = fv.value
+					case "cap", "capacity": cap_expr = fv.value
+					case "len": len_expr = fv.value
+					}
+					continue
+				}
+			}
+			append(&pos_args, arg)
+		}
+
+		switch len(pos_args) {
+		case 1:
+			if alloc_expr == nil && symtab_is_allocator_expr(r.pkg, &r.scopes, r.src, pos_args[0]) {
+				alloc_expr = pos_args[0]
+			} else if cap_expr == nil {
+				len_expr = pos_args[0]
+				cap_expr = pos_args[0]
+			}
+		case 2:
+			if alloc_expr == nil && symtab_is_allocator_expr(r.pkg, &r.scopes, r.src, pos_args[1]) {
+				len_expr = pos_args[0]
+				cap_expr = pos_args[0]
+				alloc_expr = pos_args[1]
+			} else {
+				len_expr = pos_args[0]
+				cap_expr = pos_args[1]
+			}
+		case:
+			if len(pos_args) >= 3 {
+				len_expr = pos_args[0]
+				cap_expr = pos_args[1]
+				if alloc_expr == nil {
+					alloc_expr = pos_args[2]
+				}
+			}
+		}
+
+		if len_expr != nil {
+			if v, ok := eval_simple_int(len_expr); !ok || v != 0 {
+				record_flag(r.stats, r.filename, e.pos, "make_dynamic_array_nonzero_len", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 56)])
+			}
+		}
+
+		if cap_expr != nil {
+			visit_expr(r, cap_expr, false, false, depth + 1)
+		} else if len_expr != nil {
+			visit_expr(r, len_expr, false, false, depth + 1)
+			cap_expr = len_expr
+		}
+		if alloc_expr != nil {
+			visit_expr(r, alloc_expr, false, false, depth + 1)
+		}
+
+		elem_txt := edits_apply_range(r.src, dat.elem.pos.offset, dat.elem.end.offset, &r.edits, context.temp_allocator)
+		cap_txt := "0"
+		if cap_expr != nil {
+			cap_txt = edits_apply_range(r.src, cap_expr.pos.offset, cap_expr.end.offset, &r.edits, context.temp_allocator)
+		}
+		alloc_txt := "context.allocator"
+		if alloc_expr != nil {
+			alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+		}
+
+		r.used_collections = true
+		edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+		rep := rewriter_owned(r, fmt.aprintf("%s.array_alloc_make(%s, %s, %s)", r.collections_alias, alloc_txt, elem_txt, cap_txt))
+		edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+		inc_rule(r.stats, "make_dynamic_array")
+		return true
+	}
+
+	if mt, is_map := e.args[0].derived_expr.(^ast.Map_Type); is_map && mt.key != nil && mt.value != nil {
+		visit_expr(r, mt.key, true, false, depth + 1)
+		visit_expr(r, mt.value, true, false, depth + 1)
+
+		pos_args := make([dynamic]^ast.Expr, 0, len(e.args), context.temp_allocator)
+		cap_expr: ^ast.Expr
+		alloc_expr: ^ast.Expr
+
+		for arg in e.args[1:] {
+			if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+				if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+					switch fid.name {
+					case "allocator": alloc_expr = fv.value
+					case "cap", "capacity": cap_expr = fv.value
+					}
+					continue
+				}
+			}
+			append(&pos_args, arg)
+		}
+
+		switch len(pos_args) {
+		case 1:
+			if alloc_expr == nil && symtab_is_allocator_expr(r.pkg, &r.scopes, r.src, pos_args[0]) {
+				alloc_expr = pos_args[0]
+			} else if cap_expr == nil {
+				cap_expr = pos_args[0]
+			}
+		case:
+			if len(pos_args) >= 2 {
+				if cap_expr == nil do cap_expr = pos_args[0]
+				if alloc_expr == nil do alloc_expr = pos_args[1]
+			}
+		}
+
+		if cap_expr != nil {
+			visit_expr(r, cap_expr, false, false, depth + 1)
+		}
+		if alloc_expr != nil {
+			visit_expr(r, alloc_expr, false, false, depth + 1)
+		}
+
+		key_txt := edits_apply_range(r.src, mt.key.pos.offset, mt.key.end.offset, &r.edits, context.temp_allocator)
+		val_txt := edits_apply_range(r.src, mt.value.pos.offset, mt.value.end.offset, &r.edits, context.temp_allocator)
+		cap_txt := "0"
+		if cap_expr != nil {
+			cap_txt = edits_apply_range(r.src, cap_expr.pos.offset, cap_expr.end.offset, &r.edits, context.temp_allocator)
+		}
+		alloc_txt := "context.allocator"
+		if alloc_expr != nil {
+			alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+		}
+
+		r.used_collections = true
+		edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+		rep := rewriter_owned(r, fmt.aprintf("%s.map_alloc_make(%s, %s, %s, %s)", r.collections_alias, alloc_txt, key_txt, val_txt, cap_txt))
+		edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+		inc_rule(r.stats, "make_map")
+		return true
+	}
+
+	return false
+}
+
+@(private = "file")
+try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, depth: int) -> bool {
+	id, is_id := e.expr.derived_expr.(^ast.Ident)
+	if !is_id || len(e.args) < 1 || !is_builtin_unshadowed(r, id.name) {
+		return false
+	}
+
+	switch id.name {
+	case "append", "append_elem", "append_elems":
+		if len(e.args) < 2 do return false
+		if len(e.args) == 2 {
+			if e.ellipsis.kind == .Ellipsis {
+				visit_expr(r, e.args[0], false, false, depth + 1)
+				visit_expr(r, e.args[1], false, false, depth + 1)
+				r.used_collections = true
+				callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_append_slice", r.collections_alias))
+				edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+				edit_replace(&r.edits, e.ellipsis.pos.offset, e.ellipsis.pos.offset + len(e.ellipsis.text), "", depth)
+				inc_rule(r.stats, "append_slice")
+				return true
+			}
+			if el, is_el := e.args[1].derived_expr.(^ast.Ellipsis); is_el && el.expr != nil {
+				visit_expr(r, e.args[0], false, false, depth + 1)
+				visit_expr(r, el.expr, false, false, depth + 1)
+				r.used_collections = true
+				callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_append_slice", r.collections_alias))
+				edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+				edit_replace(&r.edits, el.pos.offset, el.expr.pos.offset, "", depth)
+				inc_rule(r.stats, "append_slice")
+				return true
+			}
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			visit_expr(r, e.args[1], false, false, depth + 1)
+			r.used_collections = true
+			callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_append", r.collections_alias))
+			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+			inc_rule(r.stats, "append_elem")
+			return true
+		}
+		// Multi-argument `append(&a, x, y, ...)`: lower to `array_alloc_append_slice(&a, []T{x, y, ...})` when elem type is known.
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		for arg in e.args {
+			visit_expr(r, arg, false, false, depth + 1)
+		}
+		r.used_collections = true
+		if ti.kind == .Dynamic_Array && len(ti.elem_type) > 0 && !strings.contains(ti.elem_type, "[dynamic]") && !strings.contains(ti.elem_type, "map[") {
+			arg0_txt := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
+			b := strings.builder_make(context.temp_allocator)
+			fmt.sbprintf(&b, "%s.array_alloc_append_slice(%s, []%s", r.collections_alias, arg0_txt, ti.elem_type)
+			strings.write_byte(&b, '{')
+			for arg, i in e.args[1:] {
+				if i > 0 do strings.write_string(&b, ", ")
+				atxt := edits_apply_range(r.src, arg.pos.offset, arg.end.offset, &r.edits, context.temp_allocator)
+				strings.write_string(&b, atxt)
+			}
+			strings.write_string(&b, "})")
+			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+			rep := rewriter_owned(r, strings.clone(strings.to_string(b)))
+			edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+			inc_rule(r.stats, "append_multi_to_slice")
+			return true
+		}
+		callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_append", r.collections_alias))
+		edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+		inc_rule(r.stats, "append_elem")
+		record_flag(r.stats, r.filename, e.pos, "append_multi_arg", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 56)])
+		return true
+
+	case "clear":
+		if len(e.args) != 1 do return false
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		if ti.kind == .Dynamic_Array {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			r.used_collections = true
+			callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_clear", r.collections_alias))
+			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+			inc_rule(r.stats, "clear_dynamic_array")
+			return true
+		}
+		if ti.kind == .Map {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			r.used_collections = true
+			callee := rewriter_owned(r, fmt.aprintf("%s.map_alloc_clear", r.collections_alias))
+			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+			inc_rule(r.stats, "clear_map")
+			return true
+		}
+		record_flag(r.stats, r.filename, e.pos, "untracked_clear", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 48)])
+		return false
+
+	case "reserve":
+		if len(e.args) != 2 do return false
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		if ti.kind == .Dynamic_Array {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			visit_expr(r, e.args[1], false, false, depth + 1)
+			r.used_collections = true
+			callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_reserve", r.collections_alias))
+			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+			inc_rule(r.stats, "reserve_dynamic_array")
+			return true
+		}
+		if ti.kind == .Map {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			visit_expr(r, e.args[1], false, false, depth + 1)
+			r.used_collections = true
+			callee := rewriter_owned(r, fmt.aprintf("%s.map_alloc_reserve", r.collections_alias))
+			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+			inc_rule(r.stats, "reserve_map")
+			return true
+		}
+		record_flag(r.stats, r.filename, e.pos, "untracked_reserve", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 48)])
+		return false
+
+	case "pop":
+		if len(e.args) != 1 do return false
+		visit_expr(r, e.args[0], false, false, depth + 1)
+		r.used_collections = true
+		callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_pop", r.collections_alias))
+		edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+		inc_rule(r.stats, "pop_dynamic_array")
+		return true
+
+	case "ordered_remove":
+		if len(e.args) != 2 do return false
+		visit_expr(r, e.args[0], false, false, depth + 1)
+		visit_expr(r, e.args[1], false, false, depth + 1)
+		r.used_collections = true
+		callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_ordered_remove", r.collections_alias))
+		edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+		inc_rule(r.stats, "ordered_remove_dynamic_array")
+		return true
+
+	case "unordered_remove":
+		if len(e.args) != 2 do return false
+		visit_expr(r, e.args[0], false, false, depth + 1)
+		visit_expr(r, e.args[1], false, false, depth + 1)
+		r.used_collections = true
+		callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_unordered_remove", r.collections_alias))
+		edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+		inc_rule(r.stats, "unordered_remove_dynamic_array")
+		return true
+
+	case "delete_key":
+		if len(e.args) != 2 do return false
+		visit_expr(r, e.args[0], false, false, depth + 1)
+		visit_expr(r, e.args[1], false, false, depth + 1)
+		r.used_collections = true
+		callee := rewriter_owned(r, fmt.aprintf("%s.map_alloc_delete_key", r.collections_alias))
+		edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+		inc_rule(r.stats, "delete_key_map")
+		return true
+
+	case "delete":
+		if len(e.args) != 1 do return false
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		if ti.kind == .Dynamic_Array || ti.kind == .Map {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			ptr_txt := ptr_arg_text(r, e.args[0], ti)
+			r.used_collections = true
+			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+			rep: string
+			if ti.kind == .Dynamic_Array {
+				rep = rewriter_owned(r, fmt.aprintf("%s.array_alloc_destroy(%s)", r.collections_alias, ptr_txt))
+				inc_rule(r.stats, "delete_dynamic_array")
+			} else {
+				rep = rewriter_owned(r, fmt.aprintf("%s.map_alloc_destroy(%s)", r.collections_alias, ptr_txt))
+				inc_rule(r.stats, "delete_map")
+			}
+			edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+			return true
+		}
+
+	case "len":
+		if len(e.args) != 1 do return false
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		if ti.kind == .Dynamic_Array || ti.kind == .Map {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			base_txt := postfix_base_text(r, e.args[0])
+			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+			rep := rewriter_owned(r, fmt.aprintf("%s.count", base_txt))
+			edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+			inc_rule(r.stats, "len_container")
+			return true
+		}
+
+	case "cap":
+		if len(e.args) != 1 do return false
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		if ti.kind == .Dynamic_Array {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			base_txt := postfix_base_text(r, e.args[0])
+			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+			rep := rewriter_owned(r, fmt.aprintf("%s.capacity", base_txt))
+			edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+			inc_rule(r.stats, "cap_dynamic_array")
+			return true
+		}
+	}
+
+	return false
+}
+
+@(private = "file")
+try_rewrite_math_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, depth: int) {
+	se, is_se := e.expr.derived_expr.(^ast.Selector_Expr)
+	if !is_se || se.field == nil do return
+	pkg_id, is_id := se.expr.derived_expr.(^ast.Ident)
+	if !is_id || !(pkg_id.name in r.math_aliases) || scope_has_local(&r.scopes, pkg_id.name) {
+		return
+	}
+	if mapped, ok := map_math_call(se.field.name); ok {
+		edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, mapped, depth)
+		inc_rule(r.stats, "rewrite_math_call")
+	}
+}
+
+// Translates an already-parsed Odin AST file using the complete package symbol table.
+translate_parsed_file :: proc(
+	file: ^ast.File,
+	pkg: ^Package_Symtab,
+	opts: ^Translate_Options,
+	stats: ^Translate_Stats,
+	allocator := context.allocator,
+) -> string {
+	r := Rewriter{
+		src      = file.src,
+		filename = file.fullpath,
+		opts     = opts,
+		stats    = stats,
+		pkg      = pkg,
+	}
+	defer rewriter_destroy(&r)
+
+	scan_file_imports(&r, file)
+	rewrite_file_tags(&r, file)
+	rewrite_package_decl(&r, file.pkg_decl)
+	for decl in file.decls {
+		visit_stmt(&r, decl, true, 1)
+	}
+	inject_collections_import(&r, file)
+
+	return edits_apply(file.src, &r.edits, allocator)
+}
+
+// Parses a slice of Odin source files belonging to the same package together, builds the
+// per-package AST symbol table, and translates each file using that shared table.
+translate_package_sources :: proc(
+	inputs: []Source_Input,
+	opts: ^Translate_Options,
+	stats: ^Translate_Stats,
+	allocator := context.allocator,
+) -> (outputs: []string, all_ok: bool) {
+	outputs = make([]string, len(inputs), allocator)
+	all_ok = true
+	if len(inputs) == 0 do return outputs, true
+
+	ast_arena: virtual.Arena
+	if arena_err := virtual.arena_init_growing(&ast_arena); arena_err != .None {
+		for inp, i in inputs {
+			outputs[i] = strings.clone(inp.src, allocator)
+		}
+		return outputs, false
+	}
+	defer virtual.arena_destroy(&ast_arena)
+
+	files := make([]ast.File, len(inputs))
+	defer delete(files)
+	file_ptrs := make([dynamic]^ast.File, 0, len(inputs))
+	defer delete(file_ptrs)
+	parsed_ok := make([]bool, len(inputs))
+	defer delete(parsed_ok)
+
+	p := parser.default_parser()
+	p.err = proc(pos: tokenizer.Pos, msg: string, args: ..any) {}
+	p.warn = proc(pos: tokenizer.Pos, msg: string, args: ..any) {}
+
+	for inp, i in inputs {
+		files[i] = ast.File{
+			src      = inp.src,
+			fullpath = inp.filename,
+		}
+		parsed: bool
+		{
+			context.allocator = virtual.arena_allocator(&ast_arena)
+			parsed = parser.parse_file(&p, &files[i])
+		}
+		if stats != nil {
+			stats.files_parsed += 1
+			if !parsed || files[i].syntax_error_count > 0 {
+				stats.parse_errors += 1
+				record_flag(stats, inp.filename, tokenizer.Pos{line = 1, column = 1}, "odin_parse_error", inp.filename)
+			}
+			lines := 1
+			for j := 0; j < len(inp.src); j += 1 {
+				if inp.src[j] == '\n' do lines += 1
+			}
+			stats.lines_converted += lines
+		}
+		if parsed && files[i].syntax_error_count == 0 {
+			parsed_ok[i] = true
+			append(&file_ptrs, &files[i])
+		} else {
+			all_ok = false
+		}
+	}
+
+	pkg: Package_Symtab
+	symtab_init(&pkg)
+	defer symtab_destroy(&pkg)
+	symtab_build(&pkg, file_ptrs[:])
+
+	for inp, i in inputs {
+		if !parsed_ok[i] {
+			outputs[i] = strings.clone(inp.src, allocator)
+			continue
+		}
+		outputs[i] = translate_parsed_file(&files[i], &pkg, opts, stats, allocator)
+	}
+
+	return outputs, all_ok
+}
+
 // Translates a single Odin source string to Formula v0.5.1 source using Odin's official AST parser.
 // Preserves all comments, doc comments, blank lines, and formatting verbatim between rewritten spans.
 translate_source :: proc(
@@ -1441,56 +2484,8 @@ translate_source :: proc(
 	stats: ^Translate_Stats,
 	allocator := context.allocator,
 ) -> (out: string, ok: bool) {
-	// Parse AST into a dedicated arena so all parser allocations are freed cleanly in O(1).
-	ast_arena: virtual.Arena
-	if arena_err := virtual.arena_init_growing(&ast_arena); arena_err != .None {
-		return strings.clone(src, allocator), false
-	}
-	defer virtual.arena_destroy(&ast_arena)
-
-	p := parser.default_parser()
-	p.err = proc(pos: tokenizer.Pos, msg: string, args: ..any) {}
-	p.warn = proc(pos: tokenizer.Pos, msg: string, args: ..any) {}
-
-	file := ast.File{
-		src      = src,
-		fullpath = filename,
-	}
-	parsed: bool
-	{
-		context.allocator = virtual.arena_allocator(&ast_arena)
-		parsed = parser.parse_file(&p, &file)
-	}
-	if stats != nil {
-		stats.files_parsed += 1
-		if !parsed || file.syntax_error_count > 0 {
-			stats.parse_errors += 1
-			record_flag(stats, filename, tokenizer.Pos{line = 1, column = 1}, "odin_parse_error", filename)
-		}
-		lines := 1
-		for i := 0; i < len(src); i += 1 {
-			if src[i] == '\n' do lines += 1
-		}
-		stats.lines_converted += lines
-	}
-
-	if !parsed || file.syntax_error_count > 0 {
-		return strings.clone(src, allocator), false
-	}
-
-	r := Rewriter{
-		src      = src,
-		filename = filename,
-		opts     = opts,
-		stats    = stats,
-	}
-	defer rewriter_destroy(&r)
-
-	rewrite_file_tags(&r, &file)
-	rewrite_package_decl(&r, file.pkg_decl)
-	for decl in file.decls {
-		visit_stmt(&r, decl, true, 1)
-	}
-
-	return edits_apply(src, &r.edits, allocator), true
+	inputs := [1]Source_Input{{filename = filename, src = src}}
+	outputs, all_ok := translate_package_sources(inputs[:], opts, stats, allocator)
+	defer delete(outputs)
+	return outputs[0], all_ok
 }

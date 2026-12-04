@@ -75,10 +75,22 @@ copy_or_link_asset :: proc(src_path, dst_path: string, stats: ^Translate_Stats) 
 	return true
 }
 
+is_test_odin_file :: proc(filename: string) -> bool {
+	return strings.has_suffix(filename, "_test.odin")
+}
+
+@(private = "file")
+Pending_Odin_File :: struct {
+	src_path: string,
+	dst_path: string,
+	raw:      []u8,
+}
+
 @(private = "file")
 convert_dir_recursive :: proc(
 	src_dir: string,
 	dst_dir: string,
+	split_tests_dir: string,
 	opts: ^Translate_Options,
 	stats: ^Translate_Stats,
 ) -> bool {
@@ -97,36 +109,123 @@ convert_dir_recursive :: proc(
 	})
 
 	all_ok := true
+	skip_tests := opts != nil && opts.skip_tests
+
+	// Collect and parse all `.odin` files of this package together before emitting any `.fm` file.
+	pkg_files := make([dynamic]Pending_Odin_File, 0, len(entries))
+	defer {
+		for pf in pkg_files {
+			delete(pf.src_path)
+			delete(pf.dst_path)
+			delete(pf.raw)
+		}
+		delete(pkg_files)
+	}
+
 	for entry in entries {
 		if entry.name == "." || entry.name == ".." do continue
-		src_child, _ := filepath.join({src_dir, entry.name}, context.allocator)
-		defer delete(src_child)
-
-		if entry.type == .Directory {
-			dst_child, _ := filepath.join({dst_dir, entry.name}, context.allocator)
-			defer delete(dst_child)
-			if !convert_dir_recursive(src_child, dst_child, opts, stats) {
-				all_ok = false
-			}
-			continue
-		}
+		if entry.type == .Directory do continue
 
 		if strings.has_suffix(entry.name, ".odin") {
-			stem := entry.name[:len(entry.name) - len(".odin")]
-			fm_name := fmt.aprintf("%s.fm", stem)
-			defer delete(fm_name)
-			dst_child, _ := filepath.join({dst_dir, fm_name}, context.allocator)
-			defer delete(dst_child)
-			if !convert_single_file(src_child, dst_child, opts, stats) {
-				all_ok = false
+			is_test := is_test_odin_file(entry.name)
+			if is_test && skip_tests {
+				if stats != nil do stats.tests_skipped += 1
+				continue
 			}
-			free_all(context.temp_allocator)
+
+			src_child, _ := filepath.join({src_dir, entry.name}, context.allocator)
+			stem := entry.name[:len(entry.name) - len(".odin")]
+			fm_name := fmt.tprintf("%s.fm", stem)
+			target_dir := dst_dir
+			if is_test && len(split_tests_dir) > 0 {
+				target_dir = split_tests_dir
+				if stats != nil do stats.tests_split += 1
+			}
+			dst_child, _ := filepath.join({target_dir, fm_name}, context.allocator)
+
+			raw, read_err := os.read_entire_file(src_child, context.allocator)
+			if read_err != nil {
+				fmt.eprintf("odin2fm: failed to read %s: %v\n", src_child, read_err)
+				delete(src_child)
+				delete(dst_child)
+				all_ok = false
+				continue
+			}
+			append(&pkg_files, Pending_Odin_File{
+				src_path = src_child,
+				dst_path = dst_child,
+				raw      = raw,
+			})
 		} else if entry.type == .Regular || entry.type == .Symlink {
+			src_child, _ := filepath.join({src_dir, entry.name}, context.allocator)
+			defer delete(src_child)
 			dst_child, _ := filepath.join({dst_dir, entry.name}, context.allocator)
 			defer delete(dst_child)
 			if !copy_or_link_asset(src_child, dst_child, stats) {
 				all_ok = false
 			}
+		}
+	}
+
+	if len(pkg_files) > 0 {
+		inputs := make([]Source_Input, len(pkg_files))
+		defer delete(inputs)
+		for pf, i in pkg_files {
+			inputs[i] = Source_Input{
+				filename = pf.src_path,
+				src      = string(pf.raw),
+			}
+		}
+
+		outputs, pkg_ok := translate_package_sources(inputs, opts, stats, context.allocator)
+		defer {
+			for out in outputs {
+				delete(out)
+			}
+			delete(outputs)
+		}
+		if !pkg_ok {
+			all_ok = false
+		}
+
+		for pf, i in pkg_files {
+			parent := filepath.dir(pf.dst_path)
+			if len(parent) > 0 {
+				_ = os.make_directory_all(parent)
+			}
+			if write_err := os.write_entire_file(pf.dst_path, transmute([]u8)outputs[i]); write_err != nil {
+				fmt.eprintf("odin2fm: failed to write %s: %v\n", pf.dst_path, write_err)
+				all_ok = false
+			}
+		}
+		free_all(context.temp_allocator)
+	}
+
+	// Free this package's file buffers before recursing into subdirectories to keep peak memory bounded.
+	for pf in pkg_files {
+		delete(pf.src_path)
+		delete(pf.dst_path)
+		delete(pf.raw)
+	}
+	clear(&pkg_files)
+
+	for entry in entries {
+		if entry.name == "." || entry.name == ".." do continue
+		if entry.type != .Directory do continue
+
+		src_child, _ := filepath.join({src_dir, entry.name}, context.allocator)
+		defer delete(src_child)
+		dst_child, _ := filepath.join({dst_dir, entry.name}, context.allocator)
+		defer delete(dst_child)
+
+		split_child := ""
+		if len(split_tests_dir) > 0 {
+			split_child, _ = filepath.join({split_tests_dir, entry.name}, context.allocator)
+		}
+		defer if len(split_child) > 0 do delete(split_child)
+
+		if !convert_dir_recursive(src_child, dst_child, split_child, opts, stats) {
+			all_ok = false
 		}
 	}
 	return all_ok
@@ -139,11 +238,16 @@ convert_path :: proc(
 	stats: ^Translate_Stats,
 ) -> bool {
 	if os.is_dir(src_path) {
-		return convert_dir_recursive(src_path, dst_path, opts, stats)
+		split_dir := opts.split_tests_dir if opts != nil else ""
+		return convert_dir_recursive(src_path, dst_path, split_dir, opts, stats)
 	}
 	if !os.is_file(src_path) {
 		fmt.eprintf("odin2fm: source path does not exist: %s\n", src_path)
 		return false
+	}
+	if opts != nil && opts.skip_tests && is_test_odin_file(filepath.base(src_path)) {
+		if stats != nil do stats.tests_skipped += 1
+		return true
 	}
 	out_file := dst_path
 	owned := false
@@ -168,6 +272,12 @@ format_summary :: proc(stats: ^Translate_Stats, include_diagnostics: bool, alloc
 	fmt.sbprintf(&b, "Parse errors:    %d\n", stats.parse_errors)
 	fmt.sbprintf(&b, "Lines converted: %d\n", stats.lines_converted)
 	fmt.sbprintf(&b, "Assets copied:   %d\n", stats.assets_copied)
+	if stats.tests_skipped > 0 {
+		fmt.sbprintf(&b, "Tests skipped:   %d\n", stats.tests_skipped)
+	}
+	if stats.tests_split > 0 {
+		fmt.sbprintf(&b, "Tests split:     %d\n", stats.tests_split)
+	}
 
 	rules := sorted_counts(stats.rule_counts)
 	fmt.sbprintf(&b, "\n--- Rewrite Counts by Rule (%d rules) ---\n", len(rules))

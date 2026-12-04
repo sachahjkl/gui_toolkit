@@ -10,7 +10,7 @@ print_usage :: proc() {
 	fmt.println("odin2fm — source-preserving Odin-to-Formula AST translator")
 	fmt.println("")
 	fmt.println("Usage:")
-	fmt.println("  odin2fm convert <src_dir_or_file> -out:<dst_dir> [-report:<file.txt>] [-import-map:<file.txt>]")
+	fmt.println("  odin2fm convert <src_dir_or_file> -out:<dst_dir> [-skip-tests] [-split-tests:<dir>] [-report:<file.txt>] [-import-map:<file.txt>]")
 	fmt.println("  odin2fm help")
 }
 
@@ -32,6 +32,8 @@ main :: proc() {
 	out_path := ""
 	report_path := ""
 	import_map_path := ""
+	skip_tests := false
+	split_tests_dir := ""
 
 	for arg in args[1:] {
 		if strings.has_prefix(arg, "-out:") {
@@ -46,6 +48,12 @@ main :: proc() {
 			import_map_path = arg[len("-import-map:"):]
 		} else if strings.has_prefix(arg, "--import-map:") {
 			import_map_path = arg[len("--import-map:"):]
+		} else if arg == "-skip-tests" || arg == "--skip-tests" {
+			skip_tests = true
+		} else if strings.has_prefix(arg, "-split-tests:") {
+			split_tests_dir = arg[len("-split-tests:"):]
+		} else if strings.has_prefix(arg, "--split-tests:") {
+			split_tests_dir = arg[len("--split-tests:"):]
 		} else if strings.has_prefix(arg, "-") {
 			fmt.eprintf("odin2fm: unknown flag '%s'\n", arg)
 			os.exit(1)
@@ -71,7 +79,9 @@ main :: proc() {
 	defer delete(imap)
 
 	opts := Translate_Options{
-		import_map = imap,
+		import_map      = imap,
+		skip_tests      = skip_tests,
+		split_tests_dir = split_tests_dir,
 	}
 	stats: Translate_Stats
 	stats_init(&stats)
