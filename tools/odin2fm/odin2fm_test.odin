@@ -1,6 +1,7 @@
 package odin2fm
 
 import "core:os"
+import "core:path/filepath"
 import "core:strings"
 import "core:testing"
 
@@ -2283,4 +2284,264 @@ run_ops :: proc(dir: string, alloc: runtime.Allocator, opts: runtime.Logger_Opti
 
 	// mem.copy -> mem.copy_mem.
 	testing.expect(t, strings.contains(out, "mem.copy_mem(dst, src, n)"))
+}
+
+@(test)
+test_wave9_imports_and_builtin_strip :: proc(t: ^testing.T) {
+	src := `package img_test
+
+import "base:builtin"
+import "core:crypto/legacy/sha1"
+import "core:crypto/legacy/md5"
+import "core:odin/tokenizer"
+
+State :: struct {
+	body: [dynamic]u8,
+}
+
+resize :: proc(x: int) -> int { return x }
+
+work :: proc(s: ^State, a, b: int) -> int {
+	_ = builtin.resize(&s.body, a)
+	return builtin.min(a, b)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["strip_builtin_import"], 1)
+	testing.expect_value(t, stats.rule_counts["strip_builtin_qualifier"], 1)
+	testing.expect_value(t, len(stats.unmapped_imports), 0)
+
+	testing.expect(t, !strings.contains(out, `base:builtin`))
+	testing.expect(t, strings.contains(out, `import sha1 "formula:crypto"`))
+	testing.expect(t, strings.contains(out, `import md5 "formula:crypto"`))
+	testing.expect(t, strings.contains(out, `import tokenizer "formula:lexer"`))
+	testing.expect(t, strings.contains(out, `_ = collections.array_alloc_resize(&s.body, a)`))
+	testing.expect(t, strings.contains(out, `return min(a, b)`))
+}
+
+@(test)
+test_wave9_logger_queue_front_and_json_parse_error :: proc(t: ^testing.T) {
+	src := `package wave9_demo
+
+import "base:runtime"
+import "core:container/queue"
+import "core:encoding/json"
+
+make_logger :: proc(l: runtime.Logger) -> runtime.Logger {
+	return runtime.Logger{procedure = l.procedure, data = l.data}
+}
+
+peek_queue :: proc(q: ^queue.Queue(int)) -> int {
+	return queue.front(q)
+}
+
+parse_checks :: proc(text: string, raw: []u8) -> bool {
+	root, err := json.parse_string(text, parse_integers = true, allocator = context.temp_allocator)
+	if err != .None { return false }
+	if err == .None { _ = root }
+	v, perr := json.parse(raw, allocator = context.temp_allocator)
+	if perr != nil { return false }
+	if nil == perr { _ = v }
+	if .None != perr { return false }
+	return true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["runtime_logger_to_prelude"], 3)
+	testing.expect_value(t, stats.rule_counts["json_parse_error_cmp"], 5)
+
+	testing.expect(t, strings.contains(out, "make_logger :: proc(l: Logger) -> Logger"))
+	testing.expect(t, strings.contains(out, "return Logger{procedure = l.procedure, data = l.data}"))
+	testing.expect(t, strings.contains(out, "return queue.queue_front(q)"))
+	testing.expect(t, strings.contains(out, "if err.kind != .None"))
+	testing.expect(t, strings.contains(out, "if err.kind == .None"))
+	testing.expect(t, strings.contains(out, "if perr.kind != .None"))
+	testing.expect(t, strings.contains(out, "if .None == perr.kind"))
+	testing.expect(t, strings.contains(out, "if .None != perr.kind"))
+}
+
+@(test)
+test_wave9_posix_auto_cast_and_proc_field_return :: proc(t: ^testing.T) {
+	src := `package wave9_posix
+
+import "core:sys/posix"
+
+Quad :: struct {
+	p: [3][2]f32,
+}
+
+Outline :: struct {
+	quads: [dynamic]Quad,
+}
+
+Colr_Source :: struct {
+	outline: proc(user: rawptr, gid: u16) -> ^Outline,
+	user:    rawptr,
+}
+
+Walk :: struct {
+	src: Colr_Source,
+}
+
+fill_glyph :: proc(w: ^Walk, gid: u16) -> int {
+	o := w.src.outline(w.src.user, gid)
+	total := 0
+	if o != nil && len(o.quads) > 0 {
+		for q in o.quads {
+			total += len(q.p)
+		}
+	}
+	return total
+}
+
+send_and_signals :: proc(payload: int) {
+	control: [8]u64
+	cmsg := (^posix.cmsghdr)(&control[0])
+	cmsg.cmsg_len = auto_cast (size_of(posix.cmsghdr) + payload)
+	msg := posix.msghdr{msg_control = &control[0], msg_controllen = auto_cast ((size_of(posix.cmsghdr) + payload + 7) &~ 7)}
+	_ = msg
+	old: posix.sigaction_t
+	if old.sa_handler == auto_cast posix.SIG_DFL {
+		posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	}
+	dfl: posix.sigaction_t
+	dfl.sa_handler = auto_cast posix.SIG_DFL
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["auto_cast_unresolved"], 0)
+	testing.expect_value(t, stats.rule_counts["auto_cast_resolved"], 5)
+
+	testing.expect(t, strings.contains(out, "o.quads.count > 0"))
+	testing.expect(t, strings.contains(out, "for q in collections.array_alloc_slice(&o.quads)"))
+	testing.expect(t, strings.contains(out, "cmsg.cmsg_len = cast(uint)(size_of(posix.cmsghdr) + payload)"))
+	testing.expect(t, strings.contains(out, "msg_controllen = cast(uint)((size_of(posix.cmsghdr) + payload + 7) &~ 7)"))
+	testing.expect(t, strings.contains(out, "old.sa_handler == cast(rawptr)(posix.SIG_DFL)"))
+	testing.expect(t, strings.contains(out, "posix.signal(.SIGPIPE, cast(rawptr)(posix.SIG_IGN))"))
+	testing.expect(t, strings.contains(out, "dfl.sa_handler = cast(rawptr)(posix.SIG_DFL)"))
+}
+
+@(test)
+test_wave9_vector_swizzles :: proc(t: ^testing.T) {
+	src := `package paint_test
+
+Palette :: struct {
+	rgb: [256][3]u8,
+}
+
+resample_pixel :: proc(rect: [4]f32, a: f32, rgb: [3]f32, pal: ^Palette) -> ([4]f32, [2]f32) {
+	sum: [4]f32
+	sum.a = clamp(sum.a, 0, 1)
+	sum.rgb = {clamp(sum.r, 0, sum.a), clamp(sum.g, 0, sum.a), clamp(sum.b, 0, sum.a)}
+	c := (rect.xy + rect.zw) * 0.5
+	sum.rgb = rgb * a + sum.rgb * (1 - a)
+	pal.rgb[0] = {1, 2, 3}
+	return sum, c
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["swizzle_assign_comp_lit"], 1)
+	testing.expect_value(t, stats.rule_counts["swizzle_assign_expr"], 1)
+	testing.expect_value(t, stats.rule_counts["swizzle_read"], 3)
+
+	testing.expect(t, strings.contains(out, "sum.a = clamp(sum.a, 0, 1)"))
+	testing.expect(t, strings.contains(out, "sum[0], sum[1], sum[2] = clamp(sum.r, 0, sum.a), clamp(sum.g, 0, sum.a), clamp(sum.b, 0, sum.a)"))
+	testing.expect(t, strings.contains(out, "c := (([2]f32{rect[0], rect[1]}) + ([2]f32{rect[2], rect[3]})) * 0.5"))
+	testing.expect(t, strings.contains(out, "_sw_0 := rgb * a + ([3]f32{sum[0], sum[1], sum[2]}) * (1 - a); sum[0], sum[1], sum[2] = _sw_0[0], _sw_0[1], _sw_0[2]"))
+	// Struct field named `rgb` must remain untouched.
+	testing.expect(t, strings.contains(out, "pal.rgb[0] = {1, 2, 3}"))
+}
+
+@(test)
+test_wave9_cross_package_struct_fields :: proc(t: ^testing.T) {
+	tmp_base, tmp_err := os.temp_dir(context.allocator)
+	testing.expect(t, tmp_err == nil)
+	defer delete(tmp_base)
+	root, _ := filepath.join({tmp_base, "odin2fm_wave9_cross_pkg_test"}, context.allocator)
+	defer delete(root)
+	_ = os.remove_all(root)
+	defer _ = os.remove_all(root)
+
+	src_root, _ := filepath.join({root, "src"}, context.allocator)
+	defer delete(src_root)
+	dst_root, _ := filepath.join({root, "out"}, context.allocator)
+	defer delete(dst_root)
+	dbus_dir, _ := filepath.join({src_root, "dbus"}, context.allocator)
+	defer delete(dbus_dir)
+	secrets_dir, _ := filepath.join({src_root, "secrets"}, context.allocator)
+	defer delete(secrets_dir)
+
+	testing.expect(t, os.make_directory_all(dbus_dir) == nil)
+	testing.expect(t, os.make_directory_all(secrets_dir) == nil)
+
+	dbus_src := `package dbus
+
+Writer :: struct {
+	buf:  [dynamic]u8,
+	base: int,
+}
+
+body_writer :: proc() -> Writer {
+	return Writer{buf = make([dynamic]u8)}
+}
+`
+	secrets_src := `package tk_secrets
+
+import "../dbus"
+
+use_writer :: proc(p: ^dbus.Writer) -> ([]u8, int) {
+	w := dbus.body_writer()
+	return w.buf[:], len(p.buf)
+}
+`
+	dbus_file, _ := filepath.join({dbus_dir, "marshal.odin"}, context.allocator)
+	defer delete(dbus_file)
+	secrets_file, _ := filepath.join({secrets_dir, "secrets.odin"}, context.allocator)
+	defer delete(secrets_file)
+
+	testing.expect(t, os.write_entire_file(dbus_file, transmute([]u8)dbus_src) == nil)
+	testing.expect(t, os.write_entire_file(secrets_file, transmute([]u8)secrets_src) == nil)
+
+	imap, imap_ok := import_map_build("")
+	defer delete(imap)
+	testing.expect(t, imap_ok)
+
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	ok := convert_path(src_root, dst_root, &opts, &stats)
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	out_secrets_file, _ := filepath.join({dst_root, "secrets", "secrets.fm"}, context.allocator)
+	defer delete(out_secrets_file)
+	raw_out, read_err := os.read_entire_file(out_secrets_file, context.allocator)
+	defer delete(raw_out)
+	testing.expect(t, read_err == nil)
+
+	out_str := string(raw_out)
+	testing.expectf(t, strings.contains(out_str, "collections.array_alloc_slice(&w.buf)"), "got:\n%s", out_str)
+	testing.expectf(t, strings.contains(out_str, "p.buf.count"), "got:\n%s", out_str)
 }

@@ -1,6 +1,10 @@
 package odin2fm
 
 import "core:fmt"
+import "core:mem/virtual"
+import "core:odin/ast"
+import "core:odin/parser"
+import "core:odin/tokenizer"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
@@ -231,6 +235,111 @@ convert_dir_recursive :: proc(
 	return all_ok
 }
 
+@(private = "file")
+project_index_scan_dir_recursive :: proc(
+	idx: ^Project_Index,
+	root_dir: string,
+	cur_dir: string,
+	opts: ^Translate_Options,
+) {
+	entries, err := os.read_all_directory_by_path(cur_dir, context.allocator)
+	if err != nil do return
+	defer os.file_info_slice_delete(entries, context.allocator)
+
+	slice.sort_by(entries, proc(a, b: os.File_Info) -> bool {
+		return a.name < b.name
+	})
+
+	skip_tests := opts != nil && opts.skip_tests
+
+	Raw_Scan_File :: struct {
+		path: string,
+		raw:  []u8,
+	}
+	raw_files := make([dynamic]Raw_Scan_File, 0, len(entries))
+	defer {
+		for rf in raw_files {
+			delete(rf.path)
+			delete(rf.raw)
+		}
+		delete(raw_files)
+	}
+
+	for entry in entries {
+		if entry.name == "." || entry.name == ".." || entry.type == .Directory do continue
+		if !strings.has_suffix(entry.name, ".odin") do continue
+		if skip_tests && is_test_odin_file(entry.name) do continue
+		src_child, _ := filepath.join({cur_dir, entry.name}, context.allocator)
+		raw, read_err := os.read_entire_file(src_child, context.allocator)
+		if read_err != nil {
+			delete(src_child)
+			continue
+		}
+		append(&raw_files, Raw_Scan_File{path = src_child, raw = raw})
+	}
+
+	if len(raw_files) > 0 {
+		ast_arena: virtual.Arena
+		if virtual.arena_init_growing(&ast_arena) == .None {
+			defer virtual.arena_destroy(&ast_arena)
+
+			files := make([]ast.File, len(raw_files))
+			defer delete(files)
+			file_ptrs := make([dynamic]^ast.File, 0, len(raw_files))
+			defer delete(file_ptrs)
+
+			p := parser.default_parser()
+			p.err = proc(pos: tokenizer.Pos, msg: string, args: ..any) {}
+			p.warn = proc(pos: tokenizer.Pos, msg: string, args: ..any) {}
+
+			for rf, i in raw_files {
+				files[i] = ast.File{
+					src      = string(rf.raw),
+					fullpath = rf.path,
+				}
+				parsed: bool
+				{
+					context.allocator = virtual.arena_allocator(&ast_arena)
+					parsed = parser.parse_file(&p, &files[i])
+				}
+				if parsed && files[i].syntax_error_count == 0 {
+					append(&file_ptrs, &files[i])
+				}
+			}
+
+			if len(file_ptrs) > 0 {
+				rel_dir, rel_err := filepath.rel(root_dir, cur_dir, context.temp_allocator)
+				if rel_err != .None {
+					rel_dir = ""
+				}
+				project_index_add_package(idx, cur_dir, rel_dir, file_ptrs[:], opts)
+			}
+		}
+		free_all(context.temp_allocator)
+	}
+
+	// Free file buffers before recursing into subdirectories.
+	for rf in raw_files {
+		delete(rf.path)
+		delete(rf.raw)
+	}
+	clear(&raw_files)
+
+	for entry in entries {
+		if entry.name == "." || entry.name == ".." || entry.type != .Directory do continue
+		child_dir, _ := filepath.join({cur_dir, entry.name}, context.allocator)
+		defer delete(child_dir)
+		project_index_scan_dir_recursive(idx, root_dir, child_dir, opts)
+	}
+}
+
+project_index_build :: proc(root_dir: string, opts: ^Translate_Options, allocator := context.allocator) -> Project_Index {
+	idx: Project_Index
+	project_index_init(&idx, root_dir, allocator)
+	project_index_scan_dir_recursive(&idx, root_dir, root_dir, opts)
+	return idx
+}
+
 convert_path :: proc(
 	src_path: string,
 	dst_path: string,
@@ -239,6 +348,13 @@ convert_path :: proc(
 ) -> bool {
 	if os.is_dir(src_path) {
 		split_dir := opts.split_tests_dir if opts != nil else ""
+		if opts == nil || opts.project == nil {
+			proj := project_index_build(src_path, opts)
+			defer project_index_destroy(&proj)
+			local_opts := opts^ if opts != nil else Translate_Options{}
+			local_opts.project = &proj
+			return convert_dir_recursive(src_path, dst_path, split_dir, &local_opts, stats)
+		}
 		return convert_dir_recursive(src_path, dst_path, split_dir, opts, stats)
 	}
 	if !os.is_file(src_path) {

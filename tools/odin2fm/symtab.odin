@@ -1,7 +1,13 @@
 package odin2fm
 
 import "core:odin/ast"
+import "core:path/filepath"
+import "core:strconv"
 import "core:strings"
+
+BUILTIN_POSIX_PKG   :: "formula:posix"
+BUILTIN_JSON_PKG    :: "formula:json"
+BUILTIN_BUILTIN_PKG :: "base:builtin"
 
 Container_Kind :: enum u8 {
 	Other = 0,
@@ -15,21 +21,25 @@ Container_Kind :: enum u8 {
 	RW_Mutex,
 	Json_Object,
 	Json_Array,
+	Json_Parse_Error,
 }
 
 Type_Info :: struct {
 	kind:         Container_Kind,
 	is_ptr:       bool,
 	is_proc_type: bool,
-	type_name:    string, // unqualified local struct/alias name or "Allocator"
+	pkg_dir:      string, // canonical package directory key for cross-package types, or BUILTIN_*_PKG
+	type_name:    string, // unqualified struct/alias name or "Allocator" / "Logger"
 	raw_type:     string, // exact declared Odin type text (trimmed)
 	elem_type:    string, // raw source text of element type
 	key_type:     string, // raw source text of map key type
 	val_type:     string, // raw source text of map value type
+	fixed_len:    int,    // statically known element count for Fixed_Array (0 if unknown)
 	elem_expr:    ^ast.Expr,
 	key_expr:     ^ast.Expr,
 	val_expr:     ^ast.Expr,
-	origin_src:   string, // source buffer owning elem_expr/key_expr/val_expr
+	proc_type:    ^ast.Proc_Type,
+	origin_src:   string, // source buffer owning elem_expr/key_expr/val_expr/proc_type
 }
 
 type_info_is_known :: proc(ti: Type_Info) -> bool {
@@ -41,7 +51,25 @@ Struct_Info :: struct {
 	using_types: [dynamic]string,
 }
 
+// AST-free package summary retained across the whole project for cross-package type lookups.
+Exported_Package :: struct {
+	dir:          string,
+	structs:      map[string]Struct_Info,
+	type_aliases: map[string]Type_Info,
+	globals:      map[string]Type_Info,
+	proc_returns: map[string][]Type_Info,
+}
+
+Project_Index :: struct {
+	root_dir:        string,
+	packages_by_dir: map[string]^Exported_Package,
+	packages_by_rel: map[string]^Exported_Package,
+	owned_strings:   [dynamic]string,
+}
+
 Package_Symtab :: struct {
+	project:       ^Project_Index,
+	pkg_dir:       string,
 	structs:       map[string]Struct_Info,
 	type_aliases:  map[string]Type_Info,
 	globals:       map[string]Type_Info,
@@ -186,6 +214,271 @@ is_context_expr :: proc(expr: ^ast.Expr) -> bool {
 	return false
 }
 
+unquote_string :: proc(raw: string) -> string {
+	if len(raw) >= 2 && ((raw[0] == '"' && raw[len(raw) - 1] == '"') || (raw[0] == '`' && raw[len(raw) - 1] == '`')) {
+		return raw[1:len(raw) - 1]
+	}
+	return raw
+}
+
+// Parses a simple non-negative integer literal expression (for fixed array lengths and [?]T{...}).
+eval_simple_int :: proc(expr: ^ast.Expr) -> (val: int, ok: bool) {
+	if expr == nil do return 0, false
+	#partial switch e in expr.derived_expr {
+	case ^ast.Basic_Lit:
+		if e.tok.kind == .Integer {
+			text := e.tok.text
+			cleaned, _ := strings.remove_all(text, "_", context.temp_allocator)
+			v, parsed := strconv.parse_int(cleaned)
+			return v, parsed
+		}
+	case ^ast.Paren_Expr:
+		return eval_simple_int(e.expr)
+	}
+	return 0, false
+}
+
+project_index_init :: proc(idx: ^Project_Index, root_dir: string, allocator := context.allocator) {
+	idx.packages_by_dir = make(map[string]^Exported_Package, 128, allocator)
+	idx.packages_by_rel = make(map[string]^Exported_Package, 128, allocator)
+	idx.owned_strings = make([dynamic]string, 0, 512, allocator)
+	clean_root, _ := filepath.clean(root_dir, allocator)
+	append(&idx.owned_strings, clean_root)
+	idx.root_dir = clean_root
+}
+
+project_index_destroy :: proc(idx: ^Project_Index) {
+	if idx == nil do return
+	for _, epkg in idx.packages_by_dir {
+		if epkg == nil do continue
+		for _, &si in epkg.structs {
+			delete(si.fields)
+			delete(si.using_types)
+		}
+		delete(epkg.structs)
+		delete(epkg.type_aliases)
+		delete(epkg.globals)
+		for _, rets in epkg.proc_returns {
+			delete(rets)
+		}
+		delete(epkg.proc_returns)
+		free(epkg)
+	}
+	delete(idx.packages_by_dir)
+	delete(idx.packages_by_rel)
+	for s in idx.owned_strings {
+		delete(s)
+	}
+	delete(idx.owned_strings)
+}
+
+@(private = "file")
+project_index_own :: proc(idx: ^Project_Index, s: string) -> string {
+	if len(s) == 0 do return ""
+	cloned := strings.clone(s)
+	append(&idx.owned_strings, cloned)
+	return cloned
+}
+
+// Clones a Type_Info into AST-free owned storage inside Project_Index.
+@(private = "file")
+export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_dir: string, ti: Type_Info) -> Type_Info {
+	out := Type_Info{
+		kind         = ti.kind,
+		is_ptr       = ti.is_ptr,
+		is_proc_type = ti.is_proc_type,
+		fixed_len    = ti.fixed_len,
+	}
+	resolved_dir := ti.pkg_dir
+	if len(resolved_dir) == 0 && len(ti.type_name) > 0 && local_pkg != nil {
+		if ti.type_name in local_pkg.structs || ti.type_name in local_pkg.type_aliases {
+			resolved_dir = pkg_dir
+		}
+	}
+	if len(resolved_dir) > 0 {
+		if resolved_dir == BUILTIN_POSIX_PKG || resolved_dir == BUILTIN_JSON_PKG || resolved_dir == BUILTIN_BUILTIN_PKG {
+			out.pkg_dir = resolved_dir
+		} else {
+			out.pkg_dir = project_index_own(idx, resolved_dir)
+		}
+	}
+	out.type_name = project_index_own(idx, ti.type_name)
+	out.raw_type = project_index_own(idx, ti.raw_type)
+	out.elem_type = project_index_own(idx, ti.elem_type)
+	out.key_type = project_index_own(idx, ti.key_type)
+	out.val_type = project_index_own(idx, ti.val_type)
+	return out
+}
+
+// Resolves a single file's import aliases to canonical target package dirs (or BUILTIN_*_PKG tags).
+// All values stored in `out` are either static literals, strings owned by `project`, or slices of `owned_out`.
+resolve_file_import_dirs :: proc(
+	file: ^ast.File,
+	project: ^Project_Index,
+	opts: ^Translate_Options,
+	out: ^map[string]string,
+	owned_out: ^[dynamic]string = nil,
+) {
+	if file == nil || out == nil do return
+	file_dir := filepath.dir(file.fullpath)
+
+	for imp in file.imports {
+		if imp == nil do continue
+		raw_path := unquote_string(imp.relpath.text)
+		alias := imp.name.text
+		if len(alias) == 0 {
+			if opts != nil {
+				if entry, ok := opts.import_map[raw_path]; ok && len(entry.default_alias) > 0 {
+					alias = entry.default_alias
+				} else {
+					alias = import_path_default_alias(raw_path)
+				}
+			} else {
+				alias = import_path_default_alias(raw_path)
+			}
+		}
+		if len(alias) == 0 do continue
+
+		switch raw_path {
+		case "core:sys/posix", "formula:posix", "core:c/libc":
+			out^[alias] = BUILTIN_POSIX_PKG
+			continue
+		case "core:encoding/json", "formula:json":
+			out^[alias] = BUILTIN_JSON_PKG
+			continue
+		case "base:builtin":
+			out^[alias] = BUILTIN_BUILTIN_PKG
+			continue
+		}
+
+		if project == nil do continue
+
+		if colon := strings.index_byte(raw_path, ':'); colon < 0 {
+			// Relative import path (e.g. "../dbus", "wm").
+			joined, _ := filepath.join({file_dir, raw_path}, context.temp_allocator)
+			clean_dir, _ := filepath.clean(joined, context.temp_allocator)
+			if epkg, found := project.packages_by_dir[clean_dir]; found && epkg != nil {
+				out^[alias] = epkg.dir
+			} else if owned_out != nil {
+				// During Pass 0 the target package may not be indexed yet; record the clean dir string.
+				cloned := strings.clone(clean_dir)
+				append(owned_out, cloned)
+				out^[alias] = cloned
+			}
+		} else {
+			// Collection import path (e.g. "gt:dbus", "gt:capture/wm").
+			sub := raw_path[colon + 1:]
+			norm_sub, _ := filepath.clean(sub, context.temp_allocator)
+			if epkg, found := project.packages_by_rel[norm_sub]; found && epkg != nil {
+				out^[alias] = epkg.dir
+			} else if owned_out != nil && len(project.root_dir) > 0 {
+				joined, _ := filepath.join({project.root_dir, norm_sub}, context.temp_allocator)
+				clean_dir, _ := filepath.clean(joined, context.temp_allocator)
+				cloned := strings.clone(clean_dir)
+				append(owned_out, cloned)
+				out^[alias] = cloned
+			}
+		}
+	}
+}
+
+// Records a package's AST-free struct/alias/global/proc-return summary into Project_Index.
+project_index_add_package :: proc(
+	idx: ^Project_Index,
+	abs_dir: string,
+	rel_dir: string,
+	files: []^ast.File,
+	opts: ^Translate_Options = nil,
+) {
+	if idx == nil || len(files) == 0 do return
+
+	clean_abs_tmp, _ := filepath.clean(abs_dir, context.temp_allocator)
+	clean_abs := project_index_own(idx, clean_abs_tmp)
+	clean_rel_tmp, _ := filepath.clean(rel_dir, context.temp_allocator)
+	clean_rel := project_index_own(idx, clean_rel_tmp)
+
+	local_pkg: Package_Symtab
+	symtab_init(&local_pkg)
+	defer symtab_destroy(&local_pkg)
+	local_pkg.project = idx
+	local_pkg.pkg_dir = clean_abs
+	symtab_build(&local_pkg, files, opts)
+
+	epkg := new(Exported_Package)
+	epkg.dir = clean_abs
+	epkg.structs = make(map[string]Struct_Info, len(local_pkg.structs))
+	epkg.type_aliases = make(map[string]Type_Info, len(local_pkg.type_aliases))
+	epkg.globals = make(map[string]Type_Info, len(local_pkg.globals))
+	epkg.proc_returns = make(map[string][]Type_Info, len(local_pkg.proc_returns))
+
+	for sname, si in local_pkg.structs {
+		esi := Struct_Info{
+			fields      = make(map[string]Type_Info, len(si.fields)),
+			using_types = make([dynamic]string, 0, len(si.using_types)),
+		}
+		for fname, fti in si.fields {
+			esi.fields[project_index_own(idx, fname)] = export_type_info(idx, &local_pkg, clean_abs, fti)
+		}
+		for emb in si.using_types {
+			append(&esi.using_types, project_index_own(idx, emb))
+		}
+		epkg.structs[project_index_own(idx, sname)] = esi
+	}
+	for aname, ati in local_pkg.type_aliases {
+		epkg.type_aliases[project_index_own(idx, aname)] = export_type_info(idx, &local_pkg, clean_abs, ati)
+	}
+	for gname, gti in local_pkg.globals {
+		epkg.globals[project_index_own(idx, gname)] = export_type_info(idx, &local_pkg, clean_abs, gti)
+	}
+	for pname, rets in local_pkg.proc_returns {
+		erets := make([]Type_Info, len(rets))
+		for rti, i in rets {
+			erets[i] = export_type_info(idx, &local_pkg, clean_abs, rti)
+		}
+		epkg.proc_returns[project_index_own(idx, pname)] = erets
+	}
+
+	idx.packages_by_dir[clean_abs] = epkg
+	if len(clean_rel) > 0 && clean_rel != "." {
+		idx.packages_by_rel[clean_rel] = epkg
+	}
+}
+
+// Built-in Formula `formula:posix` struct field types used when resolving `auto_cast`.
+@(private = "file")
+symtab_lookup_builtin_posix_field :: proc(struct_name: string, field_name: string) -> (ti: Type_Info, ok: bool) {
+	short := struct_name
+	if dot := strings.last_index_byte(short, '.'); dot >= 0 {
+		short = short[dot + 1:]
+	}
+	switch short {
+	case "cmsghdr":
+		switch field_name {
+		case "cmsg_len":   return Type_Info{type_name = "uint", raw_type = "uint"}, true
+		case "cmsg_level": return Type_Info{type_name = "i32", raw_type = "i32"}, true
+		case "cmsg_type":  return Type_Info{type_name = "i32", raw_type = "i32"}, true
+		}
+	case "msghdr":
+		switch field_name {
+		case "msg_controllen": return Type_Info{type_name = "uint", raw_type = "uint"}, true
+		case "msg_iovlen":     return Type_Info{type_name = "uint", raw_type = "uint"}, true
+		case "msg_namelen":    return Type_Info{type_name = "u32", raw_type = "u32"}, true
+		case "msg_flags":      return Type_Info{type_name = "i32", raw_type = "i32"}, true
+		}
+	case "sigaction_t":
+		switch field_name {
+		case "sa_handler":  return Type_Info{type_name = "rawptr", raw_type = "rawptr"}, true
+		case "sa_restorer": return Type_Info{type_name = "rawptr", raw_type = "rawptr"}, true
+		case "sa_flags":    return Type_Info{type_name = "i32", raw_type = "i32"}, true
+		}
+	case "iovec":
+		switch field_name {
+		case "iov_len": return Type_Info{type_name = "uint", raw_type = "uint"}, true
+		}
+	}
+	return {}, false
+}
+
 symtab_resolve_alias :: proc(pkg: ^Package_Symtab, ti: Type_Info, ss: ^Scope_Stack = nil) -> Type_Info {
 	if pkg == nil && ss == nil do return ti
 	cur := ti
@@ -194,11 +487,19 @@ symtab_resolve_alias :: proc(pkg: ^Package_Symtab, ti: Type_Info, ss: ^Scope_Sta
 		if cur.kind != .Other || len(cur.type_name) == 0 do break
 		target: Type_Info
 		ok := false
-		if ss != nil {
-			target, ok = scope_lookup_type_alias(ss, cur.type_name)
-		}
-		if !ok && pkg != nil {
-			target, ok = pkg.type_aliases[cur.type_name]
+		if len(cur.pkg_dir) > 0 {
+			if pkg != nil && pkg.project != nil {
+				if epkg, found := pkg.project.packages_by_dir[cur.pkg_dir]; found && epkg != nil {
+					target, ok = epkg.type_aliases[cur.type_name]
+				}
+			}
+		} else {
+			if ss != nil {
+				target, ok = scope_lookup_type_alias(ss, cur.type_name)
+			}
+			if !ok && pkg != nil {
+				target, ok = pkg.type_aliases[cur.type_name]
+			}
 		}
 		if ok {
 			was_ptr := cur.is_ptr
@@ -217,39 +518,65 @@ symtab_resolve_alias :: proc(pkg: ^Package_Symtab, ti: Type_Info, ss: ^Scope_Sta
 	return cur
 }
 
-symtab_lookup_struct_field :: proc(pkg: ^Package_Symtab, struct_name: string, field_name: string, depth := 0) -> (ti: Type_Info, ok: bool) {
-	if pkg == nil || len(struct_name) == 0 || len(field_name) == 0 || depth > 6 {
+symtab_lookup_struct_field :: proc(pkg: ^Package_Symtab, struct_name: string, field_name: string, pkg_dir := "", depth := 0) -> (ti: Type_Info, ok: bool) {
+	if len(struct_name) == 0 || len(field_name) == 0 || depth > 6 {
 		return {}, false
 	}
-	si, found := pkg.structs[struct_name]
-	if !found do return {}, false
-	if fti, fok := si.fields[field_name]; fok {
-		return symtab_resolve_alias(pkg, fti), true
+	if pkg_dir == BUILTIN_POSIX_PKG {
+		return symtab_lookup_builtin_posix_field(struct_name, field_name)
 	}
-	for emb in si.using_types {
-		if emb == struct_name do continue
-		if fti, fok := symtab_lookup_struct_field(pkg, emb, field_name, depth + 1); fok {
-			return fti, true
+	if len(pkg_dir) > 0 {
+		if pkg != nil && pkg.project != nil {
+			if epkg, found := pkg.project.packages_by_dir[pkg_dir]; found && epkg != nil {
+				if si, sfound := epkg.structs[struct_name]; sfound {
+					if fti, fok := si.fields[field_name]; fok {
+						return symtab_resolve_alias(pkg, fti), true
+					}
+					for emb in si.using_types {
+						if emb == struct_name do continue
+						if fti, fok := symtab_lookup_struct_field(pkg, emb, field_name, pkg_dir, depth + 1); fok {
+							return fti, true
+						}
+					}
+				}
+			}
 		}
+		return {}, false
+	}
+	if pkg != nil {
+		if si, found := pkg.structs[struct_name]; found {
+			if fti, fok := si.fields[field_name]; fok {
+				return symtab_resolve_alias(pkg, fti), true
+			}
+			for emb in si.using_types {
+				if emb == struct_name do continue
+				if fti, fok := symtab_lookup_struct_field(pkg, emb, field_name, "", depth + 1); fok {
+					return fti, true
+				}
+			}
+		}
+	}
+	if strings.has_prefix(struct_name, "posix.") {
+		return symtab_lookup_builtin_posix_field(struct_name, field_name)
 	}
 	return {}, false
 }
 
-symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr, ss: ^Scope_Stack = nil) -> Type_Info {
+symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr, ss: ^Scope_Stack = nil, file_imports: ^map[string]string = nil) -> Type_Info {
 	if expr == nil do return {}
 	#partial switch e in expr.derived_expr {
 	case ^ast.Paren_Expr:
-		return symtab_type_from_expr(pkg, src, e.expr, ss)
+		return symtab_type_from_expr(pkg, src, e.expr, ss, file_imports)
 
 	case ^ast.Pointer_Type:
-		ti := symtab_type_from_expr(pkg, src, e.elem, ss)
+		ti := symtab_type_from_expr(pkg, src, e.elem, ss, file_imports)
 		ti.is_ptr = true
 		ti.is_proc_type = false
 		ti.raw_type = strings.trim_space(expr_src_slice(src, expr))
 		return ti
 
 	case ^ast.Multi_Pointer_Type:
-		ti := symtab_type_from_expr(pkg, src, e.elem, ss)
+		ti := symtab_type_from_expr(pkg, src, e.elem, ss, file_imports)
 		ti.is_ptr = true
 		ti.is_proc_type = false
 		ti.elem_type = expr_src_slice(src, e.elem)
@@ -259,18 +586,19 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 		return ti
 
 	case ^ast.Distinct_Type:
-		return symtab_type_from_expr(pkg, src, e.type, ss)
+		return symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
 
 	case ^ast.Helper_Type:
-		return symtab_type_from_expr(pkg, src, e.type, ss)
+		return symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
 
 	case ^ast.Poly_Type:
-		return symtab_type_from_expr(pkg, src, e.specialization, ss)
+		return symtab_type_from_expr(pkg, src, e.specialization, ss, file_imports)
 
 	case ^ast.Proc_Type:
 		return Type_Info{
 			raw_type     = strings.trim_space(expr_src_slice(src, expr)),
 			is_proc_type = true,
+			proc_type    = e,
 			origin_src   = src,
 		}
 
@@ -296,10 +624,17 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 
 	case ^ast.Array_Type:
 		kind: Container_Kind = .Slice if e.len == nil else .Fixed_Array
+		fixed_len := 0
+		if e.len != nil {
+			if n, nok := eval_simple_int(e.len); nok && n > 0 {
+				fixed_len = n
+			}
+		}
 		return Type_Info{
 			kind       = kind,
 			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
 			elem_type  = expr_src_slice(src, e.elem),
+			fixed_len  = fixed_len,
 			elem_expr  = e.elem,
 			origin_src = src,
 		}
@@ -323,9 +658,21 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 	case ^ast.Selector_Expr:
 		raw := strings.trim_space(expr_src_slice(src, expr))
 		if e.field != nil {
+			pkg_name := ""
+			if pkg_id, is_pkg := e.expr.derived_expr.(^ast.Ident); is_pkg {
+				pkg_name = pkg_id.name
+			}
+			target_dir := ""
+			if file_imports != nil && len(pkg_name) > 0 {
+				target_dir = file_imports^[pkg_name]
+			}
+			is_json_pkg := target_dir == BUILTIN_JSON_PKG || strings.contains(pkg_name, "json")
+
 			switch e.field.name {
 			case "Allocator":
 				return Type_Info{type_name = "Allocator", raw_type = "Allocator"}
+			case "Logger":
+				return Type_Info{type_name = "Logger", raw_type = "Logger"}
 			case "Builder", "Allocator_Builder":
 				return Type_Info{type_name = "strings.Builder", raw_type = raw}
 			case "Source_Code_Location", "Source_Place":
@@ -337,9 +684,25 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			case "Object":
 				return Type_Info{kind = .Json_Object, type_name = "json.Object", raw_type = raw}
 			case "Array":
-				if pkg_id, is_pkg := e.expr.derived_expr.(^ast.Ident); is_pkg && strings.contains(pkg_id.name, "json") {
+				if is_json_pkg {
 					return Type_Info{kind = .Json_Array, type_name = "json.Array", raw_type = raw}
 				}
+			case "Parse_Error", "Error":
+				if is_json_pkg {
+					return Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = raw}
+				}
+			}
+
+			if len(target_dir) > 0 {
+				if target_dir == BUILTIN_POSIX_PKG {
+					return Type_Info{pkg_dir = BUILTIN_POSIX_PKG, type_name = e.field.name, raw_type = raw}
+				}
+				if target_dir != BUILTIN_JSON_PKG && target_dir != BUILTIN_BUILTIN_PKG {
+					ti := Type_Info{pkg_dir = target_dir, type_name = e.field.name, raw_type = raw}
+					return symtab_resolve_alias(pkg, ti, ss)
+				}
+			} else if pkg_name == "posix" {
+				return Type_Info{pkg_dir = BUILTIN_POSIX_PKG, type_name = e.field.name, raw_type = raw}
 			}
 		}
 		return Type_Info{raw_type = raw}
@@ -350,17 +713,38 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			ti := Type_Info{type_name = id.name, raw_type = strings.trim_space(expr_src_slice(src, expr))}
 			return symtab_resolve_alias(pkg, ti, ss)
 		}
-		if _, ok := e.expr.derived_expr.(^ast.Selector_Expr); ok {
-			return Type_Info{raw_type = strings.trim_space(expr_src_slice(src, expr))}
+		if se, ok := e.expr.derived_expr.(^ast.Selector_Expr); ok && se.field != nil {
+			ti := symtab_type_from_expr(pkg, src, se, ss, file_imports)
+			ti.raw_type = strings.trim_space(expr_src_slice(src, expr))
+			return ti
 		}
 	}
 	return {}
 }
 
 // Extracts the element Type_Info of a Dynamic_Array, Slice, or Fixed_Array.
-symtab_elem_type :: proc(pkg: ^Package_Symtab, ti: Type_Info) -> Type_Info {
+symtab_elem_type :: proc(pkg: ^Package_Symtab, ti: Type_Info, file_imports: ^map[string]string = nil) -> Type_Info {
 	if ti.elem_expr != nil {
-		return symtab_type_from_expr(pkg, ti.origin_src, ti.elem_expr)
+		return symtab_type_from_expr(pkg, ti.origin_src, ti.elem_expr, nil, file_imports)
+	}
+	// Cross-package AST-free fallback: reconstruct element Type_Info from `elem_type` and `pkg_dir`.
+	elem := strings.trim_space(ti.elem_type)
+	if len(elem) == 0 do return {}
+	is_ptr := false
+	if strings.has_prefix(elem, "^") && !strings.has_prefix(elem, "[^]") {
+		is_ptr = true
+		elem = strings.trim_space(elem[1:])
+	}
+	if elem == "string" {
+		return Type_Info{kind = .String, is_ptr = is_ptr, type_name = "string", raw_type = ti.elem_type}
+	}
+	if len(ti.pkg_dir) > 0 && pkg != nil && pkg.project != nil {
+		if epkg, found := pkg.project.packages_by_dir[ti.pkg_dir]; found && epkg != nil {
+			if elem in epkg.structs || elem in epkg.type_aliases {
+				eti := Type_Info{pkg_dir = ti.pkg_dir, type_name = elem, is_ptr = is_ptr, raw_type = ti.elem_type}
+				return symtab_resolve_alias(pkg, eti)
+			}
+		}
 	}
 	return {}
 }
@@ -407,11 +791,18 @@ is_known_string_returning_call :: proc(pkg_expr: ^ast.Expr, field_name: string) 
 	return false
 }
 
-symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, expr: ^ast.Expr, file_globals: ^map[string]Type_Info = nil) -> Type_Info {
+symtab_infer_expr :: proc(
+	pkg: ^Package_Symtab,
+	ss: ^Scope_Stack,
+	src: string,
+	expr: ^ast.Expr,
+	file_globals: ^map[string]Type_Info = nil,
+	file_imports: ^map[string]string = nil,
+) -> Type_Info {
 	if expr == nil do return {}
 	#partial switch e in expr.derived_expr {
 	case ^ast.Paren_Expr:
-		return symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
+		return symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
 
 	case ^ast.Basic_Lit:
 		if e.tok.kind == .String {
@@ -443,7 +834,7 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 
 	case ^ast.Unary_Expr:
 		if e.op.kind == .And {
-			ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
+			ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
 			ti.is_ptr = true
 			ti.is_proc_type = false
 			ti.raw_type = ""
@@ -452,14 +843,14 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 		return {}
 
 	case ^ast.Deref_Expr:
-		ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
+		ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
 		ti.is_ptr = false
 		if strings.has_prefix(ti.raw_type, "^") && !strings.has_prefix(ti.raw_type, "[^]") {
 			ti.raw_type = strings.trim_space(ti.raw_type[1:])
 			if strings.has_prefix(ti.raw_type, "proc ") || strings.has_prefix(ti.raw_type, "proc(") || strings.has_prefix(ti.raw_type, "proc\"") {
 				ti.is_proc_type = true
 			} else if len(ti.type_name) > 0 {
-				resolved := symtab_resolve_alias(pkg, Type_Info{type_name = ti.type_name}, ss)
+				resolved := symtab_resolve_alias(pkg, Type_Info{pkg_dir = ti.pkg_dir, type_name = ti.type_name}, ss)
 				ti.is_proc_type = resolved.is_proc_type
 			}
 		} else {
@@ -473,13 +864,24 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				return Type_Info{type_name = "Allocator", raw_type = "Allocator"}
 			}
 		}
-		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
+		if e.field != nil && file_imports != nil && pkg != nil && pkg.project != nil {
+			if pkg_id, is_pkg := e.expr.derived_expr.(^ast.Ident); is_pkg && !scope_has_local(ss, pkg_id.name) {
+				if target_dir, has_dir := file_imports^[pkg_id.name]; has_dir {
+					if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
+						if gti, gok := epkg.globals[e.field.name]; gok {
+							return symtab_resolve_alias(pkg, gti, ss)
+						}
+					}
+				}
+			}
+		}
+		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
 		if e.field != nil {
 			if base_ti.kind == .Source_Place && (e.field.name == "file_path" || e.field.name == "file" || e.field.name == "procedure") {
 				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 			}
 			if len(base_ti.type_name) > 0 {
-				if fti, ok := symtab_lookup_struct_field(pkg, base_ti.type_name, e.field.name); ok {
+				if fti, ok := symtab_lookup_struct_field(pkg, base_ti.type_name, e.field.name, base_ti.pkg_dir); ok {
 					return fti
 				}
 			}
@@ -487,30 +889,31 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 		return {}
 
 	case ^ast.Index_Expr:
-		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
+		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
 		switch base_ti.kind {
 		case .Dynamic_Array, .Slice, .Fixed_Array:
-			return symtab_elem_type(pkg, base_ti)
+			return symtab_elem_type(pkg, base_ti, file_imports)
 		case .Map:
 			_, val_ti := symtab_map_kv_types(pkg, base_ti)
 			return val_ti
 		case .Other:
-			if base_ti.is_ptr && base_ti.elem_expr != nil {
-				return symtab_elem_type(pkg, base_ti)
+			if base_ti.is_ptr && (base_ti.elem_expr != nil || len(base_ti.elem_type) > 0) {
+				return symtab_elem_type(pkg, base_ti, file_imports)
 			}
 			return {}
-		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object, .Json_Array:
+		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object, .Json_Array, .Json_Parse_Error:
 			return {}
 		}
 
 	case ^ast.Slice_Expr:
-		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
+		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
 		if base_ti.kind == .String {
 			return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 		}
-		if base_ti.elem_expr != nil {
+		if base_ti.elem_expr != nil || len(base_ti.elem_type) > 0 {
 			return Type_Info{
 				kind       = .Slice,
+				pkg_dir    = base_ti.pkg_dir,
 				elem_type  = base_ti.elem_type,
 				elem_expr  = base_ti.elem_expr,
 				origin_src = base_ti.origin_src,
@@ -520,38 +923,38 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 
 	case ^ast.Comp_Lit:
 		if e.type != nil {
-			return symtab_type_from_expr(pkg, src, e.type, ss)
+			return symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
 		}
 		return {}
 
 	case ^ast.Type_Cast:
-		return symtab_type_from_expr(pkg, src, e.type, ss)
+		return symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
 
 	case ^ast.Type_Assertion:
-		return symtab_type_from_expr(pkg, src, e.type, ss)
+		return symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
 
 	case ^ast.Ternary_If_Expr:
-		ti := symtab_infer_expr(pkg, ss, src, e.x, file_globals)
+		ti := symtab_infer_expr(pkg, ss, src, e.x, file_globals, file_imports)
 		if type_info_is_known(ti) {
 			return ti
 		}
-		return symtab_infer_expr(pkg, ss, src, e.y, file_globals)
+		return symtab_infer_expr(pkg, ss, src, e.y, file_globals, file_imports)
 
 	case ^ast.Ternary_When_Expr:
-		ti := symtab_infer_expr(pkg, ss, src, e.x, file_globals)
+		ti := symtab_infer_expr(pkg, ss, src, e.x, file_globals, file_imports)
 		if type_info_is_known(ti) {
 			return ti
 		}
-		return symtab_infer_expr(pkg, ss, src, e.y, file_globals)
+		return symtab_infer_expr(pkg, ss, src, e.y, file_globals, file_imports)
 
 	case ^ast.Or_Else_Expr:
-		return symtab_infer_expr(pkg, ss, src, e.x, file_globals)
+		return symtab_infer_expr(pkg, ss, src, e.x, file_globals, file_imports)
 
 	case ^ast.Or_Return_Expr:
-		return symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
+		return symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
 
 	case ^ast.Or_Branch_Expr:
-		return symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
+		return symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
 
 	case ^ast.Call_Expr:
 		if bd, is_bd := e.expr.derived_expr.(^ast.Basic_Directive); is_bd && bd.name == "location" {
@@ -562,19 +965,19 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 			}
 			if id.name == "make" && len(e.args) >= 1 {
-				return symtab_type_from_expr(pkg, src, e.args[0], ss)
+				return symtab_type_from_expr(pkg, src, e.args[0], ss, file_imports)
 			}
 			if id.name == "new" && len(e.args) >= 1 {
-				ti := symtab_type_from_expr(pkg, src, e.args[0], ss)
+				ti := symtab_type_from_expr(pkg, src, e.args[0], ss, file_imports)
 				ti.is_ptr = true
 				ti.is_proc_type = false
 				ti.raw_type = ""
 				return ti
 			}
 			if (id.name == "pop" || id.name == "pop_safe") && len(e.args) == 1 {
-				arr_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals)
+				arr_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals, file_imports)
 				if arr_ti.kind == .Dynamic_Array {
-					return symtab_elem_type(pkg, arr_ti)
+					return symtab_elem_type(pkg, arr_ti, file_imports)
 				}
 			}
 			if pkg != nil {
@@ -589,9 +992,48 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				}
 			}
 		} else if pe, pok := e.expr.derived_expr.(^ast.Paren_Expr); pok {
-			// Parenthesized pointer/type conversion such as `(^Log)(data)`.
-			return symtab_type_from_expr(pkg, src, pe.expr, ss)
+			// Parenthesized pointer/type conversion such as `(^Log)(data)` or `(^posix.cmsghdr)(&control[0])`.
+			return symtab_type_from_expr(pkg, src, pe.expr, ss, file_imports)
 		} else if se, sok := e.expr.derived_expr.(^ast.Selector_Expr); sok && se.field != nil {
+			if pkg_id, is_pkg := se.expr.derived_expr.(^ast.Ident); is_pkg && !scope_has_local(ss, pkg_id.name) {
+				target_dir := file_imports^[pkg_id.name] if file_imports != nil else ""
+				if target_dir == BUILTIN_BUILTIN_PKG {
+					switch se.field.name {
+					case "string":
+						return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
+					case "make":
+						if len(e.args) >= 1 do return symtab_type_from_expr(pkg, src, e.args[0], ss, file_imports)
+					case "new":
+						if len(e.args) >= 1 {
+							ti := symtab_type_from_expr(pkg, src, e.args[0], ss, file_imports)
+							ti.is_ptr = true
+							ti.is_proc_type = false
+							ti.raw_type = ""
+							return ti
+						}
+					case "pop", "pop_safe":
+						if len(e.args) == 1 {
+							arr_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals, file_imports)
+							if arr_ti.kind == .Dynamic_Array {
+								return symtab_elem_type(pkg, arr_ti, file_imports)
+							}
+						}
+					}
+				}
+				if len(target_dir) > 0 && pkg != nil && pkg.project != nil {
+					if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
+						if rets, rok := epkg.proc_returns[se.field.name]; rok && len(rets) > 0 {
+							return symtab_resolve_alias(pkg, rets[0], ss)
+						}
+						if se.field.name in epkg.structs {
+							return Type_Info{pkg_dir = target_dir, type_name = se.field.name, raw_type = strings.trim_space(expr_src_slice(src, se))}
+						}
+						if se.field.name in epkg.type_aliases {
+							return symtab_resolve_alias(pkg, Type_Info{pkg_dir = target_dir, type_name = se.field.name, raw_type = strings.trim_space(expr_src_slice(src, se))}, ss)
+						}
+					}
+				}
+			}
 			switch se.field.name {
 			case "builder_make", "builder_make_none", "builder_make_len", "builder_make_len_cap", "allocator_builder_make":
 				return Type_Info{type_name = "strings.Builder"}
@@ -600,9 +1042,10 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 			case "clone":
 				if pkg_id, is_pkg := se.expr.derived_expr.(^ast.Ident); is_pkg && pkg_id.name == "slice" {
 					if len(e.args) >= 1 {
-						src_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals)
+						src_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals, file_imports)
 						return Type_Info{
 							kind       = .Slice,
+							pkg_dir    = src_ti.pkg_dir,
 							elem_type  = src_ti.elem_type,
 							elem_expr  = src_ti.elem_expr,
 							origin_src = src_ti.origin_src,
@@ -626,18 +1069,27 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				return Type_Info{type_name = "Allocator", raw_type = "Allocator"}
 			}
 		}
+		// Indirect call through a proc-typed variable, parameter, or struct field (e.g. `w.src.outline(...)`).
+		callee_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
+		if callee_ti.is_proc_type && callee_ti.proc_type != nil {
+			rets := proc_return_types(pkg, callee_ti.origin_src, callee_ti.proc_type, file_imports, context.temp_allocator)
+			if len(rets) > 0 {
+				return symtab_resolve_alias(pkg, rets[0], ss)
+			}
+		}
 	}
 	return {}
 }
 
 // Infers all return-slot Type_Info values for a single RHS expression bound to multiple LHS targets
-// (e.g. `points, contours := device_polygons(c, p)` or `arr, ok := cur.(json.Array)`).
+// (e.g. `points, contours := device_polygons(c, p)` or `root, err := json.parse_string(text)`).
 symtab_infer_multi_rhs :: proc(
 	pkg: ^Package_Symtab,
 	ss: ^Scope_Stack,
 	src: string,
 	expr: ^ast.Expr,
 	file_globals: ^map[string]Type_Info = nil,
+	file_imports: ^map[string]string = nil,
 	allocator := context.temp_allocator,
 ) -> []Type_Info {
 	if expr == nil do return nil
@@ -662,8 +1114,8 @@ symtab_infer_multi_rhs :: proc(
 	}
 
 	if cur != nil {
-		if call, is_call := cur.derived_expr.(^ast.Call_Expr); is_call && pkg != nil {
-			if id, is_id := call.expr.derived_expr.(^ast.Ident); is_id {
+		if call, is_call := cur.derived_expr.(^ast.Call_Expr); is_call {
+			if id, is_id := call.expr.derived_expr.(^ast.Ident); is_id && pkg != nil {
 				if rets, rok := pkg.proc_returns[id.name]; rok && len(rets) > 0 {
 					out := make([]Type_Info, len(rets), allocator)
 					for rti, i in rets {
@@ -671,20 +1123,52 @@ symtab_infer_multi_rhs :: proc(
 					}
 					return out
 				}
+			} else if se, is_se := call.expr.derived_expr.(^ast.Selector_Expr); is_se && se.field != nil {
+				if pkg_id, is_pkg := se.expr.derived_expr.(^ast.Ident); is_pkg && !scope_has_local(ss, pkg_id.name) {
+					target_dir := file_imports^[pkg_id.name] if file_imports != nil else ""
+					is_json_pkg := target_dir == BUILTIN_JSON_PKG || strings.contains(pkg_id.name, "json")
+					if is_json_pkg && (se.field.name == "parse" || se.field.name == "parse_string" || se.field.name == "parse_value") {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{type_name = "json.Value", raw_type = "json.Value"}
+						out[1] = Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = "json.Parse_Error"}
+						return out
+					}
+					if len(target_dir) > 0 && pkg != nil && pkg.project != nil {
+						if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
+							if rets, rok := epkg.proc_returns[se.field.name]; rok && len(rets) > 0 {
+								out := make([]Type_Info, len(rets), allocator)
+								for rti, i in rets {
+									out[i] = symtab_resolve_alias(pkg, rti, ss)
+								}
+								return out
+							}
+						}
+					}
+				}
+			}
+			callee_ti := symtab_infer_expr(pkg, ss, src, call.expr, file_globals, file_imports)
+			if callee_ti.is_proc_type && callee_ti.proc_type != nil {
+				rets := proc_return_types(pkg, callee_ti.origin_src, callee_ti.proc_type, file_imports, allocator)
+				if len(rets) > 0 {
+					for rti, i in rets {
+						rets[i] = symtab_resolve_alias(pkg, rti, ss)
+					}
+					return rets
+				}
 			}
 		}
 	}
 
-	single := symtab_infer_expr(pkg, ss, src, expr, file_globals)
+	single := symtab_infer_expr(pkg, ss, src, expr, file_globals, file_imports)
 	if !type_info_is_known(single) do return nil
 	out := make([]Type_Info, 1, allocator)
 	out[0] = single
 	return out
 }
 
-symtab_is_allocator_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, expr: ^ast.Expr) -> bool {
+symtab_is_allocator_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, expr: ^ast.Expr, file_globals: ^map[string]Type_Info = nil, file_imports: ^map[string]string = nil) -> bool {
 	if expr == nil do return false
-	ti := symtab_infer_expr(pkg, ss, src, expr)
+	ti := symtab_infer_expr(pkg, ss, src, expr, file_globals, file_imports)
 	if ti.type_name == "Allocator" {
 		return true
 	}
@@ -717,7 +1201,7 @@ symtab_is_allocator_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: st
 }
 
 @(private = "file")
-extract_struct_info :: proc(pkg: ^Package_Symtab, src: string, st: ^ast.Struct_Type) -> Struct_Info {
+extract_struct_info :: proc(pkg: ^Package_Symtab, src: string, st: ^ast.Struct_Type, file_imports: ^map[string]string = nil) -> Struct_Info {
 	si := Struct_Info{
 		fields      = make(map[string]Type_Info, 16),
 		using_types = make([dynamic]string, 0, 2),
@@ -725,7 +1209,7 @@ extract_struct_info :: proc(pkg: ^Package_Symtab, src: string, st: ^ast.Struct_T
 	if st == nil || st.fields == nil do return si
 	for field in st.fields.list {
 		if field == nil || field.type == nil do continue
-		fti := symtab_type_from_expr(pkg, src, field.type)
+		fti := symtab_type_from_expr(pkg, src, field.type, nil, file_imports)
 		is_embedded := .Using in field.flags || .Subtype in field.flags
 		if is_embedded && len(fti.type_name) > 0 {
 			append(&si.using_types, fti.type_name)
@@ -751,26 +1235,26 @@ is_type_decl_rhs :: proc(expr: ^ast.Expr) -> bool {
 }
 
 @(private = "file")
-symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stmt) {
+symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stmt, file_imports: ^map[string]string = nil) {
 	if stmt == nil do return
 	#partial switch s in stmt.derived_stmt {
 	case ^ast.When_Stmt:
 		if blk, ok := s.body.derived_stmt.(^ast.Block_Stmt); ok {
-			for child in blk.stmts do symtab_scan_stmt_pass1(pkg, src, child)
+			for child in blk.stmts do symtab_scan_stmt_pass1(pkg, src, child, file_imports)
 		} else {
-			symtab_scan_stmt_pass1(pkg, src, s.body)
+			symtab_scan_stmt_pass1(pkg, src, s.body, file_imports)
 		}
 		if s.else_stmt != nil {
 			if eblk, ok := s.else_stmt.derived_stmt.(^ast.Block_Stmt); ok {
-				for child in eblk.stmts do symtab_scan_stmt_pass1(pkg, src, child)
+				for child in eblk.stmts do symtab_scan_stmt_pass1(pkg, src, child, file_imports)
 			} else {
-				symtab_scan_stmt_pass1(pkg, src, s.else_stmt)
+				symtab_scan_stmt_pass1(pkg, src, s.else_stmt, file_imports)
 			}
 		}
 
 	case ^ast.Foreign_Block_Decl:
 		if blk, ok := s.body.derived_stmt.(^ast.Block_Stmt); ok {
-			for child in blk.stmts do symtab_scan_stmt_pass1(pkg, src, child)
+			for child in blk.stmts do symtab_scan_stmt_pass1(pkg, src, child, file_imports)
 		}
 
 	case ^ast.Value_Decl:
@@ -784,7 +1268,7 @@ symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 				if val == nil do continue
 				#partial switch v in val.derived_expr {
 				case ^ast.Struct_Type:
-					new_si := extract_struct_info(pkg, src, v)
+					new_si := extract_struct_info(pkg, src, v, file_imports)
 					if existing, has := &pkg.structs[id.name]; has {
 						// Merge fields across platform-specific files (e.g. *_linux.odin and *_windows.odin).
 						for fname, fti in new_si.fields {
@@ -802,10 +1286,16 @@ symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 					pkg.defined_procs[id.name] = true
 				case:
 					if is_type_decl_rhs(val) {
-						pkg.type_aliases[id.name] = symtab_type_from_expr(pkg, src, val)
+						pkg.type_aliases[id.name] = symtab_type_from_expr(pkg, src, val, nil, file_imports)
 					} else if rhs_id, is_id := val.derived_expr.(^ast.Ident); is_id {
 						// Potential type alias `Alias :: Other_Struct` (resolved lazily if Other_Struct is a type).
 						pkg.type_aliases[id.name] = Type_Info{type_name = rhs_id.name}
+					} else if rhs_se, is_se := val.derived_expr.(^ast.Selector_Expr); is_se {
+						// Potential cross-package type alias `Alias :: other_pkg.Struct`.
+						ati := symtab_type_from_expr(pkg, src, rhs_se, nil, file_imports)
+						if type_info_is_known(ati) && len(ati.type_name) > 0 {
+							pkg.type_aliases[id.name] = ati
+						}
 					}
 				}
 			} else if !s.is_mutable && s.type != nil {
@@ -819,14 +1309,14 @@ symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 }
 
 @(private = "file")
-proc_return_types :: proc(pkg: ^Package_Symtab, src: string, pt: ^ast.Proc_Type, allocator := context.allocator) -> []Type_Info {
+proc_return_types :: proc(pkg: ^Package_Symtab, src: string, pt: ^ast.Proc_Type, file_imports: ^map[string]string = nil, allocator := context.allocator) -> []Type_Info {
 	if pt == nil || pt.results == nil || len(pt.results.list) == 0 do return nil
 	slots := make([dynamic]Type_Info, 0, len(pt.results.list), allocator)
 	any_known := false
 	for field in pt.results.list {
 		if field == nil do continue
 		if field.type != nil {
-			ti := symtab_type_from_expr(pkg, src, field.type)
+			ti := symtab_type_from_expr(pkg, src, field.type, nil, file_imports)
 			if type_info_is_known(ti) do any_known = true
 			count := max(1, len(field.names))
 			for _ in 0..<count {
@@ -835,7 +1325,7 @@ proc_return_types :: proc(pkg: ^Package_Symtab, src: string, pt: ^ast.Proc_Type,
 		} else {
 			// Unnamed results are stored in `field.names` by core:odin/parser.
 			for name_expr in field.names {
-				ti := symtab_type_from_expr(pkg, src, name_expr)
+				ti := symtab_type_from_expr(pkg, src, name_expr, nil, file_imports)
 				if type_info_is_known(ti) do any_known = true
 				append(&slots, ti)
 			}
@@ -858,31 +1348,31 @@ symtab_set_proc_returns :: proc(pkg: ^Package_Symtab, name: string, rets: []Type
 }
 
 @(private = "file")
-symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stmt) {
+symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stmt, file_imports: ^map[string]string = nil) {
 	if stmt == nil do return
 	#partial switch s in stmt.derived_stmt {
 	case ^ast.When_Stmt:
 		if blk, ok := s.body.derived_stmt.(^ast.Block_Stmt); ok {
-			for child in blk.stmts do symtab_scan_stmt_pass2(pkg, src, child)
+			for child in blk.stmts do symtab_scan_stmt_pass2(pkg, src, child, file_imports)
 		} else {
-			symtab_scan_stmt_pass2(pkg, src, s.body)
+			symtab_scan_stmt_pass2(pkg, src, s.body, file_imports)
 		}
 		if s.else_stmt != nil {
 			if eblk, ok := s.else_stmt.derived_stmt.(^ast.Block_Stmt); ok {
-				for child in eblk.stmts do symtab_scan_stmt_pass2(pkg, src, child)
+				for child in eblk.stmts do symtab_scan_stmt_pass2(pkg, src, child, file_imports)
 			} else {
-				symtab_scan_stmt_pass2(pkg, src, s.else_stmt)
+				symtab_scan_stmt_pass2(pkg, src, s.else_stmt, file_imports)
 			}
 		}
 
 	case ^ast.Foreign_Block_Decl:
 		if blk, ok := s.body.derived_stmt.(^ast.Block_Stmt); ok {
-			for child in blk.stmts do symtab_scan_stmt_pass2(pkg, src, child)
+			for child in blk.stmts do symtab_scan_stmt_pass2(pkg, src, child, file_imports)
 		}
 
 	case ^ast.Value_Decl:
 		if s.type == nil && len(s.values) == 1 && len(s.names) > 1 {
-			rets := symtab_infer_multi_rhs(pkg, nil, src, s.values[0])
+			rets := symtab_infer_multi_rhs(pkg, nil, src, s.values[0], nil, file_imports)
 			for name_expr, idx in s.names {
 				id, ok := name_expr.derived_expr.(^ast.Ident)
 				if !ok || idx >= len(rets) do continue
@@ -898,7 +1388,7 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 
 			if !s.is_mutable && idx < len(s.values) && s.values[idx] != nil {
 				if pl, is_pl := s.values[idx].derived_expr.(^ast.Proc_Lit); is_pl {
-					rets := proc_return_types(pkg, src, pl.type)
+					rets := proc_return_types(pkg, src, pl.type, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
 					continue
 				}
@@ -909,16 +1399,16 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 
 			if s.type != nil {
 				if pt, is_pt := s.type.derived_expr.(^ast.Proc_Type); is_pt && !s.is_mutable {
-					rets := proc_return_types(pkg, src, pt)
+					rets := proc_return_types(pkg, src, pt, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
 					continue
 				}
-				ti := symtab_type_from_expr(pkg, src, s.type)
+				ti := symtab_type_from_expr(pkg, src, s.type, nil, file_imports)
 				if type_info_is_known(ti) {
 					pkg.globals[id.name] = ti
 				}
 			} else if idx < len(s.values) && s.values[idx] != nil {
-				ti := symtab_infer_expr(pkg, nil, src, s.values[idx])
+				ti := symtab_infer_expr(pkg, nil, src, s.values[idx], nil, file_imports)
 				if type_info_is_known(ti) {
 					pkg.globals[id.name] = ti
 				}
@@ -927,27 +1417,62 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 	}
 }
 
-symtab_build :: proc(pkg: ^Package_Symtab, files: []^ast.File) {
+symtab_build :: proc(pkg: ^Package_Symtab, files: []^ast.File, opts: ^Translate_Options = nil) {
+	file_imports_list := make([]map[string]string, len(files))
+	owned_dirs := make([dynamic]string, 0, 16)
+	defer {
+		for &m in file_imports_list {
+			delete(m)
+		}
+		delete(file_imports_list)
+		for s in owned_dirs {
+			delete(s)
+		}
+		delete(owned_dirs)
+	}
+
+	for file, i in files {
+		if file == nil do continue
+		file_imports_list[i] = make(map[string]string, len(file.imports) + 4)
+		resolve_file_import_dirs(file, pkg.project, opts, &file_imports_list[i], &owned_dirs)
+	}
+
 	// Pass 1: collect structs, type aliases, top-level names, and defined procedures across all package files.
-	for file in files {
+	for file, i in files {
 		if file == nil do continue
 		for decl in file.decls {
-			symtab_scan_stmt_pass1(pkg, file.src, decl)
+			symtab_scan_stmt_pass1(pkg, file.src, decl, &file_imports_list[i])
 		}
 	}
 
 	// Pass 2: resolve globals and procedure return types using the complete package type table.
-	for file in files {
+	for file, i in files {
 		if file == nil do continue
 		for decl in file.decls {
-			symtab_scan_stmt_pass2(pkg, file.src, decl)
+			symtab_scan_stmt_pass2(pkg, file.src, decl, &file_imports_list[i])
 		}
 	}
 }
 
 // Binds all fields of a struct (including its embedded `using` structs) into the current scope.
-scope_bind_struct_using :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, struct_name: string, depth := 0) {
+scope_bind_struct_using :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, struct_name: string, pkg_dir := "", depth := 0) {
 	if pkg == nil || ss == nil || len(struct_name) == 0 || depth > 6 do return
+	if len(pkg_dir) > 0 {
+		if pkg.project != nil {
+			if epkg, found := pkg.project.packages_by_dir[pkg_dir]; found && epkg != nil {
+				if si, ok := epkg.structs[struct_name]; ok {
+					for fname, fti in si.fields {
+						scope_set(ss, fname, symtab_resolve_alias(pkg, fti))
+					}
+					for emb in si.using_types {
+						if emb == struct_name do continue
+						scope_bind_struct_using(pkg, ss, emb, pkg_dir, depth + 1)
+					}
+				}
+			}
+		}
+		return
+	}
 	si, ok := pkg.structs[struct_name]
 	if !ok do return
 	for fname, fti in si.fields {
@@ -955,33 +1480,33 @@ scope_bind_struct_using :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, struct_n
 	}
 	for emb in si.using_types {
 		if emb == struct_name do continue
-		scope_bind_struct_using(pkg, ss, emb, depth + 1)
+		scope_bind_struct_using(pkg, ss, emb, "", depth + 1)
 	}
 }
 
 // Collects top-level globals declared in a single file so platform-specific files
 // that share a global name (e.g. `sys: Linux_State` vs `sys: Windows_State`) resolve locally first.
-symtab_scan_file_globals :: proc(pkg: ^Package_Symtab, file: ^ast.File, out: ^map[string]Type_Info) {
+symtab_scan_file_globals :: proc(pkg: ^Package_Symtab, file: ^ast.File, out: ^map[string]Type_Info, file_imports: ^map[string]string = nil) {
 	if file == nil || out == nil do return
-	scan_stmt :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stmt, out: ^map[string]Type_Info) {
+	scan_stmt :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stmt, out: ^map[string]Type_Info, file_imports: ^map[string]string) {
 		if stmt == nil do return
 		#partial switch s in stmt.derived_stmt {
 		case ^ast.When_Stmt:
 			if blk, ok := s.body.derived_stmt.(^ast.Block_Stmt); ok {
-				for child in blk.stmts do scan_stmt(pkg, src, child, out)
+				for child in blk.stmts do scan_stmt(pkg, src, child, out, file_imports)
 			} else {
-				scan_stmt(pkg, src, s.body, out)
+				scan_stmt(pkg, src, s.body, out, file_imports)
 			}
 			if s.else_stmt != nil {
 				if eblk, ok := s.else_stmt.derived_stmt.(^ast.Block_Stmt); ok {
-					for child in eblk.stmts do scan_stmt(pkg, src, child, out)
+					for child in eblk.stmts do scan_stmt(pkg, src, child, out, file_imports)
 				} else {
-					scan_stmt(pkg, src, s.else_stmt, out)
+					scan_stmt(pkg, src, s.else_stmt, out, file_imports)
 				}
 			}
 		case ^ast.Value_Decl:
 			if s.type == nil && len(s.values) == 1 && len(s.names) > 1 {
-				rets := symtab_infer_multi_rhs(pkg, nil, src, s.values[0], out)
+				rets := symtab_infer_multi_rhs(pkg, nil, src, s.values[0], out, file_imports)
 				for name_expr, idx in s.names {
 					id, ok := name_expr.derived_expr.(^ast.Ident)
 					if !ok || idx >= len(rets) do continue
@@ -1000,12 +1525,12 @@ symtab_scan_file_globals :: proc(pkg: ^Package_Symtab, file: ^ast.File, out: ^ma
 				}
 				if s.type != nil {
 					if _, is_pt := s.type.derived_expr.(^ast.Proc_Type); is_pt && !s.is_mutable do continue
-					ti := symtab_type_from_expr(pkg, src, s.type)
+					ti := symtab_type_from_expr(pkg, src, s.type, nil, file_imports)
 					if type_info_is_known(ti) {
 						out^[id.name] = ti
 					}
 				} else if idx < len(s.values) && s.values[idx] != nil {
-					ti := symtab_infer_expr(pkg, nil, src, s.values[idx], out)
+					ti := symtab_infer_expr(pkg, nil, src, s.values[idx], out, file_imports)
 					if type_info_is_known(ti) {
 						out^[id.name] = ti
 					}
@@ -1014,22 +1539,22 @@ symtab_scan_file_globals :: proc(pkg: ^Package_Symtab, file: ^ast.File, out: ^ma
 		}
 	}
 	for decl in file.decls {
-		scan_stmt(pkg, file.src, decl, out)
+		scan_stmt(pkg, file.src, decl, out, file_imports)
 	}
 }
 
 // Binds procedure parameters and named results into the current scope frame.
-scope_bind_proc_sig :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, pt: ^ast.Proc_Type) {
+scope_bind_proc_sig :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, pt: ^ast.Proc_Type, file_imports: ^map[string]string = nil) {
 	if pt == nil do return
-	bind_fl :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, fl: ^ast.Field_List) {
+	bind_fl :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, fl: ^ast.Field_List, file_imports: ^map[string]string) {
 		if fl == nil do return
 		for field in fl.list {
 			if field == nil do continue
 			ti: Type_Info
 			if field.type != nil {
-				ti = symtab_type_from_expr(pkg, src, field.type, ss)
+				ti = symtab_type_from_expr(pkg, src, field.type, ss, file_imports)
 			} else if field.default_value != nil {
-				ti = symtab_infer_expr(pkg, ss, src, field.default_value)
+				ti = symtab_infer_expr(pkg, ss, src, field.default_value, nil, file_imports)
 			}
 			if !type_info_is_known(ti) do continue
 			for name_expr in field.names {
@@ -1038,10 +1563,10 @@ scope_bind_proc_sig :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string,
 				}
 			}
 			if .Using in field.flags && len(ti.type_name) > 0 {
-				scope_bind_struct_using(pkg, ss, ti.type_name)
+				scope_bind_struct_using(pkg, ss, ti.type_name, ti.pkg_dir)
 			}
 		}
 	}
-	bind_fl(pkg, ss, src, pt.params)
-	bind_fl(pkg, ss, src, pt.results)
+	bind_fl(pkg, ss, src, pt.params, file_imports)
+	bind_fl(pkg, ss, src, pt.results, file_imports)
 }
