@@ -1,0 +1,57 @@
+module release
+
+// Linux-specific release packaging: strips symbols (unless `.Skip_Strip`),
+// sets 0755 executable permissions, and builds a reproducible owner-0 `.tar.gz`.
+
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "gt:toolbox"
+
+// Returns the release target platform for this host.
+current_platform :: proc "contextless" () -> Target_Platform {
+	return .Linux_X64
+}
+
+// No console launcher on Linux: the shell terminal is already the console.
+@(private)
+stage_launcher :: proc(arena: ^memory.Arena, o: Release_Options, stage: string) -> bool {
+	_ = arena
+	_ = o
+	_ = stage
+	return true
+}
+
+// Strips the staged binary (unless `.Skip_Strip`), marks it executable, and
+// creates `<dist>/<archive>` via `tar --owner=0 --group=0 --numeric-owner -czf`.
+@(private)
+pack_archive :: proc(
+	arena: ^memory.Arena,
+	o:     Release_Options,
+	dist:  string,
+	stage: string,
+	names: Package_Artifact_Names,
+) -> bool {
+	program, ok := path.join(arena, stage, names.executable)
+	if !ok do return false
+	if !(.Skip_Strip in o.flags) {
+		strip_cmd := [2]string{"strip", program}
+		if !toolbox.run(arena, strip_cmd[:]) do return false
+	}
+	mark_executable(program)
+	tar_cmd := [7]string{
+		"tar",
+		"--owner=0",
+		"--group=0",
+		"--numeric-owner",
+		"-czf",
+		string(names.archive),
+		names.folder,
+	}
+	return toolbox.run(arena, tar_cmd[:], toolbox.Run_Options{dir = dist})
+}
+
+@(private)
+mark_executable :: proc(file_path: string) {
+	_ = os.set_file_mode(file_path, 0o755)
+}

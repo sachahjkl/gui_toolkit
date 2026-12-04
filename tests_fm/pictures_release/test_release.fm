@@ -1,0 +1,402 @@
+module test_release
+
+// Comprehensive tests for `gt:release`:
+// - Strict SemVer parsing, comparison, bumping, and highest-tag selection
+// - Platform-aware tag, folder, executable, launcher, and archive naming (Linux + Windows)
+// - Release note extraction (`notes_text`, `notes`) and `commands` dispatch via `gt:toolbox`
+// - Ed25519 manifest signing and verification via `gt:signing` + `gt:update`
+// - Full `package_build` flow (archive, SHA-256, standalone binary, signed manifest, tamper rejection)
+// - Dry-run release flow (`ship_run` with `{.Dry_Run}` and CLI `--dry-run`)
+// - Atomic git `publish` flow including dirty-worktree guard and concurrent push race retry
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:changelog"
+import "gt:release"
+import "gt:signing"
+import "gt:toolbox"
+import "gt:update"
+
+@(private)
+make_temp_dir :: proc(arena: ^memory.Arena, tag: string) -> (dir_path: string, ok: bool) {
+	ns := os.monotonic_nanoseconds()
+	fargs := [2]format.Value{format.value(tag), format.value(ns)}
+	p, fok := format.format_arena(arena, "/tmp/gt_fm_rel_{}_{}", fargs[:])
+	if !fok do return "", false
+	if !os.make_directory_all(p) do return "", false
+	return p, true
+}
+
+// run: test_semver_and_naming() == 1
+test_semver_and_naming :: proc() -> int {
+	backing: [65536]u8
+	arena := memory.arena_make(backing[:])
+
+	// Strict SemVer parsing.
+	v1, e1 := release.version_parse("0.9.0")
+	v2, e2 := release.version_parse("0.10.0")
+	if e1 != .None || e2 != .None do return 10
+	if !release.version_newer(v1, v2) do return 11
+	if !release.semver_newer("0.9.0", "0.10.0") do return 12
+	if !release.semver_newer("0.1.9", "0.2.0") do return 13
+	if release.semver_newer("1.0.0", "1.0.0") do return 14
+	if release.semver_newer("1.2.0", "1.1.9") do return 15
+
+	_, e_lead := release.version_parse("1.02.0")
+	if e_lead != .Leading_Zero do return 16
+	_, e_two := release.version_parse("1.2")
+	if e_two != .Wrong_Part_Count do return 17
+	_, e_dig := release.version_parse("1.x.0")
+	if e_dig != .Invalid_Digit do return 18
+
+	vt, et := release.version_parse_tag("v2.3.4")
+	if et != .None || vt.major != 2 || vt.minor != 3 || vt.patch != 4 do return 19
+
+	// Version bumping and progression.
+	nv, ntext, ne := release.version_next(&arena, "0.247.0", "patch")
+	if ne != .None || ntext != "0.247.1" || nv.patch != 1 do return 20
+	_, ntext, ne = release.version_next(&arena, "0.247.3", "minor")
+	if ne != .None || ntext != "0.248.0" do return 21
+	_, ntext, ne = release.version_next(&arena, "0.247.3", "major")
+	if ne != .None || ntext != "1.0.0" do return 22
+	_, ntext, ne = release.version_next(&arena, "0.247.3", "v0.250.0")
+	if ne != .None || ntext != "0.250.0" do return 23
+	_, _, ne = release.version_next(&arena, "0.247.3", "0.247.3")
+	if ne != .Not_Newer do return 24
+	_, _, ne = release.version_next(&arena, "0.247.3", "next")
+	if ne != .Unknown_Bump do return 25
+	_, ntext, ne = release.version_next(&arena, "", "minor")
+	if ne != .None || ntext != "0.1.0" do return 26
+
+	tags := "v0.9.0\nv0.10.0\nv0.10.0-rc\nnot-a-tag\nv0.2.1\n"
+	if release.version_highest_text(&arena, tags) != "0.10.0" do return 27
+
+	// Platform-specific tag & archive naming (Linux and Windows).
+	ver := release.Version{major = 1, minor = 2, patch = 3}
+	ln, lok := release.artifact_names(&arena, "papier", ver, .Linux_X64)
+	if !lok do return 28
+	if ln.folder != "papier-1.2.3-linux-x64" do return 29
+	if ln.executable != "papier" do return 30
+	if string(ln.archive) != "papier-1.2.3-linux-x64.tar.gz" do return 31
+	if ln.sha256_file != "papier-1.2.3-linux-x64.tar.gz.sha256" do return 32
+	if string(ln.tag) != "v1.2.3" || ln.format != .Tar_Gz do return 33
+
+	wn, wok := release.artifact_names(&arena, "papier", ver, .Windows_X64)
+	if !wok do return 34
+	if wn.folder != "papier-1.2.3-windows-x64" do return 35
+	if wn.executable != "papier.exe" do return 36
+	if string(wn.archive) != "papier-1.2.3-windows-x64.zip" do return 37
+	if wn.sha256_file != "papier-1.2.3-windows-x64.zip.sha256" do return 38
+	if string(wn.tag) != "v1.2.3" || wn.format != .Zip do return 39
+
+	lp1, lpok1 := release.launcher_path_for(&arena, "build/papier.exe")
+	lp2, lpok2 := release.launcher_path_for(&arena, "build/papier")
+	if !lpok1 || lp1 != "build/papier.com" || !lpok2 || lp2 != "build/papier.com" do return 40
+
+	// Bare "CHANGELOG.md" resolves root to ".".
+	if release.changelog_options(&arena, release.Release_Options{project = toolbox.Project{changelog = "CHANGELOG.md"}}).root != "." do return 41
+	if release.changelog_options(&arena, release.Release_Options{project = toolbox.Project{changelog = "docs/CHANGELOG.md"}}).root != "docs" do return 42
+
+	return 1
+}
+
+// run: test_notes_signing_package_and_dry_run() == 1
+test_notes_signing_package_and_dry_run :: proc() -> int {
+	backing, ok_mem := os.memory_allocate(2 * 1024 * 1024)
+	if !ok_mem do return 10
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	root, ok_dir := make_temp_dir(&arena, "pkg")
+	if !ok_dir do return 11
+	defer _ = os.remove_tree(root)
+
+	// 1. Setup sample project files: CHANGELOG.md, ROADMAP.md, version.fm, README.txt, synthetic ELF binary.
+	cl_path, _ := path.join(&arena, root, "CHANGELOG.md")
+	rm_path, _ := path.join(&arena, root, "ROADMAP.md")
+	vf_path, _ := path.join(&arena, root, "version.fm")
+	doc_path, _ := path.join(&arena, root, "README.txt")
+	prog_path, _ := path.join(&arena, root, "sample")
+	dist_path, _ := path.join(&arena, root, "dist")
+
+	cl_text := "# Changelog\n\n## [1.2.3] - 2026-12-01 09:00\n\n### Added\n- **First release**: initial build.\n\n[1.2.3]: https://github.com/o/sample/releases/tag/v1.2.3\n"
+	rm_text := "# Roadmap\n\n## Now\n\n- **Next step.** Ship updates.\n\n## Next\n\n## Later\n"
+	vf_text := "module sample\nAPP_VERSION :: \"1.2.3\"\n"
+
+	if !os.write_entire_file(cl_path, transmute([]u8)cl_text) do return 12
+	if !os.write_entire_file(rm_path, transmute([]u8)rm_text) do return 13
+	if !os.write_entire_file(vf_path, transmute([]u8)vf_text) do return 14
+	if !os.write_entire_file(doc_path, transmute([]u8)string("Sample readme\n")) do return 15
+
+	// Synthetic ELF binary (starts with \x7fELF, >= 64 bytes; use small min_binary for fast test).
+	elf_buf: [256]u8
+	elf_buf[0] = 0x7F; elf_buf[1] = 'E'; elf_buf[2] = 'L'; elf_buf[3] = 'F'
+	for i in 4 ..< len(elf_buf) {
+		elf_buf[i] = u8((i * 13 + 7) & 0xFF)
+	}
+	if !os.write_entire_file(prog_path, elf_buf[:]) do return 16
+
+	// 2. Deterministic Ed25519 key pair via `gt:signing`.
+	raw_seed: [32]u8
+	for i in 0 ..< 32 {
+		raw_seed[i] = u8(i * 7 + 1)
+	}
+	seed_text, enc_s_err := signing.key_encode(&arena, raw_seed[:])
+	if enc_s_err != .None do return 17
+	pub_text, pub_err := signing.public_key_of(&arena, raw_seed[:])
+	if pub_err != .None do return 18
+
+	product := update.Product{
+		name         = "sample",
+		sign_context = "sample-update-v1\n",
+		public_key   = pub_text,
+		min_binary   = 64,
+	}
+
+	extra := [1]release.Extra_File{{source = doc_path, archive_name = "README.txt"}}
+	opts := release.Release_Options{
+		project = toolbox.Project{
+			name         = "sample",
+			root         = root,
+			repository   = "https://github.com/o/sample",
+			changelog    = cl_path,
+			version_file = vf_path,
+			version_line = "APP_VERSION :: ",
+			program      = prog_path,
+		},
+		dist           = dist_path,
+		files          = extra[:],
+		update         = product,
+		published_date = "2026-12-04",
+		flags          = {.Skip_Strip},
+	}
+
+	// 3. Release notes extraction & `commands` dispatch.
+	sec, nerr, _ := release.notes_text(&arena, opts, "v1.2.3")
+	if nerr != .None || !strings.contains(sec, "First release") do return 19
+	_, nerr_miss, _ := release.notes_text(&arena, opts, "9.9.9")
+	if nerr_miss != .Section_Not_Found do return 20
+
+	cmds := release.commands(&opts)
+	if cmds[0].name != "package" || cmds[1].name != "notes" || cmds[2].name != "ship" do return 21
+	a_notes_ok := [2]string{"notes", "1.2.3"}
+	if toolbox.dispatch(&arena, "sampletool", cmds[:], a_notes_ok[:]) != .Done do return 22
+	a_notes_bad := [1]string{"notes"}
+	if toolbox.dispatch(&arena, "sampletool", cmds[:], a_notes_bad[:]) != .Usage do return 23
+	a_ship_bad := [1]string{"ship"}
+	if toolbox.dispatch(&arena, "sampletool", cmds[:], a_ship_bad[:]) != .Usage do return 24
+
+	// 4. Packaging guards: version mismatch, missing signing key, invalid signing key.
+	res_mismatch := release.package_build(&arena, opts, "v9.9.9")
+	if res_mismatch.err != .Version_Mismatch do return 25
+
+	res_nokey := release.package_build(&arena, opts, "v1.2.3")
+	if res_nokey.err != .Missing_Signing_Key do return 26
+
+	bad_opts := opts
+	bad_opts.signing_key = "not-a-valid-key"
+	res_badkey := release.package_build(&arena, bad_opts, "v1.2.3")
+	if res_badkey.err != .Invalid_Signing_Key do return 27
+
+	// 5. Full signed package build + Ed25519 verification via `gt:signing` and `gt:update`.
+	signed_opts := opts
+	signed_opts.signing_key = seed_text
+	pkg := release.package_build(&arena, signed_opts, "v1.2.3")
+	if pkg.err != .None do return 28
+	if !os.path_exists(pkg.archive_path) || !os.path_exists(pkg.sha256_path) do return 29
+	if !os.path_exists(pkg.update_binary_path) || !os.path_exists(pkg.manifest_path) || !os.path_exists(pkg.signature_path) do return 30
+
+	// Verify archive SHA-256 matches `.sha256` file content.
+	sha_actual, sha_ok := toolbox.sha256_file(&arena, pkg.archive_path)
+	if !sha_ok || sha_actual != pkg.sha256_hex do return 31
+	sha_file_bytes, sf_ok := os.read_entire_file(&arena, pkg.sha256_path)
+	if !sf_ok || !strings.has_prefix(transmute(string)sha_file_bytes, sha_actual) do return 32
+
+	// Verify manifest + signature via `release.verify_update_manifest` and `update.check_binary`.
+	plat_str := release.platform_string(release.current_platform())
+	verified_m, verr, _ := release.verify_update_manifest(&arena, product, pkg.manifest_path, plat_str, "")
+	if verr != .None || verified_m.version != "1.2.3" || verified_m.published != "2026-12-04" do return 33
+
+	alone_bytes, ab_ok := os.read_entire_file(&arena, pkg.update_binary_path)
+	if !ab_ok || update.check_binary(verified_m, alone_bytes) != .None do return 34
+
+	// Tampering with manifest must fail Ed25519 signature verification!
+	tampered, t_ok := os.read_entire_file(&arena, pkg.manifest_path)
+	if !t_ok || len(tampered) < 10 do return 35
+	tampered_copy, tc_ok := memory.arena_allocate_bytes(&arena, len(tampered), 1)
+	if !tc_ok do return 36
+	_ = memory.bytes_copy(tampered_copy, tampered)
+	tampered_copy[len(tampered_copy) - 2] = 'X'
+	if !os.write_entire_file(pkg.manifest_path, tampered_copy) do return 37
+	_, tamper_err, _ := release.verify_update_manifest(&arena, product, pkg.manifest_path, plat_str, "")
+	if tamper_err != .Verify_Failed do return 38
+
+	// 6. Dry-run `ship` flow: refuses when no fragment exists, then previews cleanly when fragment added.
+	ship_empty := release.ship_run(&arena, opts, "minor", {.Dry_Run})
+	if ship_empty.err != .Nothing_To_Release do return 39
+
+	frag_path, fwhy := changelog.new_fragment(&arena, root, "Added", "fast-search", "**Fast search**: finds files immediately.")
+	if len(fwhy) > 0 || !os.path_exists(frag_path) do return 40
+
+	ship_dry := release.ship_run(&arena, opts, "minor", {.Dry_Run})
+	if ship_dry.err != .None || !ship_dry.dry_run do return 41
+	if ship_dry.version_text != "1.3.0" || string(ship_dry.tag) != "v1.3.0" do return 42
+	if !strings.contains(ship_dry.notes, "Fast search") do return 43
+
+	// Dry run MUST NOT mutate version.fm or delete the fragment!
+	if toolbox.project_version(&arena, opts.project) != "1.2.3" do return 44
+	if !os.path_exists(frag_path) do return 45
+
+	// Also exercise CLI `ship minor --dry-run` via `toolbox.dispatch` + `formula:command_line`.
+	a_ship_dry := [3]string{"ship", "minor", "--dry-run"}
+	if toolbox.dispatch(&arena, "sampletool", cmds[:], a_ship_dry[:]) != .Done do return 46
+
+	return 1
+}
+
+@(private)
+Race_State :: struct {
+	ours:   string,
+	other:  string,
+	writes: int,
+}
+
+@(private)
+git_in :: proc(arena: ^memory.Arena, dir: string, args: []string) -> bool {
+	cmd: [16]string
+	n := 0
+	cmd[n] = "git"; n += 1
+	cmd[n] = "-C"; n += 1
+	cmd[n] = dir; n += 1
+	cmd[n] = "-c"; n += 1
+	cmd[n] = "user.name=test"; n += 1
+	cmd[n] = "-c"; n += 1
+	cmd[n] = "user.email=test@example.invalid"; n += 1
+	for a in args {
+		if n >= len(cmd) do return false
+		cmd[n] = a
+		n += 1
+	}
+	return toolbox.run(arena, cmd[:n])
+}
+
+@(private)
+race_writer :: proc(arena: ^memory.Arena, version_text: string, user: rawptr) -> (paths: []string, subject: string, err: release.Release_Error, detail: string) {
+	r := (^Race_State)(user)
+	r.writes += 1
+	if r.writes == 1 {
+		// Simulate a concurrent session publishing v0.2.0 between our fetch and push!
+		v_other, _ := path.join(arena, r.other, "VERSION")
+		_ = os.write_entire_file(v_other, transmute([]u8)string("0.2.0\n"))
+		c_commit := [4]string{"commit", "-q", "-am", "0.2.0"}
+		c_tag := [5]string{"tag", "-a", "v0.2.0", "-m", "v0.2.0"}
+		c_push := [6]string{"push", "-q", "--atomic", "origin", "HEAD:refs/heads/master", "refs/tags/v0.2.0"}
+		_ = git_in(arena, r.other, c_commit[:])
+		_ = git_in(arena, r.other, c_tag[:])
+		_ = git_in(arena, r.other, c_push[:])
+	}
+	v_ours, _ := path.join(arena, r.ours, "VERSION")
+	fargs := [1]format.Value{format.value(version_text)}
+	content, _ := format.format_arena(arena, "{}\n", fargs[:])
+	_ = os.write_entire_file(v_ours, transmute([]u8)content)
+	out_paths, ok := memory.arena_allocate_slice(arena, string, 1)
+	if !ok do return nil, "", .IO_Failed, "arena exhausted"
+	out_paths[0] = "VERSION"
+	return out_paths, version_text, .None, ""
+}
+
+@(private)
+never_writer :: proc(arena: ^memory.Arena, version_text: string, user: rawptr) -> (paths: []string, subject: string, err: release.Release_Error, detail: string) {
+	_ = arena
+	_ = version_text
+	_ = user
+	return nil, "", .Checks_Failed, "never"
+}
+
+// run: test_publish_dirty_and_atomic_race() == 1
+test_publish_dirty_and_atomic_race :: proc() -> int {
+	backing, ok_mem := os.memory_allocate(2 * 1024 * 1024)
+	if !ok_mem do return 10
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	// 1. Dirty worktree must be refused immediately.
+	dirty_dir, ok_d := make_temp_dir(&arena, "dirty")
+	if !ok_d do return 11
+	defer _ = os.remove_tree(dirty_dir)
+
+	init_dirty := [5]string{"git", "init", "-q", "-b", "master"}
+	_ = init_dirty
+	init_dirty_cmd := [6]string{"git", "init", "-q", "-b", "master", dirty_dir}
+	if !toolbox.run(&arena, init_dirty_cmd[:]) do return 12
+	loose_p, _ := path.join(&arena, dirty_dir, "loose")
+	if !os.write_entire_file(loose_p, transmute([]u8)string("x")) do return 13
+
+	dirty_res := release.publish(&arena, release.Publish_Options{
+		dir   = dirty_dir,
+		asked = "patch",
+		write = never_writer,
+	})
+	if dirty_res.err != .Dirty_Worktree do return 14
+
+	// 2. Concurrent push race against a bare origin repo: retries and takes v0.3.0!
+	root, ok_r := make_temp_dir(&arena, "race")
+	if !ok_r do return 15
+	defer _ = os.remove_tree(root)
+
+	origin, _ := path.join(&arena, root, "origin.git")
+	seed, _ := path.join(&arena, root, "seed")
+	ours, _ := path.join(&arena, root, "ours")
+	theirs, _ := path.join(&arena, root, "theirs")
+
+	init_bare := [7]string{"git", "init", "-q", "--bare", "-b", "master", origin}
+	if !toolbox.run(&arena, init_bare[:]) do return 16
+
+	cl_seed := [5]string{"git", "clone", "-q", origin, seed}
+	if !toolbox.run(&arena, cl_seed[:]) do return 17
+
+	v_seed, _ := path.join(&arena, seed, "VERSION")
+	if !os.write_entire_file(v_seed, transmute([]u8)string("0.1.0\n")) do return 18
+
+	a_add := [2]string{"add", "-A"}
+	a_com := [4]string{"commit", "-q", "-m", "first"}
+	a_tag := [5]string{"tag", "-a", "v0.1.0", "-m", "v0.1.0"}
+	a_psh := [5]string{"push", "-q", "origin", "master", "v0.1.0"}
+	if !git_in(&arena, seed, a_add[:]) do return 19
+	if !git_in(&arena, seed, a_com[:]) do return 20
+	if !git_in(&arena, seed, a_tag[:]) do return 21
+	if !git_in(&arena, seed, a_psh[:]) do return 22
+
+	cl_ours := [5]string{"git", "clone", "-q", origin, ours}
+	cl_theirs := [5]string{"git", "clone", "-q", origin, theirs}
+	if !toolbox.run(&arena, cl_ours[:]) || !toolbox.run(&arena, cl_theirs[:]) do return 23
+
+	cfg_n := [3]string{"config", "user.name", "test"}
+	cfg_e := [3]string{"config", "user.email", "test@example.invalid"}
+	if !git_in(&arena, ours, cfg_n[:]) || !git_in(&arena, ours, cfg_e[:]) do return 24
+	if !git_in(&arena, theirs, cfg_n[:]) || !git_in(&arena, theirs, cfg_e[:]) do return 25
+
+	race := Race_State{ours = ours, other = theirs}
+	pub := release.publish(&arena, release.Publish_Options{
+		dir   = ours,
+		asked = "minor",
+		write = race_writer,
+		user  = &race,
+	})
+	if pub.err != .None do return 26
+	if pub.version_text != "0.3.0" || string(pub.tag) != "v0.3.0" do return 27
+	if race.writes != 2 || pub.attempts != 2 do return 28
+
+	tags_cmd := [5]string{"git", "-C", origin, "tag", "--list"}
+	tags_out, tc := toolbox.capture(&arena, tags_cmd[:])
+	if tc != 0 || release.version_highest_text(&arena, tags_out) != "0.3.0" do return 29
+
+	log_cmd := [6]string{"git", "-C", origin, "log", "--format=%s", "master"}
+	log_out, lc := toolbox.capture(&arena, log_cmd[:])
+	if lc != 0 || strings.trim_space(log_out) != "0.3.0\n0.2.0\nfirst" do return 30
+
+	return 1
+}

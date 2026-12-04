@@ -1,0 +1,294 @@
+module release
+
+// Version progression (`version_next`, `version_highest`) and atomic git
+// release publishing (`publish`) with optimistic retry when `origin/<branch>`
+// advances concurrently.
+
+import "formula:collections"
+import "formula:format"
+import "formula:memory"
+import "formula:strings"
+import "gt:toolbox"
+
+// Bit flags controlling `publish`.
+Publish_Flag :: enum u8 {
+	No_Push = 0, // stop after local annotated tag without pushing to origin
+}
+Publish_Flags :: bit_set[Publish_Flag; u8]
+
+// Callback invoked by `publish` to write release files for `version_text`.
+// Returns repo-relative paths to `git add`, commit subject, and error state.
+Publish_Writer :: #type proc(
+	arena:        ^memory.Arena,
+	version_text: string,
+	user:         rawptr,
+) -> (paths: []string, subject: string, err: Release_Error, detail: string)
+
+// Options for `publish`.
+Publish_Options :: struct {
+	dir:    string,         // checkout path ("" -> ".")
+	asked:  string,         // "patch", "minor", "major", or exact "x.y.z" / "vx.y.z"
+	floor:  string,         // source version floor when no higher git tag exists
+	write:  Publish_Writer, // writes files for the chosen version
+	user:   rawptr,
+	branch: string,         // branch on origin ("" -> "master")
+	flags:  Publish_Flags,
+	tries:  int,            // retry count on concurrent push race (<= 0 -> 3)
+}
+
+// Structured result of `publish`.
+Publish_Result :: struct {
+	err:          Release_Error,
+	version:      Version,
+	version_text: string,
+	tag:          Release_Tag,
+	attempts:     int,
+	detail:       string,
+}
+
+// Computes the next release version from `last` and `asked` ("patch", "minor",
+// "major", or an exact version strictly newer than `last`).
+version_next :: proc(
+	arena: ^memory.Arena,
+	last:  string,
+	asked: string,
+) -> (next: Version, text: string, err: Version_Error) {
+	wanted := strings.trim_prefix(strings.trim_space(asked), "v")
+	if len(wanted) == 0 do return Version{}, "", .Empty
+
+	base, base_err := version_parse(strings.trim_prefix(strings.trim_space(last), "v"))
+	has_last := base_err == .None
+	if !has_last do base = Version{0, 0, 0}
+
+	switch wanted {
+	case "patch":
+		v := version_bump(base, .Patch)
+		t, _ := version_format(arena, v)
+		return v, t, .None
+	case "minor":
+		v := version_bump(base, .Minor)
+		t, _ := version_format(arena, v)
+		return v, t, .None
+	case "major":
+		v := version_bump(base, .Major)
+		t, _ := version_format(arena, v)
+		return v, t, .None
+	}
+
+	exact, eerr := version_parse(wanted)
+	if eerr != .None {
+		return Version{}, "", .Unknown_Bump
+	}
+	if has_last && !version_newer(base, exact) {
+		return Version{}, "", .Not_Newer
+	}
+	t, _ := version_format(arena, exact)
+	return exact, t, .None
+}
+
+// Scans newline-separated `git tag --list` output and returns the highest valid
+// `v<x.y.z>` version (ignoring pre-release suffixes and non-version tags).
+version_highest :: proc "contextless" (tags: string) -> (best: Version, found: bool) {
+	pos := 0
+	for pos <= len(tags) {
+		end := pos
+		for end < len(tags) && tags[end] != '\n' do end += 1
+		line := strings.trim_space(tags[pos:end])
+		if strings.has_prefix(line, "v") {
+			v, verr := version_parse(line[1:])
+			if verr == .None {
+				if !found || version_newer(best, v) {
+					best = v
+					found = true
+				}
+			}
+		}
+		if end >= len(tags) do break
+		pos = end + 1
+	}
+	return best, found
+}
+
+// String helper returning the highest `x.y.z` in `tags`, or `""` if none.
+version_highest_text :: proc(arena: ^memory.Arena, tags: string) -> string {
+	best, found := version_highest(tags)
+	if !found do return ""
+	text, _ := version_format(arena, best)
+	return text
+}
+
+@(private)
+git_run :: proc(arena: ^memory.Arena, dir: string, args: []string) -> bool {
+	cmd := collections.array_make(arena, string)
+	_ = collections.array_append(&cmd, "git")
+	_ = collections.array_append(&cmd, "-C")
+	_ = collections.array_append(&cmd, dir if len(dir) > 0 else ".")
+	for a in args {
+		_ = collections.array_append(&cmd, a)
+	}
+	return toolbox.run(arena, collections.array_slice(&cmd))
+}
+
+@(private)
+git_capture :: proc(arena: ^memory.Arena, dir: string, args: []string) -> (out: string, ok: bool) {
+	cmd := collections.array_make(arena, string)
+	_ = collections.array_append(&cmd, "git")
+	_ = collections.array_append(&cmd, "-C")
+	_ = collections.array_append(&cmd, dir if len(dir) > 0 else ".")
+	for a in args {
+		_ = collections.array_append(&cmd, a)
+	}
+	stdout_text, _, exit_code, ran := toolbox.capture_full(arena, collections.array_slice(&cmd))
+	return stdout_text, ran && exit_code == 0
+}
+
+// Publishes a release atomically:
+// 1. Verifies the working tree is clean.
+// 2. Fetches `origin/<branch>` and tags; merges `origin/<branch>` into HEAD if needed.
+// 3. Picks the next version after max(highest tag, floor).
+// 4. Calls `p.write` to update release files; on failure resets HEAD.
+// 5. Commits, creates annotated tag `v<version>`, and pushes branch + tag with `--atomic`.
+// 6. On push race, removes the local tag, resets HEAD~1, and retries with the next number.
+publish :: proc(arena: ^memory.Arena, p: Publish_Options) -> Publish_Result {
+	res: Publish_Result
+	if p.write == nil {
+		res.err = .Invalid_Usage
+		res.detail = "publish writer callback is required"
+		return res
+	}
+
+	branch := p.branch if len(p.branch) > 0 else "master"
+	tries := p.tries if p.tries > 0 else 3
+
+	st_args := [2]string{"status", "--porcelain"}
+	st_out, st_ok := git_capture(arena, p.dir, st_args[:])
+	if !st_ok || len(strings.trim_space(st_out)) > 0 {
+		res.err = .Dirty_Worktree
+		res.detail = "the working tree is not clean"
+		return res
+	}
+
+	for attempt in 0 ..< tries {
+		res.attempts = attempt + 1
+
+		fetch_args := [5]string{"fetch", "-q", "--tags", "origin", branch}
+		if !git_run(arena, p.dir, fetch_args[:]) {
+			res.err = .Git_Failed
+			res.detail = "git fetch failed"
+			return res
+		}
+
+		uargs := [1]format.Value{format.value(branch)}
+		upstream, _ := format.format_arena(arena, "origin/{}", uargs[:])
+
+		anc_args := [4]string{"merge-base", "--is-ancestor", upstream, "HEAD"}
+		_, is_anc := git_capture(arena, p.dir, anc_args[:])
+		if !is_anc {
+			merge_args := [4]string{"merge", "-q", "--no-edit", upstream}
+			if !git_run(arena, p.dir, merge_args[:]) {
+				abort_args := [2]string{"merge", "--abort"}
+				_ = git_run(arena, p.dir, abort_args[:])
+				margs := [1]format.Value{format.value(upstream)}
+				msg, _ := format.format_arena(arena, "HEAD does not merge with {}: resolve that first", margs[:])
+				res.err = .Merge_Conflict
+				res.detail = msg
+				return res
+			}
+		}
+
+		tag_list_args := [3]string{"tag", "--list", "v*"}
+		tags_out, _ := git_capture(arena, p.dir, tag_list_args[:])
+		last := version_highest_text(arena, tags_out)
+		if len(last) == 0 || semver_newer(last, p.floor) {
+			last = p.floor
+		}
+
+		next_v, next_text, verr := version_next(arena, last, p.asked)
+		if verr != .None {
+			vargs := [2]format.Value{format.value(p.asked), format.value(last)}
+			msg, _ := format.format_arena(arena, "{} is not patch, minor, major or a version after {}", vargs[:])
+			res.err = .Invalid_Version
+			res.detail = msg
+			return res
+		}
+
+		paths, subject, werr, wdetail := p.write(arena, next_text, p.user)
+		if werr != .None {
+			reset_args := [4]string{"reset", "-q", "--hard", "HEAD"}
+			_ = git_run(arena, p.dir, reset_args[:])
+			res.err = werr
+			res.detail = wdetail
+			return res
+		}
+
+		add := collections.array_make(arena, string)
+		_ = collections.array_append(&add, "add")
+		_ = collections.array_append(&add, "-A")
+		_ = collections.array_append(&add, "--")
+		for item in paths {
+			_ = collections.array_append(&add, item)
+		}
+		if !git_run(arena, p.dir, collections.array_slice(&add)) {
+			res.err = .Git_Failed
+			res.detail = "git add failed"
+			return res
+		}
+
+		commit_args := [4]string{"commit", "-q", "-m", subject}
+		if !git_run(arena, p.dir, commit_args[:]) {
+			res.err = .Git_Failed
+			res.detail = "git commit failed"
+			return res
+		}
+
+		tag, _ := tag_for_version(arena, next_v)
+		tag_args := [5]string{"tag", "-a", string(tag), "-m", subject}
+		if !git_run(arena, p.dir, tag_args[:]) {
+			res.err = .Git_Failed
+			res.detail = "git tag failed"
+			return res
+		}
+
+		res.version = next_v
+		res.version_text = next_text
+		res.tag = tag
+
+		if .No_Push in p.flags {
+			res.err = .None
+			return res
+		}
+
+		bref_args := [1]format.Value{format.value(branch)}
+		branch_ref, _ := format.format_arena(arena, "HEAD:refs/heads/{}", bref_args[:])
+		tref_args := [1]format.Value{format.value(string(tag))}
+		tag_ref, _ := format.format_arena(arena, "refs/tags/{}", tref_args[:])
+
+		push_args := [6]string{"push", "-q", "--atomic", "origin", branch_ref, tag_ref}
+		if git_run(arena, p.dir, push_args[:]) {
+			res.err = .None
+			return res
+		}
+
+		// Origin moved concurrently: undo local tag + commit and retry with next number.
+		del_tag_args := [3]string{"tag", "-d", string(tag)}
+		_ = git_run(arena, p.dir, del_tag_args[:])
+		undo_args := [4]string{"reset", "-q", "--hard", "HEAD~1"}
+		_ = git_run(arena, p.dir, undo_args[:])
+
+		rargs := [4]format.Value{
+			format.value(branch),
+			format.value(next_text),
+			format.value(attempt + 1),
+			format.value(tries),
+		}
+		if line, ok := format.format_arena(arena, "release: origin/{} moved during {} (try {} of {}): retrying\n", rargs[:]); ok {
+			toolbox.write_stderr(line)
+		}
+	}
+
+	eargs := [1]format.Value{format.value(branch)}
+	msg, _ := format.format_arena(arena, "origin/{} kept moving: nothing was published", eargs[:])
+	res.err = .Race_Exhausted
+	res.detail = msg
+	return res
+}

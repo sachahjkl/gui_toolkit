@@ -1,0 +1,38 @@
+#+build !linux !windows
+module release
+
+// Fallback non-Linux / non-Windows release packaging helpers.
+
+import "formula:memory"
+import "gt:toolbox"
+
+current_platform :: proc "contextless" () -> Target_Platform {
+	return .Linux_X64
+}
+
+@(private)
+stage_launcher :: proc(arena: ^memory.Arena, o: Release_Options, stage: string) -> bool {
+	_ = arena
+	_ = o
+	_ = stage
+	return true
+}
+
+@(private)
+pack_archive :: proc(
+	arena: ^memory.Arena,
+	o:     Release_Options,
+	dist:  string,
+	stage: string,
+	names: Package_Artifact_Names,
+) -> bool {
+	_ = o
+	_ = stage
+	tar_cmd := [4]string{"tar", "-czf", string(names.archive), names.folder}
+	return toolbox.run(arena, tar_cmd[:], toolbox.Run_Options{dir = dist})
+}
+
+@(private)
+mark_executable :: proc(file_path: string) {
+	_ = file_path
+}

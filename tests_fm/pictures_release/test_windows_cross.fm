@@ -1,0 +1,58 @@
+module test_windows_cross
+
+// Cross-compilation verification entry point importing `gt:pictures` and
+// `gt:release` (plus their transitive dependencies) so `--target windows`
+// compiles both packages cleanly into PE32+ and `formula test` verifies it too.
+
+import "formula:memory"
+import "gt:base"
+import "gt:pictures"
+import "gt:release"
+import "gt:signing"
+import "gt:ui"
+
+// run: verify_cross_targets() == 1
+verify_cross_targets :: proc() -> int {
+	backing: [65536]u8
+	arena := memory.arena_make(backing[:])
+
+	// Exercise `gt:pictures` APIs.
+	if int(pictures.class_side(100.0, 2048)) != 128 do return 10
+	r := pictures.fit_rect(base.rect(0.0, 0.0, 200.0, 100.0), 100, 100, .Contain)
+	if r.width != 100.0 || r.height != 100.0 do return 11
+
+	c: pictures.Cache
+	if pictures.cache_init(&c) != .Ok do return 12
+	defer pictures.cache_destroy(&c)
+	rgba: [16]u8
+	rgba[0] = 255; rgba[3] = 255
+	p := pictures.insert_rgba(&c, pictures.Picture_Id(1), rgba[:], 2, 2, 64.0)
+	if p == nil || p.state != .Ready do return 13
+	ui_st: ui.State
+	ui.state_init(&ui_st, .Dark)
+	wr := pictures.draw_picture(&ui_st, base.rect(0.0, 0.0, 64.0, 64.0), p)
+	if wr.drawn != .Drawn_Image do return 14
+
+	// Exercise `gt:release` APIs (including platform-specific `current_platform`, `commands`, `signing`).
+	ver, verr := release.version_parse("1.2.3")
+	if verr != .None do return 15
+	names, nok := release.artifact_names(&arena, "sample", ver, release.current_platform())
+	if !nok || string(names.tag) != "v1.2.3" do return 16
+
+	seed, serr := signing.seed_decode("d3Jlbi1kZXYtbGljZW5zZS10ZXN0LXNlZWQtMDAwMSE")
+	if serr != .None do return 17
+	pub := signing.public_key_of_seed(seed)
+	sig := signing.sign(seed, transmute([]u8)string("release"))
+	if signing.verify(pub, transmute([]u8)string("release"), sig) != .None do return 18
+
+	opts := release.Release_Options{}
+	cmds := release.commands(&opts)
+	if cmds[0].name != "package" || cmds[1].name != "notes" || cmds[2].name != "ship" do return 19
+
+	return 1
+}
+
+main :: proc() -> int {
+	if verify_cross_targets() != 1 do return 1
+	return 0
+}
