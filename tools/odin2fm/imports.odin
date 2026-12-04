@@ -47,6 +47,7 @@ BUILTIN_IMPORT_MAPPINGS := [?]Import_Mapping{
 	{"core:bytes",           "formula:bytes",    "bytes"},
 	{"core:crypto",          "formula:crypto",   "crypto"},
 	{"core:image",           "formula:image",    "image"},
+	{"core:c",               "formula:c",        "c"},
 }
 
 import_path_default_alias :: proc(path: string) -> string {

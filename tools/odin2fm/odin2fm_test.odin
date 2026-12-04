@@ -489,10 +489,11 @@ work :: proc(s: ^State, sl: []int, bits: bit_set[Flag], allocator := context.all
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_ordered_remove(&a, 0)"))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_unordered_remove(&a, 0)"))
 	testing.expect(t, strings.contains(ops_out, `collections.map_alloc_delete_key(&m, "gone")`))
+	testing.expect(t, strings.contains(ops_out, `import "formula:memory"`))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_destroy(&a)"))
 	testing.expect(t, strings.contains(ops_out, "collections.map_alloc_destroy(&m)"))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_destroy(s.ptr_items)"))
-	testing.expect(t, strings.contains(ops_out, "delete(sl) // plain slice"))
+	testing.expect(t, strings.contains(ops_out, "memory.allocator_free_slice(context.allocator, sl) // plain slice"))
 	testing.expect(t, strings.contains(ops_out, "n := s.items.count + m.count + s.items.capacity + len(sl)"))
 	testing.expect(t, strings.contains(ops_out, "first_tag := s.items.data[0].tags.data[1]"))
 	testing.expect(t, strings.contains(ops_out, "view := collections.array_alloc_slice(&s.items)"))
@@ -505,10 +506,10 @@ work :: proc(s: ^State, sl: []int, bits: bit_set[Flag], allocator := context.all
 	testing.expect(t, strings.contains(ops_out, `if collections.map_alloc_has(&m, "k") && !collections.map_alloc_has(&m, "z")`))
 	testing.expect(t, strings.contains(ops_out, `if val, ok := collections.map_alloc_get(&m, "k"); ok`))
 	testing.expect(t, strings.contains(ops_out, `val, ok = collections.map_alloc_get(&m, "k")`))
-	testing.expect(t, strings.contains(ops_out, "math.floor_f64(1.5) + math.ceiling_f64(1.2) + math.round_f64(2.4) + math.truncate_f64(3.9)"))
-	testing.expect(t, strings.contains(ops_out, "math.square_root(4.0) + math.absolute(-2.0) + math.sin_f64(0.5) + math.cos_f64(0.5) + math.tan_f64(0.5)"))
-	testing.expect(t, strings.contains(ops_out, "math.atan_f64(0.5) + math.atan2_f64(1.0, 2.0) + math.asin_f64(0.2) + math.acos_f64(0.2)"))
-	testing.expect(t, strings.contains(ops_out, "math.pow_f64(2.0, 3.0) + math.exp_f64(1.0) + math.log_f64(2.0) + math.log2_f64(8.0) + math.log10_f64(100.0)"))
+	testing.expect(t, strings.contains(ops_out, "math.floor(1.5) + math.ceiling(1.2) + math.round(2.4) + math.truncate(3.9)"))
+	testing.expect(t, strings.contains(ops_out, "math.sqrt(4.0) + math.absolute(-2.0) + math.sin(0.5) + math.cos(0.5) + math.tan(0.5)"))
+	testing.expect(t, strings.contains(ops_out, "math.atan(0.5) + math.atan2(1.0, 2.0) + math.asin(0.2) + math.acos(0.2)"))
+	testing.expect(t, strings.contains(ops_out, "math.pow(2.0, 3.0) + math.exp(1.0) + math.log(2.0) + math.log2(8.0) + math.log10(100.0)"))
 	testing.expect(t, strings.contains(ops_out, "math.is_nan(w) || math.is_inf(w, 0)"))
 	testing.expect_value(t, stats.flagged_counts["temp_allocator"], 2)
 }
@@ -652,4 +653,298 @@ drain :: proc(raw: rawptr) {
 	testing.expect(t, strings.contains(out, "collections.array_alloc_clear(&h.items)"))
 	testing.expect(t, strings.contains(out, "_ = h.nodes.count"))
 	testing.expect_value(t, stats.flagged_counts["soa_dynamic_array"], 1)
+}
+
+@(test)
+test_wave2_alloc_builtins_and_resize :: proc(t: ^testing.T) {
+	src := `package alloc_wave2
+
+import "core:strings"
+
+Record :: struct {
+	label: string,
+	buf:   []u8,
+}
+
+work :: proc(title: string, alloc := context.allocator) {
+	sl1 := make([]u8, 16)
+	sl2 := make([]int, 32, alloc)
+	p1 := new(Record)
+	p2 := new(Record, alloc)
+	copy_str := strings.clone(title, alloc)
+
+	delete(sl1)
+	delete(sl2, alloc)
+	delete(title)
+	delete(copy_str, alloc)
+	delete(p1.label)
+	delete(p1.buf, alloc)
+	free(p1)
+	free(p2, alloc)
+
+	arr := make([dynamic]int)
+	resize(&arr, 10)
+	non_zero_resize(&arr, 20)
+	if resize(&arr, 30) != .None do return
+	defer resize(&arr, 0)
+	delete(arr)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect(t, strings.contains(out, `import "formula:collections"`))
+	testing.expect(t, strings.contains(out, `import "formula:memory"`))
+	testing.expect(t, strings.contains(out, "sl1 := memory.allocator_make_slice(context.allocator, u8, 16)"))
+	testing.expect(t, strings.contains(out, "sl2 := memory.allocator_make_slice(alloc, int, 32)"))
+	testing.expect(t, strings.contains(out, "p1 := memory.allocator_new(context.allocator, Record)"))
+	testing.expect(t, strings.contains(out, "p2 := memory.allocator_new(alloc, Record)"))
+	testing.expect(t, strings.contains(out, "memory.allocator_free_slice(context.allocator, sl1)"))
+	testing.expect(t, strings.contains(out, "memory.allocator_free_slice(alloc, sl2)"))
+	testing.expect(t, strings.contains(out, "memory.allocator_free_string(context.allocator, title)"))
+	testing.expect(t, strings.contains(out, "memory.allocator_free_string(alloc, copy_str)"))
+	testing.expect(t, strings.contains(out, "memory.allocator_free_string(context.allocator, p1.label)"))
+	testing.expect(t, strings.contains(out, "memory.allocator_free_slice(alloc, p1.buf)"))
+	testing.expect(t, strings.contains(out, "memory.allocator_free_ptr(context.allocator, p1)"))
+	testing.expect(t, strings.contains(out, "memory.allocator_free_ptr(alloc, p2)"))
+	testing.expect(t, strings.contains(out, "_ = collections.array_alloc_resize(&arr, 10)"))
+	testing.expect(t, strings.contains(out, "_ = collections.array_alloc_resize(&arr, 20)"))
+	testing.expect(t, strings.contains(out, "if collections.array_alloc_resize(&arr, 30) != .None do return"))
+	testing.expect(t, strings.contains(out, "defer _ = collections.array_alloc_resize(&arr, 0)"))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_destroy(&arr)"))
+}
+
+@(test)
+test_wave2_memory_alias_collision :: proc(t: ^testing.T) {
+	// Local parameter named `memory` must force fallback alias `fm_memory`.
+	src := `package mem_collide
+
+f :: proc(memory: int) {
+	_ = memory
+	sl := make([]u8, 4)
+	delete(sl)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect(t, strings.contains(out, `import fm_memory "formula:memory"`))
+	testing.expect(t, strings.contains(out, "sl := fm_memory.allocator_make_slice(context.allocator, u8, 4)"))
+	testing.expect(t, strings.contains(out, "fm_memory.allocator_free_slice(context.allocator, sl)"))
+}
+
+@(test)
+test_wave2_map_single_read_and_for_in :: proc(t: ^testing.T) {
+	src := `package map_wave2
+
+State :: struct {
+	counts: map[string]int,
+	nested: map[string]map[int]string,
+}
+
+first_proc :: proc(s: ^State, pm: ^map[string]int) -> int {
+	a := s.counts["alpha"]
+	b := pm["beta"] + pm^["gamma"]
+	s.counts["alpha"] = a + b
+	if v, ok := s.counts["alpha"]; ok {
+		_ = v
+	}
+
+	total := 0
+	for k, v in s.counts {
+		total += len(k) + v
+	}
+	for k in s.counts {
+		total += len(k)
+	}
+	for _, v in s.counts {
+		total += v
+	}
+	for k, _ in s.counts {
+		total += len(k)
+	}
+	for k1, inner in s.nested {
+		for k2, val in inner {
+			total += len(k1) + k2 + len(val)
+		}
+	}
+	for _, v in s.counts do total += v
+	if x := s.counts["alpha"] if total > 0 else 0; x > 0 {
+		total += auto_cast s.counts["alpha"]
+	}
+	seen := make(map[[2]i32]bool)
+	if ([2]i32{1, 2} not_in seen) {
+		total += 1
+	}
+	delete(seen)
+	return total
+}
+
+second_proc :: proc(s: ^State) -> int {
+	sum := 0
+	for _, v in s.counts {
+		sum += v
+	}
+	return sum
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect(t, strings.contains(out, `a := collections.map_alloc_get_or_zero(&s.counts, "alpha")`))
+	testing.expect(t, strings.contains(out, `b := collections.map_alloc_get_or_zero(pm, "beta") + collections.map_alloc_get_or_zero(pm, "gamma")`))
+	testing.expect(t, strings.contains(out, `collections.map_alloc_set(&s.counts, "alpha", a + b)`))
+	testing.expect(t, strings.contains(out, `if v, ok := collections.map_alloc_get(&s.counts, "alpha"); ok`))
+	testing.expect(t, strings.contains(out, "for _me0 in s.counts.entries { if _me0.state != .Occupied do continue; k := _me0.key; v := _me0.value;"))
+	testing.expect(t, strings.contains(out, "for _me1 in s.counts.entries { if _me1.state != .Occupied do continue; k := _me1.key;"))
+	testing.expect(t, strings.contains(out, "for _me2 in s.counts.entries { if _me2.state != .Occupied do continue; v := _me2.value;"))
+	testing.expect(t, strings.contains(out, "for _me3 in s.counts.entries { if _me3.state != .Occupied do continue; k := _me3.key;"))
+	testing.expect(t, strings.contains(out, "for _me4 in s.nested.entries { if _me4.state != .Occupied do continue; k1 := _me4.key; inner := _me4.value;"))
+	testing.expect(t, strings.contains(out, "for _me5 in inner.entries { if _me5.state != .Occupied do continue; k2 := _me5.key; val := _me5.value;"))
+	testing.expectf(t, strings.contains(out, "for _me6 in s.counts.entries { if _me6.state != .Occupied do continue; v := _me6.value; total += v }"), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, `if x := (collections.map_alloc_get_or_zero(&s.counts, "alpha") if total > 0 else 0); x > 0`))
+	testing.expect(t, strings.contains(out, `total += auto_cast(collections.map_alloc_get_or_zero(&s.counts, "alpha"))`))
+	testing.expect(t, strings.contains(out, `if (!collections.map_alloc_has(&seen, [2]i32{1, 2}))`))
+	// Counter resets per procedure so second_proc starts cleanly at _me0.
+	testing.expect_value(t, strings.count(out, "for _me0 in s.counts.entries"), 2)
+	testing.expect_value(t, stats.flagged_counts["map_single_index_read"], 0)
+	testing.expect_value(t, stats.flagged_counts["map_for_in"], 0)
+}
+
+@(test)
+test_wave2_strings_builder_and_clone :: proc(t: ^testing.T) {
+	src := `package str_wave2
+
+import "core:strings"
+
+Holder :: struct {
+	b: strings.Builder,
+}
+
+build :: proc(bp: ^strings.Builder, s: string, alloc := context.allocator) -> string {
+	b1 := strings.builder_make()
+	b2 := strings.builder_make(alloc)
+	b3 := strings.builder_make_len_cap(0, 64, alloc)
+	defer strings.builder_destroy(&b1)
+	defer strings.builder_destroy(&b2)
+	defer strings.builder_destroy(&b3)
+
+	strings.builder_reset(&b1)
+	strings.write_string(&b1, s)
+	strings.write_byte(&b1, '!')
+	strings.write_bytes(&b1, []u8{65, 66})
+	strings.write_rune(&b1, 'x')
+	strings.write_int(&b1, 42)
+	strings.write_uint(&b1, 7)
+
+	s1 := strings.to_string(b1)
+	s2 := strings.to_string(bp)
+	c1 := strings.clone(s1)
+	c2 := strings.clone(s2, alloc)
+	res, err := strings.clone(s, alloc)
+	res, err = strings.clone(s, alloc)
+	_ = err
+	delete(res, alloc)
+	return c1 if len(c1) > 0 else c2
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect(t, strings.contains(out, "b: strings.Allocator_Builder,"))
+	testing.expect(t, strings.contains(out, "bp: ^strings.Allocator_Builder"))
+	testing.expect(t, strings.contains(out, "b1 := strings.allocator_builder_make(context.allocator)"))
+	testing.expect(t, strings.contains(out, "b2 := strings.allocator_builder_make(alloc)"))
+	testing.expect(t, strings.contains(out, "b3 := strings.allocator_builder_make(alloc, 64)"))
+	testing.expect(t, strings.contains(out, "defer strings.allocator_builder_destroy(&b1)"))
+	testing.expect(t, strings.contains(out, "strings.allocator_builder_clear(&b1)"))
+	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_string(&b1, s)"))
+	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_byte(&b1, '!')"))
+	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_bytes(&b1, []u8{65, 66})"))
+	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_rune(&b1, 'x')"))
+	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_int(&b1, i64(42))"))
+	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_uint(&b1, u64(7))"))
+	testing.expect(t, strings.contains(out, "s1 := strings.allocator_builder_to_string(&b1)"))
+	testing.expect(t, strings.contains(out, "s2 := strings.allocator_builder_to_string(bp)"))
+	testing.expect(t, strings.contains(out, "c1 := strings.clone_or_empty(context.allocator, s1)"))
+	testing.expect(t, strings.contains(out, "c2 := strings.clone_or_empty(alloc, s2)"))
+	testing.expect(t, strings.contains(out, "res, err := strings.clone(alloc, s)"))
+	testing.expect(t, strings.contains(out, "res, err = strings.clone(alloc, s)"))
+	testing.expect(t, strings.contains(out, "memory.allocator_free_string(alloc, res)"))
+}
+
+@(test)
+test_wave2_stdlib_lowering :: proc(t: ^testing.T) {
+	src := `package stdlib_wave2
+
+import "base:intrinsics"
+import "base:runtime"
+import "core:c"
+import "core:math"
+import "core:time"
+
+run :: proc(loc: runtime.Source_Code_Location, x: u16, xf: f32, xd: f64) -> (u16, f32, f64) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_ = loc
+	_ = c.int(1)
+	h := runtime.heap_allocator()
+	_ = h
+	t0 := time.tick_now()
+	t1 := time.tick_now()
+	_ = time.tick_since(t0)
+	_ = time.tick_diff(t0, t1)
+	rev := intrinsics.reverse_bits(x)
+	rf := math.floor(xf) + math.ceil(xf) + math.trunc(xf) + math.sqrt(xf) + math.ln(xf)
+	rd := math.floor(xd) + math.ceil(xd) + math.trunc(xd) + math.sqrt(xd) + math.ln(xd)
+	return rev, rf, rd
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect(t, strings.contains(out, `import "formula:c"`))
+	testing.expect(t, strings.contains(out, `import "formula:os"`))
+	testing.expect(t, strings.contains(out, "loc: Source_Place"))
+	testing.expect(t, strings.contains(out, "/* temp_guard */"))
+	testing.expect(t, strings.contains(out, "h := os.heap_allocator()"))
+	testing.expect(t, strings.contains(out, "t0 := os.tick_now()"))
+	testing.expect(t, strings.contains(out, "_ = os.tick_since(t0)"))
+	testing.expect(t, strings.contains(out, "_ = os.tick_diff(t0, t1)"))
+	testing.expect(t, strings.contains(out, "rev := math.bit_reverse(x)"))
+	testing.expect(t, strings.contains(out, "rf := math.floor(xf) + math.ceiling(xf) + math.truncate(xf) + math.sqrt(xf) + math.log(xf)"))
+	testing.expect(t, strings.contains(out, "rd := math.floor(xd) + math.ceiling(xd) + math.truncate(xd) + math.sqrt(xd) + math.log(xd)"))
+
+	// Separate test for os.exit -> os.exit_process and auto-import math without core:math.
+	src2 := `package exit_and_bits
+
+import "base:intrinsics"
+import "core:os"
+
+die :: proc(x: u32) {
+	_ = intrinsics.reverse_bits(x)
+	os.exit(1)
+}
+`
+	out2, stats2, ok2 := run_translate(src2)
+	defer delete(out2)
+	defer stats_destroy(&stats2)
+
+	testing.expect(t, ok2)
+	testing.expect(t, strings.contains(out2, `import "formula:math"`))
+	testing.expect(t, strings.contains(out2, "math.bit_reverse(x)"))
+	testing.expect(t, strings.contains(out2, "os.exit_process(1)"))
 }

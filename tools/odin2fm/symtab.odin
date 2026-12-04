@@ -9,6 +9,7 @@ Container_Kind :: enum u8 {
 	Map,
 	Slice,
 	Fixed_Array,
+	String,
 }
 
 Type_Info :: struct {
@@ -220,12 +221,20 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 		}
 
 	case ^ast.Ident:
+		if e.name == "string" {
+			return Type_Info{kind = .String, type_name = "string"}
+		}
 		ti := Type_Info{type_name = e.name}
 		return symtab_resolve_alias(pkg, ti)
 
 	case ^ast.Selector_Expr:
-		if e.field != nil && e.field.name == "Allocator" {
-			return Type_Info{type_name = "Allocator"}
+		if e.field != nil {
+			if e.field.name == "Allocator" {
+				return Type_Info{type_name = "Allocator"}
+			}
+			if e.field.name == "Builder" || e.field.name == "Allocator_Builder" {
+				return Type_Info{type_name = "strings.Builder"}
+			}
 		}
 		return {}
 
@@ -258,11 +267,45 @@ symtab_map_kv_types :: proc(pkg: ^Package_Symtab, ti: Type_Info) -> (key_ti, val
 	return key_ti, val_ti
 }
 
+@(private = "file")
+is_known_string_returning_call :: proc(pkg_expr: ^ast.Expr, field_name: string) -> bool {
+	switch field_name {
+	case "clone", "clone_or_empty", "to_string", "allocator_builder_to_string",
+	     "concatenate", "to_lower", "to_upper", "trim", "trim_space",
+	     "trim_prefix", "trim_suffix", "trim_left", "trim_right",
+	     "trim_left_space", "trim_right_space", "repeat", "replace", "replace_all",
+	     "scrub", "aprintf", "tprintf", "aprint", "tprint", "aprintln", "tprintln",
+	     "sbprintf", "runes_to_string", "rune_to_string", "itoa", "ftoa":
+		return true
+	}
+	if id, ok := pkg_expr.derived_expr.(^ast.Ident); ok {
+		switch id.name {
+		case "filepath", "path":
+			switch field_name {
+			case "join", "clean", "dir", "base", "ext", "rel", "abs", "short_stem", "stem":
+				return true
+			}
+		case "strings", "str":
+			switch field_name {
+			case "join", "cut", "substr", "substring":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, expr: ^ast.Expr) -> Type_Info {
 	if expr == nil do return {}
 	#partial switch e in expr.derived_expr {
 	case ^ast.Paren_Expr:
 		return symtab_infer_expr(pkg, ss, src, e.expr)
+
+	case ^ast.Basic_Lit:
+		if e.tok.kind == .String {
+			return Type_Info{kind = .String, type_name = "string"}
+		}
+		return {}
 
 	case ^ast.Ident:
 		if ti, ok := scope_lookup(ss, e.name); ok {
@@ -310,12 +353,15 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 		case .Map:
 			_, val_ti := symtab_map_kv_types(pkg, base_ti)
 			return val_ti
-		case .Other:
+		case .String, .Other:
 			return {}
 		}
 
 	case ^ast.Slice_Expr:
 		base_ti := symtab_infer_expr(pkg, ss, src, e.expr)
+		if base_ti.kind == .String {
+			return Type_Info{kind = .String, type_name = "string"}
+		}
 		if base_ti.elem_expr != nil {
 			return Type_Info{
 				kind       = .Slice,
@@ -350,6 +396,9 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 
 	case ^ast.Call_Expr:
 		if id, ok := e.expr.derived_expr.(^ast.Ident); ok {
+			if id.name == "string" {
+				return Type_Info{kind = .String, type_name = "string"}
+			}
 			if id.name == "make" && len(e.args) >= 1 {
 				return symtab_type_from_expr(pkg, src, e.args[0])
 			}
@@ -373,6 +422,13 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 			// Parenthesized pointer/type conversion such as `(^Log)(data)`.
 			return symtab_type_from_expr(pkg, src, pe.expr)
 		} else if se, sok := e.expr.derived_expr.(^ast.Selector_Expr); sok && se.field != nil {
+			switch se.field.name {
+			case "builder_make", "builder_make_none", "builder_make_len", "builder_make_len_cap", "allocator_builder_make":
+				return Type_Info{type_name = "strings.Builder"}
+			}
+			if is_known_string_returning_call(se.expr, se.field.name) {
+				return Type_Info{kind = .String, type_name = "string"}
+			}
 			if strings.contains(se.field.name, "allocator") {
 				return Type_Info{type_name = "Allocator"}
 			}
