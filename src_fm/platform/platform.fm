@@ -1,0 +1,147 @@
+module platform
+
+// Unified windowing and input event layer with three backends:
+// - Headless: zero OS windows, deterministic synthetic clock, synthetic event
+//   injection for automated GUI testing and benchmarking.
+// - X11 (`x11_linux.fm`): raw AF_UNIX X11 client over `formula:linux` (zero Xlib/libc).
+// - Win32 (`win32_windows.fm`): native `user32.dll`/`gdi32.dll` over `formula:windows`.
+
+import "formula:os"
+import "gt:base"
+
+Window_Backend :: enum u8 {
+	Headless = 0,
+	X11      = 1,
+	Win32    = 2,
+}
+
+Window_Config :: struct {
+	title:    string,
+	width:    int,
+	height:   int,
+	headless: bool, // when true, never touches X11/Win32 or opens any window
+}
+
+Window :: struct {
+	backend:    Window_Backend,
+	width:      int,
+	height:     int,
+	closed:     bool,
+	visible:    bool,
+	dark_title: bool,
+	clock_ns:   i64,
+	events:     base.Event_Ring,
+	native:     Backend_State,
+}
+
+// Opens a window. When `cfg.headless` is true, stays strictly in memory with
+// zero OS window creation. Otherwise opens the host OS backend (X11 or Win32).
+window_open :: proc(win: ^Window, cfg: Window_Config) -> bool {
+	if win == nil do return false
+	w := cfg.width
+	h := cfg.height
+	if w <= 0 do w = 640
+	if h <= 0 do h = 400
+	win^ = Window{
+		backend  = .Headless,
+		width    = w,
+		height   = h,
+		closed   = false,
+		visible  = false,
+		clock_ns = 0,
+	}
+	base.event_ring_clear(&win.events)
+
+	if cfg.headless {
+		return true
+	}
+
+	if native_window_open(win, cfg.title, w, h) {
+		win.backend = NATIVE_BACKEND
+		return true
+	}
+	return false
+}
+
+window_close :: proc(win: ^Window) {
+	if win == nil do return
+	if win.backend != .Headless {
+		native_window_close(win)
+	}
+	win.closed = true
+}
+
+window_show :: proc(win: ^Window) {
+	if win == nil || win.closed do return
+	win.visible = true
+	if win.backend != .Headless {
+		native_window_show(win)
+	}
+}
+
+window_is_closed :: proc "contextless" (win: ^Window) -> bool {
+	if win == nil do return true
+	return win.closed
+}
+
+window_size :: proc "contextless" (win: ^Window) -> base.Vec2 {
+	if win == nil do return base.Vec2{}
+	return base.Vec2{x = f32(win.width), y = f32(win.height)}
+}
+
+window_set_dark_title :: proc "contextless" (win: ^Window, dark: bool) {
+	if win == nil do return
+	win.dark_title = dark
+}
+
+dark_mode_preferred :: proc "contextless" () -> bool {
+	return true
+}
+
+// Injects a synthetic input event into `win`'s ring (used by headless tests).
+window_inject_event :: proc "contextless" (win: ^Window, event: base.Input_Event) -> bool {
+	if win == nil do return false
+	if event.kind == .Close {
+		win.closed = true
+	} else if event.kind == .Resize && event.width > 0 && event.height > 0 {
+		win.width = event.width
+		win.height = event.height
+	}
+	return base.event_ring_push(&win.events, event)
+}
+
+// Advances the deterministic headless frame clock by `delta_ns` nanoseconds.
+window_advance_clock :: proc "contextless" (win: ^Window, delta_ns: i64) {
+	if win == nil || delta_ns <= 0 do return
+	win.clock_ns += delta_ns
+}
+
+// Returns monotonic time in nanoseconds (synthetic clock when headless, OS clock otherwise).
+window_time_ns :: proc(win: ^Window) -> i64 {
+	if win == nil do return 0
+	if win.backend == .Headless do return win.clock_ns
+	t := os.monotonic_nanoseconds()
+	if t < 0 do return win.clock_ns
+	return t
+}
+
+// Polls pending OS events into `win.events` without blocking.
+window_poll_events :: proc(win: ^Window) {
+	if win == nil || win.closed || win.backend == .Headless do return
+	native_window_poll(win, 0)
+}
+
+// Waits up to `timeout_ms` milliseconds for an OS event (no-op in headless mode).
+window_wait_events :: proc(win: ^Window, timeout_ms: int) {
+	if win == nil || win.closed || win.backend == .Headless do return
+	native_window_wait(win, timeout_ms)
+}
+
+// Presents a 0x00RRGGBB (little-endian BGRA8) framebuffer to the window.
+window_present :: proc(win: ^Window, pixels: []u32, width: int, height: int) -> bool {
+	if win == nil || win.closed do return false
+	if win.backend == .Headless {
+		return width > 0 && height > 0 && len(pixels) >= width * height
+	}
+	return native_window_present(win, pixels, width, height)
+}

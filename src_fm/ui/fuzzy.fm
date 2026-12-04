@@ -1,0 +1,242 @@
+module ui
+
+// Fuzzy substring matcher (`fuzzy_score`) and storage-independent Frecency
+// model (`Frecency`, W=1024, D=5, L=32768, capacity=64, bonus 0..8 strictly
+// below every structural fuzzy bonus). Mirrors `src/md/features/fuzzy-frecency.md`.
+
+import "formula:hash"
+
+FUZZY_SCORE_CHAR        :: 10
+FUZZY_SCORE_ADJACENT    :: 15
+FUZZY_SCORE_CAMEL_START :: 12
+FUZZY_SCORE_WORD_START  :: 18
+FUZZY_SCORE_TEXT_START  :: 24
+FUZZY_PENALTY_GAP       :: 1
+
+FRECENCY_CAPACITY       :: 64
+FRECENCY_USE_WEIGHT     :: u32(1024)
+FRECENCY_DECAY_SHIFT    :: uint(5)
+FRECENCY_SCORE_LIMIT    :: u32(32768) // 1024 << 5
+FRECENCY_NAMES_PER_USE  :: 16
+FRECENCY_BONUS_SHIFT    :: uint(7)
+FRECENCY_BONUS_LIMIT    :: 8
+
+#assert(FRECENCY_BONUS_LIMIT < FUZZY_SCORE_CHAR)
+#assert(FRECENCY_BONUS_LIMIT < FUZZY_SCORE_CAMEL_START)
+#assert(FRECENCY_BONUS_LIMIT < FUZZY_SCORE_WORD_START)
+#assert(FRECENCY_BONUS_LIMIT < FUZZY_SCORE_TEXT_START)
+#assert(FRECENCY_BONUS_LIMIT < FUZZY_SCORE_ADJACENT)
+
+@(private)
+ascii_lower_byte :: proc "contextless" (b: u8) -> u8 {
+	if b >= 'A' && b <= 'Z' do return b + 32
+	return b
+}
+
+@(private)
+is_word_sep :: proc "contextless" (b: u8) -> bool {
+	return b == ' ' || b == '_' || b == '-' || b == '/' || b == '.' || b == ':'
+}
+
+// Scores `needle` as an ordered subsequence inside `haystack` (ASCII case-insensitive).
+// Empty needle matches every haystack with score 0.
+fuzzy_score :: proc "contextless" (needle: string, haystack: string) -> (score: int, matched: bool) {
+	nb := transmute([]u8)needle
+	hb := transmute([]u8)haystack
+	if len(nb) == 0 do return 0, true
+	if len(hb) == 0 || len(nb) > len(hb) do return 0, false
+
+	total := 0
+	h_idx := 0
+	prev_match := -2
+
+	for n_idx in 0 ..< len(nb) {
+		target := ascii_lower_byte(nb[n_idx])
+		best_pos := -1
+		best_bonus := -100000
+
+		for pos := h_idx; pos < len(hb); pos += 1 {
+			if ascii_lower_byte(hb[pos]) != target do continue
+			bonus := FUZZY_SCORE_CHAR
+			if pos == 0 {
+				bonus += FUZZY_SCORE_TEXT_START
+			} else if is_word_sep(hb[pos - 1]) {
+				bonus += FUZZY_SCORE_WORD_START
+			} else if hb[pos] >= 'A' && hb[pos] <= 'Z' && hb[pos - 1] >= 'a' && hb[pos - 1] <= 'z' {
+				bonus += FUZZY_SCORE_CAMEL_START
+			}
+			if pos == prev_match + 1 {
+				bonus += FUZZY_SCORE_ADJACENT
+			} else if prev_match >= 0 {
+				gap := pos - prev_match - 1
+				if gap > 8 do gap = 8
+				bonus -= gap * FUZZY_PENALTY_GAP
+			}
+			if best_pos < 0 || bonus > best_bonus {
+				best_pos = pos
+				best_bonus = bonus
+			}
+			// Accept an immediately adjacent or word-start hit right away for speed.
+			if pos == prev_match + 1 || pos == 0 || (pos > 0 && is_word_sep(hb[pos - 1])) {
+				break
+			}
+		}
+
+		if best_pos < 0 do return 0, false
+		total += best_bonus
+		prev_match = best_pos
+		h_idx = best_pos + 1
+	}
+
+	// Slight preference for shorter exact candidates on tie.
+	excess := len(hb) - len(nb)
+	if excess > 32 do excess = 32
+	total -= excess / 4
+	return total, true
+}
+
+// ============================================================================
+// Frecency Table
+// ============================================================================
+
+Frecency_Entry :: struct {
+	key:   u64,
+	score: u32,
+}
+
+Frecency :: struct {
+	entries: [FRECENCY_CAPACITY]Frecency_Entry,
+	count:   int,
+}
+
+frecency_key :: proc "contextless" (name: string) -> u64 {
+	h := hash.fnv1a_64_string(name)
+	if h == 0 do return 1
+	return h
+}
+
+@(private)
+frecency_find :: proc "contextless" (table: ^Frecency, key: u64) -> (place: int, found: bool) {
+	count := table.count
+	if count < 0 do count = 0
+	if count > FRECENCY_CAPACITY do count = FRECENCY_CAPACITY
+	low := 0
+	high := count
+	for low < high {
+		mid := (low + high) >> 1
+		if table.entries[mid].key < key {
+			low = mid + 1
+		} else {
+			high = mid
+		}
+	}
+	return low, low < count && table.entries[low].key == key
+}
+
+frecency_score :: proc "contextless" (table: ^Frecency, name: string) -> u32 {
+	if table == nil || len(name) == 0 do return 0
+	place, found := frecency_find(table, frecency_key(name))
+	if !found do return 0
+	return table.entries[place].score
+}
+
+@(private)
+bit_length_u32 :: proc "contextless" (v: u32) -> int {
+	n := 0
+	x := v
+	for x > 0 {
+		n += 1
+		x >>= 1
+	}
+	return n
+}
+
+// Ranking bonus in 0..8, strictly below every structural fuzzy_score bonus.
+frecency_bonus :: proc "contextless" (table: ^Frecency, name: string) -> int {
+	if table == nil || table.count <= 0 do return 0
+	scaled := frecency_score(table, name) >> FRECENCY_BONUS_SHIFT
+	if scaled == 0 do return 0
+	bits := bit_length_u32(scaled)
+	if bits > FRECENCY_BONUS_LIMIT do return FRECENCY_BONUS_LIMIT
+	return bits
+}
+
+@(private)
+frecency_add_key :: proc "contextless" (table: ^Frecency, key: u64, batch: []u64) {
+	place, found := frecency_find(table, key)
+	if found {
+		next := table.entries[place].score + FRECENCY_USE_WEIGHT
+		if next >= FRECENCY_SCORE_LIMIT do next = FRECENCY_SCORE_LIMIT - 1
+		table.entries[place].score = next
+		return
+	}
+	if table.count >= FRECENCY_CAPACITY {
+		lowest_idx := -1
+		for i in 0 ..< table.count {
+			in_batch := false
+			for b in batch {
+				if b == table.entries[i].key {
+					in_batch = true
+					break
+				}
+			}
+			if in_batch do continue
+			if lowest_idx < 0 || table.entries[i].score < table.entries[lowest_idx].score {
+				lowest_idx = i
+			}
+		}
+		if lowest_idx < 0 do return
+		for i := lowest_idx; i + 1 < table.count; i += 1 {
+			table.entries[i] = table.entries[i + 1]
+		}
+		table.count -= 1
+		place, _ = frecency_find(table, key)
+	}
+	for i := table.count; i > place; i -= 1 {
+		table.entries[i] = table.entries[i - 1]
+	}
+	table.entries[place] = Frecency_Entry{key = key, score = FRECENCY_USE_WEIGHT}
+	table.count += 1
+}
+
+// Decays all kept scores by ceil(score / 32) and boosts up to 16 distinct names by W=1024.
+frecency_note_use :: proc "contextless" (table: ^Frecency, names: []string) {
+	if table == nil do return
+	keys: [FRECENCY_NAMES_PER_USE]u64
+	key_count := 0
+	for name in names {
+		if key_count >= FRECENCY_NAMES_PER_USE do break
+		if len(name) == 0 do continue
+		k := frecency_key(name)
+		dup := false
+		for i in 0 ..< key_count {
+			if keys[i] == k {
+				dup = true
+				break
+			}
+		}
+		if dup do continue
+		keys[key_count] = k
+		key_count += 1
+	}
+
+	count := table.count
+	if count > FRECENCY_CAPACITY do count = FRECENCY_CAPACITY
+	kept := 0
+	for i in 0 ..< count {
+		e := table.entries[i]
+		if e.score >= FRECENCY_SCORE_LIMIT do e.score = FRECENCY_SCORE_LIMIT - 1
+		decay := (e.score + (u32(1) << FRECENCY_DECAY_SHIFT) - 1) >> FRECENCY_DECAY_SHIFT
+		if e.score > decay {
+			e.score -= decay
+			if e.key != 0 {
+				table.entries[kept] = e
+				kept += 1
+			}
+		}
+	}
+	table.count = kept
+	for i in 0 ..< key_count {
+		frecency_add_key(table, keys[i], keys[:key_count])
+	}
+}

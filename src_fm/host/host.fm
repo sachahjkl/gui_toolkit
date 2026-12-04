@@ -1,0 +1,319 @@
+module host
+
+// Application host lifecycle (`Shared`, `Host`, `host_open`, `host_close`,
+// `host_frame`, `hosts_wait`) mirroring `examples/hello/main.odin` with zero
+// global UI state. Large framebuffers, draw command lists, and glyph atlases
+// live in heap/arena memory rather than on the call stack.
+
+import "formula:memory"
+import "formula:os"
+import "gt:base"
+import "gt:font"
+import "gt:platform"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+Vec2 :: base.Vec2
+
+HOST_DEFAULT_DRAW_COMMANDS :: 8192
+HOST_DEFAULT_TEXT_BYTES    :: 65536
+HOST_FONT_SCRATCH_BYTES    :: 65536
+
+Build_Proc :: #type proc(h: ^Host, size: Vec2)
+
+Window_Options :: struct {
+	title:    string,
+	size:     Vec2,
+	headless: bool,
+	preset:   ui.Theme_Preset,
+}
+
+Shared :: struct {
+	initialized:   bool,
+	owns_memory:   bool,
+	backing:       []u8,
+	theme:         ui.Theme,
+	font_sys:      ^font.Font_System,
+	pool:          ^tasks.Task_Pool,
+	pool_started:  bool,
+}
+
+Host :: struct {
+	shared:          ^Shared,
+	win:             platform.Window,
+	state:           ^ui.State,
+	draw_list:       render.Draw_List,
+	fb:              render.Framebuffer,
+	background:      base.Color,
+	build:           Build_Proc,
+	user:            rawptr,
+	last_time_ns:    i64,
+	frames_rendered: int,
+	last_checksum:   u64,
+
+	owns_memory:     bool,
+	backing:         []u8,
+	fb_backing:      []u8,
+	fb_capacity_px:  int,
+}
+
+@(private)
+shared_backing_bytes :: proc "contextless" () -> int {
+	return size_of(font.Font_System) +
+		size_of(tasks.Task_Pool) +
+		font.ATLAS_DEFAULT_WIDTH * font.ATLAS_DEFAULT_HEIGHT +
+		HOST_FONT_SCRATCH_BYTES +
+		256
+}
+
+// Initializes `shared` inside a caller-provided arena (zero OS calls).
+shared_init_arena :: proc "contextless" (shared: ^Shared, arena: ^memory.Arena, preset: ui.Theme_Preset = .Dark) -> bool {
+	if shared == nil || arena == nil do return false
+	if shared.initialized do return true
+
+	fs, fs_ok := memory.arena_allocate(arena, font.Font_System)
+	pool, pool_ok := memory.arena_allocate(arena, tasks.Task_Pool)
+	atlas, atlas_ok := memory.arena_allocate_bytes(arena, font.ATLAS_DEFAULT_WIDTH * font.ATLAS_DEFAULT_HEIGHT, 16)
+	scratch, scr_ok := memory.arena_allocate_bytes(arena, HOST_FONT_SCRATCH_BYTES, 16)
+	if !fs_ok || !pool_ok || !atlas_ok || !scr_ok do return false
+
+	if !font.font_init(fs, atlas, font.ATLAS_DEFAULT_WIDTH, font.ATLAS_DEFAULT_HEIGHT, scratch) do return false
+	shared^ = Shared{
+		initialized = true,
+		owns_memory = false,
+		theme       = ui.theme_preset(preset),
+		font_sys    = fs,
+		pool        = pool,
+	}
+	return true
+}
+
+// Initializes `shared` using OS virtual memory. Called lazily by `host_open`.
+shared_init :: proc(shared: ^Shared, preset: ui.Theme_Preset = .Dark) -> bool {
+	if shared == nil do return false
+	if shared.initialized do return true
+
+	bytes, ok := os.memory_allocate(shared_backing_bytes())
+	if !ok do return false
+	arena := memory.arena_make(bytes)
+	if !shared_init_arena(shared, &arena, preset) {
+		_ = os.memory_free(bytes)
+		return false
+	}
+	shared.owns_memory = true
+	shared.backing = bytes
+	return true
+}
+
+shared_destroy :: proc(shared: ^Shared) {
+	if shared == nil || !shared.initialized do return
+	if shared.pool_started && shared.pool != nil {
+		tasks.pool_stop(shared.pool)
+		shared.pool_started = false
+	}
+	if shared.owns_memory && len(shared.backing) > 0 {
+		_ = os.memory_free(shared.backing)
+	}
+	shared^ = Shared{}
+}
+
+@(private)
+host_ensure_framebuffer :: proc(h: ^Host, width: int, height: int) -> bool {
+	if h == nil || width <= 0 || height <= 0 do return false
+	needed := width * height
+	if needed <= h.fb_capacity_px && len(h.fb.pixels) >= needed {
+		h.fb.width = width
+		h.fb.height = height
+		return true
+	}
+	if !h.owns_memory {
+		return false
+	}
+	if len(h.fb_backing) > 0 {
+		_ = os.memory_free(h.fb_backing)
+		h.fb_backing = nil
+		h.fb_capacity_px = 0
+	}
+	bytes, ok := os.memory_allocate(needed * 4)
+	if !ok do return false
+	h.fb_backing = bytes
+	h.fb_capacity_px = needed
+	px := ([^]u32)(raw_data(bytes))[:needed]
+	return render.framebuffer_init(&h.fb, px, width, height)
+}
+
+// Opens a headless host strictly inside a caller-owned arena (zero OS calls).
+host_open_arena :: proc(
+	h:                 ^Host,
+	shared:            ^Shared,
+	arena:             ^memory.Arena,
+	opts:              Window_Options,
+	build:             Build_Proc,
+	user:              rawptr,
+	max_draw_commands: int = HOST_DEFAULT_DRAW_COMMANDS,
+) -> bool {
+	if h == nil || shared == nil || arena == nil do return false
+	if !shared.initialized {
+		if !shared_init_arena(shared, arena, opts.preset) do return false
+	}
+	w := int(opts.size.x)
+	h_px := int(opts.size.y)
+	if w <= 0 do w = 640
+	if h_px <= 0 do h_px = 400
+	cmd_cap := max_draw_commands
+	if cmd_cap < 64 do cmd_cap = 64
+
+	state, st_ok := memory.arena_allocate(arena, ui.State)
+	cmds, cmd_ok := memory.arena_allocate_slice(arena, render.Draw_Command, cmd_cap)
+	text_buf, txt_ok := memory.arena_allocate_bytes(arena, 8192, 8)
+	fb_px, fb_ok := memory.arena_allocate_slice(arena, u32, w * h_px)
+	if !st_ok || !cmd_ok || !txt_ok || !fb_ok do return false
+
+	h^ = Host{
+		shared         = shared,
+		state          = state,
+		background     = shared.theme.background,
+		build          = build,
+		user           = user,
+		owns_memory    = false,
+		fb_capacity_px = w * h_px,
+	}
+	ui.state_init(state, opts.preset)
+	state.theme = shared.theme
+	render.draw_list_init(&h.draw_list, cmds, text_buf)
+	if !render.framebuffer_init(&h.fb, fb_px, w, h_px) do return false
+	return platform.window_open(&h.win, platform.Window_Config{
+		title    = opts.title,
+		width    = w,
+		height   = h_px,
+		headless = true,
+	})
+}
+
+// Opens a host window (headless when `opts.headless` is true, else native X11/Win32).
+host_open :: proc(
+	h:      ^Host,
+	shared: ^Shared,
+	opts:   Window_Options,
+	build:  Build_Proc,
+	user:   rawptr,
+) -> bool {
+	if h == nil || shared == nil do return false
+	if !shared.initialized {
+		if !shared_init(shared, opts.preset) do return false
+	}
+	w := int(opts.size.x)
+	h_px := int(opts.size.y)
+	if w <= 0 do w = 640
+	if h_px <= 0 do h_px = 400
+
+	core_bytes := size_of(ui.State) +
+		HOST_DEFAULT_DRAW_COMMANDS * size_of(render.Draw_Command) +
+		HOST_DEFAULT_TEXT_BYTES +
+		256
+	backing, ok := os.memory_allocate(core_bytes)
+	if !ok do return false
+
+	arena := memory.arena_make(backing)
+	state, st_ok := memory.arena_allocate(&arena, ui.State)
+	cmds, cmd_ok := memory.arena_allocate_slice(&arena, render.Draw_Command, HOST_DEFAULT_DRAW_COMMANDS)
+	text_buf, txt_ok := memory.arena_allocate_bytes(&arena, HOST_DEFAULT_TEXT_BYTES, 8)
+	if !st_ok || !cmd_ok || !txt_ok {
+		_ = os.memory_free(backing)
+		return false
+	}
+
+	h^ = Host{
+		shared      = shared,
+		state       = state,
+		background  = shared.theme.background,
+		build       = build,
+		user        = user,
+		owns_memory = true,
+		backing     = backing,
+	}
+	ui.state_init(state, opts.preset)
+	state.theme = shared.theme
+	render.draw_list_init(&h.draw_list, cmds, text_buf)
+
+	if !platform.window_open(&h.win, platform.Window_Config{
+		title    = opts.title,
+		width    = w,
+		height   = h_px,
+		headless = opts.headless,
+	}) {
+		_ = os.memory_free(backing)
+		h^ = Host{}
+		return false
+	}
+
+	if !host_ensure_framebuffer(h, w, h_px) {
+		platform.window_close(&h.win)
+		_ = os.memory_free(backing)
+		h^ = Host{}
+		return false
+	}
+	h.last_time_ns = platform.window_time_ns(&h.win)
+	return true
+}
+
+host_close :: proc(h: ^Host) {
+	if h == nil do return
+	platform.window_close(&h.win)
+	if h.owns_memory {
+		if len(h.fb_backing) > 0 do _ = os.memory_free(h.fb_backing)
+		if len(h.backing) > 0 do _ = os.memory_free(h.backing)
+	}
+	h^ = Host{}
+	// Keep the window marked closed so callers checking `window_is_closed` stop cleanly.
+	h.win.closed = true
+}
+
+// Runs one complete immediate-mode frame: poll events -> build UI -> rasterize -> present.
+host_frame :: proc(h: ^Host) -> bool {
+	if h == nil || h.state == nil || h.shared == nil do return false
+	if platform.window_is_closed(&h.win) do return false
+
+	platform.window_poll_events(&h.win)
+	if platform.window_is_closed(&h.win) do return false
+
+	w := h.win.width
+	h_px := h.win.height
+	if !host_ensure_framebuffer(h, w, h_px) do return false
+
+	now_ns := platform.window_time_ns(&h.win)
+	dt_ns := now_ns - h.last_time_ns
+	h.last_time_ns = now_ns
+	dt_sec := f32(dt_ns) / 1_000_000_000.0
+	if dt_sec <= 0.0 || dt_sec > 0.25 do dt_sec = 1.0 / 60.0
+
+	render.draw_list_clear(&h.draw_list)
+	viewport := base.Rect{x = 0.0, y = 0.0, width = f32(w), height = f32(h_px)}
+	ui.begin_frame(h.state, viewport, &h.win.events, dt_sec, h.shared.font_sys, &h.draw_list)
+	if h.build != nil {
+		h.build(h, Vec2{x = f32(w), y = f32(h_px)})
+	}
+	ui.end_frame(h.state)
+
+	render.framebuffer_clear(&h.fb, h.background)
+	render.rasterize(&h.fb, &h.draw_list, h.shared.font_sys)
+	h.frames_rendered += 1
+
+	return platform.window_present(&h.win, h.fb.pixels, w, h_px)
+}
+
+// Computes and caches the deterministic FNV-1a checksum of the current framebuffer.
+host_checksum :: proc "contextless" (h: ^Host) -> u64 {
+	if h == nil do return 0
+	h.last_checksum = render.framebuffer_checksum(&h.fb)
+	return h.last_checksum
+}
+
+// Sleeps until input arrives on any host window (0% CPU at rest; instant no-op when headless).
+hosts_wait :: proc(hosts: []^Host, timeout_ms: int = 16) {
+	for h in hosts {
+		if h == nil || platform.window_is_closed(&h.win) do continue
+		platform.window_wait_events(&h.win, timeout_ms)
+	}
+}

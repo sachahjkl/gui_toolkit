@@ -1,0 +1,144 @@
+module tk_fm
+
+// Pure-Formula project automation tool for `gui_toolkit` (`src_fm/`):
+//   tk_fm build <hello_fm|bench_ui_fm|all> [--release]
+//   tk_fm test [--release]
+//   tk_fm bench
+//   tk_fm check
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+
+DEFAULT_FORMULA :: "/home/sacha/Projects/formula/build/clang/formula"
+
+resolve_formula :: proc(arena: ^memory.Arena) -> string {
+	if env_bin, found := os.environment_get(arena, "FORMULA_BIN"); found && len(env_bin) > 0 {
+		return env_bin
+	}
+	if os.path_exists(DEFAULT_FORMULA) {
+		return DEFAULT_FORMULA
+	}
+	return "formula"
+}
+
+run_step :: proc(arena: ^memory.Arena, exe: string, step_args: []string) -> bool {
+	code, ok := os.run_process(arena, exe, step_args)
+	return ok && code == 0
+}
+
+cmd_build :: proc(arena: ^memory.Arena, formula_bin: string, target: string, release: bool) -> bool {
+	build_one :: proc(arena: ^memory.Arena, formula_bin: string, script: string, out_dir: string, release: bool) -> bool {
+		if release {
+			args := [5]string{"--release", "--out", out_dir, "build", script}
+			return run_step(arena, formula_bin, args[:])
+		}
+		args := [4]string{"--out", out_dir, "build", script}
+		return run_step(arena, formula_bin, args[:])
+	}
+
+	if target == "hello_fm" || target == "hello" {
+		return build_one(arena, formula_bin, "examples/hello_fm/build.fm", "build/fm", release)
+	}
+	if target == "bench_ui_fm" || target == "bench" {
+		return build_one(arena, formula_bin, "examples/bench_ui_fm/build.fm", "build/fm", release)
+	}
+	if target == "all" {
+		if !build_one(arena, formula_bin, "examples/hello_fm/build.fm", "build/fm", release) do return false
+		return build_one(arena, formula_bin, "examples/bench_ui_fm/build.fm", "build/fm", release)
+	}
+	_ = os.write_standard_error("tk_fm: unknown build target (expected hello_fm, bench_ui_fm, or all)\n")
+	return false
+}
+
+cmd_test :: proc(arena: ^memory.Arena, formula_bin: string, release: bool) -> bool {
+	if release {
+		args := [5]string{"--release", "--collection", "gt=src_fm", "test", "tests_fm"}
+		return run_step(arena, formula_bin, args[:])
+	}
+	args := [4]string{"--collection", "gt=src_fm", "test", "tests_fm"}
+	return run_step(arena, formula_bin, args[:])
+}
+
+cmd_bench :: proc(arena: ^memory.Arena, formula_bin: string) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	if !cmd_build(arena, formula_bin, "hello_fm", true) do return false
+	t1 := os.monotonic_nanoseconds()
+	if !cmd_build(arena, formula_bin, "bench_ui_fm", true) do return false
+	t2 := os.monotonic_nanoseconds()
+
+	hello_ms := f64(t1 - t0) / 1_000_000.0
+	bench_ms := f64(t2 - t1) / 1_000_000.0
+	fargs := [2]format.Value{format.value(hello_ms), format.value(bench_ms)}
+	if line, ok := format.format_arena(arena, "tk_fm bench: release build hello_fm={0:.1f} ms, bench_ui_fm={1:.1f} ms\n", fargs[:]); ok {
+		_ = os.write_standard_output(line)
+	}
+
+	h_args := [1]string{"--frames=100"}
+	if !run_step(arena, "build/fm/hello_fm", h_args[:]) do return false
+	b_args := [1]string{"--frames=100"}
+	return run_step(arena, "build/fm/bench_ui_fm", b_args[:])
+}
+
+cmd_check :: proc(arena: ^memory.Arena, formula_bin: string) -> bool {
+	if !cmd_test(arena, formula_bin, false) do return false
+	if !cmd_test(arena, formula_bin, true) do return false
+	if !cmd_build(arena, formula_bin, "all", false) do return false
+	if !cmd_build(arena, formula_bin, "all", true) do return false
+	h_args := [1]string{"--frames=10"}
+	if !run_step(arena, "build/fm/hello_fm", h_args[:]) do return false
+	b_args := [1]string{"--frames=10"}
+	return run_step(arena, "build/fm/bench_ui_fm", b_args[:])
+}
+
+print_usage :: proc() {
+	_ = os.write_standard_output("tk_fm - pure-Formula gui_toolkit automation tool\n")
+	_ = os.write_standard_output("Usage:\n")
+	_ = os.write_standard_output("  tk_fm build <hello_fm|bench_ui_fm|all> [--release]\n")
+	_ = os.write_standard_output("  tk_fm test [--release]\n")
+	_ = os.write_standard_output("  tk_fm bench\n")
+	_ = os.write_standard_output("  tk_fm check\n")
+}
+
+main :: proc() -> int {
+	backing, ok := os.memory_allocate(262144)
+	if !ok do return 1
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	args, args_ok := os.command_line_arguments(&arena)
+	if !args_ok || len(args) < 2 {
+		print_usage()
+		return 0
+	}
+
+	formula_bin := resolve_formula(&arena)
+	cmd := args[1]
+	release := false
+	for a in args[2:] {
+		if a == "--release" do release = true
+	}
+
+	if cmd == "build" {
+		target := "all"
+		for a in args[2:] {
+			if !strings.has_prefix(a, "--") {
+				target = a
+				break
+			}
+		}
+		return 0 if cmd_build(&arena, formula_bin, target, release) else 1
+	}
+	if cmd == "test" {
+		return 0 if cmd_test(&arena, formula_bin, release) else 1
+	}
+	if cmd == "bench" {
+		return 0 if cmd_bench(&arena, formula_bin) else 1
+	}
+	if cmd == "check" {
+		return 0 if cmd_check(&arena, formula_bin) else 1
+	}
+	print_usage()
+	return 1
+}

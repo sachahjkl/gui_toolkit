@@ -1,0 +1,557 @@
+module platform
+
+// Native Linux raw X11 backend over AF_UNIX using `formula:linux` syscalls
+// directly (zero Xlib, zero libc). Supports window creation, WM_DELETE_WINDOW,
+// ZPixmap PutImage presentation in bounded 16-row strips, and input events.
+
+import "formula:linux"
+import "gt:base"
+
+NATIVE_BACKEND :: Window_Backend.X11
+
+X11_REQ_CREATE_WINDOW :: u8(1)
+X11_REQ_MAP_WINDOW    :: u8(8)
+X11_REQ_INTERN_ATOM   :: u8(16)
+X11_REQ_CHANGE_PROP   :: u8(18)
+X11_REQ_CREATE_GC     :: u8(55)
+X11_REQ_PUT_IMAGE     :: u8(72)
+
+X11_EVT_KEY_PRESS      :: u8(2)
+X11_EVT_KEY_RELEASE    :: u8(3)
+X11_EVT_BUTTON_PRESS   :: u8(4)
+X11_EVT_BUTTON_RELEASE :: u8(5)
+X11_EVT_MOTION_NOTIFY  :: u8(6)
+X11_EVT_CONFIGURE      :: u8(22)
+X11_EVT_CLIENT_MESSAGE :: u8(33)
+
+X11_CW_EVENT_MASK :: u32(0x00000800)
+X11_EVENT_MASK    :: u32(0x00000001 | 0x00000002 | 0x00000004 | 0x00000008 | 0x00000040 | 0x00008000 | 0x00020000)
+
+X11_ATOM_ATOM    :: u32(4)
+X11_ATOM_STRING  :: u32(31)
+X11_ATOM_WM_NAME :: u32(39)
+
+X11_Unix_Address :: struct {
+	family: u16,
+	path:   [108]u8,
+}
+#assert(size_of(X11_Unix_Address) == 110)
+
+Backend_State :: struct {
+	socket_fd:      i32,
+	resource_base:  u32,
+	root_window:    u32,
+	root_visual:    u32,
+	root_depth:     u8,
+	window_id:      u32,
+	gc_id:          u32,
+	wm_delete_atom: u32,
+	scratch:        []u8,
+}
+
+@(private)
+x11_put_u16_le :: proc "contextless" (buf: []u8, off: int, val: u16) {
+	buf[off] = u8(val & 0xFF)
+	buf[off + 1] = u8((val >> 8) & 0xFF)
+}
+
+@(private)
+x11_put_u32_le :: proc "contextless" (buf: []u8, off: int, val: u32) {
+	buf[off] = u8(val & 0xFF)
+	buf[off + 1] = u8((val >> 8) & 0xFF)
+	buf[off + 2] = u8((val >> 16) & 0xFF)
+	buf[off + 3] = u8((val >> 24) & 0xFF)
+}
+
+@(private)
+x11_get_u16_le :: proc "contextless" (buf: []u8, off: int) -> u16 {
+	return u16(buf[off]) | (u16(buf[off + 1]) << 8)
+}
+
+@(private)
+x11_get_u16_be :: proc "contextless" (buf: []u8, off: int) -> u16 {
+	return (u16(buf[off]) << 8) | u16(buf[off + 1])
+}
+
+@(private)
+x11_get_u32_le :: proc "contextless" (buf: []u8, off: int) -> u32 {
+	return u32(buf[off]) |
+		(u32(buf[off + 1]) << 8) |
+		(u32(buf[off + 2]) << 16) |
+		(u32(buf[off + 3]) << 24)
+}
+
+@(private)
+x11_write_all :: proc(fd: i32, data: []u8) -> bool {
+	offset := 0
+	for offset < len(data) {
+		n := linux.write_bytes(fd, data[offset:])
+		if n == linux.EINTR do continue
+		if n <= 0 do return false
+		offset += int(n)
+	}
+	return true
+}
+
+@(private)
+x11_read_exact :: proc(fd: i32, buf: []u8) -> bool {
+	offset := 0
+	for offset < len(buf) {
+		n := linux.read_bytes(fd, buf[offset:])
+		if n == linux.EINTR do continue
+		if n <= 0 do return false
+		offset += int(n)
+	}
+	return true
+}
+
+@(private)
+x11_env_lookup :: proc "contextless" (environ_bytes: []u8, key: string) -> (value: string, found: bool) {
+	kb := transmute([]u8)key
+	cursor := 0
+	for cursor < len(environ_bytes) {
+		start := cursor
+		for cursor < len(environ_bytes) && environ_bytes[cursor] != 0 {
+			cursor += 1
+		}
+		end := cursor
+		cursor += 1
+		if end - start > len(kb) && environ_bytes[start + len(kb)] == '=' {
+			matched := true
+			for i in 0 ..< len(kb) {
+				if environ_bytes[start + i] != kb[i] {
+					matched = false
+					break
+				}
+			}
+			if matched {
+				return transmute(string)environ_bytes[start + len(kb) + 1 : end], true
+			}
+		}
+	}
+	return "", false
+}
+
+@(private)
+x11_read_file_into :: proc(path: [^]u8, buf: []u8) -> int {
+	fd := linux.file_open(path, linux.O_RDONLY | linux.O_CLOEXEC, 0)
+	if fd < 0 do return 0
+	total := 0
+	for total < len(buf) {
+		n := linux.read_bytes(i32(fd), buf[total:])
+		if n <= 0 do break
+		total += int(n)
+	}
+	_ = linux.file_close(i32(fd))
+	return total
+}
+
+@(private)
+x11_parse_display_num :: proc "contextless" (display: string) -> int {
+	bytes := transmute([]u8)display
+	colon := -1
+	for i in 0 ..< len(bytes) {
+		if bytes[i] == ':' {
+			colon = i
+			break
+		}
+	}
+	if colon < 0 || colon + 1 >= len(bytes) do return 0
+	val := 0
+	for i in colon + 1 ..< len(bytes) {
+		ch := bytes[i]
+		if ch < '0' || ch > '9' do break
+		val = val * 10 + int(ch - '0')
+	}
+	return val
+}
+
+@(private)
+x11_read_xauthority :: proc(environ_bytes: []u8, scratch: []u8, auth_name: []u8, auth_data: []u8) -> (int, int) {
+	path_buf: [512]u8
+	path_len := 0
+	xauth, has_xauth := x11_env_lookup(environ_bytes, "XAUTHORITY")
+	if has_xauth && len(xauth) > 0 && len(xauth) < 500 {
+		xb := transmute([]u8)xauth
+		for i in 0 ..< len(xb) do path_buf[i] = xb[i]
+		path_len = len(xb)
+	} else {
+		home, has_home := x11_env_lookup(environ_bytes, "HOME")
+		if !has_home || len(home) == 0 || len(home) > 480 do return 0, 0
+		hb := transmute([]u8)home
+		suf := transmute([]u8)string("/.Xauthority")
+		for i in 0 ..< len(hb) do path_buf[i] = hb[i]
+		for i in 0 ..< len(suf) do path_buf[len(hb) + i] = suf[i]
+		path_len = len(hb) + len(suf)
+	}
+	path_buf[path_len] = 0
+	n := x11_read_file_into(&path_buf[0], scratch)
+	if n <= 0 do return 0, 0
+
+	cursor := 0
+	for cursor + 10 <= n {
+		cursor += 2
+		addr_len := int(x11_get_u16_be(scratch, cursor))
+		cursor += 2 + addr_len
+		if cursor + 2 > n do break
+		num_len := int(x11_get_u16_be(scratch, cursor))
+		cursor += 2 + num_len
+		if cursor + 2 > n do break
+		name_len := int(x11_get_u16_be(scratch, cursor))
+		cursor += 2
+		if cursor + name_len + 2 > n do break
+		name_start := cursor
+		cursor += name_len
+		data_len := int(x11_get_u16_be(scratch, cursor))
+		cursor += 2
+		if cursor + data_len > n do break
+		data_start := cursor
+		cursor += data_len
+
+		if name_len == 18 && data_len <= len(auth_data) && name_len <= len(auth_name) {
+			for i in 0 ..< name_len do auth_name[i] = scratch[name_start + i]
+			for i in 0 ..< data_len do auth_data[i] = scratch[data_start + i]
+			return name_len, data_len
+		}
+	}
+	return 0, 0
+}
+
+@(private)
+x11_intern_atom :: proc(fd: i32, name: string) -> u32 {
+	nb := transmute([]u8)name
+	if len(nb) > 80 do return 0
+	padded := (len(nb) + 3) &~ 3
+	total := 8 + padded
+	req: [96]u8
+	req[0] = X11_REQ_INTERN_ATOM
+	req[1] = 0
+	x11_put_u16_le(req[:], 2, u16(total / 4))
+	x11_put_u16_le(req[:], 4, u16(len(nb)))
+	for i in 0 ..< len(nb) do req[8 + i] = nb[i]
+	if !x11_write_all(fd, req[:total]) do return 0
+	reply: [32]u8
+	if !x11_read_exact(fd, reply[:]) || reply[0] != 1 do return 0
+	return x11_get_u32_le(reply[:], 8)
+}
+
+@(private)
+x11_map_keycode :: proc "contextless" (kc: u8) -> (key: base.Key, ascii: u32) {
+	switch kc {
+	case 9:   return .Escape, 0
+	case 22:  return .Backspace, 0
+	case 23:  return .Tab, 0
+	case 36:  return .Enter, 0
+	case 65:  return .Space, ' '
+	case 110: return .Home, 0
+	case 111: return .Up, 0
+	case 113: return .Left, 0
+	case 114: return .Right, 0
+	case 115: return .End, 0
+	case 116: return .Down, 0
+	case 119: return .Delete, 0
+	case 38:  return .A, 'a'
+	case 54:  return .C, 'c'
+	case 45:  return .K, 'k'
+	case 33:  return .P, 'p'
+	case 24:  return .Q, 'q'
+	case 27:  return .R, 'r'
+	case 55:  return .V, 'v'
+	case 53:  return .X, 'x'
+	case 52:  return .Z, 'z'
+	}
+	return .None, 0
+}
+
+native_window_open :: proc(win: ^Window, title: string, width: int, height: int) -> bool {
+	scratch, alloc_ok := linux.memory_allocate(131072)
+	if !alloc_ok do return false
+
+	env_path := [20]u8{'/', 'p', 'r', 'o', 'c', '/', 's', 'e', 'l', 'f', '/', 'e', 'n', 'v', 'i', 'r', 'o', 'n', 0, 0}
+	env_len := x11_read_file_into(&env_path[0], scratch[:32768])
+	env_slice := scratch[:env_len]
+	disp_str, has_disp := x11_env_lookup(env_slice, "DISPLAY")
+	if !has_disp {
+		_ = linux.memory_free(scratch)
+		return false
+	}
+	disp_num := x11_parse_display_num(disp_str)
+
+	sock := linux.socket_open(linux.AF_UNIX, linux.SOCK_STREAM | linux.SOCK_CLOEXEC, 0)
+	if sock < 0 {
+		_ = linux.memory_free(scratch)
+		return false
+	}
+	fd := i32(sock)
+
+	addr: X11_Unix_Address
+	addr.family = u16(linux.AF_UNIX)
+	prefix := transmute([]u8)string("/tmp/.X11-unix/X")
+	pos := 0
+	for i in 0 ..< len(prefix) {
+		addr.path[pos] = prefix[i]
+		pos += 1
+	}
+	digits: [12]u8
+	dc := 0
+	rem := disp_num
+	if rem == 0 {
+		digits[0] = '0'
+		dc = 1
+	} else {
+		for rem > 0 {
+			digits[dc] = u8('0' + (rem % 10))
+			dc += 1
+			rem /= 10
+		}
+	}
+	for i := dc - 1; i >= 0; i -= 1 {
+		addr.path[pos] = digits[i]
+		pos += 1
+	}
+	addr.path[pos] = 0
+	if linux.socket_connect(fd, &addr, u32(2 + pos + 1)) < 0 {
+		_ = linux.file_close(fd)
+		_ = linux.memory_free(scratch)
+		return false
+	}
+
+	auth_name: [64]u8
+	auth_data: [64]u8
+	an_len, ad_len := x11_read_xauthority(env_slice, scratch[32768:65536], auth_name[:], auth_data[:])
+	pad_name := (an_len + 3) &~ 3
+	pad_data := (ad_len + 3) &~ 3
+	hs: [256]u8
+	hs[0] = 'l'
+	x11_put_u16_le(hs[:], 2, 11)
+	x11_put_u16_le(hs[:], 4, 0)
+	x11_put_u16_le(hs[:], 6, u16(an_len))
+	x11_put_u16_le(hs[:], 8, u16(ad_len))
+	for i in 0 ..< an_len do hs[12 + i] = auth_name[i]
+	for i in 0 ..< ad_len do hs[12 + pad_name + i] = auth_data[i]
+	if !x11_write_all(fd, hs[:12 + pad_name + pad_data]) {
+		_ = linux.file_close(fd)
+		_ = linux.memory_free(scratch)
+		return false
+	}
+
+	hdr: [8]u8
+	if !x11_read_exact(fd, hdr[:]) || hdr[0] != 1 {
+		_ = linux.file_close(fd)
+		_ = linux.memory_free(scratch)
+		return false
+	}
+	extra := int(x11_get_u16_le(hdr[:], 6)) * 4
+	if extra <= 0 || extra > 32768 || !x11_read_exact(fd, scratch[:extra]) {
+		_ = linux.file_close(fd)
+		_ = linux.memory_free(scratch)
+		return false
+	}
+
+	x := &win.native
+	x.socket_fd = fd
+	x.scratch = scratch
+	x.resource_base = x11_get_u32_le(scratch, 4)
+	vendor_len := int(x11_get_u16_le(scratch, 16))
+	fmt_count := int(scratch[21])
+	scr_off := 32 + ((vendor_len + 3) &~ 3) + fmt_count * 8
+	if scr_off + 40 > extra {
+		native_window_close(win)
+		return false
+	}
+	x.root_window = x11_get_u32_le(scratch, scr_off)
+	x.root_visual = x11_get_u32_le(scratch, scr_off + 32)
+	x.root_depth = scratch[scr_off + 38]
+	x.window_id = x.resource_base | 1
+	x.gc_id = x.resource_base | 2
+
+	cw: [36]u8
+	cw[0] = X11_REQ_CREATE_WINDOW
+	cw[1] = x.root_depth
+	x11_put_u16_le(cw[:], 2, 9)
+	x11_put_u32_le(cw[:], 4, x.window_id)
+	x11_put_u32_le(cw[:], 8, x.root_window)
+	x11_put_u16_le(cw[:], 12, 80)
+	x11_put_u16_le(cw[:], 14, 60)
+	x11_put_u16_le(cw[:], 16, u16(width))
+	x11_put_u16_le(cw[:], 18, u16(height))
+	x11_put_u16_le(cw[:], 20, 0)
+	x11_put_u16_le(cw[:], 22, 1)
+	x11_put_u32_le(cw[:], 24, x.root_visual)
+	x11_put_u32_le(cw[:], 28, X11_CW_EVENT_MASK)
+	x11_put_u32_le(cw[:], 32, X11_EVENT_MASK)
+	if !x11_write_all(fd, cw[:]) {
+		native_window_close(win)
+		return false
+	}
+
+	tb := transmute([]u8)title
+	tlen := len(tb)
+	if tlen > 120 do tlen = 120
+	pad_t := (tlen + 3) &~ 3
+	treq: [160]u8
+	treq[0] = X11_REQ_CHANGE_PROP
+	x11_put_u16_le(treq[:], 2, u16((24 + pad_t) / 4))
+	x11_put_u32_le(treq[:], 4, x.window_id)
+	x11_put_u32_le(treq[:], 8, X11_ATOM_WM_NAME)
+	x11_put_u32_le(treq[:], 12, X11_ATOM_STRING)
+	treq[16] = 8
+	x11_put_u32_le(treq[:], 20, u32(tlen))
+	for i in 0 ..< tlen do treq[24 + i] = tb[i]
+	_ = x11_write_all(fd, treq[:24 + pad_t])
+
+	wm_proto := x11_intern_atom(fd, "WM_PROTOCOLS")
+	wm_del := x11_intern_atom(fd, "WM_DELETE_WINDOW")
+	x.wm_delete_atom = wm_del
+	if wm_proto != 0 && wm_del != 0 {
+		prop: [28]u8
+		prop[0] = X11_REQ_CHANGE_PROP
+		x11_put_u16_le(prop[:], 2, 7)
+		x11_put_u32_le(prop[:], 4, x.window_id)
+		x11_put_u32_le(prop[:], 8, wm_proto)
+		x11_put_u32_le(prop[:], 12, X11_ATOM_ATOM)
+		prop[16] = 32
+		x11_put_u32_le(prop[:], 20, 1)
+		x11_put_u32_le(prop[:], 24, wm_del)
+		_ = x11_write_all(fd, prop[:])
+	}
+
+	gc: [16]u8
+	gc[0] = X11_REQ_CREATE_GC
+	x11_put_u16_le(gc[:], 2, 4)
+	x11_put_u32_le(gc[:], 4, x.gc_id)
+	x11_put_u32_le(gc[:], 8, x.window_id)
+	x11_put_u32_le(gc[:], 12, 0)
+	return x11_write_all(fd, gc[:])
+}
+
+native_window_show :: proc(win: ^Window) {
+	if win == nil || win.native.socket_fd <= 0 do return
+	mp: [8]u8
+	mp[0] = X11_REQ_MAP_WINDOW
+	x11_put_u16_le(mp[:], 2, 2)
+	x11_put_u32_le(mp[:], 4, win.native.window_id)
+	_ = x11_write_all(win.native.socket_fd, mp[:])
+}
+
+native_window_close :: proc(win: ^Window) {
+	if win == nil do return
+	if win.native.socket_fd > 0 {
+		_ = linux.file_close(win.native.socket_fd)
+		win.native.socket_fd = -1
+	}
+	if len(win.native.scratch) > 0 {
+		_ = linux.memory_free(win.native.scratch)
+		win.native.scratch = nil
+	}
+}
+
+native_window_poll :: proc(win: ^Window, timeout_ms: int) {
+	if win == nil || win.native.socket_fd <= 0 do return
+	fds := [1]linux.Poll_Descriptor{
+		{descriptor = win.native.socket_fd, events = linux.POLLIN},
+	}
+	wait_ms := i32(timeout_ms)
+	for {
+		ready := linux.poll_wait(fds[:], wait_ms)
+		wait_ms = 0
+		if ready <= 0 do break
+		ev: [32]u8
+		if !x11_read_exact(win.native.socket_fd, ev[:]) {
+			win.closed = true
+			break
+		}
+		code := ev[0] & 0x7F
+		if code == X11_EVT_CLIENT_MESSAGE {
+			atom := x11_get_u32_le(ev[:], 12)
+			if atom == win.native.wm_delete_atom {
+				_ = window_inject_event(win, base.Input_Event{kind = .Close})
+			}
+		} else if code == X11_EVT_CONFIGURE {
+			nw := int(x11_get_u16_le(ev[:], 20))
+			nh := int(x11_get_u16_le(ev[:], 22))
+			if nw > 0 && nh > 0 && (nw != win.width || nh != win.height) {
+				_ = window_inject_event(win, base.Input_Event{kind = .Resize, width = nw, height = nh})
+			}
+		} else if code == X11_EVT_MOTION_NOTIFY {
+			px := f32(i16(x11_get_u16_le(ev[:], 24)))
+			py := f32(i16(x11_get_u16_le(ev[:], 26)))
+			_ = window_inject_event(win, base.Input_Event{kind = .Mouse_Move, position = base.Vec2{x = px, y = py}})
+		} else if code == X11_EVT_BUTTON_PRESS || code == X11_EVT_BUTTON_RELEASE {
+			btn_code := ev[1]
+			px := f32(i16(x11_get_u16_le(ev[:], 24)))
+			py := f32(i16(x11_get_u16_le(ev[:], 26)))
+			if code == X11_EVT_BUTTON_PRESS && (btn_code == 4 || btn_code == 5) {
+				dy := f32(1.0) if btn_code == 4 else f32(-1.0)
+				_ = window_inject_event(win, base.Input_Event{
+					kind     = .Mouse_Wheel,
+					position = base.Vec2{x = px, y = py},
+					wheel    = base.Vec2{x = 0.0, y = dy},
+				})
+			} else {
+				btn := base.Mouse_Button.Left
+				if btn_code == 2 do btn = .Middle
+				else if btn_code == 3 do btn = .Right
+				kind := base.Input_Event_Kind.Mouse_Down if code == X11_EVT_BUTTON_PRESS else base.Input_Event_Kind.Mouse_Up
+				_ = window_inject_event(win, base.Input_Event{kind = kind, position = base.Vec2{x = px, y = py}, button = btn})
+			}
+		} else if code == X11_EVT_KEY_PRESS || code == X11_EVT_KEY_RELEASE {
+			state := x11_get_u16_le(ev[:], 28)
+			mods := base.Modifiers{
+				shift = (state & 0x01) != 0,
+				ctrl  = (state & 0x04) != 0,
+				alt   = (state & 0x08) != 0,
+			}
+			key, ch := x11_map_keycode(ev[1])
+			kind := base.Input_Event_Kind.Key_Down if code == X11_EVT_KEY_PRESS else base.Input_Event_Kind.Key_Up
+			_ = window_inject_event(win, base.Input_Event{kind = kind, key = key, modifiers = mods})
+			if code == X11_EVT_KEY_PRESS && ch != 0 && !mods.ctrl && !mods.alt {
+				out_ch := ch
+				if mods.shift && ch >= 'a' && ch <= 'z' do out_ch = ch - 32
+				_ = window_inject_event(win, base.Input_Event{kind = .Text_Input, codepoint = out_ch, modifiers = mods})
+			}
+		}
+	}
+}
+
+native_window_wait :: proc(win: ^Window, timeout_ms: int) {
+	native_window_poll(win, timeout_ms)
+}
+
+native_window_present :: proc(win: ^Window, pixels: []u32, width: int, height: int) -> bool {
+	if win == nil || win.native.socket_fd <= 0 || len(win.native.scratch) < 64 do return false
+	if width <= 0 || height <= 0 || len(pixels) < width * height do return false
+
+	max_rows := (len(win.native.scratch) - 24) / (width * 4)
+	if max_rows < 1 do return false
+	if max_rows > 16 do max_rows = 16
+
+	pkt := win.native.scratch
+	for y := 0; y < height; y += max_rows {
+		rows := max_rows
+		if y + rows > height do rows = height - y
+		pixel_bytes := width * rows * 4
+		total_bytes := 24 + pixel_bytes
+		pkt[0] = X11_REQ_PUT_IMAGE
+		pkt[1] = 2 // ZPixmap
+		x11_put_u16_le(pkt, 2, u16(total_bytes / 4))
+		x11_put_u32_le(pkt, 4, win.native.window_id)
+		x11_put_u32_le(pkt, 8, win.native.gc_id)
+		x11_put_u16_le(pkt, 12, u16(width))
+		x11_put_u16_le(pkt, 14, u16(rows))
+		x11_put_u16_le(pkt, 16, 0)
+		x11_put_u16_le(pkt, 18, u16(y))
+		pkt[20] = 0
+		pkt[21] = win.native.root_depth
+		pkt[22] = 0
+		pkt[23] = 0
+
+		row_start := y * width
+		pixel_count := rows * width
+		for i in 0 ..< pixel_count {
+			x11_put_u32_le(pkt, 24 + i * 4, pixels[row_start + i])
+		}
+		if !x11_write_all(win.native.socket_fd, pkt[:total_bytes]) do return false
+	}
+	return true
+}

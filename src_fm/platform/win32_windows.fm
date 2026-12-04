@@ -1,0 +1,146 @@
+module platform
+
+// Native Windows Win32 backend built directly on `formula:windows`
+// (`user32.dll` + `gdi32.dll`, zero MSVC). Presents 0x00RRGGBB framebuffers
+// via `StretchDIBits` (`windows.framebuffer_present`).
+
+import "formula:windows"
+import "gt:base"
+
+NATIVE_BACKEND :: Window_Backend.Win32
+
+Backend_State :: struct {
+	hwnd: windows.Handle,
+	hdc:  windows.Handle,
+}
+
+@(private)
+win32_active_window: ^Window
+
+@(private)
+win32_window_proc :: proc "win64" (hwnd: windows.Handle, msg: u32, wparam: uintptr, lparam: int) -> int {
+	win := win32_active_window
+	if msg == windows.WM_CLOSE {
+		if win != nil {
+			_ = window_inject_event(win, base.Input_Event{kind = .Close})
+		}
+		_ = windows.DestroyWindow(hwnd)
+		return 0
+	}
+	if msg == windows.WM_DESTROY {
+		if win != nil do win.closed = true
+		windows.PostQuitMessage(0)
+		return 0
+	}
+	if win != nil {
+		if msg == windows.WM_MOUSEMOVE {
+			px := f32(i16(lparam & 0xFFFF))
+			py := f32(i16((lparam >> 16) & 0xFFFF))
+			_ = window_inject_event(win, base.Input_Event{kind = .Mouse_Move, position = base.Vec2{x = px, y = py}})
+			return 0
+		}
+		if msg == windows.WM_LBUTTONDOWN {
+			px := f32(i16(lparam & 0xFFFF))
+			py := f32(i16((lparam >> 16) & 0xFFFF))
+			_ = window_inject_event(win, base.Input_Event{kind = .Mouse_Down, position = base.Vec2{x = px, y = py}, button = .Left})
+			return 0
+		}
+		if msg == windows.WM_KEYDOWN {
+			key := base.Key.None
+			if wparam == windows.VK_ESCAPE do key = .Escape
+			else if wparam == windows.VK_SPACE do key = .Space
+			else if wparam == windows.VK_UP do key = .Up
+			else if wparam == windows.VK_DOWN do key = .Down
+			_ = window_inject_event(win, base.Input_Event{kind = .Key_Down, key = key})
+			return 0
+		}
+	}
+	return windows.DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+native_window_open :: proc(win: ^Window, title: string, width: int, height: int) -> bool {
+	win32_active_window = win
+	class_name := [16]u16{'G', 'u', 'i', 'T', 'o', 'o', 'l', 'k', 'i', 't', 'W', 'n', 'd', 0}
+	title_utf16: [128]u16
+	tb := transmute([]u8)title
+	n := len(tb)
+	if n > 127 do n = 127
+	for i in 0 ..< n do title_utf16[i] = u16(tb[i])
+	title_utf16[n] = 0
+
+	wc := windows.Window_Class_Ex_W{
+		size             = u32(size_of(windows.Window_Class_Ex_W)),
+		style            = windows.CS_HREDRAW | windows.CS_VREDRAW | windows.CS_OWNDC,
+		window_procedure = win32_window_proc,
+		cursor           = windows.LoadCursorW(nil, rawptr(windows.IDC_ARROW)),
+		class_name       = &class_name[0],
+	}
+	_ = windows.RegisterClassExW(&wc)
+
+	hwnd := windows.CreateWindowExW(
+		0,
+		&class_name[0],
+		&title_utf16[0],
+		windows.WS_OVERLAPPEDWINDOW,
+		windows.CW_USEDEFAULT,
+		windows.CW_USEDEFAULT,
+		i32(width + 16),
+		i32(height + 39),
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+	if !windows.handle_valid(hwnd) do return false
+	win.native.hwnd = hwnd
+	win.native.hdc = windows.GetDC(hwnd)
+	return true
+}
+
+native_window_show :: proc(win: ^Window) {
+	if win == nil || !windows.handle_valid(win.native.hwnd) do return
+	_ = windows.ShowWindow(win.native.hwnd, windows.SW_SHOWNORMAL)
+	_ = windows.UpdateWindow(win.native.hwnd)
+}
+
+native_window_close :: proc(win: ^Window) {
+	if win == nil do return
+	if windows.handle_valid(win.native.hwnd) {
+		if win.native.hdc != nil {
+			_ = windows.ReleaseDC(win.native.hwnd, win.native.hdc)
+			win.native.hdc = nil
+		}
+		_ = windows.DestroyWindow(win.native.hwnd)
+		win.native.hwnd = nil
+	}
+	if win32_active_window == win do win32_active_window = nil
+}
+
+native_window_poll :: proc(win: ^Window, timeout_ms: int) {
+	if win == nil do return
+	_ = timeout_ms
+	msg: windows.Window_Message
+	for windows.PeekMessageW(&msg, nil, 0, 0, windows.PM_REMOVE) != 0 {
+		if msg.message == windows.WM_QUIT {
+			win.closed = true
+			break
+		}
+		_ = windows.TranslateMessage(&msg)
+		_ = windows.DispatchMessageW(&msg)
+	}
+}
+
+native_window_wait :: proc(win: ^Window, timeout_ms: int) {
+	native_window_poll(win, 0)
+	if base.event_ring_count(&win.events) == 0 && !win.closed && timeout_ms > 0 {
+		ms := timeout_ms
+		if ms > 16 do ms = 16
+		windows.sleep_milliseconds(u32(ms))
+		native_window_poll(win, 0)
+	}
+}
+
+native_window_present :: proc(win: ^Window, pixels: []u32, width: int, height: int) -> bool {
+	if win == nil || win.native.hdc == nil do return false
+	return windows.framebuffer_present(win.native.hdc, pixels, width, height)
+}

@@ -1,0 +1,75 @@
+// host: linux
+module test_tasks
+
+import "formula:memory"
+import "formula:os"
+import "formula:threads"
+import "gt:tasks"
+
+Compute_Input :: struct {
+	value: i64,
+}
+
+compute_square :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	inp := (^Compute_Input)(user_data)
+	res.value_int = inp.value * inp.value
+	res.status = 0
+}
+
+// run: test_tasks_inline_stale_cancellation() == 1
+test_tasks_inline_stale_cancellation :: proc() -> int {
+	backing, ok := os.memory_allocate(size_of(tasks.Task_Pool))
+	if !ok do return 0
+	defer _ = os.memory_free(backing)
+	pool := (^tasks.Task_Pool)(raw_data(backing))
+
+	in1 := Compute_Input{value = 7}
+	in2 := Compute_Input{value = 11}
+	t1 := tasks.pool_submit(pool, 3, compute_square, rawptr(&in1))
+	t2 := tasks.pool_submit(pool, 3, compute_square, rawptr(&in2))
+	if !t1.ok || !t2.ok || t2.serial <= t1.serial do return 0
+
+	// Step both queued jobs synchronously: serial 1 is already superseded by serial 2 and drops.
+	for tasks.pool_step_inline(pool) {}
+
+	r, has := tasks.pool_poll(pool)
+	if !has || r.channel != 3 || r.serial != t2.serial || r.value_int != 121 do return 0
+	_, more := tasks.pool_poll(pool)
+	if more do return 0
+	if pool.dropped_stale.load(.Acquire) < 1 do return 0
+	return 1
+}
+
+// run: test_tasks_worker_pool_async() == 1
+test_tasks_worker_pool_async :: proc() -> int {
+	backing, ok := os.memory_allocate(size_of(tasks.Task_Pool))
+	if !ok do return 0
+	defer _ = os.memory_free(backing)
+	pool := (^tasks.Task_Pool)(raw_data(backing))
+
+	if !tasks.pool_start(pool, 2) do return 0
+	defer tasks.pool_stop(pool)
+
+	inputs := [4]Compute_Input{{value = 3}, {value = 4}, {value = 5}, {value = 6}}
+	for i in 0 ..< 4 {
+		tk := tasks.pool_submit(pool, u32(i), compute_square, rawptr(&inputs[i]))
+		if !tk.ok do return 0
+	}
+
+	// Bounded wait loop (never fixed delay without condition).
+	sum := i64(0)
+	got := 0
+	for _ in 0 ..< 500 {
+		for {
+			r, has := tasks.pool_poll(pool)
+			if !has do break
+			sum += r.value_int
+			got += 1
+		}
+		if got == 4 do break
+		threads.sleep_milliseconds(1)
+	}
+	// 3^2 + 4^2 + 5^2 + 6^2 = 9 + 16 + 25 + 36 = 86.
+	if got != 4 || sum != 86 do return 0
+	return 1
+}

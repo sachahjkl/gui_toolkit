@@ -1,0 +1,68 @@
+module test_host_headless
+
+import "formula:memory"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:ui"
+
+Mini_App :: struct {
+	clicks:   int,
+	btn_rect: base.Rect,
+}
+
+mini_build :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^Mini_App)(h.user)
+	ui.spacer(h.state, ui.px(12.0))
+	if ui.column_begin(h.state, 8.0, 12.0) {
+		_ = ui.label(h.state, "Headless Host Test###title")
+		res := ui.button(h.state, "inc", "Increment", .Primary)
+		app.btn_rect = res.rect
+		if res.clicked {
+			app.clicks += 1
+		}
+		ui.column_end(h.state)
+	}
+}
+
+// run: test_host_headless_lifecycle_and_input() == 1
+test_host_headless_lifecycle_and_input :: proc() -> int {
+	// Zero OS calls, zero windows opened: everything runs inside a fixed arena!
+	arena_storage: [1024 * 1024]u8
+	arena := memory.arena_make(arena_storage[:])
+
+	shared: host.Shared
+	main_host: host.Host
+	app: Mini_App
+
+	opts := host.Window_Options{
+		title    = "Headless Test",
+		size     = base.vec2(320.0, 200.0),
+		headless = true,
+		preset   = .Dark,
+	}
+	if !host.host_open_arena(&main_host, &shared, &arena, opts, mini_build, rawptr(&app), 512) do return 0
+	if main_host.win.backend != .Headless do return 0
+
+	// Render two identical frames -> must produce identical deterministic checksum.
+	if !host.host_frame(&main_host) do return 0
+	sum1 := host.host_checksum(&main_host)
+	platform.window_advance_clock(&main_host.win, 16_666_667)
+	if !host.host_frame(&main_host) do return 0
+	sum2 := host.host_checksum(&main_host)
+	if sum1 == 0 || sum1 != sum2 do return 0
+	if main_host.state.boxes_built < 3 do return 0
+
+	// Inject synthetic click on the button -> app.clicks increments to 1!
+	cx := app.btn_rect.x + app.btn_rect.width * 0.5
+	cy := app.btn_rect.y + app.btn_rect.height * 0.5
+	_ = platform.window_inject_event(&main_host.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(cx, cy), button = .Left})
+	if !host.host_frame(&main_host) do return 0
+	_ = platform.window_inject_event(&main_host.win, base.Input_Event{kind = .Mouse_Up, position = base.vec2(cx, cy), button = .Left})
+	if !host.host_frame(&main_host) do return 0
+	if app.clicks != 1 do return 0
+
+	host.host_close(&main_host)
+	if !platform.window_is_closed(&main_host.win) do return 0
+	return 1
+}

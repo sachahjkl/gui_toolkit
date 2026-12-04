@@ -1,0 +1,209 @@
+module test_render_and_font
+
+import "formula:font"
+import "formula:memory"
+import "gt:base"
+import gt_font "gt:font"
+import "gt:render"
+
+@(private)
+put_u16_be :: proc "contextless" (dst: []u8, off: int, val: u16) {
+	dst[off] = u8((val >> 8) & 0xFF)
+	dst[off + 1] = u8(val & 0xFF)
+}
+
+@(private)
+put_i16_be :: proc "contextless" (dst: []u8, off: int, val: i16) {
+	put_u16_be(dst, off, transmute(u16)val)
+}
+
+@(private)
+put_u32_be :: proc "contextless" (dst: []u8, off: int, val: u32) {
+	dst[off] = u8((val >> 24) & 0xFF)
+	dst[off + 1] = u8((val >> 16) & 0xFF)
+	dst[off + 2] = u8((val >> 8) & 0xFF)
+	dst[off + 3] = u8(val & 0xFF)
+}
+
+// Builds a minimal spec-valid TrueType font containing gid 0 (.notdef) and gid 1 ('A': solid box).
+@(private)
+build_minimal_ttf :: proc "contextless" (arena: ^memory.Arena) -> []u8 {
+	// glyf: gid 0 empty, gid 1 solid rectangle (100,0)-(700,800)
+	glyf: [64]u8
+	pos := 0
+	put_i16_be(glyf[:], pos, 1); pos += 2       // numContours = 1
+	put_i16_be(glyf[:], pos, 100); pos += 2     // xMin
+	put_i16_be(glyf[:], pos, 0); pos += 2       // yMin
+	put_i16_be(glyf[:], pos, 700); pos += 2     // xMax
+	put_i16_be(glyf[:], pos, 800); pos += 2     // yMax
+	put_u16_be(glyf[:], pos, 3); pos += 2       // endPtsOfContours[0] = 3
+	put_u16_be(glyf[:], pos, 0); pos += 2       // instructionLength = 0
+	glyf[pos] = 1; glyf[pos + 1] = 1; glyf[pos + 2] = 1; glyf[pos + 3] = 1; pos += 4 // on-curve flags
+	// dx: 100, 0, +600, 0
+	put_i16_be(glyf[:], pos, 100); pos += 2
+	put_i16_be(glyf[:], pos, 0); pos += 2
+	put_i16_be(glyf[:], pos, 600); pos += 2
+	put_i16_be(glyf[:], pos, 0); pos += 2
+	// dy: 0, +800, 0, -800
+	put_i16_be(glyf[:], pos, 0); pos += 2
+	put_i16_be(glyf[:], pos, 800); pos += 2
+	put_i16_be(glyf[:], pos, 0); pos += 2
+	put_i16_be(glyf[:], pos, -800); pos += 2
+	for (pos & 3) != 0 { glyf[pos] = 0; pos += 1 }
+	glyf_len := pos
+
+	// loca (short format): gid 0 = [0,0), gid 1 = [0, glyf_len)
+	loca: [6]u8
+	put_u16_be(loca[:], 0, 0)
+	put_u16_be(loca[:], 2, 0)
+	put_u16_be(loca[:], 4, u16(glyf_len / 2))
+
+	head: [54]u8
+	put_u32_be(head[:], 0, 0x00010000)
+	put_u32_be(head[:], 12, 0x5F0F3CF5)
+	put_u16_be(head[:], 18, 1000)
+	put_i16_be(head[:], 36, 0)
+	put_i16_be(head[:], 38, -200)
+	put_i16_be(head[:], 40, 800)
+	put_i16_be(head[:], 42, 800)
+	put_i16_be(head[:], 50, 0) // short loca
+
+	hhea: [36]u8
+	put_u32_be(hhea[:], 0, 0x00010000)
+	put_i16_be(hhea[:], 4, 800)
+	put_i16_be(hhea[:], 6, -200)
+	put_i16_be(hhea[:], 8, 100)
+	put_u16_be(hhea[:], 34, 2)
+
+	maxp: [6]u8
+	put_u32_be(maxp[:], 0, 0x00005000)
+	put_u16_be(maxp[:], 4, 2)
+
+	hmtx: [8]u8
+	put_u16_be(hmtx[:], 0, 500); put_i16_be(hmtx[:], 2, 0)
+	put_u16_be(hmtx[:], 4, 800); put_i16_be(hmtx[:], 6, 100)
+
+	// cmap format 4 mapping 'A' (0x41) -> gid 1
+	cmap: [44]u8
+	put_u16_be(cmap[:], 0, 0)
+	put_u16_be(cmap[:], 2, 1)
+	put_u16_be(cmap[:], 4, 3); put_u16_be(cmap[:], 6, 1); put_u32_be(cmap[:], 8, 12)
+	f4 := 12
+	put_u16_be(cmap[:], f4 + 0, 4)
+	put_u16_be(cmap[:], f4 + 2, 32)
+	put_u16_be(cmap[:], f4 + 6, 4) // 2 segments * 2
+	put_u16_be(cmap[:], f4 + 14, 0x0041); put_u16_be(cmap[:], f4 + 16, 0xFFFF)
+	put_u16_be(cmap[:], f4 + 20, 0x0041); put_u16_be(cmap[:], f4 + 22, 0xFFFF)
+	put_i16_be(cmap[:], f4 + 24, i16(1 - 0x0041)); put_i16_be(cmap[:], f4 + 26, 1)
+	put_u16_be(cmap[:], f4 + 28, 0); put_u16_be(cmap[:], f4 + 30, 0)
+
+	tags := [7]u32{font.TAG_CMAP, font.TAG_GLYF, font.TAG_HEAD, font.TAG_HHEA, font.TAG_HMTX, font.TAG_LOCA, font.TAG_MAXP}
+	slices := [7][]u8{cmap[:], glyf[:glyf_len], head[:], hhea[:], hmtx[:], loca[:], maxp[:]}
+
+	total := 12 + 7 * 16
+	for s in slices do total += (len(s) + 3) &~ 3
+	out, ok := memory.arena_allocate_bytes(arena, total, 1)
+	if !ok do return nil
+
+	put_u32_be(out, 0, font.SFNT_VERSION_TRUETYPE)
+	put_u16_be(out, 4, 7)
+	cur := 12 + 7 * 16
+	for i in 0 ..< 7 {
+		rec := 12 + i * 16
+		put_u32_be(out, rec, tags[i])
+		put_u32_be(out, rec + 8, u32(cur))
+		put_u32_be(out, rec + 12, u32(len(slices[i])))
+		_ = memory.bytes_copy(out[cur : cur + len(slices[i])], slices[i])
+		cur += (len(slices[i]) + 3) &~ 3
+	}
+	return out[:cur]
+}
+
+// run: test_font_fallback_and_ttf_atlas() == 1
+test_font_fallback_and_ttf_atlas :: proc() -> int {
+	backing: [196608]u8
+	arena := memory.arena_make(backing[:])
+	fs, ok_fs := memory.arena_allocate(&arena, gt_font.Font_System)
+	atlas, ok_at := memory.arena_allocate_bytes(&arena, 256 * 256, 8)
+	scratch, ok_sc := memory.arena_allocate_bytes(&arena, 32768, 8)
+	if !ok_fs || !ok_at || !ok_sc do return 0
+
+	if !gt_font.font_init(fs, atlas, 256, 256, scratch) do return 0
+
+	// 1. Zero-I/O 5x7 fallback bitmap font.
+	w, h := gt_font.font_measure_text(fs, "Hello", 14.0)
+	if w <= 0.0 || h <= 0.0 do return 0
+	g1, ok1 := gt_font.font_glyph_get(fs, 'H', 14.0)
+	g2, ok2 := gt_font.font_glyph_get(fs, 'H', 14.0)
+	if !ok1 || !ok2 || g1.width <= 0 || g1.atlas_x != g2.atlas_x do return 0
+	if fs.cache_misses != 1 || fs.cache_hits != 1 do return 0
+
+	// 2. Load synthetic TrueType font via `formula:font` and rasterize 'A'.
+	ttf := build_minimal_ttf(&arena)
+	if len(ttf) == 0 do return 0
+	if !gt_font.font_load_ttf(fs, ttf) do return 0
+	ga, ok_a := gt_font.font_glyph_get(fs, 'A', 20.0)
+	if !ok_a || ga.width != 12 || ga.height != 16 do return 0
+	// Verify opaque interior alpha in atlas.
+	center_alpha := fs.atlas_pixels[(int(ga.atlas_y) + 8) * fs.atlas_width + (int(ga.atlas_x) + 6)]
+	if center_alpha != 255 do return 0
+	return 1
+}
+
+// run: test_render_sdf_clip_and_checksum() == 1
+test_render_sdf_clip_and_checksum :: proc() -> int {
+	backing: [262144]u8
+	arena := memory.arena_make(backing[:])
+	fs, _ := memory.arena_allocate(&arena, gt_font.Font_System)
+	atlas, _ := memory.arena_allocate_bytes(&arena, 128 * 128, 8)
+	scratch, _ := memory.arena_allocate_bytes(&arena, 8192, 8)
+	_ = gt_font.font_init(fs, atlas, 128, 128, scratch)
+
+	fb_px, _ := memory.arena_allocate_slice(&arena, u32, 160 * 100)
+	fb: render.Framebuffer
+	if !render.framebuffer_init(&fb, fb_px, 160, 100) do return 0
+
+	cmds, _ := memory.arena_allocate_slice(&arena, render.Draw_Command, 64)
+	dl: render.Draw_List
+	render.draw_list_init(&dl, cmds)
+
+	bg := base.color_rgb(20, 22, 28)
+	render.draw_rounded_rect(&dl, base.rect(10.0, 10.0, 60.0, 40.0), 10.0, base.color_rgb(60, 130, 240))
+	render.draw_border_rect(&dl, base.rect(10.0, 10.0, 60.0, 40.0), 10.0, 2.0, base.color_rgb(255, 255, 255))
+	render.draw_circle(&dl, base.vec2(110.0, 30.0), 14.0, base.color_rgb(230, 80, 60))
+	render.draw_line(&dl, base.vec2(10.0, 80.0), base.vec2(150.0, 80.0), 2.0, base.color_rgb(80, 220, 120))
+	render.draw_text(&dl, 18.0, 22.0, "OK", 14.0, base.color_rgb(255, 255, 255))
+
+	// Test clipping: draw red rect inside clip [90..110, 60..75] only.
+	render.draw_clip_push(&dl, base.rect(90.0, 60.0, 20.0, 15.0))
+	render.draw_fill_rect(&dl, base.rect(80.0, 50.0, 60.0, 40.0), base.color_rgb(250, 10, 10))
+	render.draw_clip_pop(&dl)
+
+	render.framebuffer_clear(&fb, bg)
+	render.rasterize(&fb, &dl, fs)
+	sum1 := render.framebuffer_checksum(&fb)
+
+	// Corner pixel (10,10) of radius-10 rounded rect must stay background (rounded off!),
+	// while interior center (40,30) is filled blue.
+	bg_u32 := (u32(bg.r) << 16) | (u32(bg.g) << 8) | u32(bg.b)
+	if fb.pixels[10 * 160 + 10] != bg_u32 do return 0
+	if fb.pixels[30 * 160 + 40] == bg_u32 do return 0
+
+	// Clipping check: (85, 65) outside clip must stay bg; (95, 65) inside clip must be red.
+	if fb.pixels[65 * 160 + 85] != bg_u32 do return 0
+	if fb.pixels[65 * 160 + 95] != 0x00FA0A0A do return 0
+
+	// Re-rendering identical draw list must yield bit-exact checksum.
+	render.framebuffer_clear(&fb, bg)
+	render.rasterize(&fb, &dl, fs)
+	sum2 := render.framebuffer_checksum(&fb)
+	if sum1 == 0 || sum1 != sum2 do return 0
+
+	// RGBA8 export check.
+	rgba, ok_rg := memory.arena_allocate_bytes(&arena, 160 * 100 * 4, 4)
+	if !ok_rg || !render.framebuffer_export_rgba8(&fb, rgba) do return 0
+	off := (65 * 160 + 95) * 4
+	if rgba[off] != 250 || rgba[off + 1] != 10 || rgba[off + 2] != 10 || rgba[off + 3] != 255 do return 0
+
+	return 1
+}

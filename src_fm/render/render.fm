@@ -1,0 +1,622 @@
+module render
+
+// Immediate-mode 2D draw command list and fast clipped software framebuffer
+// rasterizer. Pixels use native 0x00RRGGBB (little-endian BGRA8 bytes) so X11
+// ZPixmap and Windows 32-bit DIBs consume them without conversion, with an
+// RGBA8 export helper and deterministic FNV-1a checksum for headless tests.
+// Uses 64-bit word-paired span fills for opaque interior regions and analytic
+// SDF anti-aliasing for rounded corners, borders, circles, and lines.
+
+import "formula:hash"
+import "formula:math"
+import "formula:memory"
+import "formula:utf8"
+import "gt:base"
+import "gt:font"
+
+Draw_Command_Kind :: enum u8 {
+	Fill_Rect    = 0,
+	Rounded_Rect = 1,
+	Border_Rect  = 2,
+	Text_Run     = 3,
+	Clip_Push    = 4,
+	Clip_Pop     = 5,
+	Image_Blit   = 6,
+	Line         = 7,
+	Circle       = 8,
+}
+
+Draw_Command :: struct {
+	kind:       Draw_Command_Kind,
+	rect:       base.Rect,
+	p0:         base.Vec2,
+	p1:         base.Vec2,
+	color:      base.Color,
+	radius:     f32,
+	thickness:  f32,
+	pixel_size: f32,
+	text:       string,
+	image:      []u32,
+	image_w:    int,
+	image_h:    int,
+}
+
+Draw_List :: struct {
+	commands: []Draw_Command,
+	count:    int,
+	text_buf: []u8,
+	text_len: int,
+}
+
+draw_list_init :: proc "contextless" (list: ^Draw_List, storage: []Draw_Command, text_storage: []u8 = nil) {
+	if list == nil do return
+	list.commands = storage
+	list.count = 0
+	list.text_buf = text_storage
+	list.text_len = 0
+}
+
+draw_list_clear :: proc "contextless" (list: ^Draw_List) {
+	if list == nil do return
+	list.count = 0
+	list.text_len = 0
+}
+
+// Copies transient text into the draw list's frame buffer when available so
+// callers can reuse stack scratch buffers safely between widgets and rasterization.
+@(private)
+draw_list_intern_text :: proc "contextless" (list: ^Draw_List, text: string) -> string {
+	if list == nil || len(text) == 0 || len(list.text_buf) == 0 do return text
+	if list.text_len + len(text) > len(list.text_buf) do return text
+	dst := list.text_buf[list.text_len : list.text_len + len(text)]
+	_ = memory.bytes_copy(dst, transmute([]u8)text)
+	list.text_len += len(text)
+	return transmute(string)dst
+}
+
+draw_push :: proc "contextless" (list: ^Draw_List, cmd: Draw_Command) -> bool {
+	if list == nil || list.count >= len(list.commands) do return false
+	list.commands[list.count] = cmd
+	list.count += 1
+	return true
+}
+
+draw_fill_rect :: proc "contextless" (list: ^Draw_List, r: base.Rect, color: base.Color) {
+	if color.a == 0 || base.rect_is_empty(r) do return
+	_ = draw_push(list, Draw_Command{kind = .Fill_Rect, rect = r, color = color})
+}
+
+draw_rounded_rect :: proc "contextless" (list: ^Draw_List, r: base.Rect, radius: f32, color: base.Color) {
+	if color.a == 0 || base.rect_is_empty(r) do return
+	if radius <= 0.5 {
+		draw_fill_rect(list, r, color)
+		return
+	}
+	_ = draw_push(list, Draw_Command{kind = .Rounded_Rect, rect = r, radius = radius, color = color})
+}
+
+draw_border_rect :: proc "contextless" (list: ^Draw_List, r: base.Rect, radius: f32, thickness: f32, color: base.Color) {
+	if color.a == 0 || thickness <= 0.0 || base.rect_is_empty(r) do return
+	_ = draw_push(list, Draw_Command{kind = .Border_Rect, rect = r, radius = radius, thickness = thickness, color = color})
+}
+
+draw_text :: proc "contextless" (list: ^Draw_List, x: f32, y: f32, text: string, pixel_size: f32, color: base.Color) {
+	if color.a == 0 || len(text) == 0 || pixel_size <= 0.0 do return
+	saved := draw_list_intern_text(list, text)
+	_ = draw_push(list, Draw_Command{
+		kind       = .Text_Run,
+		p0         = base.Vec2{x = x, y = y},
+		pixel_size = pixel_size,
+		color      = color,
+		text       = saved,
+	})
+}
+
+draw_clip_push :: proc "contextless" (list: ^Draw_List, r: base.Rect) {
+	_ = draw_push(list, Draw_Command{kind = .Clip_Push, rect = r})
+}
+
+draw_clip_pop :: proc "contextless" (list: ^Draw_List) {
+	_ = draw_push(list, Draw_Command{kind = .Clip_Pop})
+}
+
+draw_image_blit :: proc "contextless" (list: ^Draw_List, dst: base.Rect, pixels: []u32, width: int, height: int, tint_alpha: u8 = 255) {
+	if tint_alpha == 0 || width <= 0 || height <= 0 || len(pixels) < width * height || base.rect_is_empty(dst) do return
+	_ = draw_push(list, Draw_Command{
+		kind    = .Image_Blit,
+		rect    = dst,
+		image   = pixels,
+		image_w = width,
+		image_h = height,
+		color   = base.Color{r = 255, g = 255, b = 255, a = tint_alpha},
+	})
+}
+
+draw_line :: proc "contextless" (list: ^Draw_List, p0: base.Vec2, p1: base.Vec2, thickness: f32, color: base.Color) {
+	if color.a == 0 || thickness <= 0.0 do return
+	_ = draw_push(list, Draw_Command{kind = .Line, p0 = p0, p1 = p1, thickness = thickness, color = color})
+}
+
+draw_circle :: proc "contextless" (list: ^Draw_List, center: base.Vec2, radius: f32, color: base.Color) {
+	if color.a == 0 || radius <= 0.0 do return
+	_ = draw_push(list, Draw_Command{kind = .Circle, p0 = center, radius = radius, color = color})
+}
+
+// ============================================================================
+// Software Framebuffer Rasterizer (0x00RRGGBB / little-endian BGRA8)
+// ============================================================================
+
+CLIP_STACK_CAPACITY :: 32
+
+Framebuffer :: struct {
+	pixels: []u32, // row-major 0x00RRGGBB (little-endian BGRA8)
+	width:  int,
+	height: int,
+}
+
+framebuffer_init :: proc "contextless" (fb: ^Framebuffer, pixels: []u32, width: int, height: int) -> bool {
+	if fb == nil || width <= 0 || height <= 0 || len(pixels) < width * height do return false
+	fb.pixels = pixels[:width * height]
+	fb.width = width
+	fb.height = height
+	return true
+}
+
+@(private)
+pack_rgb_u32 :: proc "contextless" (c: base.Color) -> u32 {
+	return (u32(c.r) << 16) | (u32(c.g) << 8) | u32(c.b)
+}
+
+// Fills a contiguous horizontal span of `count` opaque pixels using 64-bit
+// word pairs so large solid surfaces saturate memory bandwidth.
+@(private)
+fill_span_opaque :: proc "contextless" (dst: []u32, pixel: u32) {
+	count := len(dst)
+	if count <= 0 do return
+	pair := u64(pixel) | (u64(pixel) << 32)
+	pairs := count >> 1
+	if pairs > 0 {
+		dst64 := ([^]u64)(raw_data(dst))
+		for i in 0 ..< pairs {
+			dst64[i] = pair
+		}
+	}
+	if (count & 1) != 0 {
+		dst[count - 1] = pixel
+	}
+}
+
+// Division-free SWAR alpha blend (exact for all 8-bit channels with zero overflow).
+@(private)
+blend_pixel_u32 :: proc "contextless" (bg: u32, r: u32, g: u32, b: u32, alpha: u32) -> u32 {
+	if alpha >= 255 do return (r << 16) | (g << 8) | b
+	if alpha == 0 do return bg
+	inv := 255 - alpha
+	bg_rb := bg & 0x00FF00FF
+	bg_g := (bg >> 8) & 0xFF
+	src_rb := (r << 16) | b
+	rb := src_rb * alpha + bg_rb * inv + 0x00800080
+	rb = ((rb + ((rb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF
+	gv := g * alpha + bg_g * inv + 128
+	gv = (gv + (gv >> 8)) >> 8
+	return rb | (gv << 8)
+}
+
+@(private)
+fill_span_blend :: proc "contextless" (dst: []u32, c: base.Color) {
+	if c.a == 255 {
+		fill_span_opaque(dst, pack_rgb_u32(c))
+		return
+	}
+	if c.a == 0 do return
+	r := u32(c.r)
+	g := u32(c.g)
+	b := u32(c.b)
+	a := u32(c.a)
+	for i in 0 ..< len(dst) {
+		dst[i] = blend_pixel_u32(dst[i], r, g, b, a)
+	}
+}
+
+framebuffer_clear :: proc "contextless" (fb: ^Framebuffer, color: base.Color) {
+	if fb == nil || len(fb.pixels) == 0 do return
+	fill_span_opaque(fb.pixels[:fb.width * fb.height], pack_rgb_u32(color))
+}
+
+// Deterministic 64-bit FNV-1a checksum over the framebuffer pixels.
+framebuffer_checksum :: proc "contextless" (fb: ^Framebuffer) -> u64 {
+	if fb == nil || fb.width <= 0 || fb.height <= 0 do return 0
+	byte_len := fb.width * fb.height * 4
+	bytes := ([^]u8)(raw_data(fb.pixels))[:byte_len]
+	return hash.fnv1a_64_bytes(bytes)
+}
+
+// Converts the 0x00RRGGBB framebuffer into packed RGBA8 bytes (`width * height * 4`).
+framebuffer_export_rgba8 :: proc "contextless" (fb: ^Framebuffer, out_rgba: []u8) -> bool {
+	if fb == nil do return false
+	count := fb.width * fb.height
+	if len(out_rgba) < count * 4 do return false
+	for i in 0 ..< count {
+		px := fb.pixels[i]
+		off := i * 4
+		out_rgba[off] = u8((px >> 16) & 0xFF)
+		out_rgba[off + 1] = u8((px >> 8) & 0xFF)
+		out_rgba[off + 2] = u8(px & 0xFF)
+		out_rgba[off + 3] = 255
+	}
+	return true
+}
+
+@(private)
+Int_Rect :: struct {
+	x0: int,
+	y0: int,
+	x1: int,
+	y1: int,
+}
+
+@(private)
+int_rect_from_rect :: proc "contextless" (r: base.Rect) -> Int_Rect {
+	return Int_Rect{
+		x0 = int(math.floor_f64(f64(r.x))),
+		y0 = int(math.floor_f64(f64(r.y))),
+		x1 = int(math.ceiling_f64(f64(r.x + r.width))),
+		y1 = int(math.ceiling_f64(f64(r.y + r.height))),
+	}
+}
+
+@(private)
+int_rect_intersect :: proc "contextless" (a: Int_Rect, b: Int_Rect) -> Int_Rect {
+	x0 := a.x0 if a.x0 > b.x0 else b.x0
+	y0 := a.y0 if a.y0 > b.y0 else b.y0
+	x1 := a.x1 if a.x1 < b.x1 else b.x1
+	y1 := a.y1 if a.y1 < b.y1 else b.y1
+	if x1 < x0 do x1 = x0
+	if y1 < y0 do y1 = y0
+	return Int_Rect{x0 = x0, y0 = y0, x1 = x1, y1 = y1}
+}
+
+// Signed distance from point (px, py) to an axis-aligned rounded box centered
+// at (cx, cy) with half-extents (hx, hy) and corner radius `rad`.
+// Skips `sqrt` everywhere outside the 4 circular corner quadrants.
+@(private)
+sdf_rounded_box :: proc "contextless" (px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: f32, rad: f32) -> f32 {
+	dx := math.absolute(px - cx) - (hx - rad)
+	dy := math.absolute(py - cy) - (hy - rad)
+	if dx <= 0.0 && dy <= 0.0 {
+		return (dx if dx > dy else dy) - rad
+	}
+	if dx <= 0.0 do return dy - rad
+	if dy <= 0.0 do return dx - rad
+	return math.square_root_f32(dx * dx + dy * dy) - rad
+}
+
+@(private)
+raster_fill_rect :: proc "contextless" (fb: ^Framebuffer, clip: Int_Rect, r: base.Rect, c: base.Color) {
+	box := int_rect_intersect(int_rect_from_rect(r), clip)
+	if box.x0 >= box.x1 || box.y0 >= box.y1 do return
+	for y in box.y0 ..< box.y1 {
+		row_start := y * fb.width
+		fill_span_blend(fb.pixels[row_start + box.x0 : row_start + box.x1], c)
+	}
+}
+
+@(private)
+raster_rounded_rect :: proc "contextless" (fb: ^Framebuffer, clip: Int_Rect, r: base.Rect, radius: f32, c: base.Color) {
+	box := int_rect_intersect(int_rect_from_rect(r), clip)
+	if box.x0 >= box.x1 || box.y0 >= box.y1 do return
+
+	hx := r.width * 0.5
+	hy := r.height * 0.5
+	rad := radius
+	if rad > hx do rad = hx
+	if rad > hy do rad = hy
+	if rad <= 0.5 {
+		raster_fill_rect(fb, clip, r, c)
+		return
+	}
+	cx := r.x + hx
+	cy := r.y + hy
+
+	// Fast interior vertical band `[inner_y0, inner_y1)` uses direct span fills
+	// without running SDF per pixel.
+	inner_y0 := int(math.ceiling_f64(f64(r.y + rad + 1.0)))
+	inner_y1 := int(math.floor_f64(f64(r.y + r.height - rad - 1.0)))
+	inner_x0 := int(math.ceiling_f64(f64(r.x + 1.0)))
+	inner_x1 := int(math.floor_f64(f64(r.x + r.width - 1.0)))
+	if inner_x0 < box.x0 do inner_x0 = box.x0
+	if inner_x1 > box.x1 do inner_x1 = box.x1
+
+	cr := u32(c.r)
+	cg := u32(c.g)
+	cb := u32(c.b)
+	ca := f32(c.a)
+
+	for y in box.y0 ..< box.y1 {
+		row_start := y * fb.width
+		if y >= inner_y0 && y < inner_y1 && inner_x0 < inner_x1 {
+			// Left AA edge
+			for x in box.x0 ..< inner_x0 {
+				d := sdf_rounded_box(f32(x) + 0.5, f32(y) + 0.5, cx, cy, hx, hy, rad)
+				cov := base.clamp_f32(0.5 - d, 0.0, 1.0)
+				if cov > 0.0 {
+					a := u32(cov * ca + 0.5)
+					fb.pixels[row_start + x] = blend_pixel_u32(fb.pixels[row_start + x], cr, cg, cb, a)
+				}
+			}
+			// Fast solid interior span
+			fill_span_blend(fb.pixels[row_start + inner_x0 : row_start + inner_x1], c)
+			// Right AA edge
+			for x in inner_x1 ..< box.x1 {
+				d := sdf_rounded_box(f32(x) + 0.5, f32(y) + 0.5, cx, cy, hx, hy, rad)
+				cov := base.clamp_f32(0.5 - d, 0.0, 1.0)
+				if cov > 0.0 {
+					a := u32(cov * ca + 0.5)
+					fb.pixels[row_start + x] = blend_pixel_u32(fb.pixels[row_start + x], cr, cg, cb, a)
+				}
+			}
+		} else {
+			py := f32(y) + 0.5
+			for x in box.x0 ..< box.x1 {
+				d := sdf_rounded_box(f32(x) + 0.5, py, cx, cy, hx, hy, rad)
+				cov := base.clamp_f32(0.5 - d, 0.0, 1.0)
+				if cov > 0.0 {
+					a := u32(cov * ca + 0.5)
+					fb.pixels[row_start + x] = blend_pixel_u32(fb.pixels[row_start + x], cr, cg, cb, a)
+				}
+			}
+		}
+	}
+}
+
+@(private)
+raster_border_rect :: proc "contextless" (fb: ^Framebuffer, clip: Int_Rect, r: base.Rect, radius: f32, thickness: f32, c: base.Color) {
+	box := int_rect_intersect(int_rect_from_rect(r), clip)
+	if box.x0 >= box.x1 || box.y0 >= box.y1 do return
+
+	hx := r.width * 0.5
+	hy := r.height * 0.5
+	rad := radius
+	if rad > hx do rad = hx
+	if rad > hy do rad = hy
+	if rad < 0.0 do rad = 0.0
+	cx := r.x + hx
+	cy := r.y + hy
+
+	cr := u32(c.r)
+	cg := u32(c.g)
+	cb := u32(c.b)
+	ca := f32(c.a)
+
+	// Skip the hollow interior band when border is thin and interior is wide.
+	hole_x0 := int(math.ceiling_f64(f64(r.x + thickness + 1.0)))
+	hole_x1 := int(math.floor_f64(f64(r.x + r.width - thickness - 1.0)))
+	hole_y0 := int(math.ceiling_f64(f64(r.y + math.maximum(rad, thickness) + 1.0)))
+	hole_y1 := int(math.floor_f64(f64(r.y + r.height - math.maximum(rad, thickness) - 1.0)))
+
+	for y in box.y0 ..< box.y1 {
+		row_start := y * fb.width
+		py := f32(y) + 0.5
+		skip_middle := y >= hole_y0 && y < hole_y1 && hole_x0 < hole_x1
+		for x := box.x0; x < box.x1; x += 1 {
+			if skip_middle && x == hole_x0 {
+				x = hole_x1 - 1
+				continue
+			}
+			d_outer := sdf_rounded_box(f32(x) + 0.5, py, cx, cy, hx, hy, rad)
+			// Stroke lies in [-thickness, 0]: distance to stroke is max(d_outer, -(d_outer + thickness)).
+			d_inner := -(d_outer + thickness)
+			d_stroke := d_outer if d_outer > d_inner else d_inner
+			cov := base.clamp_f32(0.5 - d_stroke, 0.0, 1.0)
+			if cov > 0.0 {
+				a := u32(cov * ca + 0.5)
+				fb.pixels[row_start + x] = blend_pixel_u32(fb.pixels[row_start + x], cr, cg, cb, a)
+			}
+		}
+	}
+}
+
+@(private)
+raster_circle :: proc "contextless" (fb: ^Framebuffer, clip: Int_Rect, center: base.Vec2, radius: f32, c: base.Color) {
+	bounds := base.Rect{
+		x      = center.x - radius - 1.0,
+		y      = center.y - radius - 1.0,
+		width  = 2.0 * (radius + 1.0),
+		height = 2.0 * (radius + 1.0),
+	}
+	box := int_rect_intersect(int_rect_from_rect(bounds), clip)
+	if box.x0 >= box.x1 || box.y0 >= box.y1 do return
+	cr := u32(c.r)
+	cg := u32(c.g)
+	cb := u32(c.b)
+	ca := f32(c.a)
+	for y in box.y0 ..< box.y1 {
+		row_start := y * fb.width
+		dy := (f32(y) + 0.5) - center.y
+		for x in box.x0 ..< box.x1 {
+			dx := (f32(x) + 0.5) - center.x
+			dist := math.square_root_f32(dx * dx + dy * dy) - radius
+			cov := base.clamp_f32(0.5 - dist, 0.0, 1.0)
+			if cov > 0.0 {
+				a := u32(cov * ca + 0.5)
+				fb.pixels[row_start + x] = blend_pixel_u32(fb.pixels[row_start + x], cr, cg, cb, a)
+			}
+		}
+	}
+}
+
+@(private)
+raster_line :: proc "contextless" (fb: ^Framebuffer, clip: Int_Rect, p0: base.Vec2, p1: base.Vec2, thickness: f32, c: base.Color) {
+	half_w := thickness * 0.5
+	pad := half_w + 1.5
+	min_x := p0.x if p0.x < p1.x else p1.x
+	max_x := p0.x if p0.x > p1.x else p1.x
+	min_y := p0.y if p0.y < p1.y else p1.y
+	max_y := p0.y if p0.y > p1.y else p1.y
+	bounds := base.Rect{
+		x      = min_x - pad,
+		y      = min_y - pad,
+		width  = (max_x - min_x) + 2.0 * pad,
+		height = (max_y - min_y) + 2.0 * pad,
+	}
+	box := int_rect_intersect(int_rect_from_rect(bounds), clip)
+	if box.x0 >= box.x1 || box.y0 >= box.y1 do return
+
+	vx := p1.x - p0.x
+	vy := p1.y - p0.y
+	len_sq := vx * vx + vy * vy
+
+	cr := u32(c.r)
+	cg := u32(c.g)
+	cb := u32(c.b)
+	ca := f32(c.a)
+
+	for y in box.y0 ..< box.y1 {
+		row_start := y * fb.width
+		py := f32(y) + 0.5
+		for x in box.x0 ..< box.x1 {
+			px := f32(x) + 0.5
+			wx := px - p0.x
+			wy := py - p0.y
+			t := f32(0.0)
+			if len_sq > 1e-6 {
+				t = base.clamp_f32((wx * vx + wy * vy) / len_sq, 0.0, 1.0)
+			}
+			dx := wx - vx * t
+			dy := wy - vy * t
+			dist := math.square_root_f32(dx * dx + dy * dy) - half_w
+			cov := base.clamp_f32(0.5 - dist, 0.0, 1.0)
+			if cov > 0.0 {
+				a := u32(cov * ca + 0.5)
+				fb.pixels[row_start + x] = blend_pixel_u32(fb.pixels[row_start + x], cr, cg, cb, a)
+			}
+		}
+	}
+}
+
+@(private)
+raster_image_blit :: proc "contextless" (fb: ^Framebuffer, clip: Int_Rect, cmd: Draw_Command) {
+	box := int_rect_intersect(int_rect_from_rect(cmd.rect), clip)
+	if box.x0 >= box.x1 || box.y0 >= box.y1 do return
+	dst_w := cmd.rect.width
+	dst_h := cmd.rect.height
+	if dst_w <= 0.0 || dst_h <= 0.0 do return
+	tint_a := u32(cmd.color.a)
+
+	for y in box.y0 ..< box.y1 {
+		sy := int(((f32(y) + 0.5 - cmd.rect.y) / dst_h) * f32(cmd.image_h))
+		if sy < 0 do sy = 0
+		if sy >= cmd.image_h do sy = cmd.image_h - 1
+		src_row := sy * cmd.image_w
+		dst_row := y * fb.width
+		for x in box.x0 ..< box.x1 {
+			sx := int(((f32(x) + 0.5 - cmd.rect.x) / dst_w) * f32(cmd.image_w))
+			if sx < 0 do sx = 0
+			if sx >= cmd.image_w do sx = cmd.image_w - 1
+			px := cmd.image[src_row + sx]
+			src_a := (px >> 24) & 0xFF
+			if src_a == 0 do src_a = 255 // treat 0x00RRGGBB surfaces as opaque
+			eff_a := (src_a * tint_a + 127) / 255
+			if eff_a == 255 {
+				fb.pixels[dst_row + x] = px & 0x00FFFFFF
+			} else if eff_a > 0 {
+				r := (px >> 16) & 0xFF
+				g := (px >> 8) & 0xFF
+				b := px & 0xFF
+				fb.pixels[dst_row + x] = blend_pixel_u32(fb.pixels[dst_row + x], r, g, b, eff_a)
+			}
+		}
+	}
+}
+
+@(private)
+raster_text_run :: proc "contextless" (fb: ^Framebuffer, clip: Int_Rect, fs: ^font.Font_System, cmd: Draw_Command) {
+	if fs == nil || len(cmd.text) == 0 do return
+	ascent := font.font_ascent(fs, cmd.pixel_size)
+	baseline_y := cmd.p0.y + ascent
+	pen_x := cmd.p0.x
+
+	// Quick vertical reject before decoding UTF-8.
+	lh := font.font_line_height(fs, cmd.pixel_size)
+	if int(cmd.p0.y + lh + 2.0) <= clip.y0 || int(cmd.p0.y - 2.0) >= clip.y1 do return
+
+	cr := u32(cmd.color.r)
+	cg := u32(cmd.color.g)
+	cb := u32(cmd.color.b)
+	ca := u32(cmd.color.a)
+
+	it := utf8.iterator_make(cmd.text)
+	for {
+		cp, _, ok := utf8.iterator_next(&it)
+		if !ok do break
+		glyph, g_ok := font.font_glyph_get(fs, cp, cmd.pixel_size)
+		if !g_ok do continue
+
+		if glyph.width > 0 && glyph.height > 0 {
+			gx0 := int(pen_x + 0.5) + int(glyph.offset_x)
+			gy0 := int(baseline_y + 0.5) + int(glyph.offset_y)
+			gw := int(glyph.width)
+			gh := int(glyph.height)
+
+			dst_x0 := gx0 if gx0 > clip.x0 else clip.x0
+			dst_y0 := gy0 if gy0 > clip.y0 else clip.y0
+			dst_x1 := (gx0 + gw) if (gx0 + gw) < clip.x1 else clip.x1
+			dst_y1 := (gy0 + gh) if (gy0 + gh) < clip.y1 else clip.y1
+
+			if dst_x0 < dst_x1 && dst_y0 < dst_y1 {
+				for dy in dst_y0 ..< dst_y1 {
+					src_y := int(glyph.atlas_y) + (dy - gy0)
+					src_row := src_y * fs.atlas_width + int(glyph.atlas_x) - gx0
+					dst_row := dy * fb.width
+					for dx in dst_x0 ..< dst_x1 {
+						cov := u32(fs.atlas_pixels[src_row + dx])
+						if cov == 0 do continue
+						eff_a := (cov * ca + 127) / 255
+						fb.pixels[dst_row + dx] = blend_pixel_u32(fb.pixels[dst_row + dx], cr, cg, cb, eff_a)
+					}
+				}
+			}
+		}
+		pen_x += glyph.advance
+		if int(pen_x) >= clip.x1 do break
+	}
+}
+
+// Executes all queued commands in `list` onto `fb` with hierarchical clipping.
+rasterize :: proc "contextless" (fb: ^Framebuffer, list: ^Draw_List, fs: ^font.Font_System) {
+	if fb == nil || list == nil || fb.width <= 0 || fb.height <= 0 do return
+	clip_stack: [CLIP_STACK_CAPACITY]Int_Rect
+	clip_depth := 1
+	clip_stack[0] = Int_Rect{x0 = 0, y0 = 0, x1 = fb.width, y1 = fb.height}
+
+	for i in 0 ..< list.count {
+		cmd := list.commands[i]
+		clip := clip_stack[clip_depth - 1]
+		switch cmd.kind {
+		case .Clip_Push:
+			next_clip := int_rect_intersect(clip, int_rect_from_rect(cmd.rect))
+			if clip_depth < CLIP_STACK_CAPACITY {
+				clip_stack[clip_depth] = next_clip
+				clip_depth += 1
+			}
+		case .Clip_Pop:
+			if clip_depth > 1 {
+				clip_depth -= 1
+			}
+		case .Fill_Rect:
+			raster_fill_rect(fb, clip, cmd.rect, cmd.color)
+		case .Rounded_Rect:
+			raster_rounded_rect(fb, clip, cmd.rect, cmd.radius, cmd.color)
+		case .Border_Rect:
+			raster_border_rect(fb, clip, cmd.rect, cmd.radius, cmd.thickness, cmd.color)
+		case .Text_Run:
+			raster_text_run(fb, clip, fs, cmd)
+		case .Image_Blit:
+			raster_image_blit(fb, clip, cmd)
+		case .Line:
+			raster_line(fb, clip, cmd.p0, cmd.p1, cmd.thickness, cmd.color)
+		case .Circle:
+			raster_circle(fb, clip, cmd.p0, cmd.radius, cmd.color)
+		}
+	}
+}

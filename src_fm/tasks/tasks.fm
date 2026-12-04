@@ -1,0 +1,241 @@
+module tasks
+
+// Non-blocking background worker pool built on `formula:threads` and
+// `formula:sync`. The UI thread submits chores and polls completed answers
+// without blocking; per-channel atomic serials drop stale results automatically
+// when a newer request supersedes an older one.
+
+import "formula:sync"
+import "formula:threads"
+
+MAX_WORKERS  :: 8
+MAX_CHANNELS :: 64
+QUEUE_SIZE   :: 128
+QUEUE_MASK   :: QUEUE_SIZE - 1
+
+// Background procedure executed on a worker thread. Writes output fields into `result`.
+Task_Proc :: #type proc "contextless" (user_data: rawptr, result: ^Task_Result)
+
+Task_Ticket :: struct {
+	channel: u32,
+	serial:  u64,
+	ok:      bool,
+}
+
+Task_Result :: struct {
+	channel:   u32,
+	serial:    u64,
+	status:    i32,
+	value_int: i64,
+	value_ptr: rawptr,
+	ok:        bool,
+}
+
+@(private)
+Task_Job :: struct {
+	channel:   u32,
+	serial:    u64,
+	procedure: Task_Proc,
+	user_data: rawptr,
+}
+
+Task_Pool :: struct {
+	workers:         [MAX_WORKERS]threads.Thread,
+	worker_count:    int,
+	running:         Atomic(u32),
+
+	// Per-channel latest issued serial; any result with serial < current is stale and dropped.
+	channel_serials: [MAX_CHANNELS]Atomic(u64),
+
+	job_lock:        sync.Spin_Lock,
+	jobs:            [QUEUE_SIZE]Task_Job,
+	job_head:        int,
+	job_tail:        int,
+
+	result_lock:     sync.Spin_Lock,
+	results:         [QUEUE_SIZE]Task_Result,
+	result_head:     int,
+	result_tail:     int,
+
+	submitted_count: Atomic(u64),
+	completed_count: Atomic(u64),
+	dropped_stale:   Atomic(u64),
+}
+
+@(private)
+pool_pop_job :: proc "contextless" (pool: ^Task_Pool) -> (job: Task_Job, ok: bool) {
+	sync.spin_lock_acquire(&pool.job_lock)
+	defer sync.spin_lock_release(&pool.job_lock)
+	if pool.job_head == pool.job_tail do return Task_Job{}, false
+	job = pool.jobs[pool.job_head & QUEUE_MASK]
+	pool.job_head += 1
+	return job, true
+}
+
+@(private)
+pool_push_result :: proc "contextless" (pool: ^Task_Pool, res: Task_Result) {
+	sync.spin_lock_acquire(&pool.result_lock)
+	defer sync.spin_lock_release(&pool.result_lock)
+	if pool.result_tail - pool.result_head >= QUEUE_SIZE {
+		pool.result_head += 1
+	}
+	pool.results[pool.result_tail & QUEUE_MASK] = res
+	pool.result_tail += 1
+}
+
+@(private)
+pool_worker_main :: proc "contextless" (raw: rawptr) {
+	pool := (^Task_Pool)(raw)
+	if pool == nil do return
+	for {
+		job, has_job := pool_pop_job(pool)
+		if !has_job {
+			if pool.running.load(.Acquire) == 0 do break
+			threads.sleep_milliseconds(1)
+			continue
+		}
+
+		// Skip executing work already superseded by a newer serial on the same channel.
+		ch := int(job.channel)
+		if ch >= 0 && ch < MAX_CHANNELS {
+			latest := pool.channel_serials[ch].load(.Acquire)
+			if job.serial < latest {
+				_ = pool.dropped_stale.add(1, .Acq_Rel)
+				continue
+			}
+		}
+
+		res := Task_Result{
+			channel = job.channel,
+			serial  = job.serial,
+			ok      = true,
+		}
+		if job.procedure != nil {
+			job.procedure(job.user_data, &res)
+		}
+		res.channel = job.channel
+		res.serial = job.serial
+		_ = pool.completed_count.add(1, .Acq_Rel)
+		pool_push_result(pool, res)
+	}
+}
+
+// Starts `worker_count` background threads (clamped to 1..MAX_WORKERS).
+pool_start :: proc(pool: ^Task_Pool, worker_count: int = 2) -> bool {
+	if pool == nil do return false
+	count := worker_count
+	if count < 1 do count = 1
+	if count > MAX_WORKERS do count = MAX_WORKERS
+
+	pool.running.store(1, .Release)
+	pool.worker_count = 0
+	for i in 0 ..< count {
+		worker, ok := threads.thread_spawn(pool_worker_main, rawptr(pool))
+		if !ok {
+			pool_stop(pool)
+			return false
+		}
+		pool.workers[i] = worker
+		pool.worker_count += 1
+	}
+	return true
+}
+
+// Signals workers to drain queued jobs and exit, then joins all threads.
+pool_stop :: proc(pool: ^Task_Pool) {
+	if pool == nil do return
+	pool.running.store(0, .Release)
+	for i in 0 ..< pool.worker_count {
+		_ = threads.thread_join(&pool.workers[i])
+	}
+	pool.worker_count = 0
+}
+
+// Cancels any in-flight or queued work on `channel` by advancing its serial.
+pool_cancel_channel :: proc "contextless" (pool: ^Task_Pool, channel: u32) -> u64 {
+	if pool == nil || int(channel) >= MAX_CHANNELS do return 0
+	return pool.channel_serials[int(channel)].add(1, .Acq_Rel) + 1
+}
+
+// Submits a background chore on `channel` (0..MAX_CHANNELS-1).
+// Automatically advances the channel serial so older in-flight chores drop.
+pool_submit :: proc "contextless" (
+	pool:      ^Task_Pool,
+	channel:   u32,
+	procedure: Task_Proc,
+	user_data: rawptr,
+) -> Task_Ticket {
+	if pool == nil || procedure == nil || int(channel) >= MAX_CHANNELS {
+		return Task_Ticket{ok = false}
+	}
+	serial := pool.channel_serials[int(channel)].add(1, .Acq_Rel) + 1
+	job := Task_Job{
+		channel   = channel,
+		serial    = serial,
+		procedure = procedure,
+		user_data = user_data,
+	}
+
+	sync.spin_lock_acquire(&pool.job_lock)
+	if pool.job_tail - pool.job_head >= QUEUE_SIZE {
+		sync.spin_lock_release(&pool.job_lock)
+		return Task_Ticket{channel = channel, serial = serial, ok = false}
+	}
+	pool.jobs[pool.job_tail & QUEUE_MASK] = job
+	pool.job_tail += 1
+	sync.spin_lock_release(&pool.job_lock)
+
+	_ = pool.submitted_count.add(1, .Acq_Rel)
+	return Task_Ticket{channel = channel, serial = serial, ok = true}
+}
+
+// Non-blocking poll on the UI thread. Automatically discards stale results
+// whose serial is older than the channel's current serial.
+pool_poll :: proc "contextless" (pool: ^Task_Pool) -> (result: Task_Result, has_result: bool) {
+	if pool == nil do return Task_Result{}, false
+	for {
+		sync.spin_lock_acquire(&pool.result_lock)
+		if pool.result_head == pool.result_tail {
+			sync.spin_lock_release(&pool.result_lock)
+			return Task_Result{}, false
+		}
+		res := pool.results[pool.result_head & QUEUE_MASK]
+		pool.result_head += 1
+		sync.spin_lock_release(&pool.result_lock)
+
+		ch := int(res.channel)
+		if ch >= 0 && ch < MAX_CHANNELS {
+			latest := pool.channel_serials[ch].load(.Acquire)
+			if res.serial < latest {
+				_ = pool.dropped_stale.add(1, .Acq_Rel)
+				continue
+			}
+		}
+		return res, true
+	}
+}
+
+// Executes one queued job synchronously on the calling thread (useful for
+// deterministic single-threaded tests without spawning OS threads).
+pool_step_inline :: proc "contextless" (pool: ^Task_Pool) -> bool {
+	if pool == nil do return false
+	job, has_job := pool_pop_job(pool)
+	if !has_job do return false
+	ch := int(job.channel)
+	if ch >= 0 && ch < MAX_CHANNELS {
+		latest := pool.channel_serials[ch].load(.Acquire)
+		if job.serial < latest {
+			_ = pool.dropped_stale.add(1, .Acq_Rel)
+			return true
+		}
+	}
+	res := Task_Result{channel = job.channel, serial = job.serial, ok = true}
+	if job.procedure != nil {
+		job.procedure(job.user_data, &res)
+	}
+	res.channel = job.channel
+	res.serial = job.serial
+	_ = pool.completed_count.add(1, .Acq_Rel)
+	pool_push_result(pool, res)
+	return true
+}

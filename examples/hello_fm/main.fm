@@ -1,0 +1,136 @@
+module hello_fm
+
+#collection gt "../../src_fm"
+
+// Direct pure-Formula equivalent of `examples/hello/main.odin`:
+// a window, a label, a text field, and a button that counts clicks.
+//   hello_fm                opens native X11 / Win32 window
+//   hello_fm --frames=10    runs 10 headless frames (zero windows opened) and exits
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:ui"
+
+App :: struct {
+	shared: host.Shared,
+	main:   host.Host,
+	name:   ui.Line_Edit,
+	clicks: int,
+}
+
+build :: proc(h: ^host.Host, size: host.Vec2) {
+	_ = size
+	app := (^App)(h.user)
+	em := ui.font_size(h.state)
+	ui.spacer(h.state, ui.px(em))
+	ui.next(h.state, ui.Layout_Hint{width = ui.fill()})
+	if ui.row_begin(h.state) {
+		ui.spacer(h.state, ui.px(em))
+		build_column(h.state, app, em)
+		ui.row_end(h.state)
+	}
+}
+
+build_column :: proc(s: ^ui.State, app: ^App, em: f32) {
+	ui.next(s, ui.Layout_Hint{width = ui.fill()})
+	if ui.column_begin(s) {
+		_ = ui.label(s, "Hello from gui_toolkit###title")
+		ui.spacer(s, ui.px(em * 0.5))
+		ui.next(s, ui.Layout_Hint{width = ui.px(em * 16.0)})
+		_ = ui.line_edit(s, "###name", &app.name, "Your name")
+		ui.spacer(s, ui.px(em * 0.5))
+
+		scratch: [256]u8
+		arena := memory.arena_make(scratch[:])
+		name := ui.line_edit_string(&app.name)
+		who := name if len(name) > 0 else "world"
+		g_args := [1]format.Value{format.value(who)}
+		greeting, g_ok := format.format_arena(&arena, "Hello, {0}!###greeting", g_args[:])
+		_ = ui.label(s, greeting if g_ok else "Hello, world!###greeting")
+
+		ui.spacer(s, ui.px(em * 0.5))
+		b_args := [1]format.Value{format.value(app.clicks)}
+		btn_label, b_ok := format.format_arena(&arena, "Clicked {0} times", b_args[:])
+		if ui.button(s, "count", btn_label if b_ok else "Clicked", .Primary).clicked {
+			app.clicks += 1
+		}
+		ui.column_end(s)
+	}
+}
+
+main :: proc() -> int {
+	arg_buf: [8192]u8
+	arg_arena := memory.arena_make(arg_buf[:])
+	args, _ := os.command_line_arguments(&arg_arena)
+
+	frames := -1
+	if len(args) > 1 {
+		for a in args[1:] {
+			if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok {
+					frames = int(parsed)
+				}
+			}
+		}
+	}
+
+	app_bytes, alloc_ok := os.memory_allocate(size_of(App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^App)(raw_data(app_bytes))
+
+	headless := frames >= 0
+	opts := host.Window_Options{
+		title    = "Hello, gui_toolkit (Formula)",
+		size     = base.vec2(640.0, 400.0),
+		headless = headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, build, rawptr(app)) {
+		return 1
+	}
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	app.main.background = ui.theme_lookup(&app.shared.theme, "background")
+	platform.window_set_dark_title(&app.main.win, true)
+
+	if headless {
+		t0 := os.monotonic_nanoseconds()
+		for _ in 0 ..< frames {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+		t1 := os.monotonic_nanoseconds()
+		elapsed_ns := t1 - t0
+		us_per_frame := f64(elapsed_ns) / (f64(frames) * 1000.0) if frames > 0 else 0.0
+
+		out_buf: [512]u8
+		out_arena := memory.arena_make(out_buf[:])
+		checksum := host.host_checksum(&app.main)
+		fmt_args := [4]format.Value{
+			format.value(frames),
+			format.value(app.main.state.boxes_built),
+			format.value(us_per_frame),
+			format.value(checksum),
+		}
+		line, ok := format.format_arena(&out_arena, "hello_fm: {0} frames, {1} boxes, {2:.1f} us/frame, checksum=0x{3:016x}\n", fmt_args[:])
+		if ok {
+			_ = os.write_standard_output(line)
+		}
+		return 0
+	}
+
+	platform.window_show(&app.main.win)
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		host.hosts_wait(hosts[:], 16)
+		_ = host.host_frame(&app.main)
+	}
+	return 0
+}

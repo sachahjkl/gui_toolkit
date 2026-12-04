@@ -1,0 +1,519 @@
+module base
+
+// Core value types for the pure-Formula gui_toolkit stack:
+// 2D geometry (`Vec2`, `Rect`), sRGB/linear color with WCAG AA contrast and
+// `selection_ink` built on `formula:color`, hierarchical FNV-1a/Wyhash ID
+// stack with `"Visible###id"` label splitting, input events with a fixed ring
+// buffer, and easing curves (`cubic_bezier`, `Tween`). Zero OS imports.
+
+import "formula:color"
+import "formula:geometry"
+import "formula:hash"
+import "formula:math"
+
+// ============================================================================
+// Geometry: Vec2 and Rect
+// ============================================================================
+
+Vec2 :: geometry.Vec2
+
+Rect :: struct {
+	x:      f32,
+	y:      f32,
+	width:  f32,
+	height: f32,
+}
+
+vec2 :: proc "contextless" (x: f32, y: f32) -> Vec2 {
+	return Vec2{x = x, y = y}
+}
+
+rect :: proc "contextless" (x: f32, y: f32, width: f32, height: f32) -> Rect {
+	return Rect{x = x, y = y, width = width, height = height}
+}
+
+rect_right :: proc "contextless" (r: Rect) -> f32 {
+	return r.x + r.width
+}
+
+rect_bottom :: proc "contextless" (r: Rect) -> f32 {
+	return r.y + r.height
+}
+
+rect_is_empty :: proc "contextless" (r: Rect) -> bool {
+	return r.width <= 0.0 || r.height <= 0.0
+}
+
+rect_contains :: proc "contextless" (r: Rect, p: Vec2) -> bool {
+	return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
+}
+
+rect_intersect :: proc "contextless" (a: Rect, b: Rect) -> Rect {
+	x0 := math.maximum(a.x, b.x)
+	y0 := math.maximum(a.y, b.y)
+	x1 := math.minimum(a.x + a.width, b.x + b.width)
+	y1 := math.minimum(a.y + a.height, b.y + b.height)
+	if x1 <= x0 || y1 <= y0 do return Rect{x = x0, y = y0, width = 0.0, height = 0.0}
+	return Rect{x = x0, y = y0, width = x1 - x0, height = y1 - y0}
+}
+
+rect_inset :: proc "contextless" (r: Rect, dx: f32, dy: f32) -> Rect {
+	w := r.width - 2.0 * dx
+	h := r.height - 2.0 * dy
+	if w < 0.0 do w = 0.0
+	if h < 0.0 do h = 0.0
+	return Rect{x = r.x + dx, y = r.y + dy, width = w, height = h}
+}
+
+// ============================================================================
+// Color: sRGB8, Packing, Blending, WCAG AA Contrast & Selection Ink
+// ============================================================================
+
+Color :: color.Srgb8
+
+color_rgb :: proc "contextless" (r: u8, g: u8, b: u8) -> Color {
+	return Color{r = r, g = g, b = b, a = 255}
+}
+
+color_rgba :: proc "contextless" (r: u8, g: u8, b: u8, a: u8) -> Color {
+	return Color{r = r, g = g, b = b, a = a}
+}
+
+// Decodes 0xRRGGBBAA hex literal into an 8-bit sRGB Color.
+color_hex :: proc "contextless" (rgba: u32) -> Color {
+	return Color{
+		r = u8((rgba >> 24) & 0xFF),
+		g = u8((rgba >> 16) & 0xFF),
+		b = u8((rgba >> 8) & 0xFF),
+		a = u8(rgba & 0xFF),
+	}
+}
+
+// Decodes 0xRRGGBB hex literal with full opacity.
+color_hex_rgb :: proc "contextless" (rgb: u32) -> Color {
+	return Color{
+		r = u8((rgb >> 16) & 0xFF),
+		g = u8((rgb >> 8) & 0xFF),
+		b = u8(rgb & 0xFF),
+		a = 255,
+	}
+}
+
+color_with_alpha :: proc "contextless" (c: Color, a: u8) -> Color {
+	return Color{r = c.r, g = c.g, b = c.b, a = a}
+}
+
+// Packs Color into 0x00RRGGBB (little-endian BGRA8 without alpha), the native
+// format consumed by X11 24-bit ZPixmap and Windows 32-bit top-down DIBs.
+color_to_bgra32 :: proc "contextless" (c: Color) -> u32 {
+	return (u32(c.a) << 24) | (u32(c.r) << 16) | (u32(c.g) << 8) | u32(c.b)
+}
+
+// Packs Color into 0xAABBGGRR (little-endian RGBA8 bytes in memory).
+color_to_rgba32 :: proc "contextless" (c: Color) -> u32 {
+	return (u32(c.a) << 24) | (u32(c.b) << 16) | (u32(c.g) << 8) | u32(c.r)
+}
+
+color_lerp :: proc "contextless" (a: Color, b: Color, t: f32) -> Color {
+	clamped := clamp_f32(t, 0.0, 1.0)
+	inv := 1.0 - clamped
+	return Color{
+		r = u8(f32(a.r) * inv + f32(b.r) * clamped + 0.5),
+		g = u8(f32(a.g) * inv + f32(b.g) * clamped + 0.5),
+		b = u8(f32(a.b) * inv + f32(b.b) * clamped + 0.5),
+		a = u8(f32(a.a) * inv + f32(b.a) * clamped + 0.5),
+	}
+}
+
+// Composites foreground over opaque background in sRGB space.
+color_over :: proc "contextless" (fg: Color, bg: Color) -> Color {
+	if fg.a == 255 do return fg
+	if fg.a == 0 do return bg
+	a := u32(fg.a)
+	inv := 255 - a
+	return Color{
+		r = u8((u32(fg.r) * a + u32(bg.r) * inv + 127) / 255),
+		g = u8((u32(fg.g) * a + u32(bg.g) * inv + 127) / 255),
+		b = u8((u32(fg.b) * a + u32(bg.b) * inv + 127) / 255),
+		a = 255,
+	}
+}
+
+// WCAG 2.1 relative luminance in [0.0, 1.0].
+color_relative_luminance :: proc "contextless" (c: Color) -> f32 {
+	return color.relative_luminance(color.to_linear_rgb(c))
+}
+
+// WCAG 2.1 contrast ratio in [1.0, 21.0]. AA text requires >= 4.5.
+color_contrast_ratio :: proc "contextless" (a: Color, b: Color) -> f32 {
+	return color.contrast_ratio(color.to_linear_rgb(a), color.to_linear_rgb(b))
+}
+
+READABLE_PIVOT :: f32(0.18)
+READABLE_STEPS :: 25
+READABLE_STEP  :: f32(0.04)
+
+// Adjusts `fg` along OKLCH lightness away from `ground` until WCAG contrast
+// meets `min_ratio`, falling back to pure white or pure black if needed.
+color_readable :: proc "contextless" (fg: Color, ground: Color, min_ratio: f32) -> Color {
+	opaque_ground := Color{r = ground.r, g = ground.g, b = ground.b, a = 255}
+	opaque_fg := Color{r = fg.r, g = fg.g, b = fg.b, a = 255}
+	if color_contrast_ratio(opaque_fg, opaque_ground) >= min_ratio {
+		return fg
+	}
+	lch := color.to_oklch(opaque_fg)
+	go_lighter := color_relative_luminance(opaque_ground) < READABLE_PIVOT
+	for _ in 0 ..< READABLE_STEPS {
+		if go_lighter {
+			lch.lightness = clamp_f32(lch.lightness + READABLE_STEP, 0.0, 1.0)
+		} else {
+			lch.lightness = clamp_f32(lch.lightness - READABLE_STEP, 0.0, 1.0)
+		}
+		candidate := color.to_srgb8(lch)
+		candidate.a = 255
+		if color_contrast_ratio(candidate, opaque_ground) >= min_ratio {
+			candidate.a = fg.a
+			return candidate
+		}
+	}
+	if go_lighter {
+		return Color{r = 255, g = 255, b = 255, a = fg.a}
+	}
+	return Color{r = 0, g = 0, b = 0, a = fg.a}
+}
+
+// Picks the higher-contrast candidate between `dark_ink` and `light_ink` on
+// `selection_ground` and guarantees WCAG AA (4.5:1) readability.
+color_selection_ink :: proc "contextless" (selection_ground: Color, dark_ink: Color, light_ink: Color) -> Color {
+	g := Color{r = selection_ground.r, g = selection_ground.g, b = selection_ground.b, a = 255}
+	d := Color{r = dark_ink.r, g = dark_ink.g, b = dark_ink.b, a = 255}
+	l := Color{r = light_ink.r, g = light_ink.g, b = light_ink.b, a = 255}
+	chosen := d if color_contrast_ratio(d, g) >= color_contrast_ratio(l, g) else l
+	return color_readable(chosen, g, 4.5)
+}
+
+// ============================================================================
+// Hierarchical Widget Identity (FNV-1a + Wyhash avalanche mix)
+// ============================================================================
+
+Id :: distinct u64
+
+ID_NONE :: Id(0)
+
+ID_STACK_CAPACITY :: 32
+
+Id_Stack :: struct {
+	seeds: [ID_STACK_CAPACITY]u64,
+	depth: int,
+}
+
+// Finalizer avalanche mixer (SplitMix64/Wyhash-style) so sequential integer IDs
+// distribute uniformly in open-addressing hash tables.
+id_mix :: proc "contextless" (value: u64) -> u64 {
+	x := value
+	x ~= x >> 30
+	x *= u64(0xBF58476D1CE4E5B9)
+	x ~= x >> 27
+	x *= u64(0x94D049BB133111EB)
+	x ~= x >> 31
+	if x == 0 do return 1
+	return x
+}
+
+id_stack_reset :: proc "contextless" (stack: ^Id_Stack) {
+	if stack == nil do return
+	stack.depth = 1
+	stack.seeds[0] = hash.FNV1A_64_OFFSET
+}
+
+id_current_seed :: proc "contextless" (stack: ^Id_Stack) -> u64 {
+	if stack == nil || stack.depth <= 0 do return hash.FNV1A_64_OFFSET
+	return stack.seeds[stack.depth - 1]
+}
+
+id_hash_str :: proc "contextless" (stack: ^Id_Stack, key: string) -> Id {
+	seed := id_current_seed(stack)
+	raw := hash.fnv1a_64_string(key, seed)
+	return Id(id_mix(raw))
+}
+
+id_hash_int :: proc "contextless" (stack: ^Id_Stack, value: int) -> Id {
+	seed := id_current_seed(stack)
+	mixed := seed ~ (u64(value) * u64(0x9E3779B97F4A7C15))
+	return Id(id_mix(mixed))
+}
+
+id_push_str :: proc "contextless" (stack: ^Id_Stack, key: string) -> Id {
+	if stack == nil do return ID_NONE
+	if stack.depth <= 0 do id_stack_reset(stack)
+	child := id_hash_str(stack, key)
+	if stack.depth < ID_STACK_CAPACITY {
+		stack.seeds[stack.depth] = u64(child)
+		stack.depth += 1
+	}
+	return child
+}
+
+id_push_int :: proc "contextless" (stack: ^Id_Stack, value: int) -> Id {
+	if stack == nil do return ID_NONE
+	if stack.depth <= 0 do id_stack_reset(stack)
+	child := id_hash_int(stack, value)
+	if stack.depth < ID_STACK_CAPACITY {
+		stack.seeds[stack.depth] = u64(child)
+		stack.depth += 1
+	}
+	return child
+}
+
+id_pop :: proc "contextless" (stack: ^Id_Stack) {
+	if stack == nil || stack.depth <= 1 do return
+	stack.depth -= 1
+}
+
+// Splits `"Visible text###stable_id"` into display text and identity key.
+// If `"###"` is absent, both visible and key equal `text`.
+id_split_label :: proc "contextless" (text: string) -> (visible: string, key: string) {
+	bytes := transmute([]u8)text
+	if len(bytes) >= 3 {
+		for i in 0 ..< len(bytes) - 2 {
+			if bytes[i] == '#' && bytes[i + 1] == '#' && bytes[i + 2] == '#' {
+				return text[:i], text[i + 3:]
+			}
+		}
+	}
+	return text, text
+}
+
+// ============================================================================
+// Input Events and Zero-Allocation Event Ring
+// ============================================================================
+
+Key :: enum u16 {
+	None      = 0,
+	Escape    = 1,
+	Enter     = 2,
+	Tab       = 3,
+	Backspace = 4,
+	Delete    = 5,
+	Space     = 6,
+	Left      = 7,
+	Right     = 8,
+	Up        = 9,
+	Down      = 10,
+	Home      = 11,
+	End       = 12,
+	Page_Up   = 13,
+	Page_Down = 14,
+	A         = 65,
+	C         = 67,
+	K         = 75,
+	P         = 80,
+	Q         = 81,
+	R         = 82,
+	V         = 86,
+	X         = 88,
+	Z         = 90,
+}
+
+Mouse_Button :: enum u8 {
+	None   = 0,
+	Left   = 1,
+	Right  = 2,
+	Middle = 3,
+}
+
+Modifiers :: struct {
+	shift: bool,
+	ctrl:  bool,
+	alt:   bool,
+	super: bool,
+}
+
+Input_Event_Kind :: enum u8 {
+	None         = 0,
+	Mouse_Move   = 1,
+	Mouse_Down   = 2,
+	Mouse_Up     = 3,
+	Mouse_Wheel  = 4,
+	Key_Down     = 5,
+	Key_Up       = 6,
+	Text_Input   = 7,
+	Resize       = 8,
+	Close        = 9,
+}
+
+Input_Event :: struct {
+	kind:      Input_Event_Kind,
+	position:  Vec2,
+	wheel:     Vec2,
+	button:    Mouse_Button,
+	key:       Key,
+	modifiers: Modifiers,
+	codepoint: u32,
+	width:     int,
+	height:    int,
+}
+
+EVENT_RING_CAPACITY :: 256
+EVENT_RING_MASK     :: EVENT_RING_CAPACITY - 1
+
+Event_Ring :: struct {
+	items: [EVENT_RING_CAPACITY]Input_Event,
+	head:  int,
+	tail:  int,
+}
+
+event_ring_clear :: proc "contextless" (ring: ^Event_Ring) {
+	if ring == nil do return
+	ring.head = 0
+	ring.tail = 0
+}
+
+event_ring_count :: proc "contextless" (ring: ^Event_Ring) -> int {
+	if ring == nil do return 0
+	return ring.tail - ring.head
+}
+
+event_ring_push :: proc "contextless" (ring: ^Event_Ring, event: Input_Event) -> bool {
+	if ring == nil do return false
+	if ring.tail - ring.head >= EVENT_RING_CAPACITY {
+		// Drop oldest event to stay bounded under bursty input.
+		ring.head += 1
+	}
+	ring.items[ring.tail & EVENT_RING_MASK] = event
+	ring.tail += 1
+	return true
+}
+
+event_ring_pop :: proc "contextless" (ring: ^Event_Ring) -> (event: Input_Event, ok: bool) {
+	if ring == nil || ring.head == ring.tail do return Input_Event{}, false
+	event = ring.items[ring.head & EVENT_RING_MASK]
+	ring.head += 1
+	return event, true
+}
+
+// ============================================================================
+// Easing Curves and Tweens
+// ============================================================================
+
+clamp_f32 :: proc "contextless" (value: f32, low: f32, high: f32) -> f32 {
+	if value < low do return low
+	if value > high do return high
+	return value
+}
+
+lerp_f32 :: proc "contextless" (a: f32, b: f32, t: f32) -> f32 {
+	return a + (b - a) * t
+}
+
+smooth_step_f32 :: proc "contextless" (edge0: f32, edge1: f32, x: f32) -> f32 {
+	if edge1 == edge0 do return 0.0 if x < edge0 else 1.0
+	t := clamp_f32((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+}
+
+// Evaluates a unit cubic Bezier easing curve B(u) with endpoints (0,0) and (1,1)
+// and control points (x1, y1), (x2, y2) at time x in [0, 1].
+cubic_bezier :: proc "contextless" (x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
+	if x <= 0.0 do return 0.0
+	if x >= 1.0 do return 1.0
+	// Solve B_x(u) = x via Newton-Raphson with bisection fallback for monotonicity.
+	lo := f32(0.0)
+	hi := f32(1.0)
+	u := x
+	for _ in 0 ..< 8 {
+		inv := 1.0 - u
+		bx := 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u
+		err := bx - x
+		if err > -1e-5 && err < 1e-5 do break
+		if err < 0.0 {
+			lo = u
+		} else {
+			hi = u
+		}
+		dbx := 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2)
+		if dbx > 1e-5 {
+			next := u - err / dbx
+			if next > lo && next < hi {
+				u = next
+				continue
+			}
+		}
+		u = 0.5 * (lo + hi)
+	}
+	inv := 1.0 - u
+	return 3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u
+}
+
+Ease_Kind :: enum u8 {
+	Linear         = 0,
+	Ease_Out_Cubic = 1,
+	Ease_In_Out    = 2,
+	Ease_Out_Quint = 3,
+}
+
+ease_eval :: proc "contextless" (kind: Ease_Kind, t: f32) -> f32 {
+	u := clamp_f32(t, 0.0, 1.0)
+	switch kind {
+	case .Linear:
+		return u
+	case .Ease_Out_Cubic:
+		inv := 1.0 - u
+		return 1.0 - inv * inv * inv
+	case .Ease_In_Out:
+		return cubic_bezier(0.42, 0.0, 0.58, 1.0, u)
+	case .Ease_Out_Quint:
+		inv := 1.0 - u
+		return 1.0 - inv * inv * inv * inv * inv
+	}
+	return u
+}
+
+Tween :: struct {
+	start:    f32,
+	target:   f32,
+	elapsed:  f32,
+	duration: f32,
+	ease:     Ease_Kind,
+	active:   bool,
+}
+
+tween_make :: proc "contextless" (initial: f32, duration: f32 = 0.16, ease: Ease_Kind = .Ease_Out_Cubic) -> Tween {
+	return Tween{
+		start    = initial,
+		target   = initial,
+		elapsed  = duration,
+		duration = duration,
+		ease     = ease,
+		active   = false,
+	}
+}
+
+tween_value :: proc "contextless" (tween: ^Tween) -> f32 {
+	if tween == nil do return 0.0
+	if !tween.active || tween.duration <= 0.0 do return tween.target
+	progress := clamp_f32(tween.elapsed / tween.duration, 0.0, 1.0)
+	return lerp_f32(tween.start, tween.target, ease_eval(tween.ease, progress))
+}
+
+tween_set :: proc "contextless" (tween: ^Tween, new_target: f32) {
+	if tween == nil do return
+	if tween.target == new_target do return
+	tween.start = tween_value(tween)
+	tween.target = new_target
+	tween.elapsed = 0.0
+	tween.active = tween.duration > 0.0
+}
+
+tween_step :: proc "contextless" (tween: ^Tween, dt_sec: f32) -> bool {
+	if tween == nil || !tween.active do return false
+	if dt_sec > 0.0 {
+		tween.elapsed += dt_sec
+	}
+	if tween.elapsed >= tween.duration {
+		tween.elapsed = tween.duration
+		tween.active = false
+		return false
+	}
+	return true
+}
