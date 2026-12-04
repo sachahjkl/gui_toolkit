@@ -8,6 +8,8 @@ import "core:strings"
 BUILTIN_POSIX_PKG   :: "formula:posix"
 BUILTIN_JSON_PKG    :: "formula:json"
 BUILTIN_BUILTIN_PKG :: "base:builtin"
+BUILTIN_OS_PKG      :: "formula:os"
+BUILTIN_BASE64_PKG  :: "formula:encoding/base64"
 
 Container_Kind :: enum u8 {
 	Other = 0,
@@ -23,6 +25,7 @@ Container_Kind :: enum u8 {
 	Json_Array,
 	Json_Parse_Error,
 	Enum,
+	Bool_Ok,
 }
 
 Type_Info :: struct {
@@ -297,7 +300,8 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 		}
 	}
 	if len(resolved_dir) > 0 {
-		if resolved_dir == BUILTIN_POSIX_PKG || resolved_dir == BUILTIN_JSON_PKG || resolved_dir == BUILTIN_BUILTIN_PKG {
+		if resolved_dir == BUILTIN_POSIX_PKG || resolved_dir == BUILTIN_JSON_PKG || resolved_dir == BUILTIN_BUILTIN_PKG ||
+		   resolved_dir == BUILTIN_OS_PKG || resolved_dir == BUILTIN_BASE64_PKG {
 			out.pkg_dir = resolved_dir
 		} else {
 			out.pkg_dir = project_index_own(idx, resolved_dir)
@@ -349,6 +353,12 @@ resolve_file_import_dirs :: proc(
 			continue
 		case "base:builtin":
 			out^[alias] = BUILTIN_BUILTIN_PKG
+			continue
+		case "core:os", "formula:os":
+			out^[alias] = BUILTIN_OS_PKG
+			continue
+		case "core:encoding/base64":
+			out^[alias] = BUILTIN_BASE64_PKG
 			continue
 		}
 
@@ -699,6 +709,14 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				if is_json_pkg {
 					return Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = raw}
 				}
+				if target_dir == BUILTIN_BASE64_PKG {
+					return Type_Info{kind = .Enum, type_name = "Encoding_Error", raw_type = raw}
+				}
+				if target_dir == BUILTIN_OS_PKG {
+					return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = raw}
+				}
+			case "Encoding_Error":
+				return Type_Info{kind = .Enum, type_name = "Encoding_Error", raw_type = raw}
 			case "Odin_OS_Type", "Odin_Arch_Type", "Odin_Endian_Type":
 				return Type_Info{kind = .Enum, raw_type = raw}
 			}
@@ -707,7 +725,8 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				if target_dir == BUILTIN_POSIX_PKG {
 					return Type_Info{pkg_dir = BUILTIN_POSIX_PKG, type_name = e.field.name, raw_type = raw}
 				}
-				if target_dir != BUILTIN_JSON_PKG && target_dir != BUILTIN_BUILTIN_PKG {
+				if target_dir != BUILTIN_JSON_PKG && target_dir != BUILTIN_BUILTIN_PKG &&
+				   target_dir != BUILTIN_OS_PKG && target_dir != BUILTIN_BASE64_PKG {
 					ti := Type_Info{pkg_dir = target_dir, type_name = e.field.name, raw_type = raw}
 					return symtab_resolve_alias(pkg, ti, ss)
 				}
@@ -780,8 +799,8 @@ is_known_string_returning_call :: proc(pkg_expr: ^ast.Expr, field_name: string) 
 	     "concatenate", "to_lower", "to_upper", "trim", "trim_space",
 	     "trim_prefix", "trim_suffix", "trim_left", "trim_right",
 	     "trim_left_space", "trim_right_space", "repeat", "replace", "replace_all",
-	     "scrub", "aprintf", "tprintf", "aprint", "tprint", "aprintln", "tprintln",
-	     "sbprintf", "runes_to_string", "rune_to_string", "itoa", "ftoa":
+	     "scrub", "aprintf", "tprintf", "tprintfln", "aprint", "tprint", "aprintln", "tprintln",
+	     "sbprintf", "sbprintfln", "bprintf", "runes_to_string", "rune_to_string", "itoa", "ftoa":
 		return true
 	}
 	if id, ok := pkg_expr.derived_expr.(^ast.Ident); ok {
@@ -922,7 +941,7 @@ symtab_infer_expr :: proc(
 				return symtab_elem_type(pkg, base_ti, file_imports)
 			}
 			return {}
-		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object, .Json_Array, .Json_Parse_Error, .Enum:
+		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object, .Json_Array, .Json_Parse_Error, .Enum, .Bool_Ok:
 			return {}
 		}
 
@@ -1040,6 +1059,12 @@ symtab_infer_expr :: proc(
 							}
 						}
 					}
+				}
+				if target_dir == BUILTIN_OS_PKG && se.field.name == "write_entire_file" {
+					return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
+				}
+				if target_dir == BUILTIN_BASE64_PKG && se.field.name == "encode" {
+					return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 				}
 				if len(target_dir) > 0 && pkg != nil && pkg.project != nil {
 					if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
@@ -1160,6 +1185,24 @@ symtab_infer_multi_rhs :: proc(
 						out := make([]Type_Info, 2, allocator)
 						out[0] = Type_Info{type_name = "json.Value", raw_type = "json.Value"}
 						out[1] = Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = "json.Parse_Error"}
+						return out
+					}
+					if target_dir == BUILTIN_OS_PKG && (se.field.name == "read_entire_file" || se.field.name == "read_entire_file_from_path") {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
+						out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+						return out
+					}
+					if target_dir == BUILTIN_BASE64_PKG && se.field.name == "decode" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
+						out[1] = Type_Info{kind = .Enum, type_name = "Encoding_Error", raw_type = "Encoding_Error"}
+						return out
+					}
+					if target_dir == BUILTIN_BASE64_PKG && se.field.name == "encode" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
+						out[1] = Type_Info{kind = .Enum, type_name = "Encoding_Error", raw_type = "Encoding_Error"}
 						return out
 					}
 					if len(target_dir) > 0 && pkg != nil && pkg.project != nil {

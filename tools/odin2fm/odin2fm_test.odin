@@ -2763,3 +2763,242 @@ Accel_Inst :: struct {
 	testing.expectf(t, strings.contains(out, "IS_DEFAULT     :: true"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_pad_1: u32 /* bit_field"), "got:\n%s", out)
 }
+
+@(test)
+test_wave11_dynlib_xxhash_and_simd_shuffle :: proc(t: ^testing.T) {
+	src := `package wave11_a
+
+import "core:dynlib"
+import "core:hash/xxhash"
+import "core:simd"
+
+load_and_hash :: proc(name: string, row: []u8, a, b: simd.u8x16) -> (u64, simd.u8x16, simd.u8x16) {
+	lib, ok := dynlib.load_library(name)
+	_ = lib
+	_ = ok
+	h := xxhash.XXH3_64_default(row)
+	s := simd.shuffle(a, b, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+	w := simd.swizzle(a, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15)
+	return h, s, w
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, len(stats.unmapped_imports), 0)
+	testing.expect_value(t, stats.rule_counts["xxhash_to_fnv1a_64"], 1)
+	testing.expect_value(t, stats.rule_counts["simd_shuffle_to_intrinsics"], 1)
+	testing.expect_value(t, stats.rule_counts["simd_swizzle_to_intrinsics"], 1)
+	testing.expect_value(t, stats.rule_counts["auto_import_intrinsics"], 1)
+
+	testing.expectf(t, strings.contains(out, `import "formula:dynlib"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `import xxhash "formula:hash"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `import "base:intrinsics"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "h := xxhash.fnv1a_64(row)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "s := intrinsics.simd_shuffle(a, b, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "w := intrinsics.simd_shuffle(a, a, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15)"), "got:\n%s", out)
+}
+
+@(test)
+test_wave11_fmt_print_and_strings_join :: proc(t: ^testing.T) {
+	src := `package wave11_b
+
+import "core:fmt"
+import "core:strings"
+
+Mode :: enum { Fast, Slow }
+
+report :: proc(what: string, m: Mode, parts: []string, allocator := context.allocator) -> string {
+	fmt.printfln("perf: skipped (%s), mode=%v", what, m)
+	fmt.eprintfln("err: %s", what)
+	fmt.printf("raw=%s", what)
+	fmt.eprintf("eraw=%s", what)
+	fmt.println("done")
+	fmt.eprintln("failed")
+	fmt.print(what)
+	fmt.eprint(what, m)
+	a := strings.join(parts, "+", allocator)
+	b := strings.join({a, what}, "\n", context.temp_allocator)
+	c := strings.join(parts, ",")
+	d, ok := strings.join(parts, " ", allocator)
+	_ = ok
+	_ = c
+	_ = d
+	return b
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["auto_import_os"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_printfln"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_eprintfln"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_printf"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_eprintf"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_println"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_eprintln"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_print"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_eprint"], 1)
+	testing.expect_value(t, stats.rule_counts["strings_join"], 3)
+	testing.expect_value(t, stats.rule_counts["strings_join_two_value"], 1)
+
+	testing.expectf(t, strings.contains(out, `import "formula:os"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "perf: skipped (%s), mode=%v\n", fmt.value(what), fmt.value(int(m))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "err: %s\n", fmt.value(what)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_ = os.write_standard_output("done\n")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_ = os.write_standard_error("failed\n")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_ = os.write_standard_output(what)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v", fmt.value(what), fmt.value(int(m))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `a := (strings.join(allocator, parts, "+") or_else "")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `b := (strings.join(context.allocator, []string{a, what}, "\n") or_else "")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `c := (strings.join(context.allocator, parts, ",") or_else "")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `d, ok := strings.join(allocator, parts, " ")`), "got:\n%s", out)
+}
+
+@(test)
+test_wave11_strconv_and_os_entire_file :: proc(t: ^testing.T) {
+	src := `package wave11_c
+
+import "core:os"
+import "core:strconv"
+
+format_and_io :: proc(path: string, f: f64, u: u64, n: i64, text: string) -> (string, bool) {
+	fbuf: [64]u8
+	ibuf: [32]u8
+	s1 := strconv.write_float(fbuf[:], f, 'g', -1, 64, nil)
+	s2 := strconv.write_float(fbuf[:], f, 'f', 3, 64)
+	s3 := strconv.write_uint(ibuf[:], u, 10)
+	s4 := strconv.write_int(ibuf[:], n, 16)
+	_ = s1; _ = s2; _ = s3; _ = s4
+
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil { return "", false }
+	if os.write_entire_file(path, data) != nil { return "", false }
+	if werr := os.write_entire_file(path, text, os.perm(0o600)); werr != nil { return "", false }
+	return string(data), os.write_entire_file(path, data) == nil
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["strconv_write_float_to_format"], 2)
+	testing.expect_value(t, stats.rule_counts["strconv_write_int_to_format"], 2)
+	testing.expect_value(t, stats.rule_counts["os_read_entire_file"], 1)
+	testing.expect_value(t, stats.rule_counts["os_write_entire_file"], 3)
+	testing.expect_value(t, stats.rule_counts["os_write_bool_nil_cmp"], 3)
+	testing.expect_value(t, stats.rule_counts["allocator_error_nil_to_none"], 1)
+
+	testing.expectf(t, strings.contains(out, `s1 := (strconv.format_float(fbuf[:], f) or_else "")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s2 := (strconv.format_float(fbuf[:], f, 3) or_else "")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s3 := (strconv.format_uint(ibuf[:], u, 10) or_else "")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s4 := (strconv.format_int(ibuf[:], n, 16) or_else "")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `os.file_open_handle(path, {.Read})`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if err != .None { return "", false }`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if !os.write_entire_file(path, data) { return "", false }`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if werr := os.write_entire_file(path, transmute([]u8)(text)); !werr { return "", false }`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `return string(data), os.write_entire_file(path, data)`), "got:\n%s", out)
+}
+
+@(test)
+test_wave11_sync_guard_base64_sha1_and_pollfd :: proc(t: ^testing.T) {
+	src := `package wave11_d
+
+import "core:crypto/legacy/sha1"
+import "core:crypto/legacy/md5"
+import "core:encoding/base64"
+import "core:sync"
+import "core:sys/posix"
+
+lock: sync.Mutex
+rw: sync.RW_Mutex
+
+b64_decode :: proc(s: string) -> ([]byte, base64.Error) {
+	return base64.decode(s, base64.DEC_URL_TABLE, allocator = context.temp_allocator, options = {.Strict, .No_Padding})
+}
+
+exercise :: proc(s: string, payload: []u8, fd: posix.FD, write: bool) -> (string, bool) {
+	sync.guard(&lock)
+	if sync.guard(&rw) {
+		sync.mutex_guard(&lock)
+	}
+
+	b, err := b64_decode(s)
+	if err != nil { return "", false }
+	enc := base64.ENC_URL_TABLE
+	t1 := base64.encode(payload, enc, context.temp_allocator, {.No_Padding})
+	t2, e2 := base64.encode(b, allocator = context.temp_allocator)
+	if e2 != nil { return "", false }
+	_ = t1
+
+	ctx: sha1.Context
+	sha1.init(&ctx)
+	sha1.update(&ctx, payload)
+	sum: [sha1.DIGEST_SIZE]u8
+	sha1.final(&ctx, sum[:])
+
+	mctx: md5.Context
+	md5.init(&mctx)
+	md5.update(&mctx, payload)
+	msum: [md5.DIGEST_SIZE]u8
+	md5.final(&mctx, msum[:])
+
+	p := posix.pollfd{fd = fd, events = {.IN}}
+	fds := [2]posix.pollfd{
+		{fd = fd, events = write ? {.OUT} : {.IN}},
+		{fd = fd, events = {.IN}},
+	}
+	if p.revents & {.HUP, .ERR, .NVAL} != {} && .IN not_in p.revents { return "", false }
+	if .IN in fds[1].revents { return t2, true }
+	return t2, true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["sync_guard"], 3)
+	testing.expect_value(t, stats.rule_counts["base64_decode"], 1)
+	testing.expect_value(t, stats.rule_counts["base64_encode"], 1)
+	testing.expect_value(t, stats.rule_counts["base64_encode_two_value"], 1)
+	testing.expect_value(t, stats.rule_counts["base64_table_const"], 1)
+	testing.expect_value(t, stats.rule_counts["sha1_symbol"], 2)
+	testing.expect_value(t, stats.rule_counts["sha1_call"], 3)
+	testing.expect_value(t, stats.rule_counts["md5_symbol"], 2)
+	testing.expect_value(t, stats.rule_counts["md5_call"], 3)
+	testing.expect_value(t, stats.rule_counts["posix_pollfd_events_mask"], 4)
+	testing.expect_value(t, stats.rule_counts["posix_pollfd_revents_in"], 2)
+	testing.expect_value(t, stats.rule_counts["posix_pollfd_revents_mask"], 1)
+	testing.expect_value(t, stats.rule_counts["posix_pollfd_revents_zero"], 1)
+
+	testing.expectf(t, strings.contains(out, "sync.mutex_lock(&lock); defer sync.mutex_unlock(&lock)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "{ sync.rw_mutex_lock(&rw); defer sync.rw_mutex_unlock(&rw);"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if err != .None { return \"\", false }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if e2 != .None { return \"\", false }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "enc := true"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "base64.base64url_decode(buf, text)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "base64.base64_encode(buf, src)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "ctx: sha1.Sha1_State"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "ctx = sha1.sha1_init()"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "sha1.sha1_update(&ctx, payload)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "sum: [sha1.SHA1_DIGEST_SIZE]u8"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_digest_0 := sha1.sha1_final(&ctx); _ = memory.bytes_copy(sum[:], _digest_0[:])"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "mctx: md5.Md5_State"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "mctx = md5.md5_init()"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "md5.md5_update(&mctx, payload)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_digest_1 := md5.md5_final(&mctx); _ = memory.bytes_copy(msum[:], _digest_1[:])"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "p := posix.pollfd{fd = fd, events = posix.POLLIN}"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "{fd = fd, events = write ? posix.POLLOUT : posix.POLLIN}"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if p.revents & (posix.POLLHUP | posix.POLLERR | i16(0x0020)) != 0 && ((p.revents & posix.POLLIN) == 0)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if ((fds[1].revents & posix.POLLIN) != 0)"), "got:\n%s", out)
+}

@@ -42,6 +42,8 @@ BUILTIN_IMPORT_MAPPINGS := [?]Import_Mapping{
 	{"core:sys/posix",       "formula:posix",       "posix"},
 	{"core:sys/windows",     "formula:windows",     "windows"},
 	{"core:hash",            "formula:hash",        "hash"},
+	{"core:hash/xxhash",     "formula:hash",        "xxhash"},
+	{"core:dynlib",          "formula:dynlib",      "dynlib"},
 	{"core:net",             "formula:net",         "net"},
 	{"core:log",             "formula:log",         "log"},
 	{"core:io",              "formula:io",          "io"},
