@@ -2,13 +2,16 @@ module host
 
 // Application host lifecycle (`Shared`, `Host`, `host_open`, `host_close`,
 // `host_frame`, `hosts_wait`) mirroring `examples/hello/main.odin` with zero
-// global UI state. Large framebuffers, draw command lists, and glyph atlases
-// live in heap/arena memory rather than on the call stack.
+// global UI state. Supports CPU software rendering (`gt:render`, default) and
+// optional hardware GPU rendering (`gt:gpu`, enabled via `--define GT_ENABLE_GPU=true`
+// or automatically on Modus) across Vulkan 1.3, Direct3D 12, and Modus surfaces.
 
+import "base:target"
 import "formula:memory"
 import "formula:os"
 import "gt:base"
 import "gt:font"
+import "gt:gpu"
 import "gt:platform"
 import "gt:render"
 import "gt:tasks"
@@ -16,18 +19,39 @@ import "gt:ui"
 
 Vec2 :: base.Vec2
 
+// Enable hardware `gt:gpu` calls in `gt:host` when building dynamic GPU binaries
+// (`--define GT_ENABLE_GPU=true`). Left false by default so static `formula test`
+// and CPU-only builds emit zero external Vulkan/D3D12 FFI references.
+GT_ENABLE_GPU :: #config(GT_ENABLE_GPU, false)
+
 HOST_DEFAULT_DRAW_COMMANDS :: 8192
 HOST_DEFAULT_TEXT_BYTES    :: 65536
 HOST_FONT_SCRATCH_BYTES    :: 65536
+HOST_GPU_ARENA_BYTES       :: 4 * 1024 * 1024
 
 Build_Proc :: #type proc(h: ^Host, size: Vec2)
 
-Window_Options :: struct {
-	title:    string,
-	size:     Vec2,
-	headless: bool,
-	preset:   ui.Theme_Preset,
+Render_Mode :: enum u8 {
+	Software     = 0, // CPU `gt:render` rasterizer (default; zero GPU FFI)
+	Gpu_Auto     = 1, // Hardware `gt:gpu` when available, else fallback to Software
+	Gpu_Required = 2, // Hardware `gt:gpu` required (`host_open` fails if unavailable)
 }
+
+Window_Options :: struct {
+	title:             string,
+	size:              Vec2,
+	headless:          bool,
+	preset:            ui.Theme_Preset,
+	render_mode:       Render_Mode,
+	prefer_software:   bool,                    // prefer CPU GPU adapter (lavapipe / WARP)
+	enable_validation: bool,                    // enable Vulkan validation / D3D12 debug
+	readback_pixels:   bool,                    // copy GPU output into `h.fb.pixels` each frame
+	prefer_backend:    platform.Window_Backend, // optional explicit window backend
+	modus_pixels:      []u32,                   // optional Modus compositor BGRA8 surface
+	modus_stride:      int,                     // optional Modus surface stride in pixels
+}
+
+Host_Config :: Window_Options
 
 Shared :: struct {
 	initialized:   bool,
@@ -40,22 +64,31 @@ Shared :: struct {
 }
 
 Host :: struct {
-	shared:          ^Shared,
-	win:             platform.Window,
-	state:           ^ui.State,
-	draw_list:       render.Draw_List,
-	fb:              render.Framebuffer,
-	background:      base.Color,
-	build:           Build_Proc,
-	user:            rawptr,
-	last_time_ns:    i64,
-	frames_rendered: int,
-	last_checksum:   u64,
+	shared:             ^Shared,
+	win:                platform.Window,
+	state:              ^ui.State,
+	draw_list:          render.Draw_List,
+	fb:                 render.Framebuffer,
+	background:         base.Color,
+	build:              Build_Proc,
+	user:               rawptr,
+	last_time_ns:       i64,
+	frames_rendered:    int,
+	last_checksum:      u64,
 
-	owns_memory:     bool,
-	backing:         []u8,
-	fb_backing:      []u8,
-	fb_capacity_px:  int,
+	render_mode:        Render_Mode,
+	active_render_mode: Render_Mode,
+	gpu_active:         bool,
+	gpu_uses_swapchain: bool,
+	readback_pixels:    bool,
+	gpu_backend:        ^gpu.Backend,
+	gpu_arena_backing:  []u8,
+	gpu_last_error:     string,
+
+	owns_memory:        bool,
+	backing:            []u8,
+	fb_backing:         []u8,
+	fb_capacity_px:     int,
 }
 
 @(private)
@@ -143,7 +176,106 @@ host_ensure_framebuffer :: proc(h: ^Host, width: int, height: int) -> bool {
 	return render.framebuffer_init(&h.fb, px, width, height)
 }
 
-// Opens a headless host strictly inside a caller-owned arena (zero OS calls).
+@(private)
+host_gpu_surface_from_window :: proc "contextless" (win: ^platform.Window) -> (surface: gpu.Surface_Handles, uses_swapchain: bool) {
+	ns := platform.window_native_surface(win)
+	if !ns.has_wsi_ptr {
+		return gpu.Surface_Handles{kind = .Offscreen}, false
+	}
+	switch ns.kind {
+	case .None:
+		return gpu.Surface_Handles{kind = .Offscreen}, false
+	case .X11:
+		return gpu.Surface_Handles{
+			kind    = .X11,
+			display = ns.display,
+			window  = ns.window,
+		}, true
+	case .Wayland:
+		return gpu.Surface_Handles{
+			kind    = .Wayland,
+			display = ns.display,
+			window  = ns.window,
+		}, true
+	case .Win32:
+		return gpu.Surface_Handles{
+			kind    = .Win32,
+			display = ns.display,
+			window  = ns.window,
+		}, true
+	case .Modus:
+		return gpu.Surface_Handles{
+			kind   = .Modus,
+			pixels = ns.pixels,
+			stride = ns.stride,
+		}, true
+	}
+	return gpu.Surface_Handles{kind = .Offscreen}, false
+}
+
+@(private)
+host_init_gpu :: proc(
+	h:         ^Host,
+	arena:     ^memory.Arena,
+	opts:      Window_Options,
+	width:     int,
+	height:    int,
+	max_quads: int,
+) -> bool {
+	h.render_mode = opts.render_mode
+	h.active_render_mode = .Software
+	h.gpu_active = false
+	h.gpu_uses_swapchain = false
+	h.readback_pixels = opts.readback_pixels
+	h.gpu_last_error = ""
+
+	if opts.render_mode == .Software {
+		return true
+	}
+
+	when GT_ENABLE_GPU || target.OS == .Modus {
+		if arena == nil {
+			h.gpu_last_error = "gt:host gpu arena is nil"
+			return opts.render_mode == .Gpu_Auto
+		}
+		backend, ok_b := memory.arena_allocate(arena, gpu.Backend)
+		if !ok_b {
+			h.gpu_last_error = "gt:host arena too small for gpu.Backend"
+			return opts.render_mode == .Gpu_Auto
+		}
+		surface, uses_swap := host_gpu_surface_from_window(&h.win)
+		cfg := gpu.Config{
+			width             = width,
+			height            = height,
+			max_quads         = max_quads,
+			atlas_width       = gpu.DEFAULT_ATLAS_WIDTH,
+			atlas_height      = gpu.DEFAULT_ATLAS_HEIGHT,
+			prefer_software   = opts.prefer_software,
+			enable_validation = opts.enable_validation,
+			surface           = surface,
+		}
+		if !gpu.backend_init(backend, arena, cfg) {
+			h.gpu_last_error = backend.last_error
+			return opts.render_mode == .Gpu_Auto
+		}
+		h.gpu_backend = backend
+		h.gpu_active = true
+		h.gpu_uses_swapchain = uses_swap
+		h.active_render_mode = opts.render_mode
+		h.readback_pixels = opts.readback_pixels || h.win.backend == .Headless || !uses_swap
+		return true
+	} else {
+		_ = arena
+		_ = width
+		_ = height
+		_ = max_quads
+		h.gpu_last_error = "gt:host compiled without GT_ENABLE_GPU=true"
+		return opts.render_mode == .Gpu_Auto
+	}
+}
+
+// Opens a host strictly inside a caller-owned arena (zero OS heap calls).
+// Stays headless on desktop OSes; binds `opts.modus_pixels` on Modus.
 host_open_arena :: proc(
 	h:                 ^Host,
 	shared:            ^Shared,
@@ -183,15 +315,35 @@ host_open_arena :: proc(
 	state.theme = shared.theme
 	render.draw_list_init(&h.draw_list, cmds, text_buf)
 	if !render.framebuffer_init(&h.fb, fb_px, w, h_px) do return false
-	return platform.window_open(&h.win, platform.Window_Config{
-		title    = opts.title,
-		width    = w,
-		height   = h_px,
-		headless = true,
-	})
+
+	is_headless := true
+	when target.OS == .Modus {
+		is_headless = opts.headless && len(opts.modus_pixels) == 0
+	}
+	if !platform.window_open(&h.win, platform.Window_Config{
+		title          = opts.title,
+		width          = w,
+		height         = h_px,
+		headless       = is_headless,
+		prefer_backend = opts.prefer_backend,
+		modus_pixels   = opts.modus_pixels,
+		modus_stride   = opts.modus_stride,
+	}) {
+		return false
+	}
+
+	max_quads := cmd_cap * 4
+	if max_quads < 1024 do max_quads = 1024
+	if max_quads > gpu.DEFAULT_MAX_QUADS do max_quads = gpu.DEFAULT_MAX_QUADS
+	if !host_init_gpu(h, arena, opts, w, h_px, max_quads) {
+		platform.window_close(&h.win)
+		return false
+	}
+	h.last_time_ns = platform.window_time_ns(&h.win)
+	return true
 }
 
-// Opens a host window (headless when `opts.headless` is true, else native X11/Win32).
+// Opens a host window (headless when `opts.headless` is true, else native Wayland/X11/Win32/Modus).
 host_open :: proc(
 	h:      ^Host,
 	shared: ^Shared,
@@ -238,21 +390,61 @@ host_open :: proc(
 	render.draw_list_init(&h.draw_list, cmds, text_buf)
 
 	if !platform.window_open(&h.win, platform.Window_Config{
-		title    = opts.title,
-		width    = w,
-		height   = h_px,
-		headless = opts.headless,
+		title          = opts.title,
+		width          = w,
+		height         = h_px,
+		headless       = opts.headless,
+		prefer_backend = opts.prefer_backend,
+		modus_pixels   = opts.modus_pixels,
+		modus_stride   = opts.modus_stride,
 	}) {
 		_ = os.memory_free(backing)
 		h^ = Host{}
 		return false
 	}
 
-	if !host_ensure_framebuffer(h, w, h_px) {
-		platform.window_close(&h.win)
-		_ = os.memory_free(backing)
-		h^ = Host{}
-		return false
+	// Initialize optional hardware GPU backend.
+	if opts.render_mode != .Software {
+		when GT_ENABLE_GPU || target.OS == .Modus {
+			gpu_bytes, ok_g := os.memory_allocate(HOST_GPU_ARENA_BYTES)
+			if !ok_g {
+				if opts.render_mode == .Gpu_Required {
+					platform.window_close(&h.win)
+					_ = os.memory_free(backing)
+					h^ = Host{}
+					return false
+				}
+			} else {
+				h.gpu_arena_backing = gpu_bytes
+				gpu_arena := memory.arena_make(gpu_bytes)
+				if !host_init_gpu(h, &gpu_arena, opts, w, h_px, gpu.DEFAULT_MAX_QUADS) {
+					_ = os.memory_free(gpu_bytes)
+					h.gpu_arena_backing = nil
+					platform.window_close(&h.win)
+					_ = os.memory_free(backing)
+					h^ = Host{}
+					return false
+				}
+				if !h.gpu_active {
+					_ = os.memory_free(gpu_bytes)
+					h.gpu_arena_backing = nil
+				}
+			}
+		} else {
+			if !host_init_gpu(h, nil, opts, w, h_px, 0) {
+				platform.window_close(&h.win)
+				_ = os.memory_free(backing)
+				h^ = Host{}
+				return false
+			}
+		}
+	}
+
+	if !h.gpu_active || h.readback_pixels {
+		if !host_ensure_framebuffer(h, w, h_px) {
+			host_close(h)
+			return false
+		}
 	}
 	h.last_time_ns = platform.window_time_ns(&h.win)
 	return true
@@ -260,8 +452,17 @@ host_open :: proc(
 
 host_close :: proc(h: ^Host) {
 	if h == nil do return
+	// Destroy GPU swapchain/resources before closing the native OS window handle.
+	when GT_ENABLE_GPU || target.OS == .Modus {
+		if h.gpu_active && h.gpu_backend != nil {
+			gpu.backend_destroy(h.gpu_backend)
+			h.gpu_backend = nil
+			h.gpu_active = false
+		}
+	}
 	platform.window_close(&h.win)
 	if h.owns_memory {
+		if len(h.gpu_arena_backing) > 0 do _ = os.memory_free(h.gpu_arena_backing)
 		if len(h.fb_backing) > 0 do _ = os.memory_free(h.fb_backing)
 		if len(h.backing) > 0 do _ = os.memory_free(h.backing)
 	}
@@ -270,7 +471,7 @@ host_close :: proc(h: ^Host) {
 	h.win.closed = true
 }
 
-// Runs one complete immediate-mode frame: poll events -> build UI -> rasterize -> present.
+// Runs one complete immediate-mode frame: poll events -> build UI -> rasterize/GPU render -> present.
 host_frame :: proc(h: ^Host) -> bool {
 	if h == nil || h.state == nil || h.shared == nil do return false
 	if platform.window_is_closed(&h.win) do return false
@@ -280,7 +481,22 @@ host_frame :: proc(h: ^Host) -> bool {
 
 	w := h.win.width
 	h_px := h.win.height
-	if !host_ensure_framebuffer(h, w, h_px) do return false
+	if w <= 0 || h_px <= 0 do return false
+
+	if !h.gpu_active || h.readback_pixels {
+		if !host_ensure_framebuffer(h, w, h_px) do return false
+	}
+
+	when GT_ENABLE_GPU || target.OS == .Modus {
+		if h.gpu_active && h.gpu_backend != nil {
+			if w != h.gpu_backend.width || h_px != h.gpu_backend.height {
+				if !gpu.backend_resize(h.gpu_backend, w, h_px) {
+					h.gpu_last_error = h.gpu_backend.last_error
+					return false
+				}
+			}
+		}
+	}
 
 	now_ns := platform.window_time_ns(&h.win)
 	dt_ns := now_ns - h.last_time_ns
@@ -296,11 +512,64 @@ host_frame :: proc(h: ^Host) -> bool {
 	}
 	ui.end_frame(h.state)
 
+	when GT_ENABLE_GPU || target.OS == .Modus {
+		if h.gpu_active && h.gpu_backend != nil {
+			if !gpu.backend_render(h.gpu_backend, h.background, &h.draw_list, h.shared.font_sys) {
+				h.gpu_last_error = h.gpu_backend.last_error
+				return false
+			}
+			if h.readback_pixels {
+				if !gpu.backend_readback(h.gpu_backend, h.fb.pixels[:w * h_px]) {
+					h.gpu_last_error = h.gpu_backend.last_error
+					return false
+				}
+			}
+			h.frames_rendered += 1
+			if h.gpu_uses_swapchain {
+				return gpu.backend_present(h.gpu_backend)
+			}
+			if h.win.backend != .Headless {
+				return platform.window_present(&h.win, h.fb.pixels, w, h_px)
+			}
+			return true
+		}
+	}
+
 	render.framebuffer_clear(&h.fb, h.background)
 	render.rasterize(&h.fb, &h.draw_list, h.shared.font_sys)
 	h.frames_rendered += 1
 
 	return platform.window_present(&h.win, h.fb.pixels, w, h_px)
+}
+
+// Reports whether `h` is actively rendering through `gt:gpu`.
+host_is_gpu_active :: proc "contextless" (h: ^Host) -> bool {
+	if h == nil do return false
+	return h.gpu_active && h.gpu_backend != nil
+}
+
+// Returns the active GPU adapter name (empty string when running in Software mode).
+host_gpu_adapter_name :: proc "contextless" (h: ^Host) -> string {
+	if h == nil || !h.gpu_active || h.gpu_backend == nil do return ""
+	return gpu.backend_adapter_name(h.gpu_backend)
+}
+
+// Returns the active `gt:gpu.Backend_Kind` (`.Software` when GPU is inactive).
+host_gpu_backend_kind :: proc "contextless" (h: ^Host) -> gpu.Backend_Kind {
+	if h == nil || !h.gpu_active || h.gpu_backend == nil do return .Software
+	return h.gpu_backend.kind
+}
+
+// Returns the number of GPU quads compiled during the last GPU frame.
+host_gpu_last_quads :: proc "contextless" (h: ^Host) -> int {
+	if h == nil || !h.gpu_active || h.gpu_backend == nil do return 0
+	return h.gpu_backend.last_quads
+}
+
+// Returns the last GPU initialization or frame error message (if any).
+host_gpu_last_error :: proc "contextless" (h: ^Host) -> string {
+	if h == nil do return ""
+	return h.gpu_last_error
 }
 
 // Computes and caches the deterministic FNV-1a checksum of the current framebuffer.

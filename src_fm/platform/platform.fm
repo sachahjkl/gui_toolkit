@@ -1,13 +1,15 @@
 module platform
 
-// Unified windowing and input event layer with three backends:
+// Unified windowing and input event layer with five backends:
 // - Headless: zero OS windows, deterministic synthetic clock, synthetic event
 //   injection for automated GUI testing and benchmarking.
+// - Wayland (`platform_wayland_linux.fm`): raw AF_UNIX Wayland client over
+//   `formula:linux` (zero libwayland-client, zero libc) with wl_shm presentation.
 // - X11 (`x11_linux.fm`): raw AF_UNIX X11 client over `formula:linux` (zero Xlib/libc).
 // - Win32 (`win32_windows.fm`): native `user32.dll`/`gdi32.dll` over `formula:windows`.
+// - Modus (`platform_modus.fm`): zero-OS Modus compositor BGRA8 surface backend.
 
 import "formula:memory"
-import "formula:os"
 import "gt:base"
 
 CLIPBOARD_CAPACITY :: 16384
@@ -15,20 +17,48 @@ CLIPBOARD_CAPACITY :: 16384
 Window_Backend :: enum u8 {
 	Headless = 0,
 	X11      = 1,
-	Win32    = 2,
+	Wayland  = 2,
+	Win32    = 3,
+	Modus    = 4,
+}
+
+Native_Surface_Kind :: enum u8 {
+	None    = 0,
+	X11     = 1,
+	Wayland = 2,
+	Win32   = 3,
+	Modus   = 4,
+}
+
+// Platform-specific surface handles consumed by `gt:gpu` for direct swapchain
+// or compositor surface attachment.
+Native_Surface_Handle :: struct {
+	kind:        Native_Surface_Kind,
+	display:     rawptr,  // X11 xcb_connection_t*, Wayland wl_display*, or Win32 HINSTANCE (nil for raw AF_UNIX)
+	window:      uintptr, // X11 Window ID, Wayland wl_surface* / object ID, or Win32 HWND
+	object_id:   u32,     // raw Wayland wl_surface object ID or X11 Window ID
+	socket_fd:   i32,     // raw Linux AF_UNIX socket descriptor (-1 when unused)
+	pixels:      []u32,   // Modus caller-supplied BGRA8 framebuffer slice
+	stride:      int,     // Modus row stride in pixels (0 => width)
+	scale_120:   u32,     // HiDPI fractional scale in 120ths (120 = 1.0x, 240 = 2.0x)
+	has_wsi_ptr: bool,    // true when display/window or Modus pixels can attach a GPU surface directly
 }
 
 Window_Config :: struct {
-	title:    string,
-	width:    int,
-	height:   int,
-	headless: bool, // when true, never touches X11/Win32 or opens any window
+	title:          string,
+	width:          int,
+	height:         int,
+	headless:       bool,           // when true, never touches Wayland/X11/Win32 or opens any window
+	prefer_backend: Window_Backend, // optional explicit backend when !headless (.Headless => auto)
+	modus_pixels:   []u32,          // Modus compositor BGRA8 surface slice (Modus target only)
+	modus_stride:   int,            // Modus row stride in pixels (0 => width)
 }
 
 Window :: struct {
 	backend:       Window_Backend,
 	width:         int,
 	height:        int,
+	scale_120:     u32,
 	closed:        bool,
 	visible:       bool,
 	dark_title:    bool,
@@ -41,7 +71,7 @@ Window :: struct {
 }
 
 // Opens a window. When `cfg.headless` is true, stays strictly in memory with
-// zero OS window creation. Otherwise opens the host OS backend (X11 or Win32).
+// zero OS window creation. Otherwise opens the host OS backend.
 window_open :: proc(win: ^Window, cfg: Window_Config) -> bool {
 	if win == nil do return false
 	w := cfg.width
@@ -49,12 +79,13 @@ window_open :: proc(win: ^Window, cfg: Window_Config) -> bool {
 	if w <= 0 do w = 640
 	if h <= 0 do h = 400
 	win^ = Window{
-		backend  = .Headless,
-		width    = w,
-		height   = h,
-		closed   = false,
-		visible  = false,
-		clock_ns = 0,
+		backend   = .Headless,
+		width     = w,
+		height    = h,
+		scale_120 = 120,
+		closed    = false,
+		visible   = false,
+		clock_ns  = 0,
 	}
 	base.event_ring_clear(&win.events)
 
@@ -62,11 +93,7 @@ window_open :: proc(win: ^Window, cfg: Window_Config) -> bool {
 		return true
 	}
 
-	if native_window_open(win, cfg.title, w, h) {
-		win.backend = NATIVE_BACKEND
-		return true
-	}
-	return false
+	return native_window_open(win, cfg, w, h)
 }
 
 window_close :: proc(win: ^Window) {
@@ -93,6 +120,35 @@ window_is_closed :: proc "contextless" (win: ^Window) -> bool {
 window_size :: proc "contextless" (win: ^Window) -> base.Vec2 {
 	if win == nil do return base.Vec2{}
 	return base.Vec2{x = f32(win.width), y = f32(win.height)}
+}
+
+// Returns the window's HiDPI scale factor (1.0 when 96 DPI / scale_120 == 120).
+window_scale :: proc "contextless" (win: ^Window) -> f32 {
+	if win == nil || win.scale_120 == 0 do return 1.0
+	return f32(win.scale_120) / 120.0
+}
+
+// Returns the native OS/compositor surface handles for `gt:gpu` swapchain binding.
+window_native_surface :: proc "contextless" (win: ^Window) -> Native_Surface_Handle {
+	if win == nil {
+		return Native_Surface_Handle{socket_fd = -1, scale_120 = 120}
+	}
+	scale := win.scale_120 if win.scale_120 > 0 else u32(120)
+	if win.backend == .Headless {
+		return Native_Surface_Handle{
+			kind      = .None,
+			socket_fd = -1,
+			scale_120 = scale,
+		}
+	}
+	return native_window_surface(win)
+}
+
+// Binds caller-provided external WSI display/surface handles (for example a
+// `wl_display*`/`wl_surface*` or `xcb_connection_t*`) for direct Vulkan WSI.
+window_set_native_handles :: proc "contextless" (win: ^Window, display: rawptr, window: uintptr) {
+	if win == nil || win.backend == .Headless do return
+	native_window_set_handles(win, display, window)
 }
 
 window_set_dark_title :: proc "contextless" (win: ^Window, dark: bool) {
@@ -126,7 +182,7 @@ window_advance_clock :: proc "contextless" (win: ^Window, delta_ns: i64) {
 window_time_ns :: proc(win: ^Window) -> i64 {
 	if win == nil do return 0
 	if win.backend == .Headless do return win.clock_ns
-	t := os.monotonic_nanoseconds()
+	t := native_time_ns(win)
 	if t < 0 do return win.clock_ns
 	return t
 }

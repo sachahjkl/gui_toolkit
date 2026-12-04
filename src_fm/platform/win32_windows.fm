@@ -10,9 +10,8 @@ import "formula:strings"
 import "formula:windows"
 import "gt:base"
 
-NATIVE_BACKEND :: Window_Backend.Win32
-
 Backend_State :: struct {
+	hinstance:      windows.Handle,
 	hwnd:           windows.Handle,
 	hdc:            windows.Handle,
 	last_mouse_x:   f32,
@@ -206,6 +205,13 @@ win32_window_proc :: proc "win64" (hwnd: windows.Handle, msg: u32, wparam: uintp
 		return 0
 	}
 	if win != nil {
+		if msg == windows.WM_DPICHANGED {
+			dpi := u32(wparam & 0xFFFF)
+			if dpi >= 48 && dpi <= 960 {
+				win.scale_120 = (dpi * 120 + 48) / 96
+			}
+			return 0
+		}
 		if msg == windows.WM_SIZE {
 			if wparam != windows.SIZE_MINIMIZED {
 				nw := int(u16(lparam & 0xFFFF))
@@ -291,11 +297,11 @@ win32_window_proc :: proc "win64" (hwnd: windows.Handle, msg: u32, wparam: uintp
 	return windows.DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-native_window_open :: proc(win: ^Window, title: string, width: int, height: int) -> bool {
+native_window_open :: proc(win: ^Window, cfg: Window_Config, width: int, height: int) -> bool {
 	win32_active_window = win
 	class_name := [16]u16{'G', 'u', 'i', 'T', 'o', 'o', 'l', 'k', 'i', 't', 'W', 'n', 'd', 0}
 	title_utf16: [256]u16
-	_ = win32_utf8_to_utf16_write(title, &title_utf16[0], len(title_utf16))
+	_ = win32_utf8_to_utf16_write(cfg.title, &title_utf16[0], len(title_utf16))
 
 	wc := windows.Window_Class_Ex_W{
 		size             = u32(size_of(windows.Window_Class_Ex_W)),
@@ -323,6 +329,7 @@ native_window_open :: proc(win: ^Window, title: string, width: int, height: int)
 	if !windows.handle_valid(hwnd) do return false
 	win.native.hwnd = hwnd
 	win.native.hdc = windows.GetDC(hwnd)
+	win.backend = .Win32
 	return true
 }
 
@@ -433,4 +440,31 @@ native_clipboard_get_text :: proc(win: ^Window, dst: []u8) -> (text: string, ok:
 	_ = windows.global_unlock(hdata)
 	_ = windows.clipboard_close()
 	return transmute(string)(dst[:written]), true
+}
+
+native_window_surface :: proc "contextless" (win: ^Window) -> Native_Surface_Handle {
+	if win == nil do return Native_Surface_Handle{socket_fd = -1, scale_120 = 120}
+	scale := win.scale_120 if win.scale_120 > 0 else u32(120)
+	valid := win.native.hwnd != nil && uintptr(win.native.hwnd) != windows.INVALID_HANDLE_VALUE
+	return Native_Surface_Handle{
+		kind        = .Win32,
+		display     = win.native.hinstance,
+		window      = uintptr(win.native.hwnd),
+		socket_fd   = -1,
+		scale_120   = scale,
+		has_wsi_ptr = valid,
+	}
+}
+
+native_window_set_handles :: proc "contextless" (win: ^Window, display: rawptr, window: uintptr) {
+	if win == nil do return
+	win.native.hinstance = windows.Handle(display)
+	if window != 0 {
+		win.native.hwnd = windows.Handle(window)
+	}
+}
+
+native_time_ns :: proc(win: ^Window) -> i64 {
+	_ = win
+	return windows.monotonic_nanoseconds()
 }

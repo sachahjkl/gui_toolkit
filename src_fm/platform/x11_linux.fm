@@ -8,7 +8,7 @@ import "formula:linux"
 import "formula:memory"
 import "gt:base"
 
-NATIVE_BACKEND :: Window_Backend.X11
+// X11 protocol request and event opcodes.
 
 X11_REQ_CREATE_WINDOW       :: u8(1)
 X11_REQ_MAP_WINDOW          :: u8(8)
@@ -45,8 +45,9 @@ X11_Unix_Address :: struct {
 }
 #assert(size_of(X11_Unix_Address) == 110)
 
-Backend_State :: struct {
+X11_State :: struct {
 	socket_fd:        i32,
+	display_handle:   rawptr, // optional external xcb_connection_t* for direct Vulkan WSI
 	resource_base:    u32,
 	root_window:      u32,
 	root_visual:      u32,
@@ -277,7 +278,7 @@ x11_map_keycode :: proc "contextless" (kc: u8) -> (key: base.Key, ascii: u32) {
 	return .None, 0
 }
 
-native_window_open :: proc(win: ^Window, title: string, width: int, height: int) -> bool {
+x11_window_open :: proc(win: ^Window, title: string, width: int, height: int) -> bool {
 	scratch, alloc_ok := linux.memory_allocate(131072)
 	if !alloc_ok do return false
 
@@ -362,7 +363,7 @@ native_window_open :: proc(win: ^Window, title: string, width: int, height: int)
 		return false
 	}
 
-	x := &win.native
+	x := &win.native.x11
 	x.socket_fd = fd
 	x.scratch = scratch
 	x.resource_base = x11_get_u32_le(scratch, 4)
@@ -370,7 +371,7 @@ native_window_open :: proc(win: ^Window, title: string, width: int, height: int)
 	fmt_count := int(scratch[21])
 	scr_off := 32 + ((vendor_len + 3) &~ 3) + fmt_count * 8
 	if scr_off + 40 > extra {
-		native_window_close(win)
+		x11_window_close(win)
 		return false
 	}
 	x.root_window = x11_get_u32_le(scratch, scr_off)
@@ -395,7 +396,7 @@ native_window_open :: proc(win: ^Window, title: string, width: int, height: int)
 	x11_put_u32_le(cw[:], 28, X11_CW_EVENT_MASK)
 	x11_put_u32_le(cw[:], 32, X11_EVENT_MASK)
 	if !x11_write_all(fd, cw[:]) {
-		native_window_close(win)
+		x11_window_close(win)
 		return false
 	}
 
@@ -442,27 +443,55 @@ native_window_open :: proc(win: ^Window, title: string, width: int, height: int)
 	x11_put_u32_le(gc[:], 4, x.gc_id)
 	x11_put_u32_le(gc[:], 8, x.window_id)
 	x11_put_u32_le(gc[:], 12, 0)
-	return x11_write_all(fd, gc[:])
+	if !x11_write_all(fd, gc[:]) {
+		x11_window_close(win)
+		return false
+	}
+	win.backend = .X11
+	return true
 }
 
-native_window_show :: proc(win: ^Window) {
-	if win == nil || win.native.socket_fd <= 0 do return
+x11_window_show :: proc(win: ^Window) {
+	if win == nil || win.native.x11.socket_fd <= 0 do return
 	mp: [8]u8
 	mp[0] = X11_REQ_MAP_WINDOW
 	x11_put_u16_le(mp[:], 2, 2)
-	x11_put_u32_le(mp[:], 4, win.native.window_id)
-	_ = x11_write_all(win.native.socket_fd, mp[:])
+	x11_put_u32_le(mp[:], 4, win.native.x11.window_id)
+	_ = x11_write_all(win.native.x11.socket_fd, mp[:])
 }
 
-native_window_close :: proc(win: ^Window) {
+x11_window_close :: proc(win: ^Window) {
 	if win == nil do return
-	if win.native.socket_fd > 0 {
-		_ = linux.file_close(win.native.socket_fd)
-		win.native.socket_fd = -1
+	if win.native.x11.socket_fd > 0 {
+		_ = linux.file_close(win.native.x11.socket_fd)
+		win.native.x11.socket_fd = -1
 	}
-	if len(win.native.scratch) > 0 {
-		_ = linux.memory_free(win.native.scratch)
-		win.native.scratch = nil
+	if len(win.native.x11.scratch) > 0 {
+		_ = linux.memory_free(win.native.x11.scratch)
+		win.native.x11.scratch = nil
+	}
+}
+
+x11_native_surface :: proc "contextless" (win: ^Window) -> Native_Surface_Handle {
+	if win == nil do return Native_Surface_Handle{socket_fd = -1, scale_120 = 120}
+	x := &win.native.x11
+	scale := win.scale_120 if win.scale_120 > 0 else u32(120)
+	return Native_Surface_Handle{
+		kind        = .X11,
+		display     = x.display_handle,
+		window      = uintptr(x.window_id),
+		object_id   = x.window_id,
+		socket_fd   = x.socket_fd,
+		scale_120   = scale,
+		has_wsi_ptr = x.display_handle != nil && x.window_id != 0,
+	}
+}
+
+x11_set_native_handles :: proc "contextless" (win: ^Window, display: rawptr, window: uintptr) {
+	if win == nil do return
+	win.native.x11.display_handle = display
+	if window != 0 {
+		win.native.x11.window_id = u32(window)
 	}
 }
 
@@ -481,7 +510,7 @@ x11_drain_bytes :: proc(fd: i32, count: int) -> bool {
 
 @(private)
 x11_handle_selection_request :: proc(win: ^Window, ev: []u8) {
-	x := &win.native
+	x := &win.native.x11
 	if x.socket_fd <= 0 do return
 	req_time := x11_get_u32_le(ev, 4)
 	requestor := x11_get_u32_le(ev, 12)
@@ -561,18 +590,18 @@ x11_dispatch_event :: proc(win: ^Window, ev: []u8) {
 	if ev[0] == 1 {
 		// Drain trailing words of an unexpected reply so the X11 stream stays aligned.
 		extra := int(x11_get_u32_le(ev, 4)) * 4
-		_ = x11_drain_bytes(win.native.socket_fd, extra)
+		_ = x11_drain_bytes(win.native.x11.socket_fd, extra)
 		return
 	}
 	if code == X11_EVT_CLIENT_MESSAGE {
 		atom := x11_get_u32_le(ev, 12)
-		if atom == win.native.wm_delete_atom {
+		if atom == win.native.x11.wm_delete_atom {
 			_ = window_inject_event(win, base.Input_Event{kind = .Close})
 		}
 	} else if code == X11_EVT_SELECTION_CLEAR {
 		sel := x11_get_u32_le(ev, 12)
-		if sel == win.native.atom_clipboard {
-			win.native.owns_clipboard = false
+		if sel == win.native.x11.atom_clipboard {
+			win.native.x11.owns_clipboard = false
 		}
 	} else if code == X11_EVT_SELECTION_REQUEST {
 		x11_handle_selection_request(win, ev)
@@ -622,10 +651,10 @@ x11_dispatch_event :: proc(win: ^Window, ev: []u8) {
 	}
 }
 
-native_window_poll :: proc(win: ^Window, timeout_ms: int) {
-	if win == nil || win.native.socket_fd <= 0 do return
+x11_window_poll :: proc(win: ^Window, timeout_ms: int) {
+	if win == nil || win.native.x11.socket_fd <= 0 do return
 	fds := [1]linux.Poll_Descriptor{
-		{descriptor = win.native.socket_fd, events = linux.POLLIN},
+		{descriptor = win.native.x11.socket_fd, events = linux.POLLIN},
 	}
 	wait_ms := i32(timeout_ms)
 	for {
@@ -633,7 +662,7 @@ native_window_poll :: proc(win: ^Window, timeout_ms: int) {
 		wait_ms = 0
 		if ready <= 0 do break
 		ev: [32]u8
-		if !x11_read_exact(win.native.socket_fd, ev[:]) {
+		if !x11_read_exact(win.native.x11.socket_fd, ev[:]) {
 			win.closed = true
 			break
 		}
@@ -641,10 +670,10 @@ native_window_poll :: proc(win: ^Window, timeout_ms: int) {
 	}
 }
 
-native_clipboard_set_text :: proc(win: ^Window, text: string) -> bool {
+x11_clipboard_set_text :: proc(win: ^Window, text: string) -> bool {
 	_ = text
-	if win == nil || win.native.socket_fd <= 0 || win.native.atom_clipboard == 0 do return false
-	x := &win.native
+	if win == nil || win.native.x11.socket_fd <= 0 || win.native.x11.atom_clipboard == 0 do return false
+	x := &win.native.x11
 	req: [16]u8
 	req[0] = X11_REQ_SET_SELECTION_OWNER
 	x11_put_u16_le(req[:], 2, 4)
@@ -656,9 +685,9 @@ native_clipboard_set_text :: proc(win: ^Window, text: string) -> bool {
 	return true
 }
 
-native_clipboard_get_text :: proc(win: ^Window, dst: []u8) -> (text: string, ok: bool) {
-	if win == nil || win.native.socket_fd <= 0 || win.native.atom_clipboard == 0 do return "", false
-	x := &win.native
+x11_clipboard_get_text :: proc(win: ^Window, dst: []u8) -> (text: string, ok: bool) {
+	if win == nil || win.native.x11.socket_fd <= 0 || win.native.x11.atom_clipboard == 0 do return "", false
+	x := &win.native.x11
 	// Fast path: this window already owns CLIPBOARD.
 	if x.owns_clipboard && win.clipboard_set {
 		n := win.clipboard_len
@@ -747,19 +776,19 @@ native_clipboard_get_text :: proc(win: ^Window, dst: []u8) -> (text: string, ok:
 	return "", false
 }
 
-native_window_wait :: proc(win: ^Window, timeout_ms: int) {
-	native_window_poll(win, timeout_ms)
+x11_window_wait :: proc(win: ^Window, timeout_ms: int) {
+	x11_window_poll(win, timeout_ms)
 }
 
-native_window_present :: proc(win: ^Window, pixels: []u32, width: int, height: int) -> bool {
-	if win == nil || win.native.socket_fd <= 0 || len(win.native.scratch) < 64 do return false
+x11_window_present :: proc(win: ^Window, pixels: []u32, width: int, height: int) -> bool {
+	if win == nil || win.native.x11.socket_fd <= 0 || len(win.native.x11.scratch) < 64 do return false
 	if width <= 0 || height <= 0 || len(pixels) < width * height do return false
 
-	max_rows := (len(win.native.scratch) - 24) / (width * 4)
+	max_rows := (len(win.native.x11.scratch) - 24) / (width * 4)
 	if max_rows < 1 do return false
 	if max_rows > 16 do max_rows = 16
 
-	pkt := win.native.scratch
+	pkt := win.native.x11.scratch
 	for y := 0; y < height; y += max_rows {
 		rows := max_rows
 		if y + rows > height do rows = height - y
@@ -768,14 +797,14 @@ native_window_present :: proc(win: ^Window, pixels: []u32, width: int, height: i
 		pkt[0] = X11_REQ_PUT_IMAGE
 		pkt[1] = 2 // ZPixmap
 		x11_put_u16_le(pkt, 2, u16(total_bytes / 4))
-		x11_put_u32_le(pkt, 4, win.native.window_id)
-		x11_put_u32_le(pkt, 8, win.native.gc_id)
+		x11_put_u32_le(pkt, 4, win.native.x11.window_id)
+		x11_put_u32_le(pkt, 8, win.native.x11.gc_id)
 		x11_put_u16_le(pkt, 12, u16(width))
 		x11_put_u16_le(pkt, 14, u16(rows))
 		x11_put_u16_le(pkt, 16, 0)
 		x11_put_u16_le(pkt, 18, u16(y))
 		pkt[20] = 0
-		pkt[21] = win.native.root_depth
+		pkt[21] = win.native.x11.root_depth
 		pkt[22] = 0
 		pkt[23] = 0
 
@@ -784,7 +813,7 @@ native_window_present :: proc(win: ^Window, pixels: []u32, width: int, height: i
 		for i in 0 ..< pixel_count {
 			x11_put_u32_le(pkt, 24 + i * 4, pixels[row_start + i])
 		}
-		if !x11_write_all(win.native.socket_fd, pkt[:total_bytes]) do return false
+		if !x11_write_all(win.native.x11.socket_fd, pkt[:total_bytes]) do return false
 	}
 	return true
 }
