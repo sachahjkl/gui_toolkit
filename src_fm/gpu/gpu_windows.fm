@@ -1,0 +1,1486 @@
+module gpu
+
+// Native Windows Direct3D 12 hardware GPU backend (`d3d12.dll` + `dxgi.dll` +
+// COM vtables, zero MSVC, zero Odin, zero C). Compiles via `formula:pe.write_windows`
+// with `--define TARGET_OS=Windows`. Supports hardware adapters with automatic
+// WARP software adapter fallback, offscreen B8G8R8A8_UNORM render target +
+// CPU readback, and Win32 HWND DXGI swapchain presentation.
+
+import "formula:memory"
+import "formula:windows"
+import "gt:base"
+import "gt:font"
+import "gt:render"
+
+@(private)
+NATIVE_USES_GPU_STAGING :: true
+
+@(private)
+QUAD_VS_DXIL :: #load("shaders/quad_vs.dxil")
+@(private)
+QUAD_PS_DXIL :: #load("shaders/quad_ps.dxil")
+
+// Exported DLL procedure lists for `formula:pe.write_windows`.
+D3D12_PROCEDURES :: [?]string{
+	"D3D12CreateDevice",
+	"D3D12SerializeRootSignature",
+	"D3D12GetDebugInterface",
+}
+
+DXGI_PROCEDURES :: [?]string{
+	"CreateDXGIFactory2",
+}
+
+KERNEL32_GPU_PROCEDURES :: [?]string{
+	"CreateEventW",
+}
+
+// ============================================================================
+// COM / DXGI / Direct3D 12 Types, GUIDs, Constants & Vtables (Win64 ABI)
+// ============================================================================
+
+HRESULT :: i32
+GUID :: struct {
+	data1: u32,
+	data2: u16,
+	data3: u16,
+	data4: [8]u8,
+}
+
+@(private)
+succeeded :: proc "contextless" (hr: HRESULT) -> bool {
+	return hr >= 0
+}
+
+// Canonical COM interface GUIDs.
+IID_IDXGIFactory4 :: GUID{0x1bc6ea02, 0xef36, 0x464f, [8]u8{0xbf, 0x0c, 0x21, 0xca, 0x39, 0xe5, 0x16, 0x8a}}
+IID_IDXGIAdapter1 :: GUID{0x29038f61, 0x3839, 0x4626, [8]u8{0x91, 0xfd, 0x08, 0x68, 0x79, 0x01, 0x1a, 0x05}}
+IID_IDXGISwapChain3 :: GUID{0x94d99bdb, 0xf1f8, 0x4ab0, [8]u8{0xb2, 0x36, 0x7d, 0xa0, 0x17, 0x0e, 0xda, 0xb1}}
+IID_ID3D12Debug :: GUID{0x344488b7, 0x6846, 0x474b, [8]u8{0xb9, 0x89, 0xf0, 0x27, 0x44, 0x82, 0x45, 0xe0}}
+IID_ID3D12Device :: GUID{0x189819f1, 0x1db6, 0x4b57, [8]u8{0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7}}
+IID_ID3D12CommandQueue :: GUID{0x0ec870a6, 0x5d7e, 0x4c22, [8]u8{0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed}}
+IID_ID3D12CommandAllocator :: GUID{0x6102dee4, 0xaf59, 0x4b09, [8]u8{0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24}}
+IID_ID3D12GraphicsCommandList :: GUID{0x5b160d0f, 0xac1b, 0x4185, [8]u8{0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55}}
+IID_ID3D12DescriptorHeap :: GUID{0x8efb471d, 0x616c, 0x4f49, [8]u8{0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51}}
+IID_ID3D12RootSignature :: GUID{0xc54a6b66, 0x72df, 0x4ee8, [8]u8{0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14}}
+IID_ID3D12PipelineState :: GUID{0x765a30f3, 0xf624, 0x4c6f, [8]u8{0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45}}
+IID_ID3D12Resource :: GUID{0x696442be, 0xa72e, 0x4059, [8]u8{0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad}}
+IID_ID3D12Fence :: GUID{0x0a753dcf, 0xc4d8, 0x4b91, [8]u8{0xad, 0xf6, 0xbe, 0x5a, 0x60, 0xd9, 0x5a, 0x76}}
+
+// DXGI / D3D12 constants.
+D3D_FEATURE_LEVEL_11_0 :: u32(0xB000)
+DXGI_CREATE_FACTORY_DEBUG :: u32(0x01)
+DXGI_ADAPTER_FLAG_SOFTWARE :: u32(0x02)
+
+DXGI_FORMAT_UNKNOWN           :: u32(0)
+DXGI_FORMAT_R8G8B8A8_UNORM    :: u32(28)
+DXGI_FORMAT_B8G8R8A8_UNORM    :: u32(87)
+
+DXGI_USAGE_RENDER_TARGET_OUTPUT :: u32(0x20)
+DXGI_SWAP_EFFECT_FLIP_DISCARD   :: u32(4)
+DXGI_SCALING_STRETCH            :: u32(0)
+DXGI_ALPHA_MODE_IGNORE          :: u32(3)
+
+D3D12_COMMAND_LIST_TYPE_DIRECT :: u32(0)
+D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV :: u32(0)
+D3D12_DESCRIPTOR_HEAP_TYPE_RTV         :: u32(2)
+D3D12_DESCRIPTOR_HEAP_FLAG_NONE           :: u32(0)
+D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE :: u32(1)
+
+D3D12_HEAP_TYPE_DEFAULT  :: u32(1)
+D3D12_HEAP_TYPE_UPLOAD   :: u32(2)
+D3D12_HEAP_TYPE_READBACK :: u32(3)
+
+D3D12_RESOURCE_DIMENSION_BUFFER    :: u32(1)
+D3D12_RESOURCE_DIMENSION_TEXTURE2D :: u32(3)
+D3D12_TEXTURE_LAYOUT_UNKNOWN       :: u32(0)
+D3D12_TEXTURE_LAYOUT_ROW_MAJOR     :: u32(1)
+D3D12_RESOURCE_FLAG_NONE                :: u32(0)
+D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET :: u32(0x01)
+
+D3D12_RESOURCE_STATE_COMMON                     :: u32(0)
+D3D12_RESOURCE_STATE_RENDER_TARGET              :: u32(0x00000004)
+D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE  :: u32(0x00000040)
+D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE      :: u32(0x00000080)
+D3D12_RESOURCE_STATE_COPY_DEST                  :: u32(0x00000400)
+D3D12_RESOURCE_STATE_COPY_SOURCE                :: u32(0x00000800)
+D3D12_RESOURCE_STATE_GENERIC_READ               :: u32(0x00000AC3)
+
+D3D12_ROOT_SIGNATURE_VERSION_1_0 :: u32(1)
+D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE :: u32(0)
+D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS  :: u32(1)
+D3D12_DESCRIPTOR_RANGE_TYPE_SRV            :: u32(0)
+D3D12_SHADER_VISIBILITY_ALL                :: u32(0)
+D3D12_SHADER_VISIBILITY_VERTEX             :: u32(1)
+D3D12_SHADER_VISIBILITY_PIXEL              :: u32(5)
+
+D3D12_FILTER_MIN_MAG_MIP_LINEAR :: u32(0x15)
+D3D12_TEXTURE_ADDRESS_MODE_CLAMP :: u32(3)
+D3D12_COMPARISON_FUNC_NEVER :: u32(1)
+
+D3D12_BLEND_ONE           :: u32(2)
+D3D12_BLEND_SRC_ALPHA     :: u32(5)
+D3D12_BLEND_INV_SRC_ALPHA :: u32(6)
+D3D12_BLEND_OP_ADD        :: u32(1)
+D3D12_COLOR_WRITE_ENABLE_ALL :: u8(0x0F)
+
+D3D12_FILL_MODE_SOLID :: u32(3)
+D3D12_CULL_MODE_NONE  :: u32(1)
+D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE :: u32(3)
+D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST    :: u32(4)
+
+D3D12_SRV_DIMENSION_BUFFER    :: u32(1)
+D3D12_SRV_DIMENSION_TEXTURE2D :: u32(4)
+D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING :: u32(0x1688)
+
+D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX :: u32(0)
+D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT  :: u32(1)
+D3D12_RESOURCE_BARRIER_TYPE_TRANSITION    :: u32(0)
+D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES   :: u32(0xFFFFFFFF)
+
+D3D12_PITCH_ALIGN :: 256
+D3D12_SWAP_BUFFERS :: 2
+
+// Raw COM object wrapper: first pointer in every COM object is its vtable array.
+COM_Object :: struct {
+	vtable: [^]rawptr,
+}
+
+DXGI_Sample_Desc :: struct {
+	count:   u32,
+	quality: u32,
+}
+
+DXGI_Adapter_Desc1 :: struct {
+	description:           [128]u16,
+	vendor_id:             u32,
+	device_id:             u32,
+	subsys_id:             u32,
+	revision:              u32,
+	dedicated_video_mem:   uint,
+	dedicated_system_mem:  uint,
+	shared_system_mem:     uint,
+	adapter_luid_low:      u32,
+	adapter_luid_high:     i32,
+	flags:                 u32,
+}
+
+DXGI_Swap_Chain_Desc1 :: struct {
+	width:       u32,
+	height:      u32,
+	format:      u32,
+	stereo:      i32,
+	sample_desc: DXGI_Sample_Desc,
+	buffer_usage: u32,
+	buffer_count: u32,
+	scaling:     u32,
+	swap_effect: u32,
+	alpha_mode:  u32,
+	flags:       u32,
+}
+
+D3D12_Command_Queue_Desc :: struct {
+	type:      u32,
+	priority:  i32,
+	flags:     u32,
+	node_mask: u32,
+}
+
+D3D12_Descriptor_Heap_Desc :: struct {
+	type:            u32,
+	num_descriptors: u32,
+	flags:           u32,
+	node_mask:       u32,
+}
+
+D3D12_CPU_Descriptor_Handle :: struct {
+	ptr: uint,
+}
+
+D3D12_GPU_Descriptor_Handle :: struct {
+	ptr: u64,
+}
+
+D3D12_Heap_Properties :: struct {
+	type:                   u32,
+	cpu_page_property:      u32,
+	memory_pool_preference: u32,
+	creation_node_mask:     u32,
+	visible_node_mask:      u32,
+}
+
+D3D12_Resource_Desc :: struct {
+	dimension:           u32,
+	alignment:           u64,
+	width:               u64,
+	height:              u32,
+	depth_or_array_size: u16,
+	mip_levels:          u16,
+	format:              u32,
+	sample_desc:         DXGI_Sample_Desc,
+	layout:              u32,
+	flags:               u32,
+}
+
+D3D12_Clear_Value :: struct {
+	format: u32,
+	color:  [4]f32,
+}
+
+D3D12_Range :: struct {
+	begin: uint,
+	end:   uint,
+}
+
+D3D12_Viewport :: struct {
+	top_left_x: f32,
+	top_left_y: f32,
+	width:      f32,
+	height:     f32,
+	min_depth:  f32,
+	max_depth:  f32,
+}
+
+D3D12_Rect :: struct {
+	left:   i32,
+	top:    i32,
+	right:  i32,
+	bottom: i32,
+}
+
+D3D12_Descriptor_Range :: struct {
+	range_type:                         u32,
+	num_descriptors:                    u32,
+	base_shader_register:               u32,
+	register_space:                     u32,
+	offset_in_descriptors_from_table_start: u32,
+}
+
+// 32-byte D3D12_ROOT_PARAMETER covering both DESCRIPTOR_TABLE and 32BIT_CONSTANTS.
+D3D12_Root_Parameter :: struct {
+	parameter_type:    u32,
+	_pad0:             u32,
+	u0:                u64, // NumDescriptorRanges | (ShaderRegister | (RegisterSpace<<32))
+	u1:                u64, // pDescriptorRanges   | Num32BitValues
+	shader_visibility: u32,
+	_pad1:             u32,
+}
+
+D3D12_Static_Sampler_Desc :: struct {
+	filter:            u32,
+	address_u:         u32,
+	address_v:         u32,
+	address_w:         u32,
+	mip_lod_bias:      f32,
+	max_anisotropy:    u32,
+	comparison_func:   u32,
+	border_color:      u32,
+	min_lod:           f32,
+	max_lod:           f32,
+	shader_register:   u32,
+	register_space:    u32,
+	shader_visibility: u32,
+}
+
+D3D12_Root_Signature_Desc :: struct {
+	num_parameters:      u32,
+	p_parameters:        [^]D3D12_Root_Parameter,
+	num_static_samplers: u32,
+	p_static_samplers:   [^]D3D12_Static_Sampler_Desc,
+	flags:               u32,
+}
+
+D3D12_Shader_Bytecode :: struct {
+	p_shader_bytecode: rawptr,
+	bytecode_length:   uint,
+}
+
+D3D12_Stream_Output_Desc :: struct {
+	p_so_declaration:    rawptr,
+	num_entries:         u32,
+	p_buffer_strides:    rawptr,
+	num_strides:         u32,
+	rasterized_stream:   u32,
+}
+
+D3D12_Render_Target_Blend_Desc :: struct {
+	blend_enable:           i32,
+	logic_op_enable:        i32,
+	src_blend:              u32,
+	dest_blend:             u32,
+	blend_op:               u32,
+	src_blend_alpha:        u32,
+	dest_blend_alpha:       u32,
+	blend_op_alpha:         u32,
+	logic_op:               u32,
+	render_target_write_mask: u8,
+}
+
+D3D12_Blend_Desc :: struct {
+	alpha_to_coverage_enable: i32,
+	independent_blend_enable: i32,
+	render_target:            [8]D3D12_Render_Target_Blend_Desc,
+}
+
+D3D12_Rasterizer_Desc :: struct {
+	fill_mode:               u32,
+	cull_mode:               u32,
+	front_counter_clockwise: i32,
+	depth_bias:              i32,
+	depth_bias_clamp:        f32,
+	slope_scaled_depth_bias: f32,
+	depth_clip_enable:       i32,
+	multisample_enable:      i32,
+	antialiased_line_enable: i32,
+	forced_sample_count:     u32,
+	conservative_raster:     u32,
+}
+
+D3D12_Depth_Stencil_Op_Desc :: struct {
+	stencil_fail_op:       u32,
+	stencil_depth_fail_op: u32,
+	stencil_pass_op:       u32,
+	stencil_func:          u32,
+}
+
+D3D12_Depth_Stencil_Desc :: struct {
+	depth_enable:       i32,
+	depth_write_mask:   u32,
+	depth_func:         u32,
+	stencil_enable:     i32,
+	stencil_read_mask:  u8,
+	stencil_write_mask: u8,
+	front_face:         D3D12_Depth_Stencil_Op_Desc,
+	back_face:          D3D12_Depth_Stencil_Op_Desc,
+}
+
+D3D12_Input_Layout_Desc :: struct {
+	p_input_element_descs: rawptr,
+	num_elements:          u32,
+}
+
+D3D12_Cached_Pipeline_State :: struct {
+	p_cached_blob:          rawptr,
+	cached_blob_size_bytes: uint,
+}
+
+D3D12_Graphics_Pipeline_State_Desc :: struct {
+	p_root_signature:        ^COM_Object,
+	vs:                      D3D12_Shader_Bytecode,
+	ps:                      D3D12_Shader_Bytecode,
+	ds:                      D3D12_Shader_Bytecode,
+	hs:                      D3D12_Shader_Bytecode,
+	gs:                      D3D12_Shader_Bytecode,
+	stream_output:           D3D12_Stream_Output_Desc,
+	blend_state:             D3D12_Blend_Desc,
+	sample_mask:             u32,
+	rasterizer_state:        D3D12_Rasterizer_Desc,
+	depth_stencil_state:     D3D12_Depth_Stencil_Desc,
+	input_layout:            D3D12_Input_Layout_Desc,
+	ib_strip_cut_value:      u32,
+	primitive_topology_type: u32,
+	num_render_targets:      u32,
+	rtv_formats:             [8]u32,
+	dsv_format:              u32,
+	sample_desc:             DXGI_Sample_Desc,
+	node_mask:               u32,
+	cached_pso:              D3D12_Cached_Pipeline_State,
+	flags:                   u32,
+}
+
+// 40-byte D3D12_SHADER_RESOURCE_VIEW_DESC covering Buffer and Texture2D.
+D3D12_Shader_Resource_View_Desc :: struct {
+	format:                     u32,
+	view_dimension:             u32,
+	shader_4_component_mapping: u32,
+	_pad0:                      u32,
+	u0:                         u64, // Buffer.FirstElement | (Tex2D.MostDetailedMip | MipLevels<<32)
+	u1:                         u32, // Buffer.NumElements  | Tex2D.PlaneSlice
+	u2:                         u32, // Buffer.StructureByteStride | Tex2D.ResourceMinLODClamp(bits)
+	u3:                         u32, // Buffer.Flags
+	_pad1:                      u32,
+}
+
+D3D12_Placed_Subresource_Footprint :: struct {
+	offset:    u64,
+	format:    u32,
+	width:     u32,
+	height:    u32,
+	depth:     u32,
+	row_pitch: u32,
+}
+
+D3D12_Texture_Copy_Location :: struct {
+	p_resource: ^COM_Object,
+	type:       u32,
+	_pad0:      u32,
+	footprint:  D3D12_Placed_Subresource_Footprint, // or subresource_index in low 32 bits of offset
+}
+
+D3D12_Resource_Barrier :: struct {
+	type:         u32,
+	flags:        u32,
+	p_resource:   ^COM_Object,
+	subresource:  u32,
+	state_before: u32,
+	state_after:  u32,
+	_pad0:        u32,
+}
+
+// ============================================================================
+// Direct DLL Imports (`d3d12.dll`, `dxgi.dll`, `kernel32.dll`)
+// ============================================================================
+
+foreign import d3d12_lib "d3d12.dll"
+foreign import dxgi_lib  "dxgi.dll"
+foreign import k32_gpu   "kernel32.dll"
+
+foreign d3d12_lib {
+	D3D12CreateDevice           :: proc "win64" (adapter: ^COM_Object, min_level: u32, riid: ^GUID, out_device: ^^COM_Object) -> HRESULT ---
+	D3D12SerializeRootSignature :: proc "win64" (desc: ^D3D12_Root_Signature_Desc, version: u32, out_blob: ^^COM_Object, out_err: ^^COM_Object) -> HRESULT ---
+	D3D12GetDebugInterface      :: proc "win64" (riid: ^GUID, out_debug: ^^COM_Object) -> HRESULT ---
+}
+
+foreign dxgi_lib {
+	CreateDXGIFactory2 :: proc "win64" (flags: u32, riid: ^GUID, out_factory: ^^COM_Object) -> HRESULT ---
+}
+
+foreign k32_gpu {
+	CreateEventW :: proc "win64" (sec_attrs: rawptr, manual_reset: i32, initial_state: i32, name: [^]u16) -> windows.Handle ---
+}
+
+// ============================================================================
+// Typed COM Vtable Dispatch Helpers (Win64 ABI)
+// ============================================================================
+
+@(private)
+com_release :: proc "contextless" (obj: ^^COM_Object) {
+	if obj == nil || obj^ == nil do return
+	fn := (proc "win64" (this: ^COM_Object) -> u32)(obj^.vtable[2])
+	_ = fn(obj^)
+	obj^ = nil
+}
+
+@(private)
+com_blob_ptr :: proc "contextless" (blob: ^COM_Object) -> rawptr {
+	fn := (proc "win64" (this: ^COM_Object) -> rawptr)(blob.vtable[3])
+	return fn(blob)
+}
+
+@(private)
+com_blob_size :: proc "contextless" (blob: ^COM_Object) -> uint {
+	fn := (proc "win64" (this: ^COM_Object) -> uint)(blob.vtable[4])
+	return fn(blob)
+}
+
+@(private)
+d3d12_debug_enable :: proc "contextless" (dbg: ^COM_Object) {
+	fn := (proc "win64" (this: ^COM_Object))(dbg.vtable[3])
+	fn(dbg)
+}
+
+// IDXGIFactory4 vtable indices: EnumAdapters1 = 12, CreateSwapChainForHwnd = 15, EnumWarpAdapter = 27.
+@(private)
+dxgi_factory_enum_adapters1 :: proc "contextless" (fac: ^COM_Object, index: u32, out: ^^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, idx: u32, pp: ^^COM_Object) -> HRESULT)(fac.vtable[12])
+	return fn(fac, index, out)
+}
+
+@(private)
+dxgi_factory_enum_warp :: proc "contextless" (fac: ^COM_Object, riid: ^GUID, out: ^^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(fac.vtable[27])
+	return fn(fac, riid, out)
+}
+
+@(private)
+dxgi_factory_create_swapchain_hwnd :: proc "contextless" (
+	fac:   ^COM_Object,
+	queue: ^COM_Object,
+	hwnd:  windows.Handle,
+	desc:  ^DXGI_Swap_Chain_Desc1,
+	out:   ^^COM_Object,
+) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, dev: ^COM_Object, h: windows.Handle, d: ^DXGI_Swap_Chain_Desc1, fs: rawptr, ro: rawptr, pp: ^^COM_Object) -> HRESULT)(fac.vtable[15])
+	return fn(fac, queue, hwnd, desc, nil, nil, out)
+}
+
+// IDXGIAdapter1::GetDesc1 = slot 10.
+@(private)
+dxgi_adapter_get_desc1 :: proc "contextless" (adp: ^COM_Object, desc: ^DXGI_Adapter_Desc1) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, d: ^DXGI_Adapter_Desc1) -> HRESULT)(adp.vtable[10])
+	return fn(adp, desc)
+}
+
+// IDXGISwapChain3: Present = 8, GetBuffer = 9, ResizeBuffers = 13, GetCurrentBackBufferIndex = 36.
+@(private)
+dxgi_swapchain_present :: proc "contextless" (sc: ^COM_Object, sync: u32, flags: u32) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, s: u32, f: u32) -> HRESULT)(sc.vtable[8])
+	return fn(sc, sync, flags)
+}
+
+@(private)
+dxgi_swapchain_get_buffer :: proc "contextless" (sc: ^COM_Object, idx: u32, riid: ^GUID, out: ^^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, i: u32, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(sc.vtable[9])
+	return fn(sc, idx, riid, out)
+}
+
+@(private)
+dxgi_swapchain_resize_buffers :: proc "contextless" (sc: ^COM_Object, count: u32, w: u32, h: u32, fmt: u32, flags: u32) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, c: u32, width: u32, height: u32, format: u32, f: u32) -> HRESULT)(sc.vtable[13])
+	return fn(sc, count, w, h, fmt, flags)
+}
+
+@(private)
+dxgi_swapchain_current_index :: proc "contextless" (sc: ^COM_Object) -> u32 {
+	fn := (proc "win64" (this: ^COM_Object) -> u32)(sc.vtable[36])
+	return fn(sc)
+}
+
+// ID3D12Device vtable indices (ID3D12Object has 7 slots 0..6, methods start at 7).
+@(private)
+d3d12_dev_create_command_queue :: proc "contextless" (dev: ^COM_Object, desc: ^D3D12_Command_Queue_Desc, riid: ^GUID, out: ^^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, d: ^D3D12_Command_Queue_Desc, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(dev.vtable[8])
+	return fn(dev, desc, riid, out)
+}
+
+@(private)
+d3d12_dev_create_command_allocator :: proc "contextless" (dev: ^COM_Object, typ: u32, riid: ^GUID, out: ^^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, t: u32, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(dev.vtable[9])
+	return fn(dev, typ, riid, out)
+}
+
+@(private)
+d3d12_dev_create_graphics_pso :: proc "contextless" (dev: ^COM_Object, desc: ^D3D12_Graphics_Pipeline_State_Desc, riid: ^GUID, out: ^^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, d: ^D3D12_Graphics_Pipeline_State_Desc, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(dev.vtable[10])
+	return fn(dev, desc, riid, out)
+}
+
+@(private)
+d3d12_dev_create_command_list :: proc "contextless" (dev: ^COM_Object, node_mask: u32, typ: u32, alloc: ^COM_Object, pso: ^COM_Object, riid: ^GUID, out: ^^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, nm: u32, t: u32, a: ^COM_Object, p: ^COM_Object, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(dev.vtable[12])
+	return fn(dev, node_mask, typ, alloc, pso, riid, out)
+}
+
+@(private)
+d3d12_dev_create_descriptor_heap :: proc "contextless" (dev: ^COM_Object, desc: ^D3D12_Descriptor_Heap_Desc, riid: ^GUID, out: ^^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, d: ^D3D12_Descriptor_Heap_Desc, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(dev.vtable[14])
+	return fn(dev, desc, riid, out)
+}
+
+@(private)
+d3d12_dev_get_desc_inc :: proc "contextless" (dev: ^COM_Object, heap_type: u32) -> u32 {
+	fn := (proc "win64" (this: ^COM_Object, t: u32) -> u32)(dev.vtable[15])
+	return fn(dev, heap_type)
+}
+
+@(private)
+d3d12_dev_create_root_sig :: proc "contextless" (dev: ^COM_Object, node_mask: u32, blob_ptr: rawptr, blob_len: uint, riid: ^GUID, out: ^^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, nm: u32, bp: rawptr, bl: uint, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(dev.vtable[16])
+	return fn(dev, node_mask, blob_ptr, blob_len, riid, out)
+}
+
+@(private)
+d3d12_dev_create_srv :: proc "contextless" (dev: ^COM_Object, res: ^COM_Object, desc: ^D3D12_Shader_Resource_View_Desc, dst: D3D12_CPU_Descriptor_Handle) {
+	fn := (proc "win64" (this: ^COM_Object, r: ^COM_Object, d: ^D3D12_Shader_Resource_View_Desc, h: D3D12_CPU_Descriptor_Handle))(dev.vtable[18])
+	fn(dev, res, desc, dst)
+}
+
+@(private)
+d3d12_dev_create_rtv :: proc "contextless" (dev: ^COM_Object, res: ^COM_Object, desc: rawptr, dst: D3D12_CPU_Descriptor_Handle) {
+	fn := (proc "win64" (this: ^COM_Object, r: ^COM_Object, d: rawptr, h: D3D12_CPU_Descriptor_Handle))(dev.vtable[20])
+	fn(dev, res, desc, dst)
+}
+
+@(private)
+d3d12_dev_create_committed_resource :: proc "contextless" (
+	dev:        ^COM_Object,
+	heap_props: ^D3D12_Heap_Properties,
+	heap_flags: u32,
+	res_desc:   ^D3D12_Resource_Desc,
+	init_state: u32,
+	clear_val:  ^D3D12_Clear_Value,
+	riid:       ^GUID,
+	out:        ^^COM_Object,
+) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, hp: ^D3D12_Heap_Properties, hf: u32, rd: ^D3D12_Resource_Desc, st: u32, cv: ^D3D12_Clear_Value, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(dev.vtable[27])
+	return fn(dev, heap_props, heap_flags, res_desc, init_state, clear_val, riid, out)
+}
+
+@(private)
+d3d12_dev_create_fence :: proc "contextless" (dev: ^COM_Object, init_val: u64, flags: u32, riid: ^GUID, out: ^^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, iv: u64, f: u32, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(dev.vtable[36])
+	return fn(dev, init_val, flags, riid, out)
+}
+
+// ID3D12DescriptorHeap: GetCPUDescriptorHandleForHeapStart = 9, GetGPUDescriptorHandleForHeapStart = 10.
+@(private)
+d3d12_heap_cpu_start :: proc "contextless" (heap: ^COM_Object) -> D3D12_CPU_Descriptor_Handle {
+	h: D3D12_CPU_Descriptor_Handle
+	fn := (proc "win64" (this: ^COM_Object, out: ^D3D12_CPU_Descriptor_Handle))(heap.vtable[9])
+	fn(heap, &h)
+	return h
+}
+
+@(private)
+d3d12_heap_gpu_start :: proc "contextless" (heap: ^COM_Object) -> D3D12_GPU_Descriptor_Handle {
+	h: D3D12_GPU_Descriptor_Handle
+	fn := (proc "win64" (this: ^COM_Object, out: ^D3D12_GPU_Descriptor_Handle))(heap.vtable[10])
+	fn(heap, &h)
+	return h
+}
+
+// ID3D12Resource: Map = 8, Unmap = 9.
+@(private)
+d3d12_res_map :: proc "contextless" (res: ^COM_Object, subres: u32, rng: ^D3D12_Range, out: ^rawptr) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, sr: u32, r: ^D3D12_Range, pp: ^rawptr) -> HRESULT)(res.vtable[8])
+	return fn(res, subres, rng, out)
+}
+
+@(private)
+d3d12_res_unmap :: proc "contextless" (res: ^COM_Object, subres: u32, rng: ^D3D12_Range) {
+	fn := (proc "win64" (this: ^COM_Object, sr: u32, r: ^D3D12_Range))(res.vtable[9])
+	fn(res, subres, rng)
+}
+
+// ID3D12CommandAllocator: Reset = 8.
+@(private)
+d3d12_alloc_reset :: proc "contextless" (alloc: ^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object) -> HRESULT)(alloc.vtable[8])
+	return fn(alloc)
+}
+
+// ID3D12CommandQueue: ExecuteCommandLists = 10, Signal = 14.
+@(private)
+d3d12_queue_execute :: proc "contextless" (q: ^COM_Object, count: u32, lists: [^]^COM_Object) {
+	fn := (proc "win64" (this: ^COM_Object, n: u32, pp: [^]^COM_Object))(q.vtable[10])
+	fn(q, count, lists)
+}
+
+@(private)
+d3d12_queue_signal :: proc "contextless" (q: ^COM_Object, fence: ^COM_Object, val: u64) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, f: ^COM_Object, v: u64) -> HRESULT)(q.vtable[14])
+	return fn(q, fence, val)
+}
+
+// ID3D12Fence: GetCompletedValue = 8, SetEventOnCompletion = 9.
+@(private)
+d3d12_fence_completed :: proc "contextless" (fence: ^COM_Object) -> u64 {
+	fn := (proc "win64" (this: ^COM_Object) -> u64)(fence.vtable[8])
+	return fn(fence)
+}
+
+@(private)
+d3d12_fence_set_event :: proc "contextless" (fence: ^COM_Object, val: u64, ev: windows.Handle) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, v: u64, e: windows.Handle) -> HRESULT)(fence.vtable[9])
+	return fn(fence, val, ev)
+}
+
+// ID3D12GraphicsCommandList (ID3D12CommandList has 9 slots 0..8, methods start at 9).
+@(private)
+d3d12_cmd_close :: proc "contextless" (cl: ^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object) -> HRESULT)(cl.vtable[9])
+	return fn(cl)
+}
+
+@(private)
+d3d12_cmd_reset :: proc "contextless" (cl: ^COM_Object, alloc: ^COM_Object, pso: ^COM_Object) -> HRESULT {
+	fn := (proc "win64" (this: ^COM_Object, a: ^COM_Object, p: ^COM_Object) -> HRESULT)(cl.vtable[10])
+	return fn(cl, alloc, pso)
+}
+
+@(private)
+d3d12_cmd_draw_instanced :: proc "contextless" (cl: ^COM_Object, v_cnt: u32, i_cnt: u32, v_start: u32, i_start: u32) {
+	fn := (proc "win64" (this: ^COM_Object, vc: u32, ic: u32, vert_start: u32, inst_start: u32))(cl.vtable[12])
+	fn(cl, v_cnt, i_cnt, v_start, i_start)
+}
+
+@(private)
+d3d12_cmd_copy_texture_region :: proc "contextless" (cl: ^COM_Object, dst: ^D3D12_Texture_Copy_Location, dx: u32, dy: u32, dz: u32, src: ^D3D12_Texture_Copy_Location, src_box: rawptr) {
+	fn := (proc "win64" (this: ^COM_Object, d: ^D3D12_Texture_Copy_Location, x: u32, y: u32, z: u32, s: ^D3D12_Texture_Copy_Location, b: rawptr))(cl.vtable[16])
+	fn(cl, dst, dx, dy, dz, src, src_box)
+}
+
+@(private)
+d3d12_cmd_ia_topology :: proc "contextless" (cl: ^COM_Object, topo: u32) {
+	fn := (proc "win64" (this: ^COM_Object, t: u32))(cl.vtable[20])
+	fn(cl, topo)
+}
+
+@(private)
+d3d12_cmd_rs_viewports :: proc "contextless" (cl: ^COM_Object, count: u32, vps: [^]D3D12_Viewport) {
+	fn := (proc "win64" (this: ^COM_Object, n: u32, p: [^]D3D12_Viewport))(cl.vtable[21])
+	fn(cl, count, vps)
+}
+
+@(private)
+d3d12_cmd_rs_scissors :: proc "contextless" (cl: ^COM_Object, count: u32, rects: [^]D3D12_Rect) {
+	fn := (proc "win64" (this: ^COM_Object, n: u32, p: [^]D3D12_Rect))(cl.vtable[22])
+	fn(cl, count, rects)
+}
+
+@(private)
+d3d12_cmd_set_pso :: proc "contextless" (cl: ^COM_Object, pso: ^COM_Object) {
+	fn := (proc "win64" (this: ^COM_Object, p: ^COM_Object))(cl.vtable[25])
+	fn(cl, pso)
+}
+
+@(private)
+d3d12_cmd_barrier :: proc "contextless" (cl: ^COM_Object, count: u32, bars: [^]D3D12_Resource_Barrier) {
+	fn := (proc "win64" (this: ^COM_Object, n: u32, p: [^]D3D12_Resource_Barrier))(cl.vtable[26])
+	fn(cl, count, bars)
+}
+
+@(private)
+d3d12_cmd_set_desc_heaps :: proc "contextless" (cl: ^COM_Object, count: u32, heaps: [^]^COM_Object) {
+	fn := (proc "win64" (this: ^COM_Object, n: u32, p: [^]^COM_Object))(cl.vtable[28])
+	fn(cl, count, heaps)
+}
+
+@(private)
+d3d12_cmd_set_root_sig :: proc "contextless" (cl: ^COM_Object, rs: ^COM_Object) {
+	fn := (proc "win64" (this: ^COM_Object, r: ^COM_Object))(cl.vtable[30])
+	fn(cl, rs)
+}
+
+@(private)
+d3d12_cmd_set_root_table :: proc "contextless" (cl: ^COM_Object, idx: u32, base_gpu: D3D12_GPU_Descriptor_Handle) {
+	fn := (proc "win64" (this: ^COM_Object, i: u32, h: D3D12_GPU_Descriptor_Handle))(cl.vtable[32])
+	fn(cl, idx, base_gpu)
+}
+
+@(private)
+d3d12_cmd_set_root_constants :: proc "contextless" (cl: ^COM_Object, idx: u32, count: u32, data: rawptr, dest_offset: u32) {
+	fn := (proc "win64" (this: ^COM_Object, i: u32, n: u32, p: rawptr, off: u32))(cl.vtable[36])
+	fn(cl, idx, count, data, dest_offset)
+}
+
+@(private)
+d3d12_cmd_om_set_rts :: proc "contextless" (cl: ^COM_Object, count: u32, rts: [^]D3D12_CPU_Descriptor_Handle) {
+	fn := (proc "win64" (this: ^COM_Object, n: u32, p: [^]D3D12_CPU_Descriptor_Handle, single: i32, dsv: rawptr))(cl.vtable[46])
+	fn(cl, count, rts, 0, nil)
+}
+
+@(private)
+d3d12_cmd_clear_rtv :: proc "contextless" (cl: ^COM_Object, rtv: D3D12_CPU_Descriptor_Handle, color: ^[4]f32) {
+	fn := (proc "win64" (this: ^COM_Object, h: D3D12_CPU_Descriptor_Handle, c: ^[4]f32, n: u32, rects: rawptr))(cl.vtable[48])
+	fn(cl, rtv, color, 0, nil)
+}
+
+// ============================================================================
+// Direct3D 12 Backend State & Lifecycle
+// ============================================================================
+
+Native_State :: struct {
+	factory:        ^COM_Object,
+	adapter:        ^COM_Object,
+	device:         ^COM_Object,
+	queue:          ^COM_Object,
+	cmd_alloc:      ^COM_Object,
+	cmd_list:       ^COM_Object,
+	fence:          ^COM_Object,
+	fence_event:    windows.Handle,
+	fence_value:    u64,
+
+	root_sig:       ^COM_Object,
+	pso:            ^COM_Object,
+	rtv_heap:       ^COM_Object,
+	srv_heap:       ^COM_Object,
+	rtv_inc:        u32,
+	srv_inc:        u32,
+
+	// Persistent upload buffers + device textures
+	quad_buf:       ^COM_Object,
+	quad_mapped:    [^]u8,
+	atlas_upload:   ^COM_Object,
+	atlas_mapped:   [^]u8,
+	atlas_pitch:    int,
+	atlas_tex:      ^COM_Object,
+	atlas_state:    u32,
+
+	// Offscreen B8G8R8A8_UNORM render target + readback buffer
+	target_tex:     ^COM_Object,
+	target_state:   u32,
+	readback_buf:   ^COM_Object,
+	readback_mapped: [^]u8,
+	readback_pitch: int,
+
+	// Optional Win32 HWND swapchain
+	swapchain:      ^COM_Object,
+	swap_bufs:      [D3D12_SWAP_BUFFERS]^COM_Object,
+	has_swapchain:  bool,
+}
+
+@(private)
+d3d12_align_up :: proc "contextless" (v: int, align: int) -> int {
+	return (v + align - 1) &~ (align - 1)
+}
+
+@(private)
+d3d12_wait_gpu :: proc "contextless" (ns: ^Native_State) -> bool {
+	if ns.queue == nil || ns.fence == nil do return false
+	ns.fence_value += 1
+	target := ns.fence_value
+	if !succeeded(d3d12_queue_signal(ns.queue, ns.fence, target)) do return false
+	if d3d12_fence_completed(ns.fence) < target {
+		if !succeeded(d3d12_fence_set_event(ns.fence, target, ns.fence_event)) do return false
+		_ = windows.WaitForSingleObject(ns.fence_event, 0xFFFFFFFF)
+	}
+	return true
+}
+
+@(private)
+d3d12_create_buffer :: proc "contextless" (
+	dev:        ^COM_Object,
+	heap_type:  u32,
+	bytes:      u64,
+	init_state: u32,
+	out_res:    ^^COM_Object,
+	out_map:    ^[^]u8,
+) -> bool {
+	hp := D3D12_Heap_Properties{type = heap_type}
+	rd := D3D12_Resource_Desc{
+		dimension           = D3D12_RESOURCE_DIMENSION_BUFFER,
+		width               = bytes,
+		height              = 1,
+		depth_or_array_size = 1,
+		mip_levels          = 1,
+		format              = DXGI_FORMAT_UNKNOWN,
+		sample_desc         = DXGI_Sample_Desc{count = 1, quality = 0},
+		layout              = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+		flags               = D3D12_RESOURCE_FLAG_NONE,
+	}
+	iid_res := IID_ID3D12Resource
+	if !succeeded(d3d12_dev_create_committed_resource(dev, &hp, 0, &rd, init_state, nil, &iid_res, out_res)) {
+		return false
+	}
+	if out_map != nil {
+		rng := D3D12_Range{begin = 0, end = 0}
+		mapped: rawptr = nil
+		if !succeeded(d3d12_res_map(out_res^, 0, &rng, &mapped)) {
+			com_release(out_res)
+			return false
+		}
+		out_map^ = ([^]u8)(mapped)
+	}
+	return true
+}
+
+@(private)
+d3d12_destroy_targets :: proc "contextless" (ns: ^Native_State) {
+	for i in 0 ..< D3D12_SWAP_BUFFERS {
+		com_release(&ns.swap_bufs[i])
+	}
+	if ns.readback_buf != nil && ns.readback_mapped != nil {
+		d3d12_res_unmap(ns.readback_buf, 0, nil)
+		ns.readback_mapped = nil
+	}
+	com_release(&ns.readback_buf)
+	com_release(&ns.target_tex)
+}
+
+@(private)
+d3d12_create_targets :: proc "contextless" (ns: ^Native_State, width: int, height: int) -> bool {
+	rtv_start := d3d12_heap_cpu_start(ns.rtv_heap)
+	if ns.has_swapchain {
+		iid_res := IID_ID3D12Resource
+		for i in 0 ..< D3D12_SWAP_BUFFERS {
+			if !succeeded(dxgi_swapchain_get_buffer(ns.swapchain, u32(i), &iid_res, &ns.swap_bufs[i])) {
+				d3d12_destroy_targets(ns)
+				return false
+			}
+			h := D3D12_CPU_Descriptor_Handle{ptr = rtv_start.ptr + uint(i) * uint(ns.rtv_inc)}
+			d3d12_dev_create_rtv(ns.device, ns.swap_bufs[i], nil, h)
+		}
+		return true
+	}
+
+	// Offscreen B8G8R8A8_UNORM render target + readback buffer.
+	hp := D3D12_Heap_Properties{type = D3D12_HEAP_TYPE_DEFAULT}
+	rd := D3D12_Resource_Desc{
+		dimension           = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+		width               = u64(width),
+		height              = u32(height),
+		depth_or_array_size = 1,
+		mip_levels          = 1,
+		format              = DXGI_FORMAT_B8G8R8A8_UNORM,
+		sample_desc         = DXGI_Sample_Desc{count = 1, quality = 0},
+		layout              = D3D12_TEXTURE_LAYOUT_UNKNOWN,
+		flags               = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+	}
+	cv := D3D12_Clear_Value{
+		format = DXGI_FORMAT_B8G8R8A8_UNORM,
+		color  = [4]f32{0.0, 0.0, 0.0, 1.0},
+	}
+	iid_res := IID_ID3D12Resource
+	if !succeeded(d3d12_dev_create_committed_resource(ns.device, &hp, 0, &rd, D3D12_RESOURCE_STATE_COMMON, &cv, &iid_res, &ns.target_tex)) {
+		return false
+	}
+	ns.target_state = D3D12_RESOURCE_STATE_COMMON
+	d3d12_dev_create_rtv(ns.device, ns.target_tex, nil, rtv_start)
+
+	ns.readback_pitch = d3d12_align_up(width * 4, D3D12_PITCH_ALIGN)
+	rb_bytes := u64(ns.readback_pitch * height)
+	if !d3d12_create_buffer(ns.device, D3D12_HEAP_TYPE_READBACK, rb_bytes, D3D12_RESOURCE_STATE_COPY_DEST, &ns.readback_buf, &ns.readback_mapped) {
+		d3d12_destroy_targets(ns)
+		return false
+	}
+	return true
+}
+
+@(private)
+d3d12_copy_adapter_utf16 :: proc "contextless" (b: ^Backend, desc: ^DXGI_Adapter_Desc1) {
+	n := 0
+	for n < 128 && n < len(b.adapter_name) && desc.description[n] != 0 {
+		ch := desc.description[n]
+		b.adapter_name[n] = u8(ch) if ch < 128 else '?'
+		n += 1
+	}
+	b.adapter_len = n
+}
+
+@(private)
+native_init :: proc "contextless" (b: ^Backend, arena: ^memory.Arena, cfg: Config) -> bool {
+	_ = arena
+	b.kind = .D3D12
+	ns := &b.native
+
+	dxgi_flags := u32(0)
+	if cfg.enable_validation {
+		dbg: ^COM_Object = nil
+		iid_dbg := IID_ID3D12Debug
+		if succeeded(D3D12GetDebugInterface(&iid_dbg, &dbg)) && dbg != nil {
+			d3d12_debug_enable(dbg)
+			com_release(&dbg)
+			dxgi_flags = DXGI_CREATE_FACTORY_DEBUG
+		}
+	}
+
+	iid_fac := IID_IDXGIFactory4
+	if !succeeded(CreateDXGIFactory2(dxgi_flags, &iid_fac, &ns.factory)) || ns.factory == nil {
+		b.last_error = "CreateDXGIFactory2 failed"
+		return false
+	}
+
+	// Pick hardware adapter unless prefer_software is set; fall back to WARP automatically.
+	iid_adp := IID_IDXGIAdapter1
+	iid_dev := IID_ID3D12Device
+	if !cfg.prefer_software {
+		for idx := u32(0); idx < 16; idx += 1 {
+			cand: ^COM_Object = nil
+			if !succeeded(dxgi_factory_enum_adapters1(ns.factory, idx, &cand)) || cand == nil {
+				break
+			}
+			desc: DXGI_Adapter_Desc1
+			if succeeded(dxgi_adapter_get_desc1(cand, &desc)) && (desc.flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 {
+				if succeeded(D3D12CreateDevice(cand, D3D_FEATURE_LEVEL_11_0, &iid_dev, &ns.device)) && ns.device != nil {
+					ns.adapter = cand
+					d3d12_copy_adapter_utf16(b, &desc)
+					break
+				}
+			}
+			com_release(&cand)
+		}
+	}
+
+	// WARP software adapter fallback.
+	if ns.device == nil {
+		warp: ^COM_Object = nil
+		if succeeded(dxgi_factory_enum_warp(ns.factory, &iid_adp, &warp)) && warp != nil {
+			if succeeded(D3D12CreateDevice(warp, D3D_FEATURE_LEVEL_11_0, &iid_dev, &ns.device)) && ns.device != nil {
+				ns.adapter = warp
+				desc: DXGI_Adapter_Desc1
+				if succeeded(dxgi_adapter_get_desc1(warp, &desc)) {
+					d3d12_copy_adapter_utf16(b, &desc)
+				} else {
+					backend_set_adapter_name(b, "Microsoft Basic Render Driver (WARP)")
+				}
+			} else {
+				com_release(&warp)
+			}
+		}
+	}
+
+	if ns.device == nil {
+		b.last_error = "D3D12CreateDevice failed (hardware + WARP)"
+		native_destroy(b)
+		return false
+	}
+
+	// Command queue, command allocator, closed command list, fence + Win32 event.
+	qdesc := D3D12_Command_Queue_Desc{type = D3D12_COMMAND_LIST_TYPE_DIRECT}
+	iid_q := IID_ID3D12CommandQueue
+	if !succeeded(d3d12_dev_create_command_queue(ns.device, &qdesc, &iid_q, &ns.queue)) {
+		b.last_error = "CreateCommandQueue failed"
+		native_destroy(b)
+		return false
+	}
+	iid_alloc := IID_ID3D12CommandAllocator
+	if !succeeded(d3d12_dev_create_command_allocator(ns.device, D3D12_COMMAND_LIST_TYPE_DIRECT, &iid_alloc, &ns.cmd_alloc)) {
+		b.last_error = "CreateCommandAllocator failed"
+		native_destroy(b)
+		return false
+	}
+	iid_cl := IID_ID3D12GraphicsCommandList
+	if !succeeded(d3d12_dev_create_command_list(ns.device, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, ns.cmd_alloc, nil, &iid_cl, &ns.cmd_list)) {
+		b.last_error = "CreateCommandList failed"
+		native_destroy(b)
+		return false
+	}
+	_ = d3d12_cmd_close(ns.cmd_list)
+
+	iid_fence := IID_ID3D12Fence
+	if !succeeded(d3d12_dev_create_fence(ns.device, 0, 0, &iid_fence, &ns.fence)) {
+		b.last_error = "CreateFence failed"
+		native_destroy(b)
+		return false
+	}
+	ns.fence_event = CreateEventW(nil, 0, 0, nil)
+	if ns.fence_event == nil {
+		b.last_error = "CreateEventW failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Root signature:
+	//   param 0: 2 x 32-bit root constants at b0 (float2 viewport)
+	//   param 1: descriptor table of 2 SRVs (t0 = GpuQuad StructuredBuffer, t1 = RGBA8 atlas Texture2D)
+	//   static sampler s0: linear clamp
+	srv_range := [1]D3D12_Descriptor_Range{{
+		range_type                             = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+		num_descriptors                        = 2,
+		base_shader_register                   = 0,
+		register_space                         = 0,
+		offset_in_descriptors_from_table_start = 0,
+	}}
+	params := [2]D3D12_Root_Parameter{
+		{
+			parameter_type    = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+			u0                = 0, // ShaderRegister = 0, RegisterSpace = 0
+			u1                = 2, // Num32BitValues = 2
+			shader_visibility = D3D12_SHADER_VISIBILITY_VERTEX,
+		},
+		{
+			parameter_type    = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+			u0                = 1,
+			u1                = u64(uintptr(raw_data(srv_range[:]))),
+			shader_visibility = D3D12_SHADER_VISIBILITY_ALL,
+		},
+	}
+	static_samp := [1]D3D12_Static_Sampler_Desc{{
+		filter            = D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+		address_u         = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+		address_v         = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+		address_w         = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+		comparison_func   = D3D12_COMPARISON_FUNC_NEVER,
+		min_lod           = 0.0,
+		max_lod           = 0.0,
+		shader_register   = 0,
+		register_space    = 0,
+		shader_visibility = D3D12_SHADER_VISIBILITY_PIXEL,
+	}}
+	rs_desc := D3D12_Root_Signature_Desc{
+		num_parameters      = 2,
+		p_parameters        = raw_data(params[:]),
+		num_static_samplers = 1,
+		p_static_samplers   = raw_data(static_samp[:]),
+		flags               = 0,
+	}
+	rs_blob: ^COM_Object = nil
+	rs_err: ^COM_Object = nil
+	if !succeeded(D3D12SerializeRootSignature(&rs_desc, D3D12_ROOT_SIGNATURE_VERSION_1_0, &rs_blob, &rs_err)) {
+		com_release(&rs_err)
+		b.last_error = "D3D12SerializeRootSignature failed"
+		native_destroy(b)
+		return false
+	}
+	com_release(&rs_err)
+	iid_rs := IID_ID3D12RootSignature
+	rs_hr := d3d12_dev_create_root_sig(ns.device, 0, com_blob_ptr(rs_blob), com_blob_size(rs_blob), &iid_rs, &ns.root_sig)
+	com_release(&rs_blob)
+	if !succeeded(rs_hr) {
+		b.last_error = "CreateRootSignature failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Graphics PSO from embedded SM 6.0 DXIL shaders.
+	vs_bytes := transmute([]u8)string(QUAD_VS_DXIL)
+	ps_bytes := transmute([]u8)string(QUAD_PS_DXIL)
+	pso_desc := D3D12_Graphics_Pipeline_State_Desc{
+		p_root_signature = ns.root_sig,
+		vs = D3D12_Shader_Bytecode{
+			p_shader_bytecode = raw_data(vs_bytes),
+			bytecode_length   = uint(len(vs_bytes)),
+		},
+		ps = D3D12_Shader_Bytecode{
+			p_shader_bytecode = raw_data(ps_bytes),
+			bytecode_length   = uint(len(ps_bytes)),
+		},
+		blend_state = D3D12_Blend_Desc{
+			render_target = [8]D3D12_Render_Target_Blend_Desc{
+				0 = D3D12_Render_Target_Blend_Desc{
+					blend_enable             = 1,
+					src_blend                = D3D12_BLEND_SRC_ALPHA,
+					dest_blend               = D3D12_BLEND_INV_SRC_ALPHA,
+					blend_op                 = D3D12_BLEND_OP_ADD,
+					src_blend_alpha          = D3D12_BLEND_ONE,
+					dest_blend_alpha         = D3D12_BLEND_INV_SRC_ALPHA,
+					blend_op_alpha           = D3D12_BLEND_OP_ADD,
+					render_target_write_mask = D3D12_COLOR_WRITE_ENABLE_ALL,
+				},
+			},
+		},
+		sample_mask = 0xFFFFFFFF,
+		rasterizer_state = D3D12_Rasterizer_Desc{
+			fill_mode         = D3D12_FILL_MODE_SOLID,
+			cull_mode         = D3D12_CULL_MODE_NONE,
+			depth_clip_enable = 1,
+		},
+		primitive_topology_type = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
+		num_render_targets      = 1,
+		rtv_formats             = [8]u32{0 = DXGI_FORMAT_B8G8R8A8_UNORM},
+		sample_desc             = DXGI_Sample_Desc{count = 1, quality = 0},
+	}
+	iid_pso := IID_ID3D12PipelineState
+	if !succeeded(d3d12_dev_create_graphics_pso(ns.device, &pso_desc, &iid_pso, &ns.pso)) {
+		b.last_error = "CreateGraphicsPipelineState failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Descriptor heaps: RTV (2 slots for swapchain/offscreen) + shader-visible SRV (2 slots: t0, t1).
+	iid_dh := IID_ID3D12DescriptorHeap
+	rtv_desc := D3D12_Descriptor_Heap_Desc{
+		type            = D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+		num_descriptors = D3D12_SWAP_BUFFERS,
+		flags           = D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
+	}
+	if !succeeded(d3d12_dev_create_descriptor_heap(ns.device, &rtv_desc, &iid_dh, &ns.rtv_heap)) {
+		b.last_error = "CreateDescriptorHeap(RTV) failed"
+		native_destroy(b)
+		return false
+	}
+	srv_desc := D3D12_Descriptor_Heap_Desc{
+		type            = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+		num_descriptors = 2,
+		flags           = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+	}
+	if !succeeded(d3d12_dev_create_descriptor_heap(ns.device, &srv_desc, &iid_dh, &ns.srv_heap)) {
+		b.last_error = "CreateDescriptorHeap(SRV) failed"
+		native_destroy(b)
+		return false
+	}
+	ns.rtv_inc = d3d12_dev_get_desc_inc(ns.device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV)
+	ns.srv_inc = d3d12_dev_get_desc_inc(ns.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+
+	// Upload buffer for Gpu_Quad StructuredBuffer (t0).
+	quad_bytes := u64(b.max_quads * size_of(Gpu_Quad))
+	if !d3d12_create_buffer(ns.device, D3D12_HEAP_TYPE_UPLOAD, quad_bytes, D3D12_RESOURCE_STATE_GENERIC_READ, &ns.quad_buf, &ns.quad_mapped) {
+		b.last_error = "CreateCommittedResource(quad_buf) failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Unified RGBA8 atlas upload buffer + DEFAULT Texture2D (t1).
+	ns.atlas_pitch = d3d12_align_up(b.atlas_width * 4, D3D12_PITCH_ALIGN)
+	if !d3d12_create_buffer(ns.device, D3D12_HEAP_TYPE_UPLOAD, u64(ns.atlas_pitch * b.atlas_height), D3D12_RESOURCE_STATE_GENERIC_READ, &ns.atlas_upload, &ns.atlas_mapped) {
+		b.last_error = "CreateCommittedResource(atlas_upload) failed"
+		native_destroy(b)
+		return false
+	}
+	atlas_hp := D3D12_Heap_Properties{type = D3D12_HEAP_TYPE_DEFAULT}
+	atlas_rd := D3D12_Resource_Desc{
+		dimension           = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+		width               = u64(b.atlas_width),
+		height              = u32(b.atlas_height),
+		depth_or_array_size = 1,
+		mip_levels          = 1,
+		format              = DXGI_FORMAT_R8G8B8A8_UNORM,
+		sample_desc         = DXGI_Sample_Desc{count = 1, quality = 0},
+		layout              = D3D12_TEXTURE_LAYOUT_UNKNOWN,
+	}
+	iid_res := IID_ID3D12Resource
+	if !succeeded(d3d12_dev_create_committed_resource(ns.device, &atlas_hp, 0, &atlas_rd, D3D12_RESOURCE_STATE_COMMON, nil, &iid_res, &ns.atlas_tex)) {
+		b.last_error = "CreateCommittedResource(atlas_tex) failed"
+		native_destroy(b)
+		return false
+	}
+	ns.atlas_state = D3D12_RESOURCE_STATE_COMMON
+
+	// Populate SRV heap: slot 0 = quad StructuredBuffer (t0), slot 1 = atlas Texture2D (t1).
+	srv_cpu := d3d12_heap_cpu_start(ns.srv_heap)
+	quad_srv := D3D12_Shader_Resource_View_Desc{
+		format                     = DXGI_FORMAT_UNKNOWN,
+		view_dimension             = D3D12_SRV_DIMENSION_BUFFER,
+		shader_4_component_mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+		u0                         = 0,
+		u1                         = u32(b.max_quads),
+		u2                         = u32(size_of(Gpu_Quad)),
+		u3                         = 0,
+	}
+	d3d12_dev_create_srv(ns.device, ns.quad_buf, &quad_srv, srv_cpu)
+
+	atlas_srv_h := D3D12_CPU_Descriptor_Handle{ptr = srv_cpu.ptr + uint(ns.srv_inc)}
+	atlas_srv := D3D12_Shader_Resource_View_Desc{
+		format                     = DXGI_FORMAT_R8G8B8A8_UNORM,
+		view_dimension             = D3D12_SRV_DIMENSION_TEXTURE2D,
+		shader_4_component_mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+		u0                         = u64(1) << 32, // MostDetailedMip = 0, MipLevels = 1
+		u1                         = 0,
+		u2                         = 0,
+	}
+	d3d12_dev_create_srv(ns.device, ns.atlas_tex, &atlas_srv, atlas_srv_h)
+
+	// Optional Win32 HWND swapchain.
+	if cfg.surface.kind == .Win32 && cfg.surface.window != 0 {
+		sc_desc := DXGI_Swap_Chain_Desc1{
+			width        = u32(b.width),
+			height       = u32(b.height),
+			format       = DXGI_FORMAT_B8G8R8A8_UNORM,
+			sample_desc  = DXGI_Sample_Desc{count = 1, quality = 0},
+			buffer_usage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
+			buffer_count = D3D12_SWAP_BUFFERS,
+			scaling      = DXGI_SCALING_STRETCH,
+			swap_effect  = DXGI_SWAP_EFFECT_FLIP_DISCARD,
+			alpha_mode   = DXGI_ALPHA_MODE_IGNORE,
+		}
+		sc1: ^COM_Object = nil
+		if succeeded(dxgi_factory_create_swapchain_hwnd(ns.factory, ns.queue, windows.Handle(cfg.surface.window), &sc_desc, &sc1)) && sc1 != nil {
+			iid_sc3 := IID_IDXGISwapChain3
+			qi := (proc "win64" (this: ^COM_Object, iid: ^GUID, pp: ^^COM_Object) -> HRESULT)(sc1.vtable[0])
+			if succeeded(qi(sc1, &iid_sc3, &ns.swapchain)) && ns.swapchain != nil {
+				ns.has_swapchain = true
+			}
+			com_release(&sc1)
+		}
+	}
+
+	if !d3d12_create_targets(ns, b.width, b.height) {
+		b.last_error = "failed to create D3D12 render targets"
+		native_destroy(b)
+		return false
+	}
+
+	return true
+}
+
+@(private)
+native_destroy :: proc "contextless" (b: ^Backend) {
+	ns := &b.native
+	if ns.queue != nil && ns.fence != nil {
+		_ = d3d12_wait_gpu(ns)
+	}
+	d3d12_destroy_targets(ns)
+	com_release(&ns.swapchain)
+	com_release(&ns.atlas_tex)
+	if ns.atlas_upload != nil && ns.atlas_mapped != nil {
+		d3d12_res_unmap(ns.atlas_upload, 0, nil)
+		ns.atlas_mapped = nil
+	}
+	com_release(&ns.atlas_upload)
+	if ns.quad_buf != nil && ns.quad_mapped != nil {
+		d3d12_res_unmap(ns.quad_buf, 0, nil)
+		ns.quad_mapped = nil
+	}
+	com_release(&ns.quad_buf)
+	com_release(&ns.srv_heap)
+	com_release(&ns.rtv_heap)
+	com_release(&ns.pso)
+	com_release(&ns.root_sig)
+	if ns.fence_event != nil {
+		_ = windows.CloseHandle(ns.fence_event)
+		ns.fence_event = nil
+	}
+	com_release(&ns.fence)
+	com_release(&ns.cmd_list)
+	com_release(&ns.cmd_alloc)
+	com_release(&ns.queue)
+	com_release(&ns.device)
+	com_release(&ns.adapter)
+	com_release(&ns.factory)
+	b.native = Native_State{}
+}
+
+@(private)
+native_resize :: proc "contextless" (b: ^Backend, width: int, height: int) -> bool {
+	ns := &b.native
+	if ns.device == nil do return false
+	_ = d3d12_wait_gpu(ns)
+	d3d12_destroy_targets(ns)
+	if ns.has_swapchain && ns.swapchain != nil {
+		if !succeeded(dxgi_swapchain_resize_buffers(ns.swapchain, D3D12_SWAP_BUFFERS, u32(width), u32(height), DXGI_FORMAT_B8G8R8A8_UNORM, 0)) {
+			b.last_error = "IDXGISwapChain3::ResizeBuffers failed"
+			return false
+		}
+	}
+	return d3d12_create_targets(ns, width, height)
+}
+
+@(private)
+d3d12_transition :: proc "contextless" (cl: ^COM_Object, res: ^COM_Object, before: u32, after: u32) {
+	if before == after do return
+	bar := [1]D3D12_Resource_Barrier{{
+		type         = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+		p_resource   = res,
+		subresource  = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+		state_before = before,
+		state_after  = after,
+	}}
+	d3d12_cmd_barrier(cl, 1, raw_data(bar[:]))
+}
+
+@(private)
+native_render :: proc "contextless" (
+	b:           ^Backend,
+	clear_color: base.Color,
+	quad_count:  int,
+	list:        ^render.Draw_List,
+	fs:          ^font.Font_System,
+) -> bool {
+	_ = list
+	_ = fs
+	ns := &b.native
+	if ns.device == nil do return false
+
+	if !succeeded(d3d12_alloc_reset(ns.cmd_alloc)) do return false
+	if !succeeded(d3d12_cmd_reset(ns.cmd_list, ns.cmd_alloc, ns.pso)) do return false
+
+	// Upload Gpu_Quad instances into persistently mapped UPLOAD heap.
+	if quad_count > 0 {
+		nbytes := quad_count * size_of(Gpu_Quad)
+		src_bytes := ([^]u8)(raw_data(b.quads))[:nbytes]
+		_ = memory.bytes_copy(ns.quad_mapped[:nbytes], src_bytes)
+	}
+
+	// Upload dirty atlas rows if any.
+	if b.atlas_dirty_h > 0 || ns.atlas_state == D3D12_RESOURCE_STATE_COMMON {
+		upload_h := b.atlas_dirty_h if b.atlas_dirty_h > 0 else 1
+		row_bytes := b.atlas_width * 4
+		for y in 0 ..< upload_h {
+			s_off := y * row_bytes
+			d_off := y * ns.atlas_pitch
+			_ = memory.bytes_copy(ns.atlas_mapped[d_off : d_off + row_bytes], b.atlas_rgba[s_off : s_off + row_bytes])
+		}
+		d3d12_transition(ns.cmd_list, ns.atlas_tex, ns.atlas_state, D3D12_RESOURCE_STATE_COPY_DEST)
+		dst_loc := D3D12_Texture_Copy_Location{
+			p_resource = ns.atlas_tex,
+			type       = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+		}
+		src_loc := D3D12_Texture_Copy_Location{
+			p_resource = ns.atlas_upload,
+			type       = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+			footprint  = D3D12_Placed_Subresource_Footprint{
+				offset    = 0,
+				format    = DXGI_FORMAT_R8G8B8A8_UNORM,
+				width     = u32(b.atlas_width),
+				height    = u32(upload_h),
+				depth     = 1,
+				row_pitch = u32(ns.atlas_pitch),
+			},
+		}
+		d3d12_cmd_copy_texture_region(ns.cmd_list, &dst_loc, 0, 0, 0, &src_loc, nil)
+		d3d12_transition(ns.cmd_list, ns.atlas_tex, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+		ns.atlas_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+	}
+
+	// Select render target (offscreen texture or active swapchain backbuffer).
+	rt_res := ns.target_tex
+	rtv_start := d3d12_heap_cpu_start(ns.rtv_heap)
+	rtv_h := rtv_start
+	if ns.has_swapchain {
+		idx := dxgi_swapchain_current_index(ns.swapchain)
+		rt_res = ns.swap_bufs[idx]
+		rtv_h = D3D12_CPU_Descriptor_Handle{ptr = rtv_start.ptr + uint(idx) * uint(ns.rtv_inc)}
+		d3d12_transition(ns.cmd_list, rt_res, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET)
+	} else {
+		d3d12_transition(ns.cmd_list, rt_res, ns.target_state, D3D12_RESOURCE_STATE_RENDER_TARGET)
+		ns.target_state = D3D12_RESOURCE_STATE_RENDER_TARGET
+	}
+
+	clear_val := [4]f32{
+		f32(clear_color.r) / 255.0,
+		f32(clear_color.g) / 255.0,
+		f32(clear_color.b) / 255.0,
+		1.0,
+	}
+	rtvs := [1]D3D12_CPU_Descriptor_Handle{rtv_h}
+	d3d12_cmd_om_set_rts(ns.cmd_list, 1, raw_data(rtvs[:]))
+	d3d12_cmd_clear_rtv(ns.cmd_list, rtv_h, &clear_val)
+
+	if quad_count > 0 {
+		heaps := [1]^COM_Object{ns.srv_heap}
+		d3d12_cmd_set_desc_heaps(ns.cmd_list, 1, raw_data(heaps[:]))
+		d3d12_cmd_set_root_sig(ns.cmd_list, ns.root_sig)
+		d3d12_cmd_set_pso(ns.cmd_list, ns.pso)
+		vp_c := [2]f32{f32(b.width), f32(b.height)}
+		d3d12_cmd_set_root_constants(ns.cmd_list, 0, 2, &vp_c[0], 0)
+		d3d12_cmd_set_root_table(ns.cmd_list, 1, d3d12_heap_gpu_start(ns.srv_heap))
+		vp := [1]D3D12_Viewport{{
+			width     = f32(b.width),
+			height    = f32(b.height),
+			min_depth = 0.0,
+			max_depth = 1.0,
+		}}
+		sc := [1]D3D12_Rect{{
+			left   = 0,
+			top    = 0,
+			right  = i32(b.width),
+			bottom = i32(b.height),
+		}}
+		d3d12_cmd_rs_viewports(ns.cmd_list, 1, raw_data(vp[:]))
+		d3d12_cmd_rs_scissors(ns.cmd_list, 1, raw_data(sc[:]))
+		d3d12_cmd_ia_topology(ns.cmd_list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
+		d3d12_cmd_draw_instanced(ns.cmd_list, 6, u32(quad_count), 0, 0)
+	}
+
+	if ns.has_swapchain {
+		d3d12_transition(ns.cmd_list, rt_res, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON)
+	} else {
+		// Copy rendered offscreen image to host-readable readback buffer.
+		d3d12_transition(ns.cmd_list, rt_res, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE)
+		ns.target_state = D3D12_RESOURCE_STATE_COPY_SOURCE
+		dst_rb := D3D12_Texture_Copy_Location{
+			p_resource = ns.readback_buf,
+			type       = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+			footprint  = D3D12_Placed_Subresource_Footprint{
+				offset    = 0,
+				format    = DXGI_FORMAT_B8G8R8A8_UNORM,
+				width     = u32(b.width),
+				height    = u32(b.height),
+				depth     = 1,
+				row_pitch = u32(ns.readback_pitch),
+			},
+		}
+		src_rt := D3D12_Texture_Copy_Location{
+			p_resource = rt_res,
+			type       = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+		}
+		d3d12_cmd_copy_texture_region(ns.cmd_list, &dst_rb, 0, 0, 0, &src_rt, nil)
+	}
+
+	if !succeeded(d3d12_cmd_close(ns.cmd_list)) do return false
+	lists := [1]^COM_Object{ns.cmd_list}
+	d3d12_queue_execute(ns.queue, 1, raw_data(lists[:]))
+	return d3d12_wait_gpu(ns)
+}
+
+@(private)
+native_readback :: proc "contextless" (b: ^Backend, dst_bgra: []u32) -> bool {
+	ns := &b.native
+	if ns.readback_mapped == nil do return false
+	row_bytes := b.width * 4
+	dst_all := ([^]u8)(raw_data(dst_bgra))[:b.width * b.height * 4]
+	for y in 0 ..< b.height {
+		s_off := y * ns.readback_pitch
+		d_off := y * row_bytes
+		_ = memory.bytes_copy(dst_all[d_off : d_off + row_bytes], ns.readback_mapped[s_off : s_off + row_bytes])
+	}
+	return true
+}
+
+@(private)
+native_present :: proc "contextless" (b: ^Backend) -> bool {
+	ns := &b.native
+	if !ns.has_swapchain || ns.swapchain == nil do return true
+	return succeeded(dxgi_swapchain_present(ns.swapchain, 1, 0))
+}

@@ -1,0 +1,2156 @@
+module gpu
+
+// Native Linux Vulkan 1.3 hardware GPU backend (`libvulkan.so.1`, zero Odin, zero C).
+// Renders `gt:render.Draw_List` via a single instanced vertex-pulling graphics
+// pipeline (embedded SPIR-V shaders) into `VK_FORMAT_B8G8R8A8_UNORM` with exact
+// host-coherent pixel readback and optional X11/Wayland swapchain presentation.
+
+import "formula:memory"
+import "gt:base"
+import "gt:font"
+import "gt:render"
+
+@(private)
+NATIVE_USES_GPU_STAGING :: true
+
+@(private)
+QUAD_VS_SPV :: #load("shaders/quad_vs.spv")
+@(private)
+QUAD_FS_SPV :: #load("shaders/quad_fs.spv")
+
+// ============================================================================
+// Vulkan 1.3 Core & WSI Types and Constants (x86-64 Linux System V C ABI)
+// ============================================================================
+
+Vk_Result :: i32
+Vk_Bool32 :: u32
+Vk_Flags  :: u32
+Vk_Device_Size :: u64
+
+// Dispatchable handles (pointer-sized on x86-64).
+Vk_Instance        :: rawptr
+Vk_Physical_Device :: rawptr
+Vk_Device          :: rawptr
+Vk_Queue           :: rawptr
+Vk_Command_Buffer  :: rawptr
+
+// Non-dispatchable handles (64-bit on x86-64).
+Vk_Device_Memory        :: u64
+Vk_Buffer               :: u64
+Vk_Image                :: u64
+Vk_Image_View           :: u64
+Vk_Sampler              :: u64
+Vk_Shader_Module        :: u64
+Vk_Descriptor_Set_Layout :: u64
+Vk_Descriptor_Pool      :: u64
+Vk_Descriptor_Set       :: u64
+Vk_Pipeline_Layout      :: u64
+Vk_Pipeline             :: u64
+Vk_Pipeline_Cache       :: u64
+Vk_Render_Pass          :: u64
+Vk_Framebuffer          :: u64
+Vk_Command_Pool         :: u64
+Vk_Fence                :: u64
+Vk_Semaphore            :: u64
+Vk_Surface_KHR          :: u64
+Vk_Swapchain_KHR        :: u64
+
+VK_SUCCESS :: Vk_Result(0)
+VK_SUBOPTIMAL_KHR :: Vk_Result(1000001003)
+VK_TRUE    :: Vk_Bool32(1)
+VK_FALSE   :: Vk_Bool32(0)
+
+VK_API_VERSION_1_3 :: u32((1 << 22) | (3 << 12))
+VK_QUEUE_FAMILY_IGNORED :: u32(0xFFFFFFFF)
+VK_SUBPASS_EXTERNAL :: u32(0xFFFFFFFF)
+VK_WHOLE_SIZE :: Vk_Device_Size(0xFFFF_FFFF_FFFF_FFFF)
+VK_FENCE_TIMEOUT_NS :: u64(120_000_000_000)
+
+// VkStructureType values
+VK_STYPE_APPLICATION_INFO                  :: u32(0)
+VK_STYPE_INSTANCE_CREATE_INFO              :: u32(1)
+VK_STYPE_DEVICE_QUEUE_CREATE_INFO          :: u32(2)
+VK_STYPE_DEVICE_CREATE_INFO                :: u32(3)
+VK_STYPE_SUBMIT_INFO                       :: u32(4)
+VK_STYPE_MEMORY_ALLOCATE_INFO              :: u32(5)
+VK_STYPE_FENCE_CREATE_INFO                 :: u32(8)
+VK_STYPE_SEMAPHORE_CREATE_INFO             :: u32(9)
+VK_STYPE_BUFFER_CREATE_INFO                :: u32(12)
+VK_STYPE_IMAGE_CREATE_INFO                 :: u32(14)
+VK_STYPE_IMAGE_VIEW_CREATE_INFO            :: u32(15)
+VK_STYPE_SHADER_MODULE_CREATE_INFO         :: u32(16)
+VK_STYPE_PIPELINE_SHADER_STAGE_CREATE_INFO :: u32(18)
+VK_STYPE_PIPELINE_VERTEX_INPUT_STATE       :: u32(19)
+VK_STYPE_PIPELINE_INPUT_ASSEMBLY_STATE     :: u32(20)
+VK_STYPE_PIPELINE_VIEWPORT_STATE           :: u32(22)
+VK_STYPE_PIPELINE_RASTERIZATION_STATE      :: u32(23)
+VK_STYPE_PIPELINE_MULTISAMPLE_STATE        :: u32(24)
+VK_STYPE_PIPELINE_COLOR_BLEND_STATE        :: u32(26)
+VK_STYPE_PIPELINE_DYNAMIC_STATE            :: u32(27)
+VK_STYPE_GRAPHICS_PIPELINE_CREATE_INFO     :: u32(28)
+VK_STYPE_PIPELINE_LAYOUT_CREATE_INFO       :: u32(30)
+VK_STYPE_SAMPLER_CREATE_INFO               :: u32(31)
+VK_STYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO :: u32(32)
+VK_STYPE_DESCRIPTOR_POOL_CREATE_INFO       :: u32(33)
+VK_STYPE_DESCRIPTOR_SET_ALLOCATE_INFO      :: u32(34)
+VK_STYPE_WRITE_DESCRIPTOR_SET              :: u32(35)
+VK_STYPE_FRAMEBUFFER_CREATE_INFO           :: u32(37)
+VK_STYPE_RENDER_PASS_CREATE_INFO           :: u32(38)
+VK_STYPE_COMMAND_POOL_CREATE_INFO          :: u32(39)
+VK_STYPE_COMMAND_BUFFER_ALLOCATE_INFO      :: u32(40)
+VK_STYPE_COMMAND_BUFFER_BEGIN_INFO         :: u32(42)
+VK_STYPE_RENDER_PASS_BEGIN_INFO            :: u32(43)
+VK_STYPE_IMAGE_MEMORY_BARRIER              :: u32(45)
+VK_STYPE_SWAPCHAIN_CREATE_INFO_KHR         :: u32(1000001000)
+VK_STYPE_PRESENT_INFO_KHR                  :: u32(1000001001)
+VK_STYPE_XCB_SURFACE_CREATE_INFO_KHR       :: u32(1000005000)
+VK_STYPE_WAYLAND_SURFACE_CREATE_INFO_KHR   :: u32(1000006000)
+
+// Formats & layouts
+VK_FORMAT_R8G8B8A8_UNORM :: u32(37)
+VK_FORMAT_B8G8R8A8_UNORM :: u32(44)
+
+VK_IMAGE_TYPE_2D          :: u32(1)
+VK_IMAGE_VIEW_TYPE_2D     :: u32(1)
+VK_IMAGE_TILING_OPTIMAL   :: u32(0)
+VK_SHARING_MODE_EXCLUSIVE :: u32(0)
+VK_SAMPLE_COUNT_1_BIT     :: u32(1)
+
+VK_IMAGE_LAYOUT_UNDEFINED                :: u32(0)
+VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL :: u32(2)
+VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL :: u32(5)
+VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL     :: u32(6)
+VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL     :: u32(7)
+VK_IMAGE_LAYOUT_PRESENT_SRC_KHR          :: u32(1000001002)
+
+VK_IMAGE_ASPECT_COLOR_BIT :: u32(1)
+VK_IMAGE_USAGE_TRANSFER_SRC_BIT     :: u32(0x01)
+VK_IMAGE_USAGE_TRANSFER_DST_BIT     :: u32(0x02)
+VK_IMAGE_USAGE_SAMPLED_BIT          :: u32(0x04)
+VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT :: u32(0x10)
+
+VK_BUFFER_USAGE_TRANSFER_SRC_BIT   :: u32(0x01)
+VK_BUFFER_USAGE_TRANSFER_DST_BIT   :: u32(0x02)
+VK_BUFFER_USAGE_STORAGE_BUFFER_BIT :: u32(0x20)
+
+VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT  :: u32(0x01)
+VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT  :: u32(0x02)
+VK_MEMORY_PROPERTY_HOST_COHERENT_BIT :: u32(0x04)
+
+VK_QUEUE_GRAPHICS_BIT :: u32(0x01)
+VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU :: u32(1)
+VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU   :: u32(2)
+VK_PHYSICAL_DEVICE_TYPE_CPU            :: u32(4)
+
+VK_SHADER_STAGE_VERTEX_BIT   :: u32(0x01)
+VK_SHADER_STAGE_FRAGMENT_BIT :: u32(0x10)
+
+VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER :: u32(1)
+VK_DESCRIPTOR_TYPE_STORAGE_BUFFER         :: u32(7)
+
+VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST :: u32(3)
+VK_POLYGON_MODE_FILL                :: u32(0)
+VK_CULL_MODE_NONE                   :: u32(0)
+VK_FRONT_FACE_CLOCKWISE             :: u32(1)
+
+VK_BLEND_FACTOR_ONE                 :: u32(1)
+VK_BLEND_FACTOR_SRC_ALPHA           :: u32(6)
+VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA :: u32(7)
+VK_BLEND_OP_ADD                     :: u32(0)
+VK_COLOR_COMPONENT_RGBA             :: u32(0x0F)
+
+VK_DYNAMIC_STATE_VIEWPORT :: u32(0)
+VK_DYNAMIC_STATE_SCISSOR  :: u32(1)
+
+VK_FILTER_LINEAR              :: u32(1)
+VK_SAMPLER_MIPMAP_MODE_NEAREST :: u32(0)
+VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE :: u32(2)
+
+VK_ATTACHMENT_LOAD_OP_CLEAR     :: u32(1)
+VK_ATTACHMENT_LOAD_OP_DONT_CARE :: u32(2)
+VK_ATTACHMENT_STORE_OP_STORE     :: u32(0)
+VK_ATTACHMENT_STORE_OP_DONT_CARE :: u32(1)
+
+VK_PIPELINE_BIND_POINT_GRAPHICS :: u32(0)
+VK_SUBPASS_CONTENTS_INLINE      :: u32(0)
+
+VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT :: u32(0x02)
+VK_COMMAND_BUFFER_LEVEL_PRIMARY                 :: u32(0)
+VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT     :: u32(0x01)
+VK_FENCE_CREATE_SIGNALED_BIT                    :: u32(0x01)
+
+VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT             :: u32(0x00000001)
+VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT         :: u32(0x00000080)
+VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT :: u32(0x00000400)
+VK_PIPELINE_STAGE_TRANSFER_BIT                :: u32(0x00001000)
+VK_PIPELINE_STAGE_HOST_BIT                    :: u32(0x00004000)
+
+VK_ACCESS_SHADER_READ_BIT            :: u32(0x00000020)
+VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT :: u32(0x00000100)
+VK_ACCESS_TRANSFER_READ_BIT          :: u32(0x00000800)
+VK_ACCESS_TRANSFER_WRITE_BIT         :: u32(0x00001000)
+VK_ACCESS_HOST_READ_BIT              :: u32(0x00002000)
+
+VK_COLOR_SPACE_SRGB_NONLINEAR_KHR       :: u32(0)
+VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR       :: u32(1)
+VK_PRESENT_MODE_FIFO_KHR                :: u32(2)
+VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR   :: u32(1)
+
+VK_MAX_SWAPCHAIN_IMAGES :: 8
+
+// Structs matching vulkan_core.h on x86-64 Linux.
+Vk_Application_Info :: struct {
+	sType:              u32,
+	pNext:              rawptr,
+	pApplicationName:   [^]u8,
+	applicationVersion: u32,
+	pEngineName:        [^]u8,
+	engineVersion:      u32,
+	apiVersion:         u32,
+}
+
+Vk_Instance_Create_Info :: struct {
+	sType:                   u32,
+	pNext:                   rawptr,
+	flags:                   Vk_Flags,
+	pApplicationInfo:        ^Vk_Application_Info,
+	enabledLayerCount:       u32,
+	ppEnabledLayerNames:     [^][^]u8,
+	enabledExtensionCount:   u32,
+	ppEnabledExtensionNames: [^][^]u8,
+}
+
+Vk_Extent_2D :: struct {
+	width:  u32,
+	height: u32,
+}
+
+Vk_Extent_3D :: struct {
+	width:  u32,
+	height: u32,
+	depth:  u32,
+}
+
+Vk_Offset_2D :: struct {
+	x: i32,
+	y: i32,
+}
+
+Vk_Offset_3D :: struct {
+	x: i32,
+	y: i32,
+	z: i32,
+}
+
+Vk_Rect_2D :: struct {
+	offset: Vk_Offset_2D,
+	extent: Vk_Extent_2D,
+}
+
+Vk_Viewport :: struct {
+	x:        f32,
+	y:        f32,
+	width:    f32,
+	height:   f32,
+	minDepth: f32,
+	maxDepth: f32,
+}
+
+Vk_Physical_Device_Properties :: struct {
+	apiVersion:        u32,
+	driverVersion:     u32,
+	vendorID:          u32,
+	deviceID:          u32,
+	deviceType:        u32,
+	deviceName:        [256]u8,
+	pipelineCacheUUID: [16]u8,
+	// Covers VkPhysicalDeviceLimits + VkPhysicalDeviceSparseProperties (exact size 824, padded safely to 1024).
+	_limits_and_sparse: [736]u8,
+}
+
+Vk_Memory_Type :: struct {
+	propertyFlags: Vk_Flags,
+	heapIndex:     u32,
+}
+
+Vk_Memory_Heap :: struct {
+	size:  Vk_Device_Size,
+	flags: Vk_Flags,
+}
+
+Vk_Physical_Device_Memory_Properties :: struct {
+	memoryTypeCount: u32,
+	memoryTypes:     [32]Vk_Memory_Type,
+	memoryHeapCount: u32,
+	memoryHeaps:     [16]Vk_Memory_Heap,
+}
+
+Vk_Queue_Family_Properties :: struct {
+	queueFlags:                  Vk_Flags,
+	queueCount:                  u32,
+	timestampValidBits:          u32,
+	minImageTransferGranularity: Vk_Extent_3D,
+}
+
+Vk_Device_Queue_Create_Info :: struct {
+	sType:            u32,
+	pNext:            rawptr,
+	flags:            Vk_Flags,
+	queueFamilyIndex: u32,
+	queueCount:       u32,
+	pQueuePriorities: [^]f32,
+}
+
+Vk_Device_Create_Info :: struct {
+	sType:                   u32,
+	pNext:                   rawptr,
+	flags:                   Vk_Flags,
+	queueCreateInfoCount:    u32,
+	pQueueCreateInfos:       [^]Vk_Device_Queue_Create_Info,
+	enabledLayerCount:       u32,
+	ppEnabledLayerNames:     [^][^]u8,
+	enabledExtensionCount:   u32,
+	ppEnabledExtensionNames: [^][^]u8,
+	pEnabledFeatures:        rawptr,
+}
+
+Vk_Memory_Requirements :: struct {
+	size:           Vk_Device_Size,
+	alignment:      Vk_Device_Size,
+	memoryTypeBits: u32,
+}
+
+Vk_Memory_Allocate_Info :: struct {
+	sType:           u32,
+	pNext:           rawptr,
+	allocationSize:  Vk_Device_Size,
+	memoryTypeIndex: u32,
+}
+
+Vk_Buffer_Create_Info :: struct {
+	sType:                 u32,
+	pNext:                 rawptr,
+	flags:                 Vk_Flags,
+	size:                  Vk_Device_Size,
+	usage:                 Vk_Flags,
+	sharingMode:           u32,
+	queueFamilyIndexCount: u32,
+	pQueueFamilyIndices:   [^]u32,
+}
+
+Vk_Image_Create_Info :: struct {
+	sType:                 u32,
+	pNext:                 rawptr,
+	flags:                 Vk_Flags,
+	imageType:             u32,
+	format:                u32,
+	extent:                Vk_Extent_3D,
+	mipLevels:             u32,
+	arrayLayers:           u32,
+	samples:               u32,
+	tiling:                u32,
+	usage:                 Vk_Flags,
+	sharingMode:           u32,
+	queueFamilyIndexCount: u32,
+	pQueueFamilyIndices:   [^]u32,
+	initialLayout:         u32,
+}
+
+Vk_Component_Mapping :: struct {
+	r: u32,
+	g: u32,
+	b: u32,
+	a: u32,
+}
+
+Vk_Image_Subresource_Range :: struct {
+	aspectMask:     Vk_Flags,
+	baseMipLevel:   u32,
+	levelCount:     u32,
+	baseArrayLayer: u32,
+	layerCount:     u32,
+}
+
+Vk_Image_View_Create_Info :: struct {
+	sType:            u32,
+	pNext:            rawptr,
+	flags:            Vk_Flags,
+	image:            Vk_Image,
+	viewType:         u32,
+	format:           u32,
+	components:       Vk_Component_Mapping,
+	subresourceRange: Vk_Image_Subresource_Range,
+}
+
+Vk_Sampler_Create_Info :: struct {
+	sType:                   u32,
+	pNext:                   rawptr,
+	flags:                   Vk_Flags,
+	magFilter:               u32,
+	minFilter:               u32,
+	mipmapMode:              u32,
+	addressModeU:            u32,
+	addressModeV:            u32,
+	addressModeW:            u32,
+	mipLodBias:              f32,
+	anisotropyEnable:        Vk_Bool32,
+	maxAnisotropy:           f32,
+	compareEnable:           Vk_Bool32,
+	compareOp:               u32,
+	minLod:                  f32,
+	maxLod:                  f32,
+	borderColor:             u32,
+	unnormalizedCoordinates: Vk_Bool32,
+}
+
+Vk_Shader_Module_Create_Info :: struct {
+	sType:    u32,
+	pNext:    rawptr,
+	flags:    Vk_Flags,
+	codeSize: uint,
+	pCode:    [^]u32,
+}
+
+Vk_Descriptor_Set_Layout_Binding :: struct {
+	binding:            u32,
+	descriptorType:     u32,
+	descriptorCount:    u32,
+	stageFlags:         Vk_Flags,
+	pImmutableSamplers: [^]Vk_Sampler,
+}
+
+Vk_Descriptor_Set_Layout_Create_Info :: struct {
+	sType:        u32,
+	pNext:        rawptr,
+	flags:        Vk_Flags,
+	bindingCount: u32,
+	pBindings:    [^]Vk_Descriptor_Set_Layout_Binding,
+}
+
+Vk_Descriptor_Pool_Size :: struct {
+	type:            u32,
+	descriptorCount: u32,
+}
+
+Vk_Descriptor_Pool_Create_Info :: struct {
+	sType:         u32,
+	pNext:         rawptr,
+	flags:         Vk_Flags,
+	maxSets:       u32,
+	poolSizeCount: u32,
+	pPoolSizes:    [^]Vk_Descriptor_Pool_Size,
+}
+
+Vk_Descriptor_Set_Allocate_Info :: struct {
+	sType:              u32,
+	pNext:              rawptr,
+	descriptorPool:     Vk_Descriptor_Pool,
+	descriptorSetCount: u32,
+	pSetLayouts:        [^]Vk_Descriptor_Set_Layout,
+}
+
+Vk_Descriptor_Image_Info :: struct {
+	sampler:     Vk_Sampler,
+	imageView:   Vk_Image_View,
+	imageLayout: u32,
+}
+
+Vk_Descriptor_Buffer_Info :: struct {
+	buffer: Vk_Buffer,
+	offset: Vk_Device_Size,
+	range:  Vk_Device_Size,
+}
+
+Vk_Write_Descriptor_Set :: struct {
+	sType:            u32,
+	pNext:            rawptr,
+	dstSet:           Vk_Descriptor_Set,
+	dstBinding:       u32,
+	dstArrayElement:  u32,
+	descriptorCount:  u32,
+	descriptorType:   u32,
+	pImageInfo:       [^]Vk_Descriptor_Image_Info,
+	pBufferInfo:      [^]Vk_Descriptor_Buffer_Info,
+	pTexelBufferView: rawptr,
+}
+
+Vk_Push_Constant_Range :: struct {
+	stageFlags: Vk_Flags,
+	offset:     u32,
+	size:       u32,
+}
+
+Vk_Pipeline_Layout_Create_Info :: struct {
+	sType:                  u32,
+	pNext:                  rawptr,
+	flags:                  Vk_Flags,
+	setLayoutCount:         u32,
+	pSetLayouts:            [^]Vk_Descriptor_Set_Layout,
+	pushConstantRangeCount: u32,
+	pPushConstantRanges:    [^]Vk_Push_Constant_Range,
+}
+
+Vk_Attachment_Description :: struct {
+	flags:          Vk_Flags,
+	format:         u32,
+	samples:        u32,
+	loadOp:         u32,
+	storeOp:        u32,
+	stencilLoadOp:  u32,
+	stencilStoreOp: u32,
+	initialLayout:  u32,
+	finalLayout:    u32,
+}
+
+Vk_Attachment_Reference :: struct {
+	attachment: u32,
+	layout:     u32,
+}
+
+Vk_Subpass_Description :: struct {
+	flags:                   Vk_Flags,
+	pipelineBindPoint:       u32,
+	inputAttachmentCount:    u32,
+	pInputAttachments:       [^]Vk_Attachment_Reference,
+	colorAttachmentCount:    u32,
+	pColorAttachments:       [^]Vk_Attachment_Reference,
+	pResolveAttachments:     [^]Vk_Attachment_Reference,
+	pDepthStencilAttachment: ^Vk_Attachment_Reference,
+	preserveAttachmentCount: u32,
+	pPreserveAttachments:    [^]u32,
+}
+
+Vk_Subpass_Dependency :: struct {
+	srcSubpass:      u32,
+	dstSubpass:      u32,
+	srcStageMask:    Vk_Flags,
+	dstStageMask:    Vk_Flags,
+	srcAccessMask:   Vk_Flags,
+	dstAccessMask:   Vk_Flags,
+	dependencyFlags: Vk_Flags,
+}
+
+Vk_Render_Pass_Create_Info :: struct {
+	sType:           u32,
+	pNext:           rawptr,
+	flags:           Vk_Flags,
+	attachmentCount: u32,
+	pAttachments:    [^]Vk_Attachment_Description,
+	subpassCount:    u32,
+	pSubpasses:      [^]Vk_Subpass_Description,
+	dependencyCount: u32,
+	pDependencies:   [^]Vk_Subpass_Dependency,
+}
+
+Vk_Framebuffer_Create_Info :: struct {
+	sType:           u32,
+	pNext:           rawptr,
+	flags:           Vk_Flags,
+	renderPass:      Vk_Render_Pass,
+	attachmentCount: u32,
+	pAttachments:    [^]Vk_Image_View,
+	width:           u32,
+	height:          u32,
+	layers:          u32,
+}
+
+Vk_Pipeline_Shader_Stage_Create_Info :: struct {
+	sType:               u32,
+	pNext:               rawptr,
+	flags:               Vk_Flags,
+	stage:               Vk_Flags,
+	mod:                 Vk_Shader_Module,
+	pName:               [^]u8,
+	pSpecializationInfo: rawptr,
+}
+
+Vk_Pipeline_Vertex_Input_State_Create_Info :: struct {
+	sType:                           u32,
+	pNext:                           rawptr,
+	flags:                           Vk_Flags,
+	vertexBindingDescriptionCount:   u32,
+	pVertexBindingDescriptions:      rawptr,
+	vertexAttributeDescriptionCount: u32,
+	pVertexAttributeDescriptions:    rawptr,
+}
+
+Vk_Pipeline_Input_Assembly_State_Create_Info :: struct {
+	sType:                  u32,
+	pNext:                  rawptr,
+	flags:                  Vk_Flags,
+	topology:               u32,
+	primitiveRestartEnable: Vk_Bool32,
+}
+
+Vk_Pipeline_Viewport_State_Create_Info :: struct {
+	sType:         u32,
+	pNext:         rawptr,
+	flags:         Vk_Flags,
+	viewportCount: u32,
+	pViewports:    [^]Vk_Viewport,
+	scissorCount:  u32,
+	pScissors:     [^]Vk_Rect_2D,
+}
+
+Vk_Pipeline_Rasterization_State_Create_Info :: struct {
+	sType:                   u32,
+	pNext:                   rawptr,
+	flags:                   Vk_Flags,
+	depthClampEnable:        Vk_Bool32,
+	rasterizerDiscardEnable: Vk_Bool32,
+	polygonMode:             u32,
+	cullMode:                Vk_Flags,
+	frontFace:               u32,
+	depthBiasEnable:         Vk_Bool32,
+	depthBiasConstantFactor: f32,
+	depthBiasClamp:          f32,
+	depthBiasSlopeFactor:    f32,
+	lineWidth:               f32,
+}
+
+Vk_Pipeline_Multisample_State_Create_Info :: struct {
+	sType:                 u32,
+	pNext:                 rawptr,
+	flags:                 Vk_Flags,
+	rasterizationSamples:  u32,
+	sampleShadingEnable:   Vk_Bool32,
+	minSampleShading:      f32,
+	pSampleMask:           rawptr,
+	alphaToCoverageEnable: Vk_Bool32,
+	alphaToOneEnable:      Vk_Bool32,
+}
+
+Vk_Pipeline_Color_Blend_Attachment_State :: struct {
+	blendEnable:         Vk_Bool32,
+	srcColorBlendFactor: u32,
+	dstColorBlendFactor: u32,
+	colorBlendOp:        u32,
+	srcAlphaBlendFactor: u32,
+	dstAlphaBlendFactor: u32,
+	alphaBlendOp:        u32,
+	colorWriteMask:      Vk_Flags,
+}
+
+Vk_Pipeline_Color_Blend_State_Create_Info :: struct {
+	sType:           u32,
+	pNext:           rawptr,
+	flags:           Vk_Flags,
+	logicOpEnable:   Vk_Bool32,
+	logicOp:         u32,
+	attachmentCount: u32,
+	pAttachments:    [^]Vk_Pipeline_Color_Blend_Attachment_State,
+	blendConstants:  [4]f32,
+}
+
+Vk_Pipeline_Dynamic_State_Create_Info :: struct {
+	sType:             u32,
+	pNext:             rawptr,
+	flags:             Vk_Flags,
+	dynamicStateCount: u32,
+	pDynamicStates:    [^]u32,
+}
+
+Vk_Graphics_Pipeline_Create_Info :: struct {
+	sType:               u32,
+	pNext:               rawptr,
+	flags:               Vk_Flags,
+	stageCount:          u32,
+	pStages:             [^]Vk_Pipeline_Shader_Stage_Create_Info,
+	pVertexInputState:   ^Vk_Pipeline_Vertex_Input_State_Create_Info,
+	pInputAssemblyState: ^Vk_Pipeline_Input_Assembly_State_Create_Info,
+	pTessellationState:  rawptr,
+	pViewportState:      ^Vk_Pipeline_Viewport_State_Create_Info,
+	pRasterizationState: ^Vk_Pipeline_Rasterization_State_Create_Info,
+	pMultisampleState:   ^Vk_Pipeline_Multisample_State_Create_Info,
+	pDepthStencilState:  rawptr,
+	pColorBlendState:    ^Vk_Pipeline_Color_Blend_State_Create_Info,
+	pDynamicState:       ^Vk_Pipeline_Dynamic_State_Create_Info,
+	layout:              Vk_Pipeline_Layout,
+	renderPass:          Vk_Render_Pass,
+	subpass:             u32,
+	basePipelineHandle:  Vk_Pipeline,
+	basePipelineIndex:   i32,
+}
+
+Vk_Command_Pool_Create_Info :: struct {
+	sType:            u32,
+	pNext:            rawptr,
+	flags:            Vk_Flags,
+	queueFamilyIndex: u32,
+}
+
+Vk_Command_Buffer_Allocate_Info :: struct {
+	sType:              u32,
+	pNext:              rawptr,
+	commandPool:        Vk_Command_Pool,
+	level:              u32,
+	commandBufferCount: u32,
+}
+
+Vk_Command_Buffer_Begin_Info :: struct {
+	sType:            u32,
+	pNext:            rawptr,
+	flags:            Vk_Flags,
+	pInheritanceInfo: rawptr,
+}
+
+Vk_Fence_Create_Info :: struct {
+	sType: u32,
+	pNext: rawptr,
+	flags: Vk_Flags,
+}
+
+Vk_Semaphore_Create_Info :: struct {
+	sType: u32,
+	pNext: rawptr,
+	flags: Vk_Flags,
+}
+
+Vk_Render_Pass_Begin_Info :: struct {
+	sType:           u32,
+	pNext:           rawptr,
+	renderPass:      Vk_Render_Pass,
+	framebuffer:     Vk_Framebuffer,
+	renderArea:      Vk_Rect_2D,
+	clearValueCount: u32,
+	pClearValues:    [^][4]f32,
+}
+
+Vk_Image_Subresource_Layers :: struct {
+	aspectMask:     Vk_Flags,
+	mipLevel:       u32,
+	baseArrayLayer: u32,
+	layerCount:     u32,
+}
+
+Vk_Buffer_Image_Copy :: struct {
+	bufferOffset:      Vk_Device_Size,
+	bufferRowLength:   u32,
+	bufferImageHeight: u32,
+	imageSubresource:  Vk_Image_Subresource_Layers,
+	imageOffset:       Vk_Offset_3D,
+	imageExtent:       Vk_Extent_3D,
+}
+
+Vk_Image_Memory_Barrier :: struct {
+	sType:               u32,
+	pNext:               rawptr,
+	srcAccessMask:       Vk_Flags,
+	dstAccessMask:       Vk_Flags,
+	oldLayout:           u32,
+	newLayout:           u32,
+	srcQueueFamilyIndex: u32,
+	dstQueueFamilyIndex: u32,
+	image:               Vk_Image,
+	subresourceRange:    Vk_Image_Subresource_Range,
+}
+
+Vk_Submit_Info :: struct {
+	sType:                u32,
+	pNext:                rawptr,
+	waitSemaphoreCount:   u32,
+	pWaitSemaphores:      [^]Vk_Semaphore,
+	pWaitDstStageMask:    [^]Vk_Flags,
+	commandBufferCount:   u32,
+	pCommandBuffers:      [^]Vk_Command_Buffer,
+	signalSemaphoreCount: u32,
+	pSignalSemaphores:    [^]Vk_Semaphore,
+}
+
+// WSI / Swapchain structs for X11 (XCB) and Wayland window presentation.
+Vk_Xcb_Surface_Create_Info_KHR :: struct {
+	sType:      u32,
+	pNext:      rawptr,
+	flags:      Vk_Flags,
+	connection: rawptr,
+	window:     u32,
+}
+
+Vk_Wayland_Surface_Create_Info_KHR :: struct {
+	sType:   u32,
+	pNext:   rawptr,
+	flags:   Vk_Flags,
+	display: rawptr,
+	surface: rawptr,
+}
+
+Vk_Surface_Capabilities_KHR :: struct {
+	minImageCount:           u32,
+	maxImageCount:           u32,
+	currentExtent:           Vk_Extent_2D,
+	minImageExtent:          Vk_Extent_2D,
+	maxImageExtent:          Vk_Extent_2D,
+	maxImageArrayLayers:     u32,
+	supportedTransforms:     Vk_Flags,
+	currentTransform:        Vk_Flags,
+	supportedCompositeAlpha: Vk_Flags,
+	supportedUsageFlags:     Vk_Flags,
+}
+
+Vk_Swapchain_Create_Info_KHR :: struct {
+	sType:                 u32,
+	pNext:                 rawptr,
+	flags:                 Vk_Flags,
+	surface:               Vk_Surface_KHR,
+	minImageCount:         u32,
+	imageFormat:           u32,
+	imageColorSpace:       u32,
+	imageExtent:           Vk_Extent_2D,
+	imageArrayLayers:      u32,
+	imageUsage:            Vk_Flags,
+	imageSharingMode:      u32,
+	queueFamilyIndexCount: u32,
+	pQueueFamilyIndices:   [^]u32,
+	preTransform:          Vk_Flags,
+	compositeAlpha:        Vk_Flags,
+	presentMode:           u32,
+	clipped:               Vk_Bool32,
+	oldSwapchain:          Vk_Swapchain_KHR,
+}
+
+Vk_Present_Info_KHR :: struct {
+	sType:              u32,
+	pNext:              rawptr,
+	waitSemaphoreCount: u32,
+	pWaitSemaphores:    [^]Vk_Semaphore,
+	swapchainCount:     u32,
+	pSwapchains:        [^]Vk_Swapchain_KHR,
+	pImageIndices:      [^]u32,
+	pResults:           [^]Vk_Result,
+}
+
+// ============================================================================
+// Direct `libvulkan.so.1` Foreign C Bindings
+// ============================================================================
+
+foreign import vulkan "libvulkan.so.1"
+
+foreign vulkan {
+	vkCreateInstance                       :: proc "c" (create_info: ^Vk_Instance_Create_Info, alloc: rawptr, instance: ^Vk_Instance) -> Vk_Result ---
+	vkDestroyInstance                      :: proc "c" (instance: Vk_Instance, alloc: rawptr) ---
+	vkEnumeratePhysicalDevices             :: proc "c" (instance: Vk_Instance, count: ^u32, devices: [^]Vk_Physical_Device) -> Vk_Result ---
+	vkGetPhysicalDeviceProperties          :: proc "c" (pd: Vk_Physical_Device, props: ^Vk_Physical_Device_Properties) ---
+	vkGetPhysicalDeviceMemoryProperties    :: proc "c" (pd: Vk_Physical_Device, props: ^Vk_Physical_Device_Memory_Properties) ---
+	vkGetPhysicalDeviceQueueFamilyProperties :: proc "c" (pd: Vk_Physical_Device, count: ^u32, props: [^]Vk_Queue_Family_Properties) ---
+	vkCreateDevice                         :: proc "c" (pd: Vk_Physical_Device, create_info: ^Vk_Device_Create_Info, alloc: rawptr, device: ^Vk_Device) -> Vk_Result ---
+	vkDestroyDevice                        :: proc "c" (device: Vk_Device, alloc: rawptr) ---
+	vkGetDeviceQueue                       :: proc "c" (device: Vk_Device, family: u32, index: u32, queue: ^Vk_Queue) ---
+	vkDeviceWaitIdle                       :: proc "c" (device: Vk_Device) -> Vk_Result ---
+	vkQueueSubmit                          :: proc "c" (queue: Vk_Queue, submit_count: u32, submits: [^]Vk_Submit_Info, fence: Vk_Fence) -> Vk_Result ---
+	vkQueueWaitIdle                        :: proc "c" (queue: Vk_Queue) -> Vk_Result ---
+
+	vkCreateCommandPool                    :: proc "c" (device: Vk_Device, info: ^Vk_Command_Pool_Create_Info, alloc: rawptr, pool: ^Vk_Command_Pool) -> Vk_Result ---
+	vkDestroyCommandPool                   :: proc "c" (device: Vk_Device, pool: Vk_Command_Pool, alloc: rawptr) ---
+	vkAllocateCommandBuffers               :: proc "c" (device: Vk_Device, info: ^Vk_Command_Buffer_Allocate_Info, bufs: [^]Vk_Command_Buffer) -> Vk_Result ---
+	vkResetCommandBuffer                   :: proc "c" (cmd: Vk_Command_Buffer, flags: Vk_Flags) -> Vk_Result ---
+	vkBeginCommandBuffer                   :: proc "c" (cmd: Vk_Command_Buffer, info: ^Vk_Command_Buffer_Begin_Info) -> Vk_Result ---
+	vkEndCommandBuffer                     :: proc "c" (cmd: Vk_Command_Buffer) -> Vk_Result ---
+
+	vkCreateFence                          :: proc "c" (device: Vk_Device, info: ^Vk_Fence_Create_Info, alloc: rawptr, fence: ^Vk_Fence) -> Vk_Result ---
+	vkDestroyFence                         :: proc "c" (device: Vk_Device, fence: Vk_Fence, alloc: rawptr) ---
+	vkWaitForFences                        :: proc "c" (device: Vk_Device, count: u32, fences: [^]Vk_Fence, wait_all: Vk_Bool32, timeout: u64) -> Vk_Result ---
+	vkResetFences                          :: proc "c" (device: Vk_Device, count: u32, fences: [^]Vk_Fence) -> Vk_Result ---
+	vkCreateSemaphore                      :: proc "c" (device: Vk_Device, info: ^Vk_Semaphore_Create_Info, alloc: rawptr, sem: ^Vk_Semaphore) -> Vk_Result ---
+	vkDestroySemaphore                     :: proc "c" (device: Vk_Device, sem: Vk_Semaphore, alloc: rawptr) ---
+
+	vkCreateBuffer                         :: proc "c" (device: Vk_Device, info: ^Vk_Buffer_Create_Info, alloc: rawptr, buf: ^Vk_Buffer) -> Vk_Result ---
+	vkDestroyBuffer                        :: proc "c" (device: Vk_Device, buf: Vk_Buffer, alloc: rawptr) ---
+	vkGetBufferMemoryRequirements          :: proc "c" (device: Vk_Device, buf: Vk_Buffer, reqs: ^Vk_Memory_Requirements) ---
+	vkBindBufferMemory                     :: proc "c" (device: Vk_Device, buf: Vk_Buffer, mem: Vk_Device_Memory, offset: Vk_Device_Size) -> Vk_Result ---
+
+	vkCreateImage                          :: proc "c" (device: Vk_Device, info: ^Vk_Image_Create_Info, alloc: rawptr, img: ^Vk_Image) -> Vk_Result ---
+	vkDestroyImage                         :: proc "c" (device: Vk_Device, img: Vk_Image, alloc: rawptr) ---
+	vkGetImageMemoryRequirements           :: proc "c" (device: Vk_Device, img: Vk_Image, reqs: ^Vk_Memory_Requirements) ---
+	vkBindImageMemory                      :: proc "c" (device: Vk_Device, img: Vk_Image, mem: Vk_Device_Memory, offset: Vk_Device_Size) -> Vk_Result ---
+	vkCreateImageView                      :: proc "c" (device: Vk_Device, info: ^Vk_Image_View_Create_Info, alloc: rawptr, view: ^Vk_Image_View) -> Vk_Result ---
+	vkDestroyImageView                     :: proc "c" (device: Vk_Device, view: Vk_Image_View, alloc: rawptr) ---
+
+	vkAllocateMemory                       :: proc "c" (device: Vk_Device, info: ^Vk_Memory_Allocate_Info, alloc: rawptr, mem: ^Vk_Device_Memory) -> Vk_Result ---
+	vkFreeMemory                           :: proc "c" (device: Vk_Device, mem: Vk_Device_Memory, alloc: rawptr) ---
+	vkMapMemory                            :: proc "c" (device: Vk_Device, mem: Vk_Device_Memory, offset: Vk_Device_Size, size: Vk_Device_Size, flags: Vk_Flags, data: ^rawptr) -> Vk_Result ---
+	vkUnmapMemory                          :: proc "c" (device: Vk_Device, mem: Vk_Device_Memory) ---
+
+	vkCreateSampler                        :: proc "c" (device: Vk_Device, info: ^Vk_Sampler_Create_Info, alloc: rawptr, sampler: ^Vk_Sampler) -> Vk_Result ---
+	vkDestroySampler                       :: proc "c" (device: Vk_Device, sampler: Vk_Sampler, alloc: rawptr) ---
+	vkCreateShaderModule                   :: proc "c" (device: Vk_Device, info: ^Vk_Shader_Module_Create_Info, alloc: rawptr, mod: ^Vk_Shader_Module) -> Vk_Result ---
+	vkDestroyShaderModule                  :: proc "c" (device: Vk_Device, mod: Vk_Shader_Module, alloc: rawptr) ---
+	vkCreateDescriptorSetLayout            :: proc "c" (device: Vk_Device, info: ^Vk_Descriptor_Set_Layout_Create_Info, alloc: rawptr, layout: ^Vk_Descriptor_Set_Layout) -> Vk_Result ---
+	vkDestroyDescriptorSetLayout           :: proc "c" (device: Vk_Device, layout: Vk_Descriptor_Set_Layout, alloc: rawptr) ---
+	vkCreateDescriptorPool                 :: proc "c" (device: Vk_Device, info: ^Vk_Descriptor_Pool_Create_Info, alloc: rawptr, pool: ^Vk_Descriptor_Pool) -> Vk_Result ---
+	vkDestroyDescriptorPool                :: proc "c" (device: Vk_Device, pool: Vk_Descriptor_Pool, alloc: rawptr) ---
+	vkAllocateDescriptorSets               :: proc "c" (device: Vk_Device, info: ^Vk_Descriptor_Set_Allocate_Info, sets: [^]Vk_Descriptor_Set) -> Vk_Result ---
+	vkUpdateDescriptorSets                 :: proc "c" (device: Vk_Device, write_count: u32, writes: [^]Vk_Write_Descriptor_Set, copy_count: u32, copies: rawptr) ---
+	vkCreatePipelineLayout                 :: proc "c" (device: Vk_Device, info: ^Vk_Pipeline_Layout_Create_Info, alloc: rawptr, layout: ^Vk_Pipeline_Layout) -> Vk_Result ---
+	vkDestroyPipelineLayout                :: proc "c" (device: Vk_Device, layout: Vk_Pipeline_Layout, alloc: rawptr) ---
+	vkCreateRenderPass                     :: proc "c" (device: Vk_Device, info: ^Vk_Render_Pass_Create_Info, alloc: rawptr, rp: ^Vk_Render_Pass) -> Vk_Result ---
+	vkDestroyRenderPass                    :: proc "c" (device: Vk_Device, rp: Vk_Render_Pass, alloc: rawptr) ---
+	vkCreateFramebuffer                    :: proc "c" (device: Vk_Device, info: ^Vk_Framebuffer_Create_Info, alloc: rawptr, fb: ^Vk_Framebuffer) -> Vk_Result ---
+	vkDestroyFramebuffer                   :: proc "c" (device: Vk_Device, fb: Vk_Framebuffer, alloc: rawptr) ---
+	vkCreateGraphicsPipelines              :: proc "c" (device: Vk_Device, cache: Vk_Pipeline_Cache, count: u32, infos: [^]Vk_Graphics_Pipeline_Create_Info, alloc: rawptr, pipes: [^]Vk_Pipeline) -> Vk_Result ---
+	vkDestroyPipeline                      :: proc "c" (device: Vk_Device, pipe: Vk_Pipeline, alloc: rawptr) ---
+
+	vkCmdPipelineBarrier                   :: proc "c" (cmd: Vk_Command_Buffer, src_stage: Vk_Flags, dst_stage: Vk_Flags, dep_flags: Vk_Flags, mem_cnt: u32, mem_bars: rawptr, buf_cnt: u32, buf_bars: rawptr, img_cnt: u32, img_bars: [^]Vk_Image_Memory_Barrier) ---
+	vkCmdCopyBufferToImage                 :: proc "c" (cmd: Vk_Command_Buffer, src: Vk_Buffer, dst: Vk_Image, layout: u32, region_count: u32, regions: [^]Vk_Buffer_Image_Copy) ---
+	vkCmdCopyImageToBuffer                 :: proc "c" (cmd: Vk_Command_Buffer, src: Vk_Image, layout: u32, dst: Vk_Buffer, region_count: u32, regions: [^]Vk_Buffer_Image_Copy) ---
+	vkCmdBeginRenderPass                   :: proc "c" (cmd: Vk_Command_Buffer, info: ^Vk_Render_Pass_Begin_Info, contents: u32) ---
+	vkCmdEndRenderPass                     :: proc "c" (cmd: Vk_Command_Buffer) ---
+	vkCmdBindPipeline                      :: proc "c" (cmd: Vk_Command_Buffer, bind_point: u32, pipe: Vk_Pipeline) ---
+	vkCmdBindDescriptorSets                :: proc "c" (cmd: Vk_Command_Buffer, bind_point: u32, layout: Vk_Pipeline_Layout, first_set: u32, set_count: u32, sets: [^]Vk_Descriptor_Set, dyn_count: u32, dyn_offsets: [^]u32) ---
+	vkCmdPushConstants                     :: proc "c" (cmd: Vk_Command_Buffer, layout: Vk_Pipeline_Layout, stage_flags: Vk_Flags, offset: u32, size: u32, values: rawptr) ---
+	vkCmdSetViewport                       :: proc "c" (cmd: Vk_Command_Buffer, first: u32, count: u32, viewports: [^]Vk_Viewport) ---
+	vkCmdSetScissor                        :: proc "c" (cmd: Vk_Command_Buffer, first: u32, count: u32, scissors: [^]Vk_Rect_2D) ---
+	vkCmdDraw                              :: proc "c" (cmd: Vk_Command_Buffer, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) ---
+
+	// WSI / Swapchain KHR bindings (X11/Wayland presentation)
+	vkCreateXcbSurfaceKHR                  :: proc "c" (instance: Vk_Instance, info: ^Vk_Xcb_Surface_Create_Info_KHR, alloc: rawptr, surface: ^Vk_Surface_KHR) -> Vk_Result ---
+	vkCreateWaylandSurfaceKHR              :: proc "c" (instance: Vk_Instance, info: ^Vk_Wayland_Surface_Create_Info_KHR, alloc: rawptr, surface: ^Vk_Surface_KHR) -> Vk_Result ---
+	vkDestroySurfaceKHR                    :: proc "c" (instance: Vk_Instance, surface: Vk_Surface_KHR, alloc: rawptr) ---
+	vkGetPhysicalDeviceSurfaceCapabilitiesKHR :: proc "c" (pd: Vk_Physical_Device, surface: Vk_Surface_KHR, caps: ^Vk_Surface_Capabilities_KHR) -> Vk_Result ---
+	vkGetPhysicalDeviceSurfaceSupportKHR   :: proc "c" (pd: Vk_Physical_Device, family: u32, surface: Vk_Surface_KHR, supported: ^Vk_Bool32) -> Vk_Result ---
+	vkCreateSwapchainKHR                   :: proc "c" (device: Vk_Device, info: ^Vk_Swapchain_Create_Info_KHR, alloc: rawptr, sc: ^Vk_Swapchain_KHR) -> Vk_Result ---
+	vkDestroySwapchainKHR                  :: proc "c" (device: Vk_Device, sc: Vk_Swapchain_KHR, alloc: rawptr) ---
+	vkGetSwapchainImagesKHR                :: proc "c" (device: Vk_Device, sc: Vk_Swapchain_KHR, count: ^u32, images: [^]Vk_Image) -> Vk_Result ---
+	vkAcquireNextImageKHR                  :: proc "c" (device: Vk_Device, sc: Vk_Swapchain_KHR, timeout: u64, sem: Vk_Semaphore, fence: Vk_Fence, image_index: ^u32) -> Vk_Result ---
+	vkQueuePresentKHR                      :: proc "c" (queue: Vk_Queue, info: ^Vk_Present_Info_KHR) -> Vk_Result ---
+}
+
+// ============================================================================
+// Vulkan Backend State
+// ============================================================================
+
+Native_State :: struct {
+	instance:          Vk_Instance,
+	physical:          Vk_Physical_Device,
+	device:            Vk_Device,
+	queue:             Vk_Queue,
+	queue_family:      u32,
+	mem_props:         Vk_Physical_Device_Memory_Properties,
+
+	cmd_pool:          Vk_Command_Pool,
+	cmd_buf:           Vk_Command_Buffer,
+	fence:             Vk_Fence,
+
+	vs_mod:            Vk_Shader_Module,
+	fs_mod:            Vk_Shader_Module,
+	dsl:               Vk_Descriptor_Set_Layout,
+	desc_pool:         Vk_Descriptor_Pool,
+	desc_set:          Vk_Descriptor_Set,
+	pipe_layout:       Vk_Pipeline_Layout,
+	render_pass:       Vk_Render_Pass,
+	pipeline:          Vk_Pipeline,
+	sampler:           Vk_Sampler,
+
+	// Persistent SSBO for Gpu_Quad instances
+	quad_buf:          Vk_Buffer,
+	quad_mem:          Vk_Device_Memory,
+	quad_mapped:       [^]u8,
+	quad_bytes:        Vk_Device_Size,
+
+	// Unified RGBA8 atlas (host staging + device-local sampled image)
+	atlas_staging_buf: Vk_Buffer,
+	atlas_staging_mem: Vk_Device_Memory,
+	atlas_mapped:      [^]u8,
+	atlas_image:       Vk_Image,
+	atlas_mem:         Vk_Device_Memory,
+	atlas_view:        Vk_Image_View,
+	atlas_initialized: bool,
+
+	// Offscreen B8G8R8A8_UNORM render target + host-coherent readback buffer
+	target_image:      Vk_Image,
+	target_mem:        Vk_Device_Memory,
+	target_view:       Vk_Image_View,
+	framebuffer:       Vk_Framebuffer,
+	readback_buf:      Vk_Buffer,
+	readback_mem:      Vk_Device_Memory,
+	readback_mapped:   [^]u8,
+	readback_bytes:    Vk_Device_Size,
+
+	// Optional X11/Wayland swapchain state
+	surface:           Vk_Surface_KHR,
+	swapchain:         Vk_Swapchain_KHR,
+	swap_images:       [VK_MAX_SWAPCHAIN_IMAGES]Vk_Image,
+	swap_views:        [VK_MAX_SWAPCHAIN_IMAGES]Vk_Image_View,
+	swap_fbs:          [VK_MAX_SWAPCHAIN_IMAGES]Vk_Framebuffer,
+	swap_count:        u32,
+	swap_index:        u32,
+	has_acquired:      bool,
+	sem_acquire:       Vk_Semaphore,
+	sem_render:        Vk_Semaphore,
+}
+
+@(private)
+vk_find_memory_type :: proc "contextless" (props: ^Vk_Physical_Device_Memory_Properties, type_bits: u32, req_flags: Vk_Flags) -> (index: u32, ok: bool) {
+	for i in 0 ..< int(props.memoryTypeCount) {
+		bit_ok := (type_bits & (u32(1) << uint(i))) != 0
+		flags_ok := (props.memoryTypes[i].propertyFlags & req_flags) == req_flags
+		if bit_ok && flags_ok {
+			return u32(i), true
+		}
+	}
+	return 0, false
+}
+
+@(private)
+vk_create_buffer_and_mem :: proc "contextless" (
+	ns:        ^Native_State,
+	size:      Vk_Device_Size,
+	usage:     Vk_Flags,
+	mem_flags: Vk_Flags,
+	out_buf:   ^Vk_Buffer,
+	out_mem:   ^Vk_Device_Memory,
+	out_map:   ^[^]u8,
+) -> bool {
+	binfo := Vk_Buffer_Create_Info{
+		sType       = VK_STYPE_BUFFER_CREATE_INFO,
+		size        = size,
+		usage       = usage,
+		sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+	}
+	if vkCreateBuffer(ns.device, &binfo, nil, out_buf) != VK_SUCCESS do return false
+
+	reqs: Vk_Memory_Requirements
+	vkGetBufferMemoryRequirements(ns.device, out_buf^, &reqs)
+	mt_idx, mt_ok := vk_find_memory_type(&ns.mem_props, reqs.memoryTypeBits, mem_flags)
+	if !mt_ok {
+		vkDestroyBuffer(ns.device, out_buf^, nil)
+		out_buf^ = 0
+		return false
+	}
+
+	ainfo := Vk_Memory_Allocate_Info{
+		sType           = VK_STYPE_MEMORY_ALLOCATE_INFO,
+		allocationSize  = reqs.size,
+		memoryTypeIndex = mt_idx,
+	}
+	if vkAllocateMemory(ns.device, &ainfo, nil, out_mem) != VK_SUCCESS {
+		vkDestroyBuffer(ns.device, out_buf^, nil)
+		out_buf^ = 0
+		return false
+	}
+	if vkBindBufferMemory(ns.device, out_buf^, out_mem^, 0) != VK_SUCCESS {
+		vkFreeMemory(ns.device, out_mem^, nil)
+		vkDestroyBuffer(ns.device, out_buf^, nil)
+		out_buf^ = 0
+		out_mem^ = 0
+		return false
+	}
+	if out_map != nil {
+		mapped: rawptr = nil
+		if vkMapMemory(ns.device, out_mem^, 0, size, 0, &mapped) != VK_SUCCESS {
+			vkFreeMemory(ns.device, out_mem^, nil)
+			vkDestroyBuffer(ns.device, out_buf^, nil)
+			out_buf^ = 0
+			out_mem^ = 0
+			return false
+		}
+		out_map^ = ([^]u8)(mapped)
+	}
+	return true
+}
+
+@(private)
+vk_create_image_2d :: proc "contextless" (
+	ns:        ^Native_State,
+	width:     u32,
+	height:    u32,
+	format:    u32,
+	usage:     Vk_Flags,
+	out_img:   ^Vk_Image,
+	out_mem:   ^Vk_Device_Memory,
+	out_view:  ^Vk_Image_View,
+) -> bool {
+	iinfo := Vk_Image_Create_Info{
+		sType         = VK_STYPE_IMAGE_CREATE_INFO,
+		imageType     = VK_IMAGE_TYPE_2D,
+		format        = format,
+		extent        = Vk_Extent_3D{width = width, height = height, depth = 1},
+		mipLevels     = 1,
+		arrayLayers   = 1,
+		samples       = VK_SAMPLE_COUNT_1_BIT,
+		tiling        = VK_IMAGE_TILING_OPTIMAL,
+		usage         = usage,
+		sharingMode   = VK_SHARING_MODE_EXCLUSIVE,
+		initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+	}
+	if vkCreateImage(ns.device, &iinfo, nil, out_img) != VK_SUCCESS do return false
+
+	reqs: Vk_Memory_Requirements
+	vkGetImageMemoryRequirements(ns.device, out_img^, &reqs)
+	mt_idx, mt_ok := vk_find_memory_type(&ns.mem_props, reqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+	if !mt_ok {
+		mt_idx, mt_ok = vk_find_memory_type(&ns.mem_props, reqs.memoryTypeBits, 0)
+	}
+	if !mt_ok {
+		vkDestroyImage(ns.device, out_img^, nil)
+		out_img^ = 0
+		return false
+	}
+
+	ainfo := Vk_Memory_Allocate_Info{
+		sType           = VK_STYPE_MEMORY_ALLOCATE_INFO,
+		allocationSize  = reqs.size,
+		memoryTypeIndex = mt_idx,
+	}
+	if vkAllocateMemory(ns.device, &ainfo, nil, out_mem) != VK_SUCCESS {
+		vkDestroyImage(ns.device, out_img^, nil)
+		out_img^ = 0
+		return false
+	}
+	if vkBindImageMemory(ns.device, out_img^, out_mem^, 0) != VK_SUCCESS {
+		vkFreeMemory(ns.device, out_mem^, nil)
+		vkDestroyImage(ns.device, out_img^, nil)
+		out_img^ = 0
+		out_mem^ = 0
+		return false
+	}
+
+	vinfo := Vk_Image_View_Create_Info{
+		sType    = VK_STYPE_IMAGE_VIEW_CREATE_INFO,
+		image    = out_img^,
+		viewType = VK_IMAGE_VIEW_TYPE_2D,
+		format   = format,
+		subresourceRange = Vk_Image_Subresource_Range{
+			aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+			baseMipLevel   = 0,
+			levelCount     = 1,
+			baseArrayLayer = 0,
+			layerCount     = 1,
+		},
+	}
+	if vkCreateImageView(ns.device, &vinfo, nil, out_view) != VK_SUCCESS {
+		vkFreeMemory(ns.device, out_mem^, nil)
+		vkDestroyImage(ns.device, out_img^, nil)
+		out_img^ = 0
+		out_mem^ = 0
+		return false
+	}
+	return true
+}
+
+@(private)
+vk_create_shader_module_from_bytes :: proc "contextless" (
+	device: Vk_Device,
+	arena:  ^memory.Arena,
+	raw:    string,
+	out:    ^Vk_Shader_Module,
+) -> bool {
+	bytes := transmute([]u8)raw
+	if len(bytes) == 0 || (len(bytes) & 3) != 0 do return false
+	word_count := len(bytes) / 4
+	words, ok := memory.arena_allocate_slice(arena, u32, word_count)
+	if !ok do return false
+	dst := ([^]u8)(raw_data(words))[:len(bytes)]
+	_ = memory.bytes_copy(dst, bytes)
+
+	sinfo := Vk_Shader_Module_Create_Info{
+		sType    = VK_STYPE_SHADER_MODULE_CREATE_INFO,
+		codeSize = uint(len(bytes)),
+		pCode    = raw_data(words),
+	}
+	return vkCreateShaderModule(device, &sinfo, nil, out) == VK_SUCCESS
+}
+
+@(private)
+vk_destroy_target_resources :: proc "contextless" (ns: ^Native_State) {
+	if ns.device == nil do return
+	if ns.framebuffer != 0 {
+		vkDestroyFramebuffer(ns.device, ns.framebuffer, nil)
+		ns.framebuffer = 0
+	}
+	if ns.target_view != 0 {
+		vkDestroyImageView(ns.device, ns.target_view, nil)
+		ns.target_view = 0
+	}
+	if ns.target_image != 0 {
+		vkDestroyImage(ns.device, ns.target_image, nil)
+		ns.target_image = 0
+	}
+	if ns.target_mem != 0 {
+		vkFreeMemory(ns.device, ns.target_mem, nil)
+		ns.target_mem = 0
+	}
+	if ns.readback_mapped != nil && ns.readback_mem != 0 {
+		vkUnmapMemory(ns.device, ns.readback_mem)
+		ns.readback_mapped = nil
+	}
+	if ns.readback_buf != 0 {
+		vkDestroyBuffer(ns.device, ns.readback_buf, nil)
+		ns.readback_buf = 0
+	}
+	if ns.readback_mem != 0 {
+		vkFreeMemory(ns.device, ns.readback_mem, nil)
+		ns.readback_mem = 0
+	}
+	ns.readback_bytes = 0
+}
+
+@(private)
+vk_create_target_resources :: proc "contextless" (ns: ^Native_State, width: int, height: int) -> bool {
+	if !vk_create_image_2d(
+		ns,
+		u32(width),
+		u32(height),
+		VK_FORMAT_B8G8R8A8_UNORM,
+		VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+		&ns.target_image,
+		&ns.target_mem,
+		&ns.target_view,
+	) {
+		return false
+	}
+
+	att := [1]Vk_Image_View{ns.target_view}
+	fb_info := Vk_Framebuffer_Create_Info{
+		sType           = VK_STYPE_FRAMEBUFFER_CREATE_INFO,
+		renderPass      = ns.render_pass,
+		attachmentCount = 1,
+		pAttachments    = raw_data(att[:]),
+		width           = u32(width),
+		height          = u32(height),
+		layers          = 1,
+	}
+	if vkCreateFramebuffer(ns.device, &fb_info, nil, &ns.framebuffer) != VK_SUCCESS {
+		vk_destroy_target_resources(ns)
+		return false
+	}
+
+	rb_bytes := Vk_Device_Size(width * height * 4)
+	if !vk_create_buffer_and_mem(
+		ns,
+		rb_bytes,
+		VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+		&ns.readback_buf,
+		&ns.readback_mem,
+		&ns.readback_mapped,
+	) {
+		vk_destroy_target_resources(ns)
+		return false
+	}
+	ns.readback_bytes = rb_bytes
+	return true
+}
+
+@(private)
+vk_create_swapchain :: proc "contextless" (ns: ^Native_State, width: int, height: int) -> bool {
+	if ns.surface == 0 do return false
+	caps: Vk_Surface_Capabilities_KHR
+	if vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ns.physical, ns.surface, &caps) != VK_SUCCESS {
+		return false
+	}
+	img_count := caps.minImageCount + 1
+	if caps.maxImageCount > 0 && img_count > caps.maxImageCount {
+		img_count = caps.maxImageCount
+	}
+	if img_count > VK_MAX_SWAPCHAIN_IMAGES do img_count = VK_MAX_SWAPCHAIN_IMAGES
+
+	extent := Vk_Extent_2D{width = u32(width), height = u32(height)}
+	if caps.currentExtent.width != 0xFFFFFFFF && caps.currentExtent.width > 0 && caps.currentExtent.height > 0 {
+		extent = caps.currentExtent
+	}
+
+	sc_info := Vk_Swapchain_Create_Info_KHR{
+		sType            = VK_STYPE_SWAPCHAIN_CREATE_INFO_KHR,
+		surface          = ns.surface,
+		minImageCount    = img_count,
+		imageFormat      = VK_FORMAT_B8G8R8A8_UNORM,
+		imageColorSpace  = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+		imageExtent      = extent,
+		imageArrayLayers = 1,
+		imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+		imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+		preTransform     = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+		compositeAlpha   = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+		presentMode      = VK_PRESENT_MODE_FIFO_KHR,
+		clipped          = VK_TRUE,
+	}
+	if vkCreateSwapchainKHR(ns.device, &sc_info, nil, &ns.swapchain) != VK_SUCCESS {
+		return false
+	}
+
+	cnt := u32(VK_MAX_SWAPCHAIN_IMAGES)
+	if vkGetSwapchainImagesKHR(ns.device, ns.swapchain, &cnt, &ns.swap_images[0]) != VK_SUCCESS {
+		return false
+	}
+	ns.swap_count = cnt
+
+	for i in 0 ..< int(cnt) {
+		vinfo := Vk_Image_View_Create_Info{
+			sType    = VK_STYPE_IMAGE_VIEW_CREATE_INFO,
+			image    = ns.swap_images[i],
+			viewType = VK_IMAGE_VIEW_TYPE_2D,
+			format   = VK_FORMAT_B8G8R8A8_UNORM,
+			subresourceRange = Vk_Image_Subresource_Range{
+				aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+				baseMipLevel   = 0,
+				levelCount     = 1,
+				baseArrayLayer = 0,
+				layerCount     = 1,
+			},
+		}
+		if vkCreateImageView(ns.device, &vinfo, nil, &ns.swap_views[i]) != VK_SUCCESS do return false
+		att := [1]Vk_Image_View{ns.swap_views[i]}
+		fb_info := Vk_Framebuffer_Create_Info{
+			sType           = VK_STYPE_FRAMEBUFFER_CREATE_INFO,
+			renderPass      = ns.render_pass,
+			attachmentCount = 1,
+			pAttachments    = raw_data(att[:]),
+			width           = extent.width,
+			height          = extent.height,
+			layers          = 1,
+		}
+		if vkCreateFramebuffer(ns.device, &fb_info, nil, &ns.swap_fbs[i]) != VK_SUCCESS do return false
+	}
+
+	sinfo := Vk_Semaphore_Create_Info{sType = VK_STYPE_SEMAPHORE_CREATE_INFO}
+	if vkCreateSemaphore(ns.device, &sinfo, nil, &ns.sem_acquire) != VK_SUCCESS do return false
+	if vkCreateSemaphore(ns.device, &sinfo, nil, &ns.sem_render) != VK_SUCCESS do return false
+	return true
+}
+
+@(private)
+native_init :: proc "contextless" (b: ^Backend, arena: ^memory.Arena, cfg: Config) -> bool {
+	b.kind = .Vulkan
+	ns := &b.native
+
+	app_name := "gui_toolkit\x00"
+	eng_name := "gt_gpu\x00"
+	app_info := Vk_Application_Info{
+		sType              = VK_STYPE_APPLICATION_INFO,
+		pApplicationName   = raw_data(transmute([]u8)app_name),
+		applicationVersion = 1,
+		pEngineName        = raw_data(transmute([]u8)eng_name),
+		engineVersion      = 1,
+		apiVersion         = VK_API_VERSION_1_3,
+	}
+
+	layer_name := "VK_LAYER_KHRONOS_validation\x00"
+	layers := [1][^]u8{raw_data(transmute([]u8)layer_name)}
+	layer_count := u32(1) if cfg.enable_validation else u32(0)
+
+	ext_surface := "VK_KHR_surface\x00"
+	ext_xcb     := "VK_KHR_xcb_surface\x00"
+	ext_wayland := "VK_KHR_wayland_surface\x00"
+	inst_exts: [2][^]u8
+	inst_ext_count := u32(0)
+	if cfg.surface.kind == .X11 && cfg.surface.display != nil && cfg.surface.window != 0 {
+		inst_exts[0] = raw_data(transmute([]u8)ext_surface)
+		inst_exts[1] = raw_data(transmute([]u8)ext_xcb)
+		inst_ext_count = 2
+	} else if cfg.surface.kind == .Wayland && cfg.surface.display != nil && cfg.surface.window != 0 {
+		inst_exts[0] = raw_data(transmute([]u8)ext_surface)
+		inst_exts[1] = raw_data(transmute([]u8)ext_wayland)
+		inst_ext_count = 2
+	}
+
+	inst_info := Vk_Instance_Create_Info{
+		sType                   = VK_STYPE_INSTANCE_CREATE_INFO,
+		pApplicationInfo        = &app_info,
+		enabledLayerCount       = layer_count,
+		ppEnabledLayerNames     = raw_data(layers[:]) if layer_count > 0 else nil,
+		enabledExtensionCount   = inst_ext_count,
+		ppEnabledExtensionNames = raw_data(inst_exts[:]) if inst_ext_count > 0 else nil,
+	}
+	if vkCreateInstance(&inst_info, nil, &ns.instance) != VK_SUCCESS {
+		// Retry without validation layer if not installed on host.
+		if layer_count > 0 {
+			inst_info.enabledLayerCount = 0
+			inst_info.ppEnabledLayerNames = nil
+			if vkCreateInstance(&inst_info, nil, &ns.instance) != VK_SUCCESS {
+				b.last_error = "vkCreateInstance failed"
+				return false
+			}
+		} else {
+			b.last_error = "vkCreateInstance failed"
+			return false
+		}
+	}
+
+	// Optional window surface creation (never touched in headless Offscreen mode).
+	if inst_ext_count == 2 {
+		if cfg.surface.kind == .X11 {
+			xinfo := Vk_Xcb_Surface_Create_Info_KHR{
+				sType      = VK_STYPE_XCB_SURFACE_CREATE_INFO_KHR,
+				connection = cfg.surface.display,
+				window     = u32(cfg.surface.window),
+			}
+			_ = vkCreateXcbSurfaceKHR(ns.instance, &xinfo, nil, &ns.surface)
+		} else if cfg.surface.kind == .Wayland {
+			winfo := Vk_Wayland_Surface_Create_Info_KHR{
+				sType   = VK_STYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
+				display = cfg.surface.display,
+				surface = rawptr(cfg.surface.window),
+			}
+			_ = vkCreateWaylandSurfaceKHR(ns.instance, &winfo, nil, &ns.surface)
+		}
+	}
+
+	// Enumerate and select physical device.
+	pd_count := u32(0)
+	if vkEnumeratePhysicalDevices(ns.instance, &pd_count, nil) != VK_SUCCESS || pd_count == 0 {
+		b.last_error = "vkEnumeratePhysicalDevices found no Vulkan devices"
+		native_destroy(b)
+		return false
+	}
+	pds: [16]Vk_Physical_Device
+	if pd_count > 16 do pd_count = 16
+	if vkEnumeratePhysicalDevices(ns.instance, &pd_count, &pds[0]) != VK_SUCCESS || pd_count == 0 {
+		b.last_error = "vkEnumeratePhysicalDevices failed"
+		native_destroy(b)
+		return false
+	}
+
+	best_score := -1
+	best_pd: Vk_Physical_Device = nil
+	best_family := u32(0)
+	best_props: Vk_Physical_Device_Properties
+
+	for i in 0 ..< int(pd_count) {
+		pd := pds[i]
+		props: Vk_Physical_Device_Properties
+		vkGetPhysicalDeviceProperties(pd, &props)
+
+		qf_count := u32(0)
+		vkGetPhysicalDeviceQueueFamilyProperties(pd, &qf_count, nil)
+		if qf_count == 0 do continue
+		qfs: [16]Vk_Queue_Family_Properties
+		if qf_count > 16 do qf_count = 16
+		vkGetPhysicalDeviceQueueFamilyProperties(pd, &qf_count, &qfs[0])
+
+		gfx_family := -1
+		for q in 0 ..< int(qf_count) {
+			if (qfs[q].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0 do continue
+			if ns.surface != 0 {
+				supported := VK_FALSE
+				if vkGetPhysicalDeviceSurfaceSupportKHR(pd, u32(q), ns.surface, &supported) != VK_SUCCESS || supported == VK_FALSE {
+					continue
+				}
+			}
+			gfx_family = q
+			break
+		}
+		if gfx_family < 0 do continue
+
+		score := 10
+		if cfg.prefer_software {
+			if props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU do score = 100
+			else if props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU do score = 50
+			else if props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU do score = 40
+		} else {
+			if props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU do score = 100
+			else if props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU do score = 80
+			else if props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU do score = 40
+		}
+		if score > best_score {
+			best_score = score
+			best_pd = pd
+			best_family = u32(gfx_family)
+			best_props = props
+		}
+	}
+
+	if best_pd == nil {
+		b.last_error = "no Vulkan physical device with graphics queue"
+		native_destroy(b)
+		return false
+	}
+	ns.physical = best_pd
+	ns.queue_family = best_family
+	backend_set_adapter_cstr(b, &best_props.deviceName[0], 256)
+	vkGetPhysicalDeviceMemoryProperties(ns.physical, &ns.mem_props)
+
+	// Logical device + graphics queue.
+	prio := [1]f32{1.0}
+	qinfo := [1]Vk_Device_Queue_Create_Info{{
+		sType            = VK_STYPE_DEVICE_QUEUE_CREATE_INFO,
+		queueFamilyIndex = ns.queue_family,
+		queueCount       = 1,
+		pQueuePriorities = raw_data(prio[:]),
+	}}
+	ext_swapchain := "VK_KHR_swapchain\x00"
+	dev_exts := [1][^]u8{raw_data(transmute([]u8)ext_swapchain)}
+	dev_ext_count := u32(1) if ns.surface != 0 else u32(0)
+
+	dinfo := Vk_Device_Create_Info{
+		sType                   = VK_STYPE_DEVICE_CREATE_INFO,
+		queueCreateInfoCount    = 1,
+		pQueueCreateInfos       = raw_data(qinfo[:]),
+		enabledExtensionCount   = dev_ext_count,
+		ppEnabledExtensionNames = raw_data(dev_exts[:]) if dev_ext_count > 0 else nil,
+	}
+	if vkCreateDevice(ns.physical, &dinfo, nil, &ns.device) != VK_SUCCESS {
+		b.last_error = "vkCreateDevice failed"
+		native_destroy(b)
+		return false
+	}
+	vkGetDeviceQueue(ns.device, ns.queue_family, 0, &ns.queue)
+
+	// Command pool, primary command buffer, fence.
+	cp_info := Vk_Command_Pool_Create_Info{
+		sType            = VK_STYPE_COMMAND_POOL_CREATE_INFO,
+		flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+		queueFamilyIndex = ns.queue_family,
+	}
+	if vkCreateCommandPool(ns.device, &cp_info, nil, &ns.cmd_pool) != VK_SUCCESS {
+		b.last_error = "vkCreateCommandPool failed"
+		native_destroy(b)
+		return false
+	}
+	cb_info := Vk_Command_Buffer_Allocate_Info{
+		sType              = VK_STYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+		commandPool        = ns.cmd_pool,
+		level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+		commandBufferCount = 1,
+	}
+	if vkAllocateCommandBuffers(ns.device, &cb_info, &ns.cmd_buf) != VK_SUCCESS {
+		b.last_error = "vkAllocateCommandBuffers failed"
+		native_destroy(b)
+		return false
+	}
+	f_info := Vk_Fence_Create_Info{
+		sType = VK_STYPE_FENCE_CREATE_INFO,
+		flags = VK_FENCE_CREATE_SIGNALED_BIT,
+	}
+	if vkCreateFence(ns.device, &f_info, nil, &ns.fence) != VK_SUCCESS {
+		b.last_error = "vkCreateFence failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Shaders (SPIR-V 1.3 embedded at compile time).
+	if !vk_create_shader_module_from_bytes(ns.device, arena, QUAD_VS_SPV, &ns.vs_mod) {
+		b.last_error = "vkCreateShaderModule(VS) failed"
+		native_destroy(b)
+		return false
+	}
+	if !vk_create_shader_module_from_bytes(ns.device, arena, QUAD_FS_SPV, &ns.fs_mod) {
+		b.last_error = "vkCreateShaderModule(FS) failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Descriptor set layout: binding 0 = Gpu_Quad SSBO (VS), binding 1 = atlas sampler2D (FS).
+	bindings := [2]Vk_Descriptor_Set_Layout_Binding{
+		{
+			binding         = 0,
+			descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+			descriptorCount = 1,
+			stageFlags      = VK_SHADER_STAGE_VERTEX_BIT,
+		},
+		{
+			binding         = 1,
+			descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			descriptorCount = 1,
+			stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+		},
+	}
+	dsl_info := Vk_Descriptor_Set_Layout_Create_Info{
+		sType        = VK_STYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		bindingCount = 2,
+		pBindings    = raw_data(bindings[:]),
+	}
+	if vkCreateDescriptorSetLayout(ns.device, &dsl_info, nil, &ns.dsl) != VK_SUCCESS {
+		b.last_error = "vkCreateDescriptorSetLayout failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Pipeline layout: set 0 + 8-byte push constant (vec2 viewport).
+	pc_range := [1]Vk_Push_Constant_Range{{
+		stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+		offset     = 0,
+		size       = 8,
+	}}
+	set_layouts := [1]Vk_Descriptor_Set_Layout{ns.dsl}
+	pl_info := Vk_Pipeline_Layout_Create_Info{
+		sType                  = VK_STYPE_PIPELINE_LAYOUT_CREATE_INFO,
+		setLayoutCount         = 1,
+		pSetLayouts            = raw_data(set_layouts[:]),
+		pushConstantRangeCount = 1,
+		pPushConstantRanges    = raw_data(pc_range[:]),
+	}
+	if vkCreatePipelineLayout(ns.device, &pl_info, nil, &ns.pipe_layout) != VK_SUCCESS {
+		b.last_error = "vkCreatePipelineLayout failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Render pass: single B8G8R8A8_UNORM color attachment cleared on load, stored to TRANSFER_SRC_OPTIMAL.
+	final_layout := VK_IMAGE_LAYOUT_PRESENT_SRC_KHR if ns.surface != 0 else VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+	att_desc := [1]Vk_Attachment_Description{{
+		format         = VK_FORMAT_B8G8R8A8_UNORM,
+		samples        = VK_SAMPLE_COUNT_1_BIT,
+		loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR,
+		storeOp        = VK_ATTACHMENT_STORE_OP_STORE,
+		stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+		stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+		initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED,
+		finalLayout    = final_layout,
+	}}
+	color_ref := [1]Vk_Attachment_Reference{{
+		attachment = 0,
+		layout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+	}}
+	subpass := [1]Vk_Subpass_Description{{
+		pipelineBindPoint    = VK_PIPELINE_BIND_POINT_GRAPHICS,
+		colorAttachmentCount = 1,
+		pColorAttachments    = raw_data(color_ref[:]),
+	}}
+	dep := [1]Vk_Subpass_Dependency{{
+		srcSubpass    = VK_SUBPASS_EXTERNAL,
+		dstSubpass    = 0,
+		srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+		dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+		srcAccessMask = 0,
+		dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+	}}
+	rp_info := Vk_Render_Pass_Create_Info{
+		sType           = VK_STYPE_RENDER_PASS_CREATE_INFO,
+		attachmentCount = 1,
+		pAttachments    = raw_data(att_desc[:]),
+		subpassCount    = 1,
+		pSubpasses      = raw_data(subpass[:]),
+		dependencyCount = 1,
+		pDependencies   = raw_data(dep[:]),
+	}
+	if vkCreateRenderPass(ns.device, &rp_info, nil, &ns.render_pass) != VK_SUCCESS {
+		b.last_error = "vkCreateRenderPass failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Graphics pipeline: zero vertex buffers, straight alpha blending, dynamic viewport/scissor.
+	entry_main := "main\x00"
+	stages := [2]Vk_Pipeline_Shader_Stage_Create_Info{
+		{
+			sType = VK_STYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+			stage = VK_SHADER_STAGE_VERTEX_BIT,
+			mod   = ns.vs_mod,
+			pName = raw_data(transmute([]u8)entry_main),
+		},
+		{
+			sType = VK_STYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+			stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+			mod   = ns.fs_mod,
+			pName = raw_data(transmute([]u8)entry_main),
+		},
+	}
+	vi_state := Vk_Pipeline_Vertex_Input_State_Create_Info{
+		sType = VK_STYPE_PIPELINE_VERTEX_INPUT_STATE,
+	}
+	ia_state := Vk_Pipeline_Input_Assembly_State_Create_Info{
+		sType    = VK_STYPE_PIPELINE_INPUT_ASSEMBLY_STATE,
+		topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+	}
+	vp_state := Vk_Pipeline_Viewport_State_Create_Info{
+		sType         = VK_STYPE_PIPELINE_VIEWPORT_STATE,
+		viewportCount = 1,
+		scissorCount  = 1,
+	}
+	rs_state := Vk_Pipeline_Rasterization_State_Create_Info{
+		sType       = VK_STYPE_PIPELINE_RASTERIZATION_STATE,
+		polygonMode = VK_POLYGON_MODE_FILL,
+		cullMode    = VK_CULL_MODE_NONE,
+		frontFace   = VK_FRONT_FACE_CLOCKWISE,
+		lineWidth   = 1.0,
+	}
+	ms_state := Vk_Pipeline_Multisample_State_Create_Info{
+		sType                = VK_STYPE_PIPELINE_MULTISAMPLE_STATE,
+		rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+	}
+	cb_att := [1]Vk_Pipeline_Color_Blend_Attachment_State{{
+		blendEnable         = VK_TRUE,
+		srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+		dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+		colorBlendOp        = VK_BLEND_OP_ADD,
+		srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+		dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+		alphaBlendOp        = VK_BLEND_OP_ADD,
+		colorWriteMask      = VK_COLOR_COMPONENT_RGBA,
+	}}
+	cb_state := Vk_Pipeline_Color_Blend_State_Create_Info{
+		sType           = VK_STYPE_PIPELINE_COLOR_BLEND_STATE,
+		attachmentCount = 1,
+		pAttachments    = raw_data(cb_att[:]),
+	}
+	dyn_states := [2]u32{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR}
+	dyn_state := Vk_Pipeline_Dynamic_State_Create_Info{
+		sType             = VK_STYPE_PIPELINE_DYNAMIC_STATE,
+		dynamicStateCount = 2,
+		pDynamicStates    = raw_data(dyn_states[:]),
+	}
+	gp_info := [1]Vk_Graphics_Pipeline_Create_Info{{
+		sType               = VK_STYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+		stageCount          = 2,
+		pStages             = raw_data(stages[:]),
+		pVertexInputState   = &vi_state,
+		pInputAssemblyState = &ia_state,
+		pViewportState      = &vp_state,
+		pRasterizationState = &rs_state,
+		pMultisampleState   = &ms_state,
+		pColorBlendState    = &cb_state,
+		pDynamicState       = &dyn_state,
+		layout              = ns.pipe_layout,
+		renderPass          = ns.render_pass,
+		subpass             = 0,
+		basePipelineIndex   = -1,
+	}}
+	if vkCreateGraphicsPipelines(ns.device, 0, 1, raw_data(gp_info[:]), nil, &ns.pipeline) != VK_SUCCESS {
+		b.last_error = "vkCreateGraphicsPipelines failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Linear clamp-to-edge sampler for the unified RGBA8 atlas.
+	samp_info := Vk_Sampler_Create_Info{
+		sType        = VK_STYPE_SAMPLER_CREATE_INFO,
+		magFilter    = VK_FILTER_LINEAR,
+		minFilter    = VK_FILTER_LINEAR,
+		mipmapMode   = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+		addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+		addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+		addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+	}
+	if vkCreateSampler(ns.device, &samp_info, nil, &ns.sampler) != VK_SUCCESS {
+		b.last_error = "vkCreateSampler failed"
+		native_destroy(b)
+		return false
+	}
+
+	// Host-coherent SSBO for Gpu_Quad instances.
+	ns.quad_bytes = Vk_Device_Size(b.max_quads * size_of(Gpu_Quad))
+	if !vk_create_buffer_and_mem(
+		ns,
+		ns.quad_bytes,
+		VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+		&ns.quad_buf,
+		&ns.quad_mem,
+		&ns.quad_mapped,
+	) {
+		b.last_error = "failed to allocate quad SSBO"
+		native_destroy(b)
+		return false
+	}
+
+	// Unified RGBA8 atlas staging buffer + device-local sampled image.
+	atlas_bytes := Vk_Device_Size(b.atlas_width * b.atlas_height * 4)
+	if !vk_create_buffer_and_mem(
+		ns,
+		atlas_bytes,
+		VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+		&ns.atlas_staging_buf,
+		&ns.atlas_staging_mem,
+		&ns.atlas_mapped,
+	) {
+		b.last_error = "failed to allocate atlas staging buffer"
+		native_destroy(b)
+		return false
+	}
+	if !vk_create_image_2d(
+		ns,
+		u32(b.atlas_width),
+		u32(b.atlas_height),
+		VK_FORMAT_R8G8B8A8_UNORM,
+		VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+		&ns.atlas_image,
+		&ns.atlas_mem,
+		&ns.atlas_view,
+	) {
+		b.last_error = "failed to allocate atlas image"
+		native_destroy(b)
+		return false
+	}
+
+	// Descriptor pool + set binding quad SSBO and atlas texture.
+	pool_sizes := [2]Vk_Descriptor_Pool_Size{
+		{type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount = 1},
+		{type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptorCount = 1},
+	}
+	dp_info := Vk_Descriptor_Pool_Create_Info{
+		sType         = VK_STYPE_DESCRIPTOR_POOL_CREATE_INFO,
+		maxSets       = 1,
+		poolSizeCount = 2,
+		pPoolSizes    = raw_data(pool_sizes[:]),
+	}
+	if vkCreateDescriptorPool(ns.device, &dp_info, nil, &ns.desc_pool) != VK_SUCCESS {
+		b.last_error = "vkCreateDescriptorPool failed"
+		native_destroy(b)
+		return false
+	}
+	ds_alloc := Vk_Descriptor_Set_Allocate_Info{
+		sType              = VK_STYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+		descriptorPool     = ns.desc_pool,
+		descriptorSetCount = 1,
+		pSetLayouts        = raw_data(set_layouts[:]),
+	}
+	if vkAllocateDescriptorSets(ns.device, &ds_alloc, &ns.desc_set) != VK_SUCCESS {
+		b.last_error = "vkAllocateDescriptorSets failed"
+		native_destroy(b)
+		return false
+	}
+
+	buf_info := [1]Vk_Descriptor_Buffer_Info{{
+		buffer = ns.quad_buf,
+		offset = 0,
+		range  = VK_WHOLE_SIZE,
+	}}
+	img_info := [1]Vk_Descriptor_Image_Info{{
+		sampler     = ns.sampler,
+		imageView   = ns.atlas_view,
+		imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+	}}
+	writes := [2]Vk_Write_Descriptor_Set{
+		{
+			sType           = VK_STYPE_WRITE_DESCRIPTOR_SET,
+			dstSet          = ns.desc_set,
+			dstBinding      = 0,
+			descriptorCount = 1,
+			descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+			pBufferInfo     = raw_data(buf_info[:]),
+		},
+		{
+			sType           = VK_STYPE_WRITE_DESCRIPTOR_SET,
+			dstSet          = ns.desc_set,
+			dstBinding      = 1,
+			descriptorCount = 1,
+			descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			pImageInfo      = raw_data(img_info[:]),
+		},
+	}
+	vkUpdateDescriptorSets(ns.device, 2, raw_data(writes[:]), 0, nil)
+
+	// Offscreen target + readback buffer (or swapchain when presenting to a window).
+	if ns.surface != 0 {
+		if !vk_create_swapchain(ns, b.width, b.height) {
+			b.last_error = "vkCreateSwapchainKHR failed"
+			native_destroy(b)
+			return false
+		}
+	} else {
+		if !vk_create_target_resources(ns, b.width, b.height) {
+			b.last_error = "failed to create offscreen Vulkan target"
+			native_destroy(b)
+			return false
+		}
+	}
+
+	return true
+}
+
+@(private)
+native_destroy :: proc "contextless" (b: ^Backend) {
+	ns := &b.native
+	if ns.device != nil {
+		_ = vkDeviceWaitIdle(ns.device)
+		vk_destroy_target_resources(ns)
+
+		if ns.sem_acquire != 0 do vkDestroySemaphore(ns.device, ns.sem_acquire, nil)
+		if ns.sem_render != 0 do vkDestroySemaphore(ns.device, ns.sem_render, nil)
+		for i in 0 ..< int(ns.swap_count) {
+			if ns.swap_fbs[i] != 0 do vkDestroyFramebuffer(ns.device, ns.swap_fbs[i], nil)
+			if ns.swap_views[i] != 0 do vkDestroyImageView(ns.device, ns.swap_views[i], nil)
+		}
+		if ns.swapchain != 0 do vkDestroySwapchainKHR(ns.device, ns.swapchain, nil)
+
+		if ns.atlas_view != 0 do vkDestroyImageView(ns.device, ns.atlas_view, nil)
+		if ns.atlas_image != 0 do vkDestroyImage(ns.device, ns.atlas_image, nil)
+		if ns.atlas_mem != 0 do vkFreeMemory(ns.device, ns.atlas_mem, nil)
+		if ns.atlas_mapped != nil && ns.atlas_staging_mem != 0 do vkUnmapMemory(ns.device, ns.atlas_staging_mem)
+		if ns.atlas_staging_buf != 0 do vkDestroyBuffer(ns.device, ns.atlas_staging_buf, nil)
+		if ns.atlas_staging_mem != 0 do vkFreeMemory(ns.device, ns.atlas_staging_mem, nil)
+
+		if ns.quad_mapped != nil && ns.quad_mem != 0 do vkUnmapMemory(ns.device, ns.quad_mem)
+		if ns.quad_buf != 0 do vkDestroyBuffer(ns.device, ns.quad_buf, nil)
+		if ns.quad_mem != 0 do vkFreeMemory(ns.device, ns.quad_mem, nil)
+
+		if ns.sampler != 0 do vkDestroySampler(ns.device, ns.sampler, nil)
+		if ns.desc_pool != 0 do vkDestroyDescriptorPool(ns.device, ns.desc_pool, nil)
+		if ns.pipeline != 0 do vkDestroyPipeline(ns.device, ns.pipeline, nil)
+		if ns.render_pass != 0 do vkDestroyRenderPass(ns.device, ns.render_pass, nil)
+		if ns.pipe_layout != 0 do vkDestroyPipelineLayout(ns.device, ns.pipe_layout, nil)
+		if ns.dsl != 0 do vkDestroyDescriptorSetLayout(ns.device, ns.dsl, nil)
+		if ns.fs_mod != 0 do vkDestroyShaderModule(ns.device, ns.fs_mod, nil)
+		if ns.vs_mod != 0 do vkDestroyShaderModule(ns.device, ns.vs_mod, nil)
+		if ns.fence != 0 do vkDestroyFence(ns.device, ns.fence, nil)
+		if ns.cmd_pool != 0 do vkDestroyCommandPool(ns.device, ns.cmd_pool, nil)
+		vkDestroyDevice(ns.device, nil)
+	}
+	if ns.instance != nil {
+		if ns.surface != 0 do vkDestroySurfaceKHR(ns.instance, ns.surface, nil)
+		vkDestroyInstance(ns.instance, nil)
+	}
+	b.native = Native_State{}
+}
+
+@(private)
+native_resize :: proc "contextless" (b: ^Backend, width: int, height: int) -> bool {
+	ns := &b.native
+	if ns.device == nil do return false
+	_ = vkDeviceWaitIdle(ns.device)
+	if ns.surface != 0 {
+		for i in 0 ..< int(ns.swap_count) {
+			if ns.swap_fbs[i] != 0 do vkDestroyFramebuffer(ns.device, ns.swap_fbs[i], nil)
+			if ns.swap_views[i] != 0 do vkDestroyImageView(ns.device, ns.swap_views[i], nil)
+			ns.swap_fbs[i] = 0
+			ns.swap_views[i] = 0
+		}
+		if ns.swapchain != 0 {
+			vkDestroySwapchainKHR(ns.device, ns.swapchain, nil)
+			ns.swapchain = 0
+		}
+		if ns.sem_acquire != 0 {
+			vkDestroySemaphore(ns.device, ns.sem_acquire, nil)
+			ns.sem_acquire = 0
+		}
+		if ns.sem_render != 0 {
+			vkDestroySemaphore(ns.device, ns.sem_render, nil)
+			ns.sem_render = 0
+		}
+		ns.swap_count = 0
+		ns.has_acquired = false
+		return vk_create_swapchain(ns, width, height)
+	}
+	vk_destroy_target_resources(ns)
+	return vk_create_target_resources(ns, width, height)
+}
+
+@(private)
+native_render :: proc "contextless" (
+	b:           ^Backend,
+	clear_color: base.Color,
+	quad_count:  int,
+	list:        ^render.Draw_List,
+	fs:          ^font.Font_System,
+) -> bool {
+	_ = list
+	_ = fs
+	ns := &b.native
+	if ns.device == nil do return false
+
+	fences := [1]Vk_Fence{ns.fence}
+	if vkWaitForFences(ns.device, 1, raw_data(fences[:]), VK_TRUE, VK_FENCE_TIMEOUT_NS) != VK_SUCCESS {
+		b.last_error = "vkWaitForFences failed"
+		return false
+	}
+	if vkResetFences(ns.device, 1, raw_data(fences[:])) != VK_SUCCESS {
+		b.last_error = "vkResetFences failed"
+		return false
+	}
+	if vkResetCommandBuffer(ns.cmd_buf, 0) != VK_SUCCESS {
+		b.last_error = "vkResetCommandBuffer failed"
+		return false
+	}
+
+	// Acquire swapchain image when rendering to an X11/Wayland window.
+	active_fb := ns.framebuffer
+	if ns.swapchain != 0 {
+		idx := u32(0)
+		ar := vkAcquireNextImageKHR(ns.device, ns.swapchain, VK_FENCE_TIMEOUT_NS, ns.sem_acquire, 0, &idx)
+		if ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR {
+			b.last_error = "vkAcquireNextImageKHR failed"
+			return false
+		}
+		ns.swap_index = idx
+		ns.has_acquired = true
+		active_fb = ns.swap_fbs[idx]
+	}
+
+	// Upload Gpu_Quad array into persistently mapped host-coherent SSBO.
+	if quad_count > 0 {
+		nbytes := quad_count * size_of(Gpu_Quad)
+		src_bytes := ([^]u8)(raw_data(b.quads))[:nbytes]
+		_ = memory.bytes_copy(ns.quad_mapped[:nbytes], src_bytes)
+	}
+
+	begin_info := Vk_Command_Buffer_Begin_Info{
+		sType = VK_STYPE_COMMAND_BUFFER_BEGIN_INFO,
+		flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+	}
+	if vkBeginCommandBuffer(ns.cmd_buf, &begin_info) != VK_SUCCESS {
+		b.last_error = "vkBeginCommandBuffer failed"
+		return false
+	}
+
+	// Upload dirty atlas rows (or initialize layout on first frame).
+	if b.atlas_dirty_h > 0 || !ns.atlas_initialized {
+		upload_h := b.atlas_dirty_h if b.atlas_dirty_h > 0 else 1
+		upload_bytes := b.atlas_width * upload_h * 4
+		_ = memory.bytes_copy(ns.atlas_mapped[:upload_bytes], b.atlas_rgba[:upload_bytes])
+
+		old_layout := VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL if ns.atlas_initialized else VK_IMAGE_LAYOUT_UNDEFINED
+		src_stage := VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT if ns.atlas_initialized else VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT
+		src_access := VK_ACCESS_SHADER_READ_BIT if ns.atlas_initialized else Vk_Flags(0)
+
+		to_dst := [1]Vk_Image_Memory_Barrier{{
+			sType               = VK_STYPE_IMAGE_MEMORY_BARRIER,
+			srcAccessMask       = src_access,
+			dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT,
+			oldLayout           = old_layout,
+			newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			image               = ns.atlas_image,
+			subresourceRange    = Vk_Image_Subresource_Range{
+				aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+				levelCount = 1,
+				layerCount = 1,
+			},
+		}}
+		vkCmdPipelineBarrier(ns.cmd_buf, src_stage, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nil, 0, nil, 1, raw_data(to_dst[:]))
+
+		region := [1]Vk_Buffer_Image_Copy{{
+			bufferOffset     = 0,
+			bufferRowLength  = u32(b.atlas_width),
+			bufferImageHeight = u32(upload_h),
+			imageSubresource = Vk_Image_Subresource_Layers{
+				aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+				layerCount = 1,
+			},
+			imageExtent = Vk_Extent_3D{width = u32(b.atlas_width), height = u32(upload_h), depth = 1},
+		}}
+		vkCmdCopyBufferToImage(ns.cmd_buf, ns.atlas_staging_buf, ns.atlas_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, raw_data(region[:]))
+
+		to_read := [1]Vk_Image_Memory_Barrier{{
+			sType               = VK_STYPE_IMAGE_MEMORY_BARRIER,
+			srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT,
+			dstAccessMask       = VK_ACCESS_SHADER_READ_BIT,
+			oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			image               = ns.atlas_image,
+			subresourceRange    = Vk_Image_Subresource_Range{
+				aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+				levelCount = 1,
+				layerCount = 1,
+			},
+		}}
+		vkCmdPipelineBarrier(ns.cmd_buf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nil, 0, nil, 1, raw_data(to_read[:]))
+		ns.atlas_initialized = true
+	}
+
+	// Render pass: clear target and draw all Gpu_Quad instances in one draw call.
+	clear_val := [1][4]f32{{
+		f32(clear_color.r) / 255.0,
+		f32(clear_color.g) / 255.0,
+		f32(clear_color.b) / 255.0,
+		1.0,
+	}}
+	rp_begin := Vk_Render_Pass_Begin_Info{
+		sType           = VK_STYPE_RENDER_PASS_BEGIN_INFO,
+		renderPass      = ns.render_pass,
+		framebuffer     = active_fb,
+		renderArea      = Vk_Rect_2D{
+			offset = Vk_Offset_2D{x = 0, y = 0},
+			extent = Vk_Extent_2D{width = u32(b.width), height = u32(b.height)},
+		},
+		clearValueCount = 1,
+		pClearValues    = raw_data(clear_val[:]),
+	}
+	vkCmdBeginRenderPass(ns.cmd_buf, &rp_begin, VK_SUBPASS_CONTENTS_INLINE)
+
+	if quad_count > 0 {
+		vkCmdBindPipeline(ns.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, ns.pipeline)
+		sets := [1]Vk_Descriptor_Set{ns.desc_set}
+		vkCmdBindDescriptorSets(ns.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, ns.pipe_layout, 0, 1, raw_data(sets[:]), 0, nil)
+		vp_pc := [2]f32{f32(b.width), f32(b.height)}
+		vkCmdPushConstants(ns.cmd_buf, ns.pipe_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 8, &vp_pc[0])
+		vp := [1]Vk_Viewport{{
+			x        = 0.0,
+			y        = 0.0,
+			width    = f32(b.width),
+			height   = f32(b.height),
+			minDepth = 0.0,
+			maxDepth = 1.0,
+		}}
+		sc := [1]Vk_Rect_2D{{
+			offset = Vk_Offset_2D{x = 0, y = 0},
+			extent = Vk_Extent_2D{width = u32(b.width), height = u32(b.height)},
+		}}
+		vkCmdSetViewport(ns.cmd_buf, 0, 1, raw_data(vp[:]))
+		vkCmdSetScissor(ns.cmd_buf, 0, 1, raw_data(sc[:]))
+		vkCmdDraw(ns.cmd_buf, 6, u32(quad_count), 0, 0)
+	}
+
+	vkCmdEndRenderPass(ns.cmd_buf)
+
+	// In offscreen mode, copy B8G8R8A8_UNORM target into host-coherent readback buffer.
+	if ns.swapchain == 0 {
+		rb_region := [1]Vk_Buffer_Image_Copy{{
+			bufferOffset      = 0,
+			bufferRowLength   = u32(b.width),
+			bufferImageHeight = u32(b.height),
+			imageSubresource  = Vk_Image_Subresource_Layers{
+				aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+				layerCount = 1,
+			},
+			imageExtent = Vk_Extent_3D{width = u32(b.width), height = u32(b.height), depth = 1},
+		}}
+		vkCmdCopyImageToBuffer(ns.cmd_buf, ns.target_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ns.readback_buf, 1, raw_data(rb_region[:]))
+	}
+
+	if vkEndCommandBuffer(ns.cmd_buf) != VK_SUCCESS {
+		b.last_error = "vkEndCommandBuffer failed"
+		return false
+	}
+
+	cmds := [1]Vk_Command_Buffer{ns.cmd_buf}
+	wait_sems := [1]Vk_Semaphore{ns.sem_acquire}
+	wait_stages := [1]Vk_Flags{VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT}
+	sig_sems := [1]Vk_Semaphore{ns.sem_render}
+
+	submit := [1]Vk_Submit_Info{{
+		sType                = VK_STYPE_SUBMIT_INFO,
+		waitSemaphoreCount   = u32(1) if ns.swapchain != 0 else u32(0),
+		pWaitSemaphores      = raw_data(wait_sems[:]) if ns.swapchain != 0 else nil,
+		pWaitDstStageMask    = raw_data(wait_stages[:]) if ns.swapchain != 0 else nil,
+		commandBufferCount   = 1,
+		pCommandBuffers      = raw_data(cmds[:]),
+		signalSemaphoreCount = u32(1) if ns.swapchain != 0 else u32(0),
+		pSignalSemaphores    = raw_data(sig_sems[:]) if ns.swapchain != 0 else nil,
+	}}
+	if vkQueueSubmit(ns.queue, 1, raw_data(submit[:]), ns.fence) != VK_SUCCESS {
+		b.last_error = "vkQueueSubmit failed"
+		return false
+	}
+	if ns.swapchain == 0 {
+		if vkWaitForFences(ns.device, 1, raw_data(fences[:]), VK_TRUE, VK_FENCE_TIMEOUT_NS) != VK_SUCCESS {
+			b.last_error = "vkWaitForFences(post-submit) failed"
+			return false
+		}
+	}
+	return true
+}
+
+@(private)
+native_readback :: proc "contextless" (b: ^Backend, dst_bgra: []u32) -> bool {
+	ns := &b.native
+	if ns.readback_mapped == nil do return false
+	nbytes := b.width * b.height * 4
+	if Vk_Device_Size(nbytes) > ns.readback_bytes do return false
+	dst_bytes := ([^]u8)(raw_data(dst_bgra))[:nbytes]
+	_ = memory.bytes_copy(dst_bytes, ns.readback_mapped[:nbytes])
+	return true
+}
+
+@(private)
+native_present :: proc "contextless" (b: ^Backend) -> bool {
+	ns := &b.native
+	if ns.swapchain == 0 || !ns.has_acquired do return true
+	wait_sems := [1]Vk_Semaphore{ns.sem_render}
+	scs := [1]Vk_Swapchain_KHR{ns.swapchain}
+	idxs := [1]u32{ns.swap_index}
+	pinfo := Vk_Present_Info_KHR{
+		sType              = VK_STYPE_PRESENT_INFO_KHR,
+		waitSemaphoreCount = 1,
+		pWaitSemaphores    = raw_data(wait_sems[:]),
+		swapchainCount     = 1,
+		pSwapchains        = raw_data(scs[:]),
+		pImageIndices      = raw_data(idxs[:]),
+	}
+	pr := vkQueuePresentKHR(ns.queue, &pinfo)
+	ns.has_acquired = false
+	return pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR
+}

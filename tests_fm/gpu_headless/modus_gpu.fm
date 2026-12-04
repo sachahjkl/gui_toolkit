@@ -1,0 +1,72 @@
+module gt_gpu_modus
+
+// Freestanding Modus `.module` proving `gt:gpu` (`gpu_modus.fm`) compiles with
+// zero OS imports, zero FFI, and renders a `gt:render.Draw_List` directly into
+// a caller-supplied Modus compositor BGRA8 surface slice.
+
+import "formula:memory"
+import "gt:base"
+import gt_font "gt:font"
+import "gt:gpu"
+import "gt:render"
+
+@(export)
+gt_gpu_modus_workspace_bytes :: proc "contextless" () -> i64 {
+	return i64(1024 * 1024)
+}
+
+@(export)
+gt_gpu_modus_present :: proc "contextless" (
+	workspace_ptr: [^]u8,
+	workspace_len: i64,
+	surface_ptr:   [^]u32,
+	width:         i64,
+	height:        i64,
+	stride:        i64,
+) -> i64 {
+	if workspace_ptr == nil || workspace_len < gt_gpu_modus_workspace_bytes() do return -1
+	if surface_ptr == nil || width <= 0 || height <= 0 do return -2
+	row_stride := stride if stride >= width else width
+
+	arena := memory.arena_make(workspace_ptr[:int(workspace_len)])
+
+	fs, ok_fs := memory.arena_allocate(&arena, gt_font.Font_System)
+	atlas, ok_at := memory.arena_allocate_bytes(&arena, 128 * 128, 8)
+	scratch, ok_sc := memory.arena_allocate_bytes(&arena, 4096, 8)
+	cmds, ok_cm := memory.arena_allocate_slice(&arena, render.Draw_Command, 64)
+	txt, ok_tx := memory.arena_allocate_bytes(&arena, 1024, 8)
+	if !ok_fs || !ok_at || !ok_sc || !ok_cm || !ok_tx do return -3
+	if !gt_font.font_init(fs, atlas, 128, 128, scratch) do return -4
+
+	dl: render.Draw_List
+	render.draw_list_init(&dl, cmds, txt)
+	render.draw_rounded_rect(&dl, base.rect(12.0, 12.0, 96.0, 48.0), 8.0, base.color_rgb(80, 160, 240))
+	render.draw_text(&dl, 24.0, 28.0, "MODUS GPU", 14.0, base.color_rgb(255, 255, 255))
+
+	backend, ok_b := memory.arena_allocate(&arena, gpu.Backend)
+	if !ok_b do return -5
+	cfg := gpu.Config{
+		width  = int(width),
+		height = int(height),
+		surface = gpu.Surface_Handles{
+			kind   = .Modus,
+			pixels = surface_ptr[:int(row_stride * height)],
+			stride = int(row_stride),
+		},
+	}
+	if !gpu.backend_init(backend, &arena, cfg) do return -6
+	bg := base.color_rgb(16, 20, 28)
+	if !gpu.backend_render(backend, bg, &dl, fs) do return -7
+	if !gpu.backend_present(backend) do return -8
+	gpu.backend_destroy(backend)
+
+	bg_px := u32(0xFF000000) | (u32(bg.r) << 16) | (u32(bg.g) << 8) | u32(bg.b)
+	drawn := i64(0)
+	for y in 0 ..< int(height) {
+		row := y * int(row_stride)
+		for x in 0 ..< int(width) {
+			if surface_ptr[row + x] != bg_px do drawn += 1
+		}
+	}
+	return drawn
+}

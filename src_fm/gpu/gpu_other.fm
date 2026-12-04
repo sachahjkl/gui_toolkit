@@ -1,0 +1,77 @@
+#+build !linux !windows !modus
+module gpu
+
+// Portable software rasterizer fallback for platforms without Vulkan or D3D12.
+
+import "formula:memory"
+import "gt:base"
+import "gt:font"
+import "gt:render"
+
+@(private)
+NATIVE_USES_GPU_STAGING :: false
+
+Native_State :: struct {
+	fb: render.Framebuffer,
+}
+
+@(private)
+native_init :: proc "contextless" (b: ^Backend, arena: ^memory.Arena, cfg: Config) -> bool {
+	_ = cfg
+	b.kind = .Software
+	backend_set_adapter_name(b, "Software Rasterizer (gt:render)")
+	backing, ok := memory.arena_allocate_slice(arena, u32, b.width * b.height)
+	if !ok {
+		b.last_error = "gpu_other: arena too small for framebuffer"
+		return false
+	}
+	return render.framebuffer_init(&b.native.fb, backing, b.width, b.height)
+}
+
+@(private)
+native_destroy :: proc "contextless" (b: ^Backend) {
+	b.native = Native_State{}
+}
+
+@(private)
+native_resize :: proc "contextless" (b: ^Backend, width: int, height: int) -> bool {
+	if len(b.native.fb.pixels) < width * height {
+		b.last_error = "gpu_other: framebuffer capacity exceeded on resize"
+		return false
+	}
+	return render.framebuffer_init(&b.native.fb, b.native.fb.pixels[:width * height], width, height)
+}
+
+@(private)
+native_render :: proc "contextless" (
+	b:           ^Backend,
+	clear_color: base.Color,
+	quad_count:  int,
+	list:        ^render.Draw_List,
+	fs:          ^font.Font_System,
+) -> bool {
+	_ = quad_count
+	render.framebuffer_clear(&b.native.fb, clear_color)
+	render.rasterize(&b.native.fb, list, fs)
+	count := b.width * b.height
+	ptr := raw_data(b.native.fb.pixels)
+	for i in 0 ..< count {
+		ptr[i] |= 0xFF000000
+	}
+	return true
+}
+
+@(private)
+native_readback :: proc "contextless" (b: ^Backend, dst_bgra: []u32) -> bool {
+	count := b.width * b.height
+	src_bytes := ([^]u8)(raw_data(b.native.fb.pixels))[:count * 4]
+	dst_bytes := ([^]u8)(raw_data(dst_bgra))[:count * 4]
+	_ = memory.bytes_copy(dst_bytes, src_bytes)
+	return true
+}
+
+@(private)
+native_present :: proc "contextless" (b: ^Backend) -> bool {
+	_ = b
+	return true
+}
