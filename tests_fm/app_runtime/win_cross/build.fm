@@ -1,0 +1,43 @@
+module build
+
+// Cross-compilation verification build script for all 10 app_runtime modules
+// targeting Windows x86-64 (`--define TARGET_OS=Windows`).
+
+import "base:compiler"
+import "formula:pe"
+import "formula:windows"
+
+#run build()
+
+build :: proc() {
+	w := compiler.workspace_create()
+	assert(compiler.workspace_compile(w, "entry.fm"))
+
+	k32_extra := [?]string{
+		"GetStdHandle", "CreateFileW", "ReadFile", "WriteFile", "CloseHandle",
+		"SetFilePointerEx", "GetFileSizeEx", "SetEndOfFile", "DeleteFileW",
+		"MoveFileExW", "CreateDirectoryW", "RemoveDirectoryW", "GetFileAttributesW",
+		"FindFirstFileW", "FindNextFileW", "FindClose", "CreateProcessW",
+		"CreatePipe", "PeekNamedPipe", "SetHandleInformation",
+		"GetEnvironmentVariableW", "GetEnvironmentStringsW", "FreeEnvironmentStringsW",
+		"GetCurrentDirectoryW", "GetSystemInfo", "CreateThread",
+		"WaitForSingleObject", "GetExitCodeProcess", "VirtualAlloc", "VirtualFree",
+		"VirtualProtect", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "GlobalFree",
+		"QueryPerformanceCounter", "QueryPerformanceFrequency", "Sleep",
+		"GetCurrentProcessId", "GetCommandLineW", "GetLastError",
+		"GetConsoleMode", "SetConsoleMode", "ExitProcess",
+		"CreateMutexW", "CreateNamedPipeW", "ConnectNamedPipe",
+		"DisconnectNamedPipe", "WaitNamedPipeW", "LocalFree",
+	}
+	shell32_procs := [2]string{"ShellExecuteW", "SHFileOperationW"}
+	advapi32_procs := [1]string{"RegGetValueW"}
+	crypt32_procs := [2]string{"CryptProtectData", "CryptUnprotectData"}
+
+	imports := [4]pe.Import_Library{
+		{library_name = "kernel32.dll", procedures = k32_extra[:]},
+		{library_name = "shell32.dll", procedures = shell32_procs[:]},
+		{library_name = "advapi32.dll", procedures = advapi32_procs[:]},
+		{library_name = "crypt32.dll", procedures = crypt32_procs[:]},
+	}
+	assert(pe.write_windows(w, "main", pe.SUBSYSTEM_WINDOWS_CUI, imports[:], nil, "app_runtime_win_check.exe"))
+}

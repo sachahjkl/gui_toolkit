@@ -1,0 +1,40 @@
+module setup
+
+import "formula:memory"
+import "formula:path"
+
+resolve_os_dir :: proc(
+	arena:   ^memory.Arena,
+	kind:    Dir_Kind,
+	program: string,
+	lookup:  Env_Lookup = nil,
+	user:    rawptr = nil,
+) -> (dir: string, ok: bool) {
+	return resolve_windows_dir(arena, kind, program, lookup, user)
+}
+
+default_user_install_dir :: proc(arena: ^memory.Arena, folder_name: string, lookup: Env_Lookup = nil, user: rawptr = nil) -> (dir: string, ok: bool) {
+	if arena == nil || len(folder_name) == 0 do return "", false
+	local_app, has := lookup_env(arena, "LOCALAPPDATA", lookup, user)
+	if !has || len(local_app) == 0 do return "", false
+	progs, ok1 := path.join(arena, local_app, "Programs")
+	if !ok1 do return "", false
+	return path.join(arena, progs, folder_name)
+}
+
+default_system_install_dir :: proc(arena: ^memory.Arena, vendor_key: string, program: string) -> (dir: string, ok: bool) {
+	if arena == nil || len(program) == 0 do return "", false
+	pf := "C:/Program Files"
+	if len(vendor_key) > 0 {
+		sub, ok1 := path.join(arena, pf, vendor_key)
+		if !ok1 do return "", false
+		return path.join(arena, sub, program)
+	}
+	return path.join(arena, pf, program)
+}
+
+is_nixos :: proc() -> bool { return false }
+in_nix_store :: proc "contextless" (exe_path: string) -> bool {
+	_ = exe_path
+	return false
+}

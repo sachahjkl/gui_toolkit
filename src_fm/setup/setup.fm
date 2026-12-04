@@ -1,0 +1,514 @@
+module setup
+
+// First-run and portable vs installed layout detection, XDG (Linux) and
+// %APPDATA%/%LOCALAPPDATA% (Windows) directory resolution with injectable
+// environment lookup, install facts state machine, install manifests, and
+// desktop entry / shortcut registration helpers. Zero globals.
+
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:fsx"
+
+Layout_Kind :: enum u8 {
+	Portable         = 0,
+	User_Installed   = 1,
+	System_Installed = 2,
+	Nix_Package      = 3,
+}
+
+Dir_Kind :: enum u8 {
+	Config  = 0,
+	Data    = 1,
+	Cache   = 2,
+	State   = 3,
+	Runtime = 4,
+}
+
+Scope :: enum u8 {
+	User   = 0,
+	System = 1,
+}
+
+Install_State :: enum u8 {
+	Not_Installed     = 0,
+	This_Copy         = 1,
+	Repair            = 2,
+	Other_Copy        = 3,
+	Removal_Scheduled = 4,
+	Nix_Package       = 5,
+}
+
+// Optional environment variable lookup callback (nil -> real `os.environment_get`).
+Env_Lookup :: #type proc(user: rawptr, arena: ^memory.Arena, name: string) -> (value: string, found: bool)
+
+User_Dirs :: struct {
+	config:  string,
+	data:    string,
+	cache:   string,
+	state:   string,
+	runtime: string,
+}
+
+Install_Part :: enum u8 {
+	Executable       = 0,
+	Manifest         = 1,
+	Start_Launcher   = 2,
+	Desktop_Shortcut = 3,
+	System_Record    = 4,
+	Autostart        = 5,
+	On_Path          = 6,
+}
+Install_Parts :: bit_set[Install_Part]
+
+Entry_Flag :: enum u8 {
+	Terminal   = 0,
+	No_Display = 1,
+}
+Entry_Flags :: bit_set[Entry_Flag]
+
+Facts :: struct {
+	state:      Install_State,
+	dir:        string,
+	exe:        string,
+	running:    string,
+	running_it: bool,
+	parts:      Install_Parts,
+	missing:    int,
+	version:    string,
+	nixos:      bool,
+	from_nix:   bool,
+	scope:      Scope,
+}
+
+Desktop_Entry_Spec :: struct {
+	name:         string,
+	generic_name: string,
+	comment:      string,
+	exec_path:    string,
+	exec_args:    string,
+	icon:         string,
+	categories:   string,
+	keywords:     string,
+	mime_types:   string,
+	wm_class:     string,
+	entry_marker: string,
+	flags:        Entry_Flags,
+}
+
+@(private)
+lookup_env :: proc(arena: ^memory.Arena, name: string, lookup: Env_Lookup, user: rawptr) -> (value: string, found: bool) {
+	if lookup != nil do return lookup(user, arena, name)
+	return os.environment_get(arena, name)
+}
+
+@(private)
+append_program_dir :: proc "contextless" (arena: ^memory.Arena, base_dir: string, program: string) -> (full: string, ok: bool) {
+	if len(base_dir) == 0 do return "", false
+	if len(program) == 0 do return base_dir, true
+	return path.join(arena, base_dir, program)
+}
+
+// Resolves Linux XDG directories explicitly (callable from any OS for cross-platform tests).
+resolve_xdg_dir :: proc(
+	arena:   ^memory.Arena,
+	kind:    Dir_Kind,
+	program: string,
+	lookup:  Env_Lookup = nil,
+	user:    rawptr = nil,
+) -> (dir: string, ok: bool) {
+	if arena == nil do return "", false
+	env_name := ""
+	fallback_rel := ""
+	switch kind {
+	case .Config:
+		env_name = "XDG_CONFIG_HOME"
+		fallback_rel = ".config"
+	case .Data:
+		env_name = "XDG_DATA_HOME"
+		fallback_rel = ".local/share"
+	case .Cache:
+		env_name = "XDG_CACHE_HOME"
+		fallback_rel = ".cache"
+	case .State:
+		env_name = "XDG_STATE_HOME"
+		fallback_rel = ".local/state"
+	case .Runtime:
+		env_name = "XDG_RUNTIME_DIR"
+		fallback_rel = ""
+	}
+
+	if v, has := lookup_env(arena, env_name, lookup, user); has && len(v) > 0 {
+		return append_program_dir(arena, v, program)
+	}
+	if kind == .Runtime {
+		return append_program_dir(arena, "/tmp", program)
+	}
+	home, has_home := lookup_env(arena, "HOME", lookup, user)
+	if !has_home || len(home) == 0 do return "", false
+	sub, s_ok := path.join(arena, home, fallback_rel)
+	if !s_ok do return "", false
+	return append_program_dir(arena, sub, program)
+}
+
+// Resolves Windows `%APPDATA%` / `%LOCALAPPDATA%` directories explicitly (callable from any OS for tests).
+resolve_windows_dir :: proc(
+	arena:   ^memory.Arena,
+	kind:    Dir_Kind,
+	program: string,
+	lookup:  Env_Lookup = nil,
+	user:    rawptr = nil,
+) -> (dir: string, ok: bool) {
+	if arena == nil do return "", false
+	primary := "APPDATA"
+	suffix := ""
+	switch kind {
+	case .Config:
+		primary = "APPDATA"
+	case .Data:
+		primary = "LOCALAPPDATA"
+	case .Cache:
+		primary = "LOCALAPPDATA"
+		suffix = "Cache"
+	case .State:
+		primary = "LOCALAPPDATA"
+		suffix = "State"
+	case .Runtime:
+		primary = "LOCALAPPDATA"
+		suffix = "Temp"
+	}
+
+	base_dir, has := lookup_env(arena, primary, lookup, user)
+	if !has || len(base_dir) == 0 {
+		if profile, has_p := lookup_env(arena, "USERPROFILE", lookup, user); has_p && len(profile) > 0 {
+			rel := "AppData/Roaming" if primary == "APPDATA" else "AppData/Local"
+			if joined, j_ok := path.join(arena, profile, rel); j_ok {
+				base_dir = joined
+			}
+		}
+	}
+	if len(base_dir) == 0 do return "", false
+	prog_dir, p_ok := append_program_dir(arena, base_dir, program)
+	if !p_ok do return "", false
+	if len(suffix) == 0 do return prog_dir, true
+	return path.join(arena, prog_dir, suffix)
+}
+
+// Resolves `kind` for `program` using the current target OS conventions.
+resolve_user_dir :: proc(
+	arena:   ^memory.Arena,
+	kind:    Dir_Kind,
+	program: string,
+	lookup:  Env_Lookup = nil,
+	user:    rawptr = nil,
+) -> (dir: string, ok: bool) {
+	return resolve_os_dir(arena, kind, program, lookup, user)
+}
+
+resolve_all_dirs :: proc(
+	arena:   ^memory.Arena,
+	program: string,
+	lookup:  Env_Lookup = nil,
+	user:    rawptr = nil,
+) -> (dirs: User_Dirs, ok: bool) {
+	if arena == nil do return User_Dirs{}, false
+	c, ok_c := resolve_user_dir(arena, .Config, program, lookup, user)
+	d, ok_d := resolve_user_dir(arena, .Data, program, lookup, user)
+	ca, ok_ca := resolve_user_dir(arena, .Cache, program, lookup, user)
+	st, ok_st := resolve_user_dir(arena, .State, program, lookup, user)
+	rt, ok_rt := resolve_user_dir(arena, .Runtime, program, lookup, user)
+	dirs = User_Dirs{config = c, data = d, cache = ca, state = st, runtime = rt}
+	return dirs, ok_c && ok_d && ok_ca && ok_st && ok_rt
+}
+
+// ============================================================================
+// Portable vs Installed Layout & First-Run Detection
+// ============================================================================
+
+@(private)
+path_is_under :: proc "contextless" (child: string, prefix: string) -> bool {
+	if len(prefix) == 0 || len(child) < len(prefix) do return false
+	for i in 0 ..< len(prefix) {
+		a := child[i]
+		b := prefix[i]
+		if a == '\\' do a = '/'
+		if b == '\\' do b = '/'
+		if a != b do return false
+	}
+	if len(child) == len(prefix) do return true
+	sep := child[len(prefix)]
+	return sep == '/' || sep == '\\'
+}
+
+// Detects whether `exe_path` is running from the Nix store, a portable folder
+// (containing a sibling `portable_marker` file), a user install directory, or a
+// system install directory.
+detect_layout :: proc(
+	exe_path:           string,
+	portable_marker:    string = ".portable",
+	user_install_dir:   string = "",
+	system_install_dir: string = "",
+) -> Layout_Kind {
+	if strings.has_prefix(exe_path, "/nix/store/") do return .Nix_Package
+	exe_dir := path.parent(exe_path)
+	if len(exe_dir) > 0 && len(portable_marker) > 0 {
+		buf: [1024]u8
+		arena := memory.arena_make(buf[:])
+		if marker_path, ok := path.join(&arena, exe_dir, portable_marker); ok {
+			if os.path_exists(marker_path) do return .Portable
+		}
+	}
+	if len(system_install_dir) > 0 && path_is_under(exe_path, system_install_dir) {
+		return .System_Installed
+	}
+	if len(user_install_dir) > 0 && path_is_under(exe_path, user_install_dir) {
+		return .User_Installed
+	}
+	return .Portable
+}
+
+// Returns true when `config_dir` does not yet contain `sentinel_name`.
+is_first_run :: proc(config_dir: string, sentinel_name: string = ".initialized") -> bool {
+	if len(config_dir) == 0 || len(sentinel_name) == 0 do return true
+	buf: [1024]u8
+	arena := memory.arena_make(buf[:])
+	p, ok := path.join(&arena, config_dir, sentinel_name)
+	if !ok do return true
+	return !os.path_exists(p)
+}
+
+// Creates `config_dir` and writes `sentinel_name` atomically to record first-run completion.
+mark_initialized :: proc(config_dir: string, sentinel_name: string = ".initialized", version: string = "") -> bool {
+	if len(config_dir) == 0 || len(sentinel_name) == 0 do return false
+	_ = os.make_directory_all(config_dir)
+	buf: [1024]u8
+	arena := memory.arena_make(buf[:])
+	p, ok := path.join(&arena, config_dir, sentinel_name)
+	if !ok do return false
+	body := version if len(version) > 0 else "initialized\n"
+	return fsx.write_file_atomic(p, transmute([]u8)body)
+}
+
+// ============================================================================
+// Install State Classification (parity with Odin `setup.state_of` & `leftover`)
+// ============================================================================
+
+leftover :: proc "contextless" (f: Facts) -> bool {
+	if .Executable in f.parts do return false
+	return (f.parts & {.Start_Launcher, .Desktop_Shortcut, .System_Record, .Manifest}) != {}
+}
+
+state_of :: proc "contextless" (f: Facts) -> Install_State {
+	has_exe := .Executable in f.parts
+	if !has_exe && f.from_nix do return .Nix_Package
+	if !has_exe do return .Repair if leftover(f) else .Not_Installed
+	if !(.Manifest in f.parts) do return .Repair
+	if !f.running_it do return .Other_Copy
+	if (.Start_Launcher in f.parts) && (.System_Record in f.parts) && f.missing == 0 do return .This_Copy
+	return .Repair
+}
+
+// ============================================================================
+// Desktop Entry & Install Manifest Helpers
+// ============================================================================
+
+@(private)
+append_escaped_entry_val :: proc "contextless" (b: ^strings.String_Builder, s: string) -> bool {
+	for c in transmute([]u8)s {
+		switch c {
+		case '\\': if !strings.builder_append_string(b, `\\`) do return false
+		case '\n': if !strings.builder_append_string(b, `\n`) do return false
+		case '\t': if !strings.builder_append_string(b, `\t`) do return false
+		case '\r': if !strings.builder_append_string(b, `\r`) do return false
+		case:      if !strings.builder_append_byte(b, c) do return false
+		}
+	}
+	return true
+}
+
+@(private)
+append_quoted_exec :: proc "contextless" (b: ^strings.String_Builder, arg: string) -> bool {
+	needs_quote := len(arg) == 0
+	if !needs_quote {
+		for c in transmute([]u8)arg {
+			switch c {
+			case ' ', '\t', '\n', '"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`':
+				needs_quote = true
+			}
+		}
+	}
+	if needs_quote && !strings.builder_append_byte(b, '"') do return false
+	for c in transmute([]u8)arg {
+		if c == '%' {
+			if !strings.builder_append_string(b, "%%") do return false
+		} else if needs_quote && (c == '"' || c == '`' || c == '$' || c == '\\') {
+			if !strings.builder_append_byte(b, '\\') || !strings.builder_append_byte(b, c) do return false
+		} else {
+			if !strings.builder_append_byte(b, c) do return false
+		}
+	}
+	if needs_quote && !strings.builder_append_byte(b, '"') do return false
+	return true
+}
+
+// Formats a freedesktop.org `.desktop` entry file according to the Desktop Entry Specification.
+format_desktop_entry :: proc "contextless" (arena: ^memory.Arena, spec: Desktop_Entry_Spec) -> (content: string, ok: bool) {
+	if arena == nil || len(spec.name) == 0 || len(spec.exec_path) == 0 do return "", false
+	b := strings.builder_make(arena)
+	if !strings.builder_append_string(&b, "[Desktop Entry]\nType=Application\n") do return "", false
+	if !strings.builder_append_string(&b, "Name=") || !append_escaped_entry_val(&b, spec.name) || !strings.builder_append_byte(&b, '\n') do return "", false
+	if len(spec.generic_name) > 0 {
+		if !strings.builder_append_string(&b, "GenericName=") || !append_escaped_entry_val(&b, spec.generic_name) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if len(spec.comment) > 0 {
+		if !strings.builder_append_string(&b, "Comment=") || !append_escaped_entry_val(&b, spec.comment) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if !strings.builder_append_string(&b, "Exec=") || !append_quoted_exec(&b, spec.exec_path) do return "", false
+	if len(spec.exec_args) > 0 {
+		if !strings.builder_append_byte(&b, ' ') || !strings.builder_append_string(&b, spec.exec_args) do return "", false
+	}
+	if !strings.builder_append_byte(&b, '\n') do return "", false
+	if len(spec.icon) > 0 {
+		if !strings.builder_append_string(&b, "Icon=") || !append_escaped_entry_val(&b, spec.icon) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if len(spec.categories) > 0 {
+		if !strings.builder_append_string(&b, "Categories=") || !strings.builder_append_string(&b, spec.categories) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if len(spec.keywords) > 0 {
+		if !strings.builder_append_string(&b, "Keywords=") || !strings.builder_append_string(&b, spec.keywords) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if len(spec.mime_types) > 0 {
+		if !strings.builder_append_string(&b, "MimeType=") || !strings.builder_append_string(&b, spec.mime_types) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if len(spec.wm_class) > 0 {
+		if !strings.builder_append_string(&b, "StartupWMClass=") || !strings.builder_append_string(&b, spec.wm_class) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if !strings.builder_append_string(&b, "Terminal=true\n" if (.Terminal in spec.flags) else "Terminal=false\n") do return "", false
+	if .No_Display in spec.flags {
+		if !strings.builder_append_string(&b, "NoDisplay=true\n") do return "", false
+	}
+	if len(spec.entry_marker) > 0 {
+		if !strings.builder_append_string(&b, spec.entry_marker) || !strings.builder_append_string(&b, "=true\n") do return "", false
+	}
+	return strings.builder_to_string(&b), true
+}
+
+// Reads a key's raw value inside `[Desktop Entry]` (ignoring comments and other groups).
+parse_desktop_entry_value :: proc "contextless" (text: string, key: string) -> (value: string, found: bool) {
+	if len(key) == 0 do return "", false
+	raw := transmute([]u8)text
+	pos := 0
+	in_group := false
+	for pos < len(raw) {
+		end := pos
+		for end < len(raw) && raw[end] != '\n' { end += 1 }
+		line_end := end
+		if line_end > pos && raw[line_end - 1] == '\r' do line_end -= 1
+		line := strings.trim_space(transmute(string)(raw[pos:line_end]))
+		pos = end + 1
+		if len(line) == 0 || line[0] == '#' do continue
+		if line[0] == '[' {
+			in_group = (line == "[Desktop Entry]")
+			continue
+		}
+		if !in_group do continue
+		eq := -1
+		for i in 0 ..< len(line) {
+			if line[i] == '=' { eq = i; break }
+		}
+		if eq <= 0 do continue
+		k := strings.trim_space(line[:eq])
+		if k == key {
+			return strings.trim_space(line[eq + 1:]), true
+		}
+	}
+	return "", false
+}
+
+// Writes `<applications_dir>/<slug>.desktop` atomically.
+write_desktop_entry :: proc(applications_dir: string, slug: string, spec: Desktop_Entry_Spec) -> bool {
+	if len(applications_dir) == 0 || len(slug) == 0 do return false
+	_ = os.make_directory_all(applications_dir)
+	buf: [8192]u8
+	arena := memory.arena_make(buf[:])
+	content, ok_f := format_desktop_entry(&arena, spec)
+	if !ok_f do return false
+	nb := strings.builder_make(&arena)
+	if !strings.builder_append_string(&nb, slug) || !strings.builder_append_string(&nb, ".desktop") do return false
+	full, ok_p := path.join(&arena, applications_dir, strings.builder_to_string(&nb))
+	if !ok_p do return false
+	return fsx.write_file_atomic(full, transmute([]u8)content)
+}
+
+// Removes `<applications_dir>/<slug>.desktop` ONLY if it carries `entry_marker` (protects foreign entries).
+remove_desktop_entry :: proc(applications_dir: string, slug: string, entry_marker: string) -> bool {
+	if len(applications_dir) == 0 || len(slug) == 0 || len(entry_marker) == 0 do return false
+	buf: [8192]u8
+	arena := memory.arena_make(buf[:])
+	nb := strings.builder_make(&arena)
+	if !strings.builder_append_string(&nb, slug) || !strings.builder_append_string(&nb, ".desktop") do return false
+	full, ok_p := path.join(&arena, applications_dir, strings.builder_to_string(&nb))
+	if !ok_p do return false
+	if !os.path_exists(full) do return true
+	data, r_ok := os.read_entire_file(&arena, full)
+	if !r_ok do return false
+	_, marked := parse_desktop_entry_value(transmute(string)data, entry_marker)
+	if !marked do return false
+	return os.remove_file(full)
+}
+
+// Writes an install manifest recording the installed version and relative file list.
+write_install_manifest :: proc(install_dir: string, manifest_name: string, header: string, version: string, files: []string) -> bool {
+	if len(install_dir) == 0 || len(manifest_name) == 0 do return false
+	_ = os.make_directory_all(install_dir)
+	buf: [16384]u8
+	arena := memory.arena_make(buf[:])
+	b := strings.builder_make(&arena)
+	if len(header) > 0 {
+		if !strings.builder_append_string(&b, header) || !strings.builder_append_byte(&b, '\n') do return false
+	}
+	if !strings.builder_append_string(&b, "version=") || !strings.builder_append_string(&b, version) || !strings.builder_append_byte(&b, '\n') do return false
+	for f in files {
+		if len(f) == 0 do continue
+		if !strings.builder_append_string(&b, "file=") || !strings.builder_append_string(&b, f) || !strings.builder_append_byte(&b, '\n') do return false
+	}
+	full, ok_p := path.join(&arena, install_dir, manifest_name)
+	if !ok_p do return false
+	return fsx.write_file_atomic(full, transmute([]u8)strings.builder_to_string(&b))
+}
+
+// Reads an install manifest written by `write_install_manifest`.
+read_install_manifest :: proc(arena: ^memory.Arena, manifest_path: string) -> (version: string, files: []string, ok: bool) {
+	if arena == nil || len(manifest_path) == 0 do return "", nil, false
+	data, r_ok := os.read_entire_file(arena, manifest_path)
+	if !r_ok do return "", nil, false
+	// First pass: count files.
+	raw := data
+	file_count := 0
+	pos := 0
+	for pos < len(raw) {
+		end := pos
+		for end < len(raw) && raw[end] != '\n' { end += 1 }
+		line := strings.trim_space(transmute(string)(raw[pos:end]))
+		if strings.has_prefix(line, "file=") do file_count += 1
+		pos = end + 1
+	}
+	out, a_ok := memory.arena_allocate_slice(arena, string, file_count)
+	if !a_ok do return "", nil, false
+	idx := 0
+	pos = 0
+	for pos < len(raw) {
+		end := pos
+		for end < len(raw) && raw[end] != '\n' { end += 1 }
+		line := strings.trim_space(transmute(string)(raw[pos:end]))
+		if strings.has_prefix(line, "version=") {
+			version = line[len("version="):]
+		} else if strings.has_prefix(line, "file=") && idx < len(out) {
+			out[idx] = line[len("file="):]
+			idx += 1
+		}
+		pos = end + 1
+	}
+	return version, out[:idx], true
+}

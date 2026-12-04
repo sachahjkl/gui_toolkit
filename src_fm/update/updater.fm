@@ -1,0 +1,457 @@
+module update
+
+// Layer 2 background updater: non-blocking HTTP release checker and staged
+// binary downloader/placer over `formula:http` + `gt:tasks` + `gt:fsx` + `formula:os`.
+// Zero globals: all state lives inside caller-owned `Updater`.
+
+import "formula:http"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:sync"
+import "gt:fsx"
+import "gt:tasks"
+
+MAX_CHANNELS   :: 8
+MAX_URL_LEN    :: 512
+MAX_RESULT_LEN :: 256
+MAX_VER_LEN    :: 32
+MAX_FILE_LEN   :: 128
+
+Updater_Flag :: enum u8 {
+	Require_Signature = 0,
+	Elevated          = 1,
+	Administered      = 2,
+}
+Updater_Flags :: bit_set[Updater_Flag]
+
+Job_Outcome :: enum u8 {
+	Pending          = 0,
+	Update_Available = 1,
+	Up_To_Date       = 2,
+	Installed        = 3,
+	Failed           = 4,
+}
+
+Updater_Options :: struct {
+	product:       Product,
+	folder:        string,
+	channels:      [MAX_CHANNELS]Channel,
+	channel_count: int,
+	channel:       string,
+	current:       string,
+	exe_path:      string,
+	platform:      string, // "": defaults to CURRENT_PLATFORM
+	flags:         Updater_Flags,
+}
+
+Updater :: struct {
+	lock:        sync.Spin_Lock,
+	options:     Updater_Options,
+	phase:       Phase,
+	auto:        Auto_Mode,
+	serial:      Status_Serial,
+	failed:      bool,
+	asked:       bool,
+	install:     bool,
+	received:    i64,
+	total_size:  i64,
+	version_buf: [MAX_VER_LEN]u8,
+	version_len: int,
+	file_buf:    [MAX_FILE_LEN]u8,
+	file_len:    int,
+	sha_buf:     [64]u8,
+	sha_len:     int,
+	result_buf:  [MAX_RESULT_LEN]u8,
+	result_len:  int,
+	channel_buf: [64]u8,
+	channel_len: int,
+}
+
+@(private)
+copy_buf_u :: proc "contextless" (dst: []u8, s: string) -> int {
+	raw := transmute([]u8)s
+	n := len(raw)
+	if n > len(dst) do n = len(dst)
+	if n > 0 do _ = memory.bytes_copy(dst[:n], raw[:n])
+	return n
+}
+
+updater_init :: proc "contextless" (u: ^Updater, opts: Updater_Options) {
+	if u == nil do return
+	u^ = Updater{options = opts, phase = .Idle}
+	u.channel_len = copy_buf_u(u.channel_buf[:], opts.channel)
+	if .Elevated in opts.flags {
+		u.phase = .Refused
+	} else if strings.has_prefix(opts.exe_path, "/nix/store/") {
+		u.phase = .Managed
+	} else if .Administered in opts.flags {
+		u.phase = .Administered
+	}
+}
+
+updater_set_auto :: proc "contextless" (u: ^Updater, mode: Auto_Mode) {
+	if u == nil do return
+	sync.spin_lock_acquire(&u.lock)
+	u.auto = mode
+	sync.spin_lock_release(&u.lock)
+}
+
+updater_set_channel :: proc "contextless" (u: ^Updater, channel: string) {
+	if u == nil do return
+	sync.spin_lock_acquire(&u.lock)
+	defer sync.spin_lock_release(&u.lock)
+	cur := transmute(string)(u.channel_buf[:u.channel_len])
+	if cur == channel do return
+	u.channel_len = copy_buf_u(u.channel_buf[:], channel)
+	if u.phase == .Available {
+		u.phase = .Idle
+		u.version_len = 0
+		u.file_len = 0
+		u.sha_len = 0
+		u.result_len = 0
+		u.failed = false
+		u.serial = Status_Serial(u64(u.serial) + 1)
+	}
+}
+
+updater_folder :: proc "contextless" (u: ^Updater) -> string {
+	if u == nil do return ""
+	if len(u.options.folder) > 0 do return u.options.folder
+	ch := transmute(string)(u.channel_buf[:u.channel_len])
+	for i in 0 ..< u.options.channel_count {
+		if i >= MAX_CHANNELS do break
+		if u.options.channels[i].name == ch do return u.options.channels[i].folder
+	}
+	return ""
+}
+
+updater_status :: proc "contextless" (u: ^Updater, ver_out: []u8, res_out: []u8) -> Status {
+	if u == nil do return Status{}
+	sync.spin_lock_acquire(&u.lock)
+	defer sync.spin_lock_release(&u.lock)
+	vn := copy_buf_u(ver_out, transmute(string)(u.version_buf[:u.version_len]))
+	rn := copy_buf_u(res_out, transmute(string)(u.result_buf[:u.result_len]))
+	return Status{
+		phase    = u.phase,
+		version  = transmute(string)(ver_out[:vn]),
+		result   = transmute(string)(res_out[:rn]),
+		failed   = u.failed,
+		asked    = u.asked,
+		install  = u.install,
+		serial   = u.serial,
+		received = u.received,
+		size     = u.total_size,
+	}
+}
+
+place :: proc(exe: string, data: []u8, m: Manifest, elevated: bool = false, platform_override: string = "") -> Error {
+	if elevated do return .Refused
+	if len(exe) == 0 do return .Not_Written
+	if err := check_binary(m, data); err != .None do return err
+	expected_plat := platform_override if len(platform_override) > 0 else CURRENT_PLATFORM
+	if !is_program(data, m.platform) || m.platform != expected_plat do return .Not_A_Program
+
+	path_buf: [1024]u8
+	p_arena := memory.arena_make(path_buf[:])
+	pb := strings.builder_make(&p_arena)
+	if !strings.builder_append_string(&pb, exe) || !strings.builder_append_string(&pb, ".update") {
+		return .Not_Written
+	}
+	next_path := strings.builder_to_string(&pb)
+	if !fsx.write_file_atomic(next_path, data) {
+		_ = os.remove_file(next_path)
+		return .Not_Written
+	}
+
+	verify_mem, ok_m := os.memory_allocate(len(data) + 64)
+	if !ok_m {
+		_ = os.remove_file(next_path)
+		return .Not_Written_Whole
+	}
+	defer _ = os.memory_free(verify_mem)
+	v_arena := memory.arena_make(verify_mem)
+	back, r_ok := os.read_entire_file(&v_arena, next_path)
+	if !r_ok || check_binary(m, back) != .None {
+		_ = os.remove_file(next_path)
+		return .Not_Written_Whole
+	}
+	return swap_in(exe, next_path)
+}
+
+remove_leftovers :: proc(exe: string) {
+	if len(exe) == 0 do return
+	buf: [1024]u8
+	arena := memory.arena_make(buf[:])
+	b1 := strings.builder_make(&arena)
+	if strings.builder_append_string(&b1, exe) && strings.builder_append_string(&b1, ".old") {
+		_ = os.remove_file(strings.builder_to_string(&b1))
+	}
+	b2 := strings.builder_make(&arena)
+	if strings.builder_append_string(&b2, exe) && strings.builder_append_string(&b2, ".update") {
+		_ = os.remove_file(strings.builder_to_string(&b2))
+	}
+}
+
+// ============================================================================
+// Non-Blocking Async Check & Download via `formula:http` + `gt:tasks`
+// ============================================================================
+
+Updater_Op :: enum u8 {
+	Check    = 0,
+	Download = 1,
+}
+
+Updater_Job :: struct {
+	op:      Updater_Op,
+	updater: ^Updater,
+	asked:   bool,
+	outcome: Job_Outcome,
+	err:     Error,
+}
+
+@(private)
+set_result_locked :: proc "contextless" (u: ^Updater, phase: Phase, msg: string, failed: bool, asked: bool, is_install: bool) {
+	u.phase = phase
+	u.result_len = copy_buf_u(u.result_buf[:], msg)
+	u.failed = failed
+	u.asked = asked
+	u.install = is_install
+	u.serial = Status_Serial(u64(u.serial) + 1)
+}
+
+@(private)
+updater_check_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Updater_Job)(user_data)
+		if job == nil || job.updater == nil {
+			res.ok = false
+			return
+		}
+		u := job.updater
+
+		sync.spin_lock_acquire(&u.lock)
+		if u.phase == .Managed || u.phase == .Administered || u.phase == .Refused {
+			u.asked = job.asked
+			u.serial = Status_Serial(u64(u.serial) + 1)
+			sync.spin_lock_release(&u.lock)
+			job.outcome = .Up_To_Date
+			res.ok = true
+			return
+		}
+		u.phase = .Checking
+		u.serial = Status_Serial(u64(u.serial) + 1)
+		opts := u.options
+		ch_copy: [64]u8
+		ch_len := copy_buf_u(ch_copy[:], transmute(string)(u.channel_buf[:u.channel_len]))
+		folder := updater_folder(u)
+		sync.spin_lock_release(&u.lock)
+
+		ch := transmute(string)(ch_copy[:ch_len])
+		plat := opts.platform if len(opts.platform) > 0 else CURRENT_PLATFORM
+		if len(folder) == 0 {
+			sync.spin_lock_acquire(&u.lock)
+			set_result_locked(u, .Idle, error_text(.Network_Failed), true, job.asked, false)
+			sync.spin_lock_release(&u.lock)
+			job.err = .Network_Failed
+			job.outcome = .Failed
+			res.ok = false
+			return
+		}
+
+		scratch, alloc_ok := os.memory_allocate(256 * 1024)
+		if !alloc_ok {
+			job.err = .Network_Failed
+			job.outcome = .Failed
+			res.ok = false
+			return
+		}
+		defer _ = os.memory_free(scratch)
+		arena := memory.arena_make(scratch)
+
+		mname, mn_ok := manifest_name(&arena, plat, ch)
+		if !mn_ok {
+			job.err = .Bad_Manifest
+			job.outcome = .Failed
+			res.ok = false
+			return
+		}
+		ub1 := strings.builder_make(&arena)
+		_ = strings.builder_append_string(&ub1, folder)
+		_ = strings.builder_append_string(&ub1, mname)
+		manifest_url := strings.builder_to_string(&ub1)
+
+		ub2 := strings.builder_make(&arena)
+		_ = strings.builder_append_string(&ub2, manifest_url)
+		_ = strings.builder_append_string(&ub2, ".sig")
+		sig_url := strings.builder_to_string(&ub2)
+
+		http_opts := http.Client_Options{
+			timeout_milliseconds = 15000,
+			max_response_bytes   = MAX_MANIFEST + 4096,
+		}
+		m_resp, m_err := http.http_get(&arena, manifest_url, http_opts)
+		if m_err != .None || m_resp.status != 200 {
+			sync.spin_lock_acquire(&u.lock)
+			set_result_locked(u, .Idle, error_text(.Network_Failed), true, job.asked, false)
+			sync.spin_lock_release(&u.lock)
+			job.err = .Network_Failed
+			job.outcome = .Failed
+			res.ok = false
+			return
+		}
+
+		req_sig := .Require_Signature in opts.flags
+		sig_str := ""
+		if req_sig {
+			s_resp, s_err := http.http_get(&arena, sig_url, http_opts)
+			if s_err != .None || s_resp.status != 200 {
+				sync.spin_lock_acquire(&u.lock)
+				set_result_locked(u, .Idle, error_text(.Bad_Encoding), true, job.asked, false)
+				sync.spin_lock_release(&u.lock)
+				job.err = .Bad_Encoding
+				job.outcome = .Failed
+				res.ok = false
+				return
+			}
+			sig_str = transmute(string)s_resp.body
+		}
+
+		target := Release_Target{platform = plat, channel = ch, current = opts.current}
+		manifest, v_err := check_release(&arena, opts.product, m_resp.body, sig_str, target, req_sig)
+		job.err = v_err
+
+		sync.spin_lock_acquire(&u.lock)
+		if v_err == .None {
+			u.version_len = copy_buf_u(u.version_buf[:], manifest.version)
+			u.file_len = copy_buf_u(u.file_buf[:], manifest.file)
+			u.sha_len = copy_buf_u(u.sha_buf[:], manifest.sha256)
+			u.total_size = manifest.size
+			u.received = 0
+			set_result_locked(u, .Available, "", false, job.asked, false)
+			job.outcome = .Update_Available
+		} else if v_err == .Not_Newer {
+			set_result_locked(u, .Idle, "up to date", false, job.asked, false)
+			job.outcome = .Up_To_Date
+		} else {
+			set_result_locked(u, .Idle, error_text(v_err), true, job.asked, false)
+			job.outcome = .Failed
+		}
+		sync.spin_lock_release(&u.lock)
+		res.ok = job.outcome != .Failed
+		res.status = i32(v_err)
+		res.value_ptr = rawptr(job)
+	}
+}
+
+@(private)
+updater_download_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Updater_Job)(user_data)
+		if job == nil || job.updater == nil {
+			res.ok = false
+			return
+		}
+		u := job.updater
+
+		ver_copy: [MAX_VER_LEN]u8
+		file_copy: [MAX_FILE_LEN]u8
+		sha_copy: [64]u8
+		sync.spin_lock_acquire(&u.lock)
+		if u.phase != .Available {
+			sync.spin_lock_release(&u.lock)
+			job.err = .Bad_Manifest
+			job.outcome = .Failed
+			res.ok = false
+			return
+		}
+		vlen := copy_buf_u(ver_copy[:], transmute(string)(u.version_buf[:u.version_len]))
+		flen := copy_buf_u(file_copy[:], transmute(string)(u.file_buf[:u.file_len]))
+		slen := copy_buf_u(sha_copy[:], transmute(string)(u.sha_buf[:u.sha_len]))
+		expected_size := u.total_size
+		opts := u.options
+		folder := updater_folder(u)
+		u.phase = .Downloading
+		u.received = 0
+		u.serial = Status_Serial(u64(u.serial) + 1)
+		sync.spin_lock_release(&u.lock)
+
+		plat := opts.platform if len(opts.platform) > 0 else CURRENT_PLATFORM
+		manifest := Manifest{
+			version  = transmute(string)(ver_copy[:vlen]),
+			platform = plat,
+			file     = transmute(string)(file_copy[:flen]),
+			sha256   = transmute(string)(sha_copy[:slen]),
+			size     = expected_size,
+		}
+
+		dl_cap := int(expected_size) + 65536
+		if dl_cap < 256 * 1024 do dl_cap = 256 * 1024
+		dl_mem, alloc_ok := os.memory_allocate(dl_cap)
+		if !alloc_ok {
+			sync.spin_lock_acquire(&u.lock)
+			set_result_locked(u, .Available, error_text(.Not_Written), true, job.asked, true)
+			sync.spin_lock_release(&u.lock)
+			job.err = .Not_Written
+			job.outcome = .Failed
+			res.ok = false
+			return
+		}
+		defer _ = os.memory_free(dl_mem)
+		arena := memory.arena_make(dl_mem)
+
+		ub := strings.builder_make(&arena)
+		_ = strings.builder_append_string(&ub, folder)
+		_ = strings.builder_append_string(&ub, manifest.file)
+		asset_url := strings.builder_to_string(&ub)
+
+		http_opts := http.Client_Options{
+			timeout_milliseconds = 60000,
+			max_response_bytes   = int(expected_size) + 4096,
+		}
+		resp, h_err := http.http_get(&arena, asset_url, http_opts)
+		if h_err != .None || resp.status != 200 {
+			sync.spin_lock_acquire(&u.lock)
+			set_result_locked(u, .Available, error_text(.Network_Failed), true, job.asked, true)
+			sync.spin_lock_release(&u.lock)
+			job.err = .Network_Failed
+			job.outcome = .Failed
+			res.ok = false
+			return
+		}
+
+		sync.spin_lock_acquire(&u.lock)
+		u.received = i64(len(resp.body))
+		u.serial = Status_Serial(u64(u.serial) + 1)
+		sync.spin_lock_release(&u.lock)
+
+		p_err := place(opts.exe_path, resp.body, manifest, .Elevated in opts.flags, plat)
+		job.err = p_err
+		sync.spin_lock_acquire(&u.lock)
+		if p_err == .None {
+			set_result_locked(u, .Installed, "", false, job.asked, true)
+			job.outcome = .Installed
+		} else {
+			set_result_locked(u, .Available, error_text(p_err), true, job.asked, true)
+			job.outcome = .Failed
+		}
+		sync.spin_lock_release(&u.lock)
+		res.ok = p_err == .None
+		res.status = i32(p_err)
+		res.value_ptr = rawptr(job)
+	}
+}
+
+updater_check_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel_Id, u: ^Updater, job: ^Updater_Job, asked: bool = true) -> tasks.Task_Ticket {
+	if pool == nil || u == nil || job == nil do return tasks.Task_Ticket{ok = false}
+	job^ = Updater_Job{op = .Check, updater = u, asked = asked, outcome = .Pending}
+	return tasks.pool_submit(pool, u32(channel), updater_check_worker, rawptr(job))
+}
+
+updater_download_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel_Id, u: ^Updater, job: ^Updater_Job, asked: bool = true) -> tasks.Task_Ticket {
+	if pool == nil || u == nil || job == nil do return tasks.Task_Ticket{ok = false}
+	job^ = Updater_Job{op = .Download, updater = u, asked = asked, outcome = .Pending}
+	return tasks.pool_submit(pool, u32(channel), updater_download_worker, rawptr(job))
+}

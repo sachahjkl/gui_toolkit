@@ -1,0 +1,277 @@
+module licence
+
+// Layer 2 storage for `gt:licence`: atomic private file persistence over
+// `gt:fsx` + `formula:os`, one-time `.seeded` marker support, memory-only
+// mode, and non-blocking `gt:tasks` async read/install/remove workers.
+
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "formula:sync"
+import "gt:fsx"
+import "gt:tasks"
+
+SEED_MARKER   :: ".seeded"
+MAX_STORE_DIR :: 512
+
+Store_Flag :: enum u8 {
+	Memory_Only = 0,
+	Accept_Dev  = 1,
+}
+Store_Flags :: bit_set[Store_Flag]
+
+Store_Options :: struct {
+	product:    Product,
+	file_path:  string,
+	flags:      Store_Flags,
+	public_key: string,
+	seed:       string,
+	released:   string,
+	today:      string,
+}
+
+Status :: struct {
+	state:   Licence_State,
+	err:     Error,
+	covered: bool,
+	licence: Licence,
+}
+
+Store :: struct {
+	lock:     sync.Spin_Lock,
+	options:  Store_Options,
+	path_buf: [MAX_STORE_DIR]u8,
+	path_len: int,
+	held_buf: [MAX_TEXT]u8,
+	held_len: int,
+	seeded:   bool,
+}
+
+@(private)
+copy_buf :: proc "contextless" (dst: []u8, src: string) -> int {
+	raw := transmute([]u8)src
+	n := len(raw)
+	if n > len(dst) do n = len(dst)
+	if n > 0 do _ = memory.bytes_copy(dst[:n], raw[:n])
+	return n
+}
+
+store_init :: proc "contextless" (s: ^Store, o: Store_Options) {
+	if s == nil do return
+	s^ = Store{options = o}
+	if !(.Memory_Only in o.flags) {
+		s.path_len = copy_buf(s.path_buf[:], o.file_path)
+	}
+}
+
+store_path :: proc "contextless" (s: ^Store) -> string {
+	if s == nil || (.Memory_Only in s.options.flags) || s.path_len <= 0 do return ""
+	return transmute(string)(s.path_buf[:s.path_len])
+}
+
+store_check :: proc(arena: ^memory.Arena, s: ^Store, text: string) -> (lic: Licence, err: Error) {
+	if s == nil do return Licence{}, .Bad_Payload
+	p := s.options.product
+	lic, err = verify(arena, p, text, s.options.public_key)
+	if err != .None && (.Accept_Dev in s.options.flags) && len(p.dev_public_key) > 0 {
+		if dev_lic, dev_err := verify(arena, p, text, p.dev_public_key); dev_err == .None {
+			return dev_lic, .None
+		}
+	}
+	return lic, err
+}
+
+@(private)
+install_locked :: proc(s: ^Store, text: string) -> Error {
+	scratch_buf: [MAX_TEXT * 2 + 2048]u8
+	scratch := memory.arena_make(scratch_buf[:])
+	_, err := store_check(&scratch, s, text)
+	if err != .None do return err
+
+	canonical, n_ok := normalize(&scratch, text)
+	if !n_ok || len(canonical) > MAX_TEXT do return .Too_Long
+
+	if .Memory_Only in s.options.flags {
+		s.held_len = copy_buf(s.held_buf[:], canonical)
+		return .None
+	}
+	fpath := store_path(s)
+	if len(fpath) == 0 do return .Not_Written
+	dir := path.parent(fpath)
+	if len(dir) > 0 && dir != "." {
+		_ = os.make_directory_all(dir)
+	}
+	b := strings.builder_make(&scratch)
+	if !strings.builder_append_string(&b, canonical) || !strings.builder_append_byte(&b, '\n') {
+		return .Not_Written
+	}
+	data := strings.builder_to_string(&b)
+	if !fsx.write_file_atomic(fpath, transmute([]u8)data) do return .Not_Written
+	_ = os.set_file_mode(fpath, 0o600)
+	return .None
+}
+
+@(private)
+seed_locked :: proc(s: ^Store) {
+	seed_text := strings.trim_space(s.options.seed)
+	if len(seed_text) == 0 do return
+	if .Memory_Only in s.options.flags {
+		if s.seeded || s.held_len > 0 do return
+		s.seeded = true
+		_ = install_locked(s, seed_text)
+		return
+	}
+	fpath := store_path(s)
+	if len(fpath) == 0 do return
+	marker_buf: [MAX_STORE_DIR + 16]u8
+	marker_arena := memory.arena_make(marker_buf[:])
+	mb := strings.builder_make(&marker_arena)
+	if !strings.builder_append_string(&mb, fpath) || !strings.builder_append_string(&mb, SEED_MARKER) do return
+	marker := strings.builder_to_string(&mb)
+	if os.path_exists(fpath) || os.path_exists(marker) do return
+	if install_locked(s, seed_text) == .None {
+		note := "the licence of this build was put here once; removing it keeps it removed\n"
+		_ = fsx.write_file_atomic(marker, transmute([]u8)note)
+	}
+}
+
+store_read :: proc(arena: ^memory.Arena, s: ^Store) -> Status {
+	if s == nil || arena == nil do return Status{state = .Empty}
+	sync.spin_lock_acquire(&s.lock)
+	defer sync.spin_lock_release(&s.lock)
+
+	seed_locked(s)
+
+	raw_buf: [MAX_TEXT + 16]u8
+	raw_arena := memory.arena_make(raw_buf[:])
+	stored_text := ""
+	if .Memory_Only in s.options.flags {
+		stored_text = transmute(string)(s.held_buf[:s.held_len])
+	} else {
+		fpath := store_path(s)
+		if len(fpath) > 0 {
+			if data, ok := os.read_entire_file(&raw_arena, fpath); ok {
+				stored_text = transmute(string)data
+			}
+		}
+	}
+	if len(strings.trim_space(stored_text)) == 0 do return Status{state = .Empty}
+
+	lic, err := store_check(arena, s, stored_text)
+	if err != .None {
+		return Status{state = .Invalid, err = err}
+	}
+	if is_expired(lic, s.options.today) {
+		return Status{state = .Expired, err = .Expired, licence = lic}
+	}
+	return Status{
+		state   = .Registered,
+		err     = .None,
+		covered = covers(s.options.product, lic, s.options.released),
+		licence = lic,
+	}
+}
+
+store_install :: proc(s: ^Store, text: string) -> Error {
+	if s == nil do return .Not_Written
+	sync.spin_lock_acquire(&s.lock)
+	defer sync.spin_lock_release(&s.lock)
+	return install_locked(s, text)
+}
+
+store_install_file :: proc(s: ^Store, file_path: string) -> Error {
+	if s == nil || len(file_path) == 0 do return .Not_Read
+	if sz, sz_ok := os.file_size(file_path); sz_ok && sz > MAX_TEXT {
+		return .Too_Long
+	}
+	backing: [MAX_TEXT + 128]u8
+	arena := memory.arena_make(backing[:])
+	data, ok := os.read_entire_file(&arena, file_path)
+	if !ok do return .Not_Read
+	if len(data) > MAX_TEXT do return .Too_Long
+	return store_install(s, transmute(string)data)
+}
+
+store_remove :: proc(s: ^Store) -> bool {
+	if s == nil do return false
+	sync.spin_lock_acquire(&s.lock)
+	defer sync.spin_lock_release(&s.lock)
+	if .Memory_Only in s.options.flags {
+		s.held_len = 0
+		return true
+	}
+	fpath := store_path(s)
+	if len(fpath) == 0 || !os.path_exists(fpath) do return true
+	return os.remove_file(fpath)
+}
+
+// ============================================================================
+// Non-Blocking Async Store Operations via `gt:tasks`
+// ============================================================================
+
+Store_Op :: enum u8 {
+	Read    = 0,
+	Install = 1,
+	Remove  = 2,
+}
+
+Store_Job :: struct {
+	op:        Store_Op,
+	store:     ^Store,
+	text_buf:  [MAX_TEXT]u8,
+	text_len:  int,
+	arena_buf: [MAX_TEXT * 2]u8,
+	status:    Status,
+	err:       Error,
+}
+
+@(private)
+store_job_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Store_Job)(user_data)
+		if job == nil || job.store == nil {
+			res.ok = false
+			return
+		}
+		switch job.op {
+		case .Read:
+			arena := memory.arena_make(job.arena_buf[:])
+			job.status = store_read(&arena, job.store)
+			job.err = job.status.err
+			res.ok = true
+			res.status = i32(job.err)
+		case .Install:
+			txt := transmute(string)(job.text_buf[:job.text_len])
+			job.err = store_install(job.store, txt)
+			res.ok = job.err == .None
+			res.status = i32(job.err)
+		case .Remove:
+			removed := store_remove(job.store)
+			job.err = .None if removed else .Not_Written
+			res.ok = removed
+			res.status = i32(job.err)
+		}
+		res.value_ptr = rawptr(job)
+	}
+}
+
+store_read_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, s: ^Store, job: ^Store_Job) -> tasks.Task_Ticket {
+	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{ok = false}
+	job^ = Store_Job{op = .Read, store = s}
+	return tasks.pool_submit(pool, u32(channel), store_job_worker, rawptr(job))
+}
+
+store_install_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, s: ^Store, text: string, job: ^Store_Job) -> tasks.Task_Ticket {
+	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{ok = false}
+	job^ = Store_Job{op = .Install, store = s}
+	job.text_len = copy_buf(job.text_buf[:], text)
+	return tasks.pool_submit(pool, u32(channel), store_job_worker, rawptr(job))
+}
+
+store_remove_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, s: ^Store, job: ^Store_Job) -> tasks.Task_Ticket {
+	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{ok = false}
+	job^ = Store_Job{op = .Remove, store = s}
+	return tasks.pool_submit(pool, u32(channel), store_job_worker, rawptr(job))
+}

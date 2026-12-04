@@ -1,0 +1,117 @@
+module test_crash_bar
+
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:crash_bar"
+import "gt:font"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+// run: test_crash_bar_persistence_issue_url_and_ui() == 1
+test_crash_bar_persistence_issue_url_and_ui :: proc() -> int {
+	abuf, ok_a := os.memory_allocate(131072)
+	if !ok_a do return 99
+	defer _ = os.memory_free(abuf)
+	arena := memory.arena_make(abuf)
+
+	// Kind detection across POSIX and Windows separators.
+	if crash_bar.kind_of("/var/crashes/crash-1.txt") != .Crash do return 1
+	if crash_bar.kind_of("C:\\crashes\\unclean-2.txt") != .Unclean do return 2
+	if crash_bar.kind_of("/tmp/exit-3.txt") != .Exit do return 3
+
+	// Reason extraction stops at first [section].
+	sample := "app: Papier\nreason: SIGSEGV at 0x0\n[trace]\nreason: ignored\n"
+	if crash_bar.reason_of(sample) != "SIGSEGV at 0x0" do return 4
+
+	// Issue URL respects ISSUE_URL_MAX even for huge reports.
+	huge_b := strings.builder_make(&arena)
+	for _ in 0 ..< 400 {
+		_ = strings.builder_append_string(&huge_b, "frame 0x12345678 in module::proc_name at file.fm:42\n")
+	}
+	url, ok_u := crash_bar.issue_url(&arena, "sachahjkl/papier", "Papier 1.0 stopped unexpectedly", strings.builder_to_string(&huge_b))
+	if !ok_u || len(url) > crash_bar.ISSUE_URL_MAX do return 5
+	if !strings.has_prefix(url, "https://github.com/sachahjkl/papier/issues/new?title=") do return 6
+
+	// Session unclean crash detection + report bundle write + latest lookup.
+	ns := os.monotonic_nanoseconds()
+	db := strings.builder_make(&arena)
+	_ = strings.builder_append_string(&db, "/tmp/gt_fm_cb_")
+	tmp: [24]u8
+	n := 0
+	v := u64(ns)
+	for v > 0 { tmp[n] = u8('0' + (v % 10)); v /= 10; n += 1 }
+	for i := n - 1; i >= 0; i -= 1 { _ = strings.builder_append_byte(&db, tmp[i]) }
+	dir := strings.builder_to_string(&db)
+	defer _ = os.remove_tree(dir)
+
+	// First begin_session is clean; leaving marker behind triggers unclean report on next begin_session.
+	if crash_bar.begin_session(dir, "Papier", "1.0.0", "20261204-1") do return 7
+	if !crash_bar.begin_session(dir, "Papier", "1.0.0", "20261204-2") do return 8
+	crash_bar.end_session(dir)
+
+	// Also write an explicit crash report and find latest.
+	pbuf: [512]u8
+	wpath, ok_w := crash_bar.write_report(dir, crash_bar.Report_Meta{
+		kind        = .Crash,
+		app_name    = "Papier",
+		version     = "1.0.0",
+		os_name     = "linux",
+		reason      = "assertion failed",
+		timestamp   = "20261204-3",
+		stack_trace = "0: main.fm:12",
+	}, pbuf[:])
+	if !ok_w || !os.path_exists(wpath) do return 9
+
+	latest, found := crash_bar.find_latest_report(&arena, dir)
+	if !found || len(latest) == 0 do return 10
+
+	// Async non-blocking report read via gt:tasks.
+	bar_mem, ok_bm := os.memory_allocate(size_of(crash_bar.Bar))
+	if !ok_bm do return 11
+	defer _ = os.memory_free(bar_mem)
+	bar := (^crash_bar.Bar)(raw_data(bar_mem))
+	crash_bar.bar_init(bar, wpath)
+
+	pool_mem, ok_pm := os.memory_allocate(size_of(tasks.Task_Pool))
+	if !ok_pm do return 12
+	defer _ = os.memory_free(pool_mem)
+	pool := (^tasks.Task_Pool)(raw_data(pool_mem))
+
+	rjob_mem, ok_rm := os.memory_allocate(size_of(crash_bar.Read_Job))
+	if !ok_rm do return 13
+	defer _ = os.memory_free(rjob_mem)
+	rjob := (^crash_bar.Read_Job)(raw_data(rjob_mem))
+
+	tk := crash_bar.bar_read_async(pool, crash_bar.Channel(0), bar, rjob)
+	if !tk.ok do return 14
+	for tasks.pool_step_inline(pool) {}
+	res, has := tasks.pool_poll(pool)
+	if !has || !res.ok || rjob.status != .Loaded do return 15
+	_ = crash_bar.bar_apply_read(bar, rjob)
+	if crash_bar.bar_reason(bar) != "assertion failed" do return 16
+
+	// Headless gt:ui banner draw test.
+	atlas: [32 * 32]u8
+	scratch: [1024]u8
+	fsys: font.Font_System
+	_ = font.font_init(&fsys, atlas[:], 32, 32, scratch[:])
+	cmds: [128]render.Draw_Command
+	tbuf: [4096]u8
+	dlist: render.Draw_List
+	render.draw_list_init(&dlist, cmds[:], tbuf[:])
+	s: ui.State
+	ui.state_init(&s, .Dark)
+	s.font_sys = &fsys
+	s.draw_list = &dlist
+	s.viewport = base.Rect{x = 0, y = 0, width = 900, height = 600}
+
+	vis, act := crash_bar.bar_draw(&s, bar, crash_bar.Options{name = "Papier", version = "1.0.0", repository = "sachahjkl/papier"})
+	if !vis || act != .None || dlist.count < 8 do return 17
+	crash_bar.bar_dismiss(bar)
+	vis2, _ := crash_bar.bar_draw(&s, bar, crash_bar.Options{name = "Papier"})
+	if vis2 do return 18
+	return 1
+}

@@ -1,0 +1,79 @@
+module test_devtools
+
+import "formula:memory"
+import "formula:strings"
+import "gt:base"
+import "gt:devtools"
+import "gt:font"
+import "gt:render"
+import "gt:ui"
+
+// run: test_devtools_metrics_and_overlay() == 1
+test_devtools_metrics_and_overlay :: proc() -> int {
+	atlas: [32 * 32]u8
+	scratch: [1024]u8
+	fsys: font.Font_System
+	_ = font.font_init(&fsys, atlas[:], 32, 32, scratch[:])
+	cmds: [512]render.Draw_Command
+	tbuf: [8192]u8
+	dlist: render.Draw_List
+	render.draw_list_init(&dlist, cmds[:], tbuf[:])
+
+	s: ui.State
+	ui.state_init(&s, .Dark)
+	s.font_sys = &fsys
+	s.draw_list = &dlist
+	s.viewport = base.Rect{x = 0.0, y = 0.0, width = 800.0, height = 600.0}
+
+	// Emit a few representative draw commands.
+	render.draw_fill_rect(&dlist, base.Rect{x = 0, y = 0, width = 100, height = 40}, s.theme.surface)
+	render.draw_rounded_rect(&dlist, base.Rect{x = 10, y = 10, width = 80, height = 24}, 4.0, s.theme.accent)
+	render.draw_text(&dlist, 14, 14, "Hello", 14.0, s.theme.accent_text)
+
+	ins: devtools.Inspector
+	devtools.inspector_init(&ins, .Dark)
+	devtools.inspector_toggle(&ins)
+	if !devtools.inspector_is_visible(&ins) do return 1
+
+	// Record 20 frames with varied frame times.
+	for i in 0 ..< 20 {
+		s.frame_index = u64(i + 1)
+		s.boxes_built = 12 + i
+		devtools.inspector_record_frame(&ins, &s, f32(8.0 + f32(i) * 0.5), 1.5, 0.8)
+	}
+
+	// Paused inspector must not record new samples.
+	devtools.inspector_set_paused(&ins, true)
+	devtools.inspector_record_frame(&ins, &s, 99.0, 50.0, 50.0)
+	if ins.sampled != 20 do return 2
+	devtools.inspector_set_paused(&ins, false)
+
+	sum := devtools.inspector_summarize_frame_ms(&ins)
+	if sum.count != 20 || sum.max_val < 17.0 || sum.p50 < 12.0 do return 3
+
+	latest, ok_l := devtools.inspector_latest_sample(&ins)
+	if !ok_l || latest.draw_commands != 3 || latest.quad_count != 2 || latest.text_runs != 1 do return 4
+
+	// Arena memory meters.
+	abuf: [4096]u8
+	arena := memory.arena_make(abuf[:])
+	_, _ = memory.arena_allocate_slice(&arena, u8, 1024)
+	devtools.inspector_record_arena(&ins, "frame", &arena)
+	if ins.arena_count != 1 || ins.arenas[0].used_bytes < 1024 || ins.arenas[0].capacity_bytes != 4096 do return 5
+
+	// Export JSON metrics.
+	jtxt, jok := devtools.inspector_metrics_json(&arena, &ins)
+	if !jok || !strings.contains(jtxt, `"frames":20`) || !strings.contains(jtxt, `"quads":2`) do return 6
+
+	// Record widget bounds & draw all 4 tabs cleanly.
+	devtools.inspector_set_show_bounds(&ins, true)
+	devtools.inspector_record_bound(&ins, base.Id(1), base.Rect{x = 10, y = 10, width = 80, height = 24}, "btn")
+	tabs := [4]devtools.Inspector_Tab{.Performance, .Draw_Stats, .Memory, .Theme}
+	for t in tabs {
+		render.draw_list_clear(&dlist)
+		ins.active_tab = t
+		devtools.inspector_draw(&s, &ins)
+		if dlist.count < 8 do return 7
+	}
+	return 1
+}

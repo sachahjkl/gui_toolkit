@@ -1,0 +1,329 @@
+module desktop
+
+// Desktop shell integration with zero globals:
+// - Pure Layer 1 helpers: RFC 2483 `text/uri-list` drag-and-drop path parser,
+//   percent decoding, safe URL validation, MIME lookup, and freedesktop.org
+//   Desktop Entry Exec escaping/expansion.
+// - Non-blocking `gt:tasks` async dispatchers for ALL OS shell operations
+//   (`open_url`, `open_file`, `reveal_file`, `trash_file`, `notify`,
+//   `detect_theme`) so the main UI thread never blocks on subprocesses or disk.
+
+import "formula:memory"
+import "formula:strings"
+import "gt:tasks"
+
+MAX_FIELD_LEN :: 512
+MAX_BODY_LEN  :: 1024
+
+Channel    :: distinct u32
+Timeout_Ms :: distinct i32
+
+Urgency :: enum u8 {
+	Low      = 0,
+	Normal   = 1,
+	Critical = 2,
+}
+
+Job_Status :: enum u8 {
+	Pending   = 0,
+	Succeeded = 1,
+	Failed    = 2,
+}
+
+System_Theme :: enum u8 {
+	Unknown = 0,
+	Light   = 1,
+	Dark    = 2,
+}
+
+Action_Kind :: enum u8 {
+	Open_Url     = 0,
+	Open_File    = 1,
+	Reveal_File  = 2,
+	Trash_File   = 3,
+	Notify       = 4,
+	Detect_Theme = 5,
+}
+
+Notification_Request :: struct {
+	app_name:   string,
+	title:      string,
+	body:       string,
+	icon:       string,
+	urgency:    Urgency,
+	timeout_ms: Timeout_Ms,
+}
+
+// ============================================================================
+// Pure Layer 1 Helpers (URL validation, URI-list Drag & Drop, MIME, Exec)
+// ============================================================================
+
+@(private)
+copy_buf_d :: proc "contextless" (dst: []u8, src: string) -> int {
+	raw := transmute([]u8)src
+	n := len(raw)
+	if n > len(dst) do n = len(dst)
+	if n > 0 do _ = memory.bytes_copy(dst[:n], raw[:n])
+	return n
+}
+
+// Validates that `url` has an allowed safe scheme (`http://`, `https://`, `mailto:`)
+// and contains no ASCII control characters or whitespace injection.
+sanitize_url :: proc "contextless" (url: string) -> bool {
+	if len(url) == 0 || len(url) > 4096 do return false
+	for c in transmute([]u8)url {
+		if c < 0x21 || c == 0x7F do return false
+	}
+	if strings.has_prefix(url, "https://") && len(url) > 8 do return true
+	if strings.has_prefix(url, "http://") && len(url) > 7 do return true
+	if strings.has_prefix(url, "mailto:") && len(url) > 7 do return true
+	return false
+}
+
+@(private)
+hex_nibble :: proc "contextless" (c: u8) -> (v: u8, ok: bool) {
+	if c >= '0' && c <= '9' do return c - '0', true
+	if c >= 'a' && c <= 'f' do return 10 + (c - 'a'), true
+	if c >= 'A' && c <= 'F' do return 10 + (c - 'A'), true
+	return 0, false
+}
+
+// Percent-decodes RFC 3986 `%XX` sequences into `arena`.
+percent_decode :: proc "contextless" (arena: ^memory.Arena, s: string) -> (decoded: string, ok: bool) {
+	if arena == nil do return "", false
+	raw := transmute([]u8)s
+	b := strings.builder_make(arena)
+	i := 0
+	for i < len(raw) {
+		if raw[i] == '%' && i + 2 < len(raw) {
+			hi, ok1 := hex_nibble(raw[i + 1])
+			lo, ok2 := hex_nibble(raw[i + 2])
+			if ok1 && ok2 {
+				if !strings.builder_append_byte(&b, (hi << 4) | lo) do return "", false
+				i += 3
+				continue
+			}
+		}
+		if !strings.builder_append_byte(&b, raw[i]) do return "", false
+		i += 1
+	}
+	return strings.builder_to_string(&b), true
+}
+
+// Parses an RFC 2483 `text/uri-list` drag-and-drop payload into local file paths.
+// Strips `#` comment lines, handles CRLF/LF, `file://localhost/...`, Windows
+// `file:///C:/...` -> `C:/...`, and percent-decoding (`%20` -> space).
+parse_uri_list :: proc "contextless" (arena: ^memory.Arena, uri_list: string) -> []string {
+	if arena == nil || len(uri_list) == 0 do return nil
+	// Pass 1: count file URIs.
+	raw := transmute([]u8)uri_list
+	count := 0
+	pos := 0
+	for pos < len(raw) {
+		end := pos
+		for end < len(raw) && raw[end] != '\n' { end += 1 }
+		line := strings.trim_space(transmute(string)(raw[pos:end]))
+		pos = end + 1
+		if len(line) == 0 || line[0] == '#' do continue
+		if strings.has_prefix(line, "file://") || (len(line) > 0 && line[0] == '/') {
+			count += 1
+		}
+	}
+	if count == 0 do return nil
+	out, a_ok := memory.arena_allocate_slice(arena, string, count)
+	if !a_ok do return nil
+
+	idx := 0
+	pos = 0
+	for pos < len(raw) && idx < count {
+		end := pos
+		for end < len(raw) && raw[end] != '\n' { end += 1 }
+		line := strings.trim_space(transmute(string)(raw[pos:end]))
+		pos = end + 1
+		if len(line) == 0 || line[0] == '#' do continue
+
+		path_part := ""
+		if strings.has_prefix(line, "file://localhost/") {
+			path_part = line[len("file://localhost"):]
+		} else if strings.has_prefix(line, "file:///") {
+			path_part = line[len("file://"):]
+		} else if strings.has_prefix(line, "file://") {
+			// Skip authority up to next '/' if present.
+			rest := line[len("file://"):]
+			slash := -1
+			for j in 0 ..< len(rest) {
+				if rest[j] == '/' { slash = j; break }
+			}
+			if slash >= 0 do path_part = rest[slash:]
+		} else if len(line) > 0 && line[0] == '/' {
+			path_part = line
+		}
+		if len(path_part) == 0 do continue
+
+		// Strip leading `/` before Windows drive letters like `/C:/foo`.
+		if len(path_part) >= 3 && path_part[0] == '/' && path_part[2] == ':' {
+			ch := path_part[1]
+			if (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') {
+				path_part = path_part[1:]
+			}
+		}
+
+		dec, ok_d := percent_decode(arena, path_part)
+		if !ok_d do continue
+		out[idx] = dec
+		idx += 1
+	}
+	return out[:idx]
+}
+
+// Looks up common MIME types for file extensions (case-insensitive, with or without leading dot).
+mime_of_extension :: proc "contextless" (ext: string) -> string {
+	e := ext
+	if len(e) > 0 && e[0] == '.' do e = e[1:]
+	if strings.ascii_equal_fold(e, "html") || strings.ascii_equal_fold(e, "htm") do return "text/html"
+	if strings.ascii_equal_fold(e, "svg") do return "image/svg+xml"
+	if strings.ascii_equal_fold(e, "png") do return "image/png"
+	if strings.ascii_equal_fold(e, "jpg") || strings.ascii_equal_fold(e, "jpeg") do return "image/jpeg"
+	if strings.ascii_equal_fold(e, "gif") do return "image/gif"
+	if strings.ascii_equal_fold(e, "webp") do return "image/webp"
+	if strings.ascii_equal_fold(e, "pdf") do return "application/pdf"
+	if strings.ascii_equal_fold(e, "txt") do return "text/plain"
+	if strings.ascii_equal_fold(e, "json") do return "application/json"
+	if strings.ascii_equal_fold(e, "xml") do return "text/xml"
+	if strings.ascii_equal_fold(e, "md") do return "text/markdown"
+	return ""
+}
+
+// Escapes a desktop-entry Exec argument per freedesktop.org Desktop Entry Specification.
+quote_exec_argument :: proc "contextless" (arena: ^memory.Arena, arg: string) -> (quoted: string, ok: bool) {
+	if arena == nil do return "", false
+	reserved := len(arg) == 0
+	if !reserved {
+		for c in transmute([]u8)arg {
+			switch c {
+			case ' ', '\t', '\n', '"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`':
+				reserved = true
+			}
+		}
+	}
+	b := strings.builder_make(arena)
+	if reserved && !strings.builder_append_byte(&b, '"') do return "", false
+	for c in transmute([]u8)arg {
+		if c == '%' {
+			if !strings.builder_append_string(&b, "%%") do return "", false
+		} else if reserved && (c == '"' || c == '`' || c == '$' || c == '\\') {
+			if !strings.builder_append_byte(&b, '\\') || !strings.builder_append_byte(&b, c) do return "", false
+		} else {
+			if !strings.builder_append_byte(&b, c) do return "", false
+		}
+	}
+	if reserved && !strings.builder_append_byte(&b, '"') do return "", false
+	return strings.builder_to_string(&b), true
+}
+
+// ============================================================================
+// Non-Blocking Async Shell Integration via `gt:tasks`
+// ============================================================================
+
+Desktop_Job :: struct {
+	kind:        Action_Kind,
+	target_buf:  [MAX_FIELD_LEN]u8,
+	target_len:  int,
+	app_buf:     [128]u8,
+	app_len:     int,
+	title_buf:   [256]u8,
+	title_len:   int,
+	body_buf:    [MAX_BODY_LEN]u8,
+	body_len:    int,
+	icon_buf:    [256]u8,
+	icon_len:    int,
+	urgency:     Urgency,
+	timeout_ms:  Timeout_Ms,
+	status:      Job_Status,
+	theme:       System_Theme,
+}
+
+@(private)
+desktop_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Desktop_Job)(user_data)
+		if job == nil {
+			res.ok = false
+			return
+		}
+		target := transmute(string)(job.target_buf[:job.target_len])
+		ok := false
+		switch job.kind {
+		case .Open_Url:
+			ok = open_url_sync(target)
+		case .Open_File:
+			ok = open_file_sync(target)
+		case .Reveal_File:
+			ok = reveal_file_sync(target)
+		case .Trash_File:
+			ok = trash_file_sync(target)
+		case .Notify:
+			req := Notification_Request{
+				app_name   = transmute(string)(job.app_buf[:job.app_len]),
+				title      = transmute(string)(job.title_buf[:job.title_len]),
+				body       = transmute(string)(job.body_buf[:job.body_len]),
+				icon       = transmute(string)(job.icon_buf[:job.icon_len]),
+				urgency    = job.urgency,
+				timeout_ms = job.timeout_ms,
+			}
+			ok = notify_sync(req)
+		case .Detect_Theme:
+			job.theme = detect_theme_sync()
+			ok = true
+		}
+		job.status = .Succeeded if ok else .Failed
+		res.ok = ok
+		res.value_int = i64(job.theme)
+		res.value_ptr = rawptr(job)
+	}
+}
+
+open_url_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job, url: string) -> tasks.Task_Ticket {
+	if pool == nil || job == nil || !sanitize_url(url) do return tasks.Task_Ticket{ok = false}
+	job^ = Desktop_Job{kind = .Open_Url, status = .Pending}
+	job.target_len = copy_buf_d(job.target_buf[:], url)
+	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+}
+
+open_file_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job, file_path: string) -> tasks.Task_Ticket {
+	if pool == nil || job == nil || len(file_path) == 0 do return tasks.Task_Ticket{ok = false}
+	job^ = Desktop_Job{kind = .Open_File, status = .Pending}
+	job.target_len = copy_buf_d(job.target_buf[:], file_path)
+	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+}
+
+reveal_file_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job, file_path: string) -> tasks.Task_Ticket {
+	if pool == nil || job == nil || len(file_path) == 0 do return tasks.Task_Ticket{ok = false}
+	job^ = Desktop_Job{kind = .Reveal_File, status = .Pending}
+	job.target_len = copy_buf_d(job.target_buf[:], file_path)
+	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+}
+
+trash_file_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job, file_path: string) -> tasks.Task_Ticket {
+	if pool == nil || job == nil || len(file_path) == 0 do return tasks.Task_Ticket{ok = false}
+	job^ = Desktop_Job{kind = .Trash_File, status = .Pending}
+	job.target_len = copy_buf_d(job.target_buf[:], file_path)
+	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+}
+
+notify_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job, req: Notification_Request) -> tasks.Task_Ticket {
+	if pool == nil || job == nil || len(req.title) == 0 do return tasks.Task_Ticket{ok = false}
+	job^ = Desktop_Job{kind = .Notify, urgency = req.urgency, timeout_ms = req.timeout_ms, status = .Pending}
+	job.app_len = copy_buf_d(job.app_buf[:], req.app_name)
+	job.title_len = copy_buf_d(job.title_buf[:], req.title)
+	job.body_len = copy_buf_d(job.body_buf[:], req.body)
+	job.icon_len = copy_buf_d(job.icon_buf[:], req.icon)
+	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+}
+
+detect_theme_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job) -> tasks.Task_Ticket {
+	if pool == nil || job == nil do return tasks.Task_Ticket{ok = false}
+	job^ = Desktop_Job{kind = .Detect_Theme, status = .Pending}
+	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+}

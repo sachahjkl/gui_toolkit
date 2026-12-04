@@ -1,0 +1,13 @@
+#+build !linux !windows !modus
+module desktop
+
+open_url_sync :: proc(url: string) -> bool { _ = url; return false }
+open_file_sync :: proc(file_path: string) -> bool { _ = file_path; return false }
+reveal_file_sync :: proc(file_path: string) -> bool { _ = file_path; return false }
+trash_file_sync :: proc(file_path: string) -> bool { _ = file_path; return false }
+notify_sync :: proc(req: Notification_Request) -> bool { _ = req; return false }
+detect_theme_sync :: proc() -> System_Theme { return .Unknown }
+detect_theme_from_hints :: proc "contextless" (gtk_theme_env: string, gtk_settings_ini: string, kdeglobals: string) -> System_Theme {
+	_ = gtk_theme_env; _ = gtk_settings_ini; _ = kdeglobals
+	return .Unknown
+}

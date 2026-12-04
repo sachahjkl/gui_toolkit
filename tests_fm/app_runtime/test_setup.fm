@@ -1,0 +1,116 @@
+module test_setup
+
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:setup"
+
+Fake_Env :: struct {
+	home:          string,
+	xdg_config:    string,
+	appdata:       string,
+	local_appdata: string,
+}
+
+fake_lookup :: proc(user: rawptr, arena: ^memory.Arena, name: string) -> (string, bool) {
+	_ = arena
+	env := (^Fake_Env)(user)
+	if env == nil do return "", false
+	if name == "HOME" && len(env.home) > 0 do return env.home, true
+	if name == "XDG_CONFIG_HOME" && len(env.xdg_config) > 0 do return env.xdg_config, true
+	if name == "APPDATA" && len(env.appdata) > 0 do return env.appdata, true
+	if name == "LOCALAPPDATA" && len(env.local_appdata) > 0 do return env.local_appdata, true
+	return "", false
+}
+
+// run: test_setup_dirs_layout_desktop_entry_and_manifest() == 1
+test_setup_dirs_layout_desktop_entry_and_manifest :: proc() -> int {
+	abuf: [16384]u8
+	arena := memory.arena_make(abuf[:])
+
+	env := Fake_Env{
+		home          = "/home/ada",
+		xdg_config    = "/custom/cfg",
+		appdata       = "C:/Users/ada/AppData/Roaming",
+		local_appdata = "C:/Users/ada/AppData/Local",
+	}
+
+	// Linux XDG resolution (explicit XDG_CONFIG_HOME + fallback HOME/.local/share & HOME/.cache).
+	c_lin, ok1 := setup.resolve_xdg_dir(&arena, .Config, "papier", fake_lookup, rawptr(&env))
+	d_lin, ok2 := setup.resolve_xdg_dir(&arena, .Data, "papier", fake_lookup, rawptr(&env))
+	ca_lin, ok3 := setup.resolve_xdg_dir(&arena, .Cache, "papier", fake_lookup, rawptr(&env))
+	if !ok1 || c_lin != "/custom/cfg/papier" do return 1
+	if !ok2 || d_lin != "/home/ada/.local/share/papier" do return 2
+	if !ok3 || ca_lin != "/home/ada/.cache/papier" do return 3
+
+	// Windows %APPDATA% / %LOCALAPPDATA% resolution.
+	c_win, ok4 := setup.resolve_windows_dir(&arena, .Config, "Papier", fake_lookup, rawptr(&env))
+	ca_win, ok5 := setup.resolve_windows_dir(&arena, .Cache, "Papier", fake_lookup, rawptr(&env))
+	if !ok4 || c_win != "C:/Users/ada/AppData/Roaming/Papier" do return 4
+	if !ok5 || ca_win != "C:/Users/ada/AppData/Local/Papier/Cache" do return 5
+
+	// Layout detection: Nix store, User_Installed, System_Installed, Portable marker.
+	if setup.detect_layout("/nix/store/123-papier/bin/papier") != .Nix_Package do return 6
+	if setup.detect_layout("/home/ada/.local/opt/papier/papier", ".portable", "/home/ada/.local/opt/papier", "/opt/papier") != .User_Installed do return 7
+	if setup.detect_layout("/opt/papier/papier", ".portable", "/home/ada/.local/opt/papier", "/opt/papier") != .System_Installed do return 8
+
+	// First-run sentinel & portable marker on disk.
+	ns := os.monotonic_nanoseconds()
+	db := strings.builder_make(&arena)
+	_ = strings.builder_append_string(&db, "/tmp/gt_fm_setup_")
+	tmp: [24]u8
+	n := 0
+	v := u64(ns)
+	for v > 0 { tmp[n] = u8('0' + (v % 10)); v /= 10; n += 1 }
+	for i := n - 1; i >= 0; i -= 1 { _ = strings.builder_append_byte(&db, tmp[i]) }
+	dir := strings.builder_to_string(&db)
+	defer _ = os.remove_tree(dir)
+
+	cfg_dir, _ := path.join(&arena, dir, "config")
+	if !setup.is_first_run(cfg_dir) do return 9
+	if !setup.mark_initialized(cfg_dir, ".initialized", "1.0.0") do return 10
+	if setup.is_first_run(cfg_dir) do return 11
+
+	// Portable marker overrides user install directory.
+	port_dir, _ := path.join(&arena, dir, "inst")
+	_ = os.make_directory_all(port_dir)
+	marker_p, _ := path.join(&arena, port_dir, ".portable")
+	exe_p, _ := path.join(&arena, port_dir, "papier")
+	_ = os.write_entire_file(marker_p, transmute([]u8)string("1"))
+	if setup.detect_layout(exe_p, ".portable", port_dir, "") != .Portable do return 12
+
+	// Facts state classification.
+	if setup.state_of(setup.Facts{parts = {}, from_nix = true}) != .Nix_Package do return 13
+	if setup.state_of(setup.Facts{parts = {.Start_Launcher}}) != .Repair do return 14
+	if setup.state_of(setup.Facts{parts = {.Executable, .Manifest, .Start_Launcher, .System_Record}, running_it = true}) != .This_Copy do return 15
+
+	// Desktop entry write, parse, and marker-guarded removal.
+	apps_dir, _ := path.join(&arena, dir, "applications")
+	spec := setup.Desktop_Entry_Spec{
+		name         = "Papier Notes",
+		exec_path    = "/opt/my apps/papier",
+		exec_args    = "%U",
+		icon         = "papier",
+		categories   = "Office;Utility;",
+		entry_marker = "X-Papier-Integration",
+	}
+	if !setup.write_desktop_entry(apps_dir, "papier", spec) do return 16
+	entry_file, _ := path.join(&arena, apps_dir, "papier.desktop")
+	edata, ok_er := os.read_entire_file(&arena, entry_file)
+	if !ok_er do return 17
+	exec_val, has_ex := setup.parse_desktop_entry_value(transmute(string)edata, "Exec")
+	if !has_ex || exec_val != `"/opt/my apps/papier" %U` do return 18
+	// Wrong marker must refuse deletion; correct marker deletes it.
+	if setup.remove_desktop_entry(apps_dir, "papier", "X-Other-App") do return 19
+	if !setup.remove_desktop_entry(apps_dir, "papier", "X-Papier-Integration") do return 20
+	if os.path_exists(entry_file) do return 21
+
+	// Install manifest write & read roundtrip.
+	mfiles := [2]string{"papier", "README.md"}
+	if !setup.write_install_manifest(dir, "install.txt", "# Papier Setup", "0.9.1", mfiles[:]) do return 22
+	mpath, _ := path.join(&arena, dir, "install.txt")
+	mver, rfiles, ok_mr := setup.read_install_manifest(&arena, mpath)
+	if !ok_mr || mver != "0.9.1" || len(rfiles) != 2 || rfiles[0] != "papier" || rfiles[1] != "README.md" do return 23
+	return 1
+}

@@ -1,0 +1,191 @@
+module instance
+
+// Windows backend: named mutex (`Local\<name>`) for single-instance ownership
+// plus a byte-stream named pipe (`\\.\pipe\<name>`) for IPC handoff using
+// `formula:windows` / `kernel32.dll` (zero globals, zero MSVC).
+
+import "formula:os"
+import "formula:threads"
+import "formula:windows"
+
+PATHS_FOLD_CASE :: true
+
+@(private) PIPE_ACCESS_DUPLEX        :: u32(0x00000003)
+@(private) PIPE_TYPE_BYTE            :: u32(0x00000000)
+@(private) PIPE_READMODE_BYTE        :: u32(0x00000000)
+@(private) PIPE_NOWAIT               :: u32(0x00000001)
+@(private) PIPE_UNLIMITED_INSTANCES  :: u32(255)
+@(private) ERROR_PIPE_CONNECTED      :: u32(535)
+@(private) ERROR_NO_DATA             :: u32(232)
+
+foreign _ {
+	CreateMutexW        :: proc "win64" (attributes: rawptr, initial_owner: i32, name: [^]u16) -> windows.Handle ---
+	CreateNamedPipeW    :: proc "win64" (name: [^]u16, open_mode: u32, pipe_mode: u32, max_instances: u32, out_buf: u32, in_buf: u32, default_timeout: u32, sec_attr: rawptr) -> windows.Handle ---
+	ConnectNamedPipe    :: proc "win64" (pipe: windows.Handle, overlapped: rawptr) -> i32 ---
+	DisconnectNamedPipe :: proc "win64" (pipe: windows.Handle) -> i32 ---
+	WaitNamedPipeW      :: proc "win64" (name: [^]u16, timeout_ms: u32) -> i32 ---
+}
+
+Native_Owner :: struct {
+	mutex:     windows.Handle,
+	pipe:      windows.Handle,
+	pipe_name: [256]u16,
+}
+
+is_elevated :: proc "contextless" () -> bool {
+	return false
+}
+
+@(private)
+format_utf16_prefixed :: proc "contextless" (dst: []u16, prefix: string, name: string) -> bool {
+	total := len(prefix) + len(name)
+	if total + 1 > len(dst) do return false
+	pos := 0
+	for c in transmute([]u8)prefix {
+		dst[pos] = u16(c)
+		pos += 1
+	}
+	for c in transmute([]u8)name {
+		dst[pos] = u16(c)
+		pos += 1
+	}
+	dst[pos] = 0
+	return true
+}
+
+@(private)
+forward_once :: proc(name: string, identity: string, message: []u8, timeout_ms: int) -> Outcome {
+	pname: [256]u16
+	if !format_utf16_prefixed(pname[:], "\\\\.\\pipe\\", name) do return .Unresponsive
+	tms := u32(timeout_ms) if timeout_ms > 0 else u32(FORWARD_MIN_MS)
+	if WaitNamedPipeW(&pname[0], tms) == 0 do return .Unresponsive
+
+	h, ok := windows.file_open(&pname[0], windows.GENERIC_READ | windows.GENERIC_WRITE, 0, windows.OPEN_EXISTING, 0)
+	if !ok do return .Unresponsive
+	defer _ = windows.file_close(h)
+
+	env_buf: [65536]u8
+	env, enc_ok := encode_envelope(env_buf[:], identity, message)
+	if !enc_ok do return .Unresponsive
+	head := [4]u8{
+		u8(len(env)),
+		u8(len(env) >> 8),
+		u8(len(env) >> 16),
+		u8(len(env) >> 24),
+	}
+	w1, ok1 := windows.write_bytes(h, head[:])
+	if !ok1 || int(w1) != len(head) do return .Unresponsive
+	w2, ok2 := windows.write_bytes(h, env)
+	if !ok2 || int(w2) != len(env) do return .Unresponsive
+
+	ans: [1]u8
+	r, ok3 := windows.read_bytes(h, ans[:])
+	if !ok3 || r != 1 do return .Unresponsive
+	if ans[0] == u8(Reply_Code.Accepted) do return .Forwarded
+	if ans[0] == u8(Reply_Code.Other_Instance) do return .Other_Instance
+	return .Unresponsive
+}
+
+native_send :: proc(o: Instance_Options, message: []u8) -> Outcome {
+	w := wait_of(o)
+	if w < FORWARD_MIN_MS do w = FORWARD_MIN_MS
+	return forward_once(o.name, o.identity, message, w)
+}
+
+native_acquire :: proc(o: Instance_Options, out: ^Owner, message: []u8) -> Outcome {
+	mname: [256]u16
+	if !format_utf16_prefixed(mname[:], "Local\\", o.name) do return .Unresponsive
+	deadline_ns := os.monotonic_nanoseconds() + i64(wait_of(o)) * 1_000_000
+	for {
+		m := CreateMutexW(nil, 0, &mname[0])
+		if m == nil do return .Unresponsive
+		if windows.last_error() != windows.ERROR_ALREADY_EXISTS {
+			out^ = Owner{
+				state   = .Claimed,
+				backend = .Native,
+				native  = Native_Owner{mutex = m},
+			}
+			out.name_len = copy_str_fixed(out.name_buf[:], o.name)
+			out.identity_len = copy_str_fixed(out.identity_buf[:], o.identity)
+			return .First
+		}
+		_ = windows.file_close(m)
+		left_ms := int((deadline_ns - os.monotonic_nanoseconds()) / 1_000_000)
+		fwd_ms := left_ms if left_ms > FORWARD_MIN_MS else FORWARD_MIN_MS
+		res := forward_once(o.name, o.identity, message, fwd_ms)
+		if res == .Forwarded || res == .Other_Instance do return res
+		if left_ms <= 0 do return .Unresponsive
+		threads.sleep_milliseconds(ACQUIRE_RETRY_MS)
+	}
+}
+
+native_owner_start :: proc(o: ^Owner, handler: Handler, user: rawptr) -> bool {
+	if !format_utf16_prefixed(o.native.pipe_name[:], "\\\\.\\pipe\\", owner_name(o)) do return false
+	p := CreateNamedPipeW(
+		&o.native.pipe_name[0],
+		PIPE_ACCESS_DUPLEX,
+		PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT,
+		PIPE_UNLIMITED_INSTANCES,
+		65536,
+		65536,
+		0,
+		nil,
+	)
+	if !windows.handle_valid(p) do return false
+	o.native.pipe = p
+	o.handler = handler
+	o.user = user
+	o.state = .Serving
+	return true
+}
+
+native_owner_pump :: proc(o: ^Owner) -> int {
+	if !windows.handle_valid(o.native.pipe) || o.handler == nil do return 0
+	connected := ConnectNamedPipe(o.native.pipe, nil) != 0 || windows.last_error() == ERROR_PIPE_CONNECTED
+	if !connected do return 0
+	defer _ = DisconnectNamedPipe(o.native.pipe)
+
+	avail, pok := windows.pipe_available_bytes(o.native.pipe)
+	if !pok || avail < LENGTH_PREFIX_BYTES do return 0
+	head: [LENGTH_PREFIX_BYTES]u8
+	got_h, ok_h := windows.read_bytes(o.native.pipe, head[:])
+	if !ok_h || got_h != LENGTH_PREFIX_BYTES do return 0
+	n := int(head[0]) | (int(head[1]) << 8) | (int(head[2]) << 16) | (int(head[3]) << 24)
+	if n <= 0 || n > 65536 do return 0
+
+	buf: [65536]u8
+	got_b, ok_b := windows.read_bytes(o.native.pipe, buf[:n])
+	if !ok_b || int(got_b) != n do return 0
+
+	id_str, msg, dec_ok := decode_envelope(buf[:n])
+	code := Reply_Code.Refused
+	handled := 0
+	if dec_ok {
+		if !same_identity(owner_identity(o), id_str) {
+			code = .Other_Instance
+		} else {
+			o.handler(o.user, msg)
+			code = .Accepted
+			handled = 1
+		}
+	}
+	ans := [1]u8{u8(code)}
+	_, _ = windows.write_bytes(o.native.pipe, ans[:])
+	return handled
+}
+
+native_owner_closing :: proc(o: ^Owner) {
+	if o.state == .Serving && windows.handle_valid(o.native.pipe) {
+		_ = windows.file_close(o.native.pipe)
+		o.native.pipe = nil
+	}
+	if o.state != .None do o.state = .Closing
+}
+
+native_owner_stop :: proc(o: ^Owner) {
+	native_owner_closing(o)
+	if o.native.mutex != nil {
+		_ = windows.file_close(o.native.mutex)
+		o.native.mutex = nil
+	}
+}

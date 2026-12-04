@@ -1,0 +1,10 @@
+#+build !linux !windows !modus
+module update
+
+CURRENT_PLATFORM :: "other"
+
+swap_in :: proc(exe: string, next: string) -> Error {
+	_ = exe
+	_ = next
+	return .Not_Placed
+}

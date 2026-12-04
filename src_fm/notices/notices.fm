@@ -1,0 +1,901 @@
+module notices
+
+// Pure Layer 1 (zero `formula:os` imports, zero globals) notification queue,
+// persistent-ready deduplicated notice log state machine, and `gt:ui`
+// toast/banner renderers with severity levels, auto-dismiss, and action callbacks.
+
+import "formula:memory"
+import "formula:sort"
+import "formula:strings"
+import "gt:base"
+import "gt:font"
+import "gt:render"
+import "gt:ui"
+
+MAX_TOASTS       :: 32
+MAX_LOG_ENTRIES  :: 256
+TEXT_CAPACITY    :: 256
+TITLE_CAPACITY   :: 128
+KEY_CAPACITY     :: 128
+ACTION_CAPACITY  :: 48
+DEFAULT_TTL_SEC  :: f32(4.5)
+DEFAULT_LOG_CAP  :: 200
+
+Notice_Id      :: distinct u64
+Log_Entry_Id   :: distinct u64
+Log_Version    :: distinct u64
+Notice_Kind    :: distinct u16
+Notice_Outcome :: distinct u8
+Timestamp_Ms   :: distinct i64
+User_Tag       :: distinct u64
+
+NOTICE_ID_NONE :: Notice_Id(0)
+LOG_ID_NONE    :: Log_Entry_Id(0)
+
+Severity :: enum u8 {
+	Info    = 0,
+	Success = 1,
+	Warning = 2,
+	Error   = 3,
+}
+
+Placement :: enum u8 {
+	Toast  = 0,
+	Banner = 1,
+}
+
+Notice_Flag :: enum u8 {
+	Active       = 0,
+	Auto_Dismiss = 1,
+	Hovered      = 2,
+}
+Notice_Flags :: bit_set[Notice_Flag]
+
+// Callback invoked when the user activates a toast or banner action button.
+Action_Proc :: #type proc "contextless" (user_data: rawptr, notice_id: Notice_Id)
+
+// Non-blocking toast or status banner item stored in a `Queue`.
+Item :: struct {
+	id:          Notice_Id,
+	severity:    Severity,
+	placement:   Placement,
+	flags:       Notice_Flags,
+	title_buf:   [TITLE_CAPACITY]u8,
+	title_len:   int,
+	message_buf: [TEXT_CAPACITY]u8,
+	message_len: int,
+	action_buf:  [ACTION_CAPACITY]u8,
+	action_len:  int,
+	action_proc: Action_Proc,
+	action_user: rawptr,
+	ttl_sec:     f32,
+	elapsed_sec: f32,
+}
+
+Queue :: struct {
+	items:       [MAX_TOASTS]Item,
+	count:       int,
+	next_id:     Notice_Id,
+	version:     Log_Version,
+	dismissed:   u64,
+	actions_run: u64,
+}
+
+@(private)
+copy_into_buf :: proc "contextless" (dst: []u8, src: string) -> int {
+	raw := transmute([]u8)src
+	n := len(raw)
+	if n > len(dst) do n = len(dst)
+	if n > 0 do _ = memory.bytes_copy(dst[:n], raw[:n])
+	return n
+}
+
+item_title :: proc "contextless" (it: ^Item) -> string {
+	if it == nil || it.title_len <= 0 do return ""
+	return transmute(string)(it.title_buf[:it.title_len])
+}
+
+item_message :: proc "contextless" (it: ^Item) -> string {
+	if it == nil || it.message_len <= 0 do return ""
+	return transmute(string)(it.message_buf[:it.message_len])
+}
+
+item_action_label :: proc "contextless" (it: ^Item) -> string {
+	if it == nil || it.action_len <= 0 do return ""
+	return transmute(string)(it.action_buf[:it.action_len])
+}
+
+queue_init :: proc "contextless" (q: ^Queue) {
+	if q == nil do return
+	q^ = Queue{next_id = Notice_Id(1), version = Log_Version(1)}
+}
+
+queue_clear :: proc "contextless" (q: ^Queue) {
+	if q == nil do return
+	q.count = 0
+	q.version = Log_Version(u64(q.version) + 1)
+}
+
+queue_count :: proc "contextless" (q: ^Queue) -> int {
+	if q == nil do return 0
+	return q.count
+}
+
+queue_count_placement :: proc "contextless" (q: ^Queue, placement: Placement) -> int {
+	if q == nil do return 0
+	n := 0
+	for i in 0 ..< q.count {
+		if (.Active in q.items[i].flags) && q.items[i].placement == placement do n += 1
+	}
+	return n
+}
+
+@(private)
+queue_push_internal :: proc "contextless" (
+	q:            ^Queue,
+	placement:    Placement,
+	severity:     Severity,
+	title:        string,
+	message:      string,
+	ttl_sec:      f32,
+	auto_dismiss: bool,
+	action_label: string,
+	action_proc:  Action_Proc,
+	action_user:  rawptr,
+) -> Notice_Id {
+	if q == nil do return NOTICE_ID_NONE
+	if u64(q.next_id) == 0 do q.next_id = Notice_Id(1)
+	// Evict oldest active entry when full so new notifications are never silently lost.
+	if q.count >= MAX_TOASTS {
+		for i in 1 ..< q.count {
+			q.items[i - 1] = q.items[i]
+		}
+		q.count = MAX_TOASTS - 1
+	}
+	id := q.next_id
+	q.next_id = Notice_Id(u64(id) + 1)
+	fl := Notice_Flags{.Active}
+	if auto_dismiss do fl += {.Auto_Dismiss}
+	slot := &q.items[q.count]
+	slot^ = Item{
+		id          = id,
+		severity    = severity,
+		placement   = placement,
+		flags       = fl,
+		action_proc = action_proc,
+		action_user = action_user,
+		ttl_sec     = ttl_sec if ttl_sec > 0.0 else DEFAULT_TTL_SEC,
+		elapsed_sec = 0.0,
+	}
+	slot.title_len = copy_into_buf(slot.title_buf[:], title)
+	slot.message_len = copy_into_buf(slot.message_buf[:], message)
+	slot.action_len = copy_into_buf(slot.action_buf[:], action_label)
+	q.count += 1
+	q.version = Log_Version(u64(q.version) + 1)
+	return id
+}
+
+// Pushes a floating toast notification (auto-dismisses after `ttl_sec` when `auto_dismiss` is true).
+queue_push :: proc "contextless" (
+	q:            ^Queue,
+	severity:     Severity,
+	title:        string,
+	message:      string = "",
+	ttl_sec:      f32 = DEFAULT_TTL_SEC,
+	auto_dismiss: bool = true,
+	action_label: string = "",
+	action_proc:  Action_Proc = nil,
+	action_user:  rawptr = nil,
+) -> Notice_Id {
+	return queue_push_internal(q, .Toast, severity, title, message, ttl_sec, auto_dismiss, action_label, action_proc, action_user)
+}
+
+// Pushes a persistent top status banner (does not auto-dismiss unless `auto_dismiss` is true).
+queue_push_banner :: proc "contextless" (
+	q:            ^Queue,
+	severity:     Severity,
+	title:        string,
+	message:      string = "",
+	action_label: string = "",
+	action_proc:  Action_Proc = nil,
+	action_user:  rawptr = nil,
+	auto_dismiss: bool = false,
+	ttl_sec:      f32 = DEFAULT_TTL_SEC,
+) -> Notice_Id {
+	return queue_push_internal(q, .Banner, severity, title, message, ttl_sec, auto_dismiss, action_label, action_proc, action_user)
+}
+
+// Dismisses item `id`. Returns true when an active item was removed.
+queue_dismiss :: proc "contextless" (q: ^Queue, id: Notice_Id) -> bool {
+	if q == nil || id == NOTICE_ID_NONE do return false
+	for i in 0 ..< q.count {
+		if q.items[i].id == id {
+			for j in i + 1 ..< q.count {
+				q.items[j - 1] = q.items[j]
+			}
+			q.count -= 1
+			q.dismissed += 1
+			q.version = Log_Version(u64(q.version) + 1)
+			return true
+		}
+	}
+	return false
+}
+
+// Advances timers and removes expired auto-dismissing items not currently hovered.
+queue_tick :: proc "contextless" (q: ^Queue, dt_sec: f32) -> int {
+	if q == nil || dt_sec <= 0.0 do return 0
+	removed := 0
+	write := 0
+	for i in 0 ..< q.count {
+		it := q.items[i]
+		if (.Auto_Dismiss in it.flags) && !(.Hovered in it.flags) {
+			it.elapsed_sec += dt_sec
+			if it.elapsed_sec >= it.ttl_sec {
+				removed += 1
+				q.dismissed += 1
+				continue
+			}
+		}
+		q.items[write] = it
+		write += 1
+	}
+	if removed > 0 {
+		q.count = write
+		q.version = Log_Version(u64(q.version) + 1)
+	}
+	return removed
+}
+
+// ============================================================================
+// gt:ui Toast and Status Banner Renderers
+// ============================================================================
+
+@(private)
+severity_accent :: proc "contextless" (t: ^ui.Theme, sev: Severity) -> base.Color {
+	switch sev {
+	case .Info:    return t.accent
+	case .Success: return t.good
+	case .Warning: return t.warn
+	case .Error:   return t.danger
+	}
+	return t.accent
+}
+
+@(private)
+hit_button_rect :: proc "contextless" (s: ^ui.State, r: base.Rect, id: base.Id, label: string, bg: base.Color, fg: base.Color) -> bool {
+	hovered := base.rect_contains(r, s.mouse_pos)
+	clicked := false
+	if hovered {
+		s.hot_id = id
+		if s.mouse_pressed && s.mouse_button == .Left {
+			s.active_id = id
+			s.focused_id = id
+		}
+	}
+	if s.active_id == id && s.mouse_released && hovered {
+		clicked = true
+	}
+	if s.draw_list != nil {
+		fill := base.color_lerp(bg, base.color_rgb(255, 255, 255), 0.1) if hovered else bg
+		render.draw_rounded_rect(s.draw_list, r, s.theme.radius_sm, fill)
+		fs := ui.font_size(s) * 0.9
+		tw, _ := font.font_measure_text(s.font_sys, label, fs)
+		lh := font.font_line_height(s.font_sys, fs)
+		render.draw_text(s.draw_list, r.x + (r.width - tw) * 0.5, r.y + (r.height - lh) * 0.5, label, fs, fg)
+	}
+	return clicked
+}
+
+// Renders all active top status banners inside the current UI viewport.
+// Returns the Notice_Id whose action button was clicked (`NOTICE_ID_NONE` if none) and total height consumed.
+draw_banners :: proc "contextless" (s: ^ui.State, q: ^Queue) -> (triggered_id: Notice_Id, consumed_h: f32) {
+	if s == nil || q == nil do return NOTICE_ID_NONE, 0.0
+	fs := ui.font_size(s)
+	lh := font.font_line_height(s.font_sys, fs)
+	y := s.viewport.y
+	dismiss_id := NOTICE_ID_NONE
+
+	for i in 0 ..< q.count {
+		it := &q.items[i]
+		if !(.Active in it.flags) || it.placement != .Banner do continue
+		banner_h := lh + 16.0
+		r := base.Rect{x = s.viewport.x, y = y, width = s.viewport.width, height = banner_h}
+		if base.rect_contains(r, s.mouse_pos) {
+			it.flags += {.Hovered}
+		} else {
+			it.flags -= {.Hovered}
+		}
+
+		accent := severity_accent(&s.theme, it.severity)
+		bg := base.color_lerp(s.theme.surface, accent, 0.14)
+		if s.draw_list != nil {
+			render.draw_fill_rect(s.draw_list, r, bg)
+			render.draw_fill_rect(s.draw_list, base.Rect{x = r.x, y = r.y, width = 4.0, height = r.height}, accent)
+			render.draw_fill_rect(s.draw_list, base.Rect{x = r.x, y = r.y + r.height - 1.0, width = r.width, height = 1.0}, s.theme.border)
+			tx := r.x + 14.0
+			ty := r.y + (r.height - lh) * 0.5
+			title := item_title(it)
+			msg := item_message(it)
+			if len(title) > 0 {
+				render.draw_text(s.draw_list, tx, ty, title, fs, s.theme.text)
+				tw, _ := font.font_measure_text(s.font_sys, title, fs)
+				tx += tw + 10.0
+			}
+			if len(msg) > 0 {
+				render.draw_text(s.draw_list, tx, ty, msg, fs, s.theme.text_weak)
+			}
+		}
+
+		close_r := base.Rect{x = r.x + r.width - 32.0, y = r.y + 4.0, width = 24.0, height = r.height - 8.0}
+		close_id := base.id_hash_int(&s.ids, int(u64(it.id) * 3 + 1))
+		if hit_button_rect(s, close_r, close_id, "x", s.theme.surface_raised, s.theme.text) {
+			dismiss_id = it.id
+		}
+
+		act_label := item_action_label(it)
+		if len(act_label) > 0 {
+			aw, _ := font.font_measure_text(s.font_sys, act_label, fs * 0.9)
+			btn_w := aw + 18.0
+			act_r := base.Rect{x = close_r.x - btn_w - 8.0, y = r.y + 4.0, width = btn_w, height = r.height - 8.0}
+			act_id := base.id_hash_int(&s.ids, int(u64(it.id) * 3 + 2))
+			if hit_button_rect(s, act_r, act_id, act_label, accent, ui.theme_ink_on(&s.theme, accent)) {
+				triggered_id = it.id
+				q.actions_run += 1
+				if it.action_proc != nil {
+					it.action_proc(it.action_user, it.id)
+				}
+			}
+		}
+
+		y += banner_h
+		consumed_h += banner_h
+	}
+
+	if dismiss_id != NOTICE_ID_NONE {
+		_ = queue_dismiss(q, dismiss_id)
+	}
+	return triggered_id, consumed_h
+}
+
+// Renders floating stacked toasts in the bottom-right corner of the viewport.
+draw_toasts :: proc "contextless" (s: ^ui.State, q: ^Queue, max_visible: int = 4) -> (triggered_id: Notice_Id) {
+	if s == nil || q == nil || max_visible <= 0 do return NOTICE_ID_NONE
+	fs := ui.font_size(s)
+	lh := font.font_line_height(s.font_sys, fs)
+	toast_w := f32(320.0)
+	if toast_w > s.viewport.width - 24.0 && s.viewport.width > 80.0 {
+		toast_w = s.viewport.width - 24.0
+	}
+	margin := f32(12.0)
+	gap := f32(8.0)
+	bottom_y := s.viewport.y + s.viewport.height - margin
+	dismiss_id := NOTICE_ID_NONE
+	shown := 0
+
+	for idx := q.count - 1; idx >= 0 && shown < max_visible; idx -= 1 {
+		it := &q.items[idx]
+		if !(.Active in it.flags) || it.placement != .Toast do continue
+		has_msg := it.message_len > 0
+		toast_h := (lh * 2.0 + 22.0) if has_msg else (lh + 20.0)
+		r := base.Rect{
+			x      = s.viewport.x + s.viewport.width - toast_w - margin,
+			y      = bottom_y - toast_h,
+			width  = toast_w,
+			height = toast_h,
+		}
+		if base.rect_contains(r, s.mouse_pos) {
+			it.flags += {.Hovered}
+		} else {
+			it.flags -= {.Hovered}
+		}
+		accent := severity_accent(&s.theme, it.severity)
+
+		if s.draw_list != nil {
+			render.draw_rounded_rect(s.draw_list, r, s.theme.radius_md, s.theme.surface_raised)
+			render.draw_border_rect(s.draw_list, r, s.theme.radius_md, 1.0, s.theme.border)
+			render.draw_fill_rect(s.draw_list, base.Rect{x = r.x + 1.0, y = r.y + 4.0, width = 4.0, height = r.height - 8.0}, accent)
+
+			if (.Auto_Dismiss in it.flags) && it.ttl_sec > 0.0 {
+				frac := 1.0 - (it.elapsed_sec / it.ttl_sec)
+				frac = base.clamp_f32(frac, 0.0, 1.0)
+				bar_w := (r.width - 12.0) * frac
+				render.draw_fill_rect(s.draw_list, base.Rect{x = r.x + 6.0, y = r.y + r.height - 3.0, width = bar_w, height = 2.0}, accent)
+			}
+
+			tx := r.x + 14.0
+			ty := r.y + 8.0
+			title := item_title(it)
+			if len(title) > 0 {
+				render.draw_text(s.draw_list, tx, ty, title, fs, s.theme.text)
+			}
+			if has_msg {
+				render.draw_text(s.draw_list, tx, ty + lh + 2.0, item_message(it), fs * 0.9, s.theme.text_weak)
+			}
+		}
+
+		close_r := base.Rect{x = r.x + r.width - 28.0, y = r.y + 6.0, width = 22.0, height = 22.0}
+		close_id := base.id_hash_int(&s.ids, int(u64(it.id) * 5 + 1))
+		if hit_button_rect(s, close_r, close_id, "x", s.theme.surface, s.theme.text_weak) {
+			dismiss_id = it.id
+		}
+
+		act_label := item_action_label(it)
+		if len(act_label) > 0 {
+			aw, _ := font.font_measure_text(s.font_sys, act_label, fs * 0.9)
+			btn_w := aw + 14.0
+			act_r := base.Rect{x = close_r.x - btn_w - 6.0, y = r.y + 6.0, width = btn_w, height = 22.0}
+			act_id := base.id_hash_int(&s.ids, int(u64(it.id) * 5 + 2))
+			if hit_button_rect(s, act_r, act_id, act_label, accent, ui.theme_ink_on(&s.theme, accent)) {
+				triggered_id = it.id
+				q.actions_run += 1
+				if it.action_proc != nil {
+					it.action_proc(it.action_user, it.id)
+				}
+			}
+		}
+
+		bottom_y -= (toast_h + gap)
+		shown += 1
+	}
+
+	if dismiss_id != NOTICE_ID_NONE {
+		_ = queue_dismiss(q, dismiss_id)
+	}
+	return triggered_id
+}
+
+// ============================================================================
+// Deduplicated Notice Log State Machine (parity with Odin `gt:notices`)
+// ============================================================================
+
+Log_State :: enum u8 {
+	New          = 0,
+	Seen         = 1,
+	Acknowledged = 2,
+}
+
+Log_Event :: enum u8 {
+	Put         = 0,
+	Seen        = 1,
+	Acknowledge = 2,
+}
+
+Log_Desc :: struct {
+	key:     string,
+	group:   string,
+	title:   string,
+	text:    string,
+	kind:    Notice_Kind,
+	outcome: Notice_Outcome,
+	at_ms:   Timestamp_Ms,
+	user:    User_Tag,
+}
+
+Log_Entry :: struct {
+	id:        Log_Entry_Id,
+	key_buf:   [KEY_CAPACITY]u8,
+	key_len:   int,
+	group_buf: [KEY_CAPACITY]u8,
+	group_len: int,
+	title_buf: [TITLE_CAPACITY]u8,
+	title_len: int,
+	text_buf:  [TEXT_CAPACITY]u8,
+	text_len:  int,
+	kind:      Notice_Kind,
+	outcome:   Notice_Outcome,
+	at_ms:     Timestamp_Ms,
+	count:     int,
+	state:     Log_State,
+	user:      User_Tag,
+}
+
+Log :: struct {
+	entries: [MAX_LOG_ENTRIES]Log_Entry,
+	count:   int,
+	cap:     int,
+	next_id: Log_Entry_Id,
+	ver:     Log_Version,
+	counts:  [3]int,
+}
+
+entry_key :: proc "contextless" (e: ^Log_Entry) -> string {
+	if e == nil || e.key_len <= 0 do return ""
+	return transmute(string)(e.key_buf[:e.key_len])
+}
+
+entry_group :: proc "contextless" (e: ^Log_Entry) -> string {
+	if e == nil || e.group_len <= 0 do return ""
+	return transmute(string)(e.group_buf[:e.group_len])
+}
+
+entry_title :: proc "contextless" (e: ^Log_Entry) -> string {
+	if e == nil || e.title_len <= 0 do return ""
+	return transmute(string)(e.title_buf[:e.title_len])
+}
+
+entry_text :: proc "contextless" (e: ^Log_Entry) -> string {
+	if e == nil || e.text_len <= 0 do return ""
+	return transmute(string)(e.text_buf[:e.text_len])
+}
+
+log_step :: proc "contextless" (state: Log_State, event: Log_Event) -> Log_State {
+	switch event {
+	case .Put:         return .New
+	case .Seen:        return .Seen if state == .New else state
+	case .Acknowledge: return .Acknowledged
+	}
+	return state
+}
+
+log_init :: proc "contextless" (log: ^Log, cap: int = DEFAULT_LOG_CAP) {
+	if log == nil do return
+	c := cap
+	if c < 0 do c = 0
+	if c > MAX_LOG_ENTRIES do c = MAX_LOG_ENTRIES
+	log^ = Log{cap = c, next_id = Log_Entry_Id(1), ver = Log_Version(1)}
+}
+
+@(private)
+log_set_state :: proc "contextless" (log: ^Log, e: ^Log_Entry, st: Log_State) {
+	if e.state == st do return
+	log.counts[int(e.state)] -= 1
+	log.counts[int(st)] += 1
+	e.state = st
+}
+
+@(private)
+log_trim :: proc "contextless" (log: ^Log) {
+	over := log.count - log.cap
+	if over <= 0 do return
+	kept := 0
+	for i in 0 ..< log.count {
+		if over > 0 && log.entries[i].state == .Acknowledged {
+			log.counts[int(log.entries[i].state)] -= 1
+			over -= 1
+			continue
+		}
+		log.entries[kept] = log.entries[i]
+		kept += 1
+	}
+	if kept != log.count {
+		log.count = kept
+		log.ver = Log_Version(u64(log.ver) + 1)
+	}
+}
+
+log_put :: proc "contextless" (log: ^Log, d: Log_Desc) -> (entry: ^Log_Entry, fresh: bool) {
+	if log == nil || len(d.key) == 0 do return nil, false
+	for i in 0 ..< log.count {
+		e := &log.entries[i]
+		if e.state != .Acknowledged && entry_key(e) == d.key {
+			e.group_len = copy_into_buf(e.group_buf[:], d.group)
+			e.title_len = copy_into_buf(e.title_buf[:], d.title)
+			e.text_len = copy_into_buf(e.text_buf[:], d.text)
+			e.kind = d.kind
+			e.outcome = d.outcome
+			e.at_ms = d.at_ms
+			e.user = d.user
+			e.count += 1
+			log_set_state(log, e, log_step(e.state, .Put))
+			log.ver = Log_Version(u64(log.ver) + 1)
+			return e, false
+		}
+	}
+
+	if log.count >= MAX_LOG_ENTRIES {
+		log_trim(log)
+		if log.count >= MAX_LOG_ENTRIES {
+			log.counts[int(log.entries[0].state)] -= 1
+			for i in 1 ..< log.count {
+				log.entries[i - 1] = log.entries[i]
+			}
+			log.count -= 1
+		}
+	}
+
+	id := log.next_id
+	if id == LOG_ID_NONE do id = Log_Entry_Id(1)
+	log.next_id = Log_Entry_Id(u64(id) + 1)
+	e := &log.entries[log.count]
+	e^ = Log_Entry{
+		id      = id,
+		kind    = d.kind,
+		outcome = d.outcome,
+		at_ms   = d.at_ms,
+		count   = 1,
+		state   = log_step(.New, .Put),
+		user    = d.user,
+	}
+	e.key_len = copy_into_buf(e.key_buf[:], d.key)
+	e.group_len = copy_into_buf(e.group_buf[:], d.group)
+	e.title_len = copy_into_buf(e.title_buf[:], d.title)
+	e.text_len = copy_into_buf(e.text_buf[:], d.text)
+	log.count += 1
+	log.counts[int(e.state)] += 1
+	log.ver = Log_Version(u64(log.ver) + 1)
+	log_trim(log)
+	return log_find(log, d.key), true
+}
+
+log_acknowledge :: proc "contextless" (log: ^Log, key: string) -> ^Log_Entry {
+	if log == nil do return nil
+	for i in 0 ..< log.count {
+		e := &log.entries[i]
+		if e.state != .Acknowledged && entry_key(e) == key {
+			log_set_state(log, e, log_step(e.state, .Acknowledge))
+			log.ver = Log_Version(u64(log.ver) + 1)
+			return e
+		}
+	}
+	return nil
+}
+
+log_acknowledge_group :: proc "contextless" (log: ^Log, group: string) -> int {
+	if log == nil do return 0
+	n := 0
+	for i in 0 ..< log.count {
+		e := &log.entries[i]
+		if e.state != .Acknowledged && entry_group(e) == group {
+			log_set_state(log, e, log_step(e.state, .Acknowledge))
+			n += 1
+		}
+	}
+	if n > 0 do log.ver = Log_Version(u64(log.ver) + 1)
+	return n
+}
+
+log_acknowledge_all :: proc "contextless" (log: ^Log) -> int {
+	if log == nil do return 0
+	n := 0
+	for i in 0 ..< log.count {
+		e := &log.entries[i]
+		if e.state != .Acknowledged {
+			log_set_state(log, e, log_step(e.state, .Acknowledge))
+			n += 1
+		}
+	}
+	if n > 0 do log.ver = Log_Version(u64(log.ver) + 1)
+	return n
+}
+
+log_seen_all :: proc "contextless" (log: ^Log) -> int {
+	if log == nil do return 0
+	n := 0
+	for i in 0 ..< log.count {
+		e := &log.entries[i]
+		if e.state == .New {
+			log_set_state(log, e, log_step(e.state, .Seen))
+			n += 1
+		}
+	}
+	if n > 0 do log.ver = Log_Version(u64(log.ver) + 1)
+	return n
+}
+
+log_remove :: proc "contextless" (log: ^Log, key: string) -> int {
+	if log == nil do return 0
+	removed := 0
+	kept := 0
+	for i in 0 ..< log.count {
+		if entry_key(&log.entries[i]) == key {
+			log.counts[int(log.entries[i].state)] -= 1
+			removed += 1
+			continue
+		}
+		log.entries[kept] = log.entries[i]
+		kept += 1
+	}
+	if removed > 0 {
+		log.count = kept
+		log.ver = Log_Version(u64(log.ver) + 1)
+	}
+	return removed
+}
+
+log_remove_group :: proc "contextless" (log: ^Log, group: string) -> int {
+	if log == nil do return 0
+	removed := 0
+	kept := 0
+	for i in 0 ..< log.count {
+		if entry_group(&log.entries[i]) == group {
+			log.counts[int(log.entries[i].state)] -= 1
+			removed += 1
+			continue
+		}
+		log.entries[kept] = log.entries[i]
+		kept += 1
+	}
+	if removed > 0 {
+		log.count = kept
+		log.ver = Log_Version(u64(log.ver) + 1)
+	}
+	return removed
+}
+
+log_find :: proc "contextless" (log: ^Log, key: string) -> ^Log_Entry {
+	if log == nil do return nil
+	for i in 0 ..< log.count {
+		if log.entries[i].state != .Acknowledged && entry_key(&log.entries[i]) == key {
+			return &log.entries[i]
+		}
+	}
+	for i := log.count - 1; i >= 0; i -= 1 {
+		if entry_key(&log.entries[i]) == key do return &log.entries[i]
+	}
+	return nil
+}
+
+log_open_count :: proc "contextless" (log: ^Log) -> int {
+	if log == nil do return 0
+	return log.counts[int(Log_State.New)] + log.counts[int(Log_State.Seen)]
+}
+
+// ============================================================================
+// Pure TSV Serialization Helpers (for Layer 2 callers persisting via `gt:store`)
+// ============================================================================
+
+@(private)
+append_escaped :: proc "contextless" (b: ^strings.String_Builder, s: string) -> bool {
+	for ch in transmute([]u8)s {
+		switch ch {
+		case '\\': if !strings.builder_append_string(b, `\\`) do return false
+		case '\t': if !strings.builder_append_string(b, `\t`) do return false
+		case '\n': if !strings.builder_append_string(b, `\n`) do return false
+		case '\r': if !strings.builder_append_string(b, `\r`) do return false
+		case:      if !strings.builder_append_byte(b, ch) do return false
+		}
+	}
+	return true
+}
+
+@(private)
+unescape_into :: proc "contextless" (dst: []u8, s: string) -> int {
+	raw := transmute([]u8)s
+	w := 0
+	i := 0
+	for i < len(raw) && w < len(dst) {
+		c := raw[i]
+		if c == '\\' && i + 1 < len(raw) {
+			i += 1
+			switch raw[i] {
+			case 't': c = '\t'
+			case 'n': c = '\n'
+			case 'r': c = '\r'
+			case:     c = raw[i]
+			}
+		}
+		dst[w] = c
+		w += 1
+		i += 1
+	}
+	return w
+}
+
+@(private)
+append_i64 :: proc "contextless" (b: ^strings.String_Builder, v: i64) -> bool {
+	if v < 0 {
+		if !strings.builder_append_byte(b, '-') do return false
+		return append_u64(b, u64(-(v + 1)) + 1)
+	}
+	return append_u64(b, u64(v))
+}
+
+@(private)
+append_u64 :: proc "contextless" (b: ^strings.String_Builder, v: u64) -> bool {
+	tmp: [24]u8
+	n := 0
+	x := v
+	if x == 0 {
+		tmp[0] = '0'
+		n = 1
+	} else {
+		for x > 0 {
+			tmp[n] = u8('0' + (x % 10))
+			x /= 10
+			n += 1
+		}
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		if !strings.builder_append_byte(b, tmp[i]) do return false
+	}
+	return true
+}
+
+@(private)
+parse_u64_simple :: proc "contextless" (s: string) -> (v: u64, ok: bool) {
+	if len(s) == 0 do return 0, false
+	acc := u64(0)
+	for c in transmute([]u8)s {
+		if c < '0' || c > '9' do return 0, false
+		acc = acc * 10 + u64(c - '0')
+	}
+	return acc, true
+}
+
+@(private)
+parse_i64_simple :: proc "contextless" (s: string) -> (v: i64, ok: bool) {
+	if len(s) == 0 do return 0, false
+	neg := false
+	rest := s
+	if rest[0] == '-' {
+		neg = true
+		rest = rest[1:]
+	}
+	u, uok := parse_u64_simple(rest)
+	if !uok do return 0, false
+	if neg do return -i64(u), true
+	return i64(u), true
+}
+
+encode_entry_value :: proc "contextless" (arena: ^memory.Arena, e: ^Log_Entry) -> (value: string, ok: bool) {
+	if arena == nil || e == nil do return "", false
+	b := strings.builder_make(arena)
+	if !append_u64(&b, u64(e.state)) || !strings.builder_append_byte(&b, '\t') do return "", false
+	if !append_i64(&b, i64(e.count)) || !strings.builder_append_byte(&b, '\t') do return "", false
+	if !append_i64(&b, i64(e.at_ms)) || !strings.builder_append_byte(&b, '\t') do return "", false
+	if !append_u64(&b, u64(e.kind)) || !strings.builder_append_byte(&b, '\t') do return "", false
+	if !append_u64(&b, u64(e.outcome)) || !strings.builder_append_byte(&b, '\t') do return "", false
+	if !append_u64(&b, u64(e.user)) do return "", false
+	fields := [4]string{entry_key(e), entry_group(e), entry_title(e), entry_text(e)}
+	for f in fields {
+		if !strings.builder_append_byte(&b, '\t') || !append_escaped(&b, f) do return "", false
+	}
+	return strings.builder_to_string(&b), true
+}
+
+decode_entry_value :: proc "contextless" (id_text: string, value: string) -> (entry: Log_Entry, ok: bool) {
+	id, ok_id := parse_u64_simple(id_text)
+	if !ok_id || id == 0 do return Log_Entry{}, false
+
+	parts: [10]string
+	part_count := 0
+	start := 0
+	raw := transmute([]u8)value
+	for i in 0 ..< len(raw) {
+		if raw[i] == '\t' {
+			if part_count >= 9 do return Log_Entry{}, false
+			parts[part_count] = transmute(string)(raw[start:i])
+			part_count += 1
+			start = i + 1
+		}
+	}
+	if part_count != 9 do return Log_Entry{}, false
+	parts[9] = transmute(string)(raw[start:])
+
+	st_u, ok0 := parse_u64_simple(parts[0])
+	cnt_i, ok1 := parse_i64_simple(parts[1])
+	at_i, ok2 := parse_i64_simple(parts[2])
+	kind_u, ok3 := parse_u64_simple(parts[3])
+	out_u, ok4 := parse_u64_simple(parts[4])
+	user_u, ok5 := parse_u64_simple(parts[5])
+	if !ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 do return Log_Entry{}, false
+	if st_u > u64(Log_State.Acknowledged) || cnt_i < 1 || kind_u > 65535 || out_u > 255 || len(parts[6]) == 0 {
+		return Log_Entry{}, false
+	}
+
+	e := Log_Entry{
+		id      = Log_Entry_Id(id),
+		state   = Log_State(st_u),
+		count   = int(cnt_i),
+		at_ms   = Timestamp_Ms(at_i),
+		kind    = Notice_Kind(kind_u),
+		outcome = Notice_Outcome(out_u),
+		user    = User_Tag(user_u),
+	}
+	e.key_len = unescape_into(e.key_buf[:], parts[6])
+	e.group_len = unescape_into(e.group_buf[:], parts[7])
+	e.title_len = unescape_into(e.title_buf[:], parts[8])
+	e.text_len = unescape_into(e.text_buf[:], parts[9])
+	return e, true
+}
+
+@(private)
+entry_id_less :: proc(a: Log_Entry, b: Log_Entry) -> bool {
+	return u64(a.id) < u64(b.id)
+}
+
+log_sort_by_id :: proc(log: ^Log) {
+	if log == nil || log.count <= 1 do return
+	sort.pdq_sort(log.entries[:log.count], entry_id_less)
+}

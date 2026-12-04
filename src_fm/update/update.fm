@@ -1,0 +1,574 @@
+module update
+
+// Layer 1 core (zero `formula:os` imports, zero globals): SemVer parsing and
+// comparison, release manifest JSON parsing & canonical formatting, SHA-256
+// checksum verification, Ed25519 detached signature verification via
+// `formula:crypto`, binary format magic checks, and update status messages.
+
+import "formula:crypto"
+import "formula:encoding"
+import "formula:json"
+import "formula:memory"
+import "formula:strings"
+
+SCHEMA :: 1
+
+Channel_Id     :: distinct u32
+Status_Serial  :: distinct u64
+Schema_Version :: distinct int
+
+PLATFORM_WINDOWS_X64 :: "windows-x64"
+PLATFORM_LINUX_X64   :: "linux-x64"
+
+MAX_MANIFEST       :: 16 * 1024
+MAX_SIGNATURE_TEXT :: 256
+MIN_BINARY         :: 1 << 20
+MAX_BINARY         :: 256 << 20
+
+Product :: struct {
+	name:         string,
+	sign_context: string,
+	public_key:   string, // base64url unpadded 32-byte Ed25519 public key
+	max_binary:   i64,
+	min_binary:   i64,    // 0 -> MIN_BINARY (customizable in tests)
+}
+
+Manifest :: struct {
+	channel:   string,
+	version:   string,
+	platform:  string,
+	file:      string,
+	sha256:    string,
+	published: string,
+	size:      i64,
+}
+
+Release_Target :: struct {
+	platform:  string,
+	channel:   string,
+	current:   string,
+	announced: string,
+}
+
+Channel :: struct {
+	name:   string,
+	folder: string,
+}
+
+Phase :: enum u8 {
+	Idle         = 0,
+	Checking     = 1,
+	Available    = 2,
+	Downloading  = 3,
+	Installed    = 4,
+	Managed      = 5,
+	Administered = 6,
+	Refused      = 7,
+}
+
+Auto_Mode :: enum u8 {
+	Off     = 0,
+	Check   = 1,
+	Install = 2,
+}
+
+Status :: struct {
+	phase:    Phase,
+	version:  string,
+	result:   string,
+	failed:   bool,
+	asked:    bool,
+	install:  bool,
+	serial:   Status_Serial,
+	received: i64,
+	size:     i64,
+}
+
+Error :: enum u8 {
+	None              = 0,
+	Too_Long          = 1,
+	Bad_Encoding      = 2,
+	No_Public_Key     = 3,
+	Bad_Public_Key    = 4,
+	Bad_Signature     = 5,
+	Bad_Manifest      = 6,
+	Wrong_Schema      = 7,
+	Wrong_Product     = 8,
+	Wrong_Channel     = 9,
+	Wrong_Platform    = 10,
+	Bad_Version       = 11,
+	Not_Newer         = 12,
+	Version_Mismatch  = 13,
+	Bad_File_Name     = 14,
+	Bad_Hash          = 15,
+	Bad_Size          = 16,
+	Size_Mismatch     = 17,
+	Hash_Mismatch     = 18,
+	Not_A_Program     = 19,
+	Not_Written       = 20,
+	Not_Written_Whole = 21,
+	Not_Moved_Aside   = 22,
+	Not_Placed        = 23,
+	Refused           = 24,
+	Network_Failed    = 25,
+}
+
+error_text :: proc "contextless" (e: Error) -> string {
+	switch e {
+	case .None:              return "no error"
+	case .Too_Long:          return "the update manifest is empty or too large"
+	case .Bad_Encoding:      return "the update signature is not well formed"
+	case .No_Public_Key:     return "this build has no update key: it cannot check an update"
+	case .Bad_Public_Key:    return "the update key built into this build is not valid"
+	case .Bad_Signature:     return "the update is not signed by its publisher (or was altered): refused"
+	case .Bad_Manifest:      return "the update manifest is not understood"
+	case .Wrong_Schema:      return "the update manifest is of another format"
+	case .Wrong_Product:     return "the update manifest is not for this program"
+	case .Wrong_Channel:     return "the update is of another channel"
+	case .Wrong_Platform:    return "the update is for another platform"
+	case .Bad_Version:       return "the update names an invalid version"
+	case .Not_Newer:         return "the update is not newer than the installed version"
+	case .Version_Mismatch:  return "the signed manifest is for another version than the release that carried it"
+	case .Bad_File_Name:     return "the update names an unexpected file"
+	case .Bad_Hash:          return "the update manifest carries an invalid checksum"
+	case .Bad_Size:          return "the update manifest carries an invalid size"
+	case .Size_Mismatch:     return "the downloaded file is not the size that was signed: refused"
+	case .Hash_Mismatch:     return "the downloaded file does not match its signed checksum: refused"
+	case .Not_A_Program:     return "the download is not a program of this system: refused"
+	case .Not_Written:       return "the update could not be written beside the program"
+	case .Not_Written_Whole: return "the update was not written whole"
+	case .Not_Moved_Aside:   return "the running program could not be moved aside"
+	case .Not_Placed:        return "the update could not be put in place"
+	case .Refused:           return "this elevated process refuses to place updates"
+	case .Network_Failed:    return "the update server could not be reached"
+	}
+	return "unknown error"
+}
+
+// ============================================================================
+// SemVer & Asset Naming
+// ============================================================================
+
+Semver :: struct {
+	major: int,
+	minor: int,
+	patch: int,
+	valid: bool,
+}
+
+// Strict `X.Y.Z` digits-only SemVer parser (up to 6 digits per part, no suffix).
+version_parse :: proc "contextless" (v: string) -> Semver {
+	raw := transmute([]u8)v
+	if len(raw) == 0 do return Semver{}
+	parts: [3]int
+	part_idx := 0
+	digits := 0
+	val := 0
+	for c in raw {
+		if c == '.' {
+			if digits == 0 || part_idx >= 2 do return Semver{}
+			parts[part_idx] = val
+			part_idx += 1
+			digits = 0
+			val = 0
+			continue
+		}
+		if c < '0' || c > '9' || digits >= 6 do return Semver{}
+		val = val * 10 + int(c - '0')
+		digits += 1
+	}
+	if part_idx != 2 || digits == 0 do return Semver{}
+	parts[2] = val
+	return Semver{major = parts[0], minor = parts[1], patch = parts[2], valid = true}
+}
+
+version_valid :: proc "contextless" (v: string) -> bool {
+	return version_parse(v).valid
+}
+
+// Compares two `X.Y.Z` versions: returns -1, 0, or 1. `ok` is false if either is invalid.
+version_compare :: proc "contextless" (a: string, b: string) -> (order: int, ok: bool) {
+	pa := version_parse(a)
+	pb := version_parse(b)
+	if !pa.valid || !pb.valid do return 0, false
+	if pa.major != pb.major do return (-1 if pa.major < pb.major else 1), true
+	if pa.minor != pb.minor do return (-1 if pa.minor < pb.minor else 1), true
+	if pa.patch != pb.patch do return (-1 if pa.patch < pb.patch else 1), true
+	return 0, true
+}
+
+check_newer :: proc "contextless" (m: Manifest, current: string) -> Error {
+	order, ok := version_compare(m.version, current)
+	if !ok do return .Bad_Version
+	if order <= 0 do return .Not_Newer
+	return .None
+}
+
+expected_file_name :: proc "contextless" (arena: ^memory.Arena, p: Product, version: string, platform: string) -> (name: string, ok: bool) {
+	if arena == nil do return "", false
+	b := strings.builder_make(arena)
+	if !strings.builder_append_string(&b, p.name) do return "", false
+	if !strings.builder_append_byte(&b, '-') do return "", false
+	if !strings.builder_append_string(&b, version) do return "", false
+	if !strings.builder_append_byte(&b, '-') do return "", false
+	if !strings.builder_append_string(&b, platform) do return "", false
+	if platform == PLATFORM_WINDOWS_X64 {
+		if !strings.builder_append_string(&b, ".exe") do return "", false
+	}
+	return strings.builder_to_string(&b), true
+}
+
+manifest_name :: proc "contextless" (arena: ^memory.Arena, platform: string, channel: string = "") -> (name: string, ok: bool) {
+	if arena == nil do return "", false
+	b := strings.builder_make(arena)
+	if !strings.builder_append_string(&b, "update-") do return "", false
+	if !strings.builder_append_string(&b, platform) do return "", false
+	if len(channel) > 0 {
+		if !strings.builder_append_byte(&b, '-') do return "", false
+		if !strings.builder_append_string(&b, channel) do return "", false
+	}
+	if !strings.builder_append_string(&b, ".json") do return "", false
+	return strings.builder_to_string(&b), true
+}
+
+latest_release_folder :: proc "contextless" (arena: ^memory.Arena, repository: string) -> (url: string, ok: bool) {
+	if arena == nil || len(repository) == 0 do return "", false
+	b := strings.builder_make(arena)
+	if !strings.builder_append_string(&b, "https://github.com/") do return "", false
+	if !strings.builder_append_string(&b, repository) do return "", false
+	if !strings.builder_append_string(&b, "/releases/latest/download/") do return "", false
+	return strings.builder_to_string(&b), true
+}
+
+// Checks executable magic header for `platform` (`MZ` for Windows PE, `\x7fELF` for Linux ELF).
+is_program :: proc "contextless" (data: []u8, platform: string) -> bool {
+	if platform == PLATFORM_WINDOWS_X64 {
+		return len(data) >= 2 && data[0] == 'M' && data[1] == 'Z'
+	}
+	if platform == PLATFORM_LINUX_X64 {
+		return len(data) >= 4 && data[0] == 0x7F && data[1] == 'E' && data[2] == 'L' && data[3] == 'F'
+	}
+	return false
+}
+
+// ============================================================================
+// SHA-256 & Ed25519 Manifest Signing / Verification
+// ============================================================================
+
+sha256_hex :: proc "contextless" (data: []u8, out: []u8) -> (hex_str: string, ok: bool) {
+	if len(out) < 64 do return "", false
+	digest := crypto.sha256_hash(data)
+	written, err := encoding.hex_encode(out[:64], digest[:])
+	if err != .None do return "", false
+	return transmute(string)written, true
+}
+
+hex_digest_ok :: proc "contextless" (s: string) -> bool {
+	if len(s) != 64 do return false
+	for c in transmute([]u8)s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) do return false
+	}
+	return true
+}
+
+key_decode :: proc "contextless" (text: string) -> (pk: crypto.Ed25519_Public_Key, ok: bool) {
+	trimmed := strings.trim_space(text)
+	if len(trimmed) == 0 do return crypto.Ed25519_Public_Key{}, false
+	buf: [64]u8
+	dec, err := encoding.base64url_decode(buf[:], trimmed)
+	if err != .None || len(dec) != 32 do return crypto.Ed25519_Public_Key{}, false
+	for i in 0 ..< 32 do pk[i] = dec[i]
+	return pk, true
+}
+
+key_encode :: proc "contextless" (arena: ^memory.Arena, pk: crypto.Ed25519_Public_Key) -> (encoded: string, ok: bool) {
+	if arena == nil do return "", false
+	need := encoding.base64url_encoded_len(32, false)
+	dst, a_ok := memory.arena_allocate_slice(arena, u8, need)
+	if !a_ok do return "", false
+	raw := pk
+	w, err := encoding.base64url_encode(dst, raw[:], false)
+	if err != .None do return "", false
+	return transmute(string)w, true
+}
+
+signed_bytes :: proc "contextless" (arena: ^memory.Arena, p: Product, manifest: []u8) -> (out: []u8, ok: bool) {
+	if arena == nil do return nil, false
+	total := len(p.sign_context) + len(manifest)
+	buf, a_ok := memory.arena_allocate_slice(arena, u8, total)
+	if !a_ok do return nil, false
+	if len(p.sign_context) > 0 do _ = memory.bytes_copy(buf[:len(p.sign_context)], transmute([]u8)p.sign_context)
+	if len(manifest) > 0 do _ = memory.bytes_copy(buf[len(p.sign_context):], manifest)
+	return buf, true
+}
+
+// Signs `manifest` bytes with Ed25519 `seed` into unpadded base64url detached signature text.
+sign :: proc "contextless" (arena: ^memory.Arena, p: Product, seed: crypto.Ed25519_Seed, manifest: []u8) -> (sig_text: string, ok: bool) {
+	if arena == nil || len(manifest) == 0 || len(manifest) > MAX_MANIFEST do return "", false
+	scratch_buf: [MAX_MANIFEST + 512]u8
+	scratch := memory.arena_make(scratch_buf[:])
+	msg, m_ok := signed_bytes(&scratch, p, manifest)
+	if !m_ok do return "", false
+	sig := crypto.ed25519_sign(seed, msg)
+	need := encoding.base64url_encoded_len(64, false)
+	dst, a_ok := memory.arena_allocate_slice(arena, u8, need)
+	if !a_ok do return "", false
+	w, err := encoding.base64url_encode(dst, sig[:], false)
+	if err != .None do return "", false
+	return transmute(string)w, true
+}
+
+// Builds a `Manifest` for release asset bytes `data`.
+manifest_of :: proc "contextless" (arena: ^memory.Arena, p: Product, data: []u8, release: Manifest) -> (m: Manifest, ok: bool) {
+	if arena == nil do return Manifest{}, false
+	fname, f_ok := expected_file_name(arena, p, release.version, release.platform)
+	if !f_ok do return Manifest{}, false
+	hbuf, h_ok := memory.arena_allocate_slice(arena, u8, 64)
+	if !h_ok do return Manifest{}, false
+	hstr, hs_ok := sha256_hex(data, hbuf)
+	if !hs_ok do return Manifest{}, false
+	return Manifest{
+		channel   = release.channel,
+		version   = release.version,
+		platform  = release.platform,
+		file      = fname,
+		sha256    = hstr,
+		published = release.published,
+		size      = i64(len(data)),
+	}, true
+}
+
+// Encodes `m` as canonical manifest JSON with trailing newline.
+manifest_bytes :: proc "contextless" (arena: ^memory.Arena, p: Product, m: Manifest) -> (bytes: []u8, ok: bool) {
+	if arena == nil do return nil, false
+	b := strings.builder_make(arena)
+	w := json.writer_make(&b)
+	if !json.write_object_begin(&w) do return nil, false
+	if !json.write_key(&w, "schema") || !json.write_int(&w, SCHEMA) do return nil, false
+	if !json.write_key(&w, "product") || !json.write_string(&w, p.name) do return nil, false
+	if len(m.channel) > 0 {
+		if !json.write_key(&w, "channel") || !json.write_string(&w, m.channel) do return nil, false
+	}
+	if !json.write_key(&w, "version") || !json.write_string(&w, m.version) do return nil, false
+	if !json.write_key(&w, "platform") || !json.write_string(&w, m.platform) do return nil, false
+	if !json.write_key(&w, "file") || !json.write_string(&w, m.file) do return nil, false
+	if !json.write_key(&w, "size") || !json.write_int(&w, m.size) do return nil, false
+	if !json.write_key(&w, "sha256") || !json.write_string(&w, m.sha256) do return nil, false
+	if !json.write_key(&w, "published") || !json.write_string(&w, m.published) do return nil, false
+	if !json.write_object_end(&w) do return nil, false
+	if !strings.builder_append_byte(&b, '\n') do return nil, false
+	return transmute([]u8)strings.builder_to_string(&b), true
+}
+
+@(private)
+manifest_read :: proc(
+	arena:    ^memory.Arena,
+	p:        Product,
+	data:     []u8,
+	platform: string,
+	channel:  string,
+) -> (m: Manifest, err: Error) {
+	for c in data {
+		if (c < ' ' && c != '\n' && c != '\r' && c != '\t') || c == 0x7F {
+			return Manifest{}, .Bad_Manifest
+		}
+	}
+	// Copy data into caller arena so returned slices remain valid.
+	copy_buf, cp_ok := memory.arena_allocate_slice(arena, u8, len(data))
+	if !cp_ok do return Manifest{}, .Bad_Manifest
+	if len(data) > 0 do _ = memory.bytes_copy(copy_buf, data)
+
+	tape, perr := json.tape_parse(arena, transmute(string)copy_buf)
+	if perr.kind != .None do return Manifest{}, .Bad_Manifest
+	root := json.tape_root(&tape)
+	if json.tape_kind(&tape, root) != .Object do return Manifest{}, .Bad_Manifest
+
+	schema_idx, has_schema := json.tape_object_get(&tape, root, "schema")
+	schema_val, ok_schema := json.tape_int(&tape, schema_idx)
+	if !has_schema || !ok_schema || schema_val != SCHEMA do return Manifest{}, .Wrong_Schema
+
+	prod_idx, has_prod := json.tape_object_get(&tape, root, "product")
+	prod_val, ok_prod := json.tape_string(&tape, prod_idx)
+	if !has_prod || !ok_prod || prod_val != p.name do return Manifest{}, .Wrong_Product
+
+	chan_val := ""
+	if ch_idx, has_ch := json.tape_object_get(&tape, root, "channel"); has_ch {
+		cv, ok_ch := json.tape_string(&tape, ch_idx)
+		if !ok_ch do return Manifest{}, .Wrong_Channel
+		chan_val = cv
+	}
+	if chan_val != channel do return Manifest{}, .Wrong_Channel
+
+	plat_idx, has_plat := json.tape_object_get(&tape, root, "platform")
+	plat_val, ok_plat := json.tape_string(&tape, plat_idx)
+	if !has_plat || !ok_plat || plat_val != platform do return Manifest{}, .Wrong_Platform
+
+	ver_idx, has_ver := json.tape_object_get(&tape, root, "version")
+	ver_val, ok_ver := json.tape_string(&tape, ver_idx)
+	if !has_ver || !ok_ver || !version_valid(ver_val) do return Manifest{}, .Bad_Version
+
+	exp_buf: [256]u8
+	exp_arena := memory.arena_make(exp_buf[:])
+	exp_name, exp_ok := expected_file_name(&exp_arena, p, ver_val, platform)
+	file_idx, has_file := json.tape_object_get(&tape, root, "file")
+	file_val, ok_file := json.tape_string(&tape, file_idx)
+	if !has_file || !ok_file || !exp_ok || file_val != exp_name do return Manifest{}, .Bad_File_Name
+
+	sha_idx, has_sha := json.tape_object_get(&tape, root, "sha256")
+	sha_val, ok_sha := json.tape_string(&tape, sha_idx)
+	if !has_sha || !ok_sha || !hex_digest_ok(sha_val) do return Manifest{}, .Bad_Hash
+
+	size_idx, has_size := json.tape_object_get(&tape, root, "size")
+	size_val, ok_size := json.tape_int(&tape, size_idx)
+	min_bin := p.min_binary if p.min_binary > 0 else i64(MIN_BINARY)
+	max_bin := p.max_binary if p.max_binary > 0 else i64(MAX_BINARY)
+	if !has_size || !ok_size || size_val < min_bin || size_val > max_bin do return Manifest{}, .Bad_Size
+
+	pub_val := ""
+	if pub_idx, has_pub := json.tape_object_get(&tape, root, "published"); has_pub {
+		pv, ok_pub := json.tape_string(&tape, pub_idx)
+		if !ok_pub || len(pv) > 32 do return Manifest{}, .Bad_Manifest
+		for c in transmute([]u8)pv {
+			if c < ' ' || c == 0x7F do return Manifest{}, .Bad_Manifest
+		}
+		pub_val = pv
+	}
+
+	return Manifest{
+		channel   = chan_val,
+		version   = ver_val,
+		platform  = plat_val,
+		file      = file_val,
+		sha256    = sha_val,
+		published = pub_val,
+		size      = size_val,
+	}, .None
+}
+
+// Verifies detached Ed25519 signature BEFORE parsing JSON manifest content.
+verify :: proc(
+	arena:     ^memory.Arena,
+	p:         Product,
+	manifest:  []u8,
+	signature: string,
+	target:    Release_Target,
+) -> (m: Manifest, err: Error) {
+	if arena == nil do return Manifest{}, .Bad_Manifest
+	if len(manifest) == 0 || len(manifest) > MAX_MANIFEST do return Manifest{}, .Too_Long
+	sig_text := strings.trim_space(signature)
+	if len(sig_text) == 0 || len(sig_text) > MAX_SIGNATURE_TEXT do return Manifest{}, .Bad_Encoding
+	for c in transmute([]u8)sig_text { if c == '=' do return Manifest{}, .Bad_Encoding }
+
+	sig_buf: [128]u8
+	sig_dec, serr := encoding.base64url_decode(sig_buf[:], sig_text)
+	if serr != .None || len(sig_dec) != 64 do return Manifest{}, .Bad_Encoding
+
+	if len(p.public_key) == 0 do return Manifest{}, .No_Public_Key
+	pk, pk_ok := key_decode(p.public_key)
+	if !pk_ok do return Manifest{}, .Bad_Public_Key
+
+	sig: crypto.Ed25519_Signature
+	for i in 0 ..< 64 do sig[i] = sig_dec[i]
+
+	scratch_buf: [MAX_MANIFEST + 512]u8
+	scratch := memory.arena_make(scratch_buf[:])
+	msg, m_ok := signed_bytes(&scratch, p, manifest)
+	if !m_ok do return Manifest{}, .Too_Long
+	if !crypto.ed25519_verify(pk, msg, sig) do return Manifest{}, .Bad_Signature
+
+	return manifest_read(arena, p, manifest, target.platform, target.channel)
+}
+
+// Full release check: signature (unless disabled), manifest fields, announced tag match, and strict SemVer upgrade.
+check_release :: proc(
+	arena:             ^memory.Arena,
+	p:                 Product,
+	manifest:          []u8,
+	signature:         string,
+	target:            Release_Target,
+	require_signature: bool = true,
+) -> (m: Manifest, err: Error) {
+	if require_signature {
+		m, err = verify(arena, p, manifest, signature, target)
+	} else {
+		if len(manifest) == 0 || len(manifest) > MAX_MANIFEST do return Manifest{}, .Too_Long
+		m, err = manifest_read(arena, p, manifest, target.platform, target.channel)
+	}
+	if err != .None do return Manifest{}, err
+	if len(target.announced) > 0 && m.version != target.announced {
+		return Manifest{}, .Version_Mismatch
+	}
+	if ne := check_newer(m, target.current); ne != .None {
+		return Manifest{}, ne
+	}
+	return m, .None
+}
+
+// Verifies downloaded binary size and SHA-256 checksum against the signed manifest.
+check_binary :: proc "contextless" (m: Manifest, data: []u8) -> Error {
+	if i64(len(data)) != m.size do return .Size_Mismatch
+	hbuf: [64]u8
+	hstr, ok := sha256_hex(data, hbuf[:])
+	if !ok || hstr != m.sha256 do return .Hash_Mismatch
+	return .None
+}
+
+// ============================================================================
+// Status Formatting Helpers
+// ============================================================================
+
+progress :: proc "contextless" (st: Status) -> f32 {
+	if st.phase != .Downloading || st.size <= 0 do return 0.0
+	f := f64(st.received) / f64(st.size)
+	if f < 0.0 do f = 0.0
+	if f > 1.0 do f = 1.0
+	return f32(f)
+}
+
+status_words :: proc "contextless" (arena: ^memory.Arena, st: Status) -> string {
+	switch st.phase {
+	case .Managed:      return "A package manager updates this copy."
+	case .Administered: return "An administrator updates this copy: this account cannot write its folder."
+	case .Refused:      return "Updates are disabled while running elevated."
+	case .Checking:     return "Checking for a newer version..."
+	case .Downloading:
+		if arena == nil do return "Downloading update..."
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, "Downloading version ")
+		_ = strings.builder_append_string(&b, st.version)
+		_ = strings.builder_append_string(&b, "...")
+		return strings.builder_to_string(&b)
+	case .Available:
+		if arena == nil do return "An update is available."
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, "Version ")
+		_ = strings.builder_append_string(&b, st.version)
+		if st.failed && st.install {
+			_ = strings.builder_append_string(&b, " is available. The update failed: ")
+			_ = strings.builder_append_string(&b, st.result)
+			_ = strings.builder_append_byte(&b, '.')
+		} else {
+			_ = strings.builder_append_string(&b, " is available.")
+		}
+		return strings.builder_to_string(&b)
+	case .Installed:
+		if arena == nil do return "Update installed."
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, "Version ")
+		_ = strings.builder_append_string(&b, st.version)
+		_ = strings.builder_append_string(&b, " is installed: it runs at the next start.")
+		return strings.builder_to_string(&b)
+	case .Idle:
+		if len(st.result) == 0 do return "Not checked yet."
+		if st.failed {
+			if arena == nil do return st.result
+			b := strings.builder_make(arena)
+			_ = strings.builder_append_string(&b, "The update failed: " if st.install else "The last check failed: ")
+			_ = strings.builder_append_string(&b, st.result)
+			_ = strings.builder_append_byte(&b, '.')
+			return strings.builder_to_string(&b)
+		}
+		return "Up to date."
+	}
+	return ""
+}

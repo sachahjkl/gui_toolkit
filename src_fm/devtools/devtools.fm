@@ -1,0 +1,598 @@
+module devtools
+
+// Pure Layer 1 (zero `formula:os` imports, zero globals) in-app live inspector
+// overlay for `gt:ui`: frame time histogram & percentiles (p50/p95/max),
+// draw-command / quad count stats, arena memory meters, widget bounds overlay
+// toggle, and live theme/scale inspector.
+
+import "formula:json"
+import "formula:memory"
+import "formula:sort"
+import "formula:strings"
+import "gt:base"
+import "gt:font"
+import "gt:render"
+import "gt:ui"
+
+METRIC_RING        :: 240
+MAX_ARENA_METERS   :: 8
+MAX_BOUNDS_RECORDS :: 256
+ARENA_NAME_CAP     :: 48
+BOUND_LABEL_CAP    :: 64
+
+Frame_Index :: distinct u64
+
+Inspector_Tab :: enum u8 {
+	Performance = 0,
+	Draw_Stats  = 1,
+	Memory      = 2,
+	Theme       = 3,
+}
+
+Inspector_Flag :: enum u8 {
+	Visible            = 0,
+	Show_Widget_Bounds = 1,
+	Paused             = 2,
+}
+Inspector_Flags :: bit_set[Inspector_Flag]
+
+Metric_Field :: enum u8 {
+	Frame_Ms  = 0,
+	Build_Ms  = 1,
+	Layout_Ms = 2,
+	Total_Ms  = 3,
+}
+
+Metric_Sample :: struct {
+	frame_ms:      f32,
+	build_ms:      f32,
+	layout_ms:     f32,
+	total_ms:      f32,
+	draw_commands: int,
+	quad_count:    int,
+	text_runs:     int,
+	line_count:    int,
+	circle_count:  int,
+	image_blits:   int,
+	boxes_built:   int,
+	frame_index:   Frame_Index,
+}
+
+Metric_Summary :: struct {
+	count:   int,
+	p50:     f32,
+	p95:     f32,
+	max_val: f32,
+	avg:     f32,
+}
+
+Arena_Meter :: struct {
+	name_buf:       [ARENA_NAME_CAP]u8,
+	name_len:       int,
+	used_bytes:     int,
+	capacity_bytes: int,
+}
+
+Widget_Bound :: struct {
+	id:        base.Id,
+	rect:      base.Rect,
+	label_buf: [BOUND_LABEL_CAP]u8,
+	label_len: int,
+}
+
+Inspector :: struct {
+	flags:           Inspector_Flags,
+	active_tab:      Inspector_Tab,
+	ui_scale:        f32,
+	selected_preset: ui.Theme_Preset,
+	panel_rect:      base.Rect,
+
+	samples:         [METRIC_RING]Metric_Sample,
+	sampled:         int,
+
+	arenas:          [MAX_ARENA_METERS]Arena_Meter,
+	arena_count:     int,
+
+	bounds:          [MAX_BOUNDS_RECORDS]Widget_Bound,
+	bound_count:     int,
+}
+
+@(private)
+copy_str :: proc "contextless" (dst: []u8, s: string) -> int {
+	raw := transmute([]u8)s
+	n := len(raw)
+	if n > len(dst) do n = len(dst)
+	if n > 0 do _ = memory.bytes_copy(dst[:n], raw[:n])
+	return n
+}
+
+inspector_init :: proc "contextless" (ins: ^Inspector, preset: ui.Theme_Preset = .Dark) {
+	if ins == nil do return
+	ins^ = Inspector{
+		flags           = {},
+		active_tab      = .Performance,
+		ui_scale        = 1.0,
+		selected_preset = preset,
+		panel_rect      = base.Rect{x = 16.0, y = 16.0, width = 340.0, height = 280.0},
+	}
+}
+
+inspector_toggle :: proc "contextless" (ins: ^Inspector) {
+	if ins == nil do return
+	if .Visible in ins.flags {
+		ins.flags -= {.Visible}
+	} else {
+		ins.flags += {.Visible}
+	}
+}
+
+inspector_is_visible :: proc "contextless" (ins: ^Inspector) -> bool {
+	if ins == nil do return false
+	return .Visible in ins.flags
+}
+
+inspector_set_paused :: proc "contextless" (ins: ^Inspector, paused: bool) {
+	if ins == nil do return
+	if paused {
+		ins.flags += {.Paused}
+	} else {
+		ins.flags -= {.Paused}
+	}
+}
+
+inspector_set_show_bounds :: proc "contextless" (ins: ^Inspector, show: bool) {
+	if ins == nil do return
+	if show {
+		ins.flags += {.Show_Widget_Bounds}
+	} else {
+		ins.flags -= {.Show_Widget_Bounds}
+	}
+}
+
+inspector_reset_metrics :: proc "contextless" (ins: ^Inspector) {
+	if ins == nil do return
+	ins.sampled = 0
+}
+
+// Counts draw commands and geometry primitives directly from `list`.
+count_draw_stats :: proc "contextless" (list: ^render.Draw_List) -> (commands, quads, text_runs, lines, circles, blits: int) {
+	if list == nil do return 0, 0, 0, 0, 0, 0
+	commands = list.count
+	for i in 0 ..< list.count {
+		switch list.commands[i].kind {
+		case .Fill_Rect, .Rounded_Rect, .Border_Rect:
+			quads += 1
+		case .Text_Run:
+			text_runs += 1
+		case .Line:
+			lines += 1
+		case .Circle:
+			circles += 1
+		case .Image_Blit:
+			blits += 1
+			quads += 1
+		case .Clip_Push, .Clip_Pop:
+		}
+	}
+	return
+}
+
+// Records one frame sample into the 240-frame ring buffer (skipped while paused).
+inspector_record_frame :: proc "contextless" (
+	ins:       ^Inspector,
+	s:         ^ui.State,
+	frame_ms:  f32,
+	build_ms:  f32,
+	layout_ms: f32,
+) {
+	if ins == nil || (.Paused in ins.flags) do return
+	cmds, quads, texts, lines, circles, blits := 0, 0, 0, 0, 0, 0
+	boxes := 0
+	fidx := Frame_Index(0)
+	if s != nil {
+		cmds, quads, texts, lines, circles, blits = count_draw_stats(s.draw_list)
+		boxes = s.boxes_built
+		fidx = Frame_Index(s.frame_index)
+	}
+	sample := Metric_Sample{
+		frame_ms      = frame_ms,
+		build_ms      = build_ms,
+		layout_ms     = layout_ms,
+		total_ms      = build_ms + layout_ms,
+		draw_commands = cmds,
+		quad_count    = quads,
+		text_runs     = texts,
+		line_count    = lines,
+		circle_count  = circles,
+		image_blits   = blits,
+		boxes_built   = boxes,
+		frame_index   = fidx,
+	}
+	ins.samples[ins.sampled % METRIC_RING] = sample
+	ins.sampled += 1
+}
+
+// Updates or adds a live arena memory utilization meter.
+inspector_record_arena :: proc "contextless" (ins: ^Inspector, name: string, arena: ^memory.Arena) {
+	if ins == nil || arena == nil do return
+	inspector_record_memory_usage(ins, name, arena.used, len(arena.buffer))
+}
+
+inspector_record_memory_usage :: proc "contextless" (ins: ^Inspector, name: string, used_bytes: int, capacity_bytes: int) {
+	if ins == nil || len(name) == 0 do return
+	for i in 0 ..< ins.arena_count {
+		existing := transmute(string)(ins.arenas[i].name_buf[:ins.arenas[i].name_len])
+		if existing == name {
+			ins.arenas[i].used_bytes = used_bytes
+			ins.arenas[i].capacity_bytes = capacity_bytes
+			return
+		}
+	}
+	if ins.arena_count >= MAX_ARENA_METERS do return
+	slot := &ins.arenas[ins.arena_count]
+	slot.name_len = copy_str(slot.name_buf[:], name)
+	slot.used_bytes = used_bytes
+	slot.capacity_bytes = capacity_bytes
+	ins.arena_count += 1
+}
+
+inspector_clear_bounds :: proc "contextless" (ins: ^Inspector) {
+	if ins == nil do return
+	ins.bound_count = 0
+}
+
+inspector_record_bound :: proc "contextless" (ins: ^Inspector, id: base.Id, rect: base.Rect, label: string = "") {
+	if ins == nil || ins.bound_count >= MAX_BOUNDS_RECORDS do return
+	slot := &ins.bounds[ins.bound_count]
+	slot.id = id
+	slot.rect = rect
+	slot.label_len = copy_str(slot.label_buf[:], label)
+	ins.bound_count += 1
+}
+
+inspector_latest_sample :: proc "contextless" (ins: ^Inspector) -> (sample: Metric_Sample, ok: bool) {
+	if ins == nil || ins.sampled <= 0 do return Metric_Sample{}, false
+	return ins.samples[(ins.sampled - 1) % METRIC_RING], true
+}
+
+@(private)
+f32_less :: proc(a: f32, b: f32) -> bool {
+	return a < b
+}
+
+inspector_summarize :: proc(ins: ^Inspector, field: Metric_Field) -> Metric_Summary {
+	if ins == nil || ins.sampled <= 0 do return Metric_Summary{}
+	n := ins.sampled
+	if n > METRIC_RING do n = METRIC_RING
+	vals: [METRIC_RING]f32
+	sum := f32(0.0)
+	for i in 0 ..< n {
+		s := ins.samples[i]
+		v := s.frame_ms
+		switch field {
+		case .Frame_Ms:  v = s.frame_ms
+		case .Build_Ms:  v = s.build_ms
+		case .Layout_Ms: v = s.layout_ms
+		case .Total_Ms:  v = s.total_ms
+		}
+		vals[i] = v
+		sum += v
+	}
+	slice := vals[:n]
+	sort.pdq_sort(slice, f32_less)
+	i50 := int(f32(n) * 0.50)
+	if i50 >= n do i50 = n - 1
+	i95 := int(f32(n) * 0.95)
+	if i95 >= n do i95 = n - 1
+	return Metric_Summary{
+		count   = n,
+		p50     = slice[i50],
+		p95     = slice[i95],
+		max_val = slice[n - 1],
+		avg     = sum / f32(n),
+	}
+}
+
+inspector_summarize_frame_ms :: proc(ins: ^Inspector) -> Metric_Summary { return inspector_summarize(ins, .Frame_Ms) }
+inspector_summarize_build_ms :: proc(ins: ^Inspector) -> Metric_Summary { return inspector_summarize(ins, .Build_Ms) }
+inspector_summarize_layout_ms :: proc(ins: ^Inspector) -> Metric_Summary { return inspector_summarize(ins, .Layout_Ms) }
+
+// Serializes the live metrics summary to JSON (matching Odin `Toolkit.metrics` shape).
+inspector_metrics_json :: proc(arena: ^memory.Arena, ins: ^Inspector) -> (text: string, ok: bool) {
+	if arena == nil || ins == nil do return "", false
+	fsum := inspector_summarize(ins, .Frame_Ms)
+	bsum := inspector_summarize(ins, .Build_Ms)
+	lsum := inspector_summarize(ins, .Layout_Ms)
+	latest, _ := inspector_latest_sample(ins)
+
+	b := strings.builder_make(arena)
+	w := json.writer_make(&b)
+	if !json.write_object_begin(&w) do return "", false
+	if !json.write_key(&w, "frames") || !json.write_int(&w, i64(fsum.count)) do return "", false
+	if !json.write_key(&w, "boxes") || !json.write_int(&w, i64(latest.boxes_built)) do return "", false
+	if !json.write_key(&w, "drawCommands") || !json.write_int(&w, i64(latest.draw_commands)) do return "", false
+	if !json.write_key(&w, "quads") || !json.write_int(&w, i64(latest.quad_count)) do return "", false
+	if !json.write_key(&w, "textRuns") || !json.write_int(&w, i64(latest.text_runs)) do return "", false
+
+	write_stat :: proc "contextless" (w: ^json.Writer, key: string, s: Metric_Summary) -> bool {
+		if !json.write_key(w, key) || !json.write_object_begin(w) do return false
+		if !json.write_key(w, "p50") || !json.write_float(w, f64(s.p50), 2) do return false
+		if !json.write_key(w, "p95") || !json.write_float(w, f64(s.p95), 2) do return false
+		if !json.write_key(w, "max") || !json.write_float(w, f64(s.max_val), 2) do return false
+		return json.write_object_end(w)
+	}
+	if !write_stat(&w, "frameMs", fsum) do return "", false
+	if !write_stat(&w, "buildMs", bsum) do return "", false
+	if !write_stat(&w, "layoutMs", lsum) do return "", false
+	if !json.write_object_end(&w) do return "", false
+	return strings.builder_to_string(&b), true
+}
+
+// ============================================================================
+// gt:ui Overlay Renderer
+// ============================================================================
+
+@(private)
+append_str :: proc "contextless" (dst: []u8, pos: ^int, s: string) {
+	for c in transmute([]u8)s {
+		if pos^ >= len(dst) do return
+		dst[pos^] = c
+		pos^ += 1
+	}
+}
+
+@(private)
+append_int :: proc "contextless" (dst: []u8, pos: ^int, val: int) {
+	v := val
+	if v < 0 {
+		append_str(dst, pos, "-")
+		v = -v
+	}
+	tmp: [24]u8
+	n := 0
+	if v == 0 {
+		tmp[0] = '0'
+		n = 1
+	} else {
+		for v > 0 {
+			tmp[n] = u8('0' + (v % 10))
+			v /= 10
+			n += 1
+		}
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		if pos^ >= len(dst) do return
+		dst[pos^] = tmp[i]
+		pos^ += 1
+	}
+}
+
+@(private)
+append_f32_1 :: proc "contextless" (dst: []u8, pos: ^int, val: f32) {
+	v := val
+	if v < 0.0 {
+		append_str(dst, pos, "-")
+		v = -v
+	}
+	tenths := int(v * 10.0 + 0.5)
+	append_int(dst, pos, tenths / 10)
+	append_str(dst, pos, ".")
+	append_int(dst, pos, tenths % 10)
+}
+
+@(private)
+mini_btn :: proc "contextless" (s: ^ui.State, r: base.Rect, id: base.Id, label: string, active: bool) -> bool {
+	hovered := base.rect_contains(r, s.mouse_pos)
+	clicked := false
+	if hovered {
+		s.hot_id = id
+		if s.mouse_pressed && s.mouse_button == .Left {
+			s.active_id = id
+			s.focused_id = id
+		}
+	}
+	if s.active_id == id && s.mouse_released && hovered do clicked = true
+	if s.draw_list != nil {
+		bg := s.theme.accent if active else (s.theme.surface_raised if hovered else s.theme.surface)
+		fg := s.theme.accent_text if active else s.theme.text
+		render.draw_rounded_rect(s.draw_list, r, s.theme.radius_sm, bg)
+		render.draw_border_rect(s.draw_list, r, s.theme.radius_sm, 1.0, s.theme.border)
+		fs := f32(12.0)
+		tw, _ := font.font_measure_text(s.font_sys, label, fs)
+		lh := font.font_line_height(s.font_sys, fs)
+		render.draw_text(s.draw_list, r.x + (r.width - tw) * 0.5, r.y + (r.height - lh) * 0.5, label, fs, fg)
+	}
+	return clicked
+}
+
+// Draws widget bounds overlay (when enabled) and the floating DevTools inspector panel.
+inspector_draw :: proc(s: ^ui.State, ins: ^Inspector) {
+	if s == nil || ins == nil || s.draw_list == nil do return
+
+	if .Show_Widget_Bounds in ins.flags {
+		outline := base.color_rgba(234, 88, 12, 220)
+		fill := base.color_rgba(234, 88, 12, 24)
+		for i in 0 ..< ins.bound_count {
+			b := &ins.bounds[i]
+			render.draw_fill_rect(s.draw_list, b.rect, fill)
+			render.draw_border_rect(s.draw_list, b.rect, 0.0, 1.0, outline)
+			if b.label_len > 0 {
+				lbl := transmute(string)(b.label_buf[:b.label_len])
+				render.draw_text(s.draw_list, b.rect.x + 2.0, b.rect.y + 1.0, lbl, 10.0, outline)
+			}
+		}
+	}
+
+	if !(.Visible in ins.flags) do return
+
+	pr := ins.panel_rect
+	if pr.width < 280.0 do pr.width = 340.0
+	if pr.height < 220.0 do pr.height = 280.0
+	if s.viewport.width > pr.width + 8.0 && pr.x + pr.width > s.viewport.x + s.viewport.width {
+		pr.x = s.viewport.x + s.viewport.width - pr.width - 8.0
+	}
+	if s.viewport.height > pr.height + 8.0 && pr.y + pr.height > s.viewport.y + s.viewport.height {
+		pr.y = s.viewport.y + s.viewport.height - pr.height - 8.0
+	}
+
+	render.draw_rounded_rect(s.draw_list, pr, s.theme.radius_md, s.theme.surface)
+	render.draw_border_rect(s.draw_list, pr, s.theme.radius_md, 1.0, s.theme.border)
+
+	hdr := base.Rect{x = pr.x, y = pr.y, width = pr.width, height = 28.0}
+	render.draw_fill_rect(s.draw_list, hdr, s.theme.surface_raised)
+	render.draw_text(s.draw_list, hdr.x + 10.0, hdr.y + 6.0, "DevTools Inspector", 13.0, s.theme.text)
+	if mini_btn(s, base.Rect{x = hdr.x + hdr.width - 28.0, y = hdr.y + 3.0, width = 22.0, height = 22.0}, base.id_hash_str(&s.ids, "dt_close"), "x", false) {
+		ins.flags -= {.Visible}
+		return
+	}
+	bounds_on := .Show_Widget_Bounds in ins.flags
+	bounds_r := base.Rect{x = hdr.x + hdr.width - 96.0, y = hdr.y + 3.0, width = 62.0, height = 22.0}
+	if mini_btn(s, bounds_r, base.id_hash_str(&s.ids, "dt_bounds"), "Bounds", bounds_on) {
+		inspector_set_show_bounds(ins, !bounds_on)
+	}
+
+	tab_names := [4]string{"Perf", "Draw", "Memory", "Theme"}
+	tab_w := (pr.width - 16.0 - 12.0) * 0.25
+	tab_y := hdr.y + hdr.height + 6.0
+	for i in 0 ..< 4 {
+		tr := base.Rect{x = pr.x + 8.0 + f32(i) * (tab_w + 4.0), y = tab_y, width = tab_w, height = 24.0}
+		tid := base.id_hash_int(&s.ids, 0xD700 + i)
+		if mini_btn(s, tr, tid, tab_names[i], ins.active_tab == Inspector_Tab(i)) {
+			ins.active_tab = Inspector_Tab(i)
+		}
+	}
+
+	body := base.Rect{x = pr.x + 10.0, y = tab_y + 32.0, width = pr.width - 20.0, height = pr.height - 74.0}
+	buf: [128]u8
+
+	switch ins.active_tab {
+	case .Performance:
+		sum := inspector_summarize(ins, .Frame_Ms)
+		pos := 0
+		append_str(buf[:], &pos, "p50: ")
+		append_f32_1(buf[:], &pos, sum.p50)
+		append_str(buf[:], &pos, "ms  p95: ")
+		append_f32_1(buf[:], &pos, sum.p95)
+		append_str(buf[:], &pos, "ms  max: ")
+		append_f32_1(buf[:], &pos, sum.max_val)
+		append_str(buf[:], &pos, "ms")
+		render.draw_text(s.draw_list, body.x, body.y, transmute(string)(buf[:pos]), 12.0, s.theme.text)
+
+		is_paused := .Paused in ins.flags
+		pause_r := base.Rect{x = body.x + body.width - 68.0, y = body.y - 2.0, width = 68.0, height = 20.0}
+		if mini_btn(s, pause_r, base.id_hash_str(&s.ids, "dt_pause"), "Resume" if is_paused else "Pause", is_paused) {
+			inspector_set_paused(ins, !is_paused)
+		}
+
+		chart := base.Rect{x = body.x, y = body.y + 26.0, width = body.width, height = body.height - 32.0}
+		render.draw_rounded_rect(s.draw_list, chart, 4.0, s.theme.well)
+		render.draw_border_rect(s.draw_list, chart, 4.0, 1.0, s.theme.border)
+
+		target_max := f32(33.3)
+		if sum.max_val > target_max do target_max = sum.max_val
+		line_y := chart.y + chart.height - (16.6 / target_max) * (chart.height - 6.0) - 3.0
+		render.draw_line(s.draw_list, base.Vec2{x = chart.x + 2.0, y = line_y}, base.Vec2{x = chart.x + chart.width - 2.0, y = line_y}, 1.0, s.theme.good)
+
+		bars := 60
+		n := ins.sampled
+		if n > bars do n = bars
+		if n > 0 {
+			bar_w := (chart.width - 8.0) / f32(bars)
+			start_idx := ins.sampled - n
+			for i in 0 ..< n {
+				smp := ins.samples[(start_idx + i) % METRIC_RING]
+				frac := base.clamp_f32(smp.frame_ms / target_max, 0.02, 1.0)
+				bh := frac * (chart.height - 8.0)
+				col := s.theme.good if smp.frame_ms <= 16.6 else (s.theme.warn if smp.frame_ms <= 33.3 else s.theme.danger)
+				bx := chart.x + 4.0 + f32(i) * bar_w
+				render.draw_fill_rect(s.draw_list, base.Rect{x = bx, y = chart.y + chart.height - 4.0 - bh, width = bar_w - 1.0 if bar_w > 2.0 else bar_w, height = bh}, col)
+			}
+		}
+
+	case .Draw_Stats:
+		latest, _ := inspector_latest_sample(ins)
+		rows := [5]struct{ name: string, val: int }{
+			{"Draw Commands", latest.draw_commands},
+			{"Quads / Rects", latest.quad_count},
+			{"Text Runs",     latest.text_runs},
+			{"Lines / Circles", latest.line_count + latest.circle_count},
+			{"UI Boxes Built", latest.boxes_built},
+		}
+		ry := body.y + 4.0
+		for row in rows {
+			pos := 0
+			append_str(buf[:], &pos, row.name)
+			append_str(buf[:], &pos, ": ")
+			append_int(buf[:], &pos, row.val)
+			render.draw_text(s.draw_list, body.x, ry, transmute(string)(buf[:pos]), 12.0, s.theme.text)
+			ry += 22.0
+		}
+
+	case .Memory:
+		ry := body.y + 2.0
+		if ins.arena_count == 0 {
+			render.draw_text(s.draw_list, body.x, ry, "No arena meters recorded.", 12.0, s.theme.text_weak)
+		}
+		for i in 0 ..< ins.arena_count {
+			m := &ins.arenas[i]
+			name := transmute(string)(m.name_buf[:m.name_len])
+			pos := 0
+			append_str(buf[:], &pos, name)
+			append_str(buf[:], &pos, ": ")
+			append_int(buf[:], &pos, m.used_bytes)
+			append_str(buf[:], &pos, " / ")
+			append_int(buf[:], &pos, m.capacity_bytes)
+			append_str(buf[:], &pos, " B")
+			render.draw_text(s.draw_list, body.x, ry, transmute(string)(buf[:pos]), 11.0, s.theme.text)
+			bar_r := base.Rect{x = body.x, y = ry + 15.0, width = body.width, height = 8.0}
+			render.draw_rounded_rect(s.draw_list, bar_r, 3.0, s.theme.well)
+			frac := f32(m.used_bytes) / f32(m.capacity_bytes) if m.capacity_bytes > 0 else 0.0
+			frac = base.clamp_f32(frac, 0.0, 1.0)
+			fill_col := s.theme.danger if frac > 0.85 else (s.theme.warn if frac > 0.65 else s.theme.accent)
+			render.draw_rounded_rect(s.draw_list, base.Rect{x = bar_r.x, y = bar_r.y, width = bar_r.width * frac, height = bar_r.height}, 3.0, fill_col)
+			ry += 30.0
+		}
+
+	case .Theme:
+		render.draw_text(s.draw_list, body.x, body.y, "Theme Preset", 12.0, s.theme.text_weak)
+		presets := [4]struct{ label: string, preset: ui.Theme_Preset }{
+			{"Dark",  .Dark},
+			{"Light", .Light},
+			{"Ember", .Ember},
+			{"Paper", .Paper},
+		}
+		pw := (body.width - 12.0) * 0.25
+		for i in 0 ..< 4 {
+			r := base.Rect{x = body.x + f32(i) * (pw + 4.0), y = body.y + 20.0, width = pw, height = 24.0}
+			pid := base.id_hash_int(&s.ids, 0xD800 + i)
+			if mini_btn(s, r, pid, presets[i].label, ins.selected_preset == presets[i].preset) {
+				ins.selected_preset = presets[i].preset
+				s.theme = ui.theme_preset(presets[i].preset)
+				s.theme.font_size = 14.0 * ins.ui_scale
+				s.want_redraw = true
+			}
+		}
+
+		sy := body.y + 60.0
+		pos := 0
+		append_str(buf[:], &pos, "UI Scale: ")
+		append_f32_1(buf[:], &pos, ins.ui_scale)
+		append_str(buf[:], &pos, "x")
+		render.draw_text(s.draw_list, body.x, sy, transmute(string)(buf[:pos]), 12.0, s.theme.text)
+		if mini_btn(s, base.Rect{x = body.x, y = sy + 20.0, width = 56.0, height = 24.0}, base.id_hash_str(&s.ids, "dt_scale_dn"), "-", false) {
+			ins.ui_scale = base.clamp_f32(ins.ui_scale - 0.1, 0.7, 2.0)
+			s.theme.font_size = 14.0 * ins.ui_scale
+			s.want_redraw = true
+		}
+		if mini_btn(s, base.Rect{x = body.x + 62.0, y = sy + 20.0, width = 64.0, height = 24.0}, base.id_hash_str(&s.ids, "dt_scale_1"), "1.0x", ins.ui_scale > 0.95 && ins.ui_scale < 1.05) {
+			ins.ui_scale = 1.0
+			s.theme.font_size = 14.0
+			s.want_redraw = true
+		}
+		if mini_btn(s, base.Rect{x = body.x + 132.0, y = sy + 20.0, width = 56.0, height = 24.0}, base.id_hash_str(&s.ids, "dt_scale_up"), "+", false) {
+			ins.ui_scale = base.clamp_f32(ins.ui_scale + 0.1, 0.7, 2.0)
+			s.theme.font_size = 14.0 * ins.ui_scale
+			s.want_redraw = true
+		}
+	}
+}

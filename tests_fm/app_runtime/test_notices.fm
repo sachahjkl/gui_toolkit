@@ -1,0 +1,119 @@
+module test_notices
+
+import "formula:memory"
+import "gt:base"
+import "gt:font"
+import "gt:notices"
+import "gt:render"
+import "gt:ui"
+
+Action_Spy :: struct {
+	calls:   int,
+	last_id: notices.Notice_Id,
+}
+
+on_notice_action :: proc "contextless" (user: rawptr, id: notices.Notice_Id) {
+	spy := (^Action_Spy)(user)
+	if spy == nil do return
+	spy.calls += 1
+	spy.last_id = id
+}
+
+// run: test_notices_queue_and_ui() == 1
+test_notices_queue_and_ui :: proc() -> int {
+	q: notices.Queue
+	notices.queue_init(&q)
+
+	spy: Action_Spy
+	id1 := notices.queue_push(&q, .Info, "Saved", "Document saved cleanly.", 2.0, true, "Undo", on_notice_action, rawptr(&spy))
+	id2 := notices.queue_push_banner(&q, .Warning, "Offline", "Changes are queued locally.", "Retry", on_notice_action, rawptr(&spy))
+	if id1 == notices.NOTICE_ID_NONE || id2 == notices.NOTICE_ID_NONE || notices.queue_count(&q) != 2 do return 1
+	if notices.queue_count_placement(&q, .Toast) != 1 || notices.queue_count_placement(&q, .Banner) != 1 do return 2
+
+	// Advance 1.0s: toast stays alive.
+	if notices.queue_tick(&q, 1.0) != 0 do return 3
+
+	// Render banners and toasts into a headless gt:ui frame.
+	atlas: [32 * 32]u8
+	scratch: [1024]u8
+	fsys: font.Font_System
+	_ = font.font_init(&fsys, atlas[:], 32, 32, scratch[:])
+	cmds: [256]render.Draw_Command
+	tbuf: [4096]u8
+	dlist: render.Draw_List
+	render.draw_list_init(&dlist, cmds[:], tbuf[:])
+
+	s: ui.State
+	ui.state_init(&s, .Dark)
+	s.font_sys = &fsys
+	s.draw_list = &dlist
+	s.viewport = base.Rect{x = 0.0, y = 0.0, width = 800.0, height = 600.0}
+
+	_, consumed := notices.draw_banners(&s, &q)
+	if consumed <= 0.0 || dlist.count == 0 do return 4
+	_ = notices.draw_toasts(&s, &q)
+	if dlist.count < 6 do return 5
+
+	// Hover pauses auto-dismiss on toast.
+	q.items[0].flags += {.Hovered}
+	if notices.queue_tick(&q, 5.0) != 0 do return 6
+	q.items[0].flags -= {.Hovered}
+	if notices.queue_tick(&q, 1.5) != 1 do return 7
+	if notices.queue_count(&q) != 1 do return 8
+
+	// Banner stays until explicitly dismissed.
+	if notices.queue_tick(&q, 99.0) != 0 do return 9
+	if !notices.queue_dismiss(&q, id2) || notices.queue_count(&q) != 0 do return 10
+	return 1
+}
+
+// run: test_notices_log_state_machine_and_codec() == 1
+test_notices_log_state_machine_and_codec :: proc() -> int {
+	if notices.log_step(.New, .Seen) != .Seen do return 1
+	if notices.log_step(.Acknowledged, .Seen) != .Acknowledged do return 2
+	if notices.log_step(.Acknowledged, .Put) != .New do return 3
+	if notices.log_step(.Seen, .Acknowledge) != .Acknowledged do return 4
+
+	backing: [size_of(notices.Log)]u8
+	log := (^notices.Log)(raw_data(backing[:]))
+	notices.log_init(log, 3)
+
+	e1, fresh1 := notices.log_put(log, notices.Log_Desc{
+		key = "build:1", group = "proj", title = "Build done", text = "line1\tline2\nline3", at_ms = notices.Timestamp_Ms(100),
+	})
+	if !fresh1 || e1 == nil || e1.count != 1 do return 5
+
+	// Putting same open key deduplicates and bumps count.
+	e1b, fresh1b := notices.log_put(log, notices.Log_Desc{
+		key = "build:1", group = "proj", title = "Build done again", text = "ok", at_ms = notices.Timestamp_Ms(200),
+	})
+	if fresh1b || e1b == nil || e1b.count != 2 || notices.log_open_count(log) != 1 do return 6
+
+	if notices.log_seen_all(log) != 1 do return 7
+	if log.counts[int(notices.Log_State.Seen)] != 1 do return 8
+
+	// TSV encode / decode roundtrip preserves escaped tabs and newlines.
+	abuf: [4096]u8
+	arena := memory.arena_make(abuf[:])
+	e_esc, _ := notices.log_put(log, notices.Log_Desc{
+		key = "esc:key", group = "g\\1", title = "T\t1", text = "A\nB\rC",
+		kind = notices.Notice_Kind(7), outcome = notices.Notice_Outcome(2),
+		at_ms = notices.Timestamp_Ms(300), user = notices.User_Tag(99),
+	})
+	if e_esc == nil do return 9
+	enc, ok_e := notices.encode_entry_value(&arena, e_esc)
+	if !ok_e do return 10
+	dec, ok_d := notices.decode_entry_value("2", enc)
+	if !ok_d || dec.kind != notices.Notice_Kind(7) || dec.outcome != notices.Notice_Outcome(2) || dec.user != notices.User_Tag(99) do return 11
+	if notices.entry_title(&dec) != "T\t1" || notices.entry_text(&dec) != "A\nB\rC" do return 12
+
+	// Acknowledge and verify cap trimming drops acknowledged oldest first, never open entries.
+	_ = notices.log_acknowledge(log, "build:1")
+	_ = notices.log_acknowledge(log, "esc:key")
+	_, _ = notices.log_put(log, notices.Log_Desc{key = "k3", group = "g", title = "3", at_ms = notices.Timestamp_Ms(400)})
+	_, _ = notices.log_put(log, notices.Log_Desc{key = "k4", group = "g", title = "4", at_ms = notices.Timestamp_Ms(500)})
+	if log.count != 3 do return 13
+	if notices.log_open_count(log) != 2 do return 14
+	if notices.log_remove_group(log, "g") != 2 do return 15
+	return 1
+}

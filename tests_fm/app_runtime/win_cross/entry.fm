@@ -1,0 +1,60 @@
+module entry
+
+// Cross-compilation verification entry importing and referencing all 10
+// application-runtime modules (`store`, `instance`, `licence`, `update`,
+// `setup`, `desktop`, `crash_bar`, `notices`, `devtools`, `secrets`) on Windows.
+
+import "formula:memory"
+import "gt:crash_bar"
+import "gt:desktop"
+import "gt:devtools"
+import "gt:instance"
+import "gt:licence"
+import "gt:notices"
+import "gt:secrets"
+import "gt:setup"
+import "gt:store"
+import "gt:update"
+
+main :: proc() -> int {
+	abuf: [8192]u8
+	arena := memory.arena_make(abuf[:])
+
+	// Exercise platform-specific entry points across all 10 packages.
+	_ = instance.is_elevated()
+	o := instance.Instance_Options{name = "wincheck", identity = "v1", wait_ms = instance.Timeout_Ms(10)}
+	_ = instance.send(o, nil)
+
+	_ = setup.is_nixos()
+	_ = setup.in_nix_store("C:/App/app.exe")
+	_, _ = setup.resolve_user_dir(&arena, .Config, "App")
+	_, _ = setup.default_user_install_dir(&arena, "App")
+	_, _ = setup.default_system_install_dir(&arena, "Vendor", "App")
+
+	_ = desktop.detect_theme_sync()
+	_ = desktop.sanitize_url("https://example.com")
+
+	_ = secrets.available()
+	_, _ = secrets.seal(&arena, "app", "tok", "val")
+	_, _ = secrets.open(&arena, "app", "tok", "dpapi:v1:AA==")
+	secrets.forget("app", "dpapi:v1:AA==")
+
+	_ = update.CURRENT_PLATFORM
+	_ = update.swap_in("C:/App/app.exe", "C:/App/app.exe.update")
+
+	st: store.Store
+	store.store_init(&st, "")
+	_ = store.store_set(&st, "k", "v")
+
+	_ = licence.date_valid("2026-12-04")
+	_ = crash_bar.kind_of("C:\\crash-1.txt")
+
+	q: notices.Queue
+	notices.queue_init(&q)
+	_ = notices.queue_push(&q, .Info, "ok")
+
+	ins: devtools.Inspector
+	devtools.inspector_init(&ins)
+	devtools.inspector_toggle(&ins)
+	return 0
+}

@@ -1,0 +1,525 @@
+module crash_bar
+
+// Crash log persistence, unclean-session marker detection, crash report bundle
+// formatting & atomic writer, non-blocking report reading via `gt:tasks`,
+// GitHub issue URL builder, and the `gt:ui` previous-crash recovery banner.
+// Zero globals.
+
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:base"
+import "gt:font"
+import "gt:fsx"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+ISSUE_URL_MAX     :: 7000
+PATH_CAPACITY     :: 512
+REPORT_CAPACITY   :: 16384
+REASON_CAPACITY   :: 256
+SESSION_MARKER    :: ".session"
+
+Channel :: distinct u32
+
+Read_Status :: enum u8 {
+	Idle    = 0,
+	Reading = 1,
+	Loaded  = 2,
+	Failed  = 3,
+}
+
+Kind :: enum u8 {
+	Crash   = 0,
+	Unclean = 1,
+	Exit    = 2,
+}
+
+Action :: enum u8 {
+	None    = 0,
+	Open    = 1,
+	Copy    = 2,
+	Report  = 3,
+	Dismiss = 4,
+}
+
+Options :: struct {
+	name:       string,
+	version:    string,
+	repository: string, // "owner/repo" on GitHub; "" hides Report button
+}
+
+Report_Meta :: struct {
+	kind:        Kind,
+	app_name:    string,
+	version:     string,
+	os_name:     string,
+	reason:      string,
+	timestamp:   string,
+	stack_trace: string,
+	extra_notes: string,
+}
+
+Bar :: struct {
+	report_buf:   [PATH_CAPACITY]u8,
+	report_len:   int,
+	kind:         Kind,
+	text_buf:     [REPORT_CAPACITY]u8,
+	text_len:     int,
+	reason_buf:   [REASON_CAPACITY]u8,
+	reason_len:   int,
+	read_status:  Read_Status,
+	waiting:      Action,
+	copied_until: f64,
+	dismissed:    bool,
+}
+
+@(private)
+copy_buf_cb :: proc "contextless" (dst: []u8, src: string) -> int {
+	raw := transmute([]u8)src
+	n := len(raw)
+	if n > len(dst) do n = len(dst)
+	if n > 0 do _ = memory.bytes_copy(dst[:n], raw[:n])
+	return n
+}
+
+bar_report_path :: proc "contextless" (b: ^Bar) -> string {
+	if b == nil || b.report_len <= 0 do return ""
+	return transmute(string)(b.report_buf[:b.report_len])
+}
+
+bar_text :: proc "contextless" (b: ^Bar) -> string {
+	if b == nil || b.text_len <= 0 do return ""
+	return transmute(string)(b.text_buf[:b.text_len])
+}
+
+bar_reason :: proc "contextless" (b: ^Bar) -> string {
+	if b == nil || b.reason_len <= 0 do return ""
+	return transmute(string)(b.reason_buf[:b.reason_len])
+}
+
+bar_init :: proc "contextless" (b: ^Bar, report_path: string) {
+	if b == nil do return
+	b^ = Bar{}
+	if len(report_path) == 0 do return
+	b.report_len = copy_buf_cb(b.report_buf[:], report_path)
+	b.kind = kind_of(report_path)
+}
+
+bar_dismiss :: proc "contextless" (b: ^Bar) {
+	if b == nil do return
+	b^ = Bar{dismissed = true}
+}
+
+bar_active :: proc "contextless" (b: ^Bar) -> bool {
+	if b == nil do return false
+	return b.report_len > 0 && !b.dismissed
+}
+
+// Classifies a crash report from its file name prefix (`unclean-`, `exit-`, or `crash-`).
+kind_of :: proc "contextless" (report_path: string) -> Kind {
+	name := path.base_name(report_path)
+	if strings.has_prefix(name, "unclean-") do return .Unclean
+	if strings.has_prefix(name, "exit-") do return .Exit
+	return .Crash
+}
+
+// Extracts the `reason: ...` value from a crash report header (before the first `[` section).
+reason_of :: proc "contextless" (text: string) -> string {
+	raw := transmute([]u8)text
+	pos := 0
+	for pos < len(raw) {
+		end := pos
+		for end < len(raw) && raw[end] != '\n' { end += 1 }
+		line_end := end
+		if line_end > pos && raw[line_end - 1] == '\r' do line_end -= 1
+		line := transmute(string)(raw[pos:line_end])
+		pos = end + 1
+		if strings.has_prefix(line, "[") do break
+		if strings.has_prefix(line, "reason: ") {
+			return strings.trim_space(line[len("reason: "):])
+		}
+	}
+	return ""
+}
+
+// Builds the human-readable banner sentence (never starts with the program name).
+words :: proc "contextless" (arena: ^memory.Arena, b: ^Bar, app_name: string) -> string {
+	if arena == nil || b == nil do return ""
+	sb := strings.builder_make(arena)
+	switch b.kind {
+	case .Unclean:
+		_ = strings.builder_append_string(&sb, "Last time, ")
+		_ = strings.builder_append_string(&sb, app_name)
+		_ = strings.builder_append_string(&sb, " did not close normally: the system or another program ended it.")
+	case .Exit:
+		_ = strings.builder_append_string(&sb, "Last time, ")
+		_ = strings.builder_append_string(&sb, app_name)
+		_ = strings.builder_append_string(&sb, " ended unexpectedly.")
+	case .Crash:
+		_ = strings.builder_append_string(&sb, "Last time, ")
+		_ = strings.builder_append_string(&sb, app_name)
+		_ = strings.builder_append_string(&sb, " stopped unexpectedly")
+		r := bar_reason(b)
+		if len(r) > 0 {
+			_ = strings.builder_append_string(&sb, " (")
+			_ = strings.builder_append_string(&sb, r)
+			_ = strings.builder_append_string(&sb, ").")
+		} else {
+			_ = strings.builder_append_byte(&sb, '.')
+		}
+	}
+	return strings.builder_to_string(&sb)
+}
+
+@(private)
+is_url_unreserved :: proc "contextless" (c: u8) -> bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~'
+}
+
+@(private)
+escaped_len :: proc "contextless" (s: string) -> int {
+	n := 0
+	for c in transmute([]u8)s {
+		n += 1 if is_url_unreserved(c) else 3
+	}
+	return n
+}
+
+// RFC 3986 percent-encoding for URL query components.
+url_escape :: proc "contextless" (arena: ^memory.Arena, s: string) -> (encoded: string, ok: bool) {
+	if arena == nil do return "", false
+	hex := transmute([]u8)string("0123456789ABCDEF")
+	b := strings.builder_make(arena)
+	for c in transmute([]u8)s {
+		if is_url_unreserved(c) {
+			if !strings.builder_append_byte(&b, c) do return "", false
+		} else {
+			if !strings.builder_append_byte(&b, '%') do return "", false
+			if !strings.builder_append_byte(&b, hex[c >> 4]) do return "", false
+			if !strings.builder_append_byte(&b, hex[c & 0xF]) do return "", false
+		}
+	}
+	return strings.builder_to_string(&b), true
+}
+
+// Builds a pre-filled GitHub new-issue URL bounded to `ISSUE_URL_MAX`, trimming `report` on line boundaries.
+issue_url :: proc "contextless" (arena: ^memory.Arena, repository: string, title: string, report: string) -> (url: string, ok: bool) {
+	if arena == nil || len(repository) == 0 do return "", false
+	scratch_buf: [ISSUE_URL_MAX * 4]u8
+	scratch := memory.arena_make(scratch_buf[:])
+	esc_title, ok_t := url_escape(&scratch, title)
+	if !ok_t do return "", false
+	intro := "What I was doing:\n\n\n\nThe crash report (the whole of it is on the clipboard: paste it here if it is cut):\n\n```\n"
+	tail := "\n```\n"
+	esc_intro, ok_i := url_escape(&scratch, intro)
+	esc_tail, ok_e := url_escape(&scratch, tail)
+	if !ok_i || !ok_e do return "", false
+
+	hb := strings.builder_make(&scratch)
+	if !strings.builder_append_string(&hb, "https://github.com/") do return "", false
+	if !strings.builder_append_string(&hb, repository) do return "", false
+	if !strings.builder_append_string(&hb, "/issues/new?title=") do return "", false
+	if !strings.builder_append_string(&hb, esc_title) do return "", false
+	if !strings.builder_append_string(&hb, "&body=") do return "", false
+	head := strings.builder_to_string(&hb)
+
+	room := ISSUE_URL_MAX - len(head) - len(esc_intro) - len(esc_tail)
+	if room < 0 do room = 0
+	raw := transmute([]u8)report
+	end := 0
+	used := 0
+	for end < len(raw) {
+		stop := end
+		for stop < len(raw) && raw[stop] != '\n' { stop += 1 }
+		if stop < len(raw) do stop += 1
+		line := transmute(string)(raw[end:stop])
+		elen := escaped_len(line)
+		if used + elen > room do break
+		used += elen
+		end = stop
+	}
+	esc_cut, ok_c := url_escape(&scratch, transmute(string)(raw[:end]))
+	if !ok_c do return "", false
+
+	out := strings.builder_make(arena)
+	if !strings.builder_append_string(&out, head) do return "", false
+	if !strings.builder_append_string(&out, esc_intro) do return "", false
+	if !strings.builder_append_string(&out, esc_cut) do return "", false
+	if !strings.builder_append_string(&out, esc_tail) do return "", false
+	return strings.builder_to_string(&out), true
+}
+
+// ============================================================================
+// Crash Report Bundle Formatting & Atomic Disk Persistence
+// ============================================================================
+
+// Formats a structured crash/panic report bundle with header keys and `[trace]` / `[notes]` sections.
+format_report :: proc "contextless" (arena: ^memory.Arena, meta: Report_Meta) -> (text: string, ok: bool) {
+	if arena == nil do return "", false
+	b := strings.builder_make(arena)
+	kind_str := "crash"
+	if meta.kind == .Unclean do kind_str = "unclean"
+	else if meta.kind == .Exit do kind_str = "exit"
+
+	if !strings.builder_append_string(&b, "app: ") || !strings.builder_append_string(&b, meta.app_name) || !strings.builder_append_byte(&b, '\n') do return "", false
+	if len(meta.version) > 0 {
+		if !strings.builder_append_string(&b, "version: ") || !strings.builder_append_string(&b, meta.version) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if len(meta.os_name) > 0 {
+		if !strings.builder_append_string(&b, "os: ") || !strings.builder_append_string(&b, meta.os_name) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if !strings.builder_append_string(&b, "kind: ") || !strings.builder_append_string(&b, kind_str) || !strings.builder_append_byte(&b, '\n') do return "", false
+	if len(meta.timestamp) > 0 {
+		if !strings.builder_append_string(&b, "timestamp: ") || !strings.builder_append_string(&b, meta.timestamp) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if len(meta.reason) > 0 {
+		if !strings.builder_append_string(&b, "reason: ") || !strings.builder_append_string(&b, meta.reason) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if len(meta.stack_trace) > 0 {
+		if !strings.builder_append_string(&b, "\n[trace]\n") || !strings.builder_append_string(&b, meta.stack_trace) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	if len(meta.extra_notes) > 0 {
+		if !strings.builder_append_string(&b, "\n[notes]\n") || !strings.builder_append_string(&b, meta.extra_notes) || !strings.builder_append_byte(&b, '\n') do return "", false
+	}
+	return strings.builder_to_string(&b), true
+}
+
+// Writes a crash/panic report atomically inside `crash_dir` and returns the written file path in `out_path`.
+write_report :: proc(crash_dir: string, meta: Report_Meta, out_path: []u8) -> (written_path: string, ok: bool) {
+	if len(crash_dir) == 0 do return "", false
+	_ = os.make_directory_all(crash_dir)
+	backing: [REPORT_CAPACITY + 2048]u8
+	arena := memory.arena_make(backing[:])
+	body, ok_f := format_report(&arena, meta)
+	if !ok_f do return "", false
+
+	prefix := "crash-"
+	if meta.kind == .Unclean do prefix = "unclean-"
+	else if meta.kind == .Exit do prefix = "exit-"
+	stamp := meta.timestamp if len(meta.timestamp) > 0 else "latest"
+
+	nb := strings.builder_make(&arena)
+	if !strings.builder_append_string(&nb, prefix) || !strings.builder_append_string(&nb, stamp) || !strings.builder_append_string(&nb, ".txt") {
+		return "", false
+	}
+	full, ok_p := path.join(&arena, crash_dir, strings.builder_to_string(&nb))
+	if !ok_p do return "", false
+	if !fsx.write_file_atomic(full, transmute([]u8)body) do return "", false
+	n := copy_buf_cb(out_path, full)
+	return transmute(string)(out_path[:n]), true
+}
+
+// Begins a session in `crash_dir`. If a previous `.session` marker was left behind
+// (unclean kill/power loss), writes an `unclean-<stamp>.txt` report before replacing the marker.
+begin_session :: proc(crash_dir: string, app_name: string, version: string, stamp: string = "prev") -> (unclean_detected: bool) {
+	if len(crash_dir) == 0 do return false
+	_ = os.make_directory_all(crash_dir)
+	buf: [4096]u8
+	arena := memory.arena_make(buf[:])
+	marker, ok_m := path.join(&arena, crash_dir, SESSION_MARKER)
+	if !ok_m do return false
+
+	if os.path_exists(marker) {
+		unclean_detected = true
+		pbuf: [PATH_CAPACITY]u8
+		_, _ = write_report(crash_dir, Report_Meta{
+			kind      = .Unclean,
+			app_name  = app_name,
+			version   = version,
+			reason    = "session marker left from previous run",
+			timestamp = stamp,
+		}, pbuf[:])
+	}
+	sb := strings.builder_make(&arena)
+	_ = strings.builder_append_string(&sb, app_name)
+	_ = strings.builder_append_byte(&sb, ' ')
+	_ = strings.builder_append_string(&sb, version)
+	_ = strings.builder_append_byte(&sb, '\n')
+	_ = fsx.write_file_atomic(marker, transmute([]u8)strings.builder_to_string(&sb))
+	return unclean_detected
+}
+
+// Marks normal shutdown by removing `.session`.
+end_session :: proc(crash_dir: string) {
+	if len(crash_dir) == 0 do return
+	buf: [1024]u8
+	arena := memory.arena_make(buf[:])
+	if marker, ok := path.join(&arena, crash_dir, SESSION_MARKER); ok {
+		_ = os.remove_file(marker)
+	}
+}
+
+// Finds the lexicographically newest crash/unclean/exit report in `crash_dir`.
+find_latest_report :: proc(arena: ^memory.Arena, crash_dir: string) -> (report_path: string, found: bool) {
+	if arena == nil || len(crash_dir) == 0 do return "", false
+	entries, ok := fsx.list_directory_sorted(arena, crash_dir, false, false, .Name)
+	if !ok do return "", false
+	best := ""
+	best_name := ""
+	for e in entries {
+		if e.is_directory do continue
+		if strings.has_prefix(e.name, "crash-") || strings.has_prefix(e.name, "unclean-") || strings.has_prefix(e.name, "exit-") {
+			if len(best_name) == 0 || e.name > best_name {
+				best_name = e.name
+				best = e.full_path
+			}
+		}
+	}
+	return best, len(best) > 0
+}
+
+// ============================================================================
+// Non-Blocking Async Report Reader via `gt:tasks`
+// ============================================================================
+
+Read_Job :: struct {
+	path_buf: [PATH_CAPACITY]u8,
+	path_len: int,
+	text_buf: [REPORT_CAPACITY]u8,
+	text_len: int,
+	status:   Read_Status,
+}
+
+@(private)
+read_job_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Read_Job)(user_data)
+		if job == nil || job.path_len <= 0 {
+			res.ok = false
+			return
+		}
+		backing: [REPORT_CAPACITY + 256]u8
+		arena := memory.arena_make(backing[:])
+		data, ok := os.read_entire_file(&arena, transmute(string)(job.path_buf[:job.path_len]))
+		if ok {
+			job.text_len = copy_buf_cb(job.text_buf[:], transmute(string)data)
+			job.status = .Loaded
+		} else {
+			job.text_len = 0
+			job.status = .Failed
+		}
+		res.ok = job.status == .Loaded
+		res.status = i32(job.status)
+		res.value_ptr = rawptr(job)
+	}
+}
+
+bar_read_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, b: ^Bar, job: ^Read_Job) -> tasks.Task_Ticket {
+	if pool == nil || b == nil || job == nil || b.report_len <= 0 do return tasks.Task_Ticket{ok = false}
+	b.read_status = .Reading
+	job^ = Read_Job{status = .Reading}
+	job.path_len = copy_buf_cb(job.path_buf[:], bar_report_path(b))
+	return tasks.pool_submit(pool, u32(channel), read_job_worker, rawptr(job))
+}
+
+bar_apply_read :: proc "contextless" (b: ^Bar, job: ^Read_Job) -> Action {
+	if b == nil || job == nil do return .None
+	if bar_report_path(b) != transmute(string)(job.path_buf[:job.path_len]) do return .None
+	b.read_status = job.status
+	b.text_len = copy_buf_cb(b.text_buf[:], transmute(string)(job.text_buf[:job.text_len]))
+	r := reason_of(bar_text(b))
+	b.reason_len = copy_buf_cb(b.reason_buf[:], r)
+	pending := b.waiting
+	b.waiting = .None
+	return pending
+}
+
+// ============================================================================
+// gt:ui Recovery Banner Widget
+// ============================================================================
+
+@(private)
+banner_btn :: proc "contextless" (s: ^ui.State, r: base.Rect, id: base.Id, label: string, bg: base.Color, fg: base.Color) -> bool {
+	hovered := base.rect_contains(r, s.mouse_pos)
+	clicked := false
+	if hovered {
+		s.hot_id = id
+		if s.mouse_pressed && s.mouse_button == .Left {
+			s.active_id = id
+			s.focused_id = id
+		}
+	}
+	if s.active_id == id && s.mouse_released && hovered do clicked = true
+	if s.draw_list != nil {
+		fill := base.color_lerp(bg, base.color_rgb(255, 255, 255), 0.1) if hovered else bg
+		render.draw_rounded_rect(s.draw_list, r, s.theme.radius_sm, fill)
+		fs := ui.font_size(s) * 0.9
+		tw, _ := font.font_measure_text(s.font_sys, label, fs)
+		lh := font.font_line_height(s.font_sys, fs)
+		render.draw_text(s.draw_list, r.x + (r.width - tw) * 0.5, r.y + (r.height - lh) * 0.5, label, fs, fg)
+	}
+	return clicked
+}
+
+// Draws the single-row previous-crash recovery banner at the top of the UI layout.
+// Returns whether the banner remains visible and which button action was triggered.
+bar_draw :: proc "contextless" (s: ^ui.State, b: ^Bar, o: Options) -> (visible: bool, triggered: Action) {
+	if s == nil || b == nil || !bar_active(b) do return false, .None
+
+	fs := ui.font_size(s)
+	lh := font.font_line_height(s.font_sys, fs)
+	bar_h := lh + 18.0
+	r := base.Rect{x = s.viewport.x, y = s.viewport.y, width = s.viewport.width, height = bar_h}
+	if s.draw_list != nil {
+		bg := base.color_lerp(s.theme.surface, s.theme.warn, 0.16)
+		render.draw_fill_rect(s.draw_list, r, bg)
+		render.draw_fill_rect(s.draw_list, base.Rect{x = r.x, y = r.y, width = 4.0, height = r.height}, s.theme.warn)
+		render.draw_fill_rect(s.draw_list, base.Rect{x = r.x, y = r.y + r.height - 1.0, width = r.width, height = 1.0}, s.theme.border)
+		msg_buf: [512]u8
+		msg_arena := memory.arena_make(msg_buf[:])
+		sentence := words(&msg_arena, b, o.name)
+		render.draw_text(s.draw_list, r.x + 12.0, r.y + (r.height - lh) * 0.5, sentence, fs, s.theme.text)
+	}
+
+	// Lay out action buttons right-to-left: [Open] [Copy] [Report on GitHub] [x]
+	btn_h := r.height - 8.0
+	btn_y := r.y + 4.0
+	right_x := r.x + r.width - 8.0
+
+	// Dismiss button
+	dismiss_r := base.Rect{x = right_x - 24.0, y = btn_y, width = 24.0, height = btn_h}
+	right_x = dismiss_r.x - 6.0
+	if banner_btn(s, dismiss_r, base.id_hash_str(&s.ids, "cb_dismiss"), "x", s.theme.surface_raised, s.theme.text) {
+		bar_dismiss(b)
+		return false, .Dismiss
+	}
+
+	// Report on GitHub button (optional)
+	if len(o.repository) > 0 {
+		lbl := "Report on GitHub"
+		tw, _ := font.font_measure_text(s.font_sys, lbl, fs * 0.9)
+		w := tw + 16.0
+		rep_r := base.Rect{x = right_x - w, y = btn_y, width = w, height = btn_h}
+		right_x = rep_r.x - 6.0
+		if banner_btn(s, rep_r, base.id_hash_str(&s.ids, "cb_report"), lbl, s.theme.warn, ui.theme_ink_on(&s.theme, s.theme.warn)) {
+			triggered = .Report
+		}
+	}
+
+	// Copy button
+	copied := b.copied_until > 0.0 && s.time_sec < b.copied_until
+	copy_lbl := "Copied" if copied else "Copy"
+	cw, _ := font.font_measure_text(s.font_sys, copy_lbl, fs * 0.9)
+	copy_w := cw + 16.0
+	copy_r := base.Rect{x = right_x - copy_w, y = btn_y, width = copy_w, height = btn_h}
+	right_x = copy_r.x - 6.0
+	if banner_btn(s, copy_r, base.id_hash_str(&s.ids, "cb_copy"), copy_lbl, s.theme.surface_raised, s.theme.text) {
+		b.copied_until = s.time_sec + 1.5
+		triggered = .Copy
+	}
+
+	// Open report button
+	open_lbl := "Open report"
+	ow, _ := font.font_measure_text(s.font_sys, open_lbl, fs * 0.9)
+	open_w := ow + 16.0
+	open_r := base.Rect{x = right_x - open_w, y = btn_y, width = open_w, height = btn_h}
+	if banner_btn(s, open_r, base.id_hash_str(&s.ids, "cb_open"), open_lbl, s.theme.accent, s.theme.accent_text) {
+		triggered = .Open
+	}
+
+	return true, triggered
+}

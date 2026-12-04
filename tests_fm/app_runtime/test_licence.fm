@@ -1,0 +1,191 @@
+module test_licence
+
+import "formula:crypto"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:base"
+import "gt:font"
+import "gt:licence"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+@(private)
+test_seed :: proc "contextless" (tag: u8) -> crypto.Ed25519_Seed {
+	seed: crypto.Ed25519_Seed
+	for i in 0 ..< 32 {
+		seed[i] = u8(i * 7 + int(tag))
+	}
+	return seed
+}
+
+// run: test_licence_ed25519_trial_and_ui() == 1
+test_licence_ed25519_trial_and_ui :: proc() -> int {
+	abuf: [32768]u8
+	arena := memory.arena_make(abuf[:])
+
+	seed := test_seed(1)
+	pk := crypto.ed25519_public_key(seed)
+	pk_b64, ok_pk := licence.key_encode(&arena, pk)
+	if !ok_pk do return 1
+
+	dev_seed := test_seed(2)
+	dev_pk_b64, ok_dpk := licence.key_encode(&arena, crypto.ed25519_public_key(dev_seed))
+	if !ok_dpk do return 2
+
+	prod := licence.Product{
+		name           = "papier",
+		title          = "Papier",
+		version_tag    = "PAP1",
+		sign_context   = "papier-licence-v1\n",
+		file_extension = ".papierlicence",
+		public_key     = pk_b64,
+		dev_public_key = dev_pk_b64,
+		editions       = [4]licence.Edition_Def{
+			{id = "personal", title = "Personal"},
+			{id = "team", title = "Team"},
+			{},
+			{},
+		},
+		update_years   = licence.Update_Years(2),
+		updates_from   = "2026-01-01",
+	}
+
+	in_lic := licence.Licence{
+		edition    = "team",
+		name       = "Ada Lovelace",
+		email      = "ada@example.com",
+		date       = "2026-05-10",
+		order      = "ORD-42",
+		expires_at = "2029-05-10",
+		seats      = licence.Seat_Count(5),
+	}
+	signed, ok_s := licence.sign(&arena, prod, seed, in_lic)
+	if !ok_s do return 3
+
+	// Format into file text (comments + 76-column wrap) and verify roundtrip!
+	ftxt, ok_f := licence.file_text(&arena, prod, in_lic, signed, "Drop into Papier to register.")
+	if !ok_f do return 4
+
+	verified, err := licence.verify(&arena, prod, ftxt)
+	if err != .None do return 5
+	if verified.name != "Ada Lovelace" || verified.email != "ada@example.com" || verified.seats != licence.Seat_Count(5) do return 6
+	if verified.updates_until != "2028-05-10" do return 7
+	if !licence.covers(prod, verified, "2028-05-10") || licence.covers(prod, verified, "2028-05-11") do return 8
+	if licence.is_expired(verified, "2029-05-10") || !licence.is_expired(verified, "2029-05-11") do return 9
+
+	// Tampered signature must fail with .Bad_Signature.
+	tampered, ok_t := memory.arena_allocate_slice(&arena, u8, len(signed))
+	if !ok_t do return 10
+	_ = memory.bytes_copy(tampered, transmute([]u8)signed)
+	tampered[len(tampered) - 1] = 'A' if tampered[len(tampered) - 1] != 'A' else 'B'
+	_, err_t := licence.verify(&arena, prod, transmute(string)tampered)
+	if err_t != .Bad_Signature do return 11
+
+	// Leap-year date addition: 2024-02-29 + 1 year -> 2025-02-28.
+	dbuf: [16]u8
+	d_out, ok_d := licence.date_add_years(dbuf[:], "2024-02-29", licence.Update_Years(1))
+	if !ok_d || d_out != "2025-02-28" do return 12
+
+	// Trial evaluation.
+	tr_active := licence.trial_evaluate("2026-10-01", "2026-10-10", licence.Day_Count(14))
+	if tr_active.phase != .Active || tr_active.days_remaining != licence.Day_Count(5) do return 13
+	tr_exp := licence.trial_evaluate("2026-10-01", "2026-10-20", licence.Day_Count(14))
+	if tr_exp.phase != .Expired || tr_exp.days_remaining != licence.Day_Count(0) do return 14
+
+	// Extension matching.
+	if !licence.is_licence_file(prod, "/home/u/Ada.PAPIERLICENCE") || licence.is_licence_file(prod, "notes.txt") do return 15
+
+	// Headless gt:ui panel smoke test.
+	atlas: [32 * 32]u8
+	scratch: [1024]u8
+	fsys: font.Font_System
+	_ = font.font_init(&fsys, atlas[:], 32, 32, scratch[:])
+	cmds: [128]render.Draw_Command
+	tbuf: [2048]u8
+	dlist: render.Draw_List
+	render.draw_list_init(&dlist, cmds[:], tbuf[:])
+	s: ui.State
+	ui.state_init(&s, .Light)
+	s.font_sys = &fsys
+	s.draw_list = &dlist
+	s.viewport = base.Rect{x = 0, y = 0, width = 640, height = 480}
+	ui.column_begin(&s)
+	ui_st: licence.Ui_State
+	licence.ui_state_init(&ui_st)
+	_ = licence.ui_draw_panel(&s, &ui_st, prod, .Registered, true, verified, tr_active)
+	ui.column_end(&s)
+	if dlist.count == 0 do return 16
+	return 1
+}
+
+// run: test_licence_store_seed_and_async() == 1
+test_licence_store_seed_and_async :: proc() -> int {
+	abuf: [32768]u8
+	arena := memory.arena_make(abuf[:])
+	seed := test_seed(3)
+	pk_b64, _ := licence.key_encode(&arena, crypto.ed25519_public_key(seed))
+	prod := licence.Product{
+		name = "app", title = "App", version_tag = "APP1",
+		sign_context = "app-lic-v1\n", file_extension = ".applic", public_key = pk_b64,
+	}
+	key_txt, ok_s := licence.sign(&arena, prod, seed, licence.Licence{
+		edition = "pro", name = "Grace", email = "g@ex.com", date = "2026-01-01", order = "1",
+	})
+	if !ok_s do return 1
+
+	ns := os.monotonic_nanoseconds()
+	db := strings.builder_make(&arena)
+	_ = strings.builder_append_string(&db, "/tmp/gt_fm_lic_")
+	tmp: [24]u8
+	n := 0
+	v := u64(ns)
+	for v > 0 { tmp[n] = u8('0' + (v % 10)); v /= 10; n += 1 }
+	for i := n - 1; i >= 0; i -= 1 { _ = strings.builder_append_byte(&db, tmp[i]) }
+	dir := strings.builder_to_string(&db)
+	defer _ = os.remove_tree(dir)
+
+	lpath, _ := path.join(&arena, dir, "licence.applic")
+	st_mem, ok_m := os.memory_allocate(size_of(licence.Store))
+	if !ok_m do return 2
+	defer _ = os.memory_free(st_mem)
+	st := (^licence.Store)(raw_data(st_mem))
+	licence.store_init(st, licence.Store_Options{
+		product = prod, file_path = lpath, seed = key_txt,
+	})
+
+	// First read installs seed once and writes `.seeded` marker.
+	status := licence.store_read(&arena, st)
+	if status.state != .Registered || status.licence.name != "Grace" do return 3
+
+	// Removing keeps it removed on subsequent reads because `.seeded` marker stays.
+	if !licence.store_remove(st) do return 4
+	status2 := licence.store_read(&arena, st)
+	if status2.state != .Empty do return 5
+
+	// Async install & read via gt:tasks.
+	pool_mem, ok_pm := os.memory_allocate(size_of(tasks.Task_Pool))
+	if !ok_pm do return 6
+	defer _ = os.memory_free(pool_mem)
+	pool := (^tasks.Task_Pool)(raw_data(pool_mem))
+
+	job_mem, ok_jm := os.memory_allocate(size_of(licence.Store_Job))
+	if !ok_jm do return 7
+	defer _ = os.memory_free(job_mem)
+	job := (^licence.Store_Job)(raw_data(job_mem))
+
+	tk := licence.store_install_async(pool, licence.Channel(1), st, key_txt, job)
+	if !tk.ok do return 8
+	for tasks.pool_step_inline(pool) {}
+	r, has := tasks.pool_poll(pool)
+	if !has || !r.ok || job.err != .None do return 9
+
+	tk2 := licence.store_read_async(pool, licence.Channel(2), st, job)
+	if !tk2.ok do return 10
+	for tasks.pool_step_inline(pool) {}
+	r2, has2 := tasks.pool_poll(pool)
+	if !has2 || !r2.ok || job.status.state != .Registered do return 11
+	return 1
+}

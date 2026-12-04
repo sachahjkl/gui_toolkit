@@ -1,0 +1,320 @@
+module instance
+
+// Single-instance lock and IPC handoff with zero globals.
+// - Linux (`instance_linux.fm`): `flock` + `AF_UNIX` stream socket in
+//   `$XDG_RUNTIME_DIR/gt_instance` (or `/tmp/gt_instance-<uid>`, mode 0700).
+// - Windows (`instance_windows.fm`): named mutex (`Local\<name>`) + named pipe
+//   (`\\.\pipe\<name>`) over `formula:windows` / `kernel32.dll`.
+// - Headless mock (`Mock_Bus`): zero-global in-memory bus for deterministic
+//   unit tests on any host without touching OS locks or sockets.
+
+import "formula:memory"
+import "formula:strings"
+
+FNV_OFFSET_BASIS    :: u64(0xcbf29ce484222325)
+FNV_PRIME           :: u64(0x100000001b3)
+KEY_HEX_DIGITS      :: 16
+LENGTH_PREFIX_BYTES :: 4
+FORWARD_MIN_MS      :: 200
+ACQUIRE_RETRY_MS    :: 40
+WAIT_MS_DEFAULT     :: 2000
+ENVELOPE_MAX        :: 1 << 20
+NAME_CAPACITY       :: 128
+IDENTITY_CAPACITY   :: 256
+MOCK_MAX_OWNERS     :: 16
+
+MESSAGE_PING :: "\x02ping"
+MESSAGE_QUIT :: "\x02quit"
+
+Timeout_Ms :: distinct int
+
+Reply_Code :: enum u8 {
+	Refused        = 0,
+	Accepted       = 1,
+	Other_Instance = 2,
+}
+
+Outcome :: enum u8 {
+	First          = 0,
+	Forwarded      = 1,
+	Other_Instance = 2,
+	Unresponsive   = 3,
+}
+
+Owner_State :: enum u8 {
+	None    = 0,
+	Claimed = 1,
+	Serving = 2,
+	Closing = 3,
+}
+
+Backend_Kind :: enum u8 {
+	Native   = 0,
+	Headless = 1,
+}
+
+Handler :: #type proc "contextless" (user: rawptr, message: []u8)
+
+Instance_Options :: struct {
+	name:     string,
+	identity: string,
+	wait_ms:  Timeout_Ms,
+	headless: bool,
+	mock:     ^Mock_Bus,
+}
+
+Owner :: struct {
+	name_buf:     [NAME_CAPACITY]u8,
+	name_len:     int,
+	identity_buf: [IDENTITY_CAPACITY]u8,
+	identity_len: int,
+	state:        Owner_State,
+	backend:      Backend_Kind,
+	handler:      Handler,
+	user:         rawptr,
+	mock:         ^Mock_Bus,
+	native:       Native_Owner,
+}
+
+// ============================================================================
+// Pure Envelope Codec, Key Hash, and Identity Comparison
+// ============================================================================
+
+@(private)
+copy_str_fixed :: proc "contextless" (dst: []u8, s: string) -> int {
+	raw := transmute([]u8)s
+	n := len(raw)
+	if n > len(dst) do n = len(dst)
+	if n > 0 do _ = memory.bytes_copy(dst[:n], raw[:n])
+	return n
+}
+
+owner_name :: proc "contextless" (o: ^Owner) -> string {
+	if o == nil || o.name_len <= 0 do return ""
+	return transmute(string)(o.name_buf[:o.name_len])
+}
+
+owner_identity :: proc "contextless" (o: ^Owner) -> string {
+	if o == nil || o.identity_len <= 0 do return ""
+	return transmute(string)(o.identity_buf[:o.identity_len])
+}
+
+@(private)
+wait_of :: proc "contextless" (o: Instance_Options) -> int {
+	w := int(o.wait_ms)
+	if w < 0 do return 0
+	return w if w > 0 else WAIT_MS_DEFAULT
+}
+
+// Builds `<prefix>.<16 lowercase hex digits>` from an FNV-1a 64-bit hash of `target_path`.
+// Normalizes backslashes and trailing slashes, and folds ASCII case when `PATHS_FOLD_CASE`.
+key :: proc "contextless" (arena: ^memory.Arena, prefix: string, target_path: string) -> (out: string, ok: bool) {
+	if arena == nil || len(prefix) == 0 do return "", false
+	raw := transmute([]u8)target_path
+	end := len(raw)
+	for end > 0 && (raw[end - 1] == '/' || raw[end - 1] == '\\') {
+		end -= 1
+	}
+	h := FNV_OFFSET_BASIS
+	for i in 0 ..< end {
+		c := raw[i]
+		if c == '\\' do c = '/'
+		when PATHS_FOLD_CASE {
+			c = strings.ascii_lower_byte(c)
+		}
+		h = (h ~ u64(c)) * FNV_PRIME
+	}
+	hex := transmute([]u8)string("0123456789abcdef")
+	digits: [KEY_HEX_DIGITS]u8
+	for i in 0 ..< KEY_HEX_DIGITS {
+		digits[KEY_HEX_DIGITS - 1 - i] = hex[h & 0xF]
+		h >>= 4
+	}
+	b := strings.builder_make(arena)
+	if !strings.builder_append_string(&b, prefix) do return "", false
+	if !strings.builder_append_byte(&b, '.') do return "", false
+	if !strings.builder_append_string(&b, transmute(string)(digits[:])) do return "", false
+	return strings.builder_to_string(&b), true
+}
+
+// Encodes `[u32_le(len(identity))][identity][message]` into `dst`.
+encode_envelope :: proc "contextless" (dst: []u8, identity: string, message: []u8) -> (written: []u8, ok: bool) {
+	total := LENGTH_PREFIX_BYTES + len(identity) + len(message)
+	if total > len(dst) || total > ENVELOPE_MAX do return nil, false
+	id_len := u32(len(identity))
+	dst[0] = u8(id_len)
+	dst[1] = u8(id_len >> 8)
+	dst[2] = u8(id_len >> 16)
+	dst[3] = u8(id_len >> 24)
+	if len(identity) > 0 do _ = memory.bytes_copy(dst[4 : 4 + len(identity)], transmute([]u8)identity)
+	if len(message) > 0 do _ = memory.bytes_copy(dst[4 + len(identity) : total], message)
+	return dst[:total], true
+}
+
+// Decodes an envelope slice produced by `encode_envelope` without copying.
+decode_envelope :: proc "contextless" (data: []u8) -> (identity: string, message: []u8, ok: bool) {
+	if len(data) < LENGTH_PREFIX_BYTES do return "", nil, false
+	id_len := int(data[0]) | (int(data[1]) << 8) | (int(data[2]) << 16) | (int(data[3]) << 24)
+	if id_len < 0 || LENGTH_PREFIX_BYTES + id_len > len(data) do return "", nil, false
+	id_str := transmute(string)(data[LENGTH_PREFIX_BYTES : LENGTH_PREFIX_BYTES + id_len])
+	msg := data[LENGTH_PREFIX_BYTES + id_len:]
+	return id_str, msg, true
+}
+
+// Checks whether a sender's identity matches the owner's. Empty owner trusts any sender.
+same_identity :: proc "contextless" (owner_id: string, sender_id: string) -> bool {
+	if len(owner_id) == 0 do return true
+	when PATHS_FOLD_CASE {
+		if len(owner_id) != len(sender_id) do return false
+		for i in 0 ..< len(owner_id) {
+			a := owner_id[i]
+			b := sender_id[i]
+			if a == '/' do a = '\\'
+			if b == '/' do b = '\\'
+			if strings.ascii_lower_byte(a) != strings.ascii_lower_byte(b) do return false
+		}
+		return true
+	} else {
+		return owner_id == sender_id
+	}
+}
+
+// ============================================================================
+// Headless In-Memory Mock Bus (Zero Globals)
+// ============================================================================
+
+Mock_Bus :: struct {
+	owners:       [MOCK_MAX_OWNERS]^Owner,
+	count:        int,
+	force_hang:   bool,
+}
+
+mock_bus_init :: proc "contextless" (bus: ^Mock_Bus) {
+	if bus == nil do return
+	bus^ = Mock_Bus{}
+}
+
+@(private)
+mock_find :: proc "contextless" (bus: ^Mock_Bus, name: string) -> ^Owner {
+	if bus == nil do return nil
+	for i in 0 ..< bus.count {
+		o := bus.owners[i]
+		if o != nil && o.state != .None && owner_name(o) == name {
+			return o
+		}
+	}
+	return nil
+}
+
+@(private)
+mock_deliver :: proc "contextless" (bus: ^Mock_Bus, o: Instance_Options, message: []u8) -> Outcome {
+	if bus == nil || bus.force_hang do return .Unresponsive
+	existing := mock_find(bus, o.name)
+	if existing == nil || existing.state != .Serving || existing.handler == nil do return .Unresponsive
+	if !same_identity(owner_identity(existing), o.identity) do return .Other_Instance
+	existing.handler(existing.user, message)
+	return .Forwarded
+}
+
+@(private)
+mock_acquire :: proc "contextless" (o: Instance_Options, out: ^Owner, message: []u8) -> Outcome {
+	if out == nil || o.mock == nil || len(o.name) == 0 do return .Unresponsive
+	bus := o.mock
+	existing := mock_find(bus, o.name)
+	if existing != nil {
+		return mock_deliver(bus, o, message)
+	}
+	if bus.count >= MOCK_MAX_OWNERS do return .Unresponsive
+	out^ = Owner{
+		state   = .Claimed,
+		backend = .Headless,
+		mock    = bus,
+	}
+	out.name_len = copy_str_fixed(out.name_buf[:], o.name)
+	out.identity_len = copy_str_fixed(out.identity_buf[:], o.identity)
+	bus.owners[bus.count] = out
+	bus.count += 1
+	return .First
+}
+
+@(private)
+mock_stop :: proc "contextless" (o: ^Owner) {
+	if o == nil || o.mock == nil do return
+	bus := o.mock
+	for i in 0 ..< bus.count {
+		if bus.owners[i] == o {
+			for j in i + 1 ..< bus.count {
+				bus.owners[j - 1] = bus.owners[j]
+			}
+			bus.count -= 1
+			break
+		}
+	}
+}
+
+// ============================================================================
+// Public Unified Lifecycle API
+// ============================================================================
+
+acquire :: proc(o: Instance_Options, out: ^Owner, message: []u8 = nil) -> Outcome {
+	if out == nil || len(o.name) == 0 do return .Unresponsive
+	out^ = Owner{}
+	if o.headless || o.mock != nil {
+		return mock_acquire(o, out, message)
+	}
+	return native_acquire(o, out, message)
+}
+
+send :: proc(o: Instance_Options, message: []u8) -> Outcome {
+	if len(o.name) == 0 do return .Unresponsive
+	if o.headless || o.mock != nil {
+		return mock_deliver(o.mock, o, message)
+	}
+	return native_send(o, message)
+}
+
+running :: proc(o: Instance_Options) -> bool {
+	return send(o, transmute([]u8)string(MESSAGE_PING)) == .Forwarded
+}
+
+quit :: proc(o: Instance_Options) -> bool {
+	return send(o, transmute([]u8)string(MESSAGE_QUIT)) == .Forwarded
+}
+
+owner_start :: proc(o: ^Owner, handler: Handler, user: rawptr = nil) -> bool {
+	if o == nil || o.state != .Claimed do return false
+	if o.backend == .Headless {
+		o.handler = handler
+		o.user = user
+		o.state = .Serving
+		return true
+	}
+	return native_owner_start(o, handler, user)
+}
+
+// Pumps pending IPC handoffs for `o` without blocking. Returns the count of handled messages.
+owner_pump :: proc(o: ^Owner) -> int {
+	if o == nil || o.state != .Serving do return 0
+	if o.backend == .Headless do return 0
+	return native_owner_pump(o)
+}
+
+owner_closing :: proc(o: ^Owner) {
+	if o == nil || o.state == .None do return
+	if o.backend == .Headless {
+		o.state = .Closing
+		return
+	}
+	native_owner_closing(o)
+}
+
+owner_stop :: proc(o: ^Owner) {
+	if o == nil || o.state == .None do return
+	if o.backend == .Headless {
+		mock_stop(o)
+		o^ = Owner{}
+		return
+	}
+	native_owner_stop(o)
+	o^ = Owner{}
+}

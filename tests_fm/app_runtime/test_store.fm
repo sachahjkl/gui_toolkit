@@ -1,0 +1,184 @@
+module test_store
+
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:store"
+import "gt:tasks"
+
+@(private)
+make_scratch_dir :: proc(arena: ^memory.Arena, tag: string) -> (dir: string, ok: bool) {
+	ns := os.monotonic_nanoseconds()
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "/tmp/gt_fm_ar_")
+	_ = strings.builder_append_string(&b, tag)
+	_ = strings.builder_append_byte(&b, '_')
+	tmp: [24]u8
+	n := 0
+	v := u64(ns)
+	if v == 0 { tmp[0] = '0'; n = 1 } else {
+		for v > 0 { tmp[n] = u8('0' + (v % 10)); v /= 10; n += 1 }
+	}
+	for i := n - 1; i >= 0; i -= 1 { _ = strings.builder_append_byte(&b, tmp[i]) }
+	p := strings.builder_to_string(&b)
+	if !os.make_directory_all(p) do return "", false
+	return p, true
+}
+
+@(private)
+merge_append_marker :: proc "contextless" (user: rawptr, disk: []u8, pending: []u8, out: []u8) -> int {
+	_ = user
+	pos := 0
+	for b in disk {
+		if pos >= len(out) do break
+		out[pos] = b
+		pos += 1
+	}
+	if pos < len(out) {
+		out[pos] = '+'
+		pos += 1
+	}
+	for b in pending {
+		if pos >= len(out) do break
+		out[pos] = b
+		pos += 1
+	}
+	return pos
+}
+
+// run: test_store_kv_json_and_kept() == 1
+test_store_kv_json_and_kept :: proc() -> int {
+	mem_s, ok_s := os.memory_allocate(size_of(store.Store))
+	if !ok_s do return 1
+	defer _ = os.memory_free(mem_s)
+	s := (^store.Store)(raw_data(mem_s))
+
+	store.store_init(s, "")
+	// Parse with UTF-8 BOM, CRLF, duplicate key (first stays), and invalid line without tab.
+	raw := "\xEF\xBB\xBFalpha\t1\r\nbadline\nalpha\t2\nbeta\thello world\n"
+	store.store_parse(s, raw)
+	if store.store_count(s) != 2 do return 2
+
+	vbuf: [128]u8
+	v1, ok1 := store.store_get(s, "alpha", vbuf[:])
+	if !ok1 || v1 != "1" do return 3
+	v2, ok2 := store.store_get(s, "beta", vbuf[:])
+	if !ok2 || v2 != "hello world" do return 4
+
+	// Reject invalid keys/values.
+	if store.store_set(s, "", "x") do return 5
+	if store.store_set(s, "a\tb", "x") do return 6
+	if store.store_set(s, "a", "x\ny") do return 7
+
+	// Set, update, remove.
+	if !store.store_set(s, "gamma", "3") do return 8
+	if !store.store_set(s, "alpha", "42") do return 9
+	if !store.store_remove(s, "beta") do return 10
+	if store.store_count(s) != 2 do return 11
+
+	// JSON export & re-import roundtrip.
+	abuf: [8192]u8
+	arena := memory.arena_make(abuf[:])
+	jtxt, jok := store.store_to_json(&arena, s)
+	if !jok || !strings.contains(jtxt, `"alpha":"42"`) || !strings.contains(jtxt, `"gamma":"3"`) do return 12
+
+	mem_s2, ok_s2 := os.memory_allocate(size_of(store.Store))
+	if !ok_s2 do return 13
+	defer _ = os.memory_free(mem_s2)
+	s2 := (^store.Store)(raw_data(mem_s2))
+	store.store_init(s2, "")
+	if !store.store_from_json(&arena, s2, jtxt) do return 14
+	v3, ok3 := store.store_get(s2, "alpha", vbuf[:])
+	if !ok3 || v3 != "42" do return 15
+
+	// Kept numeric settings backed by s2.
+	k_mem, ok_k := os.memory_allocate(size_of(store.Kept))
+	if !ok_k do return 16
+	defer _ = os.memory_free(k_mem)
+	kept := (^store.Kept)(raw_data(k_mem))
+	store.kept_load(kept, s2, 0.5, 3.0)
+	store.kept_set(kept, "zoom.main", 1.5, 1.0)
+	if store.kept_of(kept, "zoom.main", 1.0) != 1.5 do return 17
+	// Clamped above max -> 3.0
+	store.kept_set(kept, "zoom.big", 9.0, 1.0)
+	if store.kept_of(kept, "zoom.big", 1.0) != 3.0 do return 18
+	// Setting back to rest forgets the key.
+	store.kept_set(kept, "zoom.main", 1.0, 1.0)
+	if store.kept_of(kept, "zoom.main", 1.25) != 1.25 do return 19
+	return 1
+}
+
+// run: test_store_async_and_document_writer() == 1
+test_store_async_and_document_writer :: proc() -> int {
+	abuf: [8192]u8
+	arena := memory.arena_make(abuf[:])
+	dir, ok_d := make_scratch_dir(&arena, "store")
+	if !ok_d do return 1
+	defer _ = os.remove_tree(dir)
+
+	fpath, ok_p := path.join(&arena, dir, "sub/prefs.tsv")
+	if !ok_p do return 2
+
+	pool_mem, ok_pm := os.memory_allocate(size_of(tasks.Task_Pool))
+	if !ok_pm do return 3
+	defer _ = os.memory_free(pool_mem)
+	pool := (^tasks.Task_Pool)(raw_data(pool_mem))
+
+	s_mem, ok_sm := os.memory_allocate(size_of(store.Store))
+	if !ok_sm do return 4
+	defer _ = os.memory_free(s_mem)
+	s := (^store.Store)(raw_data(s_mem))
+
+	store.store_init(s, fpath, '\t', {.Private_Mode})
+	if !store.store_set(s, "theme", "ember") do return 5
+	if !store.store_set(s, "recent", "/docs/notes.md") do return 6
+
+	job: store.Store_Job
+	tk := store.store_save_async(pool, store.Channel(1), s, &job)
+	if !tk.ok do return 7
+	for tasks.pool_step_inline(pool) {}
+	res, has := tasks.pool_poll(pool)
+	if !has || !res.ok || job.status != .Saved do return 8
+
+	// Reload into a fresh store asynchronously.
+	s2_mem, ok_sm2 := os.memory_allocate(size_of(store.Store))
+	if !ok_sm2 do return 9
+	defer _ = os.memory_free(s2_mem)
+	s2 := (^store.Store)(raw_data(s2_mem))
+	store.store_init(s2, fpath)
+
+	load_job: store.Store_Job
+	tk2 := store.store_load_async(pool, store.Channel(2), s2, &load_job)
+	if !tk2.ok do return 10
+	for tasks.pool_step_inline(pool) {}
+	res2, has2 := tasks.pool_poll(pool)
+	if !has2 || !res2.ok || load_job.status != .Loaded do return 11
+
+	vbuf: [128]u8
+	v, ok_v := store.store_get(s2, "theme", vbuf[:])
+	if !ok_v || v != "ember" do return 12
+
+	// Document_Writer with merge callback.
+	dpath, ok_dp := path.join(&arena, dir, "doc.txt")
+	if !ok_dp do return 13
+	w_mem, ok_wm := os.memory_allocate(size_of(store.Document_Writer))
+	if !ok_wm do return 14
+	defer _ = os.memory_free(w_mem)
+	dw := (^store.Document_Writer)(raw_data(w_mem))
+	store.writer_init(dw, dpath)
+	if !store.writer_put(dw, transmute([]u8)string("base")) do return 15
+	if store.writer_flush_sync(dw) != .Saved do return 16
+
+	if !store.writer_put_merged(dw, transmute([]u8)string("delta"), merge_append_marker, nil) do return 17
+	djob: store.Document_Job
+	tk3 := store.writer_flush_async(pool, store.Channel(3), dw, &djob)
+	if !tk3.ok do return 18
+	for tasks.pool_step_inline(pool) {}
+	res3, has3 := tasks.pool_poll(pool)
+	if !has3 || !res3.ok || djob.status != .Saved do return 19
+
+	final_bytes, ok_r := os.read_entire_file(&arena, dpath)
+	if !ok_r || transmute(string)final_bytes != "base+delta" do return 20
+	return 1
+}
