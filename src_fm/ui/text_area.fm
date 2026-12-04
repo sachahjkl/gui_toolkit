@@ -12,7 +12,7 @@ import "gt:render"
 import "gt:syntax"
 import "gt:undo"
 
-TEXT_AREA_UNDO_REPLACE :: u16(1)
+TEXT_AREA_UNDO_REPLACE :: undo.Action_Kind(1)
 
 Text_Area :: struct {
 	buf:           []u8,

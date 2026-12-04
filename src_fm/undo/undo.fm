@@ -9,10 +9,14 @@ import "formula:memory"
 
 MAX_ENTRIES :: 256
 
+Action_Kind :: distinct u16
+Group_Id    :: distinct u32
+Merge_Key   :: distinct u32
+
 Entry :: struct {
-	kind:         u16,
-	group_id:     u32,
-	merge_key:    u32,
+	kind:         Action_Kind,
+	group_id:     Group_Id,
+	merge_key:    Merge_Key,
 	timestamp_ms: i64,
 	meta_before:  i64,
 	meta_after:   i64,
@@ -37,9 +41,9 @@ Stack :: struct {
 	savepoint:          int, // cursor index matching last saved state (-1 if unreachable)
 	payload:            []u8,
 	payload_used:       int,
-	active_group_id:    u32,
+	active_group_id:    Group_Id,
 	group_depth:        int,
-	next_group_id:      u32,
+	next_group_id:      Group_Id,
 	coalesce_window_ms: i64,
 	max_entries:        int,
 }
@@ -196,12 +200,12 @@ stack_alloc_bytes :: proc "contextless" (s: ^Stack, data: []u8) -> (off: int, ok
 // `kind`/`merge_key`/`group_id`, is within `coalesce_window_ms`, and is not a savepoint.
 stack_push :: proc "contextless" (
 	s:            ^Stack,
-	kind:         u16,
+	kind:         Action_Kind,
 	before:       []u8,
 	after:        []u8,
 	meta_before:  i64 = 0,
 	meta_after:   i64 = 0,
-	merge_key:    u32 = 0,
+	merge_key:    Merge_Key = 0,
 	timestamp_ms: i64 = 0,
 ) -> bool {
 	if s == nil do return false
@@ -258,12 +262,12 @@ stack_push :: proc "contextless" (
 @(private)
 stack_push_finish :: proc "contextless" (
 	s:            ^Stack,
-	kind:         u16,
+	kind:         Action_Kind,
 	before:       []u8,
 	after:        []u8,
 	meta_before:  i64,
 	meta_after:   i64,
-	merge_key:    u32,
+	merge_key:    Merge_Key,
 	timestamp_ms: i64,
 	before_off:   int,
 	after_off:    int,
@@ -294,12 +298,12 @@ stack_push_finish :: proc "contextless" (
 // Convenience helper for pushing UTF-8 text snapshots (before/after strings).
 stack_push_string :: proc "contextless" (
 	s:            ^Stack,
-	kind:         u16,
+	kind:         Action_Kind,
 	before:       string,
 	after:        string,
 	meta_before:  i64 = 0,
 	meta_after:   i64 = 0,
-	merge_key:    u32 = 0,
+	merge_key:    Merge_Key = 0,
 	timestamp_ms: i64 = 0,
 ) -> bool {
 	if s == nil do return false
