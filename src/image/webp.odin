@@ -18,7 +18,7 @@ when IMAGE_WEBP {
 		when ODIN_OS == .Windows { foreign import gt_webp "system:kernel32.lib" } else { foreign import gt_webp "system:c" }
 	} else when ODIN_OS == .Windows {
 		foreign import gt_webp {
-			"../../build/native/gt_native.lib",
+			GT_NATIVE_LIB,
 			"system:ntdll.lib",
 			"system:userenv.lib",
 			"system:ws2_32.lib",

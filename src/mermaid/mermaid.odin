@@ -13,13 +13,16 @@ import "core:strings"
 import svg "../svg"
 
 MERMAID_NATIVE_LINK :: #config(MERMAID_NATIVE_LINK, true)
+// The Rust library's path on Windows. With Feature.Vt the toolbox names the program's copy without libghostty-vt's builtins
+// (toolbox.vt_dedup_flags: -define:GT_NATIVE_LIB=gt_vt_dedup:gt_native.lib); the original is never stripped in place.
+GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
 
 when !MERMAID_NATIVE_LINK {
 	// (the symbols come from the program's own Rust library, which every program links already)
 	when ODIN_OS == .Windows { foreign import gt_mermaid "system:kernel32.lib" } else { foreign import gt_mermaid "system:c" }
 } else when ODIN_OS == .Windows {
 	foreign import gt_mermaid {
-		"../../build/native/gt_native.lib",
+		GT_NATIVE_LIB,
 		"system:ntdll.lib",
 		"system:userenv.lib",
 		"system:ws2_32.lib",

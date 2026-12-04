@@ -7,6 +7,7 @@ import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import testkit "../testkit"
 
 @(private = "file")
 Test_Member :: struct {
@@ -278,29 +279,57 @@ coff_dedup_refuses_a_member_it_does_not_know :: proc(t: ^testing.T) {
 	testing.expect(t, why != "", "not an archive")
 }
 
-// On disk, in place: the first time takes them out, the second finds nothing and writes nothing.
+// On disk: the copy without the builtins, the original byte for byte as it was; a second run with the same libraries
+// writes nothing; a changed original makes a new copy.
 @(test)
-coff_dedup_file_strips_once :: proc(t: ^testing.T) {
-	tmp, _ := os.temp_dir(context.temp_allocator)
-	dir, _ := filepath.join({tmp, fmt.tprintf("gt_coff_dedup_%d", os.get_pid())}, context.temp_allocator)
-	_ = os.make_directory(dir)
-	defer os.remove_all(dir)
+coff_dedup_file_writes_a_copy :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "coff_dedup")
 	rust_lib, _ := filepath.join({dir, "rust.lib"}, context.temp_allocator)
 	vt_lib, _ := filepath.join({dir, "vt.lib"}, context.temp_allocator)
-	_ = os.write_entire_file(rust_lib, test_archive(rust_sample(), second = true))
-	_ = os.write_entire_file(vt_lib, test_archive(vt_sample(), second = true))
-	removed, why := coff_dedup_file(rust_lib, vt_lib)
+	copy := vt_dedup_copy(rust_lib, fmt.tprintf("%s/vt_dedup", dir))
+	original := test_archive(rust_sample(), second = true)
+	vt := test_archive(vt_sample(), second = true)
+	_ = os.write_entire_file(rust_lib, original)
+	_ = os.write_entire_file(vt_lib, vt)
+
+	removed, written, why := coff_dedup_file(rust_lib, vt_lib, copy)
 	testing.expect_value(t, why, "")
 	testing.expect_value(t, removed, 2)
-	data, _ := os.read_entire_file(rust_lib, context.temp_allocator)
+	testing.expect(t, written, "the copy written")
+	after, _ := os.read_entire_file(rust_lib, context.temp_allocator)
+	testing.expect(t, slice.equal(after, original), "the original unchanged, byte for byte")
+	data, _ := os.read_entire_file(copy, context.temp_allocator)
 	got, _ := test_read(data)
 	want, _ := test_read(test_archive(rust_kept(), second = true))
-	testing.expect(t, slice.equal(got.bodies[:], want.bodies[:]) && slice.equal(got.second[:], want.second[:]), "the library written")
-	removed, why = coff_dedup_file(rust_lib, vt_lib)
+	testing.expect(t, slice.equal(got.bodies[:], want.bodies[:]) && slice.equal(got.second[:], want.second[:]), "the copy written")
+	left, lok := coff_overlapping_builtins(data, vt, context.temp_allocator)
+	testing.expect(t, lok && len(left) == 0, "no builtin of libghostty-vt left in the copy")
+	testing.expect(t, os.exists(vt_dedup_stamp_path(copy)), "its stamp beside it")
+	testing.expect(t, !os.exists(fmt.tprintf("%s.next", copy)), "no file left beside it")
+
+	// (a mark in the copy that a rewrite would lose: the second run must not touch it)
+	marked := slice.concatenate([][]byte{data, transmute([]byte)string("mark")}, context.temp_allocator)
+	_ = os.write_entire_file(copy, marked)
+	removed, written, why = coff_dedup_file(rust_lib, vt_lib, copy)
 	testing.expect_value(t, why, "")
-	testing.expect_value(t, removed, 0)
-	testing.expect(t, !os.exists(fmt.tprintf("%s.next", rust_lib)), "no file left beside it")
-	_, why = coff_dedup_file(rust_lib, "no/such/vt.lib")
+	testing.expect(t, !written && removed == 0, "the same libraries: nothing written")
+	again, _ := os.read_entire_file(copy, context.temp_allocator)
+	testing.expect(t, slice.equal(again, marked), "the copy not rewritten")
+
+	changed := make([]Test_Member, 5, context.temp_allocator)
+	copy_slice(changed, rust_sample())
+	changed[4] = member("other_crate-def.cgu.0.rcgu.o", "other_fn")
+	_ = os.write_entire_file(rust_lib, test_archive(changed, second = true))
+	removed, written, why = coff_dedup_file(rust_lib, vt_lib, copy)
+	testing.expect_value(t, why, "")
+	testing.expect(t, written && removed == 2, "a changed original: a new copy")
+	data, _ = os.read_entire_file(copy, context.temp_allocator)
+	names, _ := coff_archive_symbols(data, context.temp_allocator)
+	found := false
+	for s in names { if s.name == "other_fn" { found = true } }
+	testing.expect(t, found, "the new copy is made of the new original")
+
+	_, _, why = coff_dedup_file(rust_lib, "no/such/vt.lib", copy)
 	testing.expect(t, why != "", "a library missing says so")
 }
 
@@ -318,4 +347,28 @@ vt_dedup_names_the_rust_libraries :: proc(t: ^testing.T) {
 	p.link.rust_libs = {"build/native/tower_native.lib"}
 	testing.expect(t, slice.equal(vt_dedup_libs(p, .Windows), []string{"build/native/tower_native.lib"}))
 	testing.expect_value(t, len(vt_dedup_libs(p, .Linux)), 0)
+}
+
+// The link names each copy made through the collection gt_vt_dedup and the define <STEM>_LIB its foreign import reads;
+// a copy not made yet is not named (the original links), and nothing off Windows.
+@(test)
+vt_dedup_flags_name_the_copies :: proc(t: ^testing.T) {
+	testing.expect_value(t, vt_dedup_copy("ext/gui_toolkit/" + GT_NATIVE_WINDOWS_LIB), "build/vt_dedup/gt_native.lib")
+	testing.expect_value(t, vt_dedup_stamp_path("build/vt_dedup/gt_native.lib"), "build/vt_dedup/gt_native.stamp")
+	testing.expect_value(t, vt_dedup_define("ext/gui_toolkit/" + GT_NATIVE_WINDOWS_LIB), "GT_NATIVE_LIB")
+	testing.expect_value(t, vt_dedup_define("build/native/tower_native.lib"), "TOWER_NATIVE_LIB")
+
+	dir := testkit.temp_folder(t, "vt_dedup_flags")
+	p := Project{toolkit = "ext/gui_toolkit", features = {.Mermaid, .Vt}}
+	testing.expect_value(t, len(vt_dedup_flags(p, .Windows, dir)), 0)
+	_ = os.write_entire_file(vt_dedup_copy(GT_NATIVE_WINDOWS_LIB, dir), transmute([]byte)string("!<arch>\n"))
+	flags := vt_dedup_flags(p, .Windows, dir)
+	want := []string{
+		fmt.tprintf("-collection:%s=%s", VT_DEDUP_COLLECTION, absolute_slashed(dir)),
+		fmt.tprintf("-define:GT_NATIVE_LIB=%s:gt_native.lib", VT_DEDUP_COLLECTION),
+	}
+	testing.expect(t, slice.equal(flags, want), fmt.tprint(flags))
+	testing.expect_value(t, len(vt_dedup_flags(p, .Linux, dir)), 0)
+	p.features -= {.Vt}
+	testing.expect_value(t, len(vt_dedup_flags(p, .Windows, dir)), 0)
 }

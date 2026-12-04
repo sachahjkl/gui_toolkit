@@ -11,6 +11,9 @@ import win "core:sys/windows"
 
 A11Y_ACCESSKIT :: #config(A11Y_ACCESSKIT, false)
 A11Y_NATIVE_LINK :: #config(A11Y_NATIVE_LINK, true)
+// The Rust library's path on Windows. With Feature.Vt the toolbox names the program's copy without libghostty-vt's builtins
+// (toolbox.vt_dedup_flags: -define:GT_NATIVE_LIB=gt_vt_dedup:gt_native.lib); the original is never stripped in place.
+GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
 
 // The window message the adapter's wake posts (from any thread): the window procedure queues an .Accessibility event.
 @(private) A11Y_MESSAGE :: win.WM_APP + 0x3A2
@@ -21,7 +24,7 @@ when !A11Y_NATIVE_LINK {
 	foreign import gt_a11y "system:kernel32.lib"   // the symbols come from the program's own Rust library
 } else {
 	foreign import gt_a11y {
-		"../../build/native/gt_native.lib",
+		GT_NATIVE_LIB,
 		"system:ntdll.lib",
 		"system:userenv.lib",
 		"system:ws2_32.lib",

@@ -33,8 +33,8 @@ Because `gt_native` is a static archive, an archive compiled with all OS default
 - **Its own library, not a part of gt_native.** Zig builds it, not cargo: one archive would tie a change of a crate to a
   rebuild of Ghostty, and the reverse. A program links both: Zig's `compiler_rt` and Rust's `compiler_builtins` define the
   same builtins. Linux takes them once already (`--allow-multiple-definition`). Windows does not: see the next point.
-- **Windows: the Rust library loses the builtins libghostty-vt defines** (`toolbox.vt_dedup`, after the program's
-  `prepare`, before every odin command of a program with `Feature.Vt`). LLVM writes these builtins in COFF as weak
+- **Windows: the program links a copy of the Rust library without the builtins libghostty-vt defines**
+  (`toolbox.vt_dedup`, after the program's `prepare`, before every odin command of a program with `Feature.Vt`). LLVM writes these builtins in COFF as weak
   externals (`.weak.<symbol>.default` records): radlink refuses the second one (Error 024) and link.exe stops (LNK1227),
   `/FORCE:MULTIPLE` or not. The rule, Tower's (where it was found): a `compiler_builtins-*` member of the
   Rust library goes when one of its symbols is one of libghostty-vt's, constant pools (`__xmm@`, `__real@`...), weak
@@ -50,11 +50,30 @@ Because `gt_native` is a static archive, an archive compiled with all OS default
     (windows-sys's and std's short import objects, `__NULL_IMPORT_DESCRIPTOR`, `<dll>_NULL_THUNK_DATA`). By the name,
     0.380.1 pointed each of their symbols at the first member of that name, and radlink found no `__imp_ProcessPrng`.
     The second linker member must name as many symbols as the first, else the archive is refused.
-  - **In place, once:** a library stripped has nothing left to strip; the next build finds it so and writes nothing.
-    The library's stamp stays: what it was built from did not change.
-  - **An executable that links the stripped library links libghostty-vt too**: the builtins taken out are there only.
-    A program with `Feature.Vt` links `gt:vt` in what it builds; a part of it that links the Rust library alone (a
-    thumbnail provider without `gt:vt`) would miss them, and links `gt:vt` or is built from another checkout.
+  - **A copy, never the library itself.** The original stays as cargo, the release archive or Nix made it, byte for
+    byte. A CI cache keyed on the Rust library's inputs then holds what those inputs make, whatever vt_dedup's version.
+    In place (0.381.0 and before), the cache stored the stripped file, and its key had to name vt_dedup's code too.
+  - **The copy is the program's `build/vt_dedup/<name>.lib`**, beside `<name>.stamp`. It is a product of the
+    program's build: it depends on libghostty-vt and on the strip rule too, not only on the Rust sources. The toolkit's
+    `build/native` stays the cache of the Rust build, and a checkout of the toolkit shared by programs is not written.
+    The copy keeps the original's file name: the linker's messages name a library the reader knows.
+  - **Its stamp: the SHA-256 of `VT_DEDUP_VERSION`, of the Rust library and of libghostty-vt**, content hashes as every
+    stamp of the toolbox, not times. The same stamp: nothing is written. Else the copy goes to a sibling temp file, the
+    stamp is removed, the temp file is renamed over the copy, then the stamp is written. A build stopped halfway leaves
+    a copy without a stamp, which the next build writes again; never a stamp beside a copy it does not describe. A
+    change of the strip rule raises `VT_DEDUP_VERSION`.
+  - **The link names the copy through a define and a collection.** Odin gives the linker each foreign import as a full
+    path, so a library path (`/LIBPATH`) cannot stand in for it, and a foreign import refuses an absolute path. Each
+    foreign import of a Rust library reads its path from a define named after the file, `<STEM>_LIB` (`GT_NATIVE_LIB`,
+    `TOWER_NATIVE_LIB`), whose default is the original's relative path. For each copy made, `windows_flags` gives
+    `-collection:gt_vt_dedup=<absolute build/vt_dedup>` and `-define:<STEM>_LIB=gt_vt_dedup:<name>.lib`. A collection
+    path is the one path a define can give that resolves the same from every package. Without `Feature.Vt`, on Linux,
+    or in an odin line without `windows_flags`, the original links as before.
+  - **A program's own library (`Link.rust_libs`) reads its define the same way.** If it does not, Odin warns that the
+    define is unused and the link stops on the builtins (LNK1227).
+  - **An executable that links the copy links libghostty-vt too**: the builtins taken out are there only. Only the
+    program's own odin commands get `windows_flags`. The thumbnail provider (`thumbnailer_command`) links the
+    original, whose builtins are whole, and needs no `gt:vt`; one that imported `gt:vt` would link both and fail.
   - **No `/FORCE:MULTIPLE` with `Feature.Vt`.** It covers only strong duplicates, and the builtins are the only
     duplicates of the two libraries; Tower links without it since the strip. Kept, it would hide a real duplicate
     and make link.exe warn that the image may not run (LNK4088). `Link.force_multiple` stays for a program that wants it.
@@ -79,7 +98,12 @@ Because `gt_native` is a static archive, an archive compiled with all OS default
   the crates, and the stamp of the Rust sources would say nothing of Ghostty's pin.
 - Removing `compiler_rt.obj` from libghostty-vt instead of members of the Rust library: it is one object with every
   builtin, some of which (`__extendxftf2`) Rust's `compiler_builtins` does not define.
-- A stripped copy beside the Rust library: the library's `foreign import` names one file, the same for every program
-  of the checkout; a second file would need a second import chosen by a define.
+- Stripping the Rust library in place: a build input changed by a later step. A cache of the library keyed on its
+  sources stored the stripped file, so its key had to name vt_dedup's code too, and a fresh library and a stripped one
+  bore the same name and stamp.
+- The copy named in `-extra-linker-flags`: the original stays on the line through its foreign import, with its
+  builtins, and which one the linker takes a member from depends on the order of the line.
+- A define with a path relative to the importing file: the toolbox does not know where a program's import is, and two
+  drives have no relative path.
 - Zig from a second, unstable nixpkgs input: the flake keeps one nixpkgs; Zig's own release, pinned as `tk` pins it, is
   the same binary on every path.

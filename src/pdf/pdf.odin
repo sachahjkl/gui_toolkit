@@ -15,11 +15,14 @@ package tk_pdf
 @(require) import turn "../turn"   // (used only with GT_PDF)
 
 GT_PDF :: #config(GT_PDF, false)
+// The Rust library's path on Windows. With Feature.Vt the toolbox names the program's copy without libghostty-vt's builtins
+// (toolbox.vt_dedup_flags: -define:GT_NATIVE_LIB=gt_vt_dedup:gt_native.lib); the original is never stripped in place.
+GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
 
 when GT_PDF {
 	when ODIN_OS == .Windows {
 		foreign import gt_pdf {
-			"../../build/native/gt_native.lib",
+			GT_NATIVE_LIB,
 			"system:ntdll.lib",
 			"system:userenv.lib",
 			"system:ws2_32.lib",

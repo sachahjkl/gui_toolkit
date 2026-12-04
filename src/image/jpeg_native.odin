@@ -10,13 +10,16 @@ IMAGE_JPEG :: #config(IMAGE_JPEG, false)
 // false: the program's own Rust library carries native/jpeg (as a dependency: its gt_jpeg_* functions stay exported), as
 // with IMAGE_WEBP_NATIVE_LINK.
 IMAGE_JPEG_NATIVE_LINK :: #config(IMAGE_JPEG_NATIVE_LINK, true)
+// The Rust library's path on Windows (webp.odin too). With Feature.Vt the toolbox names the program's copy without libghostty-vt's builtins
+// (toolbox.vt_dedup_flags: -define:GT_NATIVE_LIB=gt_vt_dedup:gt_native.lib); the original is never stripped in place.
+GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
 
 when IMAGE_JPEG {
 	when !IMAGE_JPEG_NATIVE_LINK {
 		when ODIN_OS == .Windows { foreign import gt_jpeg "system:kernel32.lib" } else { foreign import gt_jpeg "system:c" }
 	} else when ODIN_OS == .Windows {
 		foreign import gt_jpeg {
-			"../../build/native/gt_native.lib",
+			GT_NATIVE_LIB,
 			"system:ntdll.lib",
 			"system:userenv.lib",
 			"system:ws2_32.lib",

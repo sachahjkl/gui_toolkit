@@ -2,14 +2,16 @@ package tk_toolbox
 
 // Windows, Feature.Vt: the builtins that Rust's compiler_builtins and Zig's compiler_rt (in libghostty-vt) both define
 // are weak externals in COFF, which radlink (Error 024) and link.exe (LNK1227) refuse twice, /FORCE:MULTIPLE or not. The
-// members of the Rust library that define one of libghostty-vt's are taken out before the link: libghostty-vt's
-// compiler_rt.obj is one object, which it needs whole. The archive is written here, not by lib.exe, so the step and its
-// test run on any system. Intent: src/md/infrastructure/native-library.md ("Windows: the Rust library loses...").
+// members of the Rust library that define one of libghostty-vt's are taken out of a copy the program links: libghostty-vt's
+// compiler_rt.obj is one object, which it needs whole. The original is never written: a cache of it stays what its
+// sources make. The archive is written here, not by lib.exe, so the step and its test run on any system. Intent:
+// src/md/infrastructure/native-library.md ("Windows: the program links a copy...").
 
 import "base:runtime"
 import "core:encoding/endian"
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
@@ -18,6 +20,11 @@ import "core:strings"
 VT_WINDOWS_LIB :: "build/native/ghostty-vt-static.lib"
 // The toolkit's Rust library on Windows, in its build/native.
 GT_NATIVE_WINDOWS_LIB :: "build/native/gt_native.lib"
+// The folder of the program's copies of its Rust libraries, from its root, and the collection that names it on the odin line.
+VT_DEDUP_DIR :: BUILD_DIR + "/vt_dedup"
+VT_DEDUP_COLLECTION :: "gt_vt_dedup"
+// In every copy's stamp: raise it when the strip rule or the archive written changes, so each copy is written again.
+VT_DEDUP_VERSION :: 2
 
 // A symbol of an archive's first linker member and the member that defines it. The strings alias the archive's bytes.
 Coff_Symbol :: struct {
@@ -305,25 +312,70 @@ put_u32 :: proc(b: ^[dynamic]byte, v: u32, order: endian.Byte_Order) {
 @(private = "file")
 pad :: proc(b: ^[dynamic]byte) { if len(b) & 1 != 0 { append(b, '\n') } }
 
-// Takes out of the Rust library at `rust_lib` its compiler_builtins members that define what `vt_lib` defines, in place.
-// Nothing is written when none is left (a library stripped already). removed: how many went.
-coff_dedup_file :: proc(rust_lib, vt_lib: string) -> (removed: int, why: string) {
+// The copy of the Rust library at `rust_lib` without its compiler_builtins members that define what `vt_lib` defines,
+// at `copy`, with its stamp beside it (vt_dedup_stamp_path). `rust_lib` is only read. written = false: the stamp says
+// the copy is made of these two libraries by this VT_DEDUP_VERSION already (removed is then 0).
+coff_dedup_file :: proc(rust_lib, vt_lib, copy: string) -> (removed: int, written: bool, why: string) {
 	rust, rerr := os.read_entire_file(rust_lib, context.temp_allocator)
-	if rerr != nil { return 0, fmt.tprintf("%s cannot be read: %v", rust_lib, rerr) }
+	if rerr != nil { return 0, false, fmt.tprintf("%s cannot be read: %v", rust_lib, rerr) }
 	vt, verr := os.read_entire_file(vt_lib, context.temp_allocator)
-	if verr != nil { return 0, fmt.tprintf("%s cannot be read: %v", vt_lib, verr) }
+	if verr != nil { return 0, false, fmt.tprintf("%s cannot be read: %v", vt_lib, verr) }
+	stamp_file := vt_dedup_stamp_path(copy)
+	stamp := sha256_hex(transmute([]u8)fmt.tprintf("vt_dedup %d\n%s\n%s\n", VT_DEDUP_VERSION, sha256_hex(rust), sha256_hex(vt)))
+	if stamp_holds(copy, stamp_file, stamp) { return 0, false, "" }
 	remove, ok := coff_overlapping_builtins(rust, vt, context.temp_allocator)
-	if !ok { return 0, fmt.tprintf("%s or %s is not an archive it can read", rust_lib, vt_lib) }
-	if len(remove) == 0 { return 0, "" }
-	stripped, swhy := coff_archive_without(rust, remove, context.temp_allocator)
-	if swhy != "" { return 0, fmt.tprintf("%s: %s", rust_lib, swhy) }
-	left, lok := coff_overlapping_builtins(stripped, vt, context.temp_allocator)
-	if !lok || len(left) > 0 { return 0, fmt.tprintf("%s: the archive written still holds %d of them", rust_lib, len(left)) }
-	// (beside it, then over it: a build stopped halfway leaves the library whole)
-	next := fmt.tprintf("%s.next", rust_lib)
-	if err := os.write_entire_file(next, stripped); err != nil { return 0, fmt.tprintf("%s cannot be written: %v", next, err) }
-	if err := os.rename(next, rust_lib); err != nil { return 0, fmt.tprintf("%s cannot replace %s: %v", next, rust_lib, err) }
-	return len(remove), ""
+	if !ok { return 0, false, fmt.tprintf("%s or %s is not an archive it can read", rust_lib, vt_lib) }
+	out := rust
+	if len(remove) > 0 {
+		stripped, swhy := coff_archive_without(rust, remove, context.temp_allocator)
+		if swhy != "" { return 0, false, fmt.tprintf("%s: %s", rust_lib, swhy) }
+		left, lok := coff_overlapping_builtins(stripped, vt, context.temp_allocator)
+		if !lok || len(left) > 0 { return 0, false, fmt.tprintf("%s: the archive written still holds %d of them", rust_lib, len(left)) }
+		out = stripped
+	}
+	_ = os.make_directory_all(filepath.dir(copy))
+	// (the stamp goes first and comes back last: a build stopped halfway leaves a copy without a stamp, written again
+	// next time, never a stamp beside a copy it does not describe)
+	next := fmt.tprintf("%s.next", copy)
+	if err := os.write_entire_file(next, out); err != nil { return 0, false, fmt.tprintf("%s cannot be written: %v", next, err) }
+	if os.exists(stamp_file) {
+		if err := os.remove(stamp_file); err != nil { return 0, false, fmt.tprintf("%s cannot be removed: %v", stamp_file, err) }
+	}
+	if err := os.rename(next, copy); err != nil { return 0, false, fmt.tprintf("%s cannot replace %s: %v", next, copy, err) }
+	if !write_stamp(stamp_file, stamp) { return 0, false, fmt.tprintf("%s cannot be written", stamp_file) }
+	return len(remove), true, ""
+}
+
+// The stamp beside a copy: build/vt_dedup/gt_native.lib -> build/vt_dedup/gt_native.stamp.
+vt_dedup_stamp_path :: proc(copy: string) -> string {
+	return fmt.tprintf("%s/%s.stamp", filepath.dir(copy), filepath.stem(copy))
+}
+
+// The copy the program links of the Rust library `lib`: VT_DEDUP_DIR/<its file name> (`dir`: another folder, a test's).
+vt_dedup_copy :: proc(lib: string, dir := VT_DEDUP_DIR) -> string { return fmt.tprintf("%s/%s", dir, filepath.base(lib)) }
+
+// The define a foreign import of the Rust library `lib` reads its path from: <STEM>_LIB ("gt_native.lib": GT_NATIVE_LIB,
+// "tower_native.lib": TOWER_NATIVE_LIB). Its default in the import is the original's relative path.
+vt_dedup_define :: proc(lib: string) -> string {
+	return fmt.tprintf("%s_LIB", strings.to_upper(filepath.stem(lib), context.temp_allocator))
+}
+
+// What an odin command of the program built for `target` gets to link the copies vt_dedup made in place of the
+// originals: -collection:gt_vt_dedup=<absolute VT_DEDUP_DIR> and -define:<STEM>_LIB=gt_vt_dedup:<file> for each. A
+// foreign import refuses an absolute path, and a collection path resolves the same from every package. A copy not made
+// yet is not given (a check from another system): the original links. Part of windows_flags. `dir`: as vt_dedup_copy.
+vt_dedup_flags :: proc(p: Project, target: runtime.Odin_OS_Type, dir := VT_DEDUP_DIR) -> []string {
+	out := make([dynamic]string, context.temp_allocator)
+	libs := vt_dedup_libs(p, target)
+	if len(libs) == 0 { return out[:] }
+	absolute := absolute_slashed(dir)
+	if absolute == "" { return out[:] }
+	for lib in libs {
+		if !os.exists(vt_dedup_copy(lib, dir)) { continue }
+		if len(out) == 0 { append(&out, fmt.tprintf("-collection:%s=%s", VT_DEDUP_COLLECTION, absolute)) }
+		append(&out, fmt.tprintf("-define:%s=%s:%s", vt_dedup_define(lib), VT_DEDUP_COLLECTION, filepath.base(lib)))
+	}
+	return out[:]
 }
 
 // The Rust libraries vt_dedup strips for a build for `target`: none off Windows or without Feature.Vt; the program's
@@ -343,17 +395,23 @@ vt_dedup_libs :: proc(p: Project, target: runtime.Odin_OS_Type) -> []string {
 	return out[:]
 }
 
-// Before an odin command of a program with Feature.Vt, on Windows: its Rust libraries lose the builtins libghostty-vt
-// defines (coff_dedup_file). Nothing elsewhere. program_prepare runs it after the program's own prepare, which builds
-// a carried library.
+// Before an odin command of a program with Feature.Vt, on Windows: a copy of each of its Rust libraries without the
+// builtins libghostty-vt defines (coff_dedup_file, vt_dedup_copy), which windows_flags makes the link name. The
+// originals are not written. Nothing elsewhere. program_prepare runs it after the program's own prepare, which builds a
+// carried library.
 vt_dedup :: proc(p: Project) -> bool {
 	libs := vt_dedup_libs(p, ODIN_OS)
 	if len(libs) == 0 { return true }
 	vt := fmt.tprintf("%s/%s", toolkit_dir(p), VT_WINDOWS_LIB)
+	copies := make(map[string]string, len(libs), context.temp_allocator)
 	for lib in libs {
-		removed, why := coff_dedup_file(lib, vt)
+		copy := vt_dedup_copy(lib)
+		// (one folder, one define per file name: two libraries of one name would take each other's place)
+		if other, seen := copies[copy]; seen { fmt.eprintfln("vt_dedup: %s and %s have one name", other, lib); return false }
+		copies[copy] = lib
+		removed, written, why := coff_dedup_file(lib, vt, copy)
 		if why != "" { fmt.eprintfln("vt_dedup: %s", why); return false }
-		if removed > 0 { fmt.printfln("%s: %d compiler_builtins members taken out (libghostty-vt defines them)", lib, removed) }
+		if written { fmt.printfln("%s: %s without %d compiler_builtins members (libghostty-vt defines them)", copy, lib, removed) }
 	}
 	return true
 }

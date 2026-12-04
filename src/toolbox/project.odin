@@ -96,10 +96,11 @@ Link :: struct {
 	static_vcruntime: bool,   // Windows: the C runtime linked in (WINDOWS_STATIC_VCRUNTIME): no vcruntime140.dll to ship
 	strip:            bool,   // Linux: a release build has no symbol table (-s): a panic says its place without it
 	// Windows: a symbol two static libraries both define is taken once (WINDOWS_FORCE_MULTIPLE). Off by default: two
-	// definitions are a mistake to see. Not for Feature.Vt's builtins, which are weak in COFF: vt_dedup takes them out.
+	// definitions are a mistake to see. Not for Feature.Vt's builtins, which are weak in COFF: vt_dedup links a copy without them.
 	force_multiple:   bool,
 	// Windows, with native_carried and Feature.Vt: the program's own Rust static libraries, from its root
-	// ("build/native/tower_native.lib"). vt_dedup takes out of them the builtins libghostty-vt defines.
+	// ("build/native/tower_native.lib"). vt_dedup links a copy of each without the builtins libghostty-vt defines: the
+	// program's foreign import reads its path from <STEM>_LIB (vt_dedup_define), the original's path by default.
 	rust_libs:        []string,
 }
 
@@ -221,7 +222,8 @@ linker_flag :: proc(p: Project, target: runtime.Odin_OS_Type, verb: string, rele
 // What an odin command of the program gets on Windows from what build_windows made: the console launcher it embeds
 // (-define:GT_CONSOLE_LAUNCHER=<file>, GT_CONSOLE_LAUNCHER_MARK: desktop.install writes it beside the program with the
 // PATH entry), its thumbnail provider (-define:GT_THUMBNAIL_DLL=<file>, build_thumbnailer: desktop.install writes it with
-// the Thumbnails part), the AppUserModelID of its windows (GT_AUMID) and, for the program's executable (`linked`), its resource.
+// the Thumbnails part), the AppUserModelID of its windows (GT_AUMID), the copies of its Rust libraries vt_dedup made
+// (vt_dedup_flags) and, for the program's executable (`linked`), its resource.
 // A file not made yet is not given: a check from Linux has none, and builds without them. Public for a tool that builds
 // the program with its own odin command: opencode native's ocntools, until it builds through the toolbox's commands.
 windows_flags :: proc(p: Project, linked: bool) -> []string {
@@ -233,6 +235,7 @@ windows_flags :: proc(p: Project, linked: bool) -> []string {
 		if dll := absolute_slashed(thumbnailer_path(p)); dll != "" { append(&out, fmt.tprintf("-define:GT_THUMBNAIL_DLL=%s", dll)) }
 	}
 	if aumid := project_aumid(p); aumid != "" { append(&out, fmt.tprintf("-define:GT_AUMID=%s", aumid)) }
+	append(&out, ..vt_dedup_flags(p, .Windows))
 	if linked && os.exists(windows_resource_path(p)) { append(&out, fmt.tprintf("-resource:%s", windows_resource_path(p))) }
 	return out[:]
 }

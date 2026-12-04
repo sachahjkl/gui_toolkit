@@ -30,9 +30,10 @@ A program declares `toolbox.Feature.Vt` in its `Project` ([toolbox.md](toolbox.m
 - the native part `vt`: `tk build_native -features:vt` puts `libghostty-vt.a` (Windows: `ghostty-vt-static.lib`) in the
   toolkit's `build/native`, beside `libgt_native.a`;
 - on Windows, `toolbox.vt_dedup`: Zig's `compiler_rt` in libghostty-vt and Rust's `compiler_builtins` in the native library
-  define the same builtins, weak in COFF, which the linkers refuse twice; the Rust library's members that define them are
-  taken out before the link (Linux allows them already, `LINUX_LINK`). A program that carries its own Rust library
-  names it in `Link.rust_libs` ([toolbox.md](toolbox.md));
+  define the same builtins, weak in COFF, which the linkers refuse twice; the program links a copy of the Rust library
+  without the members that define them, `build/vt_dedup/<name>.lib`, and the original is not written (Linux allows
+  them already, `LINUX_LINK`). A program that carries its own Rust library names it in `Link.rust_libs` and reads
+  its path from `<STEM>_LIB` in its foreign import ([toolbox.md](toolbox.md));
 - in `THIRD-PARTY-NOTICES`, libghostty-vt with Ghostty's MIT licence (`src/vt/GHOSTTY-LICENSE.txt`).
 
 Without the define, `vt.AVAILABLE` is false, `create` returns nil and nothing of Ghostty is linked: a package may import

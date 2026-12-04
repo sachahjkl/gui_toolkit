@@ -368,7 +368,7 @@ that are not flags; a lone `-` is plain).
 | `collections` | more collections than `gt`: a name and its folder |
 | `defines` | what every odin command of the program gets, on every system (`check` too, of every system) |
 | `linux_defines` | what every odin command of the program gets on Linux |
-| `link` | what the linker gets beyond the toolkit's own, a `Link`: `static_vcruntime` (Windows: the C runtime linked in, no `vcruntime140.dll` to ship), `strip` (Linux: a release build has no symbol table), `force_multiple` (Windows: `/FORCE:MULTIPLE`, a symbol two static libraries define taken once; not for `Vt`'s builtins, see `vt_dedup`), `rust_libs` (Windows, with `native_carried` and `Vt`: the program's own Rust static libraries, from its root, `"build/native/tower_native.lib"`, which `vt_dedup` strips) |
+| `link` | what the linker gets beyond the toolkit's own, a `Link`: `static_vcruntime` (Windows: the C runtime linked in, no `vcruntime140.dll` to ship), `strip` (Linux: a release build has no symbol table), `force_multiple` (Windows: `/FORCE:MULTIPLE`, a symbol two static libraries define taken once; not for `Vt`'s builtins, see `vt_dedup`), `rust_libs` (Windows, with `native_carried` and `Vt`: the program's own Rust static libraries, from its root, `"build/native/tower_native.lib"`, of which `vt_dedup` links a stripped copy; the foreign import reads `<STEM>_LIB`) |
 | `launcher` | Windows: the rules of its console launcher, a `Launcher` (below) |
 | `thumbnailer` | its thumbnail provider's package, a folder of the program's tree (`""`: none): Windows builds it as a DLL the program embeds (below) |
 | `licence` | its licence, for its notices (`""`: MIT) |
@@ -404,14 +404,28 @@ returned, then `check` read freed lists and crashed).
   System32 only) for `build` (not `test`, so tests beside WARP's `d3d10warp.dll` still load it),
   `WINDOWS_STATIC_VCRUNTIME` with `link.static_vcruntime`, and `WINDOWS_FORCE_MULTIPLE` with `link.force_multiple`.
   `check` gets none.
-- `vt_dedup(p)`: on Windows, for a program with `Vt`, takes out of its Rust static libraries the `compiler_builtins-*`
-  members that define a builtin libghostty-vt's `compiler_rt` defines too. LLVM writes these builtins as weak externals
-  in COFF, which radlink (Error 024) and link.exe (LNK1227) refuse twice, `/FORCE:MULTIPLE` or not. The libraries
-  (`vt_dedup_libs(p, target)`): the program's `link.rust_libs` with `native_carried`, else the toolkit's
-  `build/native/gt_native.lib` when it links a Rust part. In place, once: a library stripped is left alone. `program_prepare`
-  runs it after the program's `prepare` (which builds a carried library); a tool with its own odin command calls it
-  after building its Rust library. An executable that links a library stripped links `gt:vt` too: the builtins are
-  only there. Its parts, for a tool of its own: `coff_dedup_file(rust_lib, vt_lib) -> (removed, why)`,
+- `vt_dedup(p)`: on Windows, for a program with `Vt`, writes a copy of each of its Rust static libraries without the
+  `compiler_builtins-*` members that define a builtin libghostty-vt's `compiler_rt` defines too. LLVM writes these
+  builtins as weak externals in COFF, which radlink (Error 024) and link.exe (LNK1227) refuse twice, `/FORCE:MULTIPLE`
+  or not. The libraries (`vt_dedup_libs(p, target)`): the program's `link.rust_libs` with `native_carried`, else the
+  toolkit's `build/native/gt_native.lib` when it links a Rust part. The original is never written. The copy is the
+  program's `build/vt_dedup/<name>.lib` (`vt_dedup_copy(lib)`), beside `<name>.stamp`: the SHA-256 of
+  `VT_DEDUP_VERSION`, the Rust library and libghostty-vt. With the same stamp nothing is written; else the copy is
+  written to a sibling temp file and renamed. `program_prepare` runs it after the program's `prepare` (which builds a
+  carried library); a tool with its own odin command calls it after building its Rust library, and adds `windows_flags`.
+- The link names the copy: `windows_flags` adds `vt_dedup_flags(p, target)`, `-collection:gt_vt_dedup=<absolute
+  build/vt_dedup>` and, for each copy made, `-define:<STEM>_LIB=gt_vt_dedup:<name>.lib` (`vt_dedup_define(lib)`:
+  `GT_NATIVE_LIB`, `TOWER_NATIVE_LIB`). The toolkit's foreign imports of `gt_native.lib` read `GT_NATIVE_LIB`. A
+  program's own library in `link.rust_libs` must read its define the same way, with the original's relative path as
+  its default:
+
+  ```odin
+  TOWER_NATIVE_LIB :: #config(TOWER_NATIVE_LIB, "../build/native/tower_native.lib")
+  foreign import tower_native { TOWER_NATIVE_LIB, "system:ntdll.lib" }
+  ```
+
+  An executable that links a copy links `gt:vt` too: the builtins are only there. The thumbnail provider gets no
+  `windows_flags` and links the original. Its parts, for a tool of its own: `coff_dedup_file(rust_lib, vt_lib, copy) -> (removed, written, why)`,
   `coff_overlapping_builtins(rust, vt)` (the rule), `coff_archive_without(data, members)` (the archive written again,
   both linker members, without `lib.exe`, on any system), `coff_archive_symbols(data)`.
 - `windows_flags(p, linked)` is what `build_windows` made, for a Windows odin command: the console launcher
