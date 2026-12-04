@@ -1,0 +1,46 @@
+module test_layer1_freestanding
+
+// Verifies that the Modus Layer 1 entry module (`modus_layer1/layer1_modus.fm`)
+// executes end-to-end across all 10 freestanding Layer 1 modules and rasterizes
+// non-background pixels into a caller-supplied pixel buffer.
+
+import "formula:memory"
+import "formula:os"
+import "gt:vt"
+import layer1 "modus_layer1/layer1_modus.fm"
+
+// run: test_layer1_modus_entry_renders_frame() == 1
+test_layer1_modus_entry_renders_frame :: proc() -> int {
+	ws_bytes := int(layer1.gt_layer1_workspace_bytes())
+	if ws_bytes <= 0 do return 10
+	ws, ok_ws := os.memory_allocate(ws_bytes)
+	if !ok_ws do return 11
+	defer _ = os.memory_free(ws)
+
+	w :: 320
+	h :: 240
+	px_bytes, ok_px := os.memory_allocate(w * h * size_of(u32))
+	if !ok_px do return 12
+	defer _ = os.memory_free(px_bytes)
+	pixels := ([^]u32)(raw_data(px_bytes))
+
+	drawn := layer1.gt_layer1_render_frame(raw_data(ws), i64(ws_bytes), pixels, w, h)
+	if drawn <= 500 do return 13
+
+	// Also verify vt.grid_init with an arena directly.
+	vt_req := vt.grid_required_bytes(80, 24, 64)
+	if vt_req <= 0 do return 14
+	vt_buf, ok_vt := os.memory_allocate(vt_req)
+	if !ok_vt do return 15
+	defer _ = os.memory_free(vt_buf)
+
+	arena := memory.arena_make(vt_buf)
+	g: vt.Grid
+	if !vt.grid_init(&g, 80, 24, 64, &arena, false) do return 16
+	vt.feed_string(&g, "Freestanding VT")
+	row_buf: [64]u8
+	if vt.screen_row_text(&g, 0, row_buf[:]) != "Freestanding VT" do return 17
+	vt.destroy(&g)
+
+	return 1
+}

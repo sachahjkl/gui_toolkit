@@ -19,6 +19,7 @@ import "formula:strings"
 import "gt:base"
 import "gt:config"
 import "gt:diff"
+import "gt:file_browser"
 import "gt:fsx"
 import "gt:host"
 import "gt:markdown"
@@ -87,7 +88,7 @@ Showcase_App :: struct {
 	tree_idx:       ui.Tree_Index,
 	tree_selected:  int,
 	fb_arena_buf:   [FB_ARENA_CAP]u8,
-	browser:        ui.File_Browser,
+	browser:        file_browser.File_Browser,
 
 	// Tab 4: Settings + Config + Shortcuts
 	prefs:          prefs_page.State,
@@ -213,7 +214,7 @@ showcase_init :: proc(app: ^Showcase_App) {
 		}
 	}
 	app.tree_idx = ui.tree_index_build(app.tree_rows[:], app.tree_parents[:], app.tree_ends[:])
-	ui.file_browser_init(&app.browser, app.fb_arena_buf[:], "src_fm", 1)
+	file_browser.init(&app.browser, app.fb_arena_buf[:], "src_fm", 1)
 
 	// Tab 4: Settings + Config + Shortcuts
 	prefs_page.state_init(&app.prefs, .Dark)
@@ -249,7 +250,7 @@ showcase_build :: proc(h: ^host.Host, size: host.Vec2) {
 
 	// Non-blocking poll of async background tasks (e.g. file browser directory listings).
 	if h.shared.pool != nil {
-		_ = ui.file_browser_poll(&app.browser, h.shared.pool)
+		_ = file_browser.poll(&app.browser, h.shared.pool)
 	}
 
 	// Global keyboard shortcut dispatch via `gt:shortcuts`.
@@ -379,7 +380,7 @@ showcase_build :: proc(h: ^host.Host, size: host.Vec2) {
 			if ui.dock_split_begin(s, "fs_split", &app.files_split, body_h) {
 				_ = ui.tree_view(s, "sh_tree", app.tree_rows[:], app.tree_idx, &app.tree_selected, 22.0, body_h - 10.0)
 				ui.dock_split_second(s)
-				fbr := ui.file_browser(s, "sh_fb", &app.browser, h.shared.pool, body_h - 10.0)
+				fbr := file_browser.draw(s, "sh_fb", &app.browser, h.shared.pool, body_h - 10.0)
 				if len(fbr.opened_file) > 0 {
 					ui.toast_push(&app.toasts, fbr.opened_file, .Info, 2.5)
 				}
@@ -476,13 +477,13 @@ main :: proc() -> int {
 	// Trigger initial non-blocking directory listing via inline step in headless mode
 	// or real background workers in interactive mode.
 	if is_headless {
-		_ = ui.file_browser_navigate(&app.browser, app.shared.pool, "src_fm")
+		_ = file_browser.navigate(&app.browser, app.shared.pool, "src_fm")
 		_ = tasks.pool_step_inline(app.shared.pool)
-		_ = ui.file_browser_poll(&app.browser, app.shared.pool)
+		_ = file_browser.poll(&app.browser, app.shared.pool)
 	} else {
 		if tasks.pool_start(app.shared.pool, 2) {
 			app.shared.pool_started = true
-			_ = ui.file_browser_navigate(&app.browser, app.shared.pool, "src_fm")
+			_ = file_browser.navigate(&app.browser, app.shared.pool, "src_fm")
 		}
 	}
 

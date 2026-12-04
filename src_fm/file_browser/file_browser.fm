@@ -1,6 +1,6 @@
-module ui
+module file_browser
 
-// Non-blocking `file_browser` widget: path bar, live filter box, and
+// Layer 2 non-blocking `file_browser` widget: path bar, live filter box, and
 // virtualized directory view powered by async `gt:fsx` directory listings on
 // `gt:tasks`. Never blocks the UI thread on disk I/O.
 
@@ -12,12 +12,13 @@ import "gt:font"
 import "gt:fsx"
 import "gt:render"
 import "gt:tasks"
+import "gt:ui"
 
-FILE_BROWSER_MAX_FILTERED :: 1024
+MAX_FILTERED :: 1024
 
 File_Browser :: struct {
-	path_edit:      Line_Edit,
-	filter_edit:    Line_Edit,
+	path_edit:      ui.Line_Edit,
+	filter_edit:    ui.Line_Edit,
 	channel:        u32,
 	loading:        bool,
 	loaded:         bool,
@@ -32,7 +33,7 @@ File_Browser :: struct {
 	entries:        []fsx.Entry,
 
 	// Filtered row indices (recomputed only when filter text or entries change).
-	filtered_idx:   [FILE_BROWSER_MAX_FILTERED]int,
+	filtered_idx:   [MAX_FILTERED]int,
 	filtered_len:   int,
 	last_filter:    [64]u8,
 	last_filter_n:  int,
@@ -46,7 +47,7 @@ File_Browser_Result :: struct {
 	loading:       bool,
 }
 
-file_browser_init :: proc "contextless" (
+init :: proc "contextless" (
 	fb:            ^File_Browser,
 	arena_backing: []u8,
 	initial_dir:   string,
@@ -61,13 +62,13 @@ file_browser_init :: proc "contextless" (
 	fb.job.arena_backing = arena_backing
 	fb.job.dirs_first = true
 	fb.job.sort_by = .Name
-	line_edit_set(&fb.path_edit, initial_dir)
+	ui.line_edit_set(&fb.path_edit, initial_dir)
 }
 
 // Submits an async background directory listing onto `pool` (zero UI-thread I/O).
-file_browser_navigate :: proc "contextless" (fb: ^File_Browser, pool: ^tasks.Task_Pool, dir_path: string) -> bool {
+navigate :: proc "contextless" (fb: ^File_Browser, pool: ^tasks.Task_Pool, dir_path: string) -> bool {
 	if fb == nil || pool == nil || len(dir_path) == 0 do return false
-	line_edit_set(&fb.path_edit, dir_path)
+	ui.line_edit_set(&fb.path_edit, dir_path)
 	n := len(dir_path)
 	if n > len(fb.job_path_buf) do n = len(fb.job_path_buf)
 	_ = memory.bytes_copy(fb.job_path_buf[:n], (transmute([]u8)dir_path)[:n])
@@ -86,7 +87,7 @@ file_browser_navigate :: proc "contextless" (fb: ^File_Browser, pool: ^tasks.Tas
 }
 
 // Handles a completed `tasks.Task_Result` from the application's poll loop.
-file_browser_on_task_result :: proc "contextless" (fb: ^File_Browser, res: tasks.Task_Result) -> bool {
+on_task_result :: proc "contextless" (fb: ^File_Browser, res: tasks.Task_Result) -> bool {
 	if fb == nil || res.channel != fb.channel do return false
 	fb.loading = false
 	fb.loaded = res.ok
@@ -100,13 +101,13 @@ file_browser_on_task_result :: proc "contextless" (fb: ^File_Browser, res: tasks
 }
 
 // Convenience helper: polls `pool` non-blockingly and applies results for `fb.channel`.
-file_browser_poll :: proc "contextless" (fb: ^File_Browser, pool: ^tasks.Task_Pool) -> bool {
+poll :: proc "contextless" (fb: ^File_Browser, pool: ^tasks.Task_Pool) -> bool {
 	if fb == nil || pool == nil do return false
 	got := false
 	for {
 		res, has := tasks.pool_poll(pool)
 		if !has do break
-		if file_browser_on_task_result(fb, res) {
+		if on_task_result(fb, res) {
 			got = true
 		}
 	}
@@ -114,8 +115,8 @@ file_browser_poll :: proc "contextless" (fb: ^File_Browser, pool: ^tasks.Task_Po
 }
 
 @(private)
-file_browser_rebuild_filter :: proc "contextless" (fb: ^File_Browser) {
-	q := line_edit_string(&fb.filter_edit)
+rebuild_filter :: proc "contextless" (fb: ^File_Browser) {
+	q := ui.line_edit_string(&fb.filter_edit)
 	qn := len(q)
 	if qn > len(fb.last_filter) do qn = len(fb.last_filter)
 	same := !fb.filter_dirty && qn == fb.last_filter_n
@@ -135,12 +136,12 @@ file_browser_rebuild_filter :: proc "contextless" (fb: ^File_Browser) {
 	fb.filtered_len = 0
 
 	for i in 0 ..< len(fb.entries) {
-		if fb.filtered_len >= FILE_BROWSER_MAX_FILTERED do break
+		if fb.filtered_len >= MAX_FILTERED do break
 		if len(q) == 0 {
 			fb.filtered_idx[fb.filtered_len] = i
 			fb.filtered_len += 1
 		} else {
-			_, matched := fuzzy_score(q, fb.entries[i].name)
+			_, matched := ui.fuzzy_score(q, fb.entries[i].name)
 			if matched {
 				fb.filtered_idx[fb.filtered_len] = i
 				fb.filtered_len += 1
@@ -150,8 +151,8 @@ file_browser_rebuild_filter :: proc "contextless" (fb: ^File_Browser) {
 }
 
 // Renders the non-blocking file browser (Up + path bar + filter + virtualized entries).
-file_browser :: proc "contextless" (
-	s:       ^State,
+draw :: proc "contextless" (
+	s:       ^ui.State,
 	id_key:  string,
 	fb:      ^File_Browser,
 	pool:    ^tasks.Task_Pool,
@@ -164,65 +165,65 @@ file_browser :: proc "contextless" (
 	defer base.id_pop(&s.ids)
 
 	// Top bar: Up button + editable path bar + Refresh button.
-	if row_begin(s, 6.0) {
-		if button(s, "up", "..", .Secondary).clicked {
-			cur := line_edit_string(&fb.path_edit)
+	if ui.row_begin(s, 6.0) {
+		if ui.button(s, "up", "..", .Secondary).clicked {
+			cur := ui.line_edit_string(&fb.path_edit)
 			par := path.parent(cur)
 			if len(par) > 0 && par != cur {
-				_ = file_browser_navigate(fb, pool, par)
+				_ = navigate(fb, pool, par)
 				res.navigated_dir = par
 			}
 		}
-		next(s, Layout_Hint{width = px(280.0)})
-		pr := line_edit(s, "###path", &fb.path_edit, "/path/to/folder")
+		ui.next(s, ui.Layout_Hint{width = ui.px(280.0)})
+		pr := ui.line_edit(s, "###path", &fb.path_edit, "/path/to/folder")
 		if pr.submitted {
-			target := strings.trim_space(line_edit_string(&fb.path_edit))
+			target := strings.trim_space(ui.line_edit_string(&fb.path_edit))
 			if len(target) > 0 {
-				_ = file_browser_navigate(fb, pool, target)
+				_ = navigate(fb, pool, target)
 				res.navigated_dir = target
 			}
 		}
-		if button(s, "reload", "Reload", .Secondary).clicked {
-			cur := line_edit_string(&fb.path_edit)
+		if ui.button(s, "reload", "Reload", .Secondary).clicked {
+			cur := ui.line_edit_string(&fb.path_edit)
 			if len(cur) > 0 {
-				_ = file_browser_navigate(fb, pool, cur)
+				_ = navigate(fb, pool, cur)
 				res.navigated_dir = cur
 			}
 		}
-		row_end(s)
+		ui.row_end(s)
 	}
 
 	// Filter bar.
-	if row_begin(s, 6.0) {
-		next(s, Layout_Hint{width = px(220.0)})
-		_ = line_edit(s, "###filter", &fb.filter_edit, "Filter files (fuzzy)...")
+	if ui.row_begin(s, 6.0) {
+		ui.next(s, ui.Layout_Hint{width = ui.px(220.0)})
+		_ = ui.line_edit(s, "###filter", &fb.filter_edit, "Filter files (fuzzy)...")
 		if fb.loading {
-			_ = label(s, "Loading...", true)
+			_ = ui.label(s, "Loading...", true)
 		}
-		row_end(s)
+		ui.row_end(s)
 	}
 
-	file_browser_rebuild_filter(fb)
+	rebuild_filter(fb)
 
 	list_h := height - 76.0
 	if list_h < 64.0 do list_h = 64.0
 	row_h := f32(24.0)
-	fs := font_size(s)
+	fs := ui.font_size(s)
 	lh := font.font_line_height(s.font_sys, fs)
 	size_buf: [32]u8
 
-	vl := virtual_list_begin(s, "entries", fb.filtered_len, row_h, list_h)
+	vl := ui.virtual_list_begin(s, "entries", fb.filtered_len, row_h, list_h)
 	for row_i in vl.first ..< vl.last {
 		e_idx := fb.filtered_idx[row_i]
 		if e_idx < 0 || e_idx >= len(fb.entries) do continue
 		entry := fb.entries[e_idx]
-		rr := virtual_list_row_rect(vl, row_i)
+		rr := ui.virtual_list_row_rect(vl, row_i)
 		hovered := base.rect_contains(rr, s.mouse_pos)
 		if hovered && s.mouse_pressed && s.mouse_button == .Left {
 			if fb.selected_index == e_idx {
 				// Second click opens directory or reports opened file.
 				if entry.is_directory {
-					_ = file_browser_navigate(fb, pool, entry.full_path)
+					_ = navigate(fb, pool, entry.full_path)
 					res.navigated_dir = entry.full_path
 				} else {
 					res.opened_file = entry.full_path
@@ -248,7 +249,7 @@ file_browser :: proc "contextless" (
 			}
 		}
 	}
-	virtual_list_end(s, vl, fb.filtered_len)
+	ui.virtual_list_end(s, vl, fb.filtered_len)
 	res.selected_idx = fb.selected_index
 	res.loading = fb.loading
 	return res

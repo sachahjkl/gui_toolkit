@@ -37,6 +37,14 @@ cmd_build :: proc(arena: ^memory.Arena, formula_bin: string, target: string, rel
 		args := [4]string{"--out", out_dir, "build", script}
 		return run_step(arena, formula_bin, args[:])
 	}
+	build_modus_layer1 :: proc(arena: ^memory.Arena, formula_bin: string, release: bool) -> bool {
+		if release {
+			args := [9]string{"--release", "--collection", "gt=src_fm", "--target", "modus", "build", "tests_fm/modus_layer1/layer1_modus.fm", "-o", "build/fm/gt_layer1_release.module"}
+			return run_step(arena, formula_bin, args[:])
+		}
+		args := [8]string{"--collection", "gt=src_fm", "--target", "modus", "build", "tests_fm/modus_layer1/layer1_modus.fm", "-o", "build/fm/gt_layer1.module"}
+		return run_step(arena, formula_bin, args[:])
+	}
 
 	if target == "hello_fm" || target == "hello" {
 		return build_one(arena, formula_bin, "examples/hello_fm/build.fm", "build/fm", release)
@@ -47,12 +55,16 @@ cmd_build :: proc(arena: ^memory.Arena, formula_bin: string, target: string, rel
 	if target == "showcase_fm" || target == "showcase" {
 		return build_one(arena, formula_bin, "examples/showcase_fm/build.fm", "build/fm", release)
 	}
+	if target == "modus_layer1" || target == "modus" {
+		return build_modus_layer1(arena, formula_bin, release)
+	}
 	if target == "all" {
 		if !build_one(arena, formula_bin, "examples/hello_fm/build.fm", "build/fm", release) do return false
 		if !build_one(arena, formula_bin, "examples/bench_ui_fm/build.fm", "build/fm", release) do return false
-		return build_one(arena, formula_bin, "examples/showcase_fm/build.fm", "build/fm", release)
+		if !build_one(arena, formula_bin, "examples/showcase_fm/build.fm", "build/fm", release) do return false
+		return build_modus_layer1(arena, formula_bin, release)
 	}
-	_ = os.write_standard_error("tk_fm: unknown build target (expected hello_fm, bench_ui_fm, showcase_fm, or all)\n")
+	_ = os.write_standard_error("tk_fm: unknown build target (expected hello_fm, bench_ui_fm, showcase_fm, modus_layer1, or all)\n")
 	return false
 }
 
@@ -106,7 +118,7 @@ cmd_check :: proc(arena: ^memory.Arena, formula_bin: string) -> bool {
 print_usage :: proc() {
 	_ = os.write_standard_output("tk_fm - pure-Formula gui_toolkit automation tool\n")
 	_ = os.write_standard_output("Usage:\n")
-	_ = os.write_standard_output("  tk_fm build <hello_fm|bench_ui_fm|showcase_fm|all> [--release]\n")
+	_ = os.write_standard_output("  tk_fm build <hello_fm|bench_ui_fm|showcase_fm|modus_layer1|all> [--release]\n")
 	_ = os.write_standard_output("  tk_fm test [--release]\n")
 	_ = os.write_standard_output("  tk_fm bench\n")
 	_ = os.write_standard_output("  tk_fm check\n")

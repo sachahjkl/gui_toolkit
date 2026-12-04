@@ -1,0 +1,255 @@
+module filesearch
+
+// Layer 3 Formula FFI wrapper for the toolkit's native file search engine
+// (`native/filesearch`, backed by `fff-search` inside `libgt_native.so` / `gt_native.dll`).
+
+import "base:target"
+import "formula:memory"
+
+when target.OS == .Windows {
+	foreign import gt_native "gt_native.dll"
+} else {
+	foreign import gt_native "libgt_native.so"
+}
+
+// Open search index handle. 0 means none.
+Index :: distinct u32
+
+Error :: enum u8 {
+	None         = 0,
+	Invalid_Path = 1,
+	Failed       = 2,
+}
+
+Open_Options :: struct {
+	root:            string,
+	frecency_dir:    string,
+	watch:           bool,
+	follow_symlinks: bool,
+	allow_home:      bool,
+}
+
+Search_Options :: struct {
+	offset: int,
+	limit:  int, // 0 defaults to 50
+	dirs:   bool,
+}
+
+Match_Range :: struct {
+	start: int,
+	end:   int,
+}
+
+Hit :: struct {
+	path:   string,
+	dir:    bool,
+	score:  i32,
+	ranges: []Match_Range,
+}
+
+Page :: struct {
+	hits:          []Hit,
+	total_matched: int,
+	total_indexed: int,
+}
+
+State :: struct {
+	scanning: bool,
+	watching: bool,
+	scanned:  int,
+}
+
+// Exact C ABI struct matching `native/filesearch/src/lib.rs` (`#[repr(C)]`).
+C_Open :: struct {
+	root:             [^]u8,
+	root_len:         uint,
+	frecency_dir:     [^]u8,
+	frecency_dir_len: uint,
+	flags:            u32,
+}
+
+FLAG_WATCH           :: u32(1 << 0)
+FLAG_FOLLOW_SYMLINKS :: u32(1 << 1)
+FLAG_ALLOW_HOME      :: u32(1 << 2)
+
+foreign gt_native {
+	gt_filesearch_open :: proc "c" (opts: ^C_Open, out_id: ^u32) -> i32 ---
+	gt_filesearch_close :: proc "c" (id: u32) ---
+	gt_filesearch_wait :: proc "c" (id: u32, timeout_ms: u32) -> bool ---
+	gt_filesearch_state :: proc "c" (id: u32, out_scanning: ^u8, out_watching: ^u8, out_scanned: ^uint) -> bool ---
+	gt_filesearch_search :: proc "c" (id: u32, query: [^]u8, query_len: uint, offset: uint, limit: uint, dirs: u8, out_ptr: ^[^]u8, out_len: ^uint) -> i32 ---
+	gt_filesearch_note_opened :: proc "c" (id: u32, path: [^]u8, path_len: uint) -> bool ---
+	gt_filesearch_free :: proc "c" (ptr: [^]u8, len: uint) ---
+}
+
+// Opens a search index rooted at `opts.root`. Scanning starts on background threads.
+open :: proc(opts: Open_Options) -> (idx: Index, err: Error) {
+	flags: u32 = 0
+	if opts.watch do flags |= FLAG_WATCH
+	if opts.follow_symlinks do flags |= FLAG_FOLLOW_SYMLINKS
+	if opts.allow_home do flags |= FLAG_ALLOW_HOME
+
+	root_b := transmute([]u8)opts.root
+	frec_b := transmute([]u8)opts.frecency_dir
+	c_opts := C_Open{
+		root             = raw_data(root_b) if len(root_b) > 0 else nil,
+		root_len         = uint(len(root_b)),
+		frecency_dir     = raw_data(frec_b) if len(frec_b) > 0 else nil,
+		frecency_dir_len = uint(len(frec_b)),
+		flags            = flags,
+	}
+	id: u32 = 0
+	switch gt_filesearch_open(&c_opts, &id) {
+	case 0:
+		return Index(id), .None
+	case 1:
+		return 0, .Invalid_Path
+	}
+	return 0, .Failed
+}
+
+// Stops any background watcher and frees the index. Safe on 0.
+close :: proc(idx: Index) {
+	if idx != 0 {
+		gt_filesearch_close(u32(idx))
+	}
+}
+
+// Waits up to `timeout_ms` for the initial directory scan to complete.
+wait_ready :: proc(idx: Index, timeout_ms: int) -> bool {
+	if idx == 0 do return false
+	ms := timeout_ms
+	if ms < 0 do ms = 0
+	return gt_filesearch_wait(u32(idx), u32(ms))
+}
+
+// Queries current scan and watcher progress for `idx`.
+state :: proc(idx: Index) -> State {
+	if idx == 0 do return State{}
+	sc: u8 = 0
+	wa: u8 = 0
+	n: uint = 0
+	if !gt_filesearch_state(u32(idx), &sc, &wa, &n) do return State{}
+	return State{
+		scanning = sc != 0,
+		watching = wa != 0,
+		scanned  = int(n),
+	}
+}
+
+// Records that `path` was opened so frecency ranks it higher.
+note_opened :: proc(idx: Index, path: string) -> bool {
+	if idx == 0 || len(path) == 0 do return false
+	pb := transmute([]u8)path
+	return gt_filesearch_note_opened(u32(idx), raw_data(pb), uint(len(pb)))
+}
+
+@(private)
+read_le_u16 :: proc "contextless" (b: []u8, pos: ^int) -> (u16, bool) {
+	if pos^ + 2 > len(b) do return 0, false
+	i := pos^
+	pos^ = i + 2
+	return u16(b[i]) | (u16(b[i + 1]) << 8), true
+}
+
+@(private)
+read_le_u32 :: proc "contextless" (b: []u8, pos: ^int) -> (u32, bool) {
+	if pos^ + 4 > len(b) do return 0, false
+	i := pos^
+	pos^ = i + 4
+	return u32(b[i]) | (u32(b[i + 1]) << 8) | (u32(b[i + 2]) << 16) | (u32(b[i + 3]) << 24), true
+}
+
+@(private)
+decode_page :: proc "contextless" (arena: ^memory.Arena, buf: []u8) -> (page: Page, err: Error) {
+	if arena == nil || len(buf) < 12 do return Page{}, .Failed
+	pos := 0
+	total_matched, ok1 := read_le_u32(buf, &pos)
+	total_indexed, ok2 := read_le_u32(buf, &pos)
+	count, ok3 := read_le_u32(buf, &pos)
+	if !ok1 || !ok2 || !ok3 do return Page{}, .Failed
+
+	hits: []Hit = nil
+	if count > 0 {
+		h, ok_h := memory.arena_allocate_slice(arena, Hit, int(count))
+		if !ok_h do return Page{}, .Failed
+		hits = h
+	}
+
+	for i in 0 ..< int(count) {
+		if pos >= len(buf) do return Page{}, .Failed
+		flags := buf[pos]
+		pos += 1
+		score_u, ok_s := read_le_u32(buf, &pos)
+		plen, ok_p := read_le_u32(buf, &pos)
+		if !ok_s || !ok_p || pos + int(plen) > len(buf) do return Page{}, .Failed
+
+		path_str := ""
+		if plen > 0 {
+			pbuf, ok_pb := memory.arena_allocate_bytes(arena, int(plen), 1)
+			if !ok_pb do return Page{}, .Failed
+			_ = memory.bytes_copy(pbuf, buf[pos : pos + int(plen)])
+			path_str = transmute(string)pbuf
+		}
+		pos += int(plen)
+
+		rc, ok_r := read_le_u16(buf, &pos)
+		if !ok_r || pos + int(rc) * 8 > len(buf) do return Page{}, .Failed
+		ranges: []Match_Range = nil
+		if rc > 0 {
+			rb, ok_rb := memory.arena_allocate_slice(arena, Match_Range, int(rc))
+			if !ok_rb do return Page{}, .Failed
+			for k in 0 ..< int(rc) {
+				s, _ := read_le_u32(buf, &pos)
+				e, _ := read_le_u32(buf, &pos)
+				rb[k] = Match_Range{start = int(s), end = int(e)}
+			}
+			ranges = rb
+		}
+		hits[i] = Hit{
+			path   = path_str,
+			dir    = (flags & 1) != 0,
+			score  = i32(score_u),
+			ranges = ranges,
+		}
+	}
+
+	return Page{
+		hits          = hits,
+		total_matched = int(total_matched),
+		total_indexed = int(total_indexed),
+	}, .None
+}
+
+// Queries `idx` and decodes the returned page into `arena`, freeing the engine buffer.
+search :: proc(
+	arena: ^memory.Arena,
+	idx:   Index,
+	query: string,
+	opts:  Search_Options = Search_Options{},
+) -> (page: Page, err: Error) {
+	if arena == nil || idx == 0 do return Page{}, .Failed
+	qb := transmute([]u8)query
+	off := opts.offset
+	if off < 0 do off = 0
+	lim := opts.limit
+	if lim < 0 do lim = 0
+	dirs_flag := u8(1) if opts.dirs else u8(0)
+
+	out_ptr: [^]u8 = nil
+	out_len: uint = 0
+	rc := gt_filesearch_search(
+		u32(idx),
+		raw_data(qb) if len(qb) > 0 else nil,
+		uint(len(qb)),
+		uint(off),
+		uint(lim),
+		dirs_flag,
+		&out_ptr,
+		&out_len,
+	)
+	if rc != 0 || out_ptr == nil do return Page{}, .Failed
+	defer gt_filesearch_free(out_ptr, out_len)
+
+	return decode_page(arena, out_ptr[:int(out_len)])
+}

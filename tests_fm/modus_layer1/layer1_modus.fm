@@ -1,0 +1,137 @@
+module gt_layer1_modus
+
+// Freestanding Modus v9 `.module` proving that all 10 Layer 1 modules of
+// `gui_toolkit` (`gt:base`, `gt:font`, `gt:render`, `gt:ui`, `gt:undo`,
+// `gt:shortcuts`, `gt:diff`, `gt:syntax`, `gt:markdown`, `gt:vt`) compile
+// cleanly with zero OS imports, zero thread imports, zero FFI, and zero globals.
+
+import "formula:memory"
+import "gt:base"
+import "gt:diff"
+import gt_font "gt:font"
+import "gt:markdown"
+import "gt:render"
+import "gt:shortcuts"
+import "gt:syntax"
+import "gt:ui"
+import "gt:undo"
+import "gt:vt"
+
+@(export)
+gt_layer1_workspace_bytes :: proc "contextless" () -> i64 {
+	// Enough for UI state, glyph atlas, draw list, markdown, diff, undo, and a VT grid.
+	return i64(2 * 1024 * 1024)
+}
+
+// Builds a full UI frame using all 10 Layer 1 modules into a caller-supplied
+// BGRA8 pixel buffer (`pixels_ptr`, `width * height` u32 pixels) using only
+// the caller-supplied `workspace_ptr` slab. Returns the non-background pixel
+// count (> 0) on success, or a negative error code on failure.
+@(export)
+gt_layer1_render_frame :: proc "contextless" (
+	workspace_ptr: [^]u8,
+	workspace_len: i64,
+	pixels_ptr:    [^]u32,
+	width:         i64,
+	height:        i64,
+) -> i64 {
+	if workspace_ptr == nil || workspace_len < gt_layer1_workspace_bytes() do return -1
+	if pixels_ptr == nil || width <= 0 || height <= 0 do return -2
+
+	arena := memory.arena_make(workspace_ptr[:int(workspace_len)])
+
+	// 1. gt:base + gt:font + gt:render
+	fs, ok_fs := memory.arena_allocate(&arena, gt_font.Font_System)
+	atlas, ok_at := memory.arena_allocate_bytes(&arena, 128 * 128, 8)
+	scratch, ok_sc := memory.arena_allocate_bytes(&arena, 4096, 8)
+	cmds, ok_cm := memory.arena_allocate_slice(&arena, render.Draw_Command, 512)
+	txt, ok_tx := memory.arena_allocate_bytes(&arena, 8192, 8)
+	if !ok_fs || !ok_at || !ok_sc || !ok_cm || !ok_tx do return -3
+	if !gt_font.font_init(fs, atlas, 128, 128, scratch) do return -4
+
+	dl: render.Draw_List
+	render.draw_list_init(&dl, cmds, txt)
+
+	// 2. gt:undo
+	undo_slab, ok_us := memory.arena_allocate_bytes(&arena, 4096, 8)
+	ustack, ok_uk := memory.arena_allocate(&arena, undo.Stack)
+	if !ok_us || !ok_uk do return -5
+	undo.stack_init(ustack, undo_slab, 32, 0)
+	before_b := transmute([]u8)string("v1")
+	after_b := transmute([]u8)string("v2")
+	if !undo.stack_push(ustack, 1, before_b, after_b) do return -6
+
+	// 3. gt:shortcuts
+	reg, ok_rg := memory.arena_allocate(&arena, shortcuts.Registry)
+	if !ok_rg do return -7
+	shortcuts.registry_init(reg)
+	if !shortcuts.registry_register(reg, "app.save", "Save", "Ctrl+S", .Global, "File") do return -8
+	key_ev := base.Input_Event{kind = .Key_Down, key = .S, modifiers = base.Modifiers{ctrl = true}}
+	_, cmd_id, matched := shortcuts.registry_match_event(reg, key_ev, .Global)
+	if !matched || cmd_id != "app.save" do return -9
+
+	// 4. gt:diff
+	old_lines, ok_ol := diff.split_lines(&arena, "alpha\nbeta\ngamma\n")
+	new_lines, ok_nl := diff.split_lines(&arena, "alpha\nBETA\ngamma\ndelta\n")
+	if !ok_ol || !ok_nl do return -10
+	dres := diff.diff_lines(&arena, old_lines, new_lines)
+	if !dres.ok || dres.added < 1 || dres.deleted < 1 do return -11
+
+	// 5. gt:syntax
+	syn_state: syntax.Line_State
+	syn_spans: [32]syntax.Span
+	span_n := syntax.tokenize_line(.Formula, "main :: proc() -> int { return 42 }", &syn_state, syn_spans[:])
+	if span_n <= 0 do return -12
+
+	// 6. gt:vt (100% freestanding via grid_init)
+	grid, ok_vt := memory.arena_allocate(&arena, vt.Grid)
+	if !ok_vt do return -13
+	if !vt.grid_init(grid, 40, 6, 64, &arena, true) do return -14
+	vt.feed_string(grid, "\x1b[1;32mModus Layer 1 VT Ready\x1b[0m\r\n")
+	vt_row_buf: [64]u8
+	vt_line := vt.screen_row_text(grid, 0, vt_row_buf[:])
+	if vt_line != "Modus Layer 1 VT Ready" do return -15
+
+	// 7. gt:markdown
+	doc := markdown.parse(&arena, "# Modus Freestanding UI\n\nAll **10** Layer 1 modules active with `zero OS` imports.\n")
+	if !doc.ok || len(doc.blocks) < 2 do return -16
+
+	// 8. gt:ui frame layout + widgets + markdown + vt text
+	st, ok_st := memory.arena_allocate(&arena, ui.State)
+	if !ok_st do return -17
+	ui.state_init(st, .Dark)
+
+	ev: base.Event_Ring
+	vp := base.rect(0.0, 0.0, f32(width), f32(height))
+	ui.begin_frame(st, vp, &ev, 1.0 / 60.0, fs, &dl)
+	if ui.column_begin(st, 8.0, 12.0) {
+		_ = ui.label(st, vt_line)
+		if ui.row_begin(st, 8.0) {
+			_ = ui.button(st, "ok_btn", "Build", .Primary)
+			checked := true
+			_ = ui.checkbox(st, "chk", "Freestanding", &checked)
+			val := f32(0.75)
+			_ = ui.slider(st, "sld", &val, 0.0, 1.0)
+			ui.row_end(st)
+		}
+		_ = ui.progress_bar(st, 0.65)
+		_ = markdown.render_blocks(st, &doc)
+		ui.column_end(st)
+	}
+	ui.end_frame(st)
+
+	// 9. Rasterize into caller's pixel buffer
+	fb: render.Framebuffer
+	px_count := int(width * height)
+	if !render.framebuffer_init(&fb, pixels_ptr[:px_count], int(width), int(height)) do return -18
+	bg := st.theme.background
+	render.framebuffer_clear(&fb, bg)
+	render.rasterize(&fb, &dl, fs)
+
+	bg_u32 := (u32(bg.r) << 16) | (u32(bg.g) << 8) | u32(bg.b)
+	drawn := i64(0)
+	for i in 0 ..< px_count {
+		if fb.pixels[i] != bg_u32 do drawn += 1
+	}
+	return drawn
+}

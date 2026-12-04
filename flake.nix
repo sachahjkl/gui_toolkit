@@ -112,6 +112,7 @@
         runHook preInstall
         mkdir -p $out/lib
         cp target/release/libgt_native.a $out/lib/libgt_native.a
+        cp target/release/libgt_native.so $out/lib/libgt_native.so
         {
           for c in native/gt native/text native/mermaid native/a11y native/webp native/pdf native/filesearch native/jpeg; do
             printf '%s\n' "$c/Cargo.toml" "$c/Cargo.lock"
@@ -282,6 +283,8 @@
         cd "$TMPDIR/work"
         formula --collection gt=src_fm test tests_fm
         formula --release --collection gt=src_fm test tests_fm
+        formula --collection gt=src_fm --target modus build tests_fm/modus_layer1/layer1_modus.fm -o "$TMPDIR/gt_layer1.module"
+        formula --release --collection gt=src_fm --target modus build tests_fm/modus_layer1/layer1_modus.fm -o "$TMPDIR/gt_layer1_release.module"
         touch "$out"
       '';
 

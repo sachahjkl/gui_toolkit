@@ -4,6 +4,7 @@ import "formula:format"
 import "formula:memory"
 import "formula:os"
 import "gt:base"
+import "gt:file_browser"
 import gt_font "gt:font"
 import "gt:render"
 import "gt:syntax"
@@ -244,14 +245,14 @@ test_popover_context_menu_toast_tabs_and_file_browser :: proc() -> int {
 	// 5. Async File Browser via `gt:tasks` (strictly non-blocking!).
 	pool: tasks.Task_Pool
 	fb_arena: [32768]u8
-	fb: ui.File_Browser
-	ui.file_browser_init(&fb, fb_arena[:], "src_fm", 4)
-	if !ui.file_browser_navigate(&fb, &pool, "src_fm") || !fb.loading do return 0
+	fb: file_browser.File_Browser
+	file_browser.init(&fb, fb_arena[:], "src_fm", 4)
+	if !file_browser.navigate(&fb, &pool, "src_fm") || !fb.loading do return 0
 	if !tasks.pool_step_inline(&pool) do return 0
-	if !ui.file_browser_poll(&fb, &pool) || fb.loading || len(fb.entries) == 0 do return 0
+	if !file_browser.poll(&fb, &pool) || fb.loading || len(fb.entries) == 0 do return 0
 
 	ui.begin_frame(env.state, vp, &env.events, 1.0 / 60.0, env.fs, &env.dl)
-	fbr := ui.file_browser(env.state, "fb", &fb, &pool, 260.0)
+	fbr := file_browser.draw(env.state, "fb", &fb, &pool, 260.0)
 	ui.end_frame(env.state)
 	if fbr.loading || fb.filtered_len == 0 do return 0
 

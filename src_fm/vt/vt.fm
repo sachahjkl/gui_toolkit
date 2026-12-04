@@ -7,7 +7,6 @@ module vt
 // heap allocations.
 
 import "formula:memory"
-import "formula:os"
 import "gt:base"
 
 MAX_COLS         :: 160
@@ -71,8 +70,7 @@ Grid :: struct {
 	stride:          int, // MAX_COLS
 	scrollback_cap:  int, // SCROLLBACK_LINES
 
-	// Single virtual-memory slab owned by this Grid (demand-paged by OS).
-	owns_backing:    bool,
+	// Caller-supplied backing slab (freestanding: Grid never calls OS allocators).
 	backing:         []u8,
 	primary:         []Cell,
 	alt:             []Cell,
@@ -191,6 +189,18 @@ backing_bytes :: proc "contextless" (scrollback_cap: int = SCROLLBACK_LINES) -> 
 	return primary_bytes + alt_bytes + sb_bytes + sb_len_bytes + 256
 }
 
+// Required backing buffer size in bytes for a Grid of (cols, rows, scrollback_cap).
+// Reserves MAX_ROWS * MAX_COLS for primary/alt screens so resize() works without reallocation.
+grid_required_bytes :: proc "contextless" (
+	cols:           int = 80,
+	rows:           int = 24,
+	scrollback_cap: int = SCROLLBACK_LINES,
+) -> int {
+	_ = cols
+	_ = rows
+	return backing_bytes(scrollback_cap)
+}
+
 init_arena :: proc "contextless" (
 	g:              ^Grid,
 	arena:          ^memory.Arena,
@@ -221,7 +231,6 @@ init_arena :: proc "contextless" (
 		rows            = r,
 		stride          = MAX_COLS,
 		scrollback_cap  = sb_cap,
-		owns_backing    = false,
 		primary         = primary,
 		alt             = alt,
 		scrollback      = sb,
@@ -238,32 +247,34 @@ init_arena :: proc "contextless" (
 	return true
 }
 
-init :: proc(
+grid_init :: proc "contextless" (
 	g:              ^Grid,
-	cols:           int = 80,
-	rows:           int = 24,
-	scrollback_cap: int = SCROLLBACK_LINES,
+	cols:           int,
+	rows:           int,
+	scrollback_cap: int,
+	arena:          ^memory.Arena,
 	dark:           bool = true,
 ) -> bool {
-	if g == nil do return false
-	needed := backing_bytes(scrollback_cap)
-	bytes, ok := os.memory_allocate(needed)
-	if !ok do return false
-	arena := memory.arena_make(bytes)
-	if !init_arena(g, &arena, cols, rows, scrollback_cap, dark) {
-		_ = os.memory_free(bytes)
-		return false
-	}
-	g.owns_backing = true
-	g.backing = bytes
+	return init_arena(g, arena, cols, rows, scrollback_cap, dark)
+}
+
+grid_init_in_buffer :: proc "contextless" (
+	g:              ^Grid,
+	cols:           int,
+	rows:           int,
+	scrollback_cap: int,
+	backing:        []u8,
+	dark:           bool = true,
+) -> bool {
+	if g == nil || len(backing) < grid_required_bytes(cols, rows, scrollback_cap) do return false
+	arena := memory.arena_make(backing)
+	if !init_arena(g, &arena, cols, rows, scrollback_cap, dark) do return false
+	g.backing = backing
 	return true
 }
 
-destroy :: proc(g: ^Grid) {
+destroy :: proc "contextless" (g: ^Grid) {
 	if g == nil do return
-	if g.owns_backing && len(g.backing) > 0 {
-		_ = os.memory_free(g.backing)
-	}
 	g^ = Grid{}
 }
 

@@ -16,8 +16,12 @@ import "gt:vt"
 
 // run: test_vt_sgr_utf8_osc_alt_scrollback_and_search() == 1
 test_vt_sgr_utf8_osc_alt_scrollback_and_search :: proc() -> int {
+	backing, ok := os.memory_allocate(vt.grid_required_bytes(40, 6, 64))
+	if !ok do return 9
+	defer _ = os.memory_free(backing)
+
 	g: vt.Grid
-	if !vt.init(&g, 40, 6, 64, true) do return 10
+	if !vt.grid_init_in_buffer(&g, 40, 6, 64, backing, true) do return 10
 	defer vt.destroy(&g)
 
 	// 1. Plain ASCII + UTF-8 multibyte + 24-bit truecolor & attributes.
