@@ -948,3 +948,230 @@ die :: proc(x: u32) {
 	testing.expect(t, strings.contains(out2, "math.bit_reverse(x)"))
 	testing.expect(t, strings.contains(out2, "os.exit_process(1)"))
 }
+
+@(test)
+test_wave3_fmt_printf_lowering :: proc(t: ^testing.T) {
+	src := `package fmt_wave3
+
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
+
+format_all :: proc(b: ^strings.Builder, buf: []u8, items: [dynamic]int, alloc: runtime.Allocator, args: ..any) -> string {
+	fmt.sbprintf(b, "plain")
+	fmt.sbprintf(b, "n=%d nested=%s", len(items), fmt.tprintf("k=%d", items[0]))
+
+	s1 := fmt.aprintf("hello")
+	s2 := fmt.aprintf("hello %d %s", 42, s1)
+	s3 := fmt.aprintf("owned %s", s2, allocator = alloc)
+	s4 := fmt.aprintf("zero-vararg", allocator = alloc)
+	s5 := fmt.aprintf("temp %d", 7, allocator = context.temp_allocator)
+	s6 := fmt.aprintf("heap %d", 9, allocator = runtime.heap_allocator())
+	s7 := fmt.aprintf("spread", ..args)
+
+	t0 := fmt.tprintf("static")
+	t1 := fmt.tprintf("%s=%d", t0, len(items))
+
+	b0 := fmt.bprintf(buf, "empty")
+	b1 := fmt.bprintf(buf, "%s:%d", b0, 3)
+	b2 := fmt.bprintf(buf, "fwd", ..args)
+
+	_ = s3; _ = s4; _ = s5; _ = s6; _ = s7; _ = t1; _ = b1
+	return b2
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect(t, strings.contains(out, `fmt.printf_builder(b, "plain")`))
+	testing.expect(t, strings.contains(out, `fmt.printf_builder(b, "n=%d nested=%s", fmt.value(items.count), fmt.value(fmt.printf_alloc(context.allocator, "k=%d", fmt.value(items.data[0]))))`))
+	testing.expect(t, strings.contains(out, `s1 := fmt.printf_alloc(context.allocator, "hello")`))
+	testing.expect(t, strings.contains(out, `s2 := fmt.printf_alloc(context.allocator, "hello %d %s", fmt.value(42), fmt.value(s1))`))
+	testing.expect(t, strings.contains(out, `s3 := fmt.printf_alloc(alloc, "owned %s", fmt.value(s2))`))
+	testing.expect(t, strings.contains(out, `s4 := fmt.printf_alloc(alloc, "zero-vararg")`))
+	testing.expect(t, strings.contains(out, `s5 := fmt.printf_alloc(context.allocator, "temp %d", fmt.value(7))`))
+	testing.expect(t, strings.contains(out, `s6 := fmt.printf_alloc(os.heap_allocator(), "heap %d", fmt.value(9))`))
+	testing.expect(t, strings.contains(out, `s7 := fmt.printf_alloc(context.allocator, "spread", ..args)`))
+	testing.expect(t, strings.contains(out, `t0 := fmt.printf_alloc(context.allocator, "static")`))
+	testing.expect(t, strings.contains(out, `t1 := fmt.printf_alloc(context.allocator, "%s=%d", fmt.value(t0), fmt.value(items.count))`))
+	testing.expect(t, strings.contains(out, `b0 := fmt.printf_buffer(buf, "empty")`))
+	testing.expect(t, strings.contains(out, `b1 := fmt.printf_buffer(buf, "%s:%d", fmt.value(b0), fmt.value(3))`))
+	testing.expect(t, strings.contains(out, `b2 := fmt.printf_buffer(buf, "fwd", ..args)`))
+
+	// Custom import alias for core:fmt.
+	src_alias := `package fmt_alias
+
+import f "core:fmt"
+
+say :: proc(x: int) -> string {
+	return f.tprintf("%d", x)
+}
+`
+	out_alias, stats_alias, ok_alias := run_translate(src_alias)
+	defer delete(out_alias)
+	defer stats_destroy(&stats_alias)
+
+	testing.expect(t, ok_alias)
+	testing.expect(t, strings.contains(out_alias, `import f "formula:format"`))
+	testing.expect(t, strings.contains(out_alias, `return f.printf_alloc(context.allocator, "%d", f.value(x))`))
+}
+
+@(test)
+test_wave3_flate_raw_data_and_shrink :: proc(t: ^testing.T) {
+	src := `package flate_wave3
+
+Holder :: struct {
+	items: [dynamic]u8,
+}
+
+copy_match :: proc(out: ^[dynamic]u8, h: ^Holder, s: []u8, text: string, at, rest, dist: int) {
+	p := raw_data(out^)
+	for k in at ..< at + rest { p[k] = p[k - dist] }
+
+	q := out
+	q[0] = out[1]
+
+	hp := raw_data(h.items)
+	sp := raw_data(s)
+	tp := raw_data(text)
+	_ = hp; _ = sp; _ = tp
+
+	arr := make([dynamic]int)
+	shrink(&arr)
+	shrink(&arr, 16)
+	shrink(out)
+	delete(arr)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect(t, strings.contains(out, "p := out.data"))
+	testing.expect(t, strings.contains(out, "for k in at ..< at + rest { p[k] = p[k - dist] }"))
+	testing.expect(t, strings.contains(out, "q.data[0] = out.data[1]"))
+	testing.expect(t, strings.contains(out, "hp := h.items.data"))
+	testing.expect(t, strings.contains(out, "sp := raw_data(s)"))
+	testing.expect(t, strings.contains(out, "tp := raw_data(text)"))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_shrink(&arr)"))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_shrink(&arr, 16)"))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_shrink(out)"))
+}
+
+@(test)
+test_wave3_layer_lowerings :: proc(t: ^testing.T) {
+	src := `package layer_wave3
+
+import "base:runtime"
+import "core:mem/virtual"
+import "core:simd"
+import "core:slice"
+import "core:strings"
+import "core:sys/linux"
+
+State :: struct {
+	va:   virtual.Arena,
+	vt:   virtual.Arena_Temp,
+	ra:   runtime.Arena,
+	fd:   linux.Fd,
+	wake: [2]linux.Fd,
+}
+
+work :: proc(st: ^State, v: #simd[16]u8, s: string, nums: []int, alloc := context.allocator) -> (int, int) {
+	_ = transmute(u16)simd.extract_msbs(v)
+
+	p1 := strings.split(s, ",")
+	p2 := strings.split(s, ",", alloc)
+	p3 := strings.split(s, ",", context.temp_allocator)
+	l1 := strings.split_lines(s)
+	l2 := strings.split_lines(s, alloc)
+	f1 := strings.fields(s)
+	f2 := strings.fields(s, alloc)
+	_ = p1; _ = p2; _ = p3; _ = l1; _ = l2; _ = f1; _ = f2
+
+	lo, hi := slice.min(nums), slice.max(nums)
+
+	_ = virtual.arena_init_growing(&st.va)
+	va_alloc := virtual.arena_allocator(&st.va)
+	tmp := virtual.arena_temp_begin(&st.va)
+	virtual.arena_temp_end(tmp)
+	virtual.arena_free_all(&st.va)
+	virtual.arena_destroy(&st.va)
+	_ = va_alloc
+
+	_ = runtime.arena_init(&st.ra, 0, alloc)
+	ra_alloc := runtime.arena_allocator(&st.ra)
+	rtmp := runtime.arena_temp_begin(&st.ra)
+	runtime.arena_temp_end(rtmp)
+	runtime.arena_free_all(&st.ra)
+	runtime.arena_destroy(&st.ra)
+	_ = ra_alloc
+
+	if st.fd >= linux.Fd(0) {
+		st.wake[0] = linux.Fd(1)
+	}
+	return lo, hi
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect(t, strings.contains(out, `import virtual "formula:os"`))
+	testing.expect(t, strings.contains(out, `import "formula:os"`))
+	testing.expect(t, strings.contains(out, "va:   virtual.Growing_Arena,"))
+	testing.expect(t, strings.contains(out, "vt:   virtual.Growing_Arena_Temp,"))
+	testing.expect(t, strings.contains(out, "ra:   os.Growing_Arena,"))
+	testing.expect(t, strings.contains(out, "fd:   i32,"))
+	testing.expect(t, strings.contains(out, "wake: [2]i32,"))
+	testing.expect(t, strings.contains(out, "transmute(u16)simd.mask_u8(v)"))
+	testing.expect(t, strings.contains(out, `p1 := strings.split_alloc(context.allocator, s, ",")`))
+	testing.expect(t, strings.contains(out, `p2 := strings.split_alloc(alloc, s, ",")`))
+	testing.expect(t, strings.contains(out, `p3 := strings.split_alloc(context.allocator, s, ",")`))
+	testing.expect(t, strings.contains(out, "l1 := strings.split_lines_alloc(context.allocator, s)"))
+	testing.expect(t, strings.contains(out, "l2 := strings.split_lines_alloc(alloc, s)"))
+	testing.expect(t, strings.contains(out, "f1 := strings.fields_alloc(context.allocator, s)"))
+	testing.expect(t, strings.contains(out, "f2 := strings.fields_alloc(alloc, s)"))
+	testing.expect(t, strings.contains(out, "lo, hi := slice.min_value(nums), slice.max_value(nums)"))
+	testing.expect(t, strings.contains(out, "_ = virtual.growing_arena_init(&st.va)"))
+	testing.expect(t, strings.contains(out, "va_alloc := virtual.growing_arena_allocator(&st.va)"))
+	testing.expect(t, strings.contains(out, "tmp := virtual.growing_arena_temp_begin(&st.va)"))
+	testing.expect(t, strings.contains(out, "virtual.growing_arena_temp_end(tmp)"))
+	testing.expect(t, strings.contains(out, "virtual.growing_arena_free_all(&st.va)"))
+	testing.expect(t, strings.contains(out, "virtual.growing_arena_destroy(&st.va)"))
+	testing.expect(t, strings.contains(out, "_ = os.growing_arena_init(&st.ra, 0, alloc)"))
+	testing.expect(t, strings.contains(out, "ra_alloc := os.growing_arena_allocator(&st.ra)"))
+	testing.expect(t, strings.contains(out, "rtmp := os.growing_arena_temp_begin(&st.ra)"))
+	testing.expect(t, strings.contains(out, "os.growing_arena_temp_end(rtmp)"))
+	testing.expect(t, strings.contains(out, "os.growing_arena_free_all(&st.ra)"))
+	testing.expect(t, strings.contains(out, "os.growing_arena_destroy(&st.ra)"))
+	testing.expect(t, strings.contains(out, "if st.fd >= i32(0)"))
+	testing.expect(t, strings.contains(out, "st.wake[0] = i32(1)"))
+
+	// Verify explicit vmem alias preservation for core:mem/virtual.
+	src_vmem := `package vmem_test
+
+import vmem "core:mem/virtual"
+
+init :: proc(a: ^vmem.Arena) {
+	_ = vmem.arena_init_growing(a)
+	vmem.arena_destroy(a)
+}
+`
+	out_vmem, stats_vmem, ok_vmem := run_translate(src_vmem)
+	defer delete(out_vmem)
+	defer stats_destroy(&stats_vmem)
+
+	testing.expect(t, ok_vmem)
+	testing.expect(t, strings.contains(out_vmem, `import vmem "formula:os"`))
+	testing.expect(t, strings.contains(out_vmem, "init :: proc(a: ^vmem.Growing_Arena)"))
+	testing.expect(t, strings.contains(out_vmem, "_ = vmem.growing_arena_init(a)"))
+	testing.expect(t, strings.contains(out_vmem, "vmem.growing_arena_destroy(a)"))
+}

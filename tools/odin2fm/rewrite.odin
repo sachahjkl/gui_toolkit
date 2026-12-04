@@ -180,6 +180,11 @@ Rewriter :: struct {
 	os_aliases:         map[string]bool,
 	intrinsics_aliases: map[string]bool,
 	time_aliases:       map[string]bool,
+	fmt_aliases:        map[string]bool,
+	simd_aliases:       map[string]bool,
+	slice_aliases:      map[string]bool,
+	virtual_aliases:    map[string]bool,
+	linux_aliases:      map[string]bool,
 	map_iter_counter:   int,
 }
 
@@ -205,6 +210,11 @@ rewriter_destroy :: proc(r: ^Rewriter) {
 	delete(r.os_aliases)
 	delete(r.intrinsics_aliases)
 	delete(r.time_aliases)
+	delete(r.fmt_aliases)
+	delete(r.simd_aliases)
+	delete(r.slice_aliases)
+	delete(r.virtual_aliases)
+	delete(r.linux_aliases)
 	for s in r.scratch {
 		delete(s)
 	}
@@ -311,6 +321,11 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 	r.os_aliases = make(map[string]bool, 4)
 	r.intrinsics_aliases = make(map[string]bool, 4)
 	r.time_aliases = make(map[string]bool, 4)
+	r.fmt_aliases = make(map[string]bool, 4)
+	r.simd_aliases = make(map[string]bool, 4)
+	r.slice_aliases = make(map[string]bool, 4)
+	r.virtual_aliases = make(map[string]bool, 4)
+	r.linux_aliases = make(map[string]bool, 4)
 
 	used_aliases := make(map[string]bool, len(file.imports) + 8, context.temp_allocator)
 	local_names := make(map[string]bool, 32, context.temp_allocator)
@@ -368,6 +383,16 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 			r.intrinsics_aliases[alias] = true
 		case "core:time":
 			r.time_aliases[alias] = true
+		case "core:fmt", "formula:format":
+			r.fmt_aliases[alias] = true
+		case "core:simd", "formula:simd":
+			r.simd_aliases[alias] = true
+		case "core:slice", "formula:slice":
+			r.slice_aliases[alias] = true
+		case "core:mem/virtual":
+			r.virtual_aliases[alias] = true
+		case "core:sys/linux", "formula:linux":
+			r.linux_aliases[alias] = true
 		}
 	}
 
@@ -503,6 +528,36 @@ map_math_call :: proc(name: string) -> (mapped: string, ok: bool) {
 	case "trunc": return "truncate", true
 	case "abs":   return "absolute", true
 	case "ln":    return "log", true
+	}
+	return "", false
+}
+
+@(private = "file")
+map_virtual_arena_name :: proc(name: string) -> (mapped: string, ok: bool) {
+	switch name {
+	case "Arena":              return "Growing_Arena", true
+	case "Arena_Temp":         return "Growing_Arena_Temp", true
+	case "arena_init_growing": return "growing_arena_init", true
+	case "arena_allocator":    return "growing_arena_allocator", true
+	case "arena_free_all":     return "growing_arena_free_all", true
+	case "arena_destroy":      return "growing_arena_destroy", true
+	case "arena_temp_begin":   return "growing_arena_temp_begin", true
+	case "arena_temp_end":     return "growing_arena_temp_end", true
+	}
+	return "", false
+}
+
+@(private = "file")
+map_runtime_arena_name :: proc(name: string) -> (mapped: string, ok: bool) {
+	switch name {
+	case "Arena":            return "Growing_Arena", true
+	case "Arena_Temp":       return "Growing_Arena_Temp", true
+	case "arena_init":       return "growing_arena_init", true
+	case "arena_allocator":  return "growing_arena_allocator", true
+	case "arena_destroy":    return "growing_arena_destroy", true
+	case "arena_free_all":   return "growing_arena_free_all", true
+	case "arena_temp_begin": return "growing_arena_temp_begin", true
+	case "arena_temp_end":   return "growing_arena_temp_end", true
 	}
 	return "", false
 }
@@ -1995,6 +2050,25 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 					inc_rule(r.stats, "runtime_source_loc_to_source_place")
 					return
 				}
+				if mapped, ok := map_runtime_arena_name(e.field.name); ok {
+					os_alias := use_auto_import(r, .Os)
+					rep := rewriter_owned(r, fmt.aprintf("%s.%s", os_alias, mapped))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "runtime_arena_to_os")
+					return
+				}
+			}
+			if pkg_id.name in r.virtual_aliases {
+				if mapped, ok := map_virtual_arena_name(e.field.name); ok {
+					edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, mapped, depth)
+					inc_rule(r.stats, "virtual_arena_to_growing")
+					return
+				}
+			}
+			if pkg_id.name in r.linux_aliases && e.field.name == "Fd" {
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, "i32", depth)
+				inc_rule(r.stats, "linux_fd_to_i32")
+				return
 			}
 			if pkg_id.name in r.strings_aliases && e.field.name == "Builder" {
 				edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, "Allocator_Builder", depth)
@@ -2793,6 +2867,35 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 	case "resize", "non_zero_resize":
 		return rewrite_resize_call(r, e, is_expr_stmt, depth)
 
+	case "shrink":
+		if len(e.args) < 1 || len(e.args) > 2 do return false
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		if ti.kind == .Dynamic_Array {
+			for arg in e.args {
+				visit_expr(r, arg, false, false, depth + 1)
+			}
+			coll := use_auto_import(r, .Collections)
+			callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_shrink", coll))
+			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+			inc_rule(r.stats, "shrink_dynamic_array")
+			return true
+		}
+		record_flag(r.stats, r.filename, e.pos, "untracked_shrink", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 48)])
+		return false
+
+	case "raw_data":
+		if len(e.args) != 1 do return false
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		if ti.kind == .Dynamic_Array {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			base_txt := postfix_base_text(r, e.args[0])
+			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+			rep := rewriter_owned(r, fmt.aprintf("%s.data", base_txt))
+			edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+			inc_rule(r.stats, "raw_data_dynamic_array")
+			return true
+		}
+
 	case "pop":
 		if len(e.args) != 1 do return false
 		visit_expr(r, e.args[0], false, false, depth + 1)
@@ -3000,6 +3103,169 @@ rewrite_strings_builder_make :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias:
 }
 
 @(private = "file")
+rewrite_strings_split_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: string, fn_name: string, has_sep: bool, depth: int) -> bool {
+	s_expr: ^ast.Expr
+	sep_expr: ^ast.Expr
+	alloc_expr: ^ast.Expr
+
+	for arg in e.args {
+		if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+			if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+				switch fid.name {
+				case "allocator": alloc_expr = fv.value
+				case "s":         s_expr = fv.value
+				case "sep":       sep_expr = fv.value
+				}
+				continue
+			}
+		}
+		if s_expr == nil {
+			s_expr = arg
+		} else if has_sep && sep_expr == nil {
+			sep_expr = arg
+		} else if alloc_expr == nil {
+			alloc_expr = arg
+		}
+	}
+
+	if s_expr == nil do return false
+	if has_sep && sep_expr == nil do return false
+
+	visit_expr(r, s_expr, false, false, depth + 1)
+	if sep_expr != nil {
+		visit_expr(r, sep_expr, false, false, depth + 1)
+	}
+	if alloc_expr != nil {
+		visit_expr(r, alloc_expr, false, false, depth + 1)
+	}
+
+	s_txt := edits_apply_range(r.src, s_expr.pos.offset, s_expr.end.offset, &r.edits, context.temp_allocator)
+	alloc_txt := "context.allocator"
+	if alloc_expr != nil {
+		alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+	}
+
+	edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+	rep: string
+	if has_sep {
+		sep_txt := edits_apply_range(r.src, sep_expr.pos.offset, sep_expr.end.offset, &r.edits, context.temp_allocator)
+		rep = rewriter_owned(r, fmt.aprintf("%s.%s(%s, %s, %s)", pkg_alias, fn_name, alloc_txt, s_txt, sep_txt))
+	} else {
+		rep = rewriter_owned(r, fmt.aprintf("%s.%s(%s, %s)", pkg_alias, fn_name, alloc_txt, s_txt))
+	}
+	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+	inc_rule(r.stats, fmt.tprintf("strings_%s", fn_name))
+	return true
+}
+
+@(private = "file")
+Fmt_Printf_Kind :: enum u8 {
+	Sbprintf,
+	Aprintf,
+	Tprintf,
+	Bprintf,
+}
+
+@(private = "file")
+rewrite_fmt_printf_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: string, kind: Fmt_Printf_Kind, depth: int) -> bool {
+	Vararg_Entry :: struct {
+		expr:      ^ast.Expr,
+		is_spread: bool,
+	}
+
+	has_target := kind == .Sbprintf || kind == .Bprintf
+	target_expr: ^ast.Expr
+	pat_expr: ^ast.Expr
+	alloc_expr: ^ast.Expr
+	varargs := make([dynamic]Vararg_Entry, 0, len(e.args), context.temp_allocator)
+
+	for arg, idx in e.args {
+		if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+			if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+				switch fid.name {
+				case "allocator":
+					if kind == .Aprintf {
+						alloc_expr = fv.value
+					}
+				case "buf", "b":
+					if has_target && target_expr == nil {
+						target_expr = fv.value
+					}
+				case "fmt", "format":
+					if pat_expr == nil {
+						pat_expr = fv.value
+					}
+				}
+				continue
+			}
+		}
+		if has_target && target_expr == nil {
+			target_expr = arg
+		} else if pat_expr == nil {
+			pat_expr = arg
+		} else if el, is_el := arg.derived_expr.(^ast.Ellipsis); is_el && el.expr != nil {
+			append(&varargs, Vararg_Entry{expr = el.expr, is_spread = true})
+		} else {
+			is_spread := e.ellipsis.kind == .Ellipsis && idx == len(e.args) - 1
+			append(&varargs, Vararg_Entry{expr = arg, is_spread = is_spread})
+		}
+	}
+
+	if has_target && target_expr == nil do return false
+	if pat_expr == nil do return false
+
+	if target_expr != nil {
+		visit_expr(r, target_expr, false, false, depth + 1)
+	}
+	visit_expr(r, pat_expr, false, false, depth + 1)
+	if alloc_expr != nil {
+		visit_expr(r, alloc_expr, false, false, depth + 1)
+	}
+	for va in varargs {
+		visit_expr(r, va.expr, false, false, depth + 1)
+	}
+
+	pat_txt := edits_apply_range(r.src, pat_expr.pos.offset, pat_expr.end.offset, &r.edits, context.temp_allocator)
+
+	b := strings.builder_make(context.temp_allocator)
+	switch kind {
+	case .Sbprintf:
+		target_txt := edits_apply_range(r.src, target_expr.pos.offset, target_expr.end.offset, &r.edits, context.temp_allocator)
+		fmt.sbprintf(&b, "%s.printf_builder(%s, %s", pkg_alias, target_txt, pat_txt)
+		inc_rule(r.stats, "fmt_sbprintf")
+	case .Bprintf:
+		target_txt := edits_apply_range(r.src, target_expr.pos.offset, target_expr.end.offset, &r.edits, context.temp_allocator)
+		fmt.sbprintf(&b, "%s.printf_buffer(%s, %s", pkg_alias, target_txt, pat_txt)
+		inc_rule(r.stats, "fmt_bprintf")
+	case .Aprintf:
+		alloc_txt := "context.allocator"
+		if alloc_expr != nil {
+			alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+		}
+		fmt.sbprintf(&b, "%s.printf_alloc(%s, %s", pkg_alias, alloc_txt, pat_txt)
+		inc_rule(r.stats, "fmt_aprintf")
+	case .Tprintf:
+		fmt.sbprintf(&b, "%s.printf_alloc(context.allocator, %s", pkg_alias, pat_txt)
+		inc_rule(r.stats, "fmt_tprintf")
+	}
+
+	for va in varargs {
+		val_txt := edits_apply_range(r.src, va.expr.pos.offset, va.expr.end.offset, &r.edits, context.temp_allocator)
+		if va.is_spread {
+			fmt.sbprintf(&b, ", ..%s", val_txt)
+		} else {
+			fmt.sbprintf(&b, ", %s.value(%s)", pkg_alias, val_txt)
+		}
+	}
+	strings.write_byte(&b, ')')
+
+	edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+	rep := rewriter_owned(r, strings.clone(strings.to_string(b)))
+	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+	return true
+}
+
+@(private = "file")
 try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: bool, depth: int) -> bool {
 	se, is_se := e.expr.derived_expr.(^ast.Selector_Expr)
 	if !is_se || se.field == nil do return false
@@ -3132,6 +3398,55 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 				rewrite_strings_clone_call(r, e, false, depth)
 				return true
 			}
+		case "split":
+			if len(e.args) >= 2 && len(e.args) <= 3 {
+				return rewrite_strings_split_call(r, e, pkg_id.name, "split_alloc", true, depth)
+			}
+		case "split_lines":
+			if len(e.args) >= 1 && len(e.args) <= 2 {
+				return rewrite_strings_split_call(r, e, pkg_id.name, "split_lines_alloc", false, depth)
+			}
+		case "fields":
+			if len(e.args) >= 1 && len(e.args) <= 2 {
+				return rewrite_strings_split_call(r, e, pkg_id.name, "fields_alloc", false, depth)
+			}
+		}
+	}
+
+	if pkg_id.name in r.fmt_aliases {
+		switch field {
+		case "sbprintf":
+			return rewrite_fmt_printf_call(r, e, pkg_id.name, .Sbprintf, depth)
+		case "aprintf":
+			return rewrite_fmt_printf_call(r, e, pkg_id.name, .Aprintf, depth)
+		case "tprintf":
+			return rewrite_fmt_printf_call(r, e, pkg_id.name, .Tprintf, depth)
+		case "bprintf":
+			return rewrite_fmt_printf_call(r, e, pkg_id.name, .Bprintf, depth)
+		}
+	}
+
+	if pkg_id.name in r.simd_aliases {
+		if field == "extract_msbs" {
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mask_u8", depth)
+			inc_rule(r.stats, "simd_extract_msbs_to_mask_u8")
+			return true
+		}
+	}
+
+	if pkg_id.name in r.slice_aliases {
+		switch field {
+		case "min":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "min_value", depth)
+			inc_rule(r.stats, "slice_min_max")
+			return true
+		case "max":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "max_value", depth)
+			inc_rule(r.stats, "slice_min_max")
+			return true
 		}
 	}
 

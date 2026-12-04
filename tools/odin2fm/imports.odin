@@ -29,6 +29,7 @@ BUILTIN_IMPORT_MAPPINGS := [?]Import_Mapping{
 	{"core:sync",            "formula:sync",     "sync"},
 	{"core:thread",          "formula:threads",  "thread"},
 	{"core:mem",             "formula:memory",   "mem"},
+	{"core:mem/virtual",     "formula:os",       "virtual"},
 	{"core:path/filepath",   "formula:path",     "filepath"},
 	{"core:encoding/json",   "formula:json",     "json"},
 	{"core:encoding/base64", "formula:encoding", "base64"},
