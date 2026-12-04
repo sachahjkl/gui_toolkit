@@ -18,7 +18,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     formula = {
-      url = "github:sachahjkl/formula/v0.4.2";
+      url = "github:sachahjkl/formula/v0.4.3";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -251,11 +251,7 @@
         root = ./.;
         fileset = lib.fileset.unions [
           ./tools/tk_fm
-          ./src_fm/base
-          ./src_fm/changelog
-          ./src_fm/site
-          ./src_fm/syntax
-          ./src_fm/toolbox
+          ./src_fm
         ];
       };
       nativeBuildInputs = [formulaPkg pkgs.makeWrapper];
@@ -277,7 +273,7 @@
     # Pure-Formula unit test suite (`src_fm/` + `tests_fm/`) run in both debug and `--release` modes.
     formulaTests =
       pkgs.runCommand "gt-formula-tests" {
-        nativeBuildInputs = [formulaPkg];
+        nativeBuildInputs = [formulaPkg pkgs.gitMinimal];
       } ''
         export HOME="$TMPDIR"
         cp -r ${
@@ -288,10 +284,13 @@
         } "$TMPDIR/work"
         chmod -R u+w "$TMPDIR/work"
         cd "$TMPDIR/work"
-        formula --collection gt=src_fm test tests_fm
-        formula --release --collection gt=src_fm test tests_fm
+        for suite in tests_fm tests_fm/app_runtime tests_fm/layer1_media tests_fm/toolbox_site tests_fm/domain_packages tests_fm/remaining_core tests_fm/draw_and_ui_extras tests_fm/pictures_release; do
+          formula --collection gt=src_fm test "$suite"
+          formula --release --collection gt=src_fm test "$suite"
+        done
         formula --collection gt=src_fm --target modus build tests_fm/modus_layer1/layer1_modus.fm -o "$TMPDIR/gt_layer1.module"
         formula --release --collection gt=src_fm --target modus build tests_fm/modus_layer1/layer1_modus.fm -o "$TMPDIR/gt_layer1_release.module"
+        formula --collection gt=src_fm --target modus build tests_fm/layer1_media/modus/entry.fm -o "$TMPDIR/gt_layer1_media.module"
         touch "$out"
       '';
 
