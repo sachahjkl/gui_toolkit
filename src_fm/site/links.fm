@@ -1,0 +1,245 @@
+module site
+
+// Static HTML link and anchor verifier (`check_links`): parses every HTML page
+// in a built site (skipping comments, `<script>`, and `<style>`), collects all
+// `id="..."` anchors per page, and verifies that every local `href` and `src`
+// resolves to an existing page/file without leading `/` or climbing out via `..`.
+
+import "formula:collections"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:sort"
+import "formula:strings"
+
+Link_Rules :: struct {
+	not_files: []string, // URL prefixes that are custom schemes, not site files
+	folders:   bool,     // disallow direct `.html` hrefs on non-redirect pages
+}
+
+@(private)
+Site_Page :: struct {
+	rel:      string,
+	text:     string,
+	redirect: bool,
+}
+
+@(private)
+Tag_Attr :: struct {
+	name:  string,
+	value: string,
+}
+
+@(private)
+ID_Set :: struct {
+	table: collections.Hash_Map(string, bool),
+}
+
+@(private)
+collect_site_pages :: proc(arena: ^memory.Arena, dir: string, prefix: string, out: ^collections.Dynamic_Array(Site_Page)) {
+	entries, ok := os.list_directory(arena, dir)
+	if !ok do return
+	for e in entries {
+		rel := e.name
+		if len(prefix) > 0 do rel = cat3(arena, prefix, "/", e.name)
+		full, _ := path.join(arena, dir, e.name)
+		if e.is_directory {
+			collect_site_pages(arena, full, rel, out)
+			continue
+		}
+		if !strings.has_suffix(e.name, ".html") do continue
+		data, r_ok := os.read_entire_file(arena, full)
+		if !r_ok do continue
+		text := transmute(string)data
+		_ = collections.array_append(out, Site_Page{
+			rel      = rel,
+			text     = text,
+			redirect = strings.contains(text, "http-equiv=\"refresh\""),
+		})
+	}
+}
+
+@(private)
+each_attr :: proc(arena: ^memory.Arena, text: string, visit: proc(arena: ^memory.Arena, a: Tag_Attr, data: rawptr), data: rawptr) {
+	i := 0
+	for i < len(text) {
+		if text[i] != '<' {
+			i += 1
+			continue
+		}
+		if strings.has_prefix(text[i:], "<!--") {
+			end := strings.index_string(text[i:], "-->")
+			if end < 0 do return
+			i += end + 3
+			continue
+		}
+		j := i + 1
+		if j >= len(text) || !is_letter_byte(text[j]) {
+			i += 1
+			continue
+		}
+		for j < len(text) && is_name_byte(text[j]) do j += 1
+		tag := ascii_lower(arena, text[i + 1 : j])
+		for j < len(text) && text[j] != '>' {
+			if !is_name_byte(text[j]) {
+				j += 1
+				continue
+			}
+			n0 := j
+			for j < len(text) && is_name_byte(text[j]) do j += 1
+			name := ascii_lower(arena, text[n0:j])
+			if j < len(text) && text[j] == '=' {
+				j += 1
+				if j < len(text) && (text[j] == '"' || text[j] == '\'') {
+					q := text[j]
+					end := strings.index_byte(text[j + 1:], q)
+					if end < 0 do return
+					visit(arena, Tag_Attr{name = name, value = text[j + 1 : j + 1 + end]}, data)
+					j += end + 2
+				} else {
+					v0 := j
+					for j < len(text) && text[j] != ' ' && text[j] != '>' do j += 1
+					visit(arena, Tag_Attr{name = name, value = text[v0:j]}, data)
+				}
+			}
+		}
+		i = j
+		if tag == "script" || tag == "style" {
+			closer := cat2(arena, "</", tag)
+			close := strings.index_string(text[i:], closer)
+			if close < 0 do return
+			i += close
+		}
+	}
+}
+
+@(private)
+collect_id_visitor :: proc(arena: ^memory.Arena, a: Tag_Attr, data: rawptr) {
+	_ = arena
+	if a.name == "id" {
+		set := (^ID_Set)(data)
+		_ = collections.map_set(&set.table, a.value, true)
+	}
+}
+
+@(private)
+Link_Check_State :: struct {
+	root:  string,
+	rules: Link_Rules,
+	ids:   ^collections.Hash_Map(string, ^ID_Set),
+	page:  ^Site_Page,
+	dead:  ^collections.Dynamic_Array(string),
+}
+
+@(private)
+append_dead :: proc(arena: ^memory.Arena, out: ^collections.Dynamic_Array(string), tmpl: string, a: string, b: string) {
+	args := [2]format.Value{format.value(a), format.value(b)}
+	if msg, ok := format.format_arena(arena, tmpl, args[:]); ok {
+		_ = collections.array_append(out, msg)
+	}
+}
+
+@(private)
+visit_link :: proc(arena: ^memory.Arena, a: Tag_Attr, data: rawptr) {
+	if a.name != "href" && a.name != "src" do return
+	c := (^Link_Check_State)(data)
+	href := a.value
+	if len(href) == 0 || is_external(href) || strings.has_prefix(href, "data:") || strings.has_prefix(href, "javascript:") {
+		return
+	}
+	for prefix in c.rules.not_files {
+		if strings.has_prefix(href, prefix) do return
+	}
+	if strings.has_prefix(href, "/") {
+		append_dead(arena, c.dead, "{}: {} starts with / and leaves the site (it lives under a path of its own): make it relative", c.page.rel, href)
+		return
+	}
+	target := href
+	fragment := ""
+	hash := strings.index_byte(href, '#')
+	if hash >= 0 {
+		target = href[:hash]
+		fragment = href[hash + 1:]
+	}
+	q := strings.index_byte(target, '?')
+	if q >= 0 do target = target[:q]
+
+	resolved := c.page.rel
+	if len(target) > 0 {
+		resolved = path_normalize(arena, join_slash(arena, path_dir(c.page.rel), target))
+		if strings.has_prefix(resolved, "..") {
+			append_dead(arena, c.dead, "{}: {} climbs out of the site", c.page.rel, href)
+			return
+		}
+		if strings.has_suffix(target, "/") || target == "." || target == ".." || strings.has_suffix(target, "/..") || strings.has_suffix(target, "/.") {
+			if len(resolved) == 0 {
+				resolved = "index.html"
+			} else {
+				resolved = cat2(arena, resolved, "/index.html")
+			}
+		} else if c.rules.folders && strings.has_suffix(target, ".html") && !c.page.redirect && a.name == "href" {
+			append_dead(arena, c.dead, "{}: {} names a .html: link the page's folder", c.page.rel, href)
+			return
+		}
+	}
+
+	if strings.has_suffix(resolved, ".html") {
+		page_ids, known := collections.map_get(c.ids, resolved)
+		if !known || page_ids == nil {
+			append_dead(arena, c.dead, "{}: link to missing page {}", c.page.rel, href)
+			return
+		}
+		if len(fragment) > 0 {
+			if _, has_id := collections.map_get(&page_ids.table, fragment); !has_id {
+				append_dead(arena, c.dead, "{}: link to missing anchor {}", c.page.rel, href)
+			}
+		}
+		return
+	}
+
+	full_path, _ := path.join(arena, c.root, resolved)
+	if !os.path_exists(full_path) {
+		append_dead(arena, c.dead, "{}: link to missing file {}", c.page.rel, href)
+	}
+}
+
+// Verifies every local link, image source, and `#anchor` across all HTML pages in `root`.
+// Returns sorted deduplicated error strings and total page count.
+check_links :: proc(arena: ^memory.Arena, root: string, rules: Link_Rules = {}) -> (dead: []string, pages: int) {
+	all := collections.array_make(arena, Site_Page)
+	collect_site_pages(arena, root, "", &all)
+	all_slice := collections.array_slice(&all)
+
+	ids := collections.map_make(arena, string, ^ID_Set, collections.hash_string, collections.equal_string)
+	for i in 0 ..< len(all_slice) {
+		set, ok := memory.arena_allocate(arena, ID_Set)
+		if !ok do break
+		set.table = collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+		each_attr(arena, all_slice[i].text, collect_id_visitor, set)
+		_ = collections.map_set(&ids, all_slice[i].rel, set)
+	}
+
+	found := collections.array_make(arena, string)
+	for i in 0 ..< len(all_slice) {
+		state := Link_Check_State{
+			root  = root,
+			rules = rules,
+			ids   = &ids,
+			page  = &all_slice[i],
+			dead  = &found,
+		}
+		each_attr(arena, all_slice[i].text, visit_link, &state)
+	}
+
+	raw_dead := collections.array_slice(&found)
+	sort.sort_slice(raw_dead, str_less)
+
+	unique := collections.array_make(arena, string)
+	for item, i in raw_dead {
+		if i == 0 || item != raw_dead[i - 1] {
+			_ = collections.array_append(&unique, item)
+		}
+	}
+	return collections.array_slice(&unique), len(all_slice)
+}

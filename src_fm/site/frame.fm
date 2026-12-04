@@ -1,0 +1,130 @@
+module site
+
+// Canonical navigation bar (`<!-- site-nav -->`) and Froment Software footer
+// (`<!-- site-footer -->`) shared across every program site.
+
+import "formula:memory"
+import "formula:strings"
+
+NAV_MARK      :: "<!-- site-nav -->"
+FOOTER_MARK   :: "<!-- site-footer -->"
+NAV_BUY_CLASS :: "btn accent nav-buy"
+SOURCE_LABEL  :: "GitHub"
+DOCS_LABEL    :: "Docs"
+
+SHOP_LINK_COUNT :: 5
+
+shop_link :: proc "contextless" (index: int) -> Link {
+	switch index {
+	case 0: return Link{href = "pricing/", label = "Pricing"}
+	case 1: return Link{href = "privacy/", label = "Privacy"}
+	case 2: return Link{href = "terms/", label = "Terms"}
+	case 3: return Link{href = "refunds/", label = "Refunds"}
+	case 4: return Link{href = "imprint/", label = "Imprint"}
+	}
+	return Link{}
+}
+
+// Builds `<nav id="nav">...</nav>` for a program's home page.
+nav_html :: proc(arena: ^memory.Arena, m: Meta) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "<nav id=\"nav\">\n")
+	_ = strings.builder_append_string(&b, "    <a href=\"#")
+	_ = strings.builder_append_string(&b, FEATURES_ID)
+	_ = strings.builder_append_string(&b, "\">Features</a>\n")
+	if m.docs {
+		_ = strings.builder_append_string(&b, "    <a href=\"")
+		_ = strings.builder_append_string(&b, DOCS_ROOT[1:])
+		_ = strings.builder_append_string(&b, "\">")
+		_ = strings.builder_append_string(&b, DOCS_LABEL)
+		_ = strings.builder_append_string(&b, "</a>\n")
+	}
+	_ = strings.builder_append_string(&b, "    <a href=\"#")
+	_ = strings.builder_append_string(&b, DOWNLOAD_ID)
+	_ = strings.builder_append_string(&b, "\">Download</a>\n")
+	_ = strings.builder_append_string(&b, "    <a href=\"")
+	_ = strings.builder_append_string(&b, CHANGELOG_ADDRESS)
+	_ = strings.builder_append_string(&b, "\">Changelog</a>\n")
+	_ = strings.builder_append_string(&b, "    <a href=\"")
+	_ = strings.builder_append_string(&b, esc(arena, m.repository))
+	_ = strings.builder_append_string(&b, "\">")
+	_ = strings.builder_append_string(&b, SOURCE_LABEL)
+	_ = strings.builder_append_string(&b, "</a>\n")
+	if m.has_shop {
+		pricing := shop_link(0)
+		_ = strings.builder_append_string(&b, "    <a href=\"")
+		_ = strings.builder_append_string(&b, pricing.href)
+		_ = strings.builder_append_string(&b, "\" class=\"")
+		_ = strings.builder_append_string(&b, NAV_BUY_CLASS)
+		_ = strings.builder_append_string(&b, "\">")
+		_ = strings.builder_append_string(&b, BUY_LABEL)
+		_ = strings.builder_append_string(&b, "</a>\n")
+	}
+	_ = strings.builder_append_string(&b, "  </nav>")
+	return strings.builder_to_string(&b)
+}
+
+// Builds the canonical Froment Software footer (`By [logo] Froment Software`,
+// shop links when enabled, GitHub source, licence, toolkit attribution, classic link).
+footer_html :: proc(arena: ^memory.Arena, m: Meta) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "<footer>\n  <p class=\"by\">By <span class=\"maker\">")
+	if len(m.publisher_logo) > 0 {
+		_ = strings.builder_append_string(&b, "<img src=\"")
+		_ = strings.builder_append_string(&b, esc(arena, m.publisher_logo))
+		_ = strings.builder_append_string(&b, "\" alt=\"\" width=\"16\" height=\"16\">")
+	}
+	_ = strings.builder_append_string(&b, "<a href=\"")
+	_ = strings.builder_append_string(&b, esc(arena, m.author_url))
+	_ = strings.builder_append_string(&b, "\">")
+	_ = strings.builder_append_string(&b, esc(arena, m.publisher))
+	_ = strings.builder_append_string(&b, "</a></span></p>\n  <p class=\"small\">")
+	if m.has_shop {
+		for i in 0 ..< SHOP_LINK_COUNT {
+			lnk := shop_link(i)
+			_ = strings.builder_append_string(&b, "<a href=\"")
+			_ = strings.builder_append_string(&b, lnk.href)
+			_ = strings.builder_append_string(&b, "\">")
+			_ = strings.builder_append_string(&b, lnk.label)
+			_ = strings.builder_append_string(&b, "</a> · ")
+		}
+	}
+	_ = strings.builder_append_string(&b, "<a href=\"")
+	_ = strings.builder_append_string(&b, esc(arena, m.repository))
+	_ = strings.builder_append_string(&b, "\">")
+	_ = strings.builder_append_string(&b, SOURCE_LABEL)
+	_ = strings.builder_append_string(&b, "</a></p>\n  <p class=\"small\">")
+	if len(m.licence) > 0 {
+		_ = strings.builder_append_string(&b, "<span>")
+		_ = strings.builder_append_string(&b, esc(arena, m.licence))
+		_ = strings.builder_append_string(&b, " License</span> · ")
+	}
+	if len(m.footer_note) > 0 {
+		_ = strings.builder_append_string(&b, "<span>")
+		_ = strings.builder_append_string(&b, m.footer_note)
+		_ = strings.builder_append_string(&b, "</span> · ")
+	}
+	if len(m.built_with) > 0 {
+		_ = strings.builder_append_string(&b, m.built_with)
+	} else {
+		_ = strings.builder_append_string(&b, "<span>Built in <a href=\"https://formula-lang.org\">Formula</a> on <a href=\"https://gt.sacha.house/\">gui_toolkit</a></span>")
+	}
+	_ = strings.builder_append_string(&b, " · ")
+	_ = strings.builder_append_string(&b, CLASSIC_LINK)
+	_ = strings.builder_append_string(&b, "</p>\n</footer>")
+	return strings.builder_to_string(&b)
+}
+
+// Replaces `<!-- site-nav -->` and `<!-- site-footer -->` marks in `index`.
+with_frame :: proc(arena: ^memory.Arena, index: string, m: Meta) -> (page: string, why: string) {
+	has_nav := strings.contains(index, NAV_MARK)
+	has_footer := strings.contains(index, FOOTER_MARK)
+	if !has_nav && !has_footer do return index, ""
+	if len(m.repository) == 0 {
+		return index, "a nav or footer mark, and no Meta to fill it (Changelog_Options.meta)"
+	}
+	page = index
+	if has_nav do page = replace_all(arena, page, NAV_MARK, nav_html(arena, m))
+	if has_footer do page = replace_all(arena, page, FOOTER_MARK, footer_html(arena, m))
+	return page, ""
+}

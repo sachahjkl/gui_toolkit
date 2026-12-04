@@ -1,0 +1,140 @@
+module test_toolbox
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:toolbox"
+
+@(private)
+make_temp_dir :: proc(arena: ^memory.Arena, tag: string) -> (dir_path: string, ok: bool) {
+	ns := os.monotonic_nanoseconds()
+	fargs := [2]format.Value{format.value(tag), format.value(ns)}
+	p, f_ok := format.format_arena(arena, "/tmp/gt_fm_tb_{}_{}", fargs[:])
+	if !f_ok do return "", false
+	if !os.make_directory(p) do return "", false
+	return p, true
+}
+
+@(private)
+dummy_cmd :: proc(arena: ^memory.Arena, args: []string) -> toolbox.Exit {
+	_ = arena
+	if toolbox.flag_value(args, "mode") == "fail" do return .Failed
+	return .Done
+}
+
+// run: test_cli_args_and_dispatch() == 1
+test_cli_args_and_dispatch :: proc() -> int {
+	backing: [65536]u8
+	arena := memory.arena_make(backing[:])
+
+	// Rejoining PowerShell-split `-out:` `build`.
+	split_args := [4]string{"build", "-out:", "build", "-debug"}
+	joined := toolbox.args_joined(&arena, split_args[:])
+	if len(joined) != 3 || joined[1] != "-out:build" do return 10
+
+	if !toolbox.has_flag(joined, "debug") do return 11
+	if toolbox.flag_value(joined, "out") != "build" do return 12
+	if toolbox.flag_value(joined, "missing", "def") != "def" do return 13
+
+	plains := toolbox.plain_args(&arena, joined)
+	if len(plains) != 1 || plains[0] != "build" do return 14
+
+	int_args := [2]string{"-jobs:4", "-bad:xyz"}
+	n, why1 := toolbox.int_flag(&arena, int_args[:], "jobs", 1)
+	if len(why1) > 0 || n != 4 do return 15
+	_, why2 := toolbox.int_flag(&arena, int_args[:], "bad", 1)
+	if len(why2) == 0 do return 16
+
+	flags := [2]string{"mode:", "force"}
+	cmds := [1]toolbox.Command{{
+		name        = "work",
+		usage       = "<target> [-mode:ok|fail] [-force]: sample command",
+		run         = dummy_cmd,
+		checked     = true,
+		flags       = flags[:],
+		positionals = 1,
+	}}
+
+	help_txt := toolbox.tool_usage(&arena, "mytool", cmds[:])
+	if !strings.contains(help_txt, "mytool <command> [arguments]") || !strings.contains(help_txt, "work") do return 17
+
+	ok_line := [3]string{"work", "item", "-force"}
+	if toolbox.dispatch(&arena, "mytool", cmds[:], ok_line[:]) != .Done do return 18
+
+	fail_line := [3]string{"work", "item", "-mode:fail"}
+	if toolbox.dispatch(&arena, "mytool", cmds[:], fail_line[:]) != .Failed do return 19
+
+	bad_flag := [3]string{"work", "item", "-unknown"}
+	if toolbox.dispatch(&arena, "mytool", cmds[:], bad_flag[:]) != .Usage do return 20
+
+	bad_pos := [1]string{"work"}
+	if toolbox.dispatch(&arena, "mytool", cmds[:], bad_pos[:]) != .Usage do return 21
+
+	unknown_cmd := [1]string{"nope"}
+	if toolbox.dispatch(&arena, "mytool", cmds[:], unknown_cmd[:]) != .Usage do return 22
+
+	return 1
+}
+
+// run: test_version_hash_and_process() == 1
+test_version_hash_and_process :: proc() -> int {
+	backing: [262144]u8
+	arena := memory.arena_make(backing[:])
+
+	src := "module app\nAPP_VERSION :: \"1.2.3\"\n"
+	if toolbox.version_of(src, "APP_VERSION :: ") != "1.2.3" do return 10
+	updated, ok := toolbox.version_set(&arena, src, "APP_VERSION :: ", "1.3.0")
+	if !ok || toolbox.version_of(updated, "APP_VERSION :: ") != "1.3.0" do return 11
+
+	// Known NIST SHA-256 test vectors.
+	h_empty, ok_e := toolbox.sha256_hex(&arena, nil)
+	if !ok_e || h_empty != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" do return 12
+	h_abc, ok_a := toolbox.sha256_hex(&arena, transmute([]u8)string("abc"))
+	if !ok_a || h_abc != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" do return 13
+
+	root, ok_root := make_temp_dir(&arena, "proc")
+	if !ok_root do return 14
+	defer _ = os.remove_tree(root)
+
+	f_p, _ := path.join(&arena, root, "abc.txt")
+	if !toolbox.write_if_changed(&arena, f_p, "abc") do return 15
+	if !toolbox.write_if_changed(&arena, f_p, "abc") do return 16
+	hf, ok_hf := toolbox.sha256_file(&arena, f_p)
+	if !ok_hf || hf != h_abc do return 17
+
+	// Process capture check.
+	echo_cmd := [2]string{"echo", "formula-toolbox-ok"}
+	out, code := toolbox.capture(&arena, echo_cmd[:])
+	if code != 0 || strings.trim_space(out) != "formula-toolbox-ok" do return 18
+
+	// Shared desktop app command table (`standard_app_commands`).
+	cl_p, _ := path.join(&arena, root, "CHANGELOG.md")
+	rm_p, _ := path.join(&arena, root, "ROADMAP.md")
+	vf_p, _ := path.join(&arena, root, "version.fm")
+	_ = os.write_entire_file(cl_p, transmute([]u8)string("# Changelog\n\n## [0.5.0] - 2026-12-01 08:00\n\n### Added\n- **Base**: init.\n\n[0.5.0]: https://github.com/o/app/releases/tag/v0.5.0\n"))
+	_ = os.write_entire_file(rm_p, transmute([]u8)string("# Roadmap\n\n## Now\n\n- **Ship.** Ready.\n\n## Next\n\n## Later\n"))
+	_ = os.write_entire_file(vf_p, transmute([]u8)string("module app\nAPP_VERSION :: \"0.5.0\"\n"))
+
+	proj := toolbox.Project{
+		name         = "papier",
+		root         = root,
+		repository   = "https://github.com/sachahjkl/papier",
+		version_file = "version.fm",
+		version_line = "APP_VERSION :: ",
+	}
+	app_cmds := toolbox.standard_app_commands(&proj)
+
+	// Add a fragment via CLI, check, and dry-run release!
+	new_args := [5]string{"changelog", "new", "Added", "**Feature**: fast search.", "-subject:fast-search"}
+	if toolbox.dispatch(&arena, "papier_tool", app_cmds[:], new_args[:]) != .Done do return 19
+
+	chk_args := [2]string{"check", "-no-tests"}
+	if toolbox.dispatch(&arena, "papier_tool", app_cmds[:], chk_args[:]) != .Done do return 20
+
+	rel_args := [3]string{"release", "minor", "--dry-run"}
+	if toolbox.dispatch(&arena, "papier_tool", app_cmds[:], rel_args[:]) != .Done do return 21
+
+	return 1
+}

@@ -1,0 +1,173 @@
+module changelog
+
+// ROADMAP.md validation: plain Markdown with `# Roadmap`, then `## Now`,
+// `## Next`, `## Later` (and optional `## Maybe` last), each holding bullet
+// entries starting with `- **...**` and optional indented continuations,
+// with no YAML front matter and no ISO dates.
+
+import "formula:collections"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+
+ROADMAP_FILE          :: "ROADMAP.md"
+ROADMAP_TITLE         :: "# Roadmap"
+ROADMAP_SECTIONS_KEPT :: 3
+
+@(private)
+roadmap_section_heading :: proc "contextless" (index: int) -> string {
+	switch index {
+	case 0: return "## Now"
+	case 1: return "## Next"
+	case 2: return "## Later"
+	case 3: return "## Maybe"
+	}
+	return ""
+}
+
+@(private)
+roadmap_is_word_byte :: proc "contextless" (c: u8) -> bool {
+	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+@(private)
+roadmap_is_digit :: proc "contextless" (c: u8) -> bool {
+	return c >= '0' && c <= '9'
+}
+
+// Reports whether `line` contains an ISO date `20YY-MM-DD` as a whole word.
+roadmap_has_date :: proc "contextless" (line: string) -> bool {
+	bytes := transmute([]u8)line
+	for i := 0; i + 10 <= len(bytes); i += 1 {
+		if bytes[i] != '2' || bytes[i + 1] != '0' || bytes[i + 4] != '-' || bytes[i + 7] != '-' do continue
+		if !roadmap_is_digit(bytes[i + 2]) || !roadmap_is_digit(bytes[i + 3]) do continue
+		if !roadmap_is_digit(bytes[i + 5]) || !roadmap_is_digit(bytes[i + 6]) do continue
+		if !roadmap_is_digit(bytes[i + 8]) || !roadmap_is_digit(bytes[i + 9]) do continue
+		if i > 0 && roadmap_is_word_byte(bytes[i - 1]) do continue
+		if i + 10 < len(bytes) && roadmap_is_word_byte(bytes[i + 10]) do continue
+		return true
+	}
+	return false
+}
+
+@(private)
+append_formatted :: proc(arena: ^memory.Arena, out: ^collections.Dynamic_Array(string), tmpl: string, args: []format.Value) {
+	if msg, ok := format.format_arena(arena, tmpl, args); ok {
+		_ = collections.array_append(out, msg)
+	}
+}
+
+// Validates a ROADMAP.md document and returns every error with its line number.
+roadmap_errors :: proc(arena: ^memory.Arena, text: string) -> []string {
+	errors := collections.array_make(arena, string)
+	lines, ok := split_lines_lf(arena, text)
+	if !ok do return nil
+	// A trailing newline produces one final empty element that is not a line.
+	if len(lines) > 0 && lines[len(lines) - 1] == "" {
+		lines = lines[:len(lines) - 1]
+	}
+	if len(lines) == 0 {
+		_ = collections.array_append(&errors, "line 1: an empty file")
+		return collections.array_slice(&errors)
+	}
+
+	next := 0
+	in_section := false
+	in_entry := false
+
+	for i in 0 ..< len(lines) {
+		n := i + 1
+		line := trim_right_cr(lines[i])
+		if roadmap_has_date(line) {
+			args := [1]format.Value{format.value(n)}
+			append_formatted(arena, &errors, "line {}: a date; a roadmap gives none", args[:])
+		}
+		if i == 0 {
+			if line == "---" {
+				_ = collections.array_append(&errors, "line 1: front matter; a roadmap is plain Markdown")
+			} else if line != ROADMAP_TITLE {
+				args := [2]format.Value{format.value(line), format.value(ROADMAP_TITLE)}
+				append_formatted(arena, &errors, "line 1: \"{}\", not \"{}\"", args[:])
+			}
+			continue
+		}
+		if strings.trim_space(line) == "" {
+			continue
+		}
+		if strings.has_prefix(line, "#") {
+			in_entry = false
+			at := -1
+			for k in 0 ..< 4 {
+				if line == roadmap_section_heading(k) {
+					at = k
+					break
+				}
+			}
+			if at < 0 {
+				args := [2]format.Value{format.value(n), format.value(line)}
+				append_formatted(arena, &errors, "line {}: \"{}\"; the only headings are ## Now, ## Next, ## Later and ## Maybe", args[:])
+			} else if at < next {
+				args := [3]format.Value{format.value(n), format.value(line), format.value(roadmap_section_heading(next - 1))}
+				append_formatted(arena, &errors, "line {}: {} after {}", args[:])
+			} else if at > next {
+				args := [3]format.Value{format.value(n), format.value(line), format.value(roadmap_section_heading(next))}
+				append_formatted(arena, &errors, "line {}: {} before {}", args[:])
+				next = at + 1
+				in_section = true
+			} else {
+				next += 1
+				in_section = true
+			}
+			continue
+		}
+		if !in_section {
+			args := [1]format.Value{format.value(n)}
+			append_formatted(arena, &errors, "line {}: text outside ## Now, ## Next, ## Later and ## Maybe", args[:])
+			continue
+		}
+		if strings.has_prefix(line, "- ") {
+			bold := strings.has_prefix(line, "- **") && len(line) > 4 && strings.contains(line[4:], "**")
+			if !bold {
+				args := [1]format.Value{format.value(n)}
+				append_formatted(arena, &errors, "line {}: an entry starts with a bold summary: - **...**", args[:])
+			}
+			in_entry = true
+			continue
+		}
+		if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') && in_entry {
+			continue
+		}
+		args := [1]format.Value{format.value(n)}
+		append_formatted(arena, &errors, "line {}: neither an entry (- **...**) nor its indented continuation", args[:])
+	}
+
+	for k in next ..< ROADMAP_SECTIONS_KEPT {
+		args := [2]format.Value{format.value(len(lines)), format.value(roadmap_section_heading(k))}
+		append_formatted(arena, &errors, "line {}: no {}", args[:])
+	}
+	return collections.array_slice(&errors)
+}
+
+// Validates `<root>/ROADMAP.md` and appends any errors (prefixed with `ROADMAP.md:`) into `errors`.
+roadmap_check :: proc(arena: ^memory.Arena, root: string, errors: ^collections.Dynamic_Array(string)) {
+	dir := root
+	if len(dir) == 0 do dir = "."
+	file_path, join_ok := path.join(arena, dir, ROADMAP_FILE)
+	if !join_ok {
+		_ = collections.array_append(errors, "ROADMAP.md: out of arena memory")
+		return
+	}
+	data, ok := os.read_entire_file(arena, file_path)
+	if !ok {
+		args := [1]format.Value{format.value(ROADMAP_FILE)}
+		append_formatted(arena, errors, "no {}: a project keeps its planned work there (# Roadmap, ## Now, ## Next, ## Later)", args[:])
+		return
+	}
+	found := roadmap_errors(arena, transmute(string)data)
+	for err in found {
+		args := [2]format.Value{format.value(ROADMAP_FILE), format.value(err)}
+		append_formatted(arena, errors, "{}: {}", args[:])
+	}
+}

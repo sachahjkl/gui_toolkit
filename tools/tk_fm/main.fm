@@ -1,167 +1,550 @@
 module tk_fm
 
-// Pure-Formula project automation tool for `gui_toolkit` (`src_fm/`):
-//   tk_fm build <hello_fm|bench_ui_fm|showcase_fm|all> [--release]
-//   tk_fm test [--release]
-//   tk_fm bench
-//   tk_fm check
+// Pure-Formula replacement for `tools/tk`: builds, checks, tests, generates
+// static sites / docs / changelogs / roadmaps, builds native Rust/Zig libraries,
+// and ships releases for `gui_toolkit` with zero Odin.
 
+import "formula:collections"
 import "formula:format"
 import "formula:memory"
 import "formula:os"
+import "formula:path"
 import "formula:strings"
+import "gt:changelog"
+import "gt:site"
+import "gt:toolbox"
 
-DEFAULT_FORMULA :: "/home/sacha/Projects/formula/build/clang/formula"
+GITHUB_REPO :: "https://github.com/sachahjkl/gui_toolkit"
+SITE_URL    :: "https://gt.sacha.house/"
 
-resolve_formula :: proc(arena: ^memory.Arena) -> string {
-	if env_bin, found := os.environment_get(arena, "FORMULA_BIN"); found && len(env_bin) > 0 {
-		return env_bin
+@(private)
+toolkit_site_meta :: proc(arena: ^memory.Arena, root: string) -> site.Meta {
+	froment := site.seller_froment()
+	ld, _ := memory.arena_allocate_slice(arena, site.LD_Field, 3)
+	ld[0] = site.LD_Field{key = "programmingLanguage", value = "Formula"}
+	ld[1] = site.LD_Field{key = "codeRepository", value = GITHUB_REPO}
+	ld[2] = site.LD_Field{key = "license", value = "https://opensource.org/license/mit"}
+	changes_p, _ := path.join(arena, root, "CHANGELOG.md")
+	logo_p, _ := path.join(arena, root, "site/img/logo.png")
+	return site.Meta{
+		url            = SITE_URL,
+		name           = "gui_toolkit",
+		repository     = GITHUB_REPO,
+		tagline        = "A fast, native, immediate-mode GUI toolkit",
+		changes        = changes_p,
+		card           = "img/card.png",
+		logo           = "img/logo.png",
+		logo_file      = logo_p,
+		theme          = "#111111",
+		accent         = "#6f9cf0",
+		author         = froment.owner,
+		author_url     = froment.url,
+		publisher      = froment.name,
+		ld_type        = "SoftwareSourceCode",
+		ld_fields      = ld,
+		card_title     = "gui_toolkit",
+		card_size      = 150,
+		card_logo      = 168,
+		card_font      = "\"Segoe UI Variable Display\", \"Segoe UI\", sans-serif",
+		publisher_logo = "img/froment-software-64.png",
+		licence        = "MIT",
 	}
-	if os.path_exists(DEFAULT_FORMULA) {
-		return DEFAULT_FORMULA
-	}
-	return "formula"
 }
 
-run_step :: proc(arena: ^memory.Arena, exe: string, step_args: []string) -> bool {
-	code, ok := os.run_process(arena, exe, step_args)
-	return ok && code == 0
+@(private)
+toolkit_project :: proc(arena: ^memory.Arena, root: string) -> toolbox.Project {
+	return toolbox.Project{
+		name         = "gui_toolkit",
+		title        = "gui_toolkit",
+		description  = "A fast, native, immediate-mode GUI toolkit",
+		publisher    = "Froment Software",
+		repository   = GITHUB_REPO,
+		root         = root,
+		changelog    = "CHANGELOG.md",
+		version_file = "src/ui/version.odin",
+		version_line = "VERSION :: ",
+		readme_file  = "README.md",
+		program      = "build/tk_fm",
+		build_file   = "tools/tk_fm/build.fm",
+		tests_dir    = "tests_fm",
+		toolkit      = root,
+		site_dir     = "site",
+		site_meta    = toolkit_site_meta(arena, root),
+		dist_dir     = "build/dist",
+	}
 }
 
-cmd_build :: proc(arena: ^memory.Arena, formula_bin: string, target: string, release: bool) -> bool {
-	build_one :: proc(arena: ^memory.Arena, formula_bin: string, script: string, out_dir: string, release: bool) -> bool {
-		if release {
-			args := [5]string{"--release", "--out", out_dir, "build", script}
-			return run_step(arena, formula_bin, args[:])
+@(private)
+resolve_root :: proc(arena: ^memory.Arena, given: string) -> string {
+	if len(given) > 0 do return given
+	cwd, ok := os.current_working_directory(arena)
+	if !ok do return "."
+	if root, found := toolbox.project_root(arena, cwd, "CHANGELOG.md"); found {
+		return root
+	}
+	return "."
+}
+
+@(private)
+docs_footer_cb :: proc(arena: ^memory.Arena, d: ^site.Docs, p: ^site.Doc_Page) -> string {
+	_ = arena
+	_ = p
+	return (^string)(d.user)^
+}
+
+@(private)
+build_plugin_api_page :: proc(arena: ^memory.Arena, root: string, site_dir: string, out_dir: string) -> (ok: bool, why: string) {
+	api_json_src, _ := path.join(arena, root, "plugin-api/api.json")
+	if !os.path_exists(api_json_src) do return true, ""
+	index_path, _ := path.join(arena, site_dir, "index.html")
+	index, has_index := site.read_utf8(arena, index_path)
+	if !has_index do return false, site.cat2(arena, "cannot read ", index_path)
+	head := site.between(index, "<head>", "</head>")
+	bar := site.between(index, "<header class=\"bar\">", "</header>")
+	footer := site.between(index, "<footer>", "</footer>")
+	script := site.between(index, "<script>", "</script>")
+	if at, end, has_t := site.title_span(head); has_t {
+		head = site.replace_span(arena, head, "<title>Plugin API · gui_toolkit</title>", at, end)
+	}
+	if at, end, has_d := site.tag_span(head, "<meta name=\"description\""); has_d {
+		head = site.replace_span(arena, head, "<meta name=\"description\" content=\"Plugin API reference for gui_toolkit.\">", at, end)
+	}
+	page_rel := "plugins/api/index.html"
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "<!doctype html>\n<html lang=\"en\">\n")
+	_ = strings.builder_append_string(&b, head)
+	_ = strings.builder_append_string(&b, "\n<body>\n")
+	_ = strings.builder_append_string(&b, bar)
+	_ = strings.builder_append_string(&b, "\n<main class=\"changelog\">\n<h1>Plugin API</h1>\n<p class=\"lead\">Interactive plugin API data in <a href=\"/plugins/api/api.json\">api.json</a>.</p>\n</main>\n")
+	_ = strings.builder_append_string(&b, footer)
+	_ = strings.builder_append_byte(&b, '\n')
+	_ = strings.builder_append_string(&b, script)
+	_ = strings.builder_append_string(&b, "\n</body>\n</html>\n")
+	rendered := site.from_home(arena, strings.builder_to_string(&b), page_rel)
+	out_html, _ := path.join(arena, out_dir, page_rel)
+	if !site.write_text(arena, out_html, rendered) do return false, "cannot write plugins/api/index.html"
+	out_json, _ := path.join(arena, out_dir, "plugins/api/api.json")
+	if !os.copy_file(arena, api_json_src, out_json) do return false, "cannot copy api.json"
+	return true, ""
+}
+
+@(private)
+build_toolkit_docs :: proc(arena: ^memory.Arena, root: string, site_dir: string, out_dir: string) -> (ok: bool, why: string) {
+	index_path, _ := path.join(arena, site_dir, "index.html")
+	index, has_index := site.read_utf8(arena, index_path)
+	if !has_index do return false, site.cat2(arena, "cannot read ", index_path)
+
+	bar := site.between(index, "<header class=\"bar\">", "</header>")
+	script := site.between(index, "<script>", "</script>")
+	if len(bar) == 0 || len(script) == 0 do return false, "site/index.html has no header or no script"
+
+	rooted_bar := site.rooted(arena, bar, "")
+	rooted_bar = site.replace_all(arena, rooted_bar, " href=\"#", " href=\"/#")
+	header_html := site.cat2(arena, rooted_bar, "\n")
+
+	footer_html := site.cat4(
+		arena,
+		"<footer>\n<p>gui_toolkit, MIT licence. These pages are the Markdown files of <a href=\"",
+		GITHUB_REPO,
+		"/tree/master/docs\">docs/</a>.</p>\n</footer>\n",
+		site.cat2(arena, script, "\n"),
+	)
+
+	docs_dir, _ := path.join(arena, root, "docs")
+	out_docs, _ := path.join(arena, out_dir, "docs")
+	assets := [1]string{"screenshots"}
+	DOCS_THEME :: ":root { --bg: var(--bg0); --surface: var(--bg1); --surface-2: var(--bg2); --line: #262626; --line-2: #3a3a3a; --muted: var(--weak); --soft: var(--faint); --accent-dim: rgba(111, 156, 240, 0.14); }\n"
+	DOCS_EXTRA := site.cat2(arena, site.DOCS_CODE_CSS, "\n.doc-main { max-width: none; margin: 0; }\n.doc-article { overflow-wrap: break-word; }\n")
+
+	d := site.Docs{
+		source     = docs_dir,
+		out        = out_docs,
+		name       = "gui_toolkit",
+		site_url   = SITE_URL,
+		repository = GITHUB_REPO,
+		branch     = "master",
+		note       = "<!-- Made by tk_fm site docs from docs/*.md: edit those. -->",
+		head       = "<link rel=\"icon\" href=\"/img/logo.png\">\n<link rel=\"stylesheet\" href=\"/style.css\">\n<link rel=\"stylesheet\" href=\"/docs/docs.css\">\n",
+		header     = header_html,
+		footer     = docs_footer_cb,
+		assets     = assets[:],
+		css        = site.Docs_Css{note = "/* Made by tk_fm site docs. */", bar = 50, theme = DOCS_THEME, extra = DOCS_EXTRA},
+		moved      = true,
+		user       = &footer_html,
+		writer     = site.Writer{tool = "tk_fm"},
+	}
+	if !site.build_docs(arena, &d) do return false, "building docs failed"
+	return true, ""
+}
+
+// --- Commands ---------------------------------------------------------------
+
+@(private)
+cmd_check :: proc(arena: ^memory.Arena, args: []string) -> toolbox.Exit {
+	words := toolbox.plain_args(arena, args)
+	root_arg := ""
+	if len(words) > 0 do root_arg = words[0]
+	root := resolve_root(arena, root_arg)
+	no_tests := toolbox.has_flag(args, "no-tests")
+	rel := toolbox.has_flag(args, "release")
+
+	proj := toolkit_project(arena, root)
+	opts := toolbox.changelog_options_for(arena, &proj)
+	chk := changelog.check(arena, opts)
+	for err in chk.errors {
+		fargs := [1]format.Value{format.value(err)}
+		if msg, ok := format.format_arena(arena, "tk_fm check: {}\n", fargs[:]); ok {
+			toolbox.write_stderr(msg)
 		}
-		args := [4]string{"--out", out_dir, "build", script}
-		return run_step(arena, formula_bin, args[:])
 	}
-	build_modus_layer1 :: proc(arena: ^memory.Arena, formula_bin: string, release: bool) -> bool {
-		if release {
-			args := [9]string{"--release", "--collection", "gt=src_fm", "--target", "modus", "build", "tests_fm/modus_layer1/layer1_modus.fm", "-o", "build/fm/gt_layer1_release.module"}
-			return run_step(arena, formula_bin, args[:])
+	if len(chk.errors) > 0 do return .Failed
+
+	cargs := [2]format.Value{format.value(root), format.value(chk.fragments)}
+	if msg, ok := format.format_arena(arena, "tk_fm check: {} — CHANGELOG.md, ROADMAP.md, version, and {} changelog.d fragments valid\n", cargs[:]); ok {
+		toolbox.write_stdout(msg)
+	}
+
+	if no_tests do return .Done
+
+	tdir, _ := path.join(arena, root, "tests_fm")
+	tests := toolbox.discover_fm_tests(arena, tdir)
+	if len(tests) == 0 {
+		toolbox.write_stdout("tk_fm check: no tests_fm/test_*.fm files found\n")
+		return .Done
+	}
+
+	fbin := toolbox.find_formula_compiler(arena)
+	gt_src, _ := path.join(arena, root, "src_fm")
+
+	// Group test files by parent directory so Formula runs each folder in parallel.
+	dirs := collections.array_make(arena, string)
+	seen_dirs := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	for tf in tests {
+		d := path.parent(tf)
+		if _, exists := collections.map_get(&seen_dirs, d); !exists {
+			_ = collections.map_set(&seen_dirs, d, true)
+			_ = collections.array_append(&dirs, d)
 		}
-		args := [8]string{"--collection", "gt=src_fm", "--target", "modus", "build", "tests_fm/modus_layer1/layer1_modus.fm", "-o", "build/fm/gt_layer1.module"}
-		return run_step(arena, formula_bin, args[:])
 	}
 
-	if target == "hello_fm" || target == "hello" {
-		return build_one(arena, formula_bin, "examples/hello_fm/build.fm", "build/fm", release)
+	for d in collections.array_slice(&dirs) {
+		if !toolbox.formula_run_test(arena, fbin, gt_src, d, rel) {
+			return .Failed
+		}
 	}
-	if target == "bench_ui_fm" || target == "bench" {
-		return build_one(arena, formula_bin, "examples/bench_ui_fm/build.fm", "build/fm", release)
+	targs := [1]format.Value{format.value(len(tests))}
+	if msg, ok := format.format_arena(arena, "tk_fm check: all {} Formula test files passed\n", targs[:]); ok {
+		toolbox.write_stdout(msg)
 	}
-	if target == "showcase_fm" || target == "showcase" {
-		return build_one(arena, formula_bin, "examples/showcase_fm/build.fm", "build/fm", release)
-	}
-	if target == "modus_layer1" || target == "modus" {
-		return build_modus_layer1(arena, formula_bin, release)
-	}
-	if target == "all" {
-		if !build_one(arena, formula_bin, "examples/hello_fm/build.fm", "build/fm", release) do return false
-		if !build_one(arena, formula_bin, "examples/bench_ui_fm/build.fm", "build/fm", release) do return false
-		if !build_one(arena, formula_bin, "examples/showcase_fm/build.fm", "build/fm", release) do return false
-		return build_modus_layer1(arena, formula_bin, release)
-	}
-	_ = os.write_standard_error("tk_fm: unknown build target (expected hello_fm, bench_ui_fm, showcase_fm, modus_layer1, or all)\n")
-	return false
+	return .Done
 }
 
-cmd_test :: proc(arena: ^memory.Arena, formula_bin: string, release: bool) -> bool {
-	if release {
-		args := [5]string{"--release", "--collection", "gt=src_fm", "test", "tests_fm"}
-		return run_step(arena, formula_bin, args[:])
+@(private)
+cmd_changelog :: proc(arena: ^memory.Arena, args: []string) -> toolbox.Exit {
+	root := resolve_root(arena, toolbox.flag_value(args, "root"))
+	proj := toolkit_project(arena, root)
+	if len(args) > 0 && args[0] == "times" {
+		cl_path, _ := path.join(arena, root, "CHANGELOG.md")
+		data, ok := os.read_entire_file(arena, cl_path)
+		if !ok {
+			toolbox.write_line_err(arena, "changelog: cannot read CHANGELOG.md")
+			return .Failed
+		}
+		lines := site.split_lines(arena, transmute(string)data)
+		changed := 0
+		for i in 0 ..< len(lines) {
+			ver := changelog.heading_version(lines[i])
+			if len(ver) == 0 do continue
+			marker := "] - "
+			idx := strings.index_string(lines[i], marker)
+			if idx < 0 do continue
+			day := strings.trim_space(lines[i][idx + len(marker):])
+			if len(day) != 10 do continue
+			tag := site.cat2(arena, "v", ver)
+			git_cmd := [7]string{"git", "-C", root, "log", "-1", "--format=%ct", tag}
+			out, code := toolbox.capture(arena, git_cmd[:])
+			if code != 0 do continue
+			secs, parsed := strings.parse_int(strings.trim_space(out))
+			if !parsed do continue
+			stamp := changelog.stamp_of_unix(arena, secs)
+			if !strings.has_prefix(stamp, day) do continue
+			lines[i] = site.cat4(arena, "## [", ver, "] - ", stamp)
+			changed += 1
+		}
+		if changed > 0 {
+			b := strings.builder_make(arena)
+			for l, i in lines {
+				if i > 0 do _ = strings.builder_append_byte(&b, '\n')
+				_ = strings.builder_append_string(&b, l)
+			}
+			if !os.write_entire_file(cl_path, transmute([]u8)strings.builder_to_string(&b)) {
+				toolbox.write_line_err(arena, "changelog: cannot write CHANGELOG.md")
+				return .Failed
+			}
+		}
+		fargs := [1]format.Value{format.value(changed)}
+		if msg, fok := format.format_arena(arena, "changelog: {} versions given their time\n", fargs[:]); fok {
+			toolbox.write_stdout(msg)
+		}
+		return .Done
 	}
-	args := [4]string{"--collection", "gt=src_fm", "test", "tests_fm"}
-	return run_step(arena, formula_bin, args[:])
+	return toolbox.run_changelog_command(arena, &proj, args)
 }
 
-cmd_bench :: proc(arena: ^memory.Arena, formula_bin: string) -> bool {
-	t0 := os.monotonic_nanoseconds()
-	if !cmd_build(arena, formula_bin, "hello_fm", true) do return false
-	t1 := os.monotonic_nanoseconds()
-	if !cmd_build(arena, formula_bin, "bench_ui_fm", true) do return false
-	t2 := os.monotonic_nanoseconds()
-	if !cmd_build(arena, formula_bin, "showcase_fm", true) do return false
-	t3 := os.monotonic_nanoseconds()
+@(private)
+cmd_site :: proc(arena: ^memory.Arena, args: []string) -> toolbox.Exit {
+	if len(args) == 0 {
+		toolbox.write_stderr("usage: tk_fm site <build <site> <out> | changelog <site> <out> | meta <site> <out> | docs <site> <out> | links <dir> | check <dir>>\n")
+		return .Usage
+	}
+	root := resolve_root(arena, toolbox.flag_value(args, "root"))
+	proj := toolkit_project(arena, root)
+	sub := args[0]
+	words := toolbox.plain_args(arena, args[1:])
 
-	hello_ms := f64(t1 - t0) / 1_000_000.0
-	bench_ms := f64(t2 - t1) / 1_000_000.0
-	show_ms := f64(t3 - t2) / 1_000_000.0
-	fargs := [3]format.Value{format.value(hello_ms), format.value(bench_ms), format.value(show_ms)}
-	if line, ok := format.format_arena(arena, "tk_fm bench: release build hello_fm={0:.1f} ms, bench_ui_fm={1:.1f} ms, showcase_fm={2:.1f} ms\n", fargs[:]); ok {
-		_ = os.write_standard_output(line)
+	if sub == "changelog" {
+		if len(words) < 2 {
+			toolbox.write_stderr("usage: tk_fm site changelog <site_dir> <out_dir>\n")
+			return .Usage
+		}
+		meta := proj.site_meta
+		co := site.Changelog_Options{
+			changes = meta.changes,
+			meta    = site.Meta{name = meta.name, repository = meta.repository},
+		}
+		ok, why := site.build_changelog(arena, words[0], words[1], co)
+		if !ok {
+			toolbox.write_line_err(arena, why)
+			return .Failed
+		}
+		toolbox.write_line_out(arena, site.cat2(arena, "site: generated changelog and classic pages in ", words[1]))
+		return .Done
 	}
 
-	h_args := [1]string{"--frames=100"}
-	if !run_step(arena, "build/fm/hello_fm", h_args[:]) do return false
-	b_args := [1]string{"--frames=100"}
-	if !run_step(arena, "build/fm/bench_ui_fm", b_args[:]) do return false
-	s_args := [1]string{"--frames=100"}
-	return run_step(arena, "build/fm/showcase_fm", s_args[:])
+	if sub == "meta" {
+		if len(words) < 2 {
+			toolbox.write_stderr("usage: tk_fm site meta <from_dir> <out_dir>\n")
+			return .Usage
+		}
+		pages_n, vers_n, ok, why := site.build_meta(arena, proj.site_meta, words[0], words[1])
+		if !ok {
+			toolbox.write_line_err(arena, why)
+			return .Failed
+		}
+		fargs := [3]format.Value{format.value(pages_n), format.value(vers_n), format.value(words[1])}
+		if msg, fok := format.format_arena(arena, "site: {} pages, {} versions in feed: {}\n", fargs[:]); fok {
+			toolbox.write_stdout(msg)
+		}
+		return .Done
+	}
+
+	if sub == "docs" {
+		if len(words) < 2 {
+			toolbox.write_stderr("usage: tk_fm site docs <site_dir> <out_dir>\n")
+			return .Usage
+		}
+		ok, why := build_toolkit_docs(arena, root, words[0], words[1])
+		if !ok {
+			toolbox.write_line_err(arena, why)
+			return .Failed
+		}
+		toolbox.write_line_out(arena, site.cat2(arena, "site: generated docs in ", words[1]))
+		return .Done
+	}
+
+	if sub == "build" {
+		if len(words) < 2 {
+			toolbox.write_stderr("usage: tk_fm site build <site_dir> <out_dir>\n")
+			return .Usage
+		}
+		site_dir := words[0]
+		out_dir := words[1]
+		meta := proj.site_meta
+		co := site.Changelog_Options{
+			changes = meta.changes,
+			meta    = site.Meta{name = meta.name, repository = meta.repository},
+		}
+		cl_ok, cl_why := site.build_changelog(arena, site_dir, out_dir, co)
+		if !cl_ok {
+			toolbox.write_line_err(arena, cl_why)
+			return .Failed
+		}
+		api_ok, api_why := build_plugin_api_page(arena, root, site_dir, out_dir)
+		if !api_ok {
+			toolbox.write_line_err(arena, api_why)
+			return .Failed
+		}
+		pages_n, vers_n, m_ok, m_why := site.build_meta(arena, meta, out_dir, out_dir)
+		if !m_ok {
+			toolbox.write_line_err(arena, m_why)
+			return .Failed
+		}
+		docs_dir, _ := path.join(arena, root, "docs")
+		if os.is_directory(docs_dir) && !toolbox.has_flag(args[1:], "no-docs") {
+			d_ok, d_why := build_toolkit_docs(arena, root, site_dir, out_dir)
+			if !d_ok {
+				toolbox.write_line_err(arena, d_why)
+				return .Failed
+			}
+		}
+		dead, checked := site.check_links(arena, out_dir)
+		for d in dead do toolbox.write_line_err(arena, d)
+		if len(dead) > 0 && !toolbox.has_flag(args[1:], "allow-dead-links") {
+			fargs := [2]format.Value{format.value(len(dead)), format.value(out_dir)}
+			if msg, fok := format.format_arena(arena, "site: {} dead links or anchors in {}\n", fargs[:]); fok {
+				toolbox.write_stderr(msg)
+			}
+			return .Failed
+		}
+		fargs := [3]format.Value{format.value(pages_n), format.value(vers_n), format.value(checked)}
+		if msg, fok := format.format_arena(arena, "site: built {} pages, {} feed versions, verified {} HTML pages\n", fargs[:]); fok {
+			toolbox.write_stdout(msg)
+		}
+		return .Done
+	}
+
+	return toolbox.run_site_command(arena, &proj, args)
 }
 
-cmd_check :: proc(arena: ^memory.Arena, formula_bin: string) -> bool {
-	if !cmd_test(arena, formula_bin, false) do return false
-	if !cmd_test(arena, formula_bin, true) do return false
-	if !cmd_build(arena, formula_bin, "all", false) do return false
-	if !cmd_build(arena, formula_bin, "all", true) do return false
-	h_args := [1]string{"--frames=10"}
-	if !run_step(arena, "build/fm/hello_fm", h_args[:]) do return false
-	b_args := [1]string{"--frames=10"}
-	if !run_step(arena, "build/fm/bench_ui_fm", b_args[:]) do return false
-	s_args := [1]string{"--frames=10"}
-	return run_step(arena, "build/fm/showcase_fm", s_args[:])
+@(private)
+cmd_test :: proc(arena: ^memory.Arena, args: []string) -> toolbox.Exit {
+	root := resolve_root(arena, toolbox.flag_value(args, "root"))
+	rel := toolbox.has_flag(args, "release")
+	words := toolbox.plain_args(arena, args)
+	fbin := toolbox.find_formula_compiler(arena)
+	gt_src, _ := path.join(arena, root, "src_fm")
+
+	if len(words) > 0 {
+		return toolbox.ended(toolbox.formula_run_test(arena, fbin, gt_src, words[0], rel))
+	}
+
+	tdir, _ := path.join(arena, root, "tests_fm")
+	tests := toolbox.discover_fm_tests(arena, tdir)
+	if len(tests) == 0 {
+		toolbox.write_stdout("tk_fm test: no tests_fm/test_*.fm files found\n")
+		return .Done
+	}
+	dirs := collections.array_make(arena, string)
+	seen := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	for tf in tests {
+		d := path.parent(tf)
+		if _, ok := collections.map_get(&seen, d); !ok {
+			_ = collections.map_set(&seen, d, true)
+			_ = collections.array_append(&dirs, d)
+		}
+	}
+	for d in collections.array_slice(&dirs) {
+		if !toolbox.formula_run_test(arena, fbin, gt_src, d, rel) do return .Failed
+	}
+	return .Done
 }
 
-print_usage :: proc() {
-	_ = os.write_standard_output("tk_fm - pure-Formula gui_toolkit automation tool\n")
-	_ = os.write_standard_output("Usage:\n")
-	_ = os.write_standard_output("  tk_fm build <hello_fm|bench_ui_fm|showcase_fm|modus_layer1|all> [--release]\n")
-	_ = os.write_standard_output("  tk_fm test [--release]\n")
-	_ = os.write_standard_output("  tk_fm bench\n")
-	_ = os.write_standard_output("  tk_fm check\n")
+@(private)
+cmd_build :: proc(arena: ^memory.Arena, args: []string) -> toolbox.Exit {
+	root := resolve_root(arena, toolbox.flag_value(args, "root"))
+	rel := toolbox.has_flag(args, "release")
+	out_dir := toolbox.flag_value(args, "out", "build")
+	words := toolbox.plain_args(arena, args)
+	target_file := ""
+	if len(words) > 0 {
+		target_file = words[0]
+	} else {
+		target_file, _ = path.join(arena, root, "tools/tk_fm/build.fm")
+	}
+	fbin := toolbox.find_formula_compiler(arena)
+	gt_src, _ := path.join(arena, root, "src_fm")
+	return toolbox.ended(toolbox.formula_build_target(arena, fbin, gt_src, target_file, out_dir, rel))
+}
+
+@(private)
+cmd_build_native :: proc(arena: ^memory.Arena, args: []string) -> toolbox.Exit {
+	root := resolve_root(arena, toolbox.flag_value(args, "root"))
+	features := toolbox.flag_value(args, "features", "text,mermaid,webp,pdf,filesearch,jpeg")
+	profile := toolbox.flag_value(args, "profile", "release")
+	force := toolbox.has_flag(args, "force")
+
+	manifest, _ := path.join(arena, root, "native/gt/Cargo.toml")
+	if !os.path_exists(manifest) {
+		toolbox.write_line_err(arena, "build_native: native/gt/Cargo.toml not found")
+		return .Failed
+	}
+	target_dir, _ := path.join(arena, root, "build/native/target")
+	_ = os.make_directory_all(target_dir)
+
+	if !force {
+		lib_p, _ := path.join(arena, root, "build/native/libgt_native.a")
+		if os.path_exists(lib_p) {
+			toolbox.write_line_out(arena, site.cat2(arena, "build_native: up to date (", lib_p))
+			return .Done
+		}
+	}
+
+	cmd := collections.array_make(arena, string)
+	_ = collections.array_append(&cmd, "cargo")
+	_ = collections.array_append(&cmd, "build")
+	_ = collections.array_append(&cmd, "--manifest-path")
+	_ = collections.array_append(&cmd, manifest)
+	_ = collections.array_append(&cmd, "--target-dir")
+	_ = collections.array_append(&cmd, target_dir)
+	if profile == "release" {
+		_ = collections.array_append(&cmd, "--release")
+	} else {
+		_ = collections.array_append(&cmd, "--profile")
+		_ = collections.array_append(&cmd, profile)
+	}
+	if len(features) > 0 {
+		_ = collections.array_append(&cmd, "--features")
+		_ = collections.array_append(&cmd, features)
+	}
+	if !toolbox.run(arena, collections.array_slice(&cmd), toolbox.Run_Options{dir = root, echo = true}) {
+		toolbox.write_line_err(arena, "build_native: cargo build failed")
+		return .Failed
+	}
+	src_lib, _ := path.join(arena, target_dir, site.cat2(arena, profile, "/libgt_native.a"))
+	dst_lib, _ := path.join(arena, root, "build/native/libgt_native.a")
+	if os.path_exists(src_lib) {
+		if !os.copy_file(arena, src_lib, dst_lib) {
+			toolbox.write_line_err(arena, "build_native: cannot copy libgt_native.a")
+			return .Failed
+		}
+	}
+	toolbox.write_line_out(arena, site.cat2(arena, "build_native: built ", dst_lib))
+	return .Done
+}
+
+@(private)
+cmd_release :: proc(arena: ^memory.Arena, args: []string) -> toolbox.Exit {
+	root := resolve_root(arena, toolbox.flag_value(args, "root"))
+	proj := toolkit_project(arena, root)
+	return toolbox.run_release_command(arena, &proj, args)
 }
 
 main :: proc() -> int {
-	backing, ok := os.memory_allocate(262144)
-	if !ok do return 1
-	defer _ = os.memory_free(backing)
-	arena := memory.arena_make(backing)
+	slab, alloc_ok := os.memory_allocate(128 * 1024 * 1024)
+	if !alloc_ok {
+		toolbox.write_stderr("tk_fm: cannot allocate working arena\n")
+		return 1
+	}
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
 
-	args, args_ok := os.command_line_arguments(&arena)
-	if !args_ok || len(args) < 2 {
-		print_usage()
-		return 0
+	raw_args, args_ok := os.command_line_arguments(&arena)
+	if !args_ok || len(raw_args) < 1 {
+		toolbox.write_stderr("tk_fm: cannot read command line arguments\n")
+		return 2
+	}
+	joined := toolbox.args_joined(&arena, raw_args[1:])
+
+	commands := [7]toolbox.Command{
+		{name = "check",        usage = "[root] [-no-tests] [--release]: validate CHANGELOG.md, changelog.d/, ROADMAP.md, version, and tests_fm", run = cmd_check},
+		{name = "changelog",    usage = "<check|preview|new|section|assemble|times> [args]: manage changelog.d fragments and CHANGELOG.md",       run = cmd_changelog},
+		{name = "site",         usage = "<build|changelog|meta|docs|links|check> [args]: build and verify the static website",                     run = cmd_site},
+		{name = "test",         usage = "[target] [--release]: run Formula test suite in tests_fm/",                                               run = cmd_test},
+		{name = "build",        usage = "[build.fm] [--release] [-out:dir]: compile a Formula build program",                                      run = cmd_build},
+		{name = "build_native", usage = "[-features:...] [-profile:release] [-force]: build native Rust libraries via cargo",                      run = cmd_build_native},
+		{name = "release",      usage = "<patch|minor|major|x.y.z> [--dry-run] [-summary:...] [-no-push]: bump, assemble, commit, tag, push",      run = cmd_release},
 	}
 
-	formula_bin := resolve_formula(&arena)
-	cmd := args[1]
-	release := false
-	for a in args[2:] {
-		if a == "--release" do release = true
-	}
-
-	if cmd == "build" {
-		target := "all"
-		for a in args[2:] {
-			if !strings.has_prefix(a, "--") {
-				target = a
-				break
-			}
-		}
-		return 0 if cmd_build(&arena, formula_bin, target, release) else 1
-	}
-	if cmd == "test" {
-		return 0 if cmd_test(&arena, formula_bin, release) else 1
-	}
-	if cmd == "bench" {
-		return 0 if cmd_bench(&arena, formula_bin) else 1
-	}
-	if cmd == "check" {
-		return 0 if cmd_check(&arena, formula_bin) else 1
-	}
-	print_usage()
-	return 1
+	exit_code := toolbox.dispatch(&arena, "tk_fm", commands[:], joined)
+	return int(exit_code)
 }

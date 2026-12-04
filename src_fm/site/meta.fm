@@ -1,0 +1,576 @@
+module site
+
+// Injects canonical, Open Graph, Twitter card, JSON-LD, and scrollbar CSS tags
+// into every HTML page, and writes `feed.xml`, `sitemap.xml`, `site.webmanifest`,
+// `llms.txt`, `404.html`, and (on root domains) `robots.txt` + `favicon.ico`.
+
+import "formula:collections"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:sort"
+import "formula:strings"
+
+NOT_LISTED       :: "404.html"
+FEED_FILE        :: "feed.xml"
+FEED_VERSIONS    :: 30
+FEED_DATE_LENGTH :: 10
+PNG_WIDTH_AT     :: 16
+PNG_HEIGHT_AT    :: 20
+
+Feed_Version :: struct {
+	version: string,
+	date:    string,
+	lines:   collections.Dynamic_Array(string),
+}
+
+@(private)
+changelog_address :: proc "contextless" (m: Meta) -> string {
+	if len(m.changelog_page) > 0 do return m.changelog_page
+	return CHANGELOG_ADDRESS
+}
+
+@(private)
+version_address :: proc(arena: ^memory.Arena, m: Meta, version: string) -> string {
+	page := changelog_address(m)
+	anchor := ""
+	if m.version_anchor != nil {
+		anchor = m.version_anchor(arena, version)
+	} else {
+		anchor = cat2(arena, "v", version)
+	}
+	return cat4(arena, m.url, page, "#", anchor)
+}
+
+// Extracts `YYYY-MM-DD` from `" - YYYY-MM-DD..."`.
+heading_date :: proc "contextless" (rest: string) -> string {
+	if !strings.has_prefix(rest, " - ") || len(rest) < 3 + FEED_DATE_LENGTH do return ""
+	date := rest[3 : 3 + FEED_DATE_LENGTH]
+	for i in 0 ..< FEED_DATE_LENGTH {
+		if i == 4 || i == 7 {
+			if date[i] != '-' do return ""
+		} else {
+			if date[i] < '0' || date[i] > '9' do return ""
+		}
+	}
+	return date
+}
+
+// Parses dated releases from CHANGELOG.md for the Atom feed.
+feed_versions :: proc(arena: ^memory.Arena, text: string) -> []^Feed_Version {
+	out := collections.array_make(arena, ^Feed_Version)
+	r: ^Feed_Version = nil
+	for l in split_lines(arena, text) {
+		version, rest, is_ver := version_heading(l)
+		if is_ver {
+			r = nil
+			date := heading_date(rest)
+			if len(date) > 0 {
+				fv, ok := memory.arena_allocate(arena, Feed_Version)
+				if !ok do break
+				fv.version = version
+				fv.date = date
+				fv.lines = collections.array_make(arena, string)
+				r = fv
+				_ = collections.array_append(&out, r)
+			}
+			continue
+		}
+		_, after, bracketed := bracket(l)
+		if strings.has_prefix(l, "## ") || (bracketed && strings.has_prefix(after, ":")) {
+			r = nil
+			continue
+		}
+		if r != nil {
+			_ = collections.array_append(&r.lines, l)
+		}
+	}
+	return collections.array_slice(&out)
+}
+
+@(private)
+list_item_end :: proc "contextless" (s: string, at: int) -> int {
+	if !strings.has_prefix(s[at:], "<li>") do return -1
+	body := at + 4
+	close := strings.index_string(s[body:], "</li>")
+	if close < 0 || has_line_end(s[body : body + close]) do return -1
+	return body + close + 5
+}
+
+// Renders a feed entry's lines to compact HTML (`<h3>`, `<ul><li>...</li></ul>`, `<p>`).
+feed_body :: proc(arena: ^memory.Arena, lines: []string) -> string {
+	flat := strings.builder_make(arena)
+	item := ""
+	has_item := false
+
+	for raw in lines {
+		l := js_trim(raw)
+		name, is_sec := section_line(l)
+		if is_sec {
+			if has_item {
+				_ = strings.builder_append_string(&flat, "<li>")
+				_ = strings.builder_append_string(&flat, inline(arena, item))
+				_ = strings.builder_append_string(&flat, "</li>")
+				has_item = false
+			}
+			_ = strings.builder_append_string(&flat, "<h3>")
+			_ = strings.builder_append_string(&flat, esc(arena, name))
+			_ = strings.builder_append_string(&flat, "</h3>")
+		} else if strings.has_prefix(l, "- ") && !has_line_end(l) {
+			if has_item {
+				_ = strings.builder_append_string(&flat, "<li>")
+				_ = strings.builder_append_string(&flat, inline(arena, item))
+				_ = strings.builder_append_string(&flat, "</li>")
+			}
+			item = l[2:]
+			has_item = true
+		} else if len(l) == 0 {
+			if has_item {
+				_ = strings.builder_append_string(&flat, "<li>")
+				_ = strings.builder_append_string(&flat, inline(arena, item))
+				_ = strings.builder_append_string(&flat, "</li>")
+				has_item = false
+			}
+		} else if has_item {
+			item = cat3(arena, item, " ", l)
+		} else {
+			_ = strings.builder_append_string(&flat, "<p>")
+			_ = strings.builder_append_string(&flat, inline(arena, l))
+			_ = strings.builder_append_string(&flat, "</p>")
+		}
+	}
+	if has_item {
+		_ = strings.builder_append_string(&flat, "<li>")
+		_ = strings.builder_append_string(&flat, inline(arena, item))
+		_ = strings.builder_append_string(&flat, "</li>")
+	}
+
+	s := strings.builder_to_string(&flat)
+	b := strings.builder_make(arena)
+	i := 0
+	for i < len(s) {
+		end := list_item_end(s, i)
+		if end < 0 {
+			_ = strings.builder_append_byte(&b, s[i])
+			i += 1
+			continue
+		}
+		for {
+			nxt := list_item_end(s, end)
+			if nxt < 0 do break
+			end = nxt
+		}
+		_ = strings.builder_append_string(&b, "<ul>")
+		_ = strings.builder_append_string(&b, s[i:end])
+		_ = strings.builder_append_string(&b, "</ul>")
+		i = end
+	}
+	return strings.builder_to_string(&b)
+}
+
+// Builds Atom 1.0 `feed.xml`.
+feed_xml :: proc(arena: ^memory.Arena, m: Meta, rs: []^Feed_Version) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n  <id>")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, "</id>\n  <title>")
+	_ = strings.builder_append_string(&b, esc(arena, m.name))
+	_ = strings.builder_append_string(&b, ": releases</title>\n  <subtitle>")
+	_ = strings.builder_append_string(&b, esc(arena, m.tagline))
+	_ = strings.builder_append_string(&b, "</subtitle>\n  <link rel=\"self\" type=\"application/atom+xml\" href=\"")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, FEED_FILE)
+	_ = strings.builder_append_string(&b, "\"/>\n  <link rel=\"alternate\" type=\"text/html\" href=\"")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, "\"/>\n  <icon>")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, m.logo)
+	_ = strings.builder_append_string(&b, "</icon>\n  <author><name>")
+	_ = strings.builder_append_string(&b, esc(arena, m.author))
+	_ = strings.builder_append_string(&b, "</name><uri>")
+	_ = strings.builder_append_string(&b, esc(arena, m.author_url))
+	_ = strings.builder_append_string(&b, "</uri></author>\n  <updated>")
+	if len(rs) > 0 do _ = strings.builder_append_string(&b, rs[0].date)
+	_ = strings.builder_append_string(&b, "T00:00:00Z</updated>\n")
+	for r, i in rs {
+		if i > 0 do _ = strings.builder_append_byte(&b, '\n')
+		addr := version_address(arena, m, r.version)
+		_ = strings.builder_append_string(&b, "  <entry>\n    <id>")
+		_ = strings.builder_append_string(&b, addr)
+		_ = strings.builder_append_string(&b, "</id>\n    <title>")
+		_ = strings.builder_append_string(&b, esc(arena, m.name))
+		_ = strings.builder_append_byte(&b, ' ')
+		_ = strings.builder_append_string(&b, esc(arena, r.version))
+		_ = strings.builder_append_string(&b, "</title>\n    <link rel=\"alternate\" type=\"text/html\" href=\"")
+		_ = strings.builder_append_string(&b, addr)
+		_ = strings.builder_append_string(&b, "\"/>\n    <updated>")
+		_ = strings.builder_append_string(&b, r.date)
+		_ = strings.builder_append_string(&b, "T00:00:00Z</updated>\n    <content type=\"html\">")
+		_ = strings.builder_append_string(&b, esc(arena, feed_body(arena, collections.array_slice(&r.lines))))
+		_ = strings.builder_append_string(&b, "</content>\n  </entry>")
+	}
+	_ = strings.builder_append_string(&b, "\n</feed>\n")
+	return strings.builder_to_string(&b)
+}
+
+@(private)
+json_quote :: proc(arena: ^memory.Arena, s: string) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_byte(&b, '"')
+	for c in transmute([]u8)s {
+		switch c {
+		case '"':  _ = strings.builder_append_string(&b, "\\\"")
+		case '\\': _ = strings.builder_append_string(&b, "\\\\")
+		case '\n': _ = strings.builder_append_string(&b, "\\n")
+		case '\r': _ = strings.builder_append_string(&b, "\\r")
+		case '\t': _ = strings.builder_append_string(&b, "\\t")
+		case '\b': _ = strings.builder_append_string(&b, "\\b")
+		case '\f': _ = strings.builder_append_string(&b, "\\f")
+		case:
+			if c < 0x20 {
+				_ = strings.builder_append_string(&b, "\\u")
+				_ = strings.builder_append_hex(&b, u64(c), false, 4)
+			} else {
+				_ = strings.builder_append_byte(&b, c)
+			}
+		}
+	}
+	_ = strings.builder_append_byte(&b, '"')
+	return strings.builder_to_string(&b)
+}
+
+// Builds Schema.org JSON-LD for the home page.
+structured_data :: proc(arena: ^memory.Arena, m: Meta) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "{\n  \"@context\": \"https://schema.org\",\n  \"@type\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.ld_type))
+	_ = strings.builder_append_string(&b, ",\n  \"name\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.name))
+	_ = strings.builder_append_string(&b, ",\n  \"description\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.tagline))
+	_ = strings.builder_append_string(&b, ",\n  \"url\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.url))
+	_ = strings.builder_append_string(&b, ",\n  \"image\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, cat2(arena, m.url, m.card)))
+	for f in m.ld_fields {
+		_ = strings.builder_append_string(&b, ",\n  ")
+		_ = strings.builder_append_string(&b, json_quote(arena, f.key))
+		_ = strings.builder_append_string(&b, ": ")
+		_ = strings.builder_append_string(&b, json_quote(arena, f.value))
+	}
+	_ = strings.builder_append_string(&b, ",\n  \"author\": {\n    \"@type\": \"Person\",\n    \"name\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.author))
+	_ = strings.builder_append_string(&b, ",\n    \"url\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.author_url))
+	_ = strings.builder_append_string(&b, "\n  },\n  \"publisher\": {\n    \"@type\": \"Organization\",\n    \"name\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.publisher))
+	_ = strings.builder_append_string(&b, ",\n    \"url\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.author_url))
+	_ = strings.builder_append_string(&b, "\n  }\n}")
+	return strings.builder_to_string(&b)
+}
+
+// Builds `site.webmanifest`.
+web_manifest :: proc(arena: ^memory.Arena, m: Meta, logo_size: string) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "{\n  \"name\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.name))
+	_ = strings.builder_append_string(&b, ",\n  \"short_name\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.name))
+	_ = strings.builder_append_string(&b, ",\n  \"description\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.tagline))
+	_ = strings.builder_append_string(&b, ",\n  \"lang\": \"en\",\n  \"start_url\": \"./\",\n  \"scope\": \"./\",\n  \"display\": \"browser\",\n  \"background_color\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.theme))
+	_ = strings.builder_append_string(&b, ",\n  \"theme_color\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.theme))
+	_ = strings.builder_append_string(&b, ",\n  \"icons\": [\n    {\n      \"src\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, m.logo))
+	_ = strings.builder_append_string(&b, ",\n      \"sizes\": ")
+	_ = strings.builder_append_string(&b, json_quote(arena, logo_size))
+	_ = strings.builder_append_string(&b, ",\n      \"type\": \"image/png\"\n    }\n  ]\n}\n")
+	return strings.builder_to_string(&b)
+}
+
+// Generates canonical, scrollbar CSS, Open Graph, Twitter, and JSON-LD head tags.
+page_tags :: proc(arena: ^memory.Arena, m: Meta, html: string, address: string, home: bool, card: [2]int) -> string {
+	title := esc(arena, m.name)
+	if at, end, ok := title_span(html); ok {
+		title = html[at + 7 : end - 8]
+	}
+	description, described := quoted_value(html, "<meta name=\"description\" content=\"", "")
+	if !described do description = esc(arena, m.tagline)
+	alt := esc(arena, cat3(arena, m.name, ": ", m.tagline))
+	image := cat2(arena, m.url, m.card)
+
+	b := strings.builder_make(arena)
+	if !strings.contains(html, "rel=\"canonical\"") {
+		_ = strings.builder_append_string(&b, "<link rel=\"canonical\" href=\"")
+		_ = strings.builder_append_string(&b, address)
+		_ = strings.builder_append_string(&b, "\">\n")
+	}
+	if !strings.contains(html, "::-webkit-scrollbar-thumb:vertical") {
+		_ = strings.builder_append_string(&b, SCROLLBAR_CSS)
+		_ = strings.builder_append_byte(&b, '\n')
+	}
+	_ = strings.builder_append_string(&b, "<meta name=\"author\" content=\"")
+	_ = strings.builder_append_string(&b, esc(arena, m.author))
+	_ = strings.builder_append_string(&b, "\">\n<meta name=\"theme-color\" content=\"")
+	_ = strings.builder_append_string(&b, m.theme)
+	_ = strings.builder_append_string(&b, "\">\n<link rel=\"alternate\" type=\"application/atom+xml\" title=\"")
+	_ = strings.builder_append_string(&b, esc(arena, m.name))
+	_ = strings.builder_append_string(&b, ": releases\" href=\"")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, FEED_FILE)
+	_ = strings.builder_append_string(&b, "\">\n<link rel=\"apple-touch-icon\" href=\"")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, m.logo)
+	_ = strings.builder_append_string(&b, "\">\n<link rel=\"manifest\" href=\"")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, "site.webmanifest\">\n<meta property=\"og:type\" content=\"")
+	if home {
+		_ = strings.builder_append_string(&b, "website")
+	} else {
+		_ = strings.builder_append_string(&b, "article")
+	}
+	_ = strings.builder_append_string(&b, "\">\n<meta property=\"og:site_name\" content=\"")
+	_ = strings.builder_append_string(&b, esc(arena, m.name))
+	_ = strings.builder_append_string(&b, "\">\n<meta property=\"og:locale\" content=\"en_US\">\n<meta property=\"og:title\" content=\"")
+	_ = strings.builder_append_string(&b, title)
+	_ = strings.builder_append_string(&b, "\">\n<meta property=\"og:description\" content=\"")
+	_ = strings.builder_append_string(&b, description)
+	_ = strings.builder_append_string(&b, "\">\n<meta property=\"og:url\" content=\"")
+	_ = strings.builder_append_string(&b, address)
+	_ = strings.builder_append_string(&b, "\">\n<meta property=\"og:image\" content=\"")
+	_ = strings.builder_append_string(&b, image)
+	_ = strings.builder_append_string(&b, "\">\n<meta property=\"og:image:secure_url\" content=\"")
+	_ = strings.builder_append_string(&b, image)
+	_ = strings.builder_append_string(&b, "\">\n<meta property=\"og:image:type\" content=\"image/png\">\n<meta property=\"og:image:width\" content=\"")
+	_ = strings.builder_append_int(&b, i64(card[0]))
+	_ = strings.builder_append_string(&b, "\">\n<meta property=\"og:image:height\" content=\"")
+	_ = strings.builder_append_int(&b, i64(card[1]))
+	_ = strings.builder_append_string(&b, "\">\n<meta property=\"og:image:alt\" content=\"")
+	_ = strings.builder_append_string(&b, alt)
+	_ = strings.builder_append_string(&b, "\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"twitter:title\" content=\"")
+	_ = strings.builder_append_string(&b, title)
+	_ = strings.builder_append_string(&b, "\">\n<meta name=\"twitter:description\" content=\"")
+	_ = strings.builder_append_string(&b, description)
+	_ = strings.builder_append_string(&b, "\">\n<meta name=\"twitter:image\" content=\"")
+	_ = strings.builder_append_string(&b, image)
+	_ = strings.builder_append_string(&b, "\">\n<meta name=\"twitter:image:alt\" content=\"")
+	_ = strings.builder_append_string(&b, alt)
+	_ = strings.builder_append_string(&b, "\">")
+	if home {
+		_ = strings.builder_append_string(&b, "\n<script type=\"application/ld+json\">\n")
+		_ = strings.builder_append_string(&b, structured_data(arena, m))
+		_ = strings.builder_append_string(&b, "\n</script>")
+	}
+	return strings.builder_to_string(&b)
+}
+
+// Reports whether `html` is a redirect or marked `noindex`.
+not_a_page :: proc(arena: ^memory.Arena, html: string) -> bool {
+	lower := ascii_lower(arena, html)
+	return strings.contains(lower, "<meta name=\"robots\" content=\"noindex") || strings.contains(lower, "http-equiv=\"refresh\"")
+}
+
+// Returns the canonical URL for a site-relative HTML page path.
+page_address :: proc(arena: ^memory.Arena, m: Meta, page: string) -> string {
+	if page == HOME_PAGE do return m.url
+	suffix := cat2(arena, "/", HOME_PAGE)
+	if strings.has_suffix(page, suffix) {
+		return cat2(arena, m.url, page[:len(page) - len(HOME_PAGE)])
+	}
+	return cat2(arena, m.url, page)
+}
+
+// Builds `sitemap.xml` with sorted URLs.
+sitemap_xml :: proc(arena: ^memory.Arena, listed: []string) -> string {
+	cloned, ok := memory.arena_allocate_slice(arena, string, len(listed))
+	if !ok do return ""
+	for i in 0 ..< len(listed) do cloned[i] = listed[i]
+	sort.sort_slice(cloned, str_less)
+
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+	for a, i in cloned {
+		if i > 0 do _ = strings.builder_append_byte(&b, '\n')
+		_ = strings.builder_append_string(&b, "  <url><loc>")
+		_ = strings.builder_append_string(&b, a)
+		_ = strings.builder_append_string(&b, "</loc></url>")
+	}
+	_ = strings.builder_append_string(&b, "\n</urlset>\n")
+	return strings.builder_to_string(&b)
+}
+
+// Builds `llms.txt`.
+llms_txt :: proc(arena: ^memory.Arena, m: Meta) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "# ")
+	_ = strings.builder_append_string(&b, m.name)
+	_ = strings.builder_append_string(&b, "\n\n> ")
+	_ = strings.builder_append_string(&b, m.tagline)
+	_ = strings.builder_append_string(&b, "\n\n## Pages\n\n- [")
+	_ = strings.builder_append_string(&b, m.name)
+	_ = strings.builder_append_string(&b, "](")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, "): the home page.\n- [Changelog](")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, changelog_address(m))
+	_ = strings.builder_append_string(&b, "): every version.\n")
+	if m.has_shop {
+		pricing := shop_link(0)
+		_ = strings.builder_append_string(&b, "- [")
+		_ = strings.builder_append_string(&b, pricing.label)
+		_ = strings.builder_append_string(&b, "](")
+		_ = strings.builder_append_string(&b, m.url)
+		_ = strings.builder_append_string(&b, pricing.href)
+		_ = strings.builder_append_string(&b, "): the license, its price and its terms.\n")
+	}
+	_ = strings.builder_append_string(&b, "- [Releases feed](")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, FEED_FILE)
+	_ = strings.builder_append_string(&b, "): new versions, in Atom.\n- [Source](")
+	_ = strings.builder_append_string(&b, m.repository)
+	_ = strings.builder_append_string(&b, "): the repository.\n")
+	return strings.builder_to_string(&b)
+}
+
+// Builds default `404.html`.
+not_found_html :: proc(arena: ^memory.Arena, m: Meta) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"robots\" content=\"noindex\">\n<meta name=\"color-scheme\" content=\"dark\">\n<title>Not found · ")
+	_ = strings.builder_append_string(&b, esc(arena, m.name))
+	_ = strings.builder_append_string(&b, "</title>\n<link rel=\"icon\" href=\"")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, m.logo)
+	_ = strings.builder_append_string(&b, "\">\n<style>\nhtml { background: ")
+	_ = strings.builder_append_string(&b, m.theme)
+	_ = strings.builder_append_string(&b, "; color: #e6e6e6; font: 18px/1.5 system-ui, sans-serif; }\nbody { margin: 18vh auto 0; padding: 0 24px; max-width: 34rem; }\nimg { display: block; width: 72px; height: 72px; }\nh1 { margin: 20px 0 8px; font-size: 2.2rem; }\na { color: ")
+	_ = strings.builder_append_string(&b, m.accent)
+	_ = strings.builder_append_string(&b, "; }\n</style>\n</head>\n<body>\n<img src=\"")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, m.logo)
+	_ = strings.builder_append_string(&b, "\" alt=\"\">\n<h1>Not found</h1>\n<p>This page does not exist. <a href=\"")
+	_ = strings.builder_append_string(&b, m.url)
+	_ = strings.builder_append_string(&b, "\">")
+	_ = strings.builder_append_string(&b, esc(arena, m.name))
+	_ = strings.builder_append_string(&b, "</a></p>\n</body>\n</html>\n")
+	return strings.builder_to_string(&b)
+}
+
+robots_txt :: proc(arena: ^memory.Arena, m: Meta) -> string {
+	return cat3(arena, "User-agent: *\nAllow: /\n\nSitemap: ", m.url, "sitemap.xml\n")
+}
+
+// Parses width and height from a PNG file header (big-endian u32 at offsets 16 and 20).
+png_dimensions_bytes :: proc "contextless" (data: []u8) -> (size: [2]int, ok: bool) {
+	if len(data) < PNG_HEIGHT_AT + 4 do return {}, false
+	if data[0] != 0x89 || data[1] != 'P' || data[2] != 'N' || data[3] != 'G' do return {}, false
+	w := (u32(data[16]) << 24) | (u32(data[17]) << 16) | (u32(data[18]) << 8) | u32(data[19])
+	h := (u32(data[20]) << 24) | (u32(data[21]) << 16) | (u32(data[22]) << 8) | u32(data[23])
+	return [2]int{int(w), int(h)}, true
+}
+
+png_dimensions :: proc(arena: ^memory.Arena, file_path: string) -> (size: [2]int, ok: bool) {
+	data, read_ok := os.read_entire_file(arena, file_path)
+	if !read_ok do return {}, false
+	return png_dimensions_bytes(data)
+}
+
+png_size :: proc(arena: ^memory.Arena, file_path: string) -> (size: string, ok: bool) {
+	d, d_ok := png_dimensions(arena, file_path)
+	if !d_ok do return "", false
+	return cat3(arena, int_to_string(arena, d[0]), "x", int_to_string(arena, d[1])), true
+}
+
+@(private)
+collect_html_files :: proc(arena: ^memory.Arena, dir: string, prefix: string, out: ^collections.Dynamic_Array(string)) -> bool {
+	entries, ok := os.list_directory(arena, dir)
+	if !ok do return false
+	for e in entries {
+		rel := e.name
+		if len(prefix) > 0 do rel = cat3(arena, prefix, "/", e.name)
+		full, _ := path.join(arena, dir, e.name)
+		if e.is_directory {
+			if !collect_html_files(arena, full, rel, out) do return false
+		} else if strings.has_suffix(e.name, ".html") && rel != NOT_LISTED {
+			_ = collections.array_append(out, rel)
+		}
+	}
+	return true
+}
+
+// Lists all `.html` files under `root` except `404.html`, as forward-slash relative paths.
+html_pages :: proc(arena: ^memory.Arena, root: string) -> (pages: []string, ok: bool) {
+	out := collections.array_make(arena, string)
+	if !collect_html_files(arena, root, "", &out) do return nil, false
+	return collections.array_slice(&out), true
+}
+
+// Populates social metadata, feed.xml, sitemap.xml, site.webmanifest, llms.txt, and 404.html in `out`.
+build_meta :: proc(arena: ^memory.Arena, m: Meta, from_dir: string, out_dir: string) -> (pages_count: int, versions_count: int, ok: bool, why: string) {
+	norm_from, _ := path.normalize(arena, from_dir)
+	norm_out, _ := path.normalize(arena, out_dir)
+	if norm_from != norm_out {
+		if !copy_site(arena, from_dir, out_dir) do return 0, 0, false, cat2(arena, "cannot copy site into ", out_dir)
+	}
+
+	card_path, _ := path.join(arena, out_dir, m.card)
+	if !os.path_exists(card_path) {
+		return 0, 0, false, cat3(arena, "no ", m.card, ": draw it first")
+	}
+	card, card_ok := png_dimensions(arena, card_path)
+	if !card_ok do return 0, 0, false, cat2(arena, "invalid PNG: ", card_path)
+
+	pages, found := html_pages(arena, out_dir)
+	if !found do return 0, 0, false, cat2(arena, "cannot list HTML pages in ", out_dir)
+
+	listed := collections.array_make(arena, string)
+	for page in pages {
+		full, _ := path.join(arena, out_dir, page)
+		html, readable := read_utf8(arena, full)
+		if !readable do return 0, 0, false, cat2(arena, "cannot read ", full)
+		head := strings.index_string(html, "</head>")
+		if head < 0 || not_a_page(arena, html) do continue
+		addr := page_address(arena, m, page)
+		tags := page_tags(arena, m, html, addr, page == HOME_PAGE, card)
+		updated := cat4(arena, html[:head], tags, "\n", html[head:])
+		if !write_text(arena, full, updated) do return 0, 0, false, cat2(arena, "cannot write ", full)
+		_ = collections.array_append(&listed, addr)
+	}
+
+	changes, has_changes := read_utf8(arena, m.changes)
+	if !has_changes do return 0, 0, false, cat2(arena, "cannot read ", m.changes)
+	rs := feed_versions(arena, changes)
+	if len(rs) == 0 do return 0, 0, false, cat2(arena, "no version in ", m.changes)
+
+	logo_path, _ := path.join(arena, out_dir, m.logo)
+	logo_size, has_logo := png_size(arena, logo_path)
+	if !has_logo do return 0, 0, false, cat2(arena, "invalid logo PNG: ", logo_path)
+
+	shown_n := FEED_VERSIONS
+	if len(rs) < shown_n do shown_n = len(rs)
+	shown := rs[:shown_n]
+
+	feed_p, _ := path.join(arena, out_dir, FEED_FILE)
+	if !write_text(arena, feed_p, feed_xml(arena, m, shown)) do return 0, 0, false, "cannot write feed.xml"
+	sm_p, _ := path.join(arena, out_dir, "sitemap.xml")
+	if !write_text(arena, sm_p, sitemap_xml(arena, collections.array_slice(&listed))) do return 0, 0, false, "cannot write sitemap.xml"
+	wm_p, _ := path.join(arena, out_dir, "site.webmanifest")
+	if !write_text(arena, wm_p, web_manifest(arena, m, logo_size)) do return 0, 0, false, "cannot write site.webmanifest"
+	llms_p, _ := path.join(arena, out_dir, "llms.txt")
+	if !write_text(arena, llms_p, llms_txt(arena, m)) do return 0, 0, false, "cannot write llms.txt"
+	nf_p, _ := path.join(arena, out_dir, NOT_LISTED)
+	if !os.path_exists(nf_p) {
+		if !write_text(arena, nf_p, not_found_html(arena, m)) do return 0, 0, false, "cannot write 404.html"
+	}
+	if m.root_domain {
+		rob_p, _ := path.join(arena, out_dir, "robots.txt")
+		if !write_text(arena, rob_p, robots_txt(arena, m)) do return 0, 0, false, "cannot write robots.txt"
+		if len(m.ico) > 0 && os.path_exists(m.ico) {
+			ico_p, _ := path.join(arena, out_dir, "favicon.ico")
+			if !os.copy_file(arena, m.ico, ico_p) do return 0, 0, false, "cannot copy favicon.ico"
+		}
+	}
+	return listed.count, shown_n, true, ""
+}

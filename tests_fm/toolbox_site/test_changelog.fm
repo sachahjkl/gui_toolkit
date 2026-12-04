@@ -1,0 +1,223 @@
+module test_changelog
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:changelog"
+import "gt:toolbox"
+
+@(private)
+make_temp_dir :: proc(arena: ^memory.Arena, tag: string) -> (dir_path: string, ok: bool) {
+	ns := os.monotonic_nanoseconds()
+	fargs := [2]format.Value{format.value(tag), format.value(ns)}
+	p, f_ok := format.format_arena(arena, "/tmp/gt_fm_cl_{}_{}", fargs[:])
+	if !f_ok do return "", false
+	if !os.make_directory(p) do return "", false
+	return p, true
+}
+
+// run: test_fragment_names_and_slugs() == 1
+test_fragment_names_and_slugs :: proc() -> int {
+	backing: [65536]u8
+	arena := memory.arena_make(backing[:])
+
+	if !changelog.name_is_good("20261204-095133-add-site-port.md") do return 10
+	if changelog.name_is_good("20261204-095133-Add-Caps.md") do return 11
+	if changelog.name_is_good("20261204-095133--double.md") do return 12
+	if changelog.name_is_good("20261204-095133-trailing-.md") do return 13
+	if changelog.name_is_good("20261204-095133-bad.txt") do return 14
+	if changelog.name_is_good("2026120-095133-short.md") do return 15
+
+	if changelog.canonical_type("added") != "Added" do return 16
+	if changelog.canonical_type("  FIXED ") != "Fixed" do return 17
+	if changelog.canonical_type("Security") != "Security" do return 18
+	if changelog.canonical_type("Bogus") != "" do return 19
+
+	if changelog.slug(&arena, "**Fast Site Builder**: generates HTML.") != "fast-site-builder" do return 20
+	if changelog.slug(&arena, "!!! ???") != "change" do return 21
+	long_slug := changelog.slug(&arena, "one two three four five six seven eight nine ten eleven twelve thirteen")
+	if len(long_slug) > changelog.SLUG_MAX do return 22
+	if strings.has_suffix(long_slug, "-") do return 23
+
+	// Stamp formatting from known Unix epoch (2026-11-15 14:07:09 UTC = 1794751629).
+	if changelog.stamp_of_unix(&arena, 1794751629) != "2026-11-15 14:07" do return 24
+	if changelog.fragment_stamp_of_unix(&arena, 1794751629) != "20261115-140709" do return 25
+
+	return 1
+}
+
+// run: test_fragment_parsing() == 1
+test_fragment_parsing :: proc() -> int {
+	backing: [65536]u8
+	arena := memory.arena_make(backing[:])
+
+	good := changelog.parse_fragment_text(
+		&arena,
+		"20261204-100000-pure-formula.md",
+		"changelog.d/20261204-100000-pure-formula.md",
+		"type: Added\n\n**Pure Formula tooling**: builds with zero Odin.\n  - Supports check and site.\n",
+	)
+	if len(good.problems) != 0 do return 10
+	if good.kind != "Added" do return 11
+	if len(good.lines) != 2 do return 12
+
+	bad_empty := changelog.parse_fragment_text(&arena, "20261204-100000-empty.md", "p", "   \n")
+	if len(bad_empty.problems) == 0 do return 13
+
+	bad_type := changelog.parse_fragment_text(&arena, "20261204-100000-bad.md", "p", "type: Magic\n\n**Text**\n")
+	if len(bad_type.problems) == 0 do return 14
+
+	bad_blank := changelog.parse_fragment_text(&arena, "20261204-100000-blank.md", "p", "type: Fixed\n\n**One**\n\nSecond paragraph.\n")
+	if len(bad_blank.problems) == 0 do return 15
+
+	bad_multi := changelog.parse_fragment_text(&arena, "20261204-100000-multi.md", "p", "type: Fixed\n\n**One**\n- **Two**\n")
+	if len(bad_multi.problems) == 0 do return 16
+
+	bad_head := changelog.parse_fragment_text(&arena, "20261204-100000-head.md", "p", "type: Fixed\n\n### Heading\n")
+	if len(bad_head.problems) == 0 do return 17
+
+	return 1
+}
+
+// run: test_roadmap_validation() == 1
+test_roadmap_validation :: proc() -> int {
+	backing: [65536]u8
+	arena := memory.arena_make(backing[:])
+
+	good := "# Roadmap\n\n## Now\n\n- **Pure Formula port.** Everything compiles without Odin.\n  Indented continuation line.\n\n## Next\n\n- **Site builder.** Static pages.\n\n## Later\n\n## Maybe\n\n- **Optional idea.** Undecided.\n"
+	errs := changelog.roadmap_errors(&arena, good)
+	if len(errs) != 0 do return 10
+
+	// Rejects front matter.
+	fm := "---\ntitle: Roadmap\n---\n# Roadmap\n## Now\n## Next\n## Later\n"
+	if len(changelog.roadmap_errors(&arena, fm)) == 0 do return 11
+
+	// Rejects ISO date.
+	dated := "# Roadmap\n\n## Now\n\n- **Ship by 2026-12-31.** Has a date.\n\n## Next\n\n## Later\n"
+	if len(changelog.roadmap_errors(&arena, dated)) == 0 do return 12
+
+	// Rejects missing Later section.
+	missing := "# Roadmap\n\n## Now\n\n## Next\n"
+	if len(changelog.roadmap_errors(&arena, missing)) == 0 do return 13
+
+	// Rejects wrong section order.
+	wrong_order := "# Roadmap\n\n## Next\n\n## Now\n\n## Later\n"
+	if len(changelog.roadmap_errors(&arena, wrong_order)) == 0 do return 14
+
+	// Rejects entry without bold summary.
+	no_bold := "# Roadmap\n\n## Now\n\n- Plain bullet without bold.\n\n## Next\n\n## Later\n"
+	if len(changelog.roadmap_errors(&arena, no_bold)) == 0 do return 15
+
+	return 1
+}
+
+// run: test_semver_and_badge() == 1
+test_semver_and_badge :: proc() -> int {
+	backing: [65536]u8
+	arena := memory.arena_make(backing[:])
+
+	if !changelog.version_is_good("0.381.0") do return 10
+	if !changelog.version_is_good("1.2.3-rc.1") do return 11
+	if changelog.version_is_good("1.2") do return 12
+	if changelog.version_is_good("a.b.c") do return 13
+
+	if !changelog.semver_newer("0.381.0", "0.381.1") do return 14
+	if !changelog.semver_newer("0.381.9", "0.382.0") do return 15
+	if changelog.semver_newer("1.0.0", "0.99.99") do return 16
+
+	p, ok1 := changelog.semver_bump(&arena, "0.381.0", "patch")
+	if !ok1 || p != "0.381.1" do return 17
+	m, ok2 := changelog.semver_bump(&arena, "0.381.4", "minor")
+	if !ok2 || m != "0.382.0" do return 18
+	mj, ok3 := changelog.semver_bump(&arena, "0.381.4", "major")
+	if !ok3 || mj != "1.0.0" do return 19
+	ex, ok4 := changelog.semver_bump(&arena, "0.381.4", "0.390.0")
+	if !ok4 || ex != "0.390.0" do return 20
+	_, ok5 := changelog.semver_bump(&arena, "0.381.4", "0.381.4")
+	if ok5 do return 21
+
+	readme := "<img src=\"https://img.shields.io/badge/version-0.1.0-6f9cf0\" alt=\"version 0.1.0\">"
+	badged := changelog.with_badge(&arena, readme, "0.2.0-rc1")
+	if !strings.contains(badged, "badge/version-0.2.0--rc1-6f9cf0") do return 22
+	if !strings.contains(badged, "alt=\"version 0.2.0-rc1\"") do return 23
+
+	return 1
+}
+
+@(private)
+test_ver_get :: proc(arena: ^memory.Arena, root: string, user: rawptr) -> string {
+	_ = user
+	vf, _ := path.join(arena, root, "version.fm")
+	data, ok := os.read_entire_file(arena, vf)
+	if !ok do return ""
+	return toolbox.version_of(transmute(string)data, "VERSION :: ")
+}
+
+@(private)
+test_ver_set :: proc(arena: ^memory.Arena, root: string, ver: string, user: rawptr) -> bool {
+	_ = user
+	vf, _ := path.join(arena, root, "version.fm")
+	data, ok := os.read_entire_file(arena, vf)
+	if !ok do return false
+	updated, sok := toolbox.version_set(arena, transmute(string)data, "VERSION :: ", ver)
+	if !sok do return false
+	return os.write_entire_file(vf, transmute([]u8)updated)
+}
+
+// run: test_changelog_e2e_assemble_and_check() == 1
+test_changelog_e2e_assemble_and_check :: proc() -> int {
+	backing: [262144]u8
+	arena := memory.arena_make(backing[:])
+
+	root, ok_root := make_temp_dir(&arena, "e2e")
+	if !ok_root do return 10
+	defer _ = os.remove_tree(root)
+
+	cl_p, _ := path.join(&arena, root, "CHANGELOG.md")
+	rm_p, _ := path.join(&arena, root, "ROADMAP.md")
+	vf_p, _ := path.join(&arena, root, "version.fm")
+
+	cl_init := "# Changelog\n\n## [0.1.0] - 2026-11-01 10:00\n\n### Added\n- **Initial**: first release.\n\n[0.1.0]: https://github.com/o/r/releases/tag/v0.1.0\n"
+	rm_init := "# Roadmap\n\n## Now\n\n- **One.** Active.\n\n## Next\n\n## Later\n"
+	vf_init := "module v\nVERSION :: \"0.1.0\"\n"
+
+	if !os.write_entire_file(cl_p, transmute([]u8)cl_init) do return 11
+	if !os.write_entire_file(rm_p, transmute([]u8)rm_init) do return 12
+	if !os.write_entire_file(vf_p, transmute([]u8)vf_init) do return 13
+
+	opts := changelog.Project_Options{
+		root        = root,
+		link        = "https://github.com/o/r/releases/tag/v%s",
+		version     = test_ver_get,
+		set_version = test_ver_set,
+	}
+
+	fpath, why := changelog.new_fragment(&arena, root, "Added", "new-widget", "**New widget**: fast rendering.", 1794751629)
+	if len(why) > 0 || !os.path_exists(fpath) do return 14
+
+	chk1 := changelog.check(&arena, opts)
+	if len(chk1.errors) != 0 || chk1.fragments != 1 do return 15
+
+	prev, prev_errs := changelog.preview(&arena, root)
+	if len(prev_errs) != 0 || !strings.contains(prev, "### Added") || !strings.contains(prev, "**New widget**") do return 16
+
+	// Assemble into 0.2.0.
+	count, asm_errs := changelog.assemble(&arena, opts, "0.2.0", "2026-12-04 11:00")
+	if len(asm_errs) != 0 || count != 1 do return 17
+
+	// Fragment must have been deleted and version updated.
+	if os.path_exists(fpath) do return 18
+	if test_ver_get(&arena, root, nil) != "0.2.0" do return 19
+
+	// Release consistency check must pass.
+	chk2 := changelog.check(&arena, opts, "0.2.0")
+	if len(chk2.errors) != 0 || chk2.fragments != 0 do return 20
+
+	// Section extraction must match assembled body.
+	sec, sec_ok := changelog.section(&arena, root, "0.2.0")
+	if !sec_ok || !strings.contains(sec, "**New widget**") do return 21
+
+	return 1
+}

@@ -1,0 +1,954 @@
+module site
+
+// Documentation static site generator (`build_docs`): converts `docs/*.md` and
+// `docs/_nav.txt` into `<out>/docs/<name>/index.html`, `docs.css`, `search.js`,
+// and `search-index.json`, with collapsible groups, breadcrumbs, prev/next
+// navigation, "On this page" TOC, and relative URL rewriting.
+
+import "formula:collections"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:sort"
+import "formula:strings"
+
+DOCS_ROOT       :: "/docs/"
+DOCS_NAV        :: "_nav.txt"
+DOCS_SITE       :: "site"
+SEARCH_TEXT_MAX :: 1400
+
+Docs_Css :: struct {
+	note:  string,
+	bar:   int,
+	theme: string,
+	extra: string,
+}
+
+Search_Doc :: struct {
+	url:     string,
+	title:   string,
+	section: string,
+	text:    string,
+}
+
+Writer :: struct {
+	tool:     string,
+	check:    bool,
+	problems: int,
+	written:  int,
+}
+
+Doc_Page :: struct {
+	rel:     string,
+	out_rel: string,
+	title:   string,
+	section: string,
+	source:  string,
+	made:    bool,
+}
+
+Nav_Item :: struct {
+	rel:      string,
+	title:    string,
+	children: collections.Dynamic_Array(^Nav_Item),
+}
+
+Nav :: struct {
+	roots:  collections.Dynamic_Array(^Nav_Item),
+	by_rel: collections.Hash_Map(string, ^Nav_Item),
+	order:  collections.Dynamic_Array(string),
+}
+
+Docs :: struct {
+	source:     string,
+	out:        string,
+	name:       string,
+	site_url:   string,
+	repository: string,
+	branch:     string,
+	note:       string,
+	head:       string,
+	header:     string,
+	footer:     proc(arena: ^memory.Arena, d: ^Docs, p: ^Doc_Page) -> string,
+	assets:     []string,
+	css:        Docs_Css,
+	moved:      bool,
+	user:       rawptr,
+	writer:     Writer,
+
+	nav:        ^Nav,
+	pages:      []Doc_Page,
+	by_rel:     collections.Hash_Map(string, ^Doc_Page),
+	search:     collections.Dynamic_Array(Search_Doc),
+}
+
+// --- Path & link utilities --------------------------------------------------
+
+path_dir :: proc "contextless" (p: string) -> string {
+	i := strings.last_index_byte(p, '/')
+	if i < 0 do return ""
+	return p[:i]
+}
+
+// Normalizes `a/./b` -> `a/b`, `a/b/../c` -> `a/c`; preserves leading `..`.
+path_normalize :: proc(arena: ^memory.Arena, p: string) -> string {
+	parts, ok := strings.split_byte(arena, p, '/')
+	if !ok do return p
+	out := collections.array_make(arena, string)
+	for part in parts {
+		if len(part) == 0 || part == "." {
+			continue
+		} else if part == ".." {
+			if out.count > 0 && out.data[out.count - 1] != ".." {
+				_, _ = collections.array_pop(&out)
+			} else {
+				_ = collections.array_append(&out, "..")
+			}
+		} else {
+			_ = collections.array_append(&out, part)
+		}
+	}
+	b := strings.builder_make(arena)
+	for item, i in collections.array_slice(&out) {
+		if i > 0 do _ = strings.builder_append_byte(&b, '/')
+		_ = strings.builder_append_string(&b, item)
+	}
+	return strings.builder_to_string(&b)
+}
+
+@(private)
+join_slash :: proc(arena: ^memory.Arena, a: string, b: string) -> string {
+	if len(a) == 0 do return b
+	if len(b) == 0 do return a
+	if a[len(a) - 1] == '/' do return cat2(arena, a, b)
+	return cat3(arena, a, "/", b)
+}
+
+has_scheme :: proc "contextless" (href: string) -> bool {
+	colon := strings.index_byte(href, ':')
+	if colon <= 0 do return false
+	prefix := href[:colon]
+	for ch in transmute([]u8)prefix {
+		if ch == '/' || ch == '?' || ch == '#' do return false
+	}
+	return true
+}
+
+root_of :: proc(arena: ^memory.Arena, href: string, dir: string) -> string {
+	if len(href) == 0 || strings.has_prefix(href, "#") || strings.has_prefix(href, "/") || has_scheme(href) {
+		return href
+	}
+	target := href
+	frag := ""
+	h := strings.index_byte(href, '#')
+	if h >= 0 {
+		target = href[:h]
+		frag = href[h:]
+	}
+	p := path_normalize(arena, join_slash(arena, dir, target))
+	is_folder := target == "." || target == ".." || strings.has_suffix(target, "/") || strings.has_suffix(target, "/..")
+	if is_folder && len(p) > 0 do p = cat2(arena, p, "/")
+	return cat3(arena, "/", p, frag)
+}
+
+// Rewrites relative `href="..."` and `src="..."` in `html` from `dir` to root-absolute.
+rooted :: proc(arena: ^memory.Arena, html: string, dir: string) -> string {
+	b := strings.builder_make(arena)
+	i := 0
+	for i < len(html) {
+		matched_attr := ""
+		if strings.has_prefix(html[i:], " href=\"") {
+			matched_attr = " href=\""
+		} else if strings.has_prefix(html[i:], " src=\"") {
+			matched_attr = " src=\""
+		}
+		if len(matched_attr) > 0 {
+			v0 := i + len(matched_attr)
+			v1 := strings.index_byte(html[v0:], '"')
+			if v1 < 0 do break
+			_ = strings.builder_append_string(&b, html[i:v0])
+			_ = strings.builder_append_string(&b, root_of(arena, html[v0 : v0 + v1], dir))
+			i = v0 + v1
+			continue
+		}
+		_ = strings.builder_append_byte(&b, html[i])
+		i += 1
+	}
+	_ = strings.builder_append_string(&b, html[i:])
+	return strings.builder_to_string(&b)
+}
+
+// Converts root-absolute `href="/..."` and `src="/..."` to relative paths from `page` depth.
+site_relative :: proc(arena: ^memory.Arena, html: string, page: string) -> string {
+	root_b := strings.builder_make(arena)
+	for c in transmute([]u8)page {
+		if c == '/' do _ = strings.builder_append_string(&root_b, "../")
+	}
+	prefix := strings.builder_to_string(&root_b)
+	b := strings.builder_make(arena)
+	i := 0
+	for i < len(html) {
+		matched_attr := ""
+		if strings.has_prefix(html[i:], "href=\"/") && !strings.has_prefix(html[i + len("href=\"/"):], "/") {
+			matched_attr = "href=\"/"
+		} else if strings.has_prefix(html[i:], "src=\"/") && !strings.has_prefix(html[i + len("src=\"/"):], "/") {
+			matched_attr = "src=\"/"
+		}
+		if len(matched_attr) > 0 {
+			_ = strings.builder_append_string(&b, matched_attr[:len(matched_attr) - 1])
+			_ = strings.builder_append_string(&b, prefix)
+			if len(prefix) == 0 && strings.has_prefix(html[i + len(matched_attr):], "\"") {
+				_ = strings.builder_append_string(&b, "./")
+			}
+			i += len(matched_attr)
+			continue
+		}
+		_ = strings.builder_append_byte(&b, html[i])
+		i += 1
+	}
+	return strings.builder_to_string(&b)
+}
+
+// Builds a redirect stub page from an old `.html` address to its folder.
+redirect_page :: proc(arena: ^memory.Arena, to: string, canonical: string, note: string) -> string {
+	b := strings.builder_make(arena)
+	if len(note) > 0 {
+		_ = strings.builder_append_string(&b, note)
+		_ = strings.builder_append_byte(&b, '\n')
+	}
+	_ = strings.builder_append_string(&b, "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Moved</title>\n<meta name=\"robots\" content=\"noindex\">\n<link rel=\"canonical\" href=\"")
+	_ = strings.builder_append_string(&b, canonical)
+	_ = strings.builder_append_string(&b, "\">\n<meta http-equiv=\"refresh\" content=\"0; url=")
+	_ = strings.builder_append_string(&b, to)
+	_ = strings.builder_append_string(&b, "\">\n<script>location.replace(\"")
+	_ = strings.builder_append_string(&b, to)
+	_ = strings.builder_append_string(&b, "\" + location.search + location.hash)</script>\n</head>\n<body>\n<p>This page has moved: <a href=\"")
+	_ = strings.builder_append_string(&b, to)
+	_ = strings.builder_append_string(&b, "\">")
+	_ = strings.builder_append_string(&b, canonical)
+	_ = strings.builder_append_string(&b, "</a></p>\n</body>\n</html>\n")
+	return strings.builder_to_string(&b)
+}
+
+docs_out_rel :: proc(arena: ^memory.Arena, rel: string) -> string {
+	base := strings.trim_suffix(rel, ".md")
+	if base == "index" || strings.has_suffix(base, "/index") {
+		return cat2(arena, base, ".html")
+	}
+	return cat2(arena, base, "/index.html")
+}
+
+docs_page_url :: proc(arena: ^memory.Arena, out_rel: string) -> string {
+	return cat2(arena, DOCS_ROOT, strings.trim_suffix(out_rel, "index.html"))
+}
+
+collapse_spaces :: proc(arena: ^memory.Arena, s: string) -> string {
+	b := strings.builder_make(arena)
+	space := false
+	for c in transmute([]u8)s {
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			space = true
+			continue
+		}
+		if space && b.length > 0 do _ = strings.builder_append_byte(&b, ' ')
+		space = false
+		_ = strings.builder_append_byte(&b, c)
+	}
+	return strings.builder_to_string(&b)
+}
+
+// --- Search index & script --------------------------------------------------
+
+@(private)
+write_json_search_text :: proc(b: ^strings.String_Builder, s: string) {
+	_ = strings.builder_append_byte(b, '"')
+	for c in transmute([]u8)s {
+		switch c {
+		case '"':  _ = strings.builder_append_string(b, "\\\"")
+		case '\\': _ = strings.builder_append_string(b, "\\\\")
+		case '\n': _ = strings.builder_append_string(b, "\\n")
+		case '\t': _ = strings.builder_append_byte(b, ' ')
+		case:
+			if c >= 0x20 do _ = strings.builder_append_byte(b, c)
+		}
+	}
+	_ = strings.builder_append_byte(b, '"')
+}
+
+@(private)
+truncate_text :: proc "contextless" (s: string, n: int) -> string {
+	if len(s) <= n do return s
+	cut := n
+	for cut > 0 && (s[cut] & 0xC0) == 0x80 do cut -= 1
+	sp := strings.last_index_byte(s[:cut], ' ')
+	if sp > n - 40 do cut = sp
+	return s[:cut]
+}
+
+search_index_json :: proc(arena: ^memory.Arena, docs: []Search_Doc) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_byte(&b, '[')
+	for d, i in docs {
+		if i > 0 do _ = strings.builder_append_byte(&b, ',')
+		_ = strings.builder_append_string(&b, "{\"u\":")
+		write_json_search_text(&b, d.url)
+		_ = strings.builder_append_string(&b, ",\"t\":")
+		write_json_search_text(&b, d.title)
+		_ = strings.builder_append_string(&b, ",\"s\":")
+		write_json_search_text(&b, d.section)
+		_ = strings.builder_append_string(&b, ",\"b\":")
+		write_json_search_text(&b, truncate_text(d.text, SEARCH_TEXT_MAX))
+		_ = strings.builder_append_byte(&b, '}')
+	}
+	_ = strings.builder_append_string(&b, "]\n")
+	return strings.builder_to_string(&b)
+}
+
+search_js :: proc(arena: ^memory.Arena, index_file: string) -> string {
+	HEAD :: "(function(){\n" +
+		"var box=document.getElementById('doc-search-input');\n" +
+		"var out=document.getElementById('doc-search-results');\n" +
+		"if(!box||!out)return;\n" +
+		"var here=(document.currentScript&&document.currentScript.src)||'';var base=here.slice(0,here.lastIndexOf('/')+1);var site=base.replace(/docs\\/$/,'');\n" +
+		"var idx=null,loading=false;\n" +
+		"function load(cb){if(idx){cb();return;}if(loading)return;loading=true;\n" +
+		"fetch(base+'"
+	TAIL :: "').then(function(r){return r.json();}).then(function(d){idx=d;cb();});}\n" +
+		"function norm(s){return (s||'').toLowerCase();}\n" +
+		"function score(d,terms){var t=norm(d.t),s=norm(d.s),b=norm(d.b),sc=0;\n" +
+		"for(var i=0;i<terms.length;i++){var w=terms[i];if(!w)continue;var hit=0;\n" +
+		"if(t.indexOf(w)>=0){sc+=10;hit=1;}if(s.indexOf(w)>=0){sc+=4;hit=1;}\n" +
+		"var p=b.indexOf(w);if(p>=0){sc+=2;hit=1;}if(!hit)return 0;}return sc;}\n" +
+		"function snippet(b,terms){var t=norm(b),p=-1;\n" +
+		"for(var i=0;i<terms.length;i++){var q=t.indexOf(terms[i]);if(q>=0&&(p<0||q<p))p=q;}\n" +
+		"if(p<0)p=0;var start=Math.max(0,p-40);var s=b.slice(start,start+150);\n" +
+		"return (start>0?'…':'')+s+(start+150<b.length?'…':'');}\n" +
+		"function esc(s){return s.replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}\n" +
+		"function run(){var q=box.value.trim();if(!q){out.hidden=true;out.innerHTML='';return;}\n" +
+		"load(function(){var terms=norm(q).split(/\\s+/);var hits=[];\n" +
+		"for(var i=0;i<idx.length;i++){var sc=score(idx[i],terms);if(sc>0)hits.push([sc,idx[i]]);}\n" +
+		"hits.sort(function(a,b){return b[0]-a[0];});hits=hits.slice(0,8);\n" +
+		"if(!hits.length){out.innerHTML='<p class=\"doc-search-none\">No matches.</p>';out.hidden=false;return;}\n" +
+		"var h='<ul>';for(var i=0;i<hits.length;i++){var d=hits[i][1];\n" +
+		"h+='<li><a href=\"'+site+d.u.replace(/^\\//,'')+'\"><span class=\"r-sec\">'+esc(d.s||'')+'</span><strong>'+esc(d.t)+'</strong>'+ '<span class=\"r-snip\">'+esc(snippet(d.b,terms))+'</span></a></li>';}\n" +
+		"h+='</ul>';out.innerHTML=h;out.hidden=false;});}\n" +
+		"box.addEventListener('input',run);\n" +
+		"box.addEventListener('keydown',function(e){if(e.key==='Escape'){box.value='';out.hidden=true;box.blur();}\n" +
+		"if(e.key==='Enter'){var a=out.querySelector('a');if(a){e.preventDefault();location.href=a.href;}}});\n" +
+		"document.addEventListener('keydown',function(e){if(e.key==='/'&&document.activeElement!==box){\n" +
+		"var tag=(document.activeElement||{}).tagName;if(tag==='INPUT'||tag==='TEXTAREA')return;e.preventDefault();box.focus();}});\n" +
+		"document.addEventListener('click',function(e){if(!out.contains(e.target)&&e.target!==box)out.hidden=true;});\n" +
+		"})();\n"
+	return cat3(arena, HEAD, index_file, TAIL)
+}
+
+// --- Docs CSS ---------------------------------------------------------------
+
+DOCS_CODE_CSS :: "/* code blocks, tables and the skip link */\n" +
+".code { margin: 1.2em 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }\n" +
+".code .file { padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font: 12px var(--mono, monospace); }\n" +
+".code code { padding: 0; border: 0; background: none; color: var(--text); font-size: 1em; overflow-wrap: normal; }\n" +
+".doc-article pre { overflow-x: auto; white-space: pre; overflow-wrap: normal; }\n" +
+".k { color: #c792ea; }\n.s { color: #c3e88d; }\n.c { color: #7f8a93; }\n.f { color: #82aaff; }\n.t { color: #ffcb6b; }\n" +
+".table-box { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }\n" +
+".table-box table { border-collapse: collapse; width: 100%; font-size: 15px; }\n" +
+".table-box th, .table-box td { padding: 9px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }\n" +
+".table-box th { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }\n" +
+".table-box tr:last-child td { border-bottom: 0; }\n" +
+".skip { position: absolute; left: 12px; top: -60px; z-index: 40; padding: 8px 14px; background: var(--accent); color: var(--bg); }\n" +
+".skip:focus { top: 12px; }\n"
+
+docs_css :: proc(arena: ^memory.Arena, c: Docs_Css) -> string {
+	bar_s := int_to_string(arena, c.bar)
+	toc_s := int_to_string(arena, c.bar + 16)
+	ROOT :: ":root { --doc-side: 272px; --doc-toc: 220px; --doc-max: 820px; }\n"
+	BODY :: "body.docs { overflow-x: hidden; }\n" +
+		".doc-shell { display: grid; grid-template-columns: var(--doc-side) minmax(0, 1fr); gap: 0; max-width: 1500px; margin: 0 auto; align-items: start; }\n" +
+		".doc-side { position: sticky; top: {bar}px; align-self: start; height: calc(100vh - {bar}px); overflow-y: auto; border-right: 1px solid var(--line); padding: 22px 18px 60px; background: var(--bg); }\n" +
+		".doc-tree { font-size: 14px; }\n" +
+		".doc-search { margin: 0 0 18px; position: relative; }\n" +
+		".doc-search input { width: 100%; padding: 9px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; }\n" +
+		".doc-search-results { position: absolute; left: 0; right: 0; z-index: 20; margin-top: 6px; max-height: 60vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--line-2); border-radius: 10px; }\n" +
+		".doc-sec { margin-bottom: 20px; }\n" +
+		".doc-sec-title { margin: 0 0 6px; color: var(--soft); font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }\n" +
+		".doc-links { margin: 0; padding: 0; list-style: none; }\n" +
+		".doc-links a { display: block; padding: 5px 10px; border-radius: 6px; color: var(--muted); font-weight: 500; }\n" +
+		".doc-links a.active { color: var(--accent); background: var(--accent-dim); font-weight: 650; }\n" +
+		".doc-nav-toggle { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }\n" +
+		".doc-nav-open { display: none; }\n" +
+		".doc-main { display: grid; grid-template-columns: minmax(0, 1fr) var(--doc-toc); gap: 40px; padding: 34px 40px 80px; align-items: start; }\n" +
+		".doc-article { min-width: 0; max-width: var(--doc-max); }\n" +
+		".doc-crumbs ol { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--soft); }\n" +
+		".doc-seq { display: flex; gap: 14px; margin-top: 48px; padding-top: 22px; border-top: 1px solid var(--line); }\n" +
+		".doc-seq a { flex: 1; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); }\n" +
+		".doc-toc { position: sticky; top: {toc}px; align-self: start; font-size: 13px; }\n" +
+		".doc-toc ul { margin: 0; padding: 0; list-style: none; border-left: 1px solid var(--line); }\n"
+	NARROW :: "@media (max-width: 1180px) { .doc-main { grid-template-columns: minmax(0, 1fr); } .doc-toc { display: none; } }\n" +
+		"@media (max-width: 860px) { .doc-shell { grid-template-columns: minmax(0, 1fr); } .doc-nav-open { display: flex; } .doc-side { display: none; position: static; height: auto; } .doc-nav-toggle:checked ~ .doc-side { display: block; } }\n"
+
+	body := replace_all(arena, BODY, "{bar}", bar_s)
+	body = replace_all(arena, body, "{toc}", toc_s)
+
+	b := strings.builder_make(arena)
+	parts := [6]string{c.note, ROOT, c.theme, body, c.extra, NARROW}
+	for part in parts {
+		if len(part) == 0 do continue
+		if b.length > 0 do _ = strings.builder_append_byte(&b, '\n')
+		_ = strings.builder_append_string(&b, part)
+		if !strings.has_suffix(part, "\n") do _ = strings.builder_append_byte(&b, '\n')
+	}
+	return strings.builder_to_string(&b)
+}
+
+// --- Navigation menu parsing ------------------------------------------------
+
+@(private)
+str_less :: proc(left: string, right: string) -> bool {
+	lb := transmute([]u8)left
+	rb := transmute([]u8)right
+	n := len(lb)
+	if len(rb) < n do n = len(rb)
+	for i in 0 ..< n {
+		if lb[i] != rb[i] do return lb[i] < rb[i]
+	}
+	return len(lb) < len(rb)
+}
+
+@(private)
+new_nav_item :: proc(arena: ^memory.Arena, rel: string, title: string) -> ^Nav_Item {
+	it, _ := memory.arena_allocate(arena, Nav_Item)
+	it.rel = rel
+	it.title = title
+	it.children = collections.array_make(arena, ^Nav_Item)
+	return it
+}
+
+@(private)
+split_nav_entry :: proc "contextless" (body: string) -> (p: string, title: string) {
+	i := 0
+	for i < len(body) && body[i] != ' ' && body[i] != '\t' do i += 1
+	return body[:i], strings.trim_space(body[i:])
+}
+
+@(private)
+collect_nav_order :: proc(nav: ^Nav, item: ^Nav_Item) {
+	if len(item.rel) > 0 do _ = collections.array_append(&nav.order, item.rel)
+	for c in collections.array_slice(&item.children) {
+		collect_nav_order(nav, c)
+	}
+}
+
+@(private)
+contains_rel :: proc(item: ^Nav_Item, rel: string) -> bool {
+	if item.rel == rel do return true
+	for c in collections.array_slice(&item.children) {
+		if contains_rel(c, rel) do return true
+	}
+	return false
+}
+
+@(private)
+section_of :: proc(nav: ^Nav, rel: string) -> string {
+	for sec in collections.array_slice(&nav.roots) {
+		if contains_rel(sec, rel) do return sec.title
+	}
+	return ""
+}
+
+// Parses `_nav.txt` against the discovered doc files `docs`.
+build_nav :: proc(arena: ^memory.Arena, nav_text: string, docs: []string) -> ^Nav {
+	nav, _ := memory.arena_allocate(arena, Nav)
+	nav.roots = collections.array_make(arena, ^Nav_Item)
+	nav.by_rel = collections.map_make(arena, string, ^Nav_Item, collections.hash_string, collections.equal_string)
+	nav.order = collections.array_make(arena, string)
+
+	present := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	used := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	for d in docs do _ = collections.map_set(&present, d, true)
+
+	section: ^Nav_Item = nil
+	for raw in md_lines(arena, nav_text) {
+		line := trim_right_ascii_space(raw)
+		trimmed := strings.trim_space(line)
+		if len(trimmed) == 0 || strings.has_prefix(trimmed, "#") do continue
+		body := trim_left_space(line)
+		if len(body) == len(line) {
+			section = new_nav_item(arena, "", body)
+			_ = collections.array_append(&nav.roots, section)
+			continue
+		}
+		if section == nil do continue
+		p, title := split_nav_entry(body)
+		if strings.has_suffix(p, "/*") {
+			dir := p[:len(p) - 2]
+			prefix := cat2(arena, dir, "/")
+			members := collections.array_make(arena, string)
+			for d in docs {
+				_, already := collections.map_get(&used, d)
+				if strings.has_prefix(d, prefix) && !already {
+					_ = collections.array_append(&members, d)
+				}
+			}
+			ms := collections.array_slice(&members)
+			if len(ms) == 0 do continue
+			sort.sort_slice(ms, str_less)
+			grp_title := title
+			if len(grp_title) == 0 do grp_title = dir
+			group := new_nav_item(arena, "", grp_title)
+			_ = collections.array_append(&section.children, group)
+			lead_doc := ""
+			leads_list := [3]string{"README.md", "_index.md", "index.md"}
+			for ln in leads_list {
+				cand := cat2(arena, prefix, ln)
+				if _, ok_c := collections.map_get(&present, cand); ok_c {
+					lead_doc = cand
+					break
+				}
+			}
+			if len(lead_doc) > 0 {
+				it := new_nav_item(arena, lead_doc, "Overview")
+				_ = collections.array_append(&group.children, it)
+				_ = collections.map_set(&nav.by_rel, lead_doc, it)
+				_ = collections.map_set(&used, lead_doc, true)
+			}
+			for m in ms {
+				if m == lead_doc do continue
+				it := new_nav_item(arena, m, "")
+				_ = collections.array_append(&group.children, it)
+				_ = collections.map_set(&nav.by_rel, m, it)
+				_ = collections.map_set(&used, m, true)
+			}
+		} else {
+			if _, ok_p := collections.map_get(&present, p); ok_p {
+				it := new_nav_item(arena, p, title)
+				_ = collections.array_append(&section.children, it)
+				_ = collections.map_set(&nav.by_rel, p, it)
+				_ = collections.map_set(&used, p, true)
+			}
+		}
+	}
+
+	leftovers := collections.array_make(arena, string)
+	for d in docs {
+		if _, was_used := collections.map_get(&used, d); !was_used {
+			_ = collections.array_append(&leftovers, d)
+		}
+	}
+	ls := collections.array_slice(&leftovers)
+	if len(ls) > 0 {
+		sort.sort_slice(ls, str_less)
+		more := new_nav_item(arena, "", "More")
+		for d in ls {
+			it := new_nav_item(arena, d, "")
+			_ = collections.array_append(&more.children, it)
+			_ = collections.map_set(&nav.by_rel, d, it)
+		}
+		_ = collections.array_append(&nav.roots, more)
+	}
+
+	for sec in collections.array_slice(&nav.roots) {
+		collect_nav_order(nav, sec)
+	}
+	return nav
+}
+
+// --- Docs tree & page rendering ---------------------------------------------
+
+@(private)
+walk_docs_md :: proc(arena: ^memory.Arena, dir: string, prefix: string, out: ^collections.Dynamic_Array(string)) -> bool {
+	entries, ok := os.list_directory(arena, dir)
+	if !ok do return false
+	for e in entries {
+		rel := e.name
+		if len(prefix) > 0 do rel = cat3(arena, prefix, "/", e.name)
+		full, _ := path.join(arena, dir, e.name)
+		if e.is_directory {
+			if strings.has_prefix(e.name, "_") do continue
+			if !walk_docs_md(arena, full, rel, out) do return false
+		} else if strings.has_suffix(e.name, ".md") && !strings.has_prefix(rel, "_") {
+			_ = collections.array_append(out, rel)
+		}
+	}
+	return true
+}
+
+read_docs_tree :: proc(arena: ^memory.Arena, dir: string) -> (docs: []string, ok: bool) {
+	out := collections.array_make(arena, string)
+	if !walk_docs_md(arena, dir, "", &out) do return nil, false
+	result := collections.array_slice(&out)
+	sort.sort_slice(result, str_less)
+	return result, true
+}
+
+@(private)
+Doc_Rewrite :: struct {
+	d:   ^Docs,
+	cur: string,
+}
+
+@(private)
+rewrite_doc_link :: proc(arena: ^memory.Arena, href: string, user: rawptr) -> string {
+	rc := (^Doc_Rewrite)(user)
+	if len(href) == 0 || is_external(href) || strings.has_prefix(href, "#") || strings.has_prefix(href, "/") {
+		return ""
+	}
+	p := href
+	frag := ""
+	h := strings.index_byte(href, '#')
+	if h >= 0 {
+		p = href[:h]
+		frag = href[h:]
+	}
+	normalized := path_normalize(arena, join_slash(arena, path_dir(rc.cur), p))
+	if strings.has_suffix(p, "/") && len(normalized) > 0 {
+		normalized = cat2(arena, normalized, "/")
+	}
+	inside := !strings.has_prefix(normalized, "../")
+	if inside && strings.has_suffix(normalized, ".md") {
+		return cat2(arena, docs_page_url(arena, docs_out_rel(arena, normalized)), frag)
+	}
+	if inside {
+		for a in rc.d.assets {
+			if strings.has_prefix(normalized, a) && len(normalized) > len(a) && normalized[len(a)] == '/' {
+				return cat3(arena, DOCS_ROOT, normalized, frag)
+			}
+		}
+	}
+	site_prefix := "../site/"
+	if strings.has_prefix(normalized, site_prefix) {
+		trimmed := strings.trim_suffix(normalized[len(site_prefix) - 1:], "index.html")
+		return cat2(arena, trimmed, frag)
+	}
+	rel := ""
+	if inside {
+		rel = cat2(arena, "docs/", normalized)
+	} else {
+		rel = normalized[3:]
+	}
+	kind := "/blob/"
+	if strings.has_suffix(rel, "/") do kind = "/tree/"
+	return cat4(arena, rc.d.repository, kind, rc.d.branch, cat3(arena, "/", trim_right_char(rel, '/'), frag))
+}
+
+@(private)
+write_nav_items :: proc(arena: ^memory.Arena, b: ^strings.String_Builder, items: []^Nav_Item, current: string) {
+	_ = strings.builder_append_string(b, "<ul class=\"doc-links\">\n")
+	for it in items {
+		if len(it.rel) == 0 {
+			_ = strings.builder_append_string(b, "<li class=\"doc-group\"><details")
+			if contains_rel(it, current) do _ = strings.builder_append_string(b, " open")
+			_ = strings.builder_append_string(b, "><summary>")
+			write_escaped(b, it.title)
+			_ = strings.builder_append_string(b, "</summary>\n")
+			write_nav_items(arena, b, collections.array_slice(&it.children), current)
+			_ = strings.builder_append_string(b, "</details></li>\n")
+			continue
+		}
+		_ = strings.builder_append_string(b, "<li><a href=\"")
+		_ = strings.builder_append_string(b, docs_page_url(arena, docs_out_rel(arena, it.rel)))
+		_ = strings.builder_append_byte(b, '"')
+		if it.rel == current do _ = strings.builder_append_string(b, " aria-current=\"page\" class=\"active\"")
+		_ = strings.builder_append_byte(b, '>')
+		write_escaped(b, it.title)
+		_ = strings.builder_append_string(b, "</a></li>\n")
+	}
+	_ = strings.builder_append_string(b, "</ul>\n")
+}
+
+@(private)
+docs_description :: proc(arena: ^memory.Arena, d: ^Docs, plain: string, title: string) -> string {
+	t := collapse_spaces(arena, plain)
+	if len(t) == 0 do return cat4(arena, title, " — ", d.name, " documentation.")
+	limit := len(t)
+	if limit > 170 do limit = 170
+	cut := limit
+	for i in 0 ..< limit {
+		if t[i] == '.' && i + 1 < len(t) && t[i + 1] == ' ' {
+			cut = i + 1
+			break
+		}
+	}
+	return t[:cut]
+}
+
+// Renders one full documentation page (root-absolute links, made relative before writing).
+docs_page_html :: proc(arena: ^memory.Arena, d: ^Docs, p: ^Doc_Page, body: ^Markdown) -> string {
+	b := strings.builder_make(arena)
+	if len(d.note) > 0 {
+		_ = strings.builder_append_string(&b, d.note)
+		_ = strings.builder_append_byte(&b, '\n')
+	}
+	_ = strings.builder_append_string(&b, "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
+	write_escaped(&b, p.title)
+	_ = strings.builder_append_string(&b, " · ")
+	write_escaped(&b, d.name)
+	_ = strings.builder_append_string(&b, " docs</title>\n<meta name=\"description\" content=\"")
+	write_escaped(&b, docs_description(arena, d, body.plain, p.title), true)
+	_ = strings.builder_append_string(&b, "\">\n")
+	_ = strings.builder_append_string(&b, d.head)
+	_ = strings.builder_append_string(&b, SCROLLBAR_CSS)
+	_ = strings.builder_append_string(&b, "\n</head>\n<body class=\"docs\">\n<a class=\"skip\" href=\"#doc-main\">Skip to content</a>\n")
+	_ = strings.builder_append_string(&b, d.header)
+	_ = strings.builder_append_string(&b, "<div class=\"doc-shell\">\n<input class=\"doc-nav-toggle\" type=\"checkbox\" id=\"doc-nav\">\n<label class=\"doc-nav-open\" for=\"doc-nav\"><span></span><span></span><span></span> Documentation</label>\n<aside class=\"doc-side\" aria-label=\"Documentation sections\">\n<nav class=\"doc-tree\">\n")
+	_ = strings.builder_append_string(&b, "<form class=\"doc-search\" role=\"search\" onsubmit=\"return false\">\n<input id=\"doc-search-input\" type=\"search\" placeholder=\"Search docs… (press /)\" autocomplete=\"off\" aria-label=\"Search documentation\">\n<div id=\"doc-search-results\" class=\"doc-search-results\" hidden></div>\n</form>\n")
+	for sec in collections.array_slice(&d.nav.roots) {
+		_ = strings.builder_append_string(&b, "<div class=\"doc-sec\">\n<p class=\"doc-sec-title\">")
+		write_escaped(&b, sec.title)
+		_ = strings.builder_append_string(&b, "</p>\n")
+		write_nav_items(arena, &b, collections.array_slice(&sec.children), p.rel)
+		_ = strings.builder_append_string(&b, "</div>\n")
+	}
+	_ = strings.builder_append_string(&b, "</nav>\n</aside>\n<main id=\"doc-main\" class=\"doc-main\">\n<article class=\"doc-article\">\n")
+
+	// Breadcrumb.
+	_ = strings.builder_append_string(&b, "<nav class=\"doc-crumbs\" aria-label=\"Breadcrumb\"><ol>\n<li><a href=\"/docs/\">Docs</a></li>\n")
+	if len(p.section) > 0 && p.rel != "index.md" {
+		_ = strings.builder_append_string(&b, "<li>")
+		write_escaped(&b, p.section)
+		_ = strings.builder_append_string(&b, "</li>\n")
+	}
+	_ = strings.builder_append_string(&b, "<li aria-current=\"page\">")
+	write_escaped(&b, p.title)
+	_ = strings.builder_append_string(&b, "</li>\n</ol></nav>\n")
+
+	_ = strings.builder_append_string(&b, body.html)
+
+	// Prev / Next.
+	order := collections.array_slice(&d.nav.order)
+	idx := -1
+	for rel, k in order {
+		if rel == p.rel {
+			idx = k
+			break
+		}
+	}
+	if idx >= 0 {
+		_ = strings.builder_append_string(&b, "<nav class=\"doc-seq\" aria-label=\"Previous and next page\">\n")
+		if idx > 0 {
+			if prev, ok_p := collections.map_get(&d.by_rel, order[idx - 1]); ok_p && prev != nil {
+				_ = strings.builder_append_string(&b, "<a class=\"doc-prev\" href=\"")
+				_ = strings.builder_append_string(&b, docs_page_url(arena, prev.out_rel))
+				_ = strings.builder_append_string(&b, "\"><span>Previous</span><strong>")
+				write_escaped(&b, prev.title)
+				_ = strings.builder_append_string(&b, "</strong></a>\n")
+			}
+		}
+		if idx + 1 < len(order) {
+			if nxt, ok_n := collections.map_get(&d.by_rel, order[idx + 1]); ok_n && nxt != nil {
+				_ = strings.builder_append_string(&b, "<a class=\"doc-next\" href=\"")
+				_ = strings.builder_append_string(&b, docs_page_url(arena, nxt.out_rel))
+				_ = strings.builder_append_string(&b, "\"><span>Next</span><strong>")
+				write_escaped(&b, nxt.title)
+				_ = strings.builder_append_string(&b, "</strong></a>\n")
+			}
+		}
+		_ = strings.builder_append_string(&b, "</nav>\n")
+	}
+
+	// Edit link.
+	if !p.made && len(d.repository) > 0 {
+		_ = strings.builder_append_string(&b, "<p class=\"doc-edit\"><a href=\"")
+		_ = strings.builder_append_string(&b, d.repository)
+		_ = strings.builder_append_string(&b, "/blob/")
+		_ = strings.builder_append_string(&b, d.branch)
+		_ = strings.builder_append_string(&b, "/docs/")
+		_ = strings.builder_append_string(&b, p.rel)
+		_ = strings.builder_append_string(&b, "\" rel=\"noopener\">Edit this page on GitHub</a></p>\n")
+	}
+	_ = strings.builder_append_string(&b, "</article>\n")
+
+	// Table of contents (levels 2 & 3 when >= 2 headings).
+	toc_count := 0
+	for h in body.headings {
+		if h.level == 2 || h.level == 3 do toc_count += 1
+	}
+	if toc_count >= 2 {
+		_ = strings.builder_append_string(&b, "<nav class=\"doc-toc\" aria-label=\"On this page\">\n<p class=\"doc-toc-title\">On this page</p>\n<ul>\n")
+		for h in body.headings {
+			if h.level != 2 && h.level != 3 do continue
+			if h.level == 3 {
+				_ = strings.builder_append_string(&b, "<li class=\"lvl3\"><a href=\"#")
+			} else {
+				_ = strings.builder_append_string(&b, "<li><a href=\"#")
+			}
+			_ = strings.builder_append_string(&b, h.id)
+			_ = strings.builder_append_string(&b, "\">")
+			write_escaped(&b, h.text)
+			_ = strings.builder_append_string(&b, "</a></li>\n")
+		}
+		_ = strings.builder_append_string(&b, "</ul>\n</nav>\n")
+	}
+
+	_ = strings.builder_append_string(&b, "</main>\n</div>\n")
+	if d.footer != nil {
+		_ = strings.builder_append_string(&b, d.footer(arena, d, p))
+	}
+	_ = strings.builder_append_string(&b, "<script src=\"/docs/search.js\" defer></script>\n</body>\n</html>\n")
+	return strings.builder_to_string(&b)
+}
+
+@(private)
+write_generated_file :: proc(arena: ^memory.Arena, w: ^Writer, file_path: string, text: string) {
+	if existing, ok := os.read_entire_file(arena, file_path); ok {
+		if transmute(string)existing == text do return
+	}
+	if w.check {
+		w.problems += 1
+		return
+	}
+	if !write_text(arena, file_path, text) {
+		w.problems += 1
+		return
+	}
+	w.written += 1
+}
+
+@(private)
+docs_listing_md :: proc(arena: ^memory.Arena, nav: ^Nav) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "# Documentation\n")
+	for sec in collections.array_slice(&nav.roots) {
+		_ = strings.builder_append_string(&b, "\n## ")
+		_ = strings.builder_append_string(&b, sec.title)
+		_ = strings.builder_append_string(&b, "\n\n")
+		for c in collections.array_slice(&sec.children) {
+			if len(c.rel) == 0 {
+				_ = strings.builder_append_string(&b, "- ")
+				_ = strings.builder_append_string(&b, c.title)
+				_ = strings.builder_append_byte(&b, '\n')
+				for sub in collections.array_slice(&c.children) {
+					_ = strings.builder_append_string(&b, "  - [")
+					_ = strings.builder_append_string(&b, sub.title)
+					_ = strings.builder_append_string(&b, "](")
+					_ = strings.builder_append_string(&b, sub.rel)
+					_ = strings.builder_append_string(&b, ")\n")
+				}
+			} else {
+				_ = strings.builder_append_string(&b, "- [")
+				_ = strings.builder_append_string(&b, c.title)
+				_ = strings.builder_append_string(&b, "](")
+				_ = strings.builder_append_string(&b, c.rel)
+				_ = strings.builder_append_string(&b, ")\n")
+			}
+		}
+	}
+	return strings.builder_to_string(&b)
+}
+
+@(private)
+title_from_rel :: proc(arena: ^memory.Arena, rel: string) -> string {
+	base := strings.trim_suffix(path.base_name(rel), ".md")
+	spaced := replace_all(arena, base, "-", " ")
+	if len(spaced) == 0 do return rel
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_byte(&b, strings.ascii_upper_byte(spaced[0]))
+	_ = strings.builder_append_string(&b, spaced[1:])
+	return strings.builder_to_string(&b)
+}
+
+// Builds the full documentation site from `d.source` into `d.out`.
+build_docs :: proc(arena: ^memory.Arena, d: ^Docs) -> bool {
+	nav_path, _ := path.join(arena, d.source, DOCS_NAV)
+	nav_bytes, nav_ok := os.read_entire_file(arena, nav_path)
+	if !nav_ok do return false
+	files, files_ok := read_docs_tree(arena, d.source)
+	if !files_ok do return false
+
+	d.nav = build_nav(arena, transmute(string)nav_bytes, files)
+	pages_arr := collections.array_make(arena, Doc_Page)
+	has_index := false
+	for rel in files {
+		if rel == "index.md" do has_index = true
+		full, _ := path.join(arena, d.source, rel)
+		data, r_ok := os.read_entire_file(arena, full)
+		if !r_ok do return false
+		_ = collections.array_append(&pages_arr, Doc_Page{
+			rel     = rel,
+			out_rel = docs_out_rel(arena, rel),
+			section = section_of(d.nav, rel),
+			source  = transmute(string)data,
+		})
+	}
+	pages := collections.array_slice(&pages_arr)
+	for i in 0 ..< len(pages) {
+		item, found := collections.map_get(&d.nav.by_rel, pages[i].rel)
+		pages[i].title = markdown_title(arena, pages[i].source)
+		if len(pages[i].title) == 0 {
+			if found && item != nil && len(item.title) > 0 {
+				pages[i].title = item.title
+			} else {
+				pages[i].title = title_from_rel(arena, pages[i].rel)
+			}
+		}
+		if found && item != nil && len(item.title) == 0 {
+			item.title = pages[i].title
+		}
+	}
+	if !has_index {
+		_ = collections.array_append(&pages_arr, Doc_Page{
+			rel     = "index.md",
+			out_rel = "index.html",
+			title   = "Documentation",
+			source  = docs_listing_md(arena, d.nav),
+			made    = true,
+		})
+		pages = collections.array_slice(&pages_arr)
+	}
+	d.pages = pages
+	d.by_rel = collections.map_make(arena, string, ^Doc_Page, collections.hash_string, collections.equal_string)
+	for i in 0 ..< len(d.pages) {
+		_ = collections.map_set(&d.by_rel, d.pages[i].rel, &d.pages[i])
+	}
+	d.search = collections.array_make(arena, Search_Doc)
+
+	for i in 0 ..< len(d.pages) {
+		p := &d.pages[i]
+		rc := Doc_Rewrite{d = d, cur = p.rel}
+		ctx := Markdown_Context{
+			link = rewrite_doc_link,
+			user = &rc,
+			ids  = collections.map_make(arena, string, int, collections.hash_string, collections.equal_string),
+		}
+		body := render_markdown(arena, p.source, &ctx)
+		if !p.made {
+			_ = collections.array_append(&d.search, Search_Doc{
+				url     = docs_page_url(arena, p.out_rel),
+				title   = p.title,
+				section = p.section,
+				text    = collapse_spaces(arena, body.plain),
+			})
+		}
+		html := docs_page_html(arena, d, p, &body)
+		rel_html := site_relative(arena, html, cat2(arena, "docs/", p.out_rel))
+		out_path, _ := path.join(arena, d.out, p.out_rel)
+		write_generated_file(arena, &d.writer, out_path, rel_html)
+	}
+
+	css_path, _ := path.join(arena, d.out, "docs.css")
+	write_generated_file(arena, &d.writer, css_path, docs_css(arena, d.css))
+	sjs_path, _ := path.join(arena, d.out, "search.js")
+	write_generated_file(arena, &d.writer, sjs_path, search_js(arena, "search-index.json"))
+	sidx_path, _ := path.join(arena, d.out, "search-index.json")
+	write_generated_file(arena, &d.writer, sidx_path, search_index_json(arena, collections.array_slice(&d.search)))
+
+	for a in d.assets {
+		src_a, _ := path.join(arena, d.source, a)
+		dst_a, _ := path.join(arena, d.out, a)
+		if os.is_directory(src_a) {
+			_ = copy_site(arena, src_a, dst_a)
+		}
+	}
+
+	if d.moved {
+		for p in d.pages {
+			old := cat2(arena, strings.trim_suffix(p.rel, ".md"), ".html")
+			if old == p.out_rel do continue
+			slash := strings.last_index_byte(p.rel, '/')
+			name := p.rel[slash + 1 : len(p.rel) - 3]
+			canonical := cat2(arena, d.site_url, docs_page_url(arena, p.out_rel)[1:])
+			old_path, _ := path.join(arena, d.out, old)
+			write_generated_file(arena, &d.writer, old_path, redirect_page(arena, cat2(arena, name, "/"), canonical, d.note))
+		}
+	}
+	return d.writer.problems == 0
+}

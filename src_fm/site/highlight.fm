@@ -1,0 +1,111 @@
+module site
+
+// Build-time syntax highlighting for fenced code blocks using `gt:syntax`.
+// Maps token kinds to CSS classes `.k` (keyword), `.s` (string), `.c` (comment),
+// `.f` (function/directive), and `.t` (type/number).
+
+import "formula:strings"
+import "gt:syntax"
+
+@(private)
+token_css_class :: proc "contextless" (kind: syntax.Token_Kind) -> string {
+	switch kind {
+	case .Keyword:   return "k"
+	case .String:    return "s"
+	case .Comment:   return "c"
+	case .Function:  return "f"
+	case .Directive: return "f"
+	case .Type:      return "t"
+	case .Number:    return "t"
+	case .Key:       return "f"
+	case .Heading:   return "k"
+	case .Emphasis:  return "s"
+	case .Plain, .Operator, .Punctuation:
+		return ""
+	}
+	return ""
+}
+
+@(private)
+language_label :: proc "contextless" (lang: syntax.Language, raw_lang: string) -> string {
+	switch lang {
+	case .Formula:  return "Formula"
+	case .Odin:     return "Odin"
+	case .C:        return "C"
+	case .Markdown: return "Markdown"
+	case .Json:     return "JSON"
+	case .Lex:      return "Lex"
+	case .Shell:    return "Shell"
+	case .Plain:    return raw_lang
+	}
+	return raw_lang
+}
+
+// Writes a `<div class="code">...<pre><code>...</code></pre></div>\n` block.
+write_code_block :: proc(b: ^strings.String_Builder, code: string, lang: string) {
+	language := syntax.language_from_name(lang)
+	label := language_label(language, lang)
+	_ = strings.builder_append_string(b, "<div class=\"code\">")
+	if len(lang) > 0 {
+		_ = strings.builder_append_string(b, "<div class=\"file\">")
+		write_escaped(b, label)
+		_ = strings.builder_append_string(b, "</div>")
+	}
+	_ = strings.builder_append_string(b, "<pre><code>")
+	src := code
+	for len(src) > 0 && src[len(src) - 1] == '\n' {
+		src = src[:len(src) - 1]
+	}
+	if language != .Plain {
+		highlight_code(b, src, language)
+	} else {
+		write_escaped(b, src)
+	}
+	_ = strings.builder_append_string(b, "</code></pre></div>\n")
+}
+
+// Tokenizes `src` line-by-line via `gt:syntax` and writes HTML span tags.
+highlight_code :: proc(b: ^strings.String_Builder, src: string, lang: syntax.Language) {
+	state: syntax.Line_State
+	spans_buf: [512]syntax.Span
+	pos := 0
+	for pos <= len(src) {
+		line_end := pos
+		for line_end < len(src) && src[line_end] != '\n' {
+			line_end += 1
+		}
+		line := src[pos:line_end]
+		count := syntax.tokenize_line(lang, line, &state, spans_buf[:])
+		at := 0
+		for si in 0 ..< count {
+			sp := spans_buf[si]
+			sp_start := int(sp.start)
+			sp_end := int(sp.start + sp.length)
+			if sp_start < at do sp_start = at
+			if sp_end > len(line) do sp_end = len(line)
+			if sp_start > at {
+				write_escaped(b, line[at:sp_start])
+			}
+			cls := token_css_class(sp.kind)
+			if len(cls) > 0 {
+				_ = strings.builder_append_string(b, "<span class=\"")
+				_ = strings.builder_append_string(b, cls)
+				_ = strings.builder_append_string(b, "\">")
+				write_escaped(b, line[sp_start:sp_end])
+				_ = strings.builder_append_string(b, "</span>")
+			} else {
+				write_escaped(b, line[sp_start:sp_end])
+			}
+			at = sp_end
+		}
+		if at < len(line) {
+			write_escaped(b, line[at:])
+		}
+		if line_end < len(src) {
+			_ = strings.builder_append_byte(b, '\n')
+			pos = line_end + 1
+		} else {
+			break
+		}
+	}
+}

@@ -1,0 +1,387 @@
+module toolbox
+
+// Shared CLI dispatch, process execution, SHA-256 hashing, and filesystem
+// helpers for `tk_fm` and all 11 desktop program tools.
+
+import "formula:collections"
+import "formula:crypto"
+import "formula:encoding"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+
+Exit :: enum u8 {
+	Done   = 0,
+	Failed = 1,
+	Usage  = 2,
+}
+
+Command :: struct {
+	name:        string,
+	usage:       string,
+	run:         proc(arena: ^memory.Arena, args: []string) -> Exit,
+	run_with:    proc(arena: ^memory.Arena, args: []string, user: rawptr) -> Exit,
+	user:        rawptr,
+	checked:     bool,
+	flags:       []string, // "name" switch (-name), "name:" value flag (-name:value)
+	positionals: int,      // >= 0: exact count; -1: 0 or 1; -2: any
+}
+
+Run_Options :: struct {
+	dir:   string,
+	env:   []string,
+	echo:  bool,
+}
+
+// --- Standard stream output -------------------------------------------------
+
+write_stdout :: proc(text: string) {
+	_ = os.write_standard_output(text)
+}
+
+write_stderr :: proc(text: string) {
+	_ = os.write_standard_error(text)
+}
+
+write_line_out :: proc(arena: ^memory.Arena, text: string) {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, text)
+	_ = strings.builder_append_byte(&b, '\n')
+	write_stdout(strings.builder_to_string(&b))
+}
+
+write_line_err :: proc(arena: ^memory.Arena, text: string) {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, text)
+	_ = strings.builder_append_byte(&b, '\n')
+	write_stderr(strings.builder_to_string(&b))
+}
+
+// --- Process execution ------------------------------------------------------
+
+// Runs a child command, streaming output directly to parent stdio. Returns true on exit 0.
+run :: proc(arena: ^memory.Arena, command: []string, o: Run_Options = {}) -> bool {
+	if len(command) == 0 do return false
+	if o.echo {
+		mark := memory.arena_mark(arena)
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, "> ")
+		for arg, i in command {
+			if i > 0 do _ = strings.builder_append_byte(&b, ' ')
+			_ = strings.builder_append_string(&b, arg)
+		}
+		_ = strings.builder_append_byte(&b, '\n')
+		write_stdout(strings.builder_to_string(&b))
+		memory.arena_reset(arena, mark)
+	}
+	opts := os.Process_Options{
+		working_directory = o.dir,
+		extra_environment = o.env,
+	}
+	code, ok := os.run_process_with_options(arena, command[0], command[1:], opts)
+	return ok && code == 0
+}
+
+// Runs a child command and captures stdout + stderr into `arena`.
+capture_full :: proc(arena: ^memory.Arena, command: []string, o: Run_Options = {}) -> (stdout_text: string, stderr_text: string, exit_code: int, ok: bool) {
+	if len(command) == 0 do return "", "", -1, false
+	opts := os.Process_Options{
+		working_directory = o.dir,
+		extra_environment = o.env,
+	}
+	res, ran := os.run_process_capture_with_options(arena, command[0], command[1:], opts)
+	if !ran do return "", "", -1, false
+	return transmute(string)res.stdout_bytes, transmute(string)res.stderr_bytes, res.exit_code, true
+}
+
+// Runs a child command and returns captured stdout and exit code (-1 on spawn failure).
+capture :: proc(arena: ^memory.Arena, command: []string, o: Run_Options = {}) -> (out: string, code: int) {
+	stdout_text, stderr_text, exit_code, ok := capture_full(arena, command, o)
+	if !ok do return "", -1
+	if exit_code != 0 && len(stderr_text) > 0 {
+		write_stderr(stderr_text)
+	}
+	return stdout_text, exit_code
+}
+
+// --- SHA-256 hashing --------------------------------------------------------
+
+// Computes lowercase 64-hex SHA-256 digest of `data`.
+sha256_hex :: proc(arena: ^memory.Arena, data: []u8) -> (hex_digest: string, ok: bool) {
+	digest := crypto.sha256_hash_bytes(data)
+	hex_buf: [crypto.SHA256_DIGEST_SIZE * 2]u8
+	written, hex_err := encoding.hex_encode(hex_buf[:], digest[:])
+	if hex_err != .None do return "", false
+	return memory.arena_clone_string(arena, transmute(string)written)
+}
+
+// Computes lowercase 64-hex SHA-256 digest of a file on disk.
+sha256_file :: proc(arena: ^memory.Arena, file_path: string) -> (hex_digest: string, ok: bool) {
+	mark := memory.arena_mark(arena)
+	data, read_ok := os.read_entire_file(arena, file_path)
+	if !read_ok {
+		memory.arena_reset(arena, mark)
+		return "", false
+	}
+	digest := crypto.sha256_hash_bytes(data)
+	memory.arena_reset(arena, mark)
+	hex_buf: [crypto.SHA256_DIGEST_SIZE * 2]u8
+	written, hex_err := encoding.hex_encode(hex_buf[:], digest[:])
+	if hex_err != .None do return "", false
+	return memory.arena_clone_string(arena, transmute(string)written)
+}
+
+// --- Filesystem helpers -----------------------------------------------------
+
+// Writes `text` to `file_path` only when the file does not exist or its bytes differ.
+write_if_changed :: proc(arena: ^memory.Arena, file_path: string, text: string) -> bool {
+	mark := memory.arena_mark(arena)
+	existing, ok := os.read_entire_file(arena, file_path)
+	same := ok && transmute(string)existing == text
+	memory.arena_reset(arena, mark)
+	if same do return true
+	parent := path.parent(file_path)
+	if len(parent) > 0 && parent != "." {
+		_ = os.make_directory_all(parent)
+	}
+	return os.write_entire_file(file_path, transmute([]u8)text)
+}
+
+// Recursively copies all files and directories from `src_dir` into `dst_dir`.
+copy_directory_all :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: string) -> bool {
+	if !os.make_directory_all(dst_dir) && !os.is_directory(dst_dir) do return false
+	entries, ok := os.list_directory(arena, src_dir)
+	if !ok do return false
+	for e in entries {
+		src_child, ok1 := path.join(arena, src_dir, e.name)
+		dst_child, ok2 := path.join(arena, dst_dir, e.name)
+		if !ok1 || !ok2 do return false
+		if e.is_directory {
+			if !copy_directory_all(arena, src_child, dst_child) do return false
+		} else {
+			if !os.copy_file(arena, src_child, dst_child) do return false
+		}
+	}
+	return true
+}
+
+// --- CLI argument parsing & dispatch ----------------------------------------
+
+ended :: proc "contextless" (ok: bool) -> Exit {
+	if ok do return .Done
+	return .Failed
+}
+
+@(private)
+is_flag :: proc "contextless" (a: string) -> bool {
+	return len(a) >= 2 && a[0] == '-'
+}
+
+@(private)
+flag_split :: proc "contextless" (a: string) -> (name: string, value: string, has_value: bool) {
+	rest := a[1:]
+	if len(rest) > 0 && rest[0] == '-' do rest = rest[1:]
+	colon := strings.index_byte(rest, ':')
+	if colon >= 0 do return rest[:colon], rest[colon + 1:], true
+	eq := strings.index_byte(rest, '=')
+	if eq >= 0 do return rest[:eq], rest[eq + 1:], true
+	return rest, "", false
+}
+
+// Rejoins PowerShell-split `-name:` + `value` argument pairs into `-name:value`.
+args_joined :: proc(arena: ^memory.Arena, given: []string) -> []string {
+	out := collections.array_make(arena, string)
+	i := 0
+	for i < len(given) {
+		a := given[i]
+		if len(a) > 2 && a[0] == '-' && a[len(a) - 1] == ':' && i + 1 < len(given) {
+			b := strings.builder_make(arena)
+			_ = strings.builder_append_string(&b, a)
+			_ = strings.builder_append_string(&b, given[i + 1])
+			a = strings.builder_to_string(&b)
+			i += 2
+		} else {
+			i += 1
+		}
+		_ = collections.array_append(&out, a)
+	}
+	return collections.array_slice(&out)
+}
+
+// Returns non-flag positional arguments.
+plain_args :: proc(arena: ^memory.Arena, args: []string) -> []string {
+	out := collections.array_make(arena, string)
+	for a in args {
+		if !is_flag(a) do _ = collections.array_append(&out, a)
+	}
+	return collections.array_slice(&out)
+}
+
+// Reports whether `-name` / `--name` / `-name:value` is present in `args`.
+has_flag :: proc "contextless" (args: []string, name: string) -> bool {
+	for a in args {
+		if !is_flag(a) do continue
+		n, _, _ := flag_split(a)
+		if n == name do return true
+	}
+	return false
+}
+
+// Returns the value of `-name:value` / `--name=value`, or `default_val` if absent.
+flag_value :: proc "contextless" (args: []string, name: string, default_val: string = "") -> string {
+	v := default_val
+	for a in args {
+		if !is_flag(a) do continue
+		n, val, _ := flag_split(a)
+		if n == name do v = val
+	}
+	return v
+}
+
+// Parses an integer flag `-name:N`, returning `default_val` if absent or error message if invalid.
+int_flag :: proc(arena: ^memory.Arena, args: []string, name: string, default_val: int) -> (n: int, why: string) {
+	if !has_flag(args, name) do return default_val, ""
+	raw := flag_value(args, name)
+	v, ok := strings.parse_int(raw)
+	if !ok {
+		fargs := [1]format.Value{format.value(name)}
+		msg, _ := format.format_arena(arena, "-{}: not a whole number", fargs[:])
+		return 0, msg
+	}
+	return int(v), ""
+}
+
+// Finds a command by name.
+command_find :: proc "contextless" (commands: []Command, name: string) -> (c: Command, ok: bool) {
+	for x in commands {
+		if x.name == name do return x, true
+	}
+	return Command{}, false
+}
+
+// Formats aligned help text for a tool's command table.
+tool_usage :: proc(arena: ^memory.Arena, program: string, commands: []Command) -> string {
+	width := 0
+	for c in commands {
+		if len(c.name) > width do width = len(c.name)
+	}
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, program)
+	_ = strings.builder_append_string(&b, " <command> [arguments]\n")
+	for c in commands {
+		_ = strings.builder_append_string(&b, "  ")
+		_ = strings.builder_append_padded_right(&b, c.name, width, ' ')
+		_ = strings.builder_append_string(&b, "  ")
+		_ = strings.builder_append_string(&b, c.usage)
+		_ = strings.builder_append_byte(&b, '\n')
+	}
+	return strings.builder_to_string(&b)
+}
+
+// Validates `args` against a checked command's declared flags and positional count.
+args_check :: proc(arena: ^memory.Arena, c: Command, args: []string) -> string {
+	if !c.checked do return ""
+	plain := 0
+	for arg in args {
+		if !is_flag(arg) {
+			plain += 1
+			continue
+		}
+		name, _, has_val := flag_split(arg)
+		spelled := name
+		if has_val {
+			b := strings.builder_make(arena)
+			_ = strings.builder_append_string(&b, name)
+			_ = strings.builder_append_byte(&b, ':')
+			spelled = strings.builder_to_string(&b)
+		}
+		known := false
+		for f in c.flags {
+			if f == spelled {
+				known = true
+				break
+			}
+		}
+		if !known {
+			fargs := [1]format.Value{format.value(spelled)}
+			msg, _ := format.format_arena(arena, "no flag -{}", fargs[:])
+			return msg
+		}
+	}
+	if c.positionals >= 0 && plain != c.positionals {
+		fargs := [2]format.Value{format.value(c.positionals), format.value(plain)}
+		msg, _ := format.format_arena(arena, "{} plain arguments, not {}", fargs[:])
+		return msg
+	}
+	if c.positionals == -1 && plain > 1 {
+		fargs := [1]format.Value{format.value(plain)}
+		msg, _ := format.format_arena(arena, "one plain argument at most, not {}", fargs[:])
+		return msg
+	}
+	return ""
+}
+
+// Dispatches `args[0]` to the matching command in `commands`.
+dispatch :: proc(arena: ^memory.Arena, program: string, commands: []Command, args: []string) -> Exit {
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		if len(args) == 2 {
+			if c, ok := command_find(commands, args[1]); ok {
+				fargs := [3]format.Value{format.value(program), format.value(c.name), format.value(c.usage)}
+				if line, fok := format.format_arena(arena, "{} {} {}\n", fargs[:]); fok {
+					write_stdout(line)
+				}
+				return .Done
+			}
+		}
+		write_stdout(tool_usage(arena, program, commands))
+		return .Done
+	}
+	c, found := command_find(commands, args[0])
+	if !found {
+		fargs := [2]format.Value{format.value(program), format.value(args[0])}
+		if line, fok := format.format_arena(arena, "{}: no command {}\n", fargs[:]); fok {
+			write_stderr(line)
+		}
+		write_stderr(tool_usage(arena, program, commands))
+		return .Usage
+	}
+	rest := args[1:]
+	why := args_check(arena, c, rest)
+	if len(why) > 0 {
+		fargs := [3]format.Value{format.value(program), format.value(c.name), format.value(why)}
+		if line, fok := format.format_arena(arena, "{} {}: {}\n", fargs[:]); fok {
+			write_stderr(line)
+		}
+		uargs := [3]format.Value{format.value(program), format.value(c.name), format.value(c.usage)}
+		if uline, uok := format.format_arena(arena, "  {} {} {}\n", uargs[:]); uok {
+			write_stderr(uline)
+		}
+		return .Usage
+	}
+	if c.run_with != nil do return c.run_with(arena, rest, c.user)
+	if c.run != nil do return c.run(arena, rest)
+	return .Failed
+}
+
+// Walks upward from `start` until a directory containing `mark` is found.
+project_root :: proc(arena: ^memory.Arena, start: string, mark: string) -> (root: string, found: bool) {
+	dir, ok := path.normalize(arena, start)
+	if !ok do dir = start
+	for {
+		probe, join_ok := path.join(arena, dir, mark)
+		if join_ok && os.path_exists(probe) {
+			return dir, true
+		}
+		parent := path.parent(dir)
+		if len(parent) == 0 || parent == dir || parent == "." {
+			return "", false
+		}
+		dir = parent
+	}
+}

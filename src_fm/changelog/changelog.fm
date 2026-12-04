@@ -1,0 +1,1043 @@
+module changelog
+
+// Keep a Changelog parser, `changelog.d/` fragment validator & assembler,
+// SemVer bumper, README version badge updater, and release notes extractor.
+//
+// Fragment file name: `changelog.d/<yyyyMMdd-HHmmss>-<subject>.md`
+// Fragment format:
+//   type: Added   (Added | Changed | Deprecated | Removed | Fixed | Security)
+//                 (optional blank line)
+//   **Summary**: description of the change (sub-items indented as "  - ").
+
+import "base:intrinsics"
+import "base:target"
+import "formula:collections"
+import "formula:format"
+import "formula:linux"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:sort"
+import "formula:strings"
+import "formula:temporal"
+
+SLUG_MAX         :: 48
+SLUG_CUT_MIN     :: 16
+NAME_STAMP_BYTES :: 16
+BADGE_HEX_BYTES  :: 6
+TYPE_COUNT       :: 6
+
+// Keep a Changelog subsection names in canonical order.
+type_name :: proc "contextless" (index: int) -> string {
+	switch index {
+	case 0: return "Added"
+	case 1: return "Changed"
+	case 2: return "Deprecated"
+	case 3: return "Removed"
+	case 4: return "Fixed"
+	case 5: return "Security"
+	}
+	return ""
+}
+
+// Returns the canonical type name ("added" -> "Added"), or "" if invalid.
+canonical_type :: proc "contextless" (raw: string) -> string {
+	trimmed := strings.trim_space(raw)
+	for i in 0 ..< TYPE_COUNT {
+		name := type_name(i)
+		if strings.ascii_equal_fold(name, trimmed) do return name
+	}
+	return ""
+}
+
+Project_Options :: struct {
+	root:        string, // repository checkout holding CHANGELOG.md and changelog.d/ ("": ".")
+	link:        string, // release tag URL template containing `{}` or `%s` for version ("": none)
+	version:     proc(arena: ^memory.Arena, root: string, user: rawptr) -> string,
+	set_version: proc(arena: ^memory.Arena, root: string, version: string, user: rawptr) -> bool,
+	user:        rawptr,
+}
+
+Fragment :: struct {
+	name:     string,
+	path:     string,
+	kind:     string, // canonical type ("Added", "Fixed", ...)
+	lines:    []string,
+	problems: []string,
+}
+
+Changelog :: struct {
+	nl:             string,
+	lines:          []string,
+	first_release:  int, // index of newest released version heading (-1: none)
+	last_version:   string,
+	unreleased:     int, // index of "## [Unreleased]" (-1: none)
+	unreleased_end: int, // index after [Unreleased] body
+}
+
+Check_Result :: struct {
+	errors:    []string,
+	fragments: int,
+}
+
+@(private)
+is_digit :: proc "contextless" (c: u8) -> bool {
+	return c >= '0' && c <= '9'
+}
+
+@(private)
+trim_right_cr :: proc "contextless" (s: string) -> string {
+	end := len(s)
+	for end > 0 && s[end - 1] == '\r' do end -= 1
+	return s[:end]
+}
+
+@(private)
+trim_right_space :: proc "contextless" (s: string) -> string {
+	end := len(s)
+	for end > 0 && strings.is_ascii_space(s[end - 1]) do end -= 1
+	return s[:end]
+}
+
+@(private)
+split_lines_lf :: proc(arena: ^memory.Arena, text: string) -> (lines: []string, ok: bool) {
+	builder := strings.builder_make(arena)
+	if !strings.builder_reserve(&builder, len(text)) do return nil, false
+	bytes := transmute([]u8)text
+	i := 0
+	for i < len(bytes) {
+		if bytes[i] == '\r' && i + 1 < len(bytes) && bytes[i + 1] == '\n' {
+			if !strings.builder_append_byte(&builder, '\n') do return nil, false
+			i += 2
+		} else {
+			if !strings.builder_append_byte(&builder, bytes[i]) do return nil, false
+			i += 1
+		}
+	}
+	return strings.split_byte(arena, strings.builder_to_string(&builder), '\n')
+}
+
+@(private)
+join_lines :: proc(arena: ^memory.Arena, lines: []string, sep: string) -> (text: string, ok: bool) {
+	builder := strings.builder_make(arena)
+	for line, i in lines {
+		if i > 0 {
+			if !strings.builder_append_string(&builder, sep) do return "", false
+		}
+		if !strings.builder_append_string(&builder, line) do return "", false
+	}
+	return strings.builder_to_string(&builder), true
+}
+
+@(private)
+root_of :: proc "contextless" (root: string) -> string {
+	if len(root) == 0 do return "."
+	return root
+}
+
+// Returns the changelog.d directory path for `root` (defaults to `./changelog.d`).
+fragments_dir :: proc(arena: ^memory.Arena, root: string) -> (dir: string, ok: bool) {
+	return path.join(arena, root_of(root), "changelog.d")
+}
+
+@(private)
+is_link_line :: proc "contextless" (line: string) -> bool {
+	return strings.has_prefix(line, "[") && strings.contains(line, "]: ")
+}
+
+// Validates a fragment filename `<yyyyMMdd-HHmmss>-<subject>.md`.
+name_is_good :: proc "contextless" (name: string) -> bool {
+	if !strings.has_suffix(name, ".md") || len(name) <= NAME_STAMP_BYTES + len(".md") do return false
+	for i in 0 ..< NAME_STAMP_BYTES {
+		c := name[i]
+		if i == 8 || i == 15 {
+			if c != '-' do return false
+		} else if !is_digit(c) {
+			return false
+		}
+	}
+	subject := name[NAME_STAMP_BYTES : len(name) - len(".md")]
+	if len(subject) == 0 do return false
+	if subject[0] == '-' || subject[len(subject) - 1] == '-' || strings.contains(subject, "--") do return false
+	for c in transmute([]u8)subject {
+		if !(c == '-' || is_digit(c) || (c >= 'a' && c <= 'z')) do return false
+	}
+	return true
+}
+
+// Parses and validates a fragment's text without touching the filesystem.
+parse_fragment_text :: proc(arena: ^memory.Arena, name: string, file_path: string, text: string) -> Fragment {
+	f := Fragment{name = name, path = file_path}
+	problems := collections.array_make(arena, string)
+	if !name_is_good(name) {
+		_ = collections.array_append(&problems, "its name is not <yyyyMMdd-HHmmss>-<subject>.md (subject: a-z, 0-9 and -)")
+	}
+	lines, split_ok := split_lines_lf(arena, text)
+	if !split_ok {
+		_ = collections.array_append(&problems, "out of arena memory")
+		f.problems = collections.array_slice(&problems)
+		return f
+	}
+	i := 0
+	for i < len(lines) && strings.trim_space(lines[i]) == "" {
+		i += 1
+	}
+	if i >= len(lines) {
+		_ = collections.array_append(&problems, "it is empty")
+		f.problems = collections.array_slice(&problems)
+		return f
+	}
+	head := strings.trim_space(lines[i])
+	colon := strings.index_byte(head, ':')
+	if colon < 0 || !strings.ascii_equal_fold(strings.trim_space(head[:colon]), "type") {
+		_ = collections.array_append(&problems, "its first line is not 'type: Added|Changed|Deprecated|Removed|Fixed|Security'")
+		f.problems = collections.array_slice(&problems)
+		return f
+	}
+	said := strings.trim_space(head[colon + 1:])
+	f.kind = canonical_type(said)
+	if len(f.kind) == 0 {
+		args := [1]format.Value{format.value(said)}
+		append_formatted(arena, &problems, "unknown type '{}' (Added, Changed, Deprecated, Removed, Fixed or Security)", args[:])
+	}
+
+	body := collections.array_make(arena, string)
+	for j in i + 1 ..< len(lines) {
+		_ = collections.array_append(&body, trim_right_space(lines[j]))
+	}
+	body_slice := collections.array_slice(&body)
+	start := 0
+	for start < len(body_slice) && body_slice[start] == "" {
+		start += 1
+	}
+	end := len(body_slice)
+	for end > start && body_slice[end - 1] == "" {
+		end -= 1
+	}
+	if start >= end {
+		_ = collections.array_append(&problems, "it has a type but no text")
+		f.problems = collections.array_slice(&problems)
+		return f
+	}
+	trimmed_body := body_slice[start:end]
+	trimmed_body[0] = strings.trim_prefix(trimmed_body[0], "- ")
+	if strings.trim_space(trimmed_body[0]) == "" {
+		_ = collections.array_append(&problems, "its text is empty")
+	}
+	for line in trimmed_body {
+		if line == "" {
+			_ = collections.array_append(&problems, "a blank line inside its text (one entry: sub-items are indented \"  - \" lines)")
+			break
+		}
+		if strings.has_prefix(line, "#") {
+			_ = collections.array_append(&problems, "a heading inside its text (the type gives the section)")
+			break
+		}
+		if strings.has_prefix(line, "- ") {
+			_ = collections.array_append(&problems, "several entries in one fragment (one change per fragment; sub-items are indented \"  - \")")
+			break
+		}
+	}
+	f.lines = trimmed_body
+	f.problems = collections.array_slice(&problems)
+	return f
+}
+
+// Reads and validates a single fragment file from disk.
+read_fragment :: proc(arena: ^memory.Arena, name: string, file_path: string) -> Fragment {
+	data, ok := os.read_entire_file(arena, file_path)
+	if !ok {
+		return parse_fragment_text(arena, name, file_path, "")
+	}
+	return parse_fragment_text(arena, name, file_path, transmute(string)data)
+}
+
+@(private)
+fragment_newer :: proc(left: Fragment, right: Fragment) -> bool {
+	return strings_compare(left.name, right.name) > 0
+}
+
+@(private)
+strings_compare :: proc "contextless" (a: string, b: string) -> int {
+	ab := transmute([]u8)a
+	bb := transmute([]u8)b
+	n := len(ab)
+	if len(bb) < n do n = len(bb)
+	for i in 0 ..< n {
+		if ab[i] < bb[i] do return -1
+		if ab[i] > bb[i] do return 1
+	}
+	if len(ab) < len(bb) do return -1
+	if len(ab) > len(bb) do return 1
+	return 0
+}
+
+// Reads every fragment in `<root>/changelog.d/`, newest first.
+read_fragments :: proc(arena: ^memory.Arena, root: string, errors: ^collections.Dynamic_Array(string)) -> []Fragment {
+	dir, dir_ok := fragments_dir(arena, root)
+	if !dir_ok do return nil
+	entries, list_ok := os.list_directory(arena, dir)
+	if !list_ok do return nil
+
+	out := collections.array_make(arena, Fragment)
+	for entry in entries {
+		if entry.is_directory {
+			args := [1]format.Value{format.value(entry.name)}
+			append_formatted(arena, errors, "changelog.d/{}: a folder (fragments are files)", args[:])
+			continue
+		}
+		if entry.name == "README.md" do continue
+		full_path, join_ok := path.join(arena, dir, entry.name)
+		if !join_ok do continue
+		_ = collections.array_append(&out, read_fragment(arena, entry.name, full_path))
+	}
+	result := collections.array_slice(&out)
+	sort.sort_slice(result, fragment_newer)
+	return result
+}
+
+// Extracts the version from `## [x.y.z] - ...`, or "" if not a released heading.
+heading_version :: proc "contextless" (line: string) -> string {
+	if !strings.has_prefix(line, "## [") do return ""
+	rest := line[len("## ["):]
+	end := strings.index_byte(rest, ']')
+	if end <= 0 || !is_digit(rest[0]) do return ""
+	candidate := rest[:end]
+	dots := 0
+	for c in transmute([]u8)candidate {
+		if c == '.' do dots += 1
+	}
+	if dots < 2 do return ""
+	return candidate
+}
+
+// Reports whether `line` is a `## [Unreleased]` heading (case-insensitive).
+is_unreleased :: proc "contextless" (line: string) -> bool {
+	trimmed := strings.trim_space(line)
+	if !strings.has_prefix(trimmed, "## [") do return false
+	rest := trimmed[len("## ["):]
+	end := strings.index_byte(rest, ']')
+	if end <= 0 do return false
+	return strings.ascii_equal_fold(rest[:end], "unreleased")
+}
+
+// Reports whether `v` is a valid `x.y.z` semantic version (optional `-pre` / `+build`).
+version_is_good :: proc "contextless" (v: string) -> bool {
+	end := len(v)
+	for i in 0 ..< len(v) {
+		if v[i] == '-' || v[i] == '+' {
+			end = i
+			break
+		}
+	}
+	core := v[:end]
+	parts := 0
+	part_len := 0
+	for i in 0 ..< len(core) {
+		c := core[i]
+		if c == '.' {
+			if part_len == 0 do return false
+			parts += 1
+			part_len = 0
+		} else if is_digit(c) {
+			part_len += 1
+		} else {
+			return false
+		}
+	}
+	if part_len == 0 do return false
+	return parts == 2
+}
+
+// Parses a strict `x.y.z` semantic version (no leading zeros in multi-digit numbers).
+semver_parse :: proc "contextless" (v: string) -> (nums: [3]int, ok: bool) {
+	cleaned := strings.trim_prefix(strings.trim_space(v), "v")
+	part_idx := 0
+	start := 0
+	for i := 0; i <= len(cleaned); i += 1 {
+		if i == len(cleaned) || cleaned[i] == '.' {
+			if part_idx >= 3 do return {}, false
+			seg := cleaned[start:i]
+			if len(seg) == 0 || (len(seg) > 1 && seg[0] == '0') do return {}, false
+			val, parsed := strings.parse_int(seg)
+			if !parsed || val < 0 do return {}, false
+			nums[part_idx] = int(val)
+			part_idx += 1
+			start = i + 1
+		}
+	}
+	if part_idx != 3 do return {}, false
+	return nums, true
+}
+
+// Reports whether semantic version `b` is strictly newer than `a`.
+semver_newer :: proc "contextless" (a: string, b: string) -> bool {
+	x, ok1 := semver_parse(a)
+	y, ok2 := semver_parse(b)
+	if !(ok1 && ok2) do return false
+	for i in 0 ..< 3 {
+		if y[i] != x[i] do return y[i] > x[i]
+	}
+	return false
+}
+
+// Computes the next version from `current` and `asked` (`patch`, `minor`, `major`, or explicit `x.y.z` > `current`).
+semver_bump :: proc(arena: ^memory.Arena, current: string, asked: string) -> (next: string, ok: bool) {
+	cur, cur_ok := semver_parse(current)
+	if !cur_ok do return "", false
+	req := strings.trim_prefix(strings.trim_space(asked), "v")
+	if req == "patch" {
+		args := [3]format.Value{format.value(cur[0]), format.value(cur[1]), format.value(cur[2] + 1)}
+		return format.format_arena(arena, "{}.{}.{}", args[:])
+	}
+	if req == "minor" {
+		args := [3]format.Value{format.value(cur[0]), format.value(cur[1] + 1), format.value(0)}
+		return format.format_arena(arena, "{}.{}.{}", args[:])
+	}
+	if req == "major" {
+		args := [3]format.Value{format.value(cur[0] + 1), format.value(0), format.value(0)}
+		return format.format_arena(arena, "{}.{}.{}", args[:])
+	}
+	if !semver_newer(current, req) do return "", false
+	return memory.arena_clone_string(arena, req)
+}
+
+// Parses a CHANGELOG.md string into a `Changelog` structure.
+parse_changelog_text :: proc(arena: ^memory.Arena, text: string) -> Changelog {
+	c := Changelog{
+		nl             = "\n",
+		first_release  = -1,
+		unreleased     = -1,
+		unreleased_end = -1,
+	}
+	if strings.contains(text, "\r\n") {
+		c.nl = "\r\n"
+	}
+	lines, ok := split_lines_lf(arena, text)
+	if !ok do return c
+	c.lines = lines
+
+	for line, i in c.lines {
+		if c.unreleased < 0 && is_unreleased(line) {
+			c.unreleased = i
+		}
+		v := heading_version(line)
+		if len(v) > 0 {
+			c.first_release = i
+			c.last_version = v
+			break
+		}
+	}
+	if c.unreleased >= 0 {
+		c.unreleased_end = len(c.lines)
+		for i in c.unreleased + 1 ..< len(c.lines) {
+			if strings.has_prefix(c.lines[i], "## ") || is_link_line(c.lines[i]) {
+				c.unreleased_end = i
+				break
+			}
+		}
+	}
+	return c
+}
+
+// Reads and parses `<root>/CHANGELOG.md`.
+read_changelog :: proc(arena: ^memory.Arena, root: string) -> (c: Changelog, ok: bool) {
+	file_path, join_ok := path.join(arena, root_of(root), "CHANGELOG.md")
+	if !join_ok do return Changelog{nl = "\n", first_release = -1, unreleased = -1}, false
+	data, read_ok := os.read_entire_file(arena, file_path)
+	if !read_ok do return Changelog{nl = "\n", first_release = -1, unreleased = -1}, false
+	return parse_changelog_text(arena, transmute(string)data), true
+}
+
+@(private)
+flush_unreleased_entry :: proc(arena: ^memory.Arena, into: ^collections.Dynamic_Array(Fragment), kind: string, lines: ^collections.Dynamic_Array(string)) {
+	if lines.count == 0 do return
+	for lines.count > 0 && lines.data[lines.count - 1] == "" {
+		_, _ = collections.array_pop(lines)
+	}
+	if lines.count == 0 do return
+	cloned, ok := memory.arena_allocate_slice(arena, string, lines.count)
+	if ok {
+		for idx in 0 ..< lines.count {
+			cloned[idx] = lines.data[idx]
+		}
+		_ = collections.array_append(into, Fragment{kind = kind, lines = cloned})
+	}
+	collections.array_clear(lines)
+}
+
+// Extracts entries from a hand-written `## [Unreleased]` section.
+unreleased_entries :: proc(arena: ^memory.Arena, c: Changelog) -> (entries: []Fragment, problems: []string) {
+	probs := collections.array_make(arena, string)
+	if c.unreleased < 0 do return nil, nil
+	out := collections.array_make(arena, Fragment)
+	kind := ""
+	cur := collections.array_make(arena, string)
+
+	for idx in c.unreleased + 1 ..< c.unreleased_end {
+		line := trim_right_space(c.lines[idx])
+		if strings.has_prefix(line, "### ") {
+			flush_unreleased_entry(arena, &out, kind, &cur)
+			said := strings.trim_space(line[len("### "):])
+			kind = canonical_type(said)
+			if len(kind) == 0 {
+				args := [1]format.Value{format.value(said)}
+				append_formatted(arena, &probs, "CHANGELOG.md: [Unreleased] has a subsection '{}' (Added, Changed, Deprecated, Removed, Fixed or Security)", args[:])
+			}
+		} else if strings.has_prefix(line, "- ") {
+			flush_unreleased_entry(arena, &out, kind, &cur)
+			if len(kind) == 0 && probs.count == 0 {
+				_ = collections.array_append(&probs, "CHANGELOG.md: [Unreleased] has an entry outside a subsection ### Added, ### Fixed...")
+			}
+			_ = collections.array_append(&cur, line[len("- "):])
+		} else if line == "" {
+			if cur.count > 0 {
+				_ = collections.array_append(&cur, line)
+			}
+		} else {
+			if cur.count > 0 {
+				_ = collections.array_append(&cur, line)
+			} else {
+				args := [1]format.Value{format.value(line)}
+				append_formatted(arena, &probs, "CHANGELOG.md: [Unreleased] has text outside an entry: '{}'", args[:])
+			}
+		}
+	}
+	flush_unreleased_entry(arena, &out, kind, &cur)
+	return collections.array_slice(&out), collections.array_slice(&probs)
+}
+
+// Renders fragments grouped by Keep a Changelog subsection order.
+render_body :: proc(arena: ^memory.Arena, frags: []Fragment) -> []string {
+	out := collections.array_make(arena, string)
+	for t_idx in 0 ..< TYPE_COUNT {
+		t := type_name(t_idx)
+		first_of := true
+		for f in frags {
+			if f.kind != t do continue
+			if first_of {
+				if out.count > 0 {
+					_ = collections.array_append(&out, "")
+				}
+				args := [1]format.Value{format.value(t)}
+				append_formatted(arena, &out, "### {}", args[:])
+				first_of = false
+			}
+			for line, li in f.lines {
+				if li == 0 {
+					args := [1]format.Value{format.value(line)}
+					append_formatted(arena, &out, "- {}", args[:])
+				} else {
+					_ = collections.array_append(&out, line)
+				}
+			}
+		}
+	}
+	return collections.array_slice(&out)
+}
+
+// Normalizes whitespace in an entry's first line for duplicate detection.
+entry_key :: proc(arena: ^memory.Arena, first: string) -> string {
+	b := strings.builder_make(arena)
+	in_space := false
+	for ch in transmute([]u8)first {
+		if strings.is_ascii_space(ch) {
+			in_space = true
+		} else {
+			if in_space && b.length > 0 {
+				_ = strings.builder_append_byte(&b, ' ')
+			}
+			in_space = false
+			_ = strings.builder_append_byte(&b, ch)
+		}
+	}
+	return strings.builder_to_string(&b)
+}
+
+// Derives a valid lowercase slug from a fragment subject or entry text.
+slug :: proc(arena: ^memory.Arena, s: string) -> string {
+	text := s
+	a := strings.index_string(text, "**")
+	if a >= 0 {
+		rest := text[a + 2:]
+		b_idx := strings.index_string(rest, "**")
+		if b_idx > 0 {
+			text = rest[:b_idx]
+		}
+	}
+	b := strings.builder_make(arena)
+	dash := true
+	for raw_c in transmute([]u8)text {
+		c := strings.ascii_lower_byte(raw_c)
+		if is_digit(c) || (c >= 'a' && c <= 'z') {
+			_ = strings.builder_append_byte(&b, c)
+			dash = false
+		} else if !dash {
+			_ = strings.builder_append_byte(&b, '-')
+			dash = true
+		}
+	}
+	out := strings.builder_to_string(&b)
+	for len(out) > 0 && out[0] == '-' do out = out[1:]
+	for len(out) > 0 && out[len(out) - 1] == '-' do out = out[:len(out) - 1]
+	if len(out) > SLUG_MAX {
+		cut := strings.last_index_byte(out[:SLUG_MAX + 1], '-')
+		limit := SLUG_MAX
+		if cut > SLUG_CUT_MIN do limit = cut
+		out = out[:limit]
+		for len(out) > 0 && out[len(out) - 1] == '-' do out = out[:len(out) - 1]
+	}
+	if len(out) == 0 do return "change"
+	return out
+}
+
+// Returns current UTC Unix timestamp in seconds (0 if unavailable).
+utc_now_unix :: proc() -> i64 {
+	when target.OS == .Linux {
+		ts: linux.Time_Specification
+		status := i64(intrinsics.syscall(linux.SYS_CLOCK_GETTIME, uintptr(u32(linux.CLOCK_REALTIME)), uintptr(&ts)))
+		if status == 0 do return ts.seconds
+		return 0
+	} else {
+		return 0
+	}
+}
+
+@(private)
+append_digits_2 :: proc(b: ^strings.String_Builder, value: int) {
+	v := value
+	if v < 0 do v = 0
+	_ = strings.builder_append_byte(b, u8('0' + ((v / 10) % 10)))
+	_ = strings.builder_append_byte(b, u8('0' + (v % 10)))
+}
+
+@(private)
+append_digits_4 :: proc(b: ^strings.String_Builder, value: int) {
+	v := value
+	if v < 0 do v = 0
+	_ = strings.builder_append_byte(b, u8('0' + ((v / 1000) % 10)))
+	_ = strings.builder_append_byte(b, u8('0' + ((v / 100) % 10)))
+	_ = strings.builder_append_byte(b, u8('0' + ((v / 10) % 10)))
+	_ = strings.builder_append_byte(b, u8('0' + (v % 10)))
+}
+
+// Formats a Unix timestamp (UTC) as `"yyyy-mm-dd hh:mm"`.
+stamp_of_unix :: proc(arena: ^memory.Arena, unix_seconds: i64) -> string {
+	dt := temporal.plain_date_time_from_instant_utc(temporal.instant_from_unix_seconds(unix_seconds, 0))
+	b := strings.builder_make(arena)
+	append_digits_4(&b, int(dt.date.year))
+	_ = strings.builder_append_byte(&b, '-')
+	append_digits_2(&b, int(dt.date.month))
+	_ = strings.builder_append_byte(&b, '-')
+	append_digits_2(&b, int(dt.date.day))
+	_ = strings.builder_append_byte(&b, ' ')
+	append_digits_2(&b, int(dt.time.hour))
+	_ = strings.builder_append_byte(&b, ':')
+	append_digits_2(&b, int(dt.time.minute))
+	return strings.builder_to_string(&b)
+}
+
+// Formats a Unix timestamp (UTC) as `"yyyyMMdd-HHmmss"`.
+fragment_stamp_of_unix :: proc(arena: ^memory.Arena, unix_seconds: i64) -> string {
+	dt := temporal.plain_date_time_from_instant_utc(temporal.instant_from_unix_seconds(unix_seconds, 0))
+	b := strings.builder_make(arena)
+	append_digits_4(&b, int(dt.date.year))
+	append_digits_2(&b, int(dt.date.month))
+	append_digits_2(&b, int(dt.date.day))
+	_ = strings.builder_append_byte(&b, '-')
+	append_digits_2(&b, int(dt.time.hour))
+	append_digits_2(&b, int(dt.time.minute))
+	append_digits_2(&b, int(dt.time.second))
+	return strings.builder_to_string(&b)
+}
+
+// Writes a new validated fragment under `<root>/changelog.d/`.
+new_fragment :: proc(arena: ^memory.Arena, root: string, kind: string, subject: string, text: string, unix_seconds: i64 = 0) -> (file_path: string, why: string) {
+	t := canonical_type(kind)
+	if len(t) == 0 {
+		args := [1]format.Value{format.value(kind)}
+		msg, _ := format.format_arena(arena, "the type is Added, Changed, Deprecated, Removed, Fixed or Security (got '{}')", args[:])
+		return "", msg
+	}
+	entry := strings.trim_space(text)
+	if len(entry) == 0 do return "", "no text"
+	entry = strings.trim_prefix(entry, "- ")
+
+	now := unix_seconds
+	if now == 0 do now = utc_now_unix()
+	stamp := fragment_stamp_of_unix(arena, now)
+	subj_src := subject
+	if len(subj_src) == 0 do subj_src = text
+	subj := slug(arena, subj_src)
+
+	stem_args := [2]format.Value{format.value(stamp), format.value(subj)}
+	stem, stem_ok := format.format_arena(arena, "{}-{}", stem_args[:])
+	if !stem_ok do return "", "out of arena memory"
+
+	dir, dir_ok := fragments_dir(arena, root)
+	if !dir_ok do return "", "out of arena memory"
+	_ = os.make_directory_all(dir)
+
+	name_args := [1]format.Value{format.value(stem)}
+	name, _ := format.format_arena(arena, "{}.md", name_args[:])
+	candidate, _ := path.join(arena, dir, name)
+	k := 2
+	for os.path_exists(candidate) {
+		k_args := [2]format.Value{format.value(stem), format.value(k)}
+		name, _ = format.format_arena(arena, "{}-{}.md", k_args[:])
+		candidate, _ = path.join(arena, dir, name)
+		k += 1
+	}
+
+	entry_lines, _ := split_lines_lf(arena, entry)
+	body, _ := join_lines(arena, entry_lines, "\n")
+	content_args := [2]format.Value{format.value(t), format.value(body)}
+	content, _ := format.format_arena(arena, "type: {}\n\n{}\n", content_args[:])
+
+	if !os.write_entire_file(candidate, transmute([]u8)content) {
+		return "", "cannot write fragment file"
+	}
+	f := read_fragment(arena, name, candidate)
+	if len(f.problems) > 0 {
+		_ = os.remove_file(candidate)
+		joined, _ := join_lines(arena, f.problems, "; ")
+		err_args := [1]format.Value{format.value(joined)}
+		msg, _ := format.format_arena(arena, "not a fragment: {}", err_args[:])
+		return "", msg
+	}
+	return candidate, ""
+}
+
+// Validates CHANGELOG.md, changelog.d/, ROADMAP.md, and optional source version consistency.
+check :: proc(arena: ^memory.Arena, o: Project_Options, release: string = "") -> Check_Result {
+	errors := collections.array_make(arena, string)
+	root := root_of(o.root)
+	c, _ := read_changelog(arena, root)
+	frags := read_fragments(arena, root, &errors)
+
+	_, hand_problems := unreleased_entries(arena, c)
+	for p in hand_problems {
+		_ = collections.array_append(&errors, p)
+	}
+
+	released := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	for line, i in c.lines {
+		if c.unreleased >= 0 && i >= c.unreleased && i < c.unreleased_end do continue
+		if strings.has_prefix(line, "- ") {
+			key := entry_key(arena, line[2:])
+			_ = collections.map_set(&released, key, true)
+		}
+	}
+
+	seen := collections.map_make(arena, string, string, collections.hash_string, collections.equal_string)
+	for f in frags {
+		for p in f.problems {
+			args := [2]format.Value{format.value(f.name), format.value(p)}
+			append_formatted(arena, &errors, "changelog.d/{}: {}", args[:])
+		}
+		if len(f.lines) == 0 do continue
+		key := entry_key(arena, f.lines[0])
+		if _, already := collections.map_get(&released, key); already {
+			args := [1]format.Value{format.value(f.name)}
+			append_formatted(arena, &errors, "changelog.d/{}: already in a released section of CHANGELOG.md (assembled but not deleted)", args[:])
+		}
+		if other, twice := collections.map_get(&seen, key); twice {
+			args := [2]format.Value{format.value(f.name), format.value(other)}
+			append_formatted(arena, &errors, "changelog.d/{}: the same text as changelog.d/{}", args[:])
+		} else {
+			_ = collections.map_set(&seen, key, f.name)
+		}
+	}
+
+	roadmap_check(arena, root, &errors)
+
+	if o.version != nil {
+		said := o.version(arena, root, o.user)
+		if len(said) == 0 {
+			_ = collections.array_append(&errors, "the version is not found in the sources")
+		} else if len(c.last_version) > 0 && said != c.last_version {
+			args := [2]format.Value{format.value(said), format.value(c.last_version)}
+			append_formatted(arena, &errors, "the sources say version {}, the last released one is {}: the version is written when a version is published, never by a branch", args[:])
+		}
+		if len(release) > 0 && said != release {
+			args := [2]format.Value{format.value(said), format.value(release)}
+			append_formatted(arena, &errors, "the sources say version {}, not {}", args[:])
+		}
+	}
+
+	if len(release) > 0 {
+		if len(frags) > 0 {
+			args := [2]format.Value{format.value(len(frags)), format.value(release)}
+			append_formatted(arena, &errors, "{} fragments are not assembled into {}", args[:])
+		}
+		if c.unreleased >= 0 {
+			args := [1]format.Value{format.value(release)}
+			append_formatted(arena, &errors, "CHANGELOG.md still has an [Unreleased] section, not assembled into {}", args[:])
+		}
+		if c.last_version != release {
+			args := [2]format.Value{format.value(c.last_version), format.value(release)}
+			append_formatted(arena, &errors, "the latest section of CHANGELOG.md is '{}', not {}", args[:])
+		}
+	}
+
+	return Check_Result{
+		errors    = collections.array_slice(&errors),
+		fragments = len(frags),
+	}
+}
+
+@(private)
+pending_changes :: proc(arena: ^memory.Arena, root: string, c: Changelog) -> (changes: []Fragment, errors: []string) {
+	errs := collections.array_make(arena, string)
+	frags := read_fragments(arena, root, &errs)
+	for f in frags {
+		for p in f.problems {
+			args := [2]format.Value{format.value(f.name), format.value(p)}
+			append_formatted(arena, &errs, "changelog.d/{}: {}", args[:])
+		}
+	}
+	hand, problems := unreleased_entries(arena, c)
+	for p in problems {
+		_ = collections.array_append(&errs, p)
+	}
+	all := collections.array_make(arena, Fragment)
+	for f in frags {
+		_ = collections.array_append(&all, f)
+	}
+	for h in hand {
+		_ = collections.array_append(&all, h)
+	}
+	return collections.array_slice(&all), collections.array_slice(&errs)
+}
+
+// Returns the formatted Markdown body of pending changes for the next release.
+preview :: proc(arena: ^memory.Arena, root: string) -> (text: string, errors: []string) {
+	c, _ := read_changelog(arena, root)
+	changes, errs := pending_changes(arena, root, c)
+	body := render_body(arena, changes)
+	if len(body) == 0 do return "", errs
+	joined, _ := join_lines(arena, body, "\n")
+	args := [1]format.Value{format.value(joined)}
+	out, _ := format.format_arena(arena, "{}\n", args[:])
+	return out, errs
+}
+
+@(private)
+format_link_url :: proc(arena: ^memory.Arena, tmpl: string, version: string) -> string {
+	idx := strings.index_string(tmpl, "%s")
+	if idx >= 0 {
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, tmpl[:idx])
+		_ = strings.builder_append_string(&b, version)
+		_ = strings.builder_append_string(&b, tmpl[idx + 2:])
+		return strings.builder_to_string(&b)
+	}
+	idx = strings.index_string(tmpl, "{}")
+	if idx >= 0 {
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, tmpl[:idx])
+		_ = strings.builder_append_string(&b, version)
+		_ = strings.builder_append_string(&b, tmpl[idx + 2:])
+		return strings.builder_to_string(&b)
+	}
+	return tmpl
+}
+
+// Assembles pending fragments and any `[Unreleased]` entries into a new version
+// section in `CHANGELOG.md`, updates version via `o.set_version`, and deletes
+// assembled fragment files.
+assemble :: proc(arena: ^memory.Arena, o: Project_Options, version: string, date: string = "") -> (entries: int, errors: []string) {
+	errs := collections.array_make(arena, string)
+	root := root_of(o.root)
+	c, _ := read_changelog(arena, root)
+	changes, p_errs := pending_changes(arena, root, c)
+	if len(p_errs) > 0 do return 0, p_errs
+
+	if !version_is_good(version) {
+		args := [1]format.Value{format.value(version)}
+		append_formatted(arena, &errs, "the version is x.y.z (got '{}')", args[:])
+		return 0, collections.array_slice(&errs)
+	}
+	for line in c.lines {
+		if heading_version(line) == version {
+			args := [1]format.Value{format.value(version)}
+			append_formatted(arena, &errs, "CHANGELOG.md already has a section {}", args[:])
+			return 0, collections.array_slice(&errs)
+		}
+	}
+	if len(changes) == 0 {
+		_ = collections.array_append(&errs, "nothing to publish: no fragment in changelog.d/")
+		return 0, collections.array_slice(&errs)
+	}
+
+	lines := collections.array_make(arena, string)
+	first_release := -1
+	for line, i in c.lines {
+		if c.unreleased >= 0 && i >= c.unreleased && i < c.unreleased_end do continue
+		if is_link_line(line) {
+			probe_args := [1]format.Value{format.value(line)}
+			probe, _ := format.format_arena(arena, "## {}", probe_args[:])
+			if is_unreleased(probe) do continue
+		}
+		if i == c.first_release {
+			first_release = lines.count
+		}
+		_ = collections.array_append(&lines, line)
+	}
+
+	day := date
+	if len(day) == 0 {
+		day = stamp_of_unix(arena, utc_now_unix())
+	}
+
+	line_slice := collections.array_slice(&lines)
+	at := first_release
+	if at < 0 do at = len(line_slice)
+
+	all := collections.array_make(arena, string)
+	for i in 0 ..< at {
+		_ = collections.array_append(&all, line_slice[i])
+	}
+	if first_release < 0 {
+		for all.count > 0 && all.data[all.count - 1] == "" {
+			_, _ = collections.array_pop(&all)
+		}
+		_ = collections.array_append(&all, "")
+	}
+
+	head_args := [2]format.Value{format.value(version), format.value(day)}
+	append_formatted(arena, &all, "## [{}] - {}", head_args[:])
+	_ = collections.array_append(&all, "")
+	body := render_body(arena, changes)
+	for bl in body {
+		_ = collections.array_append(&all, bl)
+	}
+	_ = collections.array_append(&all, "")
+
+	if first_release >= 0 {
+		for i in at ..< len(line_slice) {
+			_ = collections.array_append(&all, line_slice[i])
+		}
+	} else {
+		_ = collections.array_append(&all, "")
+	}
+
+	if len(o.link) > 0 {
+		url := format_link_url(arena, o.link, version)
+		ref_args := [2]format.Value{format.value(version), format.value(url)}
+		ref, _ := format.format_arena(arena, "[{}]: {}", ref_args[:])
+		all_slice := collections.array_slice(&all)
+		link_at := -1
+		for line, i in all_slice {
+			if is_link_line(line) && len(line) > 1 && is_digit(line[1]) {
+				link_at = i
+				break
+			}
+		}
+		if link_at >= 0 {
+			// Insert `ref` at `link_at`.
+			_ = collections.array_append(&all, "")
+			for j := all.count - 1; j > link_at; j -= 1 {
+				all.data[j] = all.data[j - 1]
+			}
+			all.data[link_at] = ref
+		} else {
+			for all.count > 0 && all.data[all.count - 1] == "" {
+				_, _ = collections.array_pop(&all)
+			}
+			_ = collections.array_append(&all, "")
+			_ = collections.array_append(&all, ref)
+			_ = collections.array_append(&all, "")
+		}
+	}
+
+	final_text, _ := join_lines(arena, collections.array_slice(&all), c.nl)
+	cl_path, _ := path.join(arena, root, "CHANGELOG.md")
+	if !os.write_entire_file(cl_path, transmute([]u8)final_text) {
+		_ = collections.array_append(&errs, "CHANGELOG.md cannot be written")
+		return 0, collections.array_slice(&errs)
+	}
+	if o.set_version != nil && !o.set_version(arena, root, version, o.user) {
+		args := [1]format.Value{format.value(version)}
+		append_formatted(arena, &errs, "the version {} cannot be written in the sources", args[:])
+	}
+	for f in changes {
+		if len(f.path) > 0 {
+			_ = os.remove_file(f.path)
+		}
+	}
+	return len(changes), collections.array_slice(&errs)
+}
+
+// Extracts the body of a released version's section from `CHANGELOG.md`.
+section :: proc(arena: ^memory.Arena, root: string, version: string) -> (body: string, ok: bool) {
+	c, read_ok := read_changelog(arena, root)
+	if !read_ok do return "", false
+	return section_from_changelog(arena, c, version)
+}
+
+// Pure version of `section` operating on a parsed `Changelog`.
+section_from_changelog :: proc(arena: ^memory.Arena, c: Changelog, version: string) -> (body: string, ok: bool) {
+	start := -1
+	for line, i in c.lines {
+		if heading_version(line) == version {
+			start = i
+			break
+		}
+	}
+	if start < 0 do return "", false
+	end := len(c.lines)
+	for i in start + 1 ..< len(c.lines) {
+		if strings.has_prefix(c.lines[i], "## ") || is_link_line(c.lines[i]) {
+			end = i
+			break
+		}
+	}
+	joined, _ := join_lines(arena, c.lines[start + 1 : end], "\n")
+	trimmed := strings.trim_space(joined)
+	args := [1]format.Value{format.value(trimmed)}
+	out, _ := format.format_arena(arena, "{}\n", args[:])
+	return out, true
+}
+
+// Replaces shields.io version badge (`badge/version-<v>-<hex6>` and `alt="version <v>"`) in README text.
+with_badge :: proc(arena: ^memory.Arena, text: string, version: string) -> string {
+	out := text
+	BADGE :: "badge/version-"
+	at := strings.index_string(out, BADGE)
+	if at >= 0 {
+		rest := out[at + len(BADGE):]
+		end := strings.index_byte(rest, '"')
+		if end > BADGE_HEX_BYTES {
+			// Escape '-' as '--' for shields.io.
+			esc_b := strings.builder_make(arena)
+			for c in transmute([]u8)version {
+				if c == '-' {
+					_ = strings.builder_append_string(&esc_b, "--")
+				} else {
+					_ = strings.builder_append_byte(&esc_b, c)
+				}
+			}
+			b := strings.builder_make(arena)
+			_ = strings.builder_append_string(&b, out[:at + len(BADGE)])
+			_ = strings.builder_append_string(&b, strings.builder_to_string(&esc_b))
+			_ = strings.builder_append_string(&b, rest[end - BADGE_HEX_BYTES - 1 : end])
+			_ = strings.builder_append_string(&b, rest[end:])
+			out = strings.builder_to_string(&b)
+		}
+	}
+	ALT :: "alt=\"version "
+	at2 := strings.index_string(out, ALT)
+	if at2 >= 0 {
+		rest := out[at2 + len(ALT):]
+		end := strings.index_byte(rest, '"')
+		if end >= 0 {
+			b := strings.builder_make(arena)
+			_ = strings.builder_append_string(&b, out[:at2 + len(ALT)])
+			_ = strings.builder_append_string(&b, version)
+			_ = strings.builder_append_string(&b, rest[end:])
+			out = strings.builder_to_string(&b)
+		}
+	}
+	return out
+}

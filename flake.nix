@@ -249,14 +249,21 @@
       version = "0.1.0";
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = ./tools/tk_fm;
+        fileset = lib.fileset.unions [
+          ./tools/tk_fm
+          ./src_fm/base
+          ./src_fm/changelog
+          ./src_fm/site
+          ./src_fm/syntax
+          ./src_fm/toolbox
+        ];
       };
       nativeBuildInputs = [formulaPkg pkgs.makeWrapper];
       dontConfigure = true;
       dontFixup = true;
       buildPhase = ''
         runHook preBuild
-        formula --release --out "$TMPDIR/out" build tools/tk_fm/build.fm
+        formula --release --collection gt=src_fm --out "$TMPDIR/out" build tools/tk_fm/build.fm
         runHook postBuild
       '';
       installPhase = ''
