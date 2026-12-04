@@ -242,13 +242,13 @@ test_a11y_full :: proc(arena: ^memory.Arena) -> int {
 	_, ok1 := a11y.builder_node(&b, 1, .Window)
 	if !ok1 do return 63
 	if !a11y.builder_bounds(&b, 0.0, 0.0, 1280.0, 720.0) do return 64
-	root_children := [4]u64{2, 3, 4, 5}
+	root_children := [4]a11y.Node_Id{2, 3, 4, 5}
 	if !a11y.builder_children(&b, root_children[:]) do return 65
 	if !a11y.builder_str(&b, .Label, "Formula Showcase") do return 66
 
 	// Button node (id=2).
-	btn_actions := a11y.action_bit(.Click) | a11y.action_bit(.Focus)
-	_, ok2 := a11y.builder_node(&b, 2, .Button, 0, btn_actions)
+	btn_actions := a11y.Action_Set{.Click, .Focus}
+	_, ok2 := a11y.builder_node(&b, 2, .Button, {}, btn_actions)
 	if !ok2 do return 67
 	if !a11y.builder_bounds(&b, 16.0, 16.0, 140.0, 48.0) do return 68
 	if !a11y.builder_str(&b, .Label, "Save") do return 69
@@ -256,11 +256,11 @@ test_a11y_full :: proc(arena: ^memory.Arena) -> int {
 	if !a11y.builder_str(&b, .Keyboard_Shortcut, "Ctrl+S") do return 71
 
 	// Text_Input node (id=3) containing Text_Run (id=6).
-	inp_actions := a11y.action_bit(.Focus) | a11y.action_bit(.Set_Value) | a11y.action_bit(.Set_Text_Selection)
-	_, ok3 := a11y.builder_node(&b, 3, .Text_Input, 0, inp_actions)
+	inp_actions := a11y.Action_Set{.Focus, .Set_Value, .Set_Text_Selection}
+	_, ok3 := a11y.builder_node(&b, 3, .Text_Input, {}, inp_actions)
 	if !ok3 do return 72
 	if !a11y.builder_bounds(&b, 16.0, 64.0, 320.0, 96.0) do return 73
-	inp_children := [1]u64{6}
+	inp_children := [1]a11y.Node_Id{6}
 	if !a11y.builder_children(&b, inp_children[:]) do return 74
 	if !a11y.builder_str(&b, .Placeholder, "Enter title") do return 75
 	if !a11y.builder_selection(&b, 6, 0, 6, 5) do return 76
@@ -281,8 +281,8 @@ test_a11y_full :: proc(arena: ^memory.Arena) -> int {
 	if !a11y.builder_text_direction(&b, .Left_To_Right) do return 84
 
 	// Slider node (id=4).
-	slider_actions := a11y.action_bit(.Increment) | a11y.action_bit(.Decrement) | a11y.action_bit(.Set_Value)
-	_, ok4 := a11y.builder_node(&b, 4, .Slider, 0, slider_actions)
+	slider_actions := a11y.Action_Set{.Increment, .Decrement, .Set_Value}
+	_, ok4 := a11y.builder_node(&b, 4, .Slider, {}, slider_actions)
 	if !ok4 do return 85
 	if !a11y.builder_bounds(&b, 16.0, 112.0, 240.0, 136.0) do return 86
 	if !a11y.builder_str(&b, .Label, "Opacity") do return 87
@@ -293,7 +293,7 @@ test_a11y_full :: proc(arena: ^memory.Arena) -> int {
 	if !a11y.builder_orientation(&b, .Horizontal) do return 92
 
 	// Check_Box node (id=5).
-	_, ok5 := a11y.builder_node(&b, 5, .Check_Box, a11y.FLAG_LIVE_ATOMIC, a11y.action_bit(.Click))
+	_, ok5 := a11y.builder_node(&b, 5, .Check_Box, {.Live_Atomic}, {.Click})
 	if !ok5 do return 93
 	if !a11y.builder_bounds(&b, 16.0, 152.0, 180.0, 176.0) do return 94
 	if !a11y.builder_str(&b, .Label, "Dark Theme") do return 95
@@ -313,7 +313,7 @@ test_a11y_full :: proc(arena: ^memory.Arena) -> int {
 	a11y.builder_clear(&b)
 	a11y.builder_set_tree(&b, 1, 1, true)
 	_, _ = a11y.builder_node(&b, 1, .Window)
-	missing_ch := [1]u64{999}
+	missing_ch := [1]a11y.Node_Id{999}
 	_ = a11y.builder_children(&b, missing_ch[:])
 	if a11y.adapter_send(ad, &b) != .Invalid do return 103
 
@@ -334,7 +334,7 @@ test_a11y_full :: proc(arena: ^memory.Arena) -> int {
 	a11y.builder_clear(&b)
 	a11y.builder_set_tree(&b, 1, 2, true)
 	_, _ = a11y.builder_node(&b, 1, .Window)
-	dup_ch := [2]u64{2, 2}
+	dup_ch := [2]a11y.Node_Id{2, 2}
 	_ = a11y.builder_children(&b, dup_ch[:])
 	_, _ = a11y.builder_node(&b, 2, .Button)
 	if a11y.adapter_send(ad, &b) != .Invalid do return 106
