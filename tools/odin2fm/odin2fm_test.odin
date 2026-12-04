@@ -2274,7 +2274,7 @@ run_ops :: proc(dir: string, alloc: runtime.Allocator, opts: runtime.Logger_Opti
 	testing.expect(t, strings.contains(out, "queue.queue_init(&q1, alloc)"))
 	testing.expect(t, strings.contains(out, "queue.queue_init(&h.q, alloc, 64)"))
 	testing.expect(t, strings.contains(out, "queue.queue_push_back(&h.q, 42)"))
-	testing.expect(t, strings.contains(out, "v := queue.queue_pop_front(&h.q)"))
+	testing.expect(t, strings.contains(out, "v := queue.queue_pop_front_or_zero(&h.q)"))
 	testing.expect(t, strings.contains(out, "n1 := queue.queue_len(&h.q)"))
 	testing.expect(t, strings.contains(out, "n2 := queue.queue_len(qp)"))
 	testing.expect(t, strings.contains(out, "n3 := queue.queue_len(&q1)"))
@@ -2544,4 +2544,222 @@ use_writer :: proc(p: ^dbus.Writer) -> ([]u8, int) {
 	out_str := string(raw_out)
 	testing.expectf(t, strings.contains(out_str, "collections.array_alloc_slice(&w.buf)"), "got:\n%s", out_str)
 	testing.expectf(t, strings.contains(out_str, "p.buf.count"), "got:\n%s", out_str)
+}
+
+@(test)
+test_wave10_is_test_odin_file_platform_suffixes :: proc(t: ^testing.T) {
+	testing.expect(t, is_test_odin_file("foo_test.odin"))
+	testing.expect(t, is_test_odin_file("isolation_test_linux.odin"))
+	testing.expect(t, is_test_odin_file("trust_test_windows.odin"))
+	testing.expect(t, is_test_odin_file("foo_test_darwin.odin"))
+	testing.expect(t, is_test_odin_file("foo_test_unix.odin"))
+	testing.expect(t, is_test_odin_file("foo_test_other.odin"))
+	testing.expect(t, !is_test_odin_file("test_helper.odin"))
+	testing.expect(t, !is_test_odin_file("testing.odin"))
+	testing.expect(t, !is_test_odin_file("latest.odin"))
+	testing.expect(t, !is_test_odin_file("foo_test.txt"))
+}
+
+@(test)
+test_wave10_inject_at_queue_pop_and_make_err :: proc(t: ^testing.T) {
+	src := `package wave10_a
+
+import "base:runtime"
+import "core:container/queue"
+
+Stop :: struct {
+	t: f32,
+}
+
+work :: proc(alloc: runtime.Allocator, n: int, q: ^queue.Queue(int), hdr: []u8) -> bool {
+	order := make([dynamic]int, 0, n, alloc)
+	inject_at(&order, 0, 7)
+	raw := make([dynamic]u8, 0, 8, alloc)
+	inject_at(&raw, 0, ..hdr)
+
+	a := queue.pop_front(q)
+	b, ok := queue.pop_front_safe(q)
+	_, _, _ = a, b, ok
+
+	stops, err := make([dynamic]Stop, 0, n, alloc)
+	if err != nil { return false }
+	stops, err = make([dynamic]Stop, n, alloc)
+	if nil != err { return false }
+	_ = stops
+	return true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["inject_at_dynamic_array"], 1)
+	testing.expect_value(t, stats.flagged_counts["inject_at_spread"], 1)
+	testing.expect_value(t, stats.rule_counts["make_dynamic_array_err"], 2)
+	testing.expect_value(t, stats.rule_counts["allocator_error_nil_to_none"], 2)
+
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_inject_at(&order, 0, 7)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "a := queue.queue_pop_front_or_zero(q)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "b, ok := queue.queue_pop_front(q)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "stops, err := collections.array_alloc_make_err(alloc, Stop, 0, n)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if err != .None { return false }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "stops, err = collections.array_alloc_make_err(alloc, Stop, n)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if .None != err { return false }"), "got:\n%s", out)
+}
+
+@(test)
+test_wave10_strings_bytes_builder_and_target_os :: proc(t: ^testing.T) {
+	src := `package wave10_b
+
+import "base:runtime"
+import "core:bytes"
+import "core:strings"
+
+Systems :: bit_set[runtime.Odin_OS_Type]
+
+check_target :: proc(target: runtime.Odin_OS_Type, p: string, cs: cstring, data: []u8, boundary: string, alloc: runtime.Allocator) -> ([]u8, string, []string, bool) {
+	t := strings.trim(p, "/")
+	s := strings.clone_from_cstring(cs, alloc)
+	parts := strings.split_n(t, "/", 2, context.temp_allocator)
+	b := strings.builder_make(0, 16, alloc)
+	strings.write_string(&b, s)
+	has_b := len(b.buf) > 0 && bytes.contains(data, transmute([]u8)boundary) && bytes.index_byte(data, 0) >= 0
+	_ = target
+	return b.buf[:], s, parts, has_b
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	// Parameter is named `target`, so base:target must auto-import as `fm_target`.
+	testing.expectf(t, strings.contains(out, `import fm_target "base:target"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "Systems :: bit_set[fm_target.Os]"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "target: fm_target.Os"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `t := strings.trim_cutset(p, "/")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "s := strings.clone_or_empty(alloc, string(cs))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `parts := strings.split_n_alloc(context.allocator, t, "/", 2)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "b.length > 0"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "strings.contains(transmute(string)(data), boundary)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "strings.index_byte(transmute(string)(data), 0)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "return strings.allocator_builder_to_bytes(&b), s, parts, has_b"), "got:\n%s", out)
+}
+
+@(test)
+test_wave10_fmt_value_enum_json_error_and_rvalue_range :: proc(t: ^testing.T) {
+	src := `package wave10_c
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:strings"
+
+Gradient_Kind :: enum u8 {
+	Linear,
+	Radial,
+}
+
+Gradient :: struct {
+	kind: Gradient_Kind,
+}
+
+make_items :: proc() -> [dynamic]int {
+	return make([dynamic]int)
+}
+
+dump :: proc(text: string, g: Gradient, sb: ^strings.Builder, mode: u8) -> string {
+	root, err := json.parse_string(text, allocator = context.temp_allocator)
+	if err != .None { return fmt.tprintf("not JSON: %v", err) }
+	_ = root
+	fmt.sbprintf(sb, "%v %v", g.kind, Gradient_Kind(mode))
+	for x in make_items() {
+		_ = x
+	}
+	return ""
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["fmt_value_json_parse_error"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_value_enum"], 2)
+	testing.expect_value(t, stats.rule_counts["for_in_dynamic_array_rvalue"], 1)
+
+	testing.expectf(t, strings.contains(out, `fmt.printf_alloc(context.allocator, "not JSON: %v", fmt.value(int(err.kind)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_builder(sb, "%v %v", fmt.value(int(g.kind)), fmt.value(int(Gradient_Kind(mode))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_ra_0 := make_items(); for x in collections.array_alloc_slice(&_ra_0)"), "got:\n%s", out)
+}
+
+@(test)
+test_wave10_vulkan_platform_imports_and_subtarget :: proc(t: ^testing.T) {
+	src := `package vulkan
+
+import "core:c"
+
+import win32 "core:sys/windows"
+_ :: win32
+
+import "vendor:x11/xlib"
+_ :: xlib
+
+import android "core:sys/android"
+_ :: android
+
+when ODIN_OS == .Windows {
+	DWORD :: win32.DWORD
+} else {
+	DWORD :: u32
+}
+
+when xlib.IS_SUPPORTED {
+	XlibDisplay :: xlib.Display
+} else {
+	XlibDisplay :: struct {}
+}
+
+when ODIN_PLATFORM_SUBTARGET == .Android {
+	ANativeWindow :: android.ANativeWindow
+} else {
+	ANativeWindow :: struct {}
+}
+
+IS_NOT_ANDROID :: ODIN_PLATFORM_SUBTARGET != .Android
+IS_DEFAULT     :: ODIN_PLATFORM_SUBTARGET == .Default
+
+Accel_Inst :: struct {
+	using _: bit_field u32 { a: u32 | 24, b: u32 | 8 },
+	using _: bit_field u32 { c: u32 | 24, d: u32 | 8 },
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["strip_unsupported_platform_import"], 2)
+	testing.expect_value(t, stats.rule_counts["strip_dropped_import_discard"], 2)
+	testing.expect_value(t, stats.rule_counts["xlib_is_supported_false"], 1)
+	testing.expect_value(t, stats.rule_counts["odin_platform_subtarget_cmp"], 3)
+	testing.expect_value(t, stats.rule_counts["disambiguate_blank_struct_field"], 1)
+
+	testing.expectf(t, !strings.contains(out, "vendor:x11/xlib"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "core:sys/android"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "_ :: xlib"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "_ :: android"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `import win32 "formula:windows"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_ :: win32"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `import "base:target"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "when target.OS == .Windows"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "when false {\n\tXlibDisplay :: xlib.Display"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "when false {\n\tANativeWindow :: android.ANativeWindow"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "IS_NOT_ANDROID :: true"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "IS_DEFAULT     :: true"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_pad_1: u32 /* bit_field"), "got:\n%s", out)
 }

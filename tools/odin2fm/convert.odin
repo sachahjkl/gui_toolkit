@@ -80,7 +80,9 @@ copy_or_link_asset :: proc(src_path, dst_path: string, stats: ^Translate_Stats) 
 }
 
 is_test_odin_file :: proc(filename: string) -> bool {
-	return strings.has_suffix(filename, "_test.odin")
+	if !strings.has_suffix(filename, ".odin") do return false
+	stem := filename[:len(filename) - len(".odin")]
+	return strings.has_suffix(stem, "_test") || strings.contains(stem, "_test_")
 }
 
 @(private = "file")

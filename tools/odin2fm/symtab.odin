@@ -22,6 +22,7 @@ Container_Kind :: enum u8 {
 	Json_Object,
 	Json_Array,
 	Json_Parse_Error,
+	Enum,
 }
 
 Type_Info :: struct {
@@ -639,6 +640,13 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			origin_src = src,
 		}
 
+	case ^ast.Enum_Type:
+		return Type_Info{
+			kind       = .Enum,
+			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
+			origin_src = src,
+		}
+
 	case ^ast.Bit_Set_Type, ^ast.Typeid_Type:
 		return Type_Info{
 			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
@@ -691,6 +699,8 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				if is_json_pkg {
 					return Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = raw}
 				}
+			case "Odin_OS_Type", "Odin_Arch_Type", "Odin_Endian_Type":
+				return Type_Info{kind = .Enum, raw_type = raw}
 			}
 
 			if len(target_dir) > 0 {
@@ -875,6 +885,17 @@ symtab_infer_expr :: proc(
 				}
 			}
 		}
+		if e.field != nil {
+			if enum_id, is_eid := e.expr.derived_expr.(^ast.Ident); is_eid && !scope_has_local(ss, enum_id.name) && pkg != nil {
+				if ati, aok := pkg.type_aliases[enum_id.name]; aok {
+					resolved := symtab_resolve_alias(pkg, ati, ss)
+					if resolved.kind == .Enum {
+						resolved.raw_type = enum_id.name
+						return resolved
+					}
+				}
+			}
+		}
 		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
 		if e.field != nil {
 			if base_ti.kind == .Source_Place && (e.field.name == "file_path" || e.field.name == "file" || e.field.name == "procedure") {
@@ -901,7 +922,7 @@ symtab_infer_expr :: proc(
 				return symtab_elem_type(pkg, base_ti, file_imports)
 			}
 			return {}
-		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object, .Json_Array, .Json_Parse_Error:
+		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object, .Json_Array, .Json_Parse_Error, .Enum:
 			return {}
 		}
 
@@ -1116,6 +1137,14 @@ symtab_infer_multi_rhs :: proc(
 	if cur != nil {
 		if call, is_call := cur.derived_expr.(^ast.Call_Expr); is_call {
 			if id, is_id := call.expr.derived_expr.(^ast.Ident); is_id && pkg != nil {
+				if id.name == "make" && len(call.args) >= 1 {
+					if _, is_da := call.args[0].derived_expr.(^ast.Dynamic_Array_Type); is_da {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = symtab_type_from_expr(pkg, src, call.args[0], ss, file_imports)
+						out[1] = Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
+						return out
+					}
+				}
 				if rets, rok := pkg.proc_returns[id.name]; rok && len(rets) > 0 {
 					out := make([]Type_Info, len(rets), allocator)
 					for rti, i in rets {
