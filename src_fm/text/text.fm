@@ -1,0 +1,717 @@
+module text
+
+// Layer 3 Formula FFI wrapper for the toolkit's native text backend (`native/text`,
+// backed by Fontations `read-fonts`/`skrifa`, HarfRust shaping, ICU4X UAX #14 line
+// breaking with LSTM Thai/Lao/Khmer/Myanmar segmentation, and UAX #9 bidi levels
+// inside `libgt_native.so` / `gt_native.dll`).
+// Never imported by Layer 1 or Layer 2; programs opt in explicitly.
+
+import "base:target"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+
+when target.OS == .Windows {
+	foreign import gt_native "gt_native.dll"
+} else {
+	foreign import gt_native "libgt_native.so"
+}
+
+ABI_VERSION :: u32(2)
+
+// Flag bit on `C_Glyph.flags`: glyph has no ink (e.g. space), set when `with_ink` is requested.
+GLYPH_FLAG_NO_INK :: u32(1 << 0)
+
+// Bit masks on `gt_line_breaks` output entries.
+BREAK_INDEX_MASK :: u32(0x7FFF_FFFF)
+BREAK_MANDATORY  :: u32(0x8000_0000)
+
+// Opaque native face handle (`Face` in `native/text/src/lib.rs`).
+C_Face :: struct {}
+Face   :: ^C_Face
+
+// Exact C ABI structs matching `native/text/src/lib.rs` (`#[repr(C)]`).
+Axis :: struct {
+	tag:   [4]u8,
+	value: f32,
+}
+
+Feature :: struct {
+	tag:   [4]u8,
+	value: u32,
+}
+
+C_Glyph :: struct {
+	id:        u32,
+	cluster:   u32,
+	x_advance: f32,
+	y_advance: f32,
+	x_offset:  f32,
+	y_offset:  f32,
+	flags:     u32,
+}
+
+Metrics :: struct {
+	upem:                i32,
+	ascent:              i32,
+	descent:             i32,
+	line_gap:            i32,
+	cap_height:          i32,
+	x_height:            i32,
+	underline_position:  i32,
+	underline_thickness: i32,
+	strike_position:     i32,
+	strike_thickness:    i32,
+	hhea_ascent:         i32,
+	hhea_descent:        i32,
+	hhea_line_gap:       i32,
+	typo_ascent:         i32,
+	typo_descent:        i32,
+	typo_line_gap:       i32,
+	win_ascent:          i32,
+	win_descent:         i32,
+	use_typo_metrics:    i32,
+	num_glyphs:          i32,
+}
+
+Glyph_Box :: struct {
+	advance: f32,
+	x_min:   f32,
+	y_min:   f32,
+	x_max:   f32,
+	y_max:   f32,
+	empty:   i32,
+}
+
+Path_Verb :: enum u32 {
+	Move  = 0,
+	Line  = 1,
+	Quad  = 2,
+	Cubic = 3,
+	Close = 4,
+}
+
+Path_El :: struct {
+	verb: Path_Verb,
+	p:    [3][2]f32,
+}
+
+Script_Run :: struct {
+	start: u32,
+	end:   u32,
+	tag:   [4]u8,
+}
+
+#assert(size_of(Axis) == 8)
+#assert(size_of(Feature) == 8)
+#assert(size_of(C_Glyph) == 28)
+#assert(size_of(Metrics) == 80)
+#assert(size_of(Glyph_Box) == 24)
+#assert(size_of(Path_El) == 28)
+#assert(size_of(Script_Run) == 12)
+
+Color_Glyph_Kind :: enum u8 {
+	None    = 0,
+	Colr_V0 = 1,
+	Colr_V1 = 2,
+}
+
+Base_Direction :: enum u8 {
+	LTR  = 0,
+	RTL  = 1,
+	Auto = 255,
+}
+
+Line_Break :: struct {
+	offset:    int,
+	mandatory: bool,
+}
+
+Shape_Options :: struct {
+	script:   [4]u8,     // ISO 15924 tag; all-zero guesses from text
+	lang:     string,    // BCP 47 tag; empty for default
+	rtl:      bool,
+	features: []Feature,
+	with_ink: bool,
+}
+
+Shaped_Glyph :: struct {
+	id:        u32,
+	cluster:   u32,
+	x_advance: f32,
+	y_advance: f32,
+	x_offset:  f32,
+	y_offset:  f32,
+	no_ink:    bool,
+}
+
+foreign gt_native {
+	gt_text_version :: proc "c" () -> u32 ---
+	gt_face_open_memory :: proc "c" (data: [^]u8, len: uint, index: u32, axes: [^]Axis, n_axes: uint) -> Face ---
+	gt_face_open_file :: proc "c" (path: [^]u8, path_len: uint, index: u32, axes: [^]Axis, n_axes: uint) -> Face ---
+	gt_face_close :: proc "c" (face: Face) ---
+	gt_face_metrics :: proc "c" (face: Face, out: ^Metrics) -> i32 ---
+	gt_face_glyphs :: proc "c" (face: Face, cps: [^]u32, count: uint, out: [^]u32) -> i32 ---
+	gt_glyph_box :: proc "c" (face: Face, gid: u32, out: ^Glyph_Box) -> i32 ---
+	gt_glyph_outline :: proc "c" (face: Face, gid: u32, out: [^]Path_El, cap: uint) -> int ---
+	gt_glyph_outline_hinted :: proc "c" (face: Face, gid: u32, ppem: f32, out: [^]Path_El, cap: uint) -> int ---
+	gt_face_table :: proc "c" (face: Face, tag: ^[4]u8, data: ^[^]u8, len: ^uint) -> i32 ---
+	gt_color_glyph :: proc "c" (face: Face, gid: u32) -> i32 ---
+	gt_palette :: proc "c" (face: Face, palette: u32, out: [^][4]u8, cap: uint) -> uint ---
+	gt_face_postscript_name :: proc "c" (face: Face, out: [^]u8, cap: uint) -> uint ---
+	gt_file_face_count :: proc "c" (path: [^]u8, path_len: uint) -> u32 ---
+	gt_shape :: proc "c" (
+		face:     Face,
+		text:     [^]u8,
+		text_len: uint,
+		script:   ^[4]u8,
+		lang:     [^]u8,
+		lang_len: uint,
+		rtl:      i32,
+		feats:    [^]Feature,
+		n_feats:  uint,
+		with_ink: i32,
+		out:      [^]C_Glyph,
+		cap:      uint,
+	) -> int ---
+	gt_scripts :: proc "c" (text: [^]u8, text_len: uint, out: [^]Script_Run, cap: uint) -> uint ---
+	gt_bidi_levels :: proc "c" (text: [^]u8, text_len: uint, base: u8, levels: [^]u8) -> i32 ---
+	gt_line_breaks :: proc "c" (text: [^]u8, text_len: uint, out: [^]u32, cap: uint) -> uint ---
+}
+
+// Returns the compiled native `gt_text` ABI version (`ABI_VERSION == 2`).
+abi_version :: proc() -> u32 {
+	return gt_text_version()
+}
+
+// Opens a font face from caller-owned `data` (must remain alive and immutable until `face_close`).
+face_open_memory :: proc(data: []u8, index: u32 = 0, axes: []Axis = nil) -> (face: Face, ok: bool) {
+	if len(data) == 0 do return nil, false
+	f := gt_face_open_memory(
+		raw_data(data),
+		uint(len(data)),
+		index,
+		raw_data(axes) if len(axes) > 0 else nil,
+		uint(len(axes)),
+	)
+	if f == nil do return nil, false
+	return f, true
+}
+
+// Opens a font face from a UTF-8 file `path` (memory-mapped until `face_close`).
+face_open_file :: proc(path: string, index: u32 = 0, axes: []Axis = nil) -> (face: Face, ok: bool) {
+	if len(path) == 0 do return nil, false
+	pb := transmute([]u8)path
+	f := gt_face_open_file(
+		raw_data(pb),
+		uint(len(pb)),
+		index,
+		raw_data(axes) if len(axes) > 0 else nil,
+		uint(len(axes)),
+	)
+	if f == nil do return nil, false
+	return f, true
+}
+
+// Releases a face opened by `face_open_memory` or `face_open_file`. Safe on `nil`.
+face_close :: proc(face: Face) {
+	if face != nil {
+		gt_face_close(face)
+	}
+}
+
+// Returns the number of faces in a font file or collection (0 if invalid or unreadable).
+file_face_count :: proc(path: string) -> int {
+	if len(path) == 0 do return 0
+	pb := transmute([]u8)path
+	return int(gt_file_face_count(raw_data(pb), uint(len(pb))))
+}
+
+// Reads font-wide metrics in font units (y up).
+face_metrics :: proc(face: Face) -> (metrics: Metrics, ok: bool) {
+	if face == nil do return Metrics{}, false
+	m: Metrics
+	if gt_face_metrics(face, &m) == 0 do return Metrics{}, false
+	return m, true
+}
+
+// Maps Unicode code points to glyph IDs (0 = missing). `out_gids` must have length >= `len(codepoints)`.
+face_glyphs :: proc(face: Face, codepoints: []u32, out_gids: []u32) -> bool {
+	if face == nil do return false
+	if len(codepoints) == 0 do return true
+	if len(out_gids) < len(codepoints) do return false
+	return gt_face_glyphs(face, raw_data(codepoints), uint(len(codepoints)), raw_data(out_gids)) != 0
+}
+
+// Maps a single Unicode code point to its glyph ID (0 = missing).
+face_glyph_id :: proc(face: Face, codepoint: u32) -> u32 {
+	if face == nil do return 0
+	cp := [1]u32{codepoint}
+	gid := [1]u32{0}
+	if gt_face_glyphs(face, &cp[0], 1, &gid[0]) == 0 do return 0
+	return gid[0]
+}
+
+// Reports whether `face` maps `codepoint` to a non-zero glyph ID.
+face_has_glyph :: proc(face: Face, codepoint: u32) -> bool {
+	return face_glyph_id(face, codepoint) != 0
+}
+
+// Reads the PostScript name of `face` into `arena`.
+face_postscript_name :: proc(arena: ^memory.Arena, face: Face) -> (name: string, ok: bool) {
+	if arena == nil || face == nil do return "", false
+	need := gt_face_postscript_name(face, nil, 0)
+	if need == 0 do return "", false
+	buf, ok_buf := memory.arena_allocate_bytes(arena, int(need), 1)
+	if !ok_buf do return "", false
+	got := gt_face_postscript_name(face, raw_data(buf), need)
+	if got == 0 || got > need do return "", false
+	return transmute(string)buf[:int(got)], true
+}
+
+// Returns a borrowed slice of raw SFNT table bytes (e.g. `{'C','O','L','R'}`), valid until `face_close`.
+face_table :: proc(face: Face, tag: [4]u8) -> (bytes: []u8, ok: bool) {
+	if face == nil do return nil, false
+	t := tag
+	ptr: [^]u8 = nil
+	n: uint = 0
+	if gt_face_table(face, &t, &ptr, &n) == 0 || ptr == nil do return nil, false
+	return ptr[:int(n)], true
+}
+
+// Reports whether `gid` is a COLR v0 or COLR v1 color glyph.
+color_glyph_kind :: proc(face: Face, gid: u32) -> Color_Glyph_Kind {
+	if face == nil do return .None
+	switch gt_color_glyph(face, gid) {
+	case 1:
+		return .Colr_V0
+	case 2:
+		return .Colr_V1
+	}
+	return .None
+}
+
+// Reads RGBA8 entries of CPAL palette `palette_index` into `arena`.
+face_palette :: proc(arena: ^memory.Arena, face: Face, palette_index: u32 = 0) -> (colors: [][4]u8, ok: bool) {
+	if arena == nil || face == nil do return nil, false
+	need := gt_palette(face, palette_index, nil, 0)
+	if need == 0 do return nil, false
+	buf, ok_buf := memory.arena_allocate_slice(arena, [4]u8, int(need))
+	if !ok_buf do return nil, false
+	got := gt_palette(face, palette_index, raw_data(buf), need)
+	if got == 0 || got > need do return nil, false
+	return buf[:int(got)], true
+}
+
+// Reads horizontal advance and ink bounding box of `gid` in font units (y up).
+glyph_box :: proc(face: Face, gid: u32) -> (box: Glyph_Box, ok: bool) {
+	if face == nil do return Glyph_Box{}, false
+	b: Glyph_Box
+	if gt_glyph_box(face, gid, &b) == 0 do return Glyph_Box{}, false
+	return b, true
+}
+
+// Extracts the unhinted outline path elements of `gid` (font units, y up) into `arena`.
+glyph_outline :: proc(arena: ^memory.Arena, face: Face, gid: u32) -> (els: []Path_El, ok: bool) {
+	if arena == nil || face == nil do return nil, false
+	need := gt_glyph_outline(face, gid, nil, 0)
+	if need < 0 do return nil, false
+	if need == 0 do return nil, true
+	buf, ok_buf := memory.arena_allocate_slice(arena, Path_El, need)
+	if !ok_buf do return nil, false
+	got := gt_glyph_outline(face, gid, raw_data(buf), uint(need))
+	if got < 0 || got > need do return nil, false
+	return buf[:got], true
+}
+
+// Extracts the auto-hinted (light vertical) outline path elements of `gid` at `ppem` pixels (pixels, y up).
+glyph_outline_hinted :: proc(arena: ^memory.Arena, face: Face, gid: u32, ppem: f32) -> (els: []Path_El, ok: bool) {
+	if arena == nil || face == nil || ppem <= 0.0 do return nil, false
+	need := gt_glyph_outline_hinted(face, gid, ppem, nil, 0)
+	if need < 0 do return nil, false
+	if need == 0 do return nil, true
+	buf, ok_buf := memory.arena_allocate_slice(arena, Path_El, need)
+	if !ok_buf do return nil, false
+	got := gt_glyph_outline_hinted(face, gid, ppem, raw_data(buf), uint(need))
+	if got < 0 || got > need do return nil, false
+	return buf[:got], true
+}
+
+// Segments UTF-8 `text` into homogeneous ISO 15924 script runs.
+scripts :: proc(arena: ^memory.Arena, text: string) -> (runs: []Script_Run, ok: bool) {
+	if arena == nil do return nil, false
+	if len(text) == 0 do return nil, true
+	tb := transmute([]u8)text
+	need := gt_scripts(raw_data(tb), uint(len(tb)), nil, 0)
+	if need == 0 do return nil, true
+	buf, ok_buf := memory.arena_allocate_slice(arena, Script_Run, int(need))
+	if !ok_buf do return nil, false
+	got := gt_scripts(raw_data(tb), uint(len(tb)), raw_data(buf), need)
+	if got > need do return nil, false
+	return buf[:int(got)], true
+}
+
+// Computes UAX #9 bidi embedding levels for every byte of UTF-8 `text`.
+// Even levels are LTR; odd levels are RTL.
+bidi_levels :: proc(arena: ^memory.Arena, text: string, base: Base_Direction = .Auto) -> (levels: []u8, ok: bool) {
+	if arena == nil do return nil, false
+	if len(text) == 0 do return nil, true
+	buf, ok_buf := memory.arena_allocate_bytes(arena, len(text), 1)
+	if !ok_buf do return nil, false
+	tb := transmute([]u8)text
+	if gt_bidi_levels(raw_data(tb), uint(len(tb)), u8(base), raw_data(buf)) == 0 {
+		return nil, false
+	}
+	return buf, true
+}
+
+// Computes UAX #14 line-break opportunities (with ICU4X LSTM Thai/Lao/Khmer/Myanmar model).
+line_breaks :: proc(arena: ^memory.Arena, text: string) -> (breaks: []Line_Break, ok: bool) {
+	if arena == nil do return nil, false
+	if len(text) == 0 do return nil, true
+	tb := transmute([]u8)text
+	need := gt_line_breaks(raw_data(tb), uint(len(tb)), nil, 0)
+	if need == 0 do return nil, true
+
+	mark := memory.arena_mark(arena)
+	raw_buf, ok_raw := memory.arena_allocate_slice(arena, u32, int(need))
+	if !ok_raw do return nil, false
+	got := gt_line_breaks(raw_data(tb), uint(len(tb)), raw_data(raw_buf), need)
+	if got > need {
+		memory.arena_reset(arena, mark)
+		return nil, false
+	}
+	// Allocate output after copying values via temporary pass or overwrite safely.
+	out, ok_out := memory.arena_allocate_slice(arena, Line_Break, int(got))
+	if !ok_out {
+		memory.arena_reset(arena, mark)
+		return nil, false
+	}
+	for i in 0 ..< int(got) {
+		v := raw_buf[i]
+		out[i] = Line_Break{
+			offset    = int(v & BREAK_INDEX_MASK),
+			mandatory = (v & BREAK_MANDATORY) != 0,
+		}
+	}
+	return out, true
+}
+
+// Shapes one homogeneous run (one face, one direction, one script) with HarfRust.
+// Returns glyphs in visual left-to-right order, in font units.
+shape_run :: proc(
+	arena: ^memory.Arena,
+	face:  Face,
+	text:  string,
+	opts:  Shape_Options = Shape_Options{},
+) -> (glyphs: []Shaped_Glyph, ok: bool) {
+	if arena == nil || face == nil do return nil, false
+	if len(text) == 0 do return nil, true
+
+	tb := transmute([]u8)text
+	lb := transmute([]u8)opts.lang
+	tag := opts.script
+	rtl_i := i32(1) if opts.rtl else i32(0)
+	ink_i := i32(1) if opts.with_ink else i32(0)
+	feat_ptr := raw_data(opts.features) if len(opts.features) > 0 else nil
+	feat_len := uint(len(opts.features))
+	lang_ptr := raw_data(lb) if len(lb) > 0 else nil
+
+	need := gt_shape(
+		face,
+		raw_data(tb),
+		uint(len(tb)),
+		&tag,
+		lang_ptr,
+		uint(len(lb)),
+		rtl_i,
+		feat_ptr,
+		feat_len,
+		ink_i,
+		nil,
+		0,
+	)
+	if need < 0 do return nil, false
+	if need == 0 do return nil, true
+
+	raw_buf, ok_raw := memory.arena_allocate_slice(arena, C_Glyph, need)
+	if !ok_raw do return nil, false
+	got := gt_shape(
+		face,
+		raw_data(tb),
+		uint(len(tb)),
+		&tag,
+		lang_ptr,
+		uint(len(lb)),
+		rtl_i,
+		feat_ptr,
+		feat_len,
+		ink_i,
+		raw_data(raw_buf),
+		uint(need),
+	)
+	if got < 0 || got > need do return nil, false
+
+	out, ok_out := memory.arena_allocate_slice(arena, Shaped_Glyph, got)
+	if !ok_out do return nil, false
+	for i in 0 ..< got {
+		g := raw_buf[i]
+		out[i] = Shaped_Glyph{
+			id        = g.id,
+			cluster   = g.cluster,
+			x_advance = g.x_advance,
+			y_advance = g.y_advance,
+			x_offset  = g.x_offset,
+			y_offset  = g.y_offset,
+			no_ink    = (g.flags & GLYPH_FLAG_NO_INK) != 0,
+		}
+	}
+	return out, true
+}
+
+// ============================================================================
+// Zero-Global Font Database & System Font Discovery
+// ============================================================================
+
+MAX_DB_FACES :: 64
+
+Font_Entry :: struct {
+	face:       Face,
+	name:       string,
+	path:       string,
+	face_index: u32,
+	metrics:    Metrics,
+	owned:      bool,
+}
+
+Font_Db :: struct {
+	entries: [MAX_DB_FACES]Font_Entry,
+	count:   int,
+}
+
+db_init :: proc "contextless" (db: ^Font_Db) {
+	if db == nil do return
+	db^ = Font_Db{}
+}
+
+// Closes all owned native faces in `db`. Safe to call multiple times.
+db_destroy :: proc(db: ^Font_Db) {
+	if db == nil do return
+	for i in 0 ..< db.count {
+		if db.entries[i].owned && db.entries[i].face != nil {
+			face_close(db.entries[i].face)
+		}
+		db.entries[i] = Font_Entry{}
+	}
+	db.count = 0
+}
+
+@(private)
+clone_string :: proc(arena: ^memory.Arena, s: string) -> string {
+	if arena == nil || len(s) == 0 do return ""
+	buf, ok := memory.arena_allocate_bytes(arena, len(s), 1)
+	if !ok do return ""
+	_ = memory.bytes_copy(buf, transmute([]u8)s)
+	return transmute(string)buf
+}
+
+// Opens a memory-backed font face and registers it in `db`.
+// Caller must keep `data` alive until `db_destroy`.
+db_add_memory :: proc(
+	db:    ^Font_Db,
+	arena: ^memory.Arena,
+	data:  []u8,
+	name:  string = "",
+	index: u32 = 0,
+	axes:  []Axis = nil,
+) -> (face_idx: int, ok: bool) {
+	if db == nil || db.count >= MAX_DB_FACES do return -1, false
+	face, ok_open := face_open_memory(data, index, axes)
+	if !ok_open do return -1, false
+	m, ok_m := face_metrics(face)
+	if !ok_m || m.upem <= 0 {
+		face_close(face)
+		return -1, false
+	}
+
+	resolved_name := clone_string(arena, name)
+	if len(resolved_name) == 0 && arena != nil {
+		ps, ok_ps := face_postscript_name(arena, face)
+		if ok_ps do resolved_name = ps
+	}
+
+	idx := db.count
+	db.entries[idx] = Font_Entry{
+		face       = face,
+		name       = resolved_name,
+		path       = "",
+		face_index = index,
+		metrics    = m,
+		owned      = true,
+	}
+	db.count += 1
+	return idx, true
+}
+
+// Opens a font file and registers it in `db` (deduplicating exact `(path, index)` pairs).
+db_add_file :: proc(
+	db:    ^Font_Db,
+	arena: ^memory.Arena,
+	path:  string,
+	name:  string = "",
+	index: u32 = 0,
+	axes:  []Axis = nil,
+) -> (face_idx: int, ok: bool) {
+	if db == nil || len(path) == 0 do return -1, false
+	for i in 0 ..< db.count {
+		if db.entries[i].path == path && db.entries[i].face_index == index {
+			return i, true
+		}
+	}
+	if db.count >= MAX_DB_FACES do return -1, false
+	face, ok_open := face_open_file(path, index, axes)
+	if !ok_open do return -1, false
+	m, ok_m := face_metrics(face)
+	if !ok_m || m.upem <= 0 {
+		face_close(face)
+		return -1, false
+	}
+
+	resolved_name := clone_string(arena, name)
+	if len(resolved_name) == 0 && arena != nil {
+		ps, ok_ps := face_postscript_name(arena, face)
+		if ok_ps do resolved_name = ps
+	}
+
+	idx := db.count
+	db.entries[idx] = Font_Entry{
+		face       = face,
+		name       = resolved_name,
+		path       = clone_string(arena, path),
+		face_index = index,
+		metrics    = m,
+		owned      = true,
+	}
+	db.count += 1
+	return idx, true
+}
+
+db_face :: proc "contextless" (db: ^Font_Db, face_idx: int) -> Face {
+	if db == nil || face_idx < 0 || face_idx >= db.count do return nil
+	return db.entries[face_idx].face
+}
+
+db_metrics :: proc "contextless" (db: ^Font_Db, face_idx: int) -> (Metrics, bool) {
+	if db == nil || face_idx < 0 || face_idx >= db.count do return Metrics{}, false
+	return db.entries[face_idx].metrics, true
+}
+
+// Resolves a face index capable of rendering `codepoint`, preferring `primary_idx`
+// and falling back across remaining faces in `db` in registration order.
+db_resolve_face :: proc(db: ^Font_Db, primary_idx: int, codepoint: u32) -> int {
+	if db == nil || db.count == 0 do return -1
+	base_idx := primary_idx
+	if base_idx < 0 || base_idx >= db.count do base_idx = 0
+	// Whitespace and control characters stay with the primary face so runs do not fragment.
+	if codepoint <= 0x20 || codepoint == 0xA0 do return base_idx
+	if face_has_glyph(db.entries[base_idx].face, codepoint) do return base_idx
+	for i in 0 ..< db.count {
+		if i == base_idx do continue
+		if face_has_glyph(db.entries[i].face, codepoint) do return i
+	}
+	return base_idx
+}
+
+@(private)
+is_font_filename :: proc "contextless" (name: string) -> bool {
+	if len(name) < 5 do return false
+	ext := name[len(name) - 4:]
+	return strings.ascii_equal_fold(ext, ".ttf") ||
+		strings.ascii_equal_fold(ext, ".otf") ||
+		strings.ascii_equal_fold(ext, ".ttc")
+}
+
+// Queries fontconfig (`fc-match`) on Linux for a single matching system font file path
+// (e.g. `query = "DejaVu Sans"` or `query = ":lang=ar"`).
+find_system_font :: proc(arena: ^memory.Arena, query: string) -> (path: string, ok: bool) {
+	if arena == nil || len(query) == 0 do return "", false
+	when target.OS == .Windows {
+		return "", false
+	} else {
+		args := [3]string{"--format=%{file}", query, ""}
+		res, run_ok := os.run_process_capture(arena, "fc-match", args[:2])
+		if !run_ok || res.exit_code != 0 || len(res.stdout_bytes) == 0 do return "", false
+		trimmed := strings.trim_space(transmute(string)res.stdout_bytes)
+		if len(trimmed) == 0 || !os.path_exists(trimmed) do return "", false
+		return clone_string(arena, trimmed), true
+	}
+}
+
+@(private)
+scan_font_dir :: proc(db: ^Font_Db, arena: ^memory.Arena, dir: string, max_faces: int, depth: int) -> int {
+	if depth > 4 || db.count >= max_faces || db.count >= MAX_DB_FACES do return 0
+	if !os.path_exists(dir) do return 0
+	entries, ok := os.list_directory(arena, dir)
+	if !ok do return 0
+	added := 0
+	for entry in entries {
+		if db.count >= max_faces || db.count >= MAX_DB_FACES do break
+		sb := strings.builder_make(arena)
+		if !strings.builder_append_string(&sb, dir) do continue
+		if !strings.has_suffix(dir, "/") && !strings.has_suffix(dir, "\\") {
+			if !strings.builder_append_byte(&sb, '/') do continue
+		}
+		if !strings.builder_append_string(&sb, entry.name) do continue
+		full_path := strings.builder_to_string(&sb)
+		if entry.is_directory {
+			added += scan_font_dir(db, arena, full_path, max_faces, depth + 1)
+		} else if is_font_filename(entry.name) {
+			_, add_ok := db_add_file(db, arena, full_path)
+			if add_ok do added += 1
+		}
+	}
+	return added
+}
+
+// Discovers and opens up to `max_faces` system fonts into `db`.
+// Uses `fc-list` on Linux when available and falls back to standard OS font directories.
+db_discover_system_fonts :: proc(db: ^Font_Db, arena: ^memory.Arena, max_faces: int = 16) -> int {
+	if db == nil || arena == nil || max_faces <= 0 do return 0
+	limit := db.count + max_faces
+	if limit > MAX_DB_FACES do limit = MAX_DB_FACES
+	added := 0
+
+	when target.OS == .Windows {
+		added += scan_font_dir(db, arena, "C:/Windows/Fonts", limit, 0)
+	} else {
+		args := [1]string{"--format=%{file}\n"}
+		res, run_ok := os.run_process_capture(arena, "fc-list", args[:])
+		if run_ok && res.exit_code == 0 && len(res.stdout_bytes) > 0 {
+			rest := transmute(string)res.stdout_bytes
+			for len(rest) > 0 && db.count < limit {
+				line, after, found := strings.cut_byte(rest, '\n')
+				if found {
+					rest = after
+				} else {
+					rest = ""
+				}
+				path := strings.trim_space(line)
+				if len(path) == 0 || !is_font_filename(path) do continue
+				_, add_ok := db_add_file(db, arena, path)
+				if add_ok do added += 1
+			}
+		}
+		if db.count < limit {
+			dirs := [3]string{
+				"/usr/share/fonts",
+				"/usr/local/share/fonts",
+				"/run/current-system/sw/share/X11/fonts",
+			}
+			for dir in dirs {
+				if db.count >= limit do break
+				added += scan_font_dir(db, arena, dir, limit, 0)
+			}
+		}
+	}
+	return added
+}

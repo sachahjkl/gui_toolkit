@@ -1,0 +1,388 @@
+module text
+
+// Analytic signed-area scanline glyph rasterizer over Fontations/skrifa outlines
+// (`gt_glyph_outline` and `gt_glyph_outline_hinted`). Supports both quadratic
+// (TrueType) and cubic (OpenType/CFF) Beziers with zero globals.
+
+import "formula:collections"
+import "formula:memory"
+
+MAX_RASTER_DIM :: 2048
+
+Glyph_Bitmap :: struct {
+	width:    int,
+	height:   int,
+	offset_x: int,  // horizontal offset from pen origin to bitmap left (pixels)
+	offset_y: int,  // vertical offset from baseline to bitmap top (negative = above baseline)
+	advance:  f32,  // horizontal advance in pixels
+	pixels:   []u8, // width * height 8-bit anti-aliased alpha coverage
+}
+
+@(private)
+Raster_Edge :: struct {
+	x0: f32,
+	y0: f32,
+	x1: f32,
+	y1: f32,
+}
+
+@(private)
+floor_i32 :: proc "contextless" (v: f32) -> int {
+	i := int(v)
+	if f32(i) > v do i -= 1
+	return i
+}
+
+@(private)
+ceil_i32 :: proc "contextless" (v: f32) -> int {
+	i := int(v)
+	if f32(i) < v do i += 1
+	return i
+}
+
+@(private)
+abs_f32 :: proc "contextless" (v: f32) -> f32 {
+	return -v if v < 0.0 else v
+}
+
+@(private)
+push_edge :: proc(edges: ^collections.Dynamic_Array(Raster_Edge), x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+	if y0 == y1 do return true
+	return collections.array_append(edges, Raster_Edge{x0 = x0, y0 = y0, x1 = x1, y1 = y1})
+}
+
+@(private)
+flatten_quad :: proc(
+	edges: ^collections.Dynamic_Array(Raster_Edge),
+	x0: f32, y0: f32,
+	cx: f32, cy: f32,
+	x1: f32, y1: f32,
+	depth: int,
+) -> bool {
+	mx := 0.5 * (x0 + x1)
+	my := 0.5 * (y0 + y1)
+	dx := cx - mx
+	dy := cy - my
+	if depth >= 8 || (dx * dx + dy * dy) <= 0.125 {
+		return push_edge(edges, x0, y0, x1, y1)
+	}
+	ax := 0.5 * (x0 + cx)
+	ay := 0.5 * (y0 + cy)
+	bx := 0.5 * (cx + x1)
+	by := 0.5 * (cy + y1)
+	px := 0.5 * (ax + bx)
+	py := 0.5 * (ay + by)
+	if !flatten_quad(edges, x0, y0, ax, ay, px, py, depth + 1) do return false
+	return flatten_quad(edges, px, py, bx, by, x1, y1, depth + 1)
+}
+
+@(private)
+flatten_cubic :: proc(
+	edges: ^collections.Dynamic_Array(Raster_Edge),
+	x0: f32, y0: f32,
+	c1x: f32, c1y: f32,
+	c2x: f32, c2y: f32,
+	x1: f32, y1: f32,
+	depth: int,
+) -> bool {
+	// Distance of both control points from the chord endpoints thirds.
+	d1x := 3.0 * c1x - 2.0 * x0 - x1
+	d1y := 3.0 * c1y - 2.0 * y0 - y1
+	d2x := 3.0 * c2x - x0 - 2.0 * x1
+	d2y := 3.0 * c2y - y0 - 2.0 * y1
+	e1 := d1x * d1x + d1y * d1y
+	e2 := d2x * d2x + d2y * d2y
+	err := e1 if e1 > e2 else e2
+	if depth >= 8 || err <= 1.0 {
+		return push_edge(edges, x0, y0, x1, y1)
+	}
+	p01x := 0.5 * (x0 + c1x)
+	p01y := 0.5 * (y0 + c1y)
+	p12x := 0.5 * (c1x + c2x)
+	p12y := 0.5 * (c1y + c2y)
+	p23x := 0.5 * (c2x + x1)
+	p23y := 0.5 * (c2y + y1)
+	p012x := 0.5 * (p01x + p12x)
+	p012y := 0.5 * (p01y + p12y)
+	p123x := 0.5 * (p12x + p23x)
+	p123y := 0.5 * (p12y + p23y)
+	midx := 0.5 * (p012x + p123x)
+	midy := 0.5 * (p012y + p123y)
+	if !flatten_cubic(edges, x0, y0, p01x, p01y, p012x, p012y, midx, midy, depth + 1) do return false
+	return flatten_cubic(edges, midx, midy, p123x, p123y, p23x, p23y, x1, y1, depth + 1)
+}
+
+@(private)
+rasterize_outline :: proc(
+	arena:   ^memory.Arena,
+	els:     []Path_El,
+	scale:   f32,
+	advance: f32,
+) -> (bmp: Glyph_Bitmap, ok: bool) {
+	if len(els) == 0 {
+		return Glyph_Bitmap{advance = advance}, true
+	}
+
+	// Compute tight pixel bounding box in y-down bitmap space.
+	has_pt := false
+	min_x: f32 = 0.0
+	min_y: f32 = 0.0
+	max_x: f32 = 0.0
+	max_y: f32 = 0.0
+
+	expand_pt :: proc "contextless" (px: f32, py: f32, has: ^bool, lo_x: ^f32, lo_y: ^f32, hi_x: ^f32, hi_y: ^f32) {
+		if !has^ {
+			lo_x^ = px
+			hi_x^ = px
+			lo_y^ = py
+			hi_y^ = py
+			has^ = true
+			return
+		}
+		if px < lo_x^ do lo_x^ = px
+		if px > hi_x^ do hi_x^ = px
+		if py < lo_y^ do lo_y^ = py
+		if py > hi_y^ do hi_y^ = py
+	}
+
+	for e in els {
+		switch e.verb {
+		case .Move, .Line:
+			expand_pt(e.p[0][0] * scale, -e.p[0][1] * scale, &has_pt, &min_x, &min_y, &max_x, &max_y)
+		case .Quad:
+			expand_pt(e.p[0][0] * scale, -e.p[0][1] * scale, &has_pt, &min_x, &min_y, &max_x, &max_y)
+			expand_pt(e.p[1][0] * scale, -e.p[1][1] * scale, &has_pt, &min_x, &min_y, &max_x, &max_y)
+		case .Cubic:
+			expand_pt(e.p[0][0] * scale, -e.p[0][1] * scale, &has_pt, &min_x, &min_y, &max_x, &max_y)
+			expand_pt(e.p[1][0] * scale, -e.p[1][1] * scale, &has_pt, &min_x, &min_y, &max_x, &max_y)
+			expand_pt(e.p[2][0] * scale, -e.p[2][1] * scale, &has_pt, &min_x, &min_y, &max_x, &max_y)
+		case .Close:
+		}
+	}
+	if !has_pt do return Glyph_Bitmap{advance = advance}, true
+
+	ix0 := floor_i32(min_x)
+	iy0 := floor_i32(min_y)
+	ix1 := ceil_i32(max_x)
+	iy1 := ceil_i32(max_y)
+	width := ix1 - ix0
+	height := iy1 - iy0
+	if width <= 0 || height <= 0 {
+		return Glyph_Bitmap{advance = advance}, true
+	}
+	if width > MAX_RASTER_DIM || height > MAX_RASTER_DIM {
+		return Glyph_Bitmap{}, false
+	}
+
+	pixels, ok_px := memory.arena_allocate_bytes(arena, width * height, 1)
+	if !ok_px do return Glyph_Bitmap{}, false
+
+	scratch_mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, scratch_mark)
+
+	edges := collections.array_make(arena, Raster_Edge)
+	ox := f32(ix0)
+	oy := f32(iy0)
+	start_x: f32 = 0.0
+	start_y: f32 = 0.0
+	cur_x: f32 = 0.0
+	cur_y: f32 = 0.0
+	open := false
+
+	for e in els {
+		switch e.verb {
+		case .Move:
+			if open && (cur_x != start_x || cur_y != start_y) {
+				if !push_edge(&edges, cur_x, cur_y, start_x, start_y) do return Glyph_Bitmap{}, false
+			}
+			start_x = e.p[0][0] * scale - ox
+			start_y = -e.p[0][1] * scale - oy
+			cur_x = start_x
+			cur_y = start_y
+			open = true
+		case .Line:
+			nx := e.p[0][0] * scale - ox
+			ny := -e.p[0][1] * scale - oy
+			if !push_edge(&edges, cur_x, cur_y, nx, ny) do return Glyph_Bitmap{}, false
+			cur_x = nx
+			cur_y = ny
+		case .Quad:
+			cx := e.p[0][0] * scale - ox
+			cy := -e.p[0][1] * scale - oy
+			nx := e.p[1][0] * scale - ox
+			ny := -e.p[1][1] * scale - oy
+			if !flatten_quad(&edges, cur_x, cur_y, cx, cy, nx, ny, 0) do return Glyph_Bitmap{}, false
+			cur_x = nx
+			cur_y = ny
+		case .Cubic:
+			c1x := e.p[0][0] * scale - ox
+			c1y := -e.p[0][1] * scale - oy
+			c2x := e.p[1][0] * scale - ox
+			c2y := -e.p[1][1] * scale - oy
+			nx := e.p[2][0] * scale - ox
+			ny := -e.p[2][1] * scale - oy
+			if !flatten_cubic(&edges, cur_x, cur_y, c1x, c1y, c2x, c2y, nx, ny, 0) do return Glyph_Bitmap{}, false
+			cur_x = nx
+			cur_y = ny
+		case .Close:
+			if open && (cur_x != start_x || cur_y != start_y) {
+				if !push_edge(&edges, cur_x, cur_y, start_x, start_y) do return Glyph_Bitmap{}, false
+			}
+			cur_x = start_x
+			cur_y = start_y
+			open = false
+		}
+	}
+	if open && (cur_x != start_x || cur_y != start_y) {
+		if !push_edge(&edges, cur_x, cur_y, start_x, start_y) do return Glyph_Bitmap{}, false
+	}
+
+	direct, ok_d := memory.arena_allocate_slice(arena, f32, width)
+	carry, ok_c := memory.arena_allocate_slice(arena, f32, width)
+	if !ok_d || !ok_c do return Glyph_Bitmap{}, false
+
+	for row in 0 ..< height {
+		for col in 0 ..< width {
+			direct[col] = 0.0
+			carry[col] = 0.0
+		}
+		initial_winding: f32 = 0.0
+		row_top := f32(row)
+		row_bottom := f32(row + 1)
+
+		for ei in 0 ..< edges.count {
+			ed := edges.data[ei]
+			top_x := ed.x0
+			top_y := ed.y0
+			bot_x := ed.x1
+			bot_y := ed.y1
+			dir: f32 = 1.0
+			if top_y > bot_y {
+				top_x = ed.x1
+				top_y = ed.y1
+				bot_x = ed.x0
+				bot_y = ed.y0
+				dir = -1.0
+			}
+			if bot_y <= row_top || top_y >= row_bottom do continue
+
+			sy0 := top_y
+			if sy0 < row_top do sy0 = row_top
+			sy1 := bot_y
+			if sy1 > row_bottom do sy1 = row_bottom
+			if sy1 <= sy0 do continue
+
+			inv_dy := 1.0 / (bot_y - top_y)
+			sx0 := top_x + (bot_x - top_x) * ((sy0 - top_y) * inv_dy)
+			sx1 := top_x + (bot_x - top_x) * ((sy1 - top_y) * inv_dy)
+			lx := sx0
+			rx := sx1
+			if lx > rx {
+				lx = sx1
+				rx = sx0
+			}
+			total_dy := (sy1 - sy0) * dir
+
+			if lx == rx {
+				col := floor_i32(lx)
+				if col < 0 {
+					initial_winding += total_dy
+				} else if col < width {
+					direct[col] += total_dy * (f32(col + 1) - lx)
+					carry[col] += total_dy
+				}
+			} else {
+				c0 := floor_i32(lx)
+				c1 := floor_i32(rx)
+				if rx == f32(c1) && c1 > c0 do c1 -= 1
+				if c0 == c1 {
+					if c0 < 0 {
+						initial_winding += total_dy
+					} else if c0 < width {
+						x_mid := 0.5 * (lx + rx)
+						direct[c0] += total_dy * (f32(c0 + 1) - x_mid)
+						carry[c0] += total_dy
+					}
+				} else {
+					dy_dx := total_dy / (rx - lx)
+					if c0 < 0 {
+						cr := rx
+						if cr > 0.0 do cr = 0.0
+						initial_winding += (cr - lx) * dy_dx
+					}
+					first_c := c0 if c0 >= 0 else 0
+					last_c := c1 if c1 < width else width - 1
+					for col in first_c ..= last_c {
+						cx0 := lx if lx > f32(col) else f32(col)
+						cx1 := rx if rx < f32(col + 1) else f32(col + 1)
+						if cx1 <= cx0 do continue
+						sub_dy := (cx1 - cx0) * dy_dx
+						x_mid := 0.5 * (cx0 + cx1)
+						direct[col] += sub_dy * (f32(col + 1) - x_mid)
+						carry[col] += sub_dy
+					}
+				}
+			}
+		}
+
+		running := initial_winding
+		row_off := row * width
+		for col in 0 ..< width {
+			cov := abs_f32(running + direct[col])
+			if cov > 1.0 do cov = 1.0
+			a := int(cov * 255.0 + 0.5)
+			if a > 255 do a = 255
+			pixels[row_off + col] = u8(a)
+			running += carry[col]
+		}
+	}
+
+	return Glyph_Bitmap{
+		width    = width,
+		height   = height,
+		offset_x = ix0,
+		offset_y = iy0,
+		advance  = advance,
+		pixels   = pixels,
+	}, true
+}
+
+// Rasterizes `gid` of `face` at `size_px` pixels into an 8-bit anti-aliased alpha bitmap in `arena`.
+// When `hinted` is true, uses skrifa's light vertical auto-hinter (`gt_glyph_outline_hinted`).
+rasterize_glyph :: proc(
+	arena:   ^memory.Arena,
+	face:    Face,
+	gid:     u32,
+	size_px: f32,
+	hinted:  bool = false,
+) -> (bmp: Glyph_Bitmap, ok: bool) {
+	if arena == nil || face == nil || size_px <= 0.0 do return Glyph_Bitmap{}, false
+	m, ok_m := face_metrics(face)
+	if !ok_m || m.upem <= 0 do return Glyph_Bitmap{}, false
+	box, ok_b := glyph_box(face, gid)
+	if !ok_b do return Glyph_Bitmap{}, false
+
+	scale := size_px / f32(m.upem)
+	adv := box.advance * scale
+	if box.empty != 0 {
+		return Glyph_Bitmap{advance = adv}, true
+	}
+
+	mark := memory.arena_mark(arena)
+	els: []Path_El = nil
+	ok_out := false
+	outline_scale: f32 = scale
+	if hinted {
+		els, ok_out = glyph_outline_hinted(arena, face, gid, size_px)
+		outline_scale = 1.0 // hinted outline is already in pixel units
+	} else {
+		els, ok_out = glyph_outline(arena, face, gid)
+	}
+	if !ok_out {
+		memory.arena_reset(arena, mark)
+		return Glyph_Bitmap{}, false
+	}
+
+	// Copy pixels out cleanly: rasterize_outline keeps pixels in arena and resets its own scratch.
+	return rasterize_outline(arena, els, outline_scale, adv)
+}
