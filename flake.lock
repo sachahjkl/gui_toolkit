@@ -16,30 +16,6 @@
         "type": "github"
       }
     },
-    "formula": {
-      "inputs": {
-        "git-hooks": [
-          "git-hooks"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796403710,
-        "narHash": "sha256-NOlNzUcy4J47iR+zIZ7z/N+zzDUpx/1k3+yJJxY47iw=",
-        "owner": "sachahjkl",
-        "repo": "formula",
-        "rev": "78a2cd199fd5e73e599161ce60f74f7cb513e3be",
-        "type": "github"
-      },
-      "original": {
-        "owner": "sachahjkl",
-        "ref": "v0.5.1",
-        "repo": "formula",
-        "type": "github"
-      }
-    },
     "git-hooks": {
       "inputs": {
         "flake-compat": "flake-compat",
@@ -76,7 +52,6 @@
     },
     "root": {
       "inputs": {
-        "formula": "formula",
         "git-hooks": "git-hooks",
         "nixpkgs": "nixpkgs"
       }

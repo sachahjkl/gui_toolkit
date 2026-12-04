@@ -1,7 +1,0 @@
-#+build !linux !windows
-module timefmt
-
-// Other platforms (freestanding / Modus): local clock defaults to UTC.
-local_offset_read :: proc "contextless" () -> Offset_Minutes {
-	return Offset_Minutes(0)
-}

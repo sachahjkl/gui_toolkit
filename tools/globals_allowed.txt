@@ -1,0 +1,614 @@
+# The globals of the toolkit's packages and their class: tests/globals fails on one that is not here, on one listed that is gone,
+# and on a class that is not what the code says. "<dir>/<file> <name> <class>  # why" (a procedure's @(static): "<proc>.<name>").
+# The rule is docs/getting-started.md, "Where state lives". const: a table, written by the compiler or once before anything
+# reads it, then only read (any thread). process: a resource of the process, one whatever the number of apps (locked, atomic,
+# or bound to a thread the note names). thread: @(thread_local). test: a test's. There is no class for one window's or one
+# app's state: it is a field of the struct that owns it (the Window, the render device or Renderer, ui.State).
+# Rewrite it from the code (keeping the classes known): odin test tests/globals -define:GLOBALS_WRITE=true
+base/blocking.odin interface_thread thread  # this thread builds an interface (ui.begin_build marks it)
+base/blocking.odin blocking_seen process  # the blocking calls seen on the interfaces' threads (atomic)
+base/blocking.odin blocking_seen_here thread  # this thread's blocking calls (a test's session reads its own)
+base/blocking.odin blocking_lock process  # guards blocking_sites
+base/blocking.odin blocking_sites process  # the call sites already said (locked)
+base/trust.odin restriction_said process  # what restricts the process, said once at its start (atomic)
+base/trust.odin elevation_once process  # reads the token once
+base/trust.odin elevation_seen process  # the token's elevation, written once under elevation_once, then only read
+base/start.odin start_origin process  # the process's start on the monotonic clock, written once by its @(init) before main, then only read
+base/start.odin start_lock process  # guards start_kept and start_count
+base/start.odin start_kept process  # the steps of the start marked so far (locked)
+base/start.odin start_count process  # how many of them (locked)
+fsx/fsx_windows.odin temp_lock process  # guards the temporary folder's form kept for the process
+fsx/fsx_windows.odin temp_kept_named process  # the name of the temporary folder its kept form is of (locked)
+fsx/fsx_windows.odin temp_kept_form process  # the temporary folder's long form, read on the disk once per name (locked)
+changelog/changelog.odin TYPE_NAMES const  # Keep a Changelog's types, a table
+plugins/page.odin PAGE_TAGS const  # the words the palette finds the Plugins page by, a table
+config/config_test.odin DEFS test
+config/export_test.odin EXPORT_DEFS test
+config/search_test.odin SEARCH_DEFS test
+config/snapshot_test.odin SNAP_DEFS test
+config/snapshot_test.odin LATE_DEFS test
+config/value_kind.odin UNITS const  # each unit's kind, symbol and size, a table
+config/value_kind.odin KIND_UNITS const  # each value kind's units, a table
+config/value_kind.odin VALUE_KIND_NAMES const  # the value kinds' names, a table
+config/value_kind.odin SIZE_SUFFIXES const  # what a size may be typed with, a table
+config/value_kind.odin DURATION_SUFFIXES const  # what a time may be typed with, a table
+config/value_kind_test.odin VALUE_DEFS test
+crash/crash.odin kept process  # the crash handler's settings and buffers: written once by install (an atomic flag) before a crash reads them; the session flag is atomic
+crash/crash_linux.odin sys process  # the signal handler's buffers and state, taken at install: one handler for the process (its flags atomic)
+crash/crash_windows.odin sys process  # the exception filter's buffers, events and writer thread, taken at install: one for the process (its flags atomic)
+debug/values.odin current thread  # the pass this thread runs a panel's procedure in: its debug.* calls find it there
+flate/flate.odin LEN_BASE const  # a table of RFC 1951
+flate/flate.odin LEN_EXTRA const  # a table of RFC 1951
+flate/flate.odin DIST_BASE const  # a table of RFC 1951
+flate/flate.odin DIST_EXTRA const  # a table of RFC 1951
+flate/flate.odin CLEN_ORDER const  # a table of RFC 1951
+flate/flate.odin fixed_len const  # the fixed Huffman codes, made at start-up (@(init))
+flate/flate.odin fixed_dist const  # the fixed Huffman codes, made at start-up (@(init))
+flate/flate.odin fixed_lit_code const  # the fixed Huffman codes, made at start-up (@(init))
+flate/flate.odin fixed_dist_code const  # the fixed Huffman codes, made at start-up (@(init))
+flate/flate_runs.odin lit_codes const  # the codes of deflate_runs, made at start-up (@(init))
+flate/flate_runs.odin len_codes const  # the codes of deflate_runs, made at start-up (@(init))
+font/backend.odin none_backend const  # a text backend's table of procedures
+font/backend_dwrite.odin dwrite_backend const  # a text backend's table of procedures
+font/backend_dwrite.odin dwrite_system const  # a system font service's table of procedures
+font/backend_dwrite.odin DWRITE_DEFAULT_FEATURES const  # a table
+font/backend_native.odin native_backend const  # a text backend's table of procedures
+font/colr.odin tls_arena thread  # the COLR interpreter's scratch arena, of the thread that draws
+font/colr.odin tls_arena_ok thread  # the COLR interpreter's scratch arena, of the thread that draws
+font/com.odin memory_mu process  # the fonts loaded from memory: DirectWrite's shared factory knows them by key for the process (locked: memory_mu)
+font/com.odin memory_fonts process  # the fonts loaded from memory: DirectWrite's shared factory knows them by key for the process (locked: memory_mu)
+font/com.odin memory_next process  # the fonts loaded from memory: DirectWrite's shared factory knows them by key for the process (locked: memory_mu)
+font/com.odin memory_static_keys process  # the key of each font compiled into the exe, kept for the process: DirectWrite's shared factory keeps every key it has seen (locked: memory_mu)
+font/com.odin memory_stream_vtable const  # a COM vtable (passed by address)
+font/com.odin memory_loader_vtable const  # a COM vtable (passed by address)
+font/com.odin memory_loader const  # the memory font loader's COM object: its vtable only (registered once per process, never unregistered: loader_registered)
+font/com.odin EMPTY_LOCALE const  # an empty locale name (passed by address)
+font/com.odin source_vtable const  # a COM vtable (passed by address)
+font/com.odin sink_vtable const  # a COM vtable (passed by address)
+font/d2d.odin IID_ID2D1DeviceContext4 const  # a COM interface id (passed by address)
+font/d2d.odin IID_ID2D1DeviceContext7 const  # a COM interface id (passed by address)
+font/d2d.odin IID_IDXGIDevice const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFactory const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFactory2 const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFactory4 const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFontFace2 const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFontFace4 const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFontFace5 const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFont1 const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFontFileLoader const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFontFileStream const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteTextAnalysisSource const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteTextAnalysisSink const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteColorGlyphRunEnumerator1 const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IUnknown const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFactory8 const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteFontFace7 const  # a COM interface id (passed by address)
+font/dwrite.odin IID_IDWriteLocalFontFileLoader const  # a COM interface id (passed by address)
+font/emoji_data.odin EMOJI_RANGES const  # a table
+font/emoji_data.odin EMOJI_PRESENTATION_RANGES const  # a table
+desktop/install_test.odin test_unique_id.serial test  # the tests' folder names, unique across the threads that run them
+desktop/com_windows.odin CLSID_ShellLink const  # a COM class id (a variable: the calls take its address)
+desktop/open_with_windows.odin BHID_DataObject const  # a COM id (a variable: the calls take its address)
+desktop/open_with_windows.odin IID_IDataObject const  # a COM interface id (a variable: the calls take its address)
+desktop/com_windows.odin IID_IShellLinkW const  # a COM interface id (a variable: the calls take its address)
+desktop/icons_linux.odin icon_cache process  # the icon theme read last, by every thread that asks an icon: locked (icon_mutex)
+desktop/icons_linux.odin icon_mutex process  # guards icon_cache
+desktop/icons_linux.odin theme_name process  # the icon theme's name, asked once (theme_mutex)
+desktop/icons_linux.odin theme_known process  # whether theme_name was asked (theme_mutex)
+desktop/icons_linux.odin theme_mutex process  # guards theme_name and theme_known
+desktop/icons_windows.odin IID_IImageList const  # a COM interface id (a variable: the call takes its address)
+desktop/icons_windows.odin com_started thread  # COM started on this thread (the shell's icons and thumbnails need it)
+desktop/terminal_linux.odin TERMINALS const  # the terminals tried, in order
+desktop/svg_linux.odin rsvg process  # librsvg and cairo, opened once (sync.Once) and then only read
+desktop/com_windows.odin IID_IPersistFile const  # a COM interface id (a variable: the calls take its address)
+desktop/com_windows.odin IID_IPropertyStore const  # a COM interface id (a variable: the calls take its address)
+desktop/com_windows.odin PKEY_AppUserModel_ID const  # a property key (a variable: the calls take its address)
+desktop/desktop_entry.odin CONTENT_TYPES const  # a table: the web documents' extensions and MIME types
+desktop/thumbnail_linux.odin thumbnailer_cache process  # the thumbnailers read last, by every worker that asks a thumbnail (locked: thumbnailer_cache.mutex)
+desktop/thumbnail_windows.odin IID_IShellItemImageFactory const  # a COM interface id (a variable: the call takes its address)
+desktop/thumbnail_provider_test.odin PDF_TYPE test
+shell_thumbnail/shell_thumbnail.odin provider_config process  # the DLL's CLSID and render: written once by its @(init) (set), before any COM call reads it
+shell_thumbnail/shell_thumbnail_windows.odin module_count process  # the COM objects alive and the locks held, for DllCanUnloadNow (atomic)
+shell_thumbnail/shell_thumbnail_windows.odin FACTORY_VTBL const  # a COM vtable (passed by address)
+shell_thumbnail/shell_thumbnail_windows.odin THUMBNAIL_VTBL const  # a COM vtable (passed by address)
+shell_thumbnail/shell_thumbnail_windows.odin INIT_VTBL const  # a COM vtable (passed by address)
+shell_thumbnail/shell_thumbnail_windows.odin the_factory const  # the class factory's COM object: its vtable only (its references are module_count's)
+desktop/open_with_linux.odin mime_cache process  # the XDG MIME database read last, for every window of the process (locked: mime_cache.mutex)
+desktop/desktop_entry_test.odin BROWSER_SCHEMES test
+desktop/desktop_entry_test.odin PDF_TYPES test
+desktop/identity_test.odin TEST_SCHEMES test
+desktop/identity_test.odin TEST_LIBRARIES test
+desktop/identity_test.odin TEST_SCRATCH_ROOTS test
+desktop/identity_test.odin BAD_ACTIONS test
+desktop/identity_test.odin BAD_SCHEMES test
+desktop/install_test.odin TEST_PAYLOAD test
+desktop/integration_linux.odin LINUX_BACKEND const  # a backend's table of procedures
+desktop/integration_linux.odin ICON_SIZES const  # a table: the sizes of the icon theme's folders
+desktop/integration_test_linux.odin PDF test
+desktop/integration_test_windows.odin DOCUMENT_TYPES test
+desktop/integration_test_windows.odin watch_counter test
+desktop/integration_test_windows.odin windows_watcher_wakes_on_every_place_it_watches.sc test
+desktop/integration_windows.odin WINDOWS_BACKEND const  # a backend's table of procedures
+desktop/terminal_linux.odin TERMINALS const  # a table: the terminals tried in their order
+draw/failures.odin forced_failures thread  # the failures a test forces, on its thread
+font/failures.odin forced_failures thread  # the failures a test forces, on its thread
+font/features.odin PAPER_MONO_DEFAULT_FEATURES const  # Paper Mono's default OpenType feature set
+font/features.odin PAPER_MONO_GRID_FEATURES const  # Paper Mono's strict cell-grid OpenType feature set
+font/font_other.odin other_system const  # a system font service's table of procedures
+font/font_system_linux.odin fc_once process  # fontconfig's initialization, once for the process
+font/font_system_linux.odin fc_ok const  # written under fc_once, then only read
+font/font_windows.odin loader_mu process  # guards loader_registered
+font/font_windows.odin loader_registered process  # the memory font loader is registered with the shared factory, once for the process (locked: loader_mu)
+font/font_windows.odin IID_IDWriteFontFace const  # a COM interface id (passed by address)
+font/shape.odin words_epochs process  # the epochs of the word caches, unique in the process (atomic)
+font/shape.odin l1_words thread  # the thread's own cache of short words' widths
+font/slug_dwrite.odin outline_sink_vtable const  # a COM vtable (passed by address)
+font/slug_dwrite.odin IID_ID2D1SimplifiedGeometrySink const  # a COM interface id (passed by address)
+http/http_linux.odin curl_lib process  # libcurl's procedures, loaded once (curl_once) before any read
+http/http_linux.odin curl_once process  # libcurl loaded and initialised once for the process
+http/http_linux.odin curl_found process  # whether libcurl loaded: written once under curl_once, then only read
+http/http_linux.odin pool process  # the requests' idle easy handles and their connections, one pool for the process (locked)
+http/http_windows.odin requests_session process  # the requests' WinHTTP session and its connections, opened once (requests_once); WinHTTP's handles are for any thread
+http/http_windows.odin requests_once process  # the requests' session opened once for the process
+i18n/i18n.odin in_use process  # the language in use, set at the start and at each change of language (atomic); a language once in use is never freed
+i18n/i18n.odin generation process  # counts the changes of language (atomic): a cached answer of another is not taken
+i18n/i18n.odin cache thread  # the address of a literal to its entry, per thread (tr is contextless and takes no lock)
+instance/instance_linux.odin owners_mu process  # the instance owners started in the process (locked: owners_mu)
+instance/instance_linux.odin owners process  # the instance owners started in the process (locked: owners_mu)
+js/atoms_table.odin predef_atom_text const  # the predefined atoms' text in quickjs-atom.h's order, a table
+js/b_global.odin uri_reserved const  # ECMAScript's uriReserved set, a table
+js/b_global.odin uri_unescaped_extra const  # the marks of ECMAScript's uriUnescaped set, a table
+js/b_iterator.odin BUILTIN_FROM_ASYNC const  # the bytecode of Array.fromAsync, compiled in (#load), only read
+js/b_iterator.odin BUILTIN_ZIP const  # the bytecode of Iterator.zip, compiled in (#load), only read
+js/b_iterator.odin BUILTIN_ZIP_KEYED const  # the bytecode of Iterator.zipKeyed, compiled in (#load), only read
+js/b_string.odin html_table const  # Annex B's HTML methods: name, tag, attribute, a table
+js/b_typed.odin elem_size const  # each typed array element's size, a table
+js/b_typed.odin elem_names const  # each typed array's constructor name, a table
+js/b_typed.odin atomics_lock process  # a spin lock (atomic) around Atomics on a SharedArrayBuffer: one for the process, so that agents on any thread exclude each other
+js/b_typed.odin B64 const  # base64's alphabet (RFC 4648), a table
+js/b_typed.odin B64URL const  # base64url's alphabet (RFC 4648), a table
+js/opcodes.odin opcode_info const  # each opcode's size, stack effect and format, a table
+js/serialize.odin LAZY_CODE const  # the one instruction of a function not read yet: its address marks it, never written
+js/value.odin TRUE const  # the value true, never written
+js/value.odin FALSE const  # the value false, never written
+js/bigint/strconv.odin digit_chars const  # the digits of radixes 2 to 36, a table
+js/datetime/datetime.odin month_days const  # the days of each month, a table
+js/datetime/datetime.odin month_names const  # the months' short names, a table
+js/datetime/datetime.odin day_names const  # the days' short names, a table
+js/datetime/parse.odin js_tzabbr const  # the time zone abbreviations Date.parse knows, a table
+js/frontend/atoms.odin PREDEFINED_ATOMS const  # the predefined atoms in quickjs-atom.h's order, a table
+js/frontend/js_defs.odin A_using const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_length const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_name const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_eval const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_prototype const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_constructor const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_value const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_get const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_set const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_of const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A___proto__ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_undefined const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_arguments const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A__eval_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A__ret_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A__var_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A__arg_var_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A__with_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A__using_dispose_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_use const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_dispose const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_disposeAsync const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_target const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_concat const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_done const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_next const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_raw const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_new_target const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_this_active_func const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_home_object const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_computed_field const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_static_computed_field const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_class_fields_init const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_brand const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_hash_constructor const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_as const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_from const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_meta const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A__default_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A__star_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_async const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_default const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_return const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_function const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
+js/frontend/js_defs.odin A_ECMAScript_ignore const  # never written: it stays the null atom (0), and no code reads it
+js/frontend/js_regexp.odin reop_size const  # each regexp opcode's size, a table
+js/frontend/js_regexp.odin re_gc_names const  # the General_Category values \p{} takes, a table
+js/frontend/js_regexp.odin re_script_names const  # the Script values \p{} takes, a table
+js/frontend/js_regexp.odin re_prop_names const  # the binary properties \p{} takes, a table
+js/frontend/js_regexp.odin re_sequence_prop_names const  # the properties of strings \p{} takes (v flag), a table
+js/frontend/opcodes.odin op_info const  # each opcode's size, stack effect and format, a table
+js/frontend/opcodes.odin temp_op_info const  # each temporary opcode's size and format, a table
+js/frontend/settings.odin PREFS const  # the front-end's preference definitions, a table (config.register copies them)
+js/numconv/dtoa.odin pow5_table const  # a table of the number conversions (QuickJS's dtoa)
+js/numconv/dtoa.odin pow5h_table const  # a table of the number conversions (QuickJS's dtoa)
+js/numconv/dtoa.odin pow5_inv_table const  # a table of the number conversions (QuickJS's dtoa)
+js/numconv/dtoa.odin mul_log2_radix_table const  # a table of the number conversions (QuickJS's dtoa)
+js/numconv/dtoa.odin digits_per_limb_table const  # a table of the number conversions (QuickJS's dtoa)
+js/numconv/dtoa.odin radix_base_table const  # a table of the number conversions (QuickJS's dtoa)
+js/numconv/dtoa.odin dtoa_max_digits_table const  # a table of the number conversions (QuickJS's dtoa)
+js/numconv/dtoa.odin atod_max_digits_table const  # a table of the number conversions (QuickJS's dtoa)
+js/numconv/dtoa.odin max_exponent const  # a table of the number conversions (QuickJS's dtoa)
+js/numconv/dtoa.odin min_exponent const  # a table of the number conversions (QuickJS's dtoa)
+js/regexp/settings.odin PREFS const  # the regexp engine's preference definitions, a table (config.register copies them)
+js/unicode/settings.odin PREFS const  # the Unicode data's preference definition, a table (config.register copies it)
+js/unicode/tables_generated.odin general_category_tables const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin binary_prop_tables const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin script_tables const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin script_ext_tables const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin simple_fold_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin full_fold_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin special_lower_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin special_upper_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin simple_upper_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin simple_lower_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin decomp_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin combining_class_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin compose_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+js/unicode/tables_generated.odin sequence_prop_tables const  # generated from the pinned UCD (tools/js_unicode_gen), a table
+ocr/ocr.odin LANGUAGE_CODES const  # a table: ISO 639-1 to Tesseract's codes
+ocr/ocr_linux.odin tess process  # a library of the system, loaded once (sync.Once), then only read
+ocr/ocr_linux.odin tess_once process  # a library of the system, loaded once (sync.Once), then only read
+ocr/ocr_linux.odin tess_found process  # a library of the system, loaded once (sync.Once), then only read
+platform/a11y_accesskit.odin a11y_abi_checked process  # whether the accessibility library's ABI matches (atomic)
+platform/clipboard.odin clip process  # the process's clipboard store (locked: Clip_Store.mutex)
+platform/known_folder_linux.odin user_dirs_cache process  # what user-dirs.dirs says, read once per process (locked: User_Dirs_Cache.lock)
+platform/user_dir_linux_test.odin env_lock test
+platform/hotkey.odin HOTKEY_KEY_NAMES const  # a table: the names of the keys a hotkey can name
+platform/hotkey.odin KEYSYM_NAMES const  # a table: the xkb names of the keys a hotkey can name
+platform/clipboard_wl_linux.odin data_source_listener const  # a listener table (passed by address to libwayland)
+platform/clipboard_wl_linux.odin dc_device_listener const    # a listener table (passed by address to libwayland)
+platform/clipboard_wl_linux.odin dc_source_listener const    # a listener table (passed by address to libwayland)
+platform/clipboard_wl_linux.odin data_offer_listener const  # a listener table (passed by address to libwayland)
+platform/cursors_win32.odin system_cursors thread  # the system's cursors and pointer settings, dropped by this thread's windows on WM_SETTINGCHANGE
+platform/cursors_wl_linux.odin wlcl thread  # a library and what was made with it on this thread's connection
+platform/cursors_x11_linux.odin xc thread  # a library and what was made with it on this thread's connection
+platform/dbus_linux.odin session thread  # this thread's session bus and the services' state on it (a connection is driven by one thread)
+platform/dialogs.odin dialog_test_hook process  # a test's hook, set before the calls it answers and cleared after (not locked)
+platform/dialogs_win32.odin known_folder_id.ids const  # a table (its entries passed by address)
+platform/dialogs_win32.odin known_folders_lock process  # guards known_folders and known_folders_read
+platform/dialogs_win32.odin known_folders process  # the folders the system named, kept for the process (locked)
+platform/dialogs_win32.odin known_folders_read process  # which of them were asked (locked)
+platform/dragdrop_win32.odin dnd_thread thread  # OLE's initialization and the running drag, per thread
+platform/dragdrop_win32.odin IID_IUnknown const  # a COM interface id (passed by address)
+platform/dragdrop_win32.odin IID_IDropTarget const  # a COM interface id (passed by address)
+platform/dragdrop_win32.odin IID_IDataObject const  # a COM interface id (passed by address)
+platform/dragdrop_win32.odin CLSID_DragDropHelper const  # a COM interface id (passed by address)
+platform/dragdrop_win32.odin IID_IDropTargetHelper const  # a COM interface id (passed by address)
+platform/dragdrop_win32.odin IID_IDragSourceHelper const  # a COM interface id (passed by address)
+platform/dragdrop_win32.odin drop_target_vtable const  # a COM vtable (passed by address)
+platform/trash_windows.odin TRASH_CLSID_FILE_OPERATION const  # a COM class id (passed by address)
+platform/trash_windows.odin TRASH_IID_FILE_OPERATION const  # a COM interface id (passed by address)
+platform/trash_windows.odin TRASH_IID_PROGRESS_SINK const  # a COM interface id (passed by address)
+platform/trash_windows.odin trash_sink_vtbl const  # a COM vtable (passed by address)
+platform/dragdrop_x11_linux.odin x11_image thread  # a library and what was made with it on this thread's connection
+platform/frame_gate.odin thread_gate thread  # the frame gate of the thread's loop
+platform/wait_deadline.odin thread_deadline thread  # the deadline of the thread's waits (the host's rest of its renderer)
+platform/ime_wl_linux.odin text_input_listener const  # a listener table (passed by address to libwayland)
+platform/linux_lib.odin wl process  # a library of the system, loaded once (sync.Once), then only read
+platform/linux_lib.odin wl_once process  # a library of the system, loaded once (sync.Once), then only read
+platform/linux_lib.odin xkb process  # a library of the system, loaded once (sync.Once), then only read
+platform/linux_lib.odin xkb_once process  # a library of the system, loaded once (sync.Once), then only read
+platform/linux_lib.odin xcb process  # a library of the system, loaded once (sync.Once), then only read
+platform/linux_lib.odin xcb_once process  # a library of the system, loaded once (sync.Once), then only read
+platform/notify.odin notify_app const  # what the program is to the notification system, set once at start before the first notification
+platform/notify_windows.odin notify_test_hook process  # a test's hook, set before the calls it answers and cleared after (not locked)
+platform/notify_windows.odin toasts process  # the notification thread and its jobs: every WinRT call of the notifications (locked: Toast_Thread.mutex; started once, sync.Once)
+platform/platform.odin CURSOR_CSS_NAMES const  # a table
+platform/platform.odin input_defaults_set thread  # this thread's input defaults (ui.set_feel): its interface sets them, its windows read them
+platform/platform.odin gdi_presents_mode process  # whether Windows windows keep their GDI surface (Vulkan) or omit it for DirectComposition (atomic)
+platform/platform_linux.odin app_id const  # the program's id on the desktop, set once at start before the first window opens
+platform/platform_linux.odin pumping thread  # the windows of this thread inside poll_events
+platform/platform_win32.odin pumping thread  # the windows of this thread inside poll_events
+platform/occlusion_win32.odin occlusion_thread thread  # this thread's WinEvent hooks and tracked real windows for occlusion detection
+platform/platform_win32.odin os_build process  # the Windows build number (atomic: every thread writes the same)
+platform/platform_win32.odin scheme_dark process  # the light / dark preference last read (atomic: WM_SETTINGCHANGE reads it again)
+platform/platform_win32.odin window_class process  # the window class, registered once for the process (sync.Once)
+platform/portal_linux.odin portal_token.counter process  # the portal request tokens, unique in the process (atomic)
+platform/tray.odin tray_test_hook process  # a test's hook, set before the calls it answers and cleared after (not locked)
+platform/tray_linux.odin tray_pid_counter process  # the icons' object paths, unique in the process (atomic)
+platform/taskbar.odin badge_glyphs const  # the count's digits as strokes, a table
+platform/taskbar_linux.odin attention_token_listener const  # a listener table (passed by address to libwayland)
+platform/taskbar_windows.odin taskbar_button_msg process  # the TaskbarButtonCreated message number (atomic: every thread writes the same)
+platform/tray_win32.odin taskbar_created_msg process  # the TaskbarCreated message number (atomic: every thread writes the same)
+platform/tray_win32.odin tray_next_id process  # the icons' ids, unique in the process (atomic)
+platform/virtual.odin machine process  # the virtual screen the offscreen windows share (locked: Virtual_Machine.mutex)
+platform/window_wl_linux.odin wlc thread  # this thread's Wayland connection: its events, its seat's focus and serials
+platform/window_wl_linux.odin registry_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin wm_base_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin output_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin seat_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin pointer_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin keyboard_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin xdg_surface_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin xdg_toplevel_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin decoration_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin activation_token_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin fractional_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin data_device_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin frame_shown_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin presentation_listener const  # a listener table (passed by address to libwayland)
+platform/window_wl_linux.odin feedback_listener const  # a listener table (passed by address to libwayland)
+platform/window_x11_linux.odin x11c thread  # this thread's X11 connection: its events, its windows, its selections
+platform/wl_protocol_linux.odin zwp_ti_manager_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zwp_ti_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zwp_ti_manager_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zwp_ti_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zwp_ti_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_ti_get const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_ti_surface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_cursor_shape_manager_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_cursor_shape_device_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_toplevel_drag_manager_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_toplevel_drag_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xtd_manager_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xtd_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_xtd_get const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_xtd_attach const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_csm_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin vk_manager_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin vk_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin vkm_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin vk_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_vkm_create const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_activation_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_activation_token_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xa_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xat_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xat_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_xa_get const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_xa_activate const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_xat_serial const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_xat_surface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_csd_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_csm_get_pointer const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_csm_get_tablet_tool const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin tablet_seat_listener const  # a listener table (passed by address to libwayland)
+platform/tablet_wl_linux.odin tablet_listener const  # a listener table (passed by address to libwayland)
+platform/tablet_wl_linux.odin pad_listener const  # a listener table (passed by address to libwayland)
+platform/tablet_wl_linux.odin tablet_tool_listener const  # a listener table (passed by address to libwayland)
+platform/tablet_wl_linux.odin zwp_tablet_manager_iface const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin zwp_tablet_seat_iface const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin zwp_tablet_tool_iface const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin zwp_tablet_iface const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin zwp_tablet_pad_ring_iface const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin zwp_tablet_pad_strip_iface const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin zwp_tablet_pad_group_iface const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin zwp_tablet_pad_iface const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin tm_methods const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin ts_methods const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin ts_events const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin tt_methods const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin tt_events const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin tb_methods const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin tb_events const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin ring_methods const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin ring_events const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin strip_methods const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin strip_events const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin group_methods const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin group_events const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin pad_methods const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin pad_events const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_tm_get const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_ts_tablet const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_ts_tool const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_ts_pad const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_tt_cursor const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_tt_proximity const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_group_ring const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_group_strip const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_pad_group const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_pad_enter const  # a protocol table, built once (wayland_lib), then read
+platform/tablet_wl_linux.odin t_pad_leave const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_fractional_manager_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_fractional_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_viewporter_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_viewport_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_fm_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_f_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_f_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_vr_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_v_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_fm_get const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_vr_get const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_presentation_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wp_presentation_feedback_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wpp_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wpp_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin wppf_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_wpp_feedback const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_wppf_sync_output const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_wm_base_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_surface_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_toplevel_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zxdg_decoration_manager_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zxdg_toplevel_decoration_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_positioner_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_wm_base_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_wm_base_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_surface_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_surface_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_toplevel_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xdg_toplevel_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zxdg_decoration_manager_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zxdg_toplevel_decoration_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zxdg_toplevel_decoration_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_get_xdg_surface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_create_positioner const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_get_toplevel const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_get_popup const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_set_parent const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_tl_configure const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_get_toplevel_decoration const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_nil3 const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_seat1 const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_seat_move const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_seat_resize const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_output_opt const  # a protocol table, built once (wayland_lib), then read
+platform/x11_ext_linux.odin xfixes thread  # a library and what was made with it on this thread's connection
+platform/x11_ext_linux.odin randr thread  # a library and what was made with it on this thread's connection
+platform/x11_ext_linux.odin xtest thread  # a library and whether this thread's connection's server has it
+platform/x11_ext_linux.odin present thread  # a library and what was made with it on this thread's connection
+platform/x11_pen_linux.odin xi thread  # a library and what was made with it on this thread's connection
+process/start.odin start_lock process  # one start of a child at a time in the process: os.process_start is not safe from two threads (fork; Windows' inheritable handles)
+process/console_windows.odin console_out process  # the parent's console, attached once for the process (console_once)
+process/console_windows.odin console_once process  # the attachment of the parent's console: once for the process
+terminal/terminal.odin live_cores process  # the terminals whose child, threads or posts have not all ended, any app's (atomic)
+qr/qr.odin MODE_BITS const  # a table of ISO/IEC 18004 (the mode indicators)
+qr/qr.odin COUNT_BITS const  # a table of ISO/IEC 18004 (the bits of the character count)
+qr/qr.odin ECC_PER_BLOCK const  # a table of ISO/IEC 18004 (table 9)
+qr/qr.odin ECC_BLOCKS const  # a table of ISO/IEC 18004 (table 9)
+qr/qr_test.odin CAPACITY test
+render/api.odin renderer_ids process  # the renderers' ids, unique in the process (atomic)
+render/api.odin live_renderers process  # the ids of renderers not yet destroyed, so kept_release avoids freed pointers (locked: live_renderers.lock)
+render/api.odin active_backend_state process  # the backend chosen at startup (0: unset, 1: D3D12, 2: Vulkan; atomic)
+render/api.odin render_trace.state process  # a switch of the environment, read once (atomic)
+render/trace.odin trace_from process  # the last trigger of the program's trace (atomic: a worker's note reads it)
+render/trace.odin trace_last process  # the last step of that trace (atomic)
+render/capture.odin srgb_table_bytes const  # a table, made once (srgb_table_once)
+render/capture.odin srgb_table_once process  # the once of a table
+render/damage.odin damage_verify_env.state process  # a switch of the environment, read once (atomic)
+render/cpu_stage.odin cpu_first_wanted.state process  # a switch of the environment, read once (atomic)
+render/cpu_stage.odin cpu_encode_table.table const  # a table, made once (cpu_encode_table.once)
+render/cpu_stage.odin cpu_encode_table.once process  # the once of a table
+render/damage.odin damage_check_frames process  # the damage check's counts over every renderer of the process (atomic)
+render/damage.odin damage_check_partial process  # the damage check's counts over every renderer of the process (atomic)
+render/damage.odin damage_check_differences process  # the damage check's counts over every renderer of the process (atomic)
+render/dcomp.odin IDCompositionDevice_UUID const  # a COM interface id (passed by address)
+render/device_preload.odin preload process  # the graphics device made early, one per process (locked: preload.lock)
+render/faults.odin fault_skip thread  # the faults a test injects, on its thread
+render/faults.odin fault_count thread  # the faults a test injects, on its thread
+render/faults.odin fault_fired_count thread  # the faults a test injects, on its thread
+render/readback.odin readback_slots process  # the readback table, ids unique in the process (locked: readback_lock)
+render/readback.odin readback_next process  # the readback table, ids unique in the process (locked: readback_lock)
+render/readback.odin readback_lock process  # the readback table, ids unique in the process (locked: readback_lock)
+render/render.odin srgb_to_linear_table const  # a table, made once (srgb_tables_once)
+render/render.odin linear_to_srgb_table const  # a table, made once (srgb_tables_once)
+render/render.odin srgb_tables_once process  # the once of a table
+render/retained.odin HEAP_STRIDE const  # a table
+render/shaders.odin BENTO const  # a table
+render/shaders.odin SHADER_ENTRIES const  # a table
+render/shaders.odin SHADER_DXIL const  # a table
+render/vk_core.odin vk_process process  # the Vulkan loader and instance, one per process, made once (vk_process.once), then only read
+render/vk_core.odin vk_said thread  # the validation messages of this thread's Vulkan calls, said by its next flush
+render/vk_pipeline_cache.odin vk_cache_tmp_seq process  # unique suffix counter for temp pipeline cache files across concurrent renderers (atomic)
+render/d12_shaders.odin D12_ENTRY const  # the Bento entry point of each Direct3D 12 shader, a table
+render/d12_agility.odin d12_agility process  # the Agility runtime of the process: written to the cache and its device factory made once (once), then only read
+render/d12_agility.odin CLSID_D3D12_SDK_CONFIGURATION const  # a COM class id (passed by address)
+render/d12_agility.odin CLSID_D3D12_DEBUG const  # a COM class id (passed by address)
+render/d12_agility.odin CLSID_D3D12_DRED const  # a COM class id (passed by address)
+render/d12_agility.odin IID_SDK_CONFIGURATION1 const  # a COM interface id (passed by address)
+render/d12_agility.odin IID_DEVICE_FACTORY const  # a COM interface id (passed by address)
+site/command.odin IMAGES_KEEP_DEFAULT const  # the PNGs most sites keep, a table (images_default's slice)
+site/command.odin IMAGES_WIDTHS_DEFAULT const  # the narrower copies most sites want, a table (images_default's slice)
+testkit/crashsite/crashsite_linux.odin replaced test  # the signal handlers replaced, read by the crash handler
+testkit/crashsite/crashsite_linux.odin lock test  # arm runs once per handler
+testkit/crashsite/crashsite_linux.odin last_pc thread  # this thread's last fault: the same one again ends the process
+testkit/folders.odin temp_folder.serial test  # the test folders' names (atomic)
+testkit/session/session.odin current test  # the session a test runs (one test at a time: owner_thread checks it)
+testkit/session/session.odin owner_thread test  # the session a test runs (one test at a time: owner_thread checks it)
+testkit/session/session.odin live_sessions test  # the session a test runs (one test at a time: owner_thread checks it)
+timefmt/local_offset.odin offset_minutes process  # the machine's local time offset, one per process: written by its watch's thread, read by any (atomic)
+timefmt/local_offset.odin offset_known process  # the watch stored its first reading (atomic)
+timefmt/local_offset.odin offset_watching process  # the watch's thread started, once for the process (atomic)
+toolbox/licence.odin PADDLE_FLAGS const  # the paddle command's flags, a table
+toolbox/i18n.odin I18N_FLAGS const  # the i18n command's flags, a table
+toolbox/group_linux.odin running_groups process  # the process groups started, for the signal handler (the thread that starts them writes it)
+toolbox/group_linux.odin running_count process  # how many of them (written after the slot)
+toolbox/logo.odin ICO_SIZES const  # the sizes Windows asks an .ico for
+toolbox/notices.odin NOTICE_FILE_PREFIXES const  # what a licence file is named, a table
+toolbox/notices.odin TOOLKIT_NOTICES const  # the toolkit's works and their licence files, a table
+toolbox/notices.odin FEATURE_NOTICES const  # the works a feature links that are not crates and their licence files, a table
+toolbox/notices.odin TOOLKIT_CRATE_LICENCES const  # the crates without a licence file and the toolkit's copies of theirs, a table
+toolbox/notices.odin ACCESSKIT_LICENCE_FILES const  # AccessKit's licence files in the toolkit, a table
+toolbox/notices.odin ALLOC_STDLIB_LICENCE_FILES const  # alloc-stdlib's licence file in the toolkit, a table
+toolbox/notices.odin FFF_LICENCE_FILES const  # fff's licence file in the toolkit, a table
+toolbox/notices.odin HEED_LICENCE_FILES const  # heed's licence file in the toolkit, a table
+toolbox/notices.odin LMDB_LICENCE_FILES const  # lmdb-master-sys's and LMDB's licence files in the toolkit, a table
+toolbox/notices.odin GLIDESORT_LICENCE_FILES const  # glidesort's licence file in the toolkit, a table
+toolbox/notices.odin NOTICES_TARGETS const  # the targets whose crates the notices give, a table
+toolbox/notices.odin WEAK_COPYLEFT const  # the licences whose crates are listed with their source, a table
+toolbox/tool.odin running_program process  # the tool whose command runs (one dispatch per process)
+toolbox/tool.odin running_command process  # the command that runs, for done
+toolbox/tool_test.odin seen_args test
+toolbox/tool_test.odin seen_user test
+toolbox/tool_test.odin SAMPLE_COMMANDS test
+ui/commands.odin ZOOM_IN_KEYS const  # a table
+ui/commands.odin ZOOM_OUT_KEYS const  # a table
+ui/commands.odin ZOOM_RESET_KEYS const  # a table
+ui/choices.odin choice_shared_lock process  # guards choice_shared
+ui/choices.odin choice_shared process  # the usage memories of the process by their file, shared by the palettes of its windows (locked: choice_shared_lock)
+ui/color_text.odin COLOR_FORMAT_NAMES const  # a table
+ui/color_picker.odin COLOR_MODEL_NAMES const  # a table
+ui/color_picker.odin COMPONENTS const  # each model's components, a table
+ui/mark_editor.odin mark_tool_command.keys const  # the mark editor's tools' keys, read only memory
+ui/mark_editor.odin mark_command.keys const  # the mark editor's actions' keys, read only memory
+ui/licence_card_kept.odin kept thread  # the licence card's textures and shader, of this interface thread's renderer (its chores' answers come on this thread)
+ui/licence_card_relief.odin MICRO_GLYPHS const  # the microprint's 5 x 7 face, a table
+ui/overlays.odin toast_position_names const  # a table
+ui/palette.odin PALETTE_CHORDS const  # the keys of the toolkit's command of the palette (Ctrl+K, Ctrl+Shift+P), read only memory
+ui/rank.odin rank_matched_here thread  # the items rank matched on this thread (a test reads that the interface's thread matches none)
+ui/rich_text.odin link_prefixes const  # the program's link words, written once by link_words_set before any text is read
+ui/state.odin current thread  # the State this thread builds
+ui/state.odin tick_origin process  # the clock of the interfaces, started by the first init (atomic)
+ui/state.odin build_of thread  # the state whose build is open on this thread
+ui/themes.odin THEMES const  # the toolkit's themes, read only
+ui/themes.odin THEME_MODE_NAMES const  # a table of names, read only
+ui/tasks.odin chores_lock process  # guards chores_pool
+ui/tasks.odin chores_pool process  # the program's running pool of chores, nil before its first use and after a stop (locked)
+ui/tasks.odin chores_stopping process  # a stop drains the pool, which refuses meanwhile (locked)
+ui/themes.odin FINISH_NAMES const  # a table of names, read only
+ui/views_memory.odin VIEW_AS_NAMES const  # a table of names, read only
+ui/views_memory.odin VIEW_EDGE_NAMES const  # a table of names, read only
+ui/views_panels.odin VIEW_SPAN_NAMES const  # a table of names, read only
+ui/theme_default.odin entries const  # a table
+ui/theme_default.odin state_entries const  # a table
+platform/platform.odin scheme_serial process  # the system's light / dark choice, bumped as it may change (atomic): one system, whatever the number of apps
+platform/theme_linux.odin scheme_dark process  # the light / dark preference last read or told by the portal (atomic)
+platform/theme_linux_test.odin cb_state test
+platform/platform.odin animations_off process  # the system's animations choice, kept (atomic): asked at every build, read once and set again on the system's change
+platform/platform_linux.odin animations_watched process  # its first read started once for the process (a thread reads the GTK settings file)
+platform/platform_win32.odin animations_watched process  # its first read done once for the process (then WM_SETTINGCHANGE sets it)
+platform/toplevels_wl_linux.odin ftl_manager_iface const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin ftl_handle_iface const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin ftl_manager_methods const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin ftl_manager_events const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin ftl_handle_methods const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin ftl_handle_events const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin t_ftl_new const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin t_ftl_seat const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin t_ftl_rect const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin t_ftl_output const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin t_ftl_parent const  # a protocol table, built once (wayland_lib), then read
+platform/toplevels_wl_linux.odin ftl_manager_listener const  # a listener table (passed by address to libwayland)
+platform/toplevels_wl_linux.odin ftl_handle_listener const  # a listener table (passed by address to libwayland)
+update/update_test.odin OTHER_SEED test
+update/update_test.odin TEST_SEED test
+platform/overlay_wl_linux.odin layer_surface_listener const  # a listener table (passed by address to libwayland)
+platform/overlay_wl_linux.odin xdg_output_listener const  # a listener table (passed by address to libwayland)
+platform/wl_protocol_linux.odin lsh_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin lsu_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin lsu_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_lsh_get const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_lsu_popup const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin t_xom_get const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xo_events const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xo_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin xom_methods const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zwlr_layer_shell_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zwlr_layer_surface_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zxdg_output_iface const  # a protocol table, built once (wayland_lib), then read
+platform/wl_protocol_linux.odin zxdg_output_manager_iface const  # a protocol table, built once (wayland_lib), then read
+platform/window_wl_linux.odin surface_listener const  # a listener table (passed by address to libwayland)
+ui/shell_menu.odin SHELL_MENU_DEFAULT_EXCLUDE const  # standard excluded built-in verbs for file browsers

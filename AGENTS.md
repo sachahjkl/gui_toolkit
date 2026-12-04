@@ -1,9 +1,9 @@
 # gui_toolkit
 
-A native, immediate-mode GUI toolkit written in Formula: Win32 and Direct3D 12 on Windows, X11 or Wayland and Vulkan on
-Linux, and Modus compositor modules on Modus. The library's packages are in `src/` (a program's collection points there:
-`--collection gt=<toolkit>/src`); the examples, tests, tools and docs are beside it. The examples and the tests import
-the packages as a program does (`import "gt:ui"`, never `"../../src/ui"`). Twelve programs use it as their
+A native, immediate-mode GUI toolkit in Odin: Win32 and Direct3D 12 on Windows, X11 or Wayland and Vulkan on
+Linux. The library's packages are in `src/` (a program's collection points there: `-collection:gt=<toolkit>/src`); the
+examples, tests, tools and docs are beside it. The examples and the tests import the packages as a program does
+(`import "gt:ui"`, never `"../../src/ui"`); `run_tests` and `tk ci` pass them the collection. Twelve programs use it as their
 `ext/gui_toolkit` submodule: papier, classeur, inspecteur, cliche, atelier, feuille, socle, plume, galerie, ardoise, Tower and Wren.
 
 Read first: [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) (a change, publishing a version),
@@ -17,20 +17,20 @@ of design changes its intent file in the same commit. Documentation for a progra
 
 ## Build and test
 
-Every step is a command of `tools/tk` (the head of `tools/tk/main.fm` lists them), on Windows and Linux:
+Every step is a command of `tools/tk` (the head of `tools/tk/main.odin` lists them), on Windows and Linux:
 
-- `./build.sh build <example> [-release] [-target:linux|windows|modus]` (or `build.bat`) builds an example via `tools/tk`.
-- `tk ci` runs what CI checks: `formula check` of every package, every test suite, Modus Layer 1 `.module` builds, changelog, docs, and examples.
-- `tk test [suite] [-release]` runs one or all Formula test suites.
-- `tk site build site _site` builds and verifies the static website and all internal links.
-- Linux: `nix develop` first (`flake.nix`: pinned Formula compiler, `tk`, Shokado, Rust for optional `native/gt`, Mesa's lavapipe and Vulkan validation layer, virtual desktop tools).
+- `odin run tools/tk -- build <example> [-debug]` builds an example. `build.bat` and `./build.sh` are its shortcuts.
+- `odin run tools/tk -- ci` runs what the CI checks on this system: `odin check` of every package and every tool, the examples, the tests.
+- `odin run tools/run_tests -- <name>` runs one test package. `odin run tools/tk -- desktop_tests` runs the Linux backends on a
+  virtual desktop.
+- Linux: `nix develop` first (`flake.nix`: the pinned Odin, Rust, Mesa's lavapipe and the validation layer, the servers of the virtual desktops).
 
 ## Changelog
 
-- `CHANGELOG.md` follows Keep a Changelog and semantic versioning. Never edit it, nor `src/ui/version.fm`: `tk release`
+- `CHANGELOG.md` follows Keep a Changelog and semantic versioning. Never edit it, nor `src/ui/version.odin`: `tk release`
   writes them.
 - A change a user of the toolkit can see is one fragment in `changelog.d/` (its README says the format), in the same
-  commit as the change. `tk changelog check` checks the fragments, `CHANGELOG.md`, and `ROADMAP.md`.
+  commit as the change. `changelog -check` checks the fragments and the file.
 
 ## Roadmap
 
@@ -42,7 +42,7 @@ several programs. No project keeps its plans in a global to-do file.
 - An entry starts with a bold summary, then one or two sentences on what it gives the user; its continuation lines are
   indented. No dates. If a design exists, the entry links its intent file in `src/md`.
 - When a work is done, its entry goes in the same commit as its changelog fragment.
-- `gt:changelog` checks the format of a project's `ROADMAP.md`. Every program's changelog check and the toolkit's
+- `changelog.check` checks the format of a project's `ROADMAP.md`. Every program's changelog check and the toolkit's
   release run it, so a program without a roadmap fails its check.
 
 ## Key prompts
@@ -59,9 +59,10 @@ Apply these to every task, before you write code:
 ## Rules
 
 - What more than one program needs goes here, generic and configurable; a program keeps its own words and layout.
-- Packages import each other via the `gt` collection (`gt:base`, `gt:ui`, ...). Platform code goes in files with a system suffix (`*_windows.fm`, `*_linux.fm`, `*_modus.fm`, `*_headless.fm`).
-- Use strong domain types in Formula APIs: give every ID, handle, channel, serial, and opaque token a `distinct` type (`Channel :: distinct u32`, `Serial :: distinct u64`, `Node_Id :: distinct u64`); use typed `enum`s for status, error, and kind fields (never pair a raw status integer with a redundant `ok: bool`); use `bit_set` for flag masks instead of raw integers. Only raw C/OS wire structs use primitive ABI fields.
+- Packages import each other by relative paths. Platform code goes in files with a system suffix (`*_windows.odin`, `*_linux.odin`).
 - Every new function has its documentation (`docs/`), its test and a changelog fragment (see Changelog).
+- A new global needs a class in `tools/globals_allowed.txt`. Names and protocols fold by ASCII (`ascii.lower`); a Unicode fold
+  is listed in `tools/unicode_case_allowed.txt`. The tests `tests/globals` and `tests/unicode_case` check both.
 - A program's website shows, it does not explain: name, install line, screenshots, one-line cards ([docs/site.md](docs/site.md#less-text)).
 - Automation is a command of `tools/tk`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.

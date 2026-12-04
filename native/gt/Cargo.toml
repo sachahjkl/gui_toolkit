@@ -10,7 +10,7 @@ publish = false
 license = "MIT"
 
 [lib]
-crate-type = ["staticlib", "cdylib"]
+crate-type = ["staticlib"]
 path = "src/lib.rs"
 
 [features]

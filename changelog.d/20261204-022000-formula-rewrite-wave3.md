@@ -1,3 +1,0 @@
-type: Added
-
-**Pure-Formula Wave 3 shared primitives (`src_fm/`, `tests_fm/test_wave3_primitives.fm`)**: adds `opened_frame` same-frame right-click protection on `Context_Menu` and `Popover`, `data_table` double-click/right-click and keyboard navigation with auto-scroll, `tasks.pool_cancel_and_wait` with per-channel in-flight worker tracking, `fsx.Entry` modification time/permissions/symlink metadata, `platform` clipboard text API (Headless in-memory, Linux X11 `CLIPBOARD` selection, Win32 in-window fallback), and fixed-point RGBA8/BGRA8 nearest/bilinear `render.Image_Blit` with `ui.image_box`.

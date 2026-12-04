@@ -1,0 +1,9 @@
+#+build !windows
+package tk_process
+
+// Windows Defender warming is a no-op on non-Windows platforms.
+warm_defender :: proc(exe: string, loc := #caller_location) -> bool {
+	_ = exe
+	_ = loc
+	return false
+}
