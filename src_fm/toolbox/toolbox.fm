@@ -46,21 +46,15 @@ write_stderr :: proc(text: string) {
 }
 
 write_line_out :: proc(arena: ^memory.Arena, text: string) {
-	mark := memory.arena_mark(arena)
-	defer memory.arena_reset(arena, mark)
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, text)
-	_ = strings.builder_append_byte(&b, '\n')
-	write_stdout(strings.builder_to_string(&b))
+	_ = arena
+	write_stdout(text)
+	write_stdout("\n")
 }
 
 write_line_err :: proc(arena: ^memory.Arena, text: string) {
-	mark := memory.arena_mark(arena)
-	defer memory.arena_reset(arena, mark)
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, text)
-	_ = strings.builder_append_byte(&b, '\n')
-	write_stderr(strings.builder_to_string(&b))
+	_ = arena
+	write_stderr(text)
+	write_stderr("\n")
 }
 
 // --- Process execution ------------------------------------------------------

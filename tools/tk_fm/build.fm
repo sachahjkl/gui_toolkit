@@ -1,8 +1,9 @@
+#+build ignore
 module build
 
 // Builds the pure-Formula `tk_fm` project tool into the output folder (`--out build`):
 // emits a static Linux x86-64 ELF64 binary (`tk_fm`) by default, or a native
-// Windows x86-64 PE32+ executable (`tk_fm.exe`) when `--define TARGET_OS=Windows`.
+// Windows x86-64 PE32+ executable (`tk_fm.exe`) when `--target windows` (or `--define TARGET_OS=Windows`).
 
 import "base:compiler"
 import "base:target"
@@ -14,7 +15,7 @@ import "formula:windows"
 
 build :: proc() {
 	w := compiler.workspace_create()
-	assert(compiler.workspace_compile(w, "main.fm"))
+	assert(compiler.workspace_compile(w, "."))
 	when target.OS == .Windows {
 		kernel32_names := windows.KERNEL32_PROCEDURES
 		imports := [1]pe.Import_Library{{

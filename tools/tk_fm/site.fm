@@ -1,0 +1,263 @@
+module tk_fm
+
+// Static website builder and verifier (`site build`, `site check`, `site links`,
+// `site docs`, `site meta`, `site changelog`) backed by `gt:site`. Zero mutable globals.
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:site"
+import "gt:toolbox"
+
+GITHUB_REPO :: "https://github.com/sachahjkl/gui_toolkit"
+SITE_URL    :: "https://gt.sacha.house/"
+
+// Constructs `site.Meta` for the `gui_toolkit` website at checkout `root`.
+toolkit_site_meta :: proc(arena: ^memory.Arena, root: string) -> site.Meta {
+	froment := site.seller_froment()
+	ld, _ := memory.arena_allocate_slice(arena, site.LD_Field, 3)
+	ld[0] = site.LD_Field{key = "programmingLanguage", value = "Formula"}
+	ld[1] = site.LD_Field{key = "codeRepository", value = GITHUB_REPO}
+	ld[2] = site.LD_Field{key = "license", value = "https://opensource.org/license/mit"}
+	changes_p, _ := path.join(arena, root, "CHANGELOG.md")
+	logo_p, _ := path.join(arena, root, "site/img/logo.png")
+	return site.Meta{
+		url            = SITE_URL,
+		name           = "gui_toolkit",
+		repository     = GITHUB_REPO,
+		tagline        = "A fast, native, immediate-mode GUI toolkit",
+		changes        = changes_p,
+		card           = "img/card.png",
+		logo           = "img/logo.png",
+		logo_file      = logo_p,
+		theme          = "#111111",
+		accent         = "#6f9cf0",
+		author         = froment.owner,
+		author_url     = froment.url,
+		publisher      = froment.name,
+		ld_type        = "SoftwareSourceCode",
+		ld_fields      = ld,
+		card_title     = "gui_toolkit",
+		card_size      = 150,
+		card_logo      = 168,
+		card_font      = "\"Segoe UI Variable Display\", \"Segoe UI\", sans-serif",
+		publisher_logo = "img/froment-software-64.png",
+		licence        = "MIT",
+	}
+}
+
+@(private)
+docs_footer_cb :: proc(arena: ^memory.Arena, d: ^site.Docs, p: ^site.Doc_Page) -> string {
+	_ = arena
+	_ = p
+	return (^string)(d.user)^
+}
+
+@(private)
+build_plugin_api_page :: proc(arena: ^memory.Arena, root: string, site_dir: string, out_dir: string) -> (ok: bool, why: string) {
+	api_json_src, _ := path.join(arena, root, "plugin-api/api.json")
+	if !os.path_exists(api_json_src) do return true, ""
+	index_path, _ := path.join(arena, site_dir, "index.html")
+	index, has_index := site.read_utf8(arena, index_path)
+	if !has_index do return false, site.cat2(arena, "cannot read ", index_path)
+	head := site.between(index, "<head>", "</head>")
+	bar := site.between(index, "<header class=\"bar\">", "</header>")
+	footer := site.between(index, "<footer>", "</footer>")
+	script := site.between(index, "<script>", "</script>")
+	if at, end, has_t := site.title_span(head); has_t {
+		head = site.replace_span(arena, head, "<title>Plugin API · gui_toolkit</title>", at, end)
+	}
+	if at, end, has_d := site.tag_span(head, "<meta name=\"description\""); has_d {
+		head = site.replace_span(arena, head, "<meta name=\"description\" content=\"Plugin API reference for gui_toolkit.\">", at, end)
+	}
+	page_rel := "plugins/api/index.html"
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "<!doctype html>\n<html lang=\"en\">\n")
+	_ = strings.builder_append_string(&b, head)
+	_ = strings.builder_append_string(&b, "\n<body>\n")
+	_ = strings.builder_append_string(&b, bar)
+	_ = strings.builder_append_string(&b, "\n<main class=\"changelog\">\n<h1>Plugin API</h1>\n<p class=\"lead\">Interactive plugin API data in <a href=\"/plugins/api/api.json\">api.json</a>.</p>\n</main>\n")
+	_ = strings.builder_append_string(&b, footer)
+	_ = strings.builder_append_byte(&b, '\n')
+	_ = strings.builder_append_string(&b, script)
+	_ = strings.builder_append_string(&b, "\n</body>\n</html>\n")
+	rendered := site.from_home(arena, strings.builder_to_string(&b), page_rel)
+	out_html, _ := path.join(arena, out_dir, page_rel)
+	if !site.write_text(arena, out_html, rendered) do return false, "cannot write plugins/api/index.html"
+	out_json, _ := path.join(arena, out_dir, "plugins/api/api.json")
+	if !os.copy_file(arena, api_json_src, out_json) do return false, "cannot copy api.json"
+	return true, ""
+}
+
+@(private)
+build_toolkit_docs :: proc(arena: ^memory.Arena, root: string, site_dir: string, out_dir: string) -> (ok: bool, why: string) {
+	index_path, _ := path.join(arena, site_dir, "index.html")
+	index, has_index := site.read_utf8(arena, index_path)
+	if !has_index do return false, site.cat2(arena, "cannot read ", index_path)
+
+	bar := site.between(index, "<header class=\"bar\">", "</header>")
+	script := site.between(index, "<script>", "</script>")
+	if len(bar) == 0 || len(script) == 0 do return false, "site/index.html has no header or no script"
+
+	rooted_bar := site.rooted(arena, bar, "")
+	rooted_bar = site.replace_all(arena, rooted_bar, " href=\"#", " href=\"/#")
+	header_html := site.cat2(arena, rooted_bar, "\n")
+
+	footer_html := site.cat4(
+		arena,
+		"<footer>\n<p>gui_toolkit, MIT licence. These pages are the Markdown files of <a href=\"",
+		GITHUB_REPO,
+		"/tree/master/docs\">docs/</a>.</p>\n</footer>\n",
+		site.cat2(arena, script, "\n"),
+	)
+
+	docs_dir, _ := path.join(arena, root, "docs")
+	out_docs, _ := path.join(arena, out_dir, "docs")
+	assets := [1]string{"screenshots"}
+	DOCS_THEME :: ":root { --bg: var(--bg0); --surface: var(--bg1); --surface-2: var(--bg2); --line: #262626; --line-2: #3a3a3a; --muted: var(--weak); --soft: var(--faint); --accent-dim: rgba(111, 156, 240, 0.14); }\n"
+	DOCS_EXTRA := site.cat2(arena, site.DOCS_CODE_CSS, "\n.doc-main { max-width: none; margin: 0; }\n.doc-article { overflow-wrap: break-word; }\n")
+
+	d := site.Docs{
+		source     = docs_dir,
+		out        = out_docs,
+		name       = "gui_toolkit",
+		site_url   = SITE_URL,
+		repository = GITHUB_REPO,
+		branch     = "master",
+		note       = "<!-- Made by tk_fm site docs from docs/*.md: edit those. -->",
+		head       = "<link rel=\"icon\" href=\"/img/logo.png\">\n<link rel=\"stylesheet\" href=\"/style.css\">\n<link rel=\"stylesheet\" href=\"/docs/docs.css\">\n",
+		header     = header_html,
+		footer     = docs_footer_cb,
+		assets     = assets[:],
+		css        = site.Docs_Css{note = "/* Made by tk_fm site docs. */", bar = 50, theme = DOCS_THEME, extra = DOCS_EXTRA},
+		moved      = true,
+		user       = &footer_html,
+		writer     = site.Writer{tool = "tk_fm"},
+	}
+	if !site.build_docs(arena, &d) do return false, "building docs failed"
+	return true, ""
+}
+
+@(private)
+resolve_site_pair :: proc(arena: ^memory.Arena, root: string, words: []string) -> (site_dir: string, out_dir: string) {
+	if len(words) >= 2 {
+		return words[0], words[1]
+	}
+	default_site, _ := path.join(arena, root, "site")
+	if len(words) == 1 {
+		return default_site, words[0]
+	}
+	default_out, _ := path.join(arena, root, "build/site")
+	return default_site, default_out
+}
+
+// CLI `site <build|check|links|docs|meta|changelog> [args]`.
+cmd_site :: proc(arena: ^memory.Arena, args: []string) -> toolbox.Exit {
+	if len(args) == 0 {
+		toolbox.write_stderr("usage: tk_fm site <build [site_dir] <out_dir> | check [dir] | links [dir] | docs [site_dir] <out_dir> | meta [from_dir] <out_dir> | changelog [site_dir] <out_dir>>\n")
+		return .Usage
+	}
+	lay := detect_layout(arena, toolbox.flag_value(args, "root"))
+	proj := toolkit_project(arena, lay)
+	sub := args[0]
+	words := toolbox.plain_args(arena, args[1:])
+
+	if sub == "changelog" {
+		site_dir, out_dir := resolve_site_pair(arena, lay.root, words)
+		meta := proj.site_meta
+		co := site.Changelog_Options{
+			changes = meta.changes,
+			meta    = site.Meta{name = meta.name, repository = meta.repository},
+		}
+		ok, why := site.build_changelog(arena, site_dir, out_dir, co)
+		if !ok {
+			toolbox.write_line_err(arena, why)
+			return .Failed
+		}
+		toolbox.write_line_out(arena, site.cat2(arena, "site: generated changelog and classic pages in ", out_dir))
+		return .Done
+	}
+
+	if sub == "meta" {
+		from_dir, out_dir := resolve_site_pair(arena, lay.root, words)
+		pages_n, vers_n, ok, why := site.build_meta(arena, proj.site_meta, from_dir, out_dir)
+		if !ok {
+			toolbox.write_line_err(arena, why)
+			return .Failed
+		}
+		fargs := [3]format.Value{format.value(pages_n), format.value(vers_n), format.value(out_dir)}
+		if msg, fok := format.format_arena(arena, "site: {} pages, {} versions in feed: {}\n", fargs[:]); fok {
+			toolbox.write_stdout(msg)
+		}
+		return .Done
+	}
+
+	if sub == "docs" {
+		site_dir, out_dir := resolve_site_pair(arena, lay.root, words)
+		ok, why := build_toolkit_docs(arena, lay.root, site_dir, out_dir)
+		if !ok {
+			toolbox.write_line_err(arena, why)
+			return .Failed
+		}
+		toolbox.write_line_out(arena, site.cat2(arena, "site: generated docs in ", out_dir))
+		return .Done
+	}
+
+	if sub == "build" {
+		site_dir, out_dir := resolve_site_pair(arena, lay.root, words)
+		meta := proj.site_meta
+		phase_mark := memory.arena_mark(arena)
+
+		co := site.Changelog_Options{
+			changes = meta.changes,
+			meta    = site.Meta{name = meta.name, repository = meta.repository},
+		}
+		cl_ok, cl_why := site.build_changelog(arena, site_dir, out_dir, co)
+		if !cl_ok {
+			toolbox.write_line_err(arena, cl_why)
+			return .Failed
+		}
+		memory.arena_reset(arena, phase_mark)
+
+		api_ok, api_why := build_plugin_api_page(arena, lay.root, site_dir, out_dir)
+		if !api_ok {
+			toolbox.write_line_err(arena, api_why)
+			return .Failed
+		}
+		memory.arena_reset(arena, phase_mark)
+
+		pages_n, vers_n, m_ok, m_why := site.build_meta(arena, meta, out_dir, out_dir)
+		if !m_ok {
+			toolbox.write_line_err(arena, m_why)
+			return .Failed
+		}
+		memory.arena_reset(arena, phase_mark)
+
+		if os.is_directory(lay.docs_dir) && !toolbox.has_flag(args[1:], "no-docs") {
+			d_ok, d_why := build_toolkit_docs(arena, lay.root, site_dir, out_dir)
+			if !d_ok {
+				toolbox.write_line_err(arena, d_why)
+				return .Failed
+			}
+			memory.arena_reset(arena, phase_mark)
+		}
+		dead, checked := site.check_links(arena, out_dir)
+		for d in dead do toolbox.write_line_err(arena, d)
+		if len(dead) > 0 && !toolbox.has_flag(args[1:], "allow-dead-links") {
+			fargs := [2]format.Value{format.value(len(dead)), format.value(out_dir)}
+			if msg, fok := format.format_arena(arena, "site: {} dead links or anchors in {}\n", fargs[:]); fok {
+				toolbox.write_stderr(msg)
+			}
+			return .Failed
+		}
+		fargs := [3]format.Value{format.value(pages_n), format.value(vers_n), format.value(checked)}
+		if msg, fok := format.format_arena(arena, "site: built {} pages, {} feed versions, verified {} HTML pages\n", fargs[:]); fok {
+			toolbox.write_stdout(msg)
+		}
+		return .Done
+	}
+
+	return toolbox.run_site_command(arena, &proj, args)
+}

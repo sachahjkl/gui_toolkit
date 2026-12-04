@@ -1131,10 +1131,9 @@ vk_create_image_2d :: proc "contextless" (
 vk_create_shader_module_from_bytes :: proc "contextless" (
 	device: Vk_Device,
 	arena:  ^memory.Arena,
-	raw:    string,
+	bytes:  []u8,
 	out:    ^Vk_Shader_Module,
 ) -> bool {
-	bytes := transmute([]u8)raw
 	if len(bytes) == 0 || (len(bytes) & 3) != 0 do return false
 	word_count := len(bytes) / 4
 	words, ok := memory.arena_allocate_slice(arena, u32, word_count)

@@ -1104,8 +1104,8 @@ native_init :: proc "contextless" (b: ^Backend, arena: ^memory.Arena, cfg: Confi
 	}
 
 	// Graphics PSO from embedded SM 6.0 DXIL shaders.
-	vs_bytes := transmute([]u8)string(QUAD_VS_DXIL)
-	ps_bytes := transmute([]u8)string(QUAD_PS_DXIL)
+	vs_bytes := QUAD_VS_DXIL
+	ps_bytes := QUAD_PS_DXIL
 	pso_desc := D3D12_Graphics_Pipeline_State_Desc{
 		p_root_signature = ns.root_sig,
 		vs = D3D12_Shader_Bytecode{
