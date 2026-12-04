@@ -10,6 +10,9 @@ Container_Kind :: enum u8 {
 	Slice,
 	Fixed_Array,
 	String,
+	Source_Place,
+	Tick,
+	RW_Mutex,
 }
 
 Type_Info :: struct {
@@ -224,16 +227,25 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 		if e.name == "string" {
 			return Type_Info{kind = .String, type_name = "string"}
 		}
+		if e.name == "Source_Place" {
+			return Type_Info{kind = .Source_Place, type_name = "Source_Place"}
+		}
 		ti := Type_Info{type_name = e.name}
 		return symtab_resolve_alias(pkg, ti)
 
 	case ^ast.Selector_Expr:
 		if e.field != nil {
-			if e.field.name == "Allocator" {
+			switch e.field.name {
+			case "Allocator":
 				return Type_Info{type_name = "Allocator"}
-			}
-			if e.field.name == "Builder" || e.field.name == "Allocator_Builder" {
+			case "Builder", "Allocator_Builder":
 				return Type_Info{type_name = "strings.Builder"}
+			case "Source_Code_Location", "Source_Place":
+				return Type_Info{kind = .Source_Place, type_name = "Source_Place"}
+			case "Tick":
+				return Type_Info{kind = .Tick, type_name = "Tick"}
+			case "RW_Mutex":
+				return Type_Info{kind = .RW_Mutex, type_name = "RW_Mutex"}
 			}
 		}
 		return {}
@@ -307,6 +319,12 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 		}
 		return {}
 
+	case ^ast.Basic_Directive:
+		if e.name == "caller_location" || e.name == "location" {
+			return Type_Info{kind = .Source_Place, type_name = "Source_Place"}
+		}
+		return {}
+
 	case ^ast.Ident:
 		if ti, ok := scope_lookup(ss, e.name); ok {
 			return symtab_resolve_alias(pkg, ti)
@@ -338,9 +356,14 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 			}
 		}
 		base_ti := symtab_infer_expr(pkg, ss, src, e.expr)
-		if e.field != nil && len(base_ti.type_name) > 0 {
-			if fti, ok := symtab_lookup_struct_field(pkg, base_ti.type_name, e.field.name); ok {
-				return fti
+		if e.field != nil {
+			if base_ti.kind == .Source_Place && (e.field.name == "file_path" || e.field.name == "file" || e.field.name == "procedure") {
+				return Type_Info{kind = .String, type_name = "string"}
+			}
+			if len(base_ti.type_name) > 0 {
+				if fti, ok := symtab_lookup_struct_field(pkg, base_ti.type_name, e.field.name); ok {
+					return fti
+				}
 			}
 		}
 		return {}
@@ -353,7 +376,7 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 		case .Map:
 			_, val_ti := symtab_map_kv_types(pkg, base_ti)
 			return val_ti
-		case .String, .Other:
+		case .String, .Source_Place, .Tick, .RW_Mutex, .Other:
 			return {}
 		}
 
@@ -402,6 +425,9 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 		return symtab_infer_expr(pkg, ss, src, e.x)
 
 	case ^ast.Call_Expr:
+		if bd, is_bd := e.expr.derived_expr.(^ast.Basic_Directive); is_bd && bd.name == "location" {
+			return Type_Info{kind = .Source_Place, type_name = "Source_Place"}
+		}
 		if id, ok := e.expr.derived_expr.(^ast.Ident); ok {
 			if id.name == "string" {
 				return Type_Info{kind = .String, type_name = "string"}
@@ -413,6 +439,12 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				ti := symtab_type_from_expr(pkg, src, e.args[0])
 				ti.is_ptr = true
 				return ti
+			}
+			if (id.name == "pop" || id.name == "pop_safe") && len(e.args) == 1 {
+				arr_ti := symtab_infer_expr(pkg, ss, src, e.args[0])
+				if arr_ti.kind == .Dynamic_Array {
+					return symtab_elem_type(pkg, arr_ti)
+				}
 			}
 			if pkg != nil {
 				if rti, rok := pkg.proc_returns[id.name]; rok {
@@ -432,6 +464,8 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 			switch se.field.name {
 			case "builder_make", "builder_make_none", "builder_make_len", "builder_make_len_cap", "allocator_builder_make":
 				return Type_Info{type_name = "strings.Builder"}
+			case "tick_now":
+				return Type_Info{kind = .Tick, type_name = "Tick"}
 			}
 			if is_known_string_returning_call(se.expr, se.field.name) {
 				return Type_Info{kind = .String, type_name = "string"}

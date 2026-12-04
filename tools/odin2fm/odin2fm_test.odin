@@ -485,7 +485,7 @@ work :: proc(s: ^State, sl: []int, bits: bit_set[Flag], allocator := context.all
 	testing.expect(t, strings.contains(ops_out, "collections.map_alloc_reserve(&m, 64)"))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_clear(&s.items)"))
 	testing.expect(t, strings.contains(ops_out, "collections.map_alloc_clear(&m)"))
-	testing.expect(t, strings.contains(ops_out, "_ = collections.array_alloc_pop(&a)"))
+	testing.expect(t, strings.contains(ops_out, "_ = collections.array_alloc_pop_or_zero(&a)"))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_ordered_remove(&a, 0)"))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_unordered_remove(&a, 0)"))
 	testing.expect(t, strings.contains(ops_out, `collections.map_alloc_delete_key(&m, "gone")`))
@@ -1389,4 +1389,193 @@ import "core:math/linalg"
 	testing.expect(t, strings.contains(out, `import bmp "formula:image"`))
 	testing.expect(t, strings.contains(out, `import jpeg "formula:image"`))
 	testing.expect(t, strings.contains(out, `import linalg "formula:math"`))
+}
+
+@(test)
+test_wave5_pop_and_context_assign :: proc(t: ^testing.T) {
+	src := `package wave5_pop_ctx
+
+import "base:runtime"
+
+Scope :: struct {
+	children: [dynamic]^Scope,
+}
+
+pop_ops :: proc(s: ^Scope) -> (int, bool) {
+	nums := make([dynamic]int)
+	c := pop(&s.children)
+	_ = c
+	n := pop(&nums)
+	_ = n
+	v, ok := pop_safe(&nums)
+	return v, ok
+}
+
+ctx_ops :: proc(a, b: Allocator, cond: bool) {
+	saved := context.allocator
+	defer context.allocator = saved
+	defer { context.allocator = saved }
+	context.allocator = a
+	context.temp_allocator = runtime.heap_allocator()
+	if cond do context.allocator = b
+	else do context.allocator = a
+	if cond { context.allocator = b }
+	for i := 0; i < 1; i += 1 do context.allocator = a
+}
+
+ctx_ops_second_proc :: proc(a: Allocator) {
+	context.allocator = a
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	// pop vs pop_safe
+	testing.expect(t, strings.contains(out, "c := collections.array_alloc_pop_or_zero(&s.children)"))
+	testing.expect(t, strings.contains(out, "n := collections.array_alloc_pop_or_zero(&nums)"))
+	testing.expect(t, strings.contains(out, "v, ok := collections.array_alloc_pop(&nums)"))
+
+	// context.<field> = <rhs>
+	testing.expectf(t, strings.contains(out, "defer { _ctx_0 := context; _ctx_0.allocator = saved; context = _ctx_0 }"), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, "defer { _ctx_1 := context; _ctx_1.allocator = saved; context = _ctx_1 }"))
+	testing.expect(t, strings.contains(out, "_ctx_2 := context; _ctx_2.allocator = a; context = _ctx_2"))
+	testing.expect(t, strings.contains(out, "_ctx_3 := context; _ctx_3.allocator = os.heap_allocator(); context = _ctx_3"))
+	testing.expect(t, strings.contains(out, "if cond do { _ctx_4 := context; _ctx_4.allocator = b; context = _ctx_4 }"))
+	testing.expect(t, strings.contains(out, "else do { _ctx_5 := context; _ctx_5.allocator = a; context = _ctx_5 }"))
+	testing.expect(t, strings.contains(out, "if cond { _ctx_6 := context; _ctx_6.allocator = b; context = _ctx_6 }"))
+	testing.expect(t, strings.contains(out, "for i := 0; i < 1; i += 1 do { _ctx_7 := context; _ctx_7.allocator = a; context = _ctx_7 }"))
+	// Per-proc counter resets cleanly in the second proc.
+	testing.expect(t, strings.contains(out, "ctx_ops_second_proc :: proc(a: Allocator) {\n\t_ctx_0 := context; _ctx_0.allocator = a; context = _ctx_0\n}"))
+}
+
+@(test)
+test_wave5_source_place_tick_runtime_os_sync_encoding :: proc(t: ^testing.T) {
+	src := `package wave5_stdlib
+
+import "base:runtime"
+import "core:encoding/base64"
+import b64 "core:encoding/base64"
+import "core:io"
+import "core:os"
+import "core:sync"
+import "core:time"
+
+Doc :: struct {
+	file_path: string,
+	stamp:     time.Tick,
+	rw:        sync.RW_Mutex,
+	mu:        sync.Mutex,
+	ctx:       runtime.Context,
+}
+
+g_origin: time.Tick
+
+loc_ops :: proc(doc: ^Doc, location: runtime.Source_Code_Location, loc := #caller_location) -> string {
+	here := #location()
+	lit := runtime.Source_Code_Location{file_path = "a.odin"}
+	_ = lit.file_path
+	_ = here.file_path
+	_ = doc.file_path // non-Source_Place field must stay untouched
+	if len(location.file_path) > 0 {
+		return location.file_path
+	}
+	return loc.file_path
+}
+
+tick_ops :: proc(doc: ^Doc, other_t: time.Time) -> i64 {
+	now := time.tick_now()
+	now2 := os.tick_now()
+	lit := time.Tick{_nsec = now._nsec - g_origin._nsec}
+	_ = lit._nsec + now2._nsec + doc.stamp._nsec + other_t._nsec
+	return time.tick_now()._nsec + os.tick_now()._nsec
+}
+
+runtime_and_os_ops :: proc() -> runtime.Context {
+	env, _ := os.environ(context.temp_allocator)
+	_ = env
+	c := runtime.default_context()
+	context = runtime.default_context()
+	return c
+}
+
+sync_rw_ops :: proc(doc: ^Doc, rwp: ^sync.RW_Mutex) {
+	local_rw: sync.RW_Mutex
+	sync.shared_lock(&doc.rw)
+	defer sync.shared_unlock(&doc.rw)
+	if sync.try_shared_lock(&local_rw) {
+		sync.shared_unlock(&local_rw)
+	}
+	sync.lock(&doc.rw)
+	defer sync.unlock(&doc.rw)
+	if sync.try_lock(rwp) {
+		sync.unlock(rwp)
+	}
+	sync.lock(&local_rw)
+	sync.unlock(&local_rw)
+	sync.lock(&doc.mu)
+	defer sync.unlock(&doc.mu)
+	if sync.try_lock(&doc.mu) {
+		sync.unlock(&doc.mu)
+	}
+}
+
+encoding_and_io_ops :: proc(w: io.Writer) -> (base64.Error, b64.Error) {
+	_ = w
+	return .None, .None
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	// Source_Place .file_path -> .file
+	testing.expectf(t, strings.contains(out, `lit := Source_Place{file = "a.odin"}`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, "_ = lit.file"))
+	testing.expect(t, strings.contains(out, "_ = here.file"))
+	testing.expect(t, strings.contains(out, "_ = doc.file_path // non-Source_Place field must stay untouched"))
+	testing.expect(t, strings.contains(out, "if len(location.file) > 0"))
+	testing.expect(t, strings.contains(out, "return location.file"))
+	testing.expect(t, strings.contains(out, "return loc.file"))
+
+	// Tick ._nsec -> .nanoseconds
+	testing.expect(t, strings.contains(out, "now := os.tick_now()"))
+	testing.expect(t, strings.contains(out, "lit := time.Tick{nanoseconds = now.nanoseconds - g_origin.nanoseconds}"))
+	testing.expect(t, strings.contains(out, "_ = lit.nanoseconds + now2.nanoseconds + doc.stamp.nanoseconds + other_t._nsec"))
+	testing.expect(t, strings.contains(out, "return os.tick_now().nanoseconds + os.tick_now().nanoseconds"))
+
+	// runtime.Context -> Context & runtime.default_context() -> Context{}
+	testing.expect(t, strings.contains(out, "ctx:       Context,"))
+	testing.expect(t, strings.contains(out, "runtime_and_os_ops :: proc() -> Context"))
+	testing.expect(t, strings.contains(out, "c := Context{}"))
+	testing.expect(t, strings.contains(out, "context = Context{}"))
+
+	// os.environ -> os.environ_list
+	testing.expect(t, strings.contains(out, "env, _ := os.environ_list(context.allocator)"))
+
+	// sync.RW_Mutex vs sync.Mutex
+	testing.expect(t, strings.contains(out, "sync.rw_mutex_shared_lock(&doc.rw)"))
+	testing.expect(t, strings.contains(out, "defer sync.rw_mutex_shared_unlock(&doc.rw)"))
+	testing.expect(t, strings.contains(out, "if sync.rw_mutex_try_shared_lock(&local_rw)"))
+	testing.expect(t, strings.contains(out, "sync.rw_mutex_shared_unlock(&local_rw)"))
+	testing.expect(t, strings.contains(out, "sync.rw_mutex_lock(&doc.rw)"))
+	testing.expect(t, strings.contains(out, "defer sync.rw_mutex_unlock(&doc.rw)"))
+	testing.expect(t, strings.contains(out, "if sync.rw_mutex_try_lock(rwp)"))
+	testing.expect(t, strings.contains(out, "sync.rw_mutex_unlock(rwp)"))
+	testing.expect(t, strings.contains(out, "sync.rw_mutex_lock(&local_rw)"))
+	testing.expect(t, strings.contains(out, "sync.rw_mutex_unlock(&local_rw)"))
+	testing.expect(t, strings.contains(out, "sync.mutex_lock(&doc.mu)"))
+	testing.expect(t, strings.contains(out, "defer sync.mutex_unlock(&doc.mu)"))
+	testing.expect(t, strings.contains(out, "if sync.mutex_try_lock(&doc.mu)"))
+	testing.expect(t, strings.contains(out, "sync.mutex_unlock(&doc.mu)"))
+
+	// base64.Error -> base64.Encoding_Error & io.Writer flagged
+	testing.expect(t, strings.contains(out, "encoding_and_io_ops :: proc(w: io.Writer) -> (base64.Encoding_Error, b64.Encoding_Error)"))
+	testing.expect_value(t, stats.flagged_counts["io_writer_unmapped"], 1)
 }

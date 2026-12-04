@@ -194,7 +194,10 @@ Rewriter :: struct {
 	linux_aliases:      map[string]bool,
 	mem_aliases:        map[string]bool,
 	sync_aliases:       map[string]bool,
+	base64_aliases:     map[string]bool,
+	io_aliases:         map[string]bool,
 	map_iter_counter:   int,
+	ctx_assign_counter: int,
 }
 
 @(private = "file")
@@ -226,6 +229,8 @@ rewriter_destroy :: proc(r: ^Rewriter) {
 	delete(r.linux_aliases)
 	delete(r.mem_aliases)
 	delete(r.sync_aliases)
+	delete(r.base64_aliases)
+	delete(r.io_aliases)
 	for s in r.scratch {
 		delete(s)
 	}
@@ -339,6 +344,8 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 	r.linux_aliases = make(map[string]bool, 4)
 	r.mem_aliases = make(map[string]bool, 4)
 	r.sync_aliases = make(map[string]bool, 4)
+	r.base64_aliases = make(map[string]bool, 4)
+	r.io_aliases = make(map[string]bool, 4)
 
 	used_aliases := make(map[string]bool, len(file.imports) + 8, context.temp_allocator)
 	local_names := make(map[string]bool, 32, context.temp_allocator)
@@ -413,6 +420,10 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 			r.linux_aliases[alias] = true
 		case "core:sync", "formula:sync":
 			r.sync_aliases[alias] = true
+		case "core:encoding/base64":
+			r.base64_aliases[alias] = true
+		case "core:io", "formula:io":
+			r.io_aliases[alias] = true
 		}
 	}
 
@@ -1266,7 +1277,7 @@ bind_range_vars :: proc(r: ^Rewriter, vals: []^ast.Expr, container_ti: Type_Info
 				scope_set(&r.scopes, name1, val_ti)
 			}
 		}
-	case .String, .Other:
+	case .String, .Source_Place, .Tick, .RW_Mutex, .Other:
 		// Register names with empty Type_Info so shadowing of outer locals/globals is still tracked.
 		for v in vals {
 			name, _ := extract_ident_and_ref(v)
@@ -1509,7 +1520,7 @@ rewrite_strings_two_val_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, kind: Stri
 }
 
 @(private = "file")
-visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int, in_control_header := false) {
+visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int, in_control_header := false, in_single_stmt := false) {
 	if stmt == nil do return
 
 	#partial switch s in stmt.derived_stmt {
@@ -1547,9 +1558,35 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 
 	case ^ast.Tag_Stmt:
 		// Formula skips unknown statement directives transparently, except #bounds_check / #no_bounds_check / #partial / #reverse.
-		visit_stmt(r, s.stmt, is_top_level, depth + 1, in_control_header)
+		visit_stmt(r, s.stmt, is_top_level, depth + 1, in_control_header, in_single_stmt)
 
 	case ^ast.Assign_Stmt:
+		// Lower `context.<field> = <rhs>` -> `_ctx_N := context; _ctx_N.<field> = <rhs>; context = _ctx_N`
+		// because Formula forbids direct assignment to fields of `context`.
+		if s.op.kind == .Eq && len(s.lhs) == 1 && len(s.rhs) == 1 {
+			if se, is_se := s.lhs[0].derived_expr.(^ast.Selector_Expr); is_se && is_context_expr(se.expr) && se.field != nil {
+				if in_control_header {
+					record_flag(r.stats, r.filename, s.pos, "context_field_assign_in_header", r.src[s.pos.offset:min(s.end.offset, s.pos.offset + 48)])
+				} else {
+					visit_expr(r, s.lhs[0], false, false, depth + 1)
+					visit_expr(r, s.rhs[0], false, false, depth + 1)
+					field_txt := edits_apply_range(r.src, se.field.pos.offset, se.field.end.offset, &r.edits, context.temp_allocator)
+					rhs_txt := edits_apply_range(r.src, s.rhs[0].pos.offset, s.rhs[0].end.offset, &r.edits, context.temp_allocator)
+					ctx_var := fmt.tprintf("_ctx_%d", r.ctx_assign_counter)
+					r.ctx_assign_counter += 1
+					edit_discard_range(&r.edits, s.pos.offset, s.end.offset)
+					rep: string
+					if in_single_stmt {
+						rep = rewriter_owned(r, fmt.aprintf("{{ %s := context; %s.%s = %s; context = %s }}", ctx_var, ctx_var, field_txt, rhs_txt, ctx_var))
+					} else {
+						rep = rewriter_owned(r, fmt.aprintf("%s := context; %s.%s = %s; context = %s", ctx_var, ctx_var, field_txt, rhs_txt, ctx_var))
+					}
+					edit_replace(&r.edits, s.pos.offset, s.end.offset, rep, depth)
+					inc_rule(r.stats, "context_field_assign")
+					return
+				}
+			}
+		}
 		// Handle `m[k] = v` -> `collections.map_alloc_set(&m, k, v)` when `m` is a tracked Map.
 		if s.op.kind == .Eq && len(s.lhs) == 1 && len(s.rhs) == 1 {
 			if idx, is_idx := s.lhs[0].derived_expr.(^ast.Index_Expr); is_idx {
@@ -1640,7 +1677,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 					inc_rule(r.stats, "semicolon_before_bare_block")
 				}
 			}
-			visit_stmt(r, child, false, depth + 1)
+			visit_stmt(r, child, false, depth + 1, false, s.uses_do)
 		}
 
 	case ^ast.If_Stmt:
@@ -1652,8 +1689,8 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		defer scope_pop(&r.scopes)
 		visit_stmt(r, s.init, false, depth + 1, true)
 		visit_expr(r, s.cond, false, true, depth + 1)
-		visit_stmt(r, s.body, false, depth + 1)
-		visit_stmt(r, s.else_stmt, false, depth + 1)
+		visit_stmt(r, s.body, false, depth + 1, false, true)
+		visit_stmt(r, s.else_stmt, false, depth + 1, false, true)
 
 	case ^ast.When_Stmt:
 		visit_expr(r, s.cond, false, true, depth + 1)
@@ -1675,8 +1712,8 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 				}
 			}
 		} else {
-			visit_stmt(r, s.body, false, depth + 1)
-			visit_stmt(r, s.else_stmt, false, depth + 1)
+			visit_stmt(r, s.body, false, depth + 1, false, true)
+			visit_stmt(r, s.else_stmt, false, depth + 1, false, true)
 		}
 
 	case ^ast.Return_Stmt:
@@ -1693,7 +1730,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		}
 
 	case ^ast.Defer_Stmt:
-		visit_stmt(r, s.stmt, false, depth + 1)
+		visit_stmt(r, s.stmt, false, depth + 1, false, true)
 
 	case ^ast.For_Stmt:
 		scope_push(&r.scopes)
@@ -1701,7 +1738,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		visit_stmt(r, s.init, false, depth + 1, true)
 		visit_expr(r, s.cond, false, true, depth + 1)
 		visit_stmt(r, s.post, false, depth + 1, true)
-		visit_stmt(r, s.body, false, depth + 1)
+		visit_stmt(r, s.body, false, depth + 1, false, true)
 
 	case ^ast.Range_Stmt:
 		scope_push(&r.scopes)
@@ -1750,7 +1787,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 			preamble := strings.to_string(pb)
 
 			bind_range_vars(r, s.vals, container_ti)
-			visit_stmt(r, s.body, false, depth + 1)
+			visit_stmt(r, s.body, false, depth + 1, false, true)
 
 			if s.body != nil {
 				if blk, is_blk := s.body.derived_stmt.(^ast.Block_Stmt); is_blk {
@@ -1801,7 +1838,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 			inc_rule(r.stats, "for_in_dynamic_array")
 		}
 		bind_range_vars(r, s.vals, container_ti)
-		visit_stmt(r, s.body, false, depth + 1)
+		visit_stmt(r, s.body, false, depth + 1, false, true)
 
 	case ^ast.Unroll_Range_Stmt:
 		// Strip `#unroll(...)` argument list if present; bare `#unroll` is transparent in Formula.
@@ -1835,7 +1872,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		} else if s.val0 != nil {
 			bind_range_vars(r, uvals[:1], container_ti)
 		}
-		visit_stmt(r, s.body, false, depth + 1)
+		visit_stmt(r, s.body, false, depth + 1, false, true)
 
 	case ^ast.Switch_Stmt:
 		scope_push(&r.scopes)
@@ -2164,6 +2201,9 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		saved_map_iter := r.map_iter_counter
 		r.map_iter_counter = 0
 		defer r.map_iter_counter = saved_map_iter
+		saved_ctx_assign := r.ctx_assign_counter
+		r.ctx_assign_counter = 0
+		defer r.ctx_assign_counter = saved_ctx_assign
 		scope_push(&r.scopes, true)
 		defer scope_pop(&r.scopes)
 		scope_bind_proc_sig(r.pkg, &r.scopes, r.src, e.type)
@@ -2199,8 +2239,22 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		}
 		visit_expr(r, e.tag, false, false, depth + 1)
 		visit_expr(r, e.type, true, false, depth + 1)
+		cl_ti := symtab_type_from_expr(r.pkg, r.src, e.type) if e.type != nil else Type_Info{}
 		for elem in e.elems {
 			visit_expr(r, elem, false, false, depth + 1)
+			if cl_ti.kind == .Tick || cl_ti.kind == .Source_Place {
+				if fv, is_fv := elem.derived_expr.(^ast.Field_Value); is_fv {
+					if fid, is_fid := fv.field.derived_expr.(^ast.Ident); is_fid {
+						if cl_ti.kind == .Tick && fid.name == "_nsec" {
+							edit_replace(&r.edits, fid.pos.offset, fid.end.offset, "nanoseconds", depth + 2)
+							inc_rule(r.stats, "tick_nsec_to_nanoseconds")
+						} else if cl_ti.kind == .Source_Place && fid.name == "file_path" {
+							edit_replace(&r.edits, fid.pos.offset, fid.end.offset, "file", depth + 2)
+							inc_rule(r.stats, "source_place_file_path_to_file")
+						}
+					}
+				}
+			}
 		}
 
 	case ^ast.Tag_Expr:
@@ -2269,6 +2323,11 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 					inc_rule(r.stats, "runtime_allocator_to_prelude")
 					return
 				}
+				if e.field.name == "Context" {
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, "Context", depth)
+					inc_rule(r.stats, "runtime_context_to_prelude")
+					return
+				}
 				if e.field.name == "Source_Code_Location" {
 					edit_replace(&r.edits, e.pos.offset, e.end.offset, "Source_Place", depth)
 					inc_rule(r.stats, "runtime_source_loc_to_source_place")
@@ -2287,6 +2346,14 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				inc_rule(r.stats, "mem_allocator_to_prelude")
 				return
 			}
+			if pkg_id.name in r.base64_aliases && e.field.name == "Error" {
+				edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, "Encoding_Error", depth)
+				inc_rule(r.stats, "base64_error_to_encoding_error")
+				return
+			}
+			if pkg_id.name in r.io_aliases && e.field.name == "Writer" {
+				record_flag(r.stats, r.filename, e.pos, "io_writer_unmapped", r.src[e.pos.offset:e.end.offset])
+			}
 			if pkg_id.name in r.virtual_aliases {
 				if mapped, ok := map_virtual_arena_name(e.field.name); ok {
 					edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, mapped, depth)
@@ -2303,6 +2370,26 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, "Allocator_Builder", depth)
 				inc_rule(r.stats, "strings_builder_type")
 				return
+			}
+		}
+		if e.field != nil {
+			if e.field.name == "file_path" {
+				base_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.expr)
+				if base_ti.kind == .Source_Place {
+					visit_expr(r, e.expr, false, false, depth + 1)
+					edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, "file", depth)
+					inc_rule(r.stats, "source_place_file_path_to_file")
+					return
+				}
+			}
+			if e.field.name == "_nsec" {
+				base_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.expr)
+				if base_ti.kind == .Tick {
+					visit_expr(r, e.expr, false, false, depth + 1)
+					edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, "nanoseconds", depth)
+					inc_rule(r.stats, "tick_nsec_to_nanoseconds")
+					return
+				}
 			}
 		}
 		visit_expr(r, e.expr, false, false, depth + 1)
@@ -3226,12 +3313,27 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 
 	case "pop":
 		if len(e.args) != 1 do return false
-		visit_expr(r, e.args[0], false, false, depth + 1)
-		coll := use_auto_import(r, .Collections)
-		callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_pop", coll))
-		edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
-		inc_rule(r.stats, "pop_dynamic_array")
-		return true
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		if ti.kind == .Dynamic_Array || ti.kind == .Other {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			coll := use_auto_import(r, .Collections)
+			callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_pop_or_zero", coll))
+			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+			inc_rule(r.stats, "pop_dynamic_array")
+			return true
+		}
+
+	case "pop_safe":
+		if len(e.args) != 1 do return false
+		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
+		if ti.kind == .Dynamic_Array || ti.kind == .Other {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			coll := use_auto_import(r, .Collections)
+			callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_pop", coll))
+			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+			inc_rule(r.stats, "pop_safe_dynamic_array")
+			return true
+		}
 
 	case "ordered_remove":
 		if len(e.args) != 2 do return false
@@ -3630,6 +3732,12 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 			edit_replace(&r.edits, se.expr.pos.offset, se.expr.end.offset, os_alias, depth)
 			inc_rule(r.stats, "runtime_heap_allocator_to_os")
 			return true
+		case "default_context":
+			if len(e.args) == 0 {
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, "Context{}", depth)
+				inc_rule(r.stats, "runtime_default_context_to_lit")
+				return true
+			}
 		case "new":
 			return rewrite_new_call(r, e, depth)
 		case "free":
@@ -3662,10 +3770,16 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 	}
 
 	if pkg_id.name in r.os_aliases {
-		if field == "exit" {
+		switch field {
+		case "exit":
 			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
 			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "exit_process", depth)
 			inc_rule(r.stats, "os_exit_to_exit_process")
+			return true
+		case "environ":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "environ_list", depth)
+			inc_rule(r.stats, "os_environ_to_environ_list")
 			return true
 		}
 	}
@@ -3827,20 +3941,53 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 
 	if pkg_id.name in r.sync_aliases {
 		switch field {
-		case "lock":
+		case "shared_lock":
 			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
-			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mutex_lock", depth)
-			inc_rule(r.stats, "sync_mutex_op")
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "rw_mutex_shared_lock", depth)
+			inc_rule(r.stats, "sync_rw_mutex_op")
+			return true
+		case "shared_unlock":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "rw_mutex_shared_unlock", depth)
+			inc_rule(r.stats, "sync_rw_mutex_op")
+			return true
+		case "try_shared_lock":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "rw_mutex_try_shared_lock", depth)
+			inc_rule(r.stats, "sync_rw_mutex_op")
+			return true
+		case "lock":
+			is_rw := len(e.args) >= 1 && symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0]).kind == .RW_Mutex
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			if is_rw {
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "rw_mutex_lock", depth)
+				inc_rule(r.stats, "sync_rw_mutex_op")
+			} else {
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mutex_lock", depth)
+				inc_rule(r.stats, "sync_mutex_op")
+			}
 			return true
 		case "unlock":
+			is_rw := len(e.args) >= 1 && symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0]).kind == .RW_Mutex
 			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
-			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mutex_unlock", depth)
-			inc_rule(r.stats, "sync_mutex_op")
+			if is_rw {
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "rw_mutex_unlock", depth)
+				inc_rule(r.stats, "sync_rw_mutex_op")
+			} else {
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mutex_unlock", depth)
+				inc_rule(r.stats, "sync_mutex_op")
+			}
 			return true
 		case "try_lock":
+			is_rw := len(e.args) >= 1 && symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0]).kind == .RW_Mutex
 			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
-			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mutex_try_lock", depth)
-			inc_rule(r.stats, "sync_mutex_op")
+			if is_rw {
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "rw_mutex_try_lock", depth)
+				inc_rule(r.stats, "sync_rw_mutex_op")
+			} else {
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "mutex_try_lock", depth)
+				inc_rule(r.stats, "sync_mutex_op")
+			}
 			return true
 		}
 	}
