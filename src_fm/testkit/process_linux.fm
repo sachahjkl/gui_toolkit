@@ -1,0 +1,74 @@
+module testkit
+
+// Linux process memory and file descriptor count via `/proc/self/status` and
+// `/proc/self/fd`.
+
+import "formula:linux"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+
+@(private)
+parse_proc_kib :: proc "contextless" (line: string, key: string) -> (bytes: i64, ok: bool) {
+	if !strings.has_prefix(line, key) do return 0, false
+	rest := transmute([]u8)(line[len(key):])
+	i := 0
+	for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
+		i += 1
+	}
+	if i >= len(rest) || rest[i] < '0' || rest[i] > '9' do return 0, false
+	val := i64(0)
+	for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
+		val = val * 10 + i64(rest[i] - '0')
+		i += 1
+	}
+	return val * 1024, true
+}
+
+@(private)
+read_proc_status :: proc(dst: []u8) -> (n: int, ok: bool) {
+	path := [18]u8{'/', 'p', 'r', 'o', 'c', '/', 's', 'e', 'l', 'f', '/', 's', 't', 'a', 't', 'u', 's', 0}
+	fd := linux.file_open(&path[0], linux.O_RDONLY | linux.O_CLOEXEC, 0)
+	if fd < 0 do return 0, false
+	defer _ = linux.file_close(i32(fd))
+	total := 0
+	for total < len(dst) {
+		r := linux.read_bytes(i32(fd), dst[total:])
+		if r == linux.EINTR do continue
+		if r <= 0 do break
+		total += int(r)
+	}
+	return total, total > 0
+}
+
+@(private)
+native_process_state :: proc() -> Process_State {
+	s := Process_State{}
+	status_buf: [16384]u8
+	if n, ok := read_proc_status(status_buf[:]); ok {
+		txt := transmute(string)status_buf[:n]
+		b := status_buf[:n]
+		start := 0
+		for i := 0; i <= len(b); i += 1 {
+			if i == len(b) || b[i] == '\n' {
+				line := txt[start:i]
+				if v, matched := parse_proc_kib(line, "VmRSS:"); matched do s.resident = v
+				if v, matched := parse_proc_kib(line, "RssAnon:"); matched do s.private += v
+				if v, matched := parse_proc_kib(line, "VmSwap:"); matched do s.private += v
+				start = i + 1
+			}
+		}
+	}
+
+	dir_buf: [32768]u8
+	arena := memory.arena_make(dir_buf[:])
+	if entries, ok := os.list_directory(&arena, "/proc/self/fd"); ok {
+		s.handles = i64(len(entries))
+	}
+	return s
+}
+
+@(private)
+native_memory_split :: proc "contextless" () -> Memory_Split {
+	return Memory_Split{}
+}

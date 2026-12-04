@@ -1,0 +1,439 @@
+module terminal
+
+// Local terminal UI widget and multi-terminal event router combining `gt:pty`,
+// `gt:vt`, `gt:term`, `gt:ui`, `gt:render`, and `gt:platform`.
+// Zero mutable package globals; all PTY reads run on the background reader
+// thread inside `gt:term` so the interface thread never blocks.
+
+import "formula:collections"
+import "formula:memory"
+import "formula:utf8"
+import "gt:base"
+import "gt:platform"
+import "gt:pty"
+import "gt:render"
+import "gt:term"
+import "gt:ui"
+import "gt:vt"
+
+Terminal_Id :: distinct u64
+Process_Id  :: distinct i32
+Exit_Code   :: distinct i32
+
+State :: enum u8 {
+	Starting = 0,
+	Running  = 1,
+	Exited   = 2,
+	Failed   = 3,
+}
+
+Start_Mode :: enum u8 {
+	Real_Pty = 0,
+	Mock_Pty = 1,
+}
+
+Terminal_Error :: enum u8 {
+	None             = 0,
+	Invalid_Argument = 1,
+	Out_Of_Memory    = 2,
+	Pty_Failed       = 3,
+	Init_Failed      = 4,
+}
+
+TERM_DEFAULT      :: "xterm-256color"
+COLORTERM_DEFAULT :: "truecolor"
+COLS_DEFAULT      :: 80
+ROWS_DEFAULT      :: 24
+SCROLLBACK_DEFAULT :: 1024
+
+Options :: struct {
+	command:    []string,
+	dir:        string,
+	env:        []string,
+	cols:       int,
+	rows:       int,
+	scrollback: int,
+	style:      term.Style,
+	has_style:  bool,
+	mode:       Start_Mode,
+	mock_echo:  bool,
+	user:       rawptr,
+	on_exit:    proc(user: rawptr, code: Exit_Code),
+	on_fail:    proc(user: rawptr, why: string),
+}
+
+Terminal :: struct {
+	id:           Terminal_Id,
+	options:      Options,
+	state:        State,
+	code:         Exit_Code,
+	why:          string,
+	pid:          Process_Id,
+	view:         term.Terminal,
+	child:        ^pty.Pty,
+	exit_notified: bool,
+	group:        ^Group,
+	shown:        bool,
+	built_in:     ^ui.State,
+}
+
+// Starts a local terminal session backed by `arena` using either a real OS PTY
+// or a deterministic in-memory mock PTY (`opts.mode == .Mock_Pty`).
+start :: proc(arena: ^memory.Arena, id: Terminal_Id, opts: Options) -> (t: ^Terminal, err: Terminal_Error) {
+	if arena == nil do return nil, .Invalid_Argument
+	t_ptr, ok_alloc := memory.arena_allocate(arena, Terminal)
+	if !ok_alloc do return nil, .Out_Of_Memory
+
+	cols := opts.cols if opts.cols > 0 else COLS_DEFAULT
+	rows := opts.rows if opts.rows > 0 else ROWS_DEFAULT
+	scrollback := opts.scrollback if opts.scrollback > 0 else SCROLLBACK_DEFAULT
+	style := opts.style if opts.has_style else term.STYLE_DEFAULT
+
+	t_ptr^ = Terminal{
+		id      = id,
+		options = opts,
+		state   = .Starting,
+	}
+
+	if !term.terminal_init(&t_ptr.view, arena, term.Session_Id(u64(id)), cols, rows, scrollback, style) {
+		t_ptr.state = .Failed
+		t_ptr.why = "failed to initialize terminal grid"
+		if opts.on_fail != nil do opts.on_fail(opts.user, t_ptr.why)
+		return t_ptr, .Init_Failed
+	}
+
+	child: ^pty.Pty
+	perr := pty.Error.None
+	switch opts.mode {
+	case .Mock_Pty:
+		child, perr = pty.start_mock(arena, cols, rows, opts.mock_echo)
+	case .Real_Pty:
+		child, perr = pty.start(arena, pty.Start_Options{
+			command = opts.command,
+			dir     = opts.dir,
+			env     = opts.env,
+			cols    = cols,
+			rows    = rows,
+		})
+	}
+	if perr != .None || child == nil {
+		t_ptr.state = .Failed
+		t_ptr.why = "no pseudo-terminal on this system" if perr == .Unsupported else "failed to start child process"
+		if opts.on_fail != nil do opts.on_fail(opts.user, t_ptr.why)
+		return t_ptr, .Pty_Failed
+	}
+
+	t_ptr.child = child
+	t_ptr.pid = Process_Id(0)
+	term.terminal_attach_pty(&t_ptr.view, child)
+	if opts.mode == .Real_Pty {
+		_ = term.terminal_start_reader(&t_ptr.view)
+	}
+	t_ptr.state = .Running
+	return t_ptr, .None
+}
+
+// Non-blocking poll on the interface thread: drains queued PTY output into the
+// VT grid and updates exit state once the child finishes.
+poll :: proc(t: ^Terminal) -> int {
+	if t == nil do return 0
+	fed := term.terminal_poll_output(&t.view)
+	if t.state == .Running && t.child != nil {
+		if t.view.reader_running && term.terminal_is_eof(&t.view) {
+			wres := pty.wait(t.child, 0)
+			if wres.state == .Exited || wres.state == .Signaled {
+				t.state = .Exited
+				t.code = Exit_Code(wres.code)
+				if !t.exit_notified {
+					t.exit_notified = true
+					if t.options.on_exit != nil do t.options.on_exit(t.options.user, t.code)
+				}
+			}
+		} else if t.child.kind == .Mock && t.child.stopped {
+			t.state = .Exited
+			t.code = Exit_Code(0)
+			if !t.exit_notified {
+				t.exit_notified = true
+				if t.options.on_exit != nil do t.options.on_exit(t.options.user, t.code)
+			}
+		}
+	}
+	return fed
+}
+
+// Immediate-mode `gt:ui` widget build: polls PTY output, auto-fits grid
+// columns/rows to the allocated rect, and draws via `gt:term` + `gt:render`.
+build :: proc(t: ^Terminal, s: ^ui.State, width: f32, height: f32, take_focus: bool = false) -> base.Rect {
+	if t == nil || s == nil do return base.Rect{}
+	_ = poll(t)
+	r := ui.layout_alloc(s, width, height)
+
+	term.metrics_update(&t.view)
+	inner_w := r.width - 2.0 * t.view.style.pad
+	inner_h := r.height - 2.0 * t.view.style.pad
+	if inner_w > t.view.metrics.cell_w && inner_h > t.view.metrics.cell_h {
+		new_cols := int(inner_w / t.view.metrics.cell_w)
+		new_rows := int(inner_h / t.view.metrics.cell_h)
+		if new_cols >= 2 && new_rows >= 2 && (new_cols != t.view.grid.cols || new_rows != t.view.grid.rows) {
+			term.terminal_resize(&t.view, new_cols, new_rows)
+		}
+	}
+
+	if take_focus {
+		t.view.focused = true
+		if t.group != nil do t.group.focused = t
+	}
+	if s.draw_list != nil {
+		term.terminal_draw(&t.view, s.draw_list, r)
+	}
+	t.shown = true
+	t.built_in = s
+	return r
+}
+
+// Draws `t` directly into a `render.Draw_List` at `rect`.
+draw :: proc(t: ^Terminal, list: ^render.Draw_List, rect: base.Rect) {
+	if t == nil || list == nil do return
+	_ = poll(t)
+	term.terminal_draw(&t.view, list, rect)
+}
+
+event :: proc(t: ^Terminal, e: base.Input_Event) -> term.Outcome {
+	if t == nil do return .Ignored
+	return term.terminal_event(&t.view, e)
+}
+
+write :: proc(t: ^Terminal, bytes: string) -> int {
+	if t == nil || t.state != .Running do return 0
+	return term.terminal_write(&t.view, bytes)
+}
+
+paste :: proc(t: ^Terminal, text: string) {
+	if t == nil || t.state != .Running do return
+	term.paste(&t.view, text)
+}
+
+feed :: proc "contextless" (t: ^Terminal, data: []u8) {
+	if t == nil do return
+	term.terminal_feed(&t.view, data)
+}
+
+stop :: proc(t: ^Terminal) {
+	if t == nil do return
+	term.terminal_stop(&t.view)
+	if t.state == .Running {
+		t.state = .Exited
+		if !t.exit_notified {
+			t.exit_notified = true
+			if t.options.on_exit != nil do t.options.on_exit(t.options.user, t.code)
+		}
+	}
+}
+
+destroy :: proc(t: ^Terminal) {
+	if t == nil do return
+	if t.group != nil do group_remove(t.group, t)
+	stop(t)
+	if t.child != nil {
+		pty.destroy(t.child)
+		t.child = nil
+	}
+}
+
+state :: proc "contextless" (t: ^Terminal) -> State {
+	if t == nil do return .Failed
+	return t.state
+}
+
+exit_code :: proc "contextless" (t: ^Terminal) -> Exit_Code {
+	if t == nil do return Exit_Code(0)
+	return t.code
+}
+
+failure :: proc "contextless" (t: ^Terminal) -> string {
+	if t == nil do return ""
+	return t.why
+}
+
+pid :: proc "contextless" (t: ^Terminal) -> Process_Id {
+	if t == nil do return Process_Id(0)
+	return t.pid
+}
+
+view :: proc "contextless" (t: ^Terminal) -> ^term.Terminal {
+	if t == nil do return nil
+	return &t.view
+}
+
+// Reads visible row `y` (0 = top of viewport) into `dst`, trimming trailing spaces.
+row_text :: proc "contextless" (t: ^Terminal, y: int, dst: []u8) -> string {
+	if t == nil || y < 0 || y >= t.view.grid.rows || len(dst) == 0 do return ""
+	sb := term.scrollbar(&t.view)
+	cells := vt.line_cells(&t.view.grid, sb.offset + y)
+	end := len(cells)
+	for end > 0 {
+		cp := cells[end - 1].codepoint
+		if cp == 0 || cp == ' ' {
+			end -= 1
+		} else {
+			break
+		}
+	}
+	pos := 0
+	for i in 0 ..< end {
+		cp := cells[i].codepoint
+		if cp == 0 do cp = ' '
+		enc, w := utf8.encode_rune(cp)
+		if pos + w > len(dst) do break
+		for k in 0 ..< w {
+			dst[pos] = enc[k]
+			pos += 1
+		}
+	}
+	return transmute(string)dst[:pos]
+}
+
+// ============================================================================
+// Multi-Terminal Event Router (`Group`)
+// ============================================================================
+
+Group :: struct {
+	list:    collections.Dynamic_Array(^Terminal),
+	focused: ^Terminal,
+	pressed: ^Terminal,
+	user:    rawptr,
+	on_menu: proc(user: rawptr, t: ^Terminal, at: base.Vec2),
+}
+
+group_init :: proc(g: ^Group, arena: ^memory.Arena) {
+	if g == nil do return
+	g^ = Group{list = collections.array_make(arena, ^Terminal)}
+}
+
+group_add :: proc(g: ^Group, t: ^Terminal) {
+	if g == nil || t == nil || t.group == g do return
+	t.group = g
+	_ = collections.array_append(&g.list, t)
+}
+
+group_remove :: proc "contextless" (g: ^Group, t: ^Terminal) {
+	if g == nil || t == nil do return
+	for i in 0 ..< g.list.count {
+		if g.list.data[i] == t {
+			for j := i; j + 1 < g.list.count; j += 1 {
+				g.list.data[j] = g.list.data[j + 1]
+			}
+			g.list.count -= 1
+			break
+		}
+	}
+	if g.focused == t do g.focused = nil
+	if g.pressed == t do g.pressed = nil
+	t.group = nil
+}
+
+group_begin :: proc "contextless" (g: ^Group, st: ^ui.State) {
+	if g == nil do return
+	for i in 0 ..< g.list.count {
+		t := g.list.data[i]
+		if t.built_in == st do t.shown = false
+	}
+}
+
+group_end :: proc "contextless" (g: ^Group, st: ^ui.State) {
+	if g == nil do return
+	if g.pressed != nil && g.pressed.built_in == st && !g.pressed.shown {
+		g.pressed.view.press = .None
+		g.pressed = nil
+	}
+	if g.focused != nil && g.focused.built_in == st && !g.focused.shown {
+		g.focused.view.focused = false
+		g.focused = nil
+	}
+}
+
+group_at :: proc "contextless" (g: ^Group, st: ^ui.State, at: base.Vec2) -> ^Terminal {
+	if g == nil do return nil
+	for i in 0 ..< g.list.count {
+		t := g.list.data[i]
+		if t.shown && t.built_in == st && base.rect_contains(t.view.rect, at) {
+			return t
+		}
+	}
+	return nil
+}
+
+// Routes `events` to terminals in `g`, handling copy/paste via `win` clipboard
+// and context menu callbacks, returning the slice of unconsumed events.
+group_events :: proc(g: ^Group, st: ^ui.State, win: ^platform.Window, events: []base.Input_Event) -> []base.Input_Event {
+	if g == nil || len(events) == 0 do return events
+	keyboard := g.focused
+	if keyboard != nil && keyboard.built_in != st do keyboard = nil
+	pressed := g.pressed
+	if pressed != nil && pressed.built_in != st do pressed = nil
+
+	clip_buf: [4096]u8
+	kept := 0
+	for i in 0 ..< len(events) {
+		e := events[i]
+		out := term.Outcome.Ignored
+		target: ^Terminal = nil
+
+		switch e.kind {
+		case .Key_Down, .Key_Up, .Text_Input:
+			target = keyboard
+			if target != nil do out = event(target, e)
+		case .Mouse_Wheel, .Mouse_Down:
+			target = group_at(g, st, e.position)
+			if target != nil {
+				if e.kind == .Mouse_Down {
+					if g.focused != nil && g.focused != target do g.focused.view.focused = false
+					g.focused = target
+					keyboard = target
+					target.view.focused = true
+				}
+				out = event(target, e)
+				if target.view.press != .None && g.pressed != target {
+					if g.pressed != nil do g.pressed.view.press = .None
+					g.pressed = target
+					pressed = target
+				}
+			}
+		case .Mouse_Up, .Mouse_Move:
+			target = pressed if pressed != nil else group_at(g, st, e.position)
+			if target != nil {
+				out = event(target, e)
+				if g.pressed == target && target.view.press == .None {
+					g.pressed = nil
+					pressed = nil
+				}
+			}
+		case .None, .Resize, .Close:
+		}
+
+		switch out {
+		case .Ignored, .Taken:
+		case .Copy:
+			if target != nil && win != nil {
+				sel := term.selection_text(&target.view, clip_buf[:])
+				if len(sel) > 0 do _ = platform.clipboard_set_text(win, sel)
+			}
+		case .Paste:
+			if target != nil && win != nil {
+				if txt, ok := platform.clipboard_get_text(win, clip_buf[:]); ok && len(txt) > 0 {
+					paste(target, txt)
+				}
+			}
+		case .Menu:
+			if target != nil && g.on_menu != nil {
+				g.on_menu(g.user, target, e.position)
+			}
+		}
+
+		if out == .Ignored {
+			events[kept] = e
+			kept += 1
+		}
+	}
+	return events[:kept]
+}

@@ -1,0 +1,144 @@
+module testkit
+
+// Test-server port block allocation and URL rewriting so parallel worktrees
+// run end-to-end tests without port collisions. Zero mutable package globals.
+
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:sync"
+
+Port_Number :: distinct u16
+
+@(private) PORT_END            :: 65536
+@(private) PREFIX_BASE_MIN     :: 1000
+@(private) PREFIX_BASE_MAX     :: 9990
+@(private) PORT_PREFIX_BYTES   :: 4
+@(private) PORT_TEXT_BYTES     :: 5
+
+Ports :: struct {
+	base_env:     string,
+	default_base: Port_Number,
+	span:         int,
+	cached:       Port_Number,
+	lock:         sync.Spin_Lock,
+}
+
+@(private)
+parse_decimal_int :: proc "contextless" (s: string) -> (val: int, ok: bool) {
+	b := transmute([]u8)s
+	if len(b) == 0 do return 0, false
+	acc := 0
+	for i in 0 ..< len(b) {
+		ch := b[i]
+		if ch < '0' || ch > '9' do return 0, false
+		acc = acc * 10 + int(ch - '0')
+		if acc > PORT_END do return 0, false
+	}
+	return acc, true
+}
+
+// Returns the base port for this test run (`base_env` override if valid, else `default_base`).
+base_port :: proc(p: ^Ports) -> Port_Number {
+	if p == nil do return Port_Number(0)
+	sync.spin_lock_acquire(&p.lock)
+	defer sync.spin_lock_release(&p.lock)
+
+	if u16(p.cached) != 0 do return p.cached
+	b := int(p.default_base)
+	if len(p.base_env) > 0 {
+		buf: [128]u8
+		arena := memory.arena_make(buf[:])
+		if v, ok := os.environment_get(&arena, p.base_env); ok && len(v) > 0 {
+			if n, parsed := parse_decimal_int(v); parsed && n > 0 && n + p.span <= PORT_END {
+				b = n
+			}
+		}
+	}
+	p.cached = Port_Number(u16(b))
+	return p.cached
+}
+
+// Returns the port at `offset` within `p`'s block.
+port :: proc(p: ^Ports, offset: int = 0) -> Port_Number {
+	return Port_Number(u16(int(base_port(p)) + offset))
+}
+
+@(private)
+make_port_prefix :: proc "contextless" (default_base: int, dst: ^[PORT_PREFIX_BYTES]u8) -> bool {
+	if default_base < PREFIX_BASE_MIN || default_base > PREFIX_BASE_MAX do return false
+	n := default_base / 10
+	dst[0] = ':'
+	dst[1] = u8('0' + (n / 100) % 10)
+	dst[2] = u8('0' + (n / 10) % 10)
+	dst[3] = u8('0' + n % 10)
+	return true
+}
+
+@(private)
+default_port_at :: proc "contextless" (p: ^Ports, s: []u8, prefix: []u8, i: int) -> (digit: int, ok: bool) {
+	plen := len(prefix)
+	if plen == 0 || i == 0 || i + plen + 1 > len(s) do return 0, false
+	for k in 0 ..< plen {
+		if s[i + k] != prefix[k] do return 0, false
+	}
+	cd := s[i + plen]
+	if cd < '0' || cd > '9' do return 0, false
+	d := int(cd - '0')
+	last := int(p.default_base) % 10
+	if d < last || d >= last + p.span do return 0, false
+	next := i + plen + 1
+	if next < len(s) && s[next] >= '0' && s[next] <= '9' do return 0, false
+	prev := s[i - 1]
+	is_host := (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') ||
+		(prev >= '0' && prev <= '9') || prev == ']'
+	if !is_host do return 0, false
+	return d, true
+}
+
+@(private)
+append_int_builder :: proc(b: ^strings.String_Builder, val: int) {
+	if val == 0 {
+		_ = strings.builder_append_byte(b, '0')
+		return
+	}
+	digits: [16]u8
+	n := 0
+	v := val
+	for v > 0 && n < 16 {
+		digits[n] = u8('0' + (v % 10))
+		v /= 10
+		n += 1
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		_ = strings.builder_append_byte(b, digits[i])
+	}
+}
+
+// Rewrites default block ports in `s` to the run's active block inside `arena`.
+// Returns `s` unchanged when running on the default block.
+url :: proc(arena: ^memory.Arena, p: ^Ports, s: string) -> string {
+	if p == nil || arena == nil do return s
+	b := int(base_port(p))
+	def := int(p.default_base)
+	if b == def do return s
+	prefix: [PORT_PREFIX_BYTES]u8
+	if !make_port_prefix(def, &prefix) do return s
+	if !strings.contains(s, transmute(string)prefix[:]) do return s
+
+	bytes := transmute([]u8)s
+	last := def % 10
+	out := strings.builder_make(arena)
+	i := 0
+	for i < len(bytes) {
+		if d, ok := default_port_at(p, bytes, prefix[:], i); ok {
+			_ = strings.builder_append_byte(&out, ':')
+			append_int_builder(&out, b + (d - last))
+			i += PORT_TEXT_BYTES
+			continue
+		}
+		_ = strings.builder_append_byte(&out, bytes[i])
+		i += 1
+	}
+	return strings.builder_to_string(&out)
+}

@@ -1,0 +1,349 @@
+module debug
+
+// Keyframed Bezier/Linear/Constant animation curves (`Curve`, `Playback`) with
+// O(log N) evaluation, undo-backed `Curve_Editor` (`gt:undo`), and `gt:draw`
+// curve visualization. Zero mutable package globals.
+
+import "formula:format"
+import "formula:math"
+import "formula:memory"
+import "formula:strings"
+import "gt:base"
+import "gt:draw"
+import "gt:undo"
+
+CURVE_KEYS_MAX :: 32
+
+Curve_Id :: distinct u64
+
+Curve_Interp :: enum u8 {
+	Bezier   = 0,
+	Linear   = 1,
+	Constant = 2,
+}
+
+Curve_Key :: struct {
+	time:       f32,
+	value:      f32,
+	in_handle:  base.Vec2, // relative control offset before key (x <= 0)
+	out_handle: base.Vec2, // relative control offset after key (x >= 0)
+	interp:     Curve_Interp,
+	broken:     bool,
+}
+
+Curve :: struct {
+	count: int,
+	keys:  [CURVE_KEYS_MAX]Curve_Key,
+}
+
+Playback :: struct {
+	time:   f32,
+	speed:  f32, // 0 treated as 1.0
+	paused: bool,
+	once:   bool, // stops at span end instead of looping
+}
+
+@(private)
+handle_within :: proc "contextless" (h: base.Vec2, dt: f32, before: bool) -> base.Vec2 {
+	x := math.minimum(h.x, f32(0.0)) if before else math.maximum(h.x, f32(0.0))
+	y := h.y
+	ax := math.absolute(x)
+	if ax > dt && ax > 0.0 {
+		k := dt / ax
+		x *= k
+		y *= k
+	}
+	return base.Vec2{x = x, y = y}
+}
+
+// Solves unit cubic Bezier X(u) = target_x for u in [0, 1] with Newton + bisection.
+@(private)
+bezier_param :: proc "contextless" (x1: f32, x2: f32, target_x: f32) -> f32 {
+	if target_x <= 0.0 do return 0.0
+	if target_x >= 1.0 do return 1.0
+	lo := f32(0.0)
+	hi := f32(1.0)
+	u := target_x
+	for _ in 0 ..< 10 {
+		inv := 1.0 - u
+		bx := 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u
+		err := bx - target_x
+		if err > -1e-5 && err < 1e-5 do break
+		if err < 0.0 {
+			lo = u
+		} else {
+			hi = u
+		}
+		dbx := 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2)
+		if dbx > 1e-5 {
+			next := u - err / dbx
+			if next > lo && next < hi {
+				u = next
+				continue
+			}
+		}
+		u = 0.5 * (lo + hi)
+	}
+	return u
+}
+
+@(private)
+segment_eval :: proc "contextless" (a: Curve_Key, b: Curve_Key, t: f32) -> f32 {
+	dt := b.time - a.time
+	if dt <= 0.0 do return b.value
+	switch a.interp {
+	case .Constant:
+		return a.value
+	case .Linear:
+		return a.value + (b.value - a.value) * (t - a.time) / dt
+	case .Bezier:
+		o := handle_within(a.out_handle, dt, false)
+		h := handle_within(b.in_handle, dt, true)
+		u := bezier_param(o.x / dt, 1.0 + h.x / dt, (t - a.time) / dt)
+		w := 1.0 - u
+		return w * w * w * a.value +
+			3.0 * w * w * u * (a.value + o.y) +
+			3.0 * w * u * u * (b.value + h.y) +
+			u * u * u * b.value
+	}
+	return a.value
+}
+
+// Evaluates `c` at time `t` in O(log keys).
+curve_eval :: proc "contextless" (c: Curve, t: f32) -> f32 {
+	n := math.clamp(c.count, 0, CURVE_KEYS_MAX)
+	if n == 0 do return 0.0
+	if !(t > c.keys[0].time) do return c.keys[0].value
+	if t >= c.keys[n - 1].time do return c.keys[n - 1].value
+	lo := 0
+	hi := n - 1
+	for hi - lo > 1 {
+		m := (lo + hi) / 2
+		if c.keys[m].time <= t {
+			lo = m
+		} else {
+			hi = m
+		}
+	}
+	return segment_eval(c.keys[lo], c.keys[lo + 1], t)
+}
+
+// Returns [start_time, end_time] of `c`.
+curve_span :: proc "contextless" (c: Curve) -> base.Vec2 {
+	n := math.clamp(c.count, 0, CURVE_KEYS_MAX)
+	if n == 0 do return base.Vec2{}
+	return base.Vec2{x = c.keys[0].time, y = c.keys[n - 1].time}
+}
+
+curves_span :: proc "contextless" (cs: []Curve) -> base.Vec2 {
+	first := true
+	span := base.Vec2{}
+	for i in 0 ..< len(cs) {
+		if cs[i].count <= 0 do continue
+		s := curve_span(cs[i])
+		if first {
+			span = s
+			first = false
+		} else {
+			span.x = math.minimum(span.x, s.x)
+			span.y = math.maximum(span.y, s.y)
+		}
+	}
+	return span
+}
+
+// Advances `p` by `dt` seconds over `span` (x = start, y = end).
+playback_step :: proc "contextless" (p: ^Playback, dt: f32, span: base.Vec2) -> f32 {
+	if p == nil do return 0.0
+	if p.paused do return p.time
+	spd := p.speed if p.speed != 0.0 else f32(1.0)
+	p.time += dt * spd
+	from := span.x
+	to := span.y
+	if to > from {
+		if p.once {
+			p.time = base.clamp_f32(p.time, from, to)
+		} else if p.time >= to || p.time < from {
+			length := to - from
+			p.time = from + (p.time - from) - f32(math.floor_f64(f64((p.time - from) / length))) * length
+		}
+	}
+	return p.time
+}
+
+// Inserts `k` sorted by time; returns index or -1 when full.
+curve_insert :: proc "contextless" (c: ^Curve, k: Curve_Key) -> int {
+	if c == nil do return -1
+	n := math.clamp(c.count, 0, CURVE_KEYS_MAX)
+	if n >= CURVE_KEYS_MAX do return -1
+	at := n
+	for i in 0 ..< n {
+		if c.keys[i].time > k.time {
+			at = i
+			break
+		}
+	}
+	for i := n; i > at; i -= 1 {
+		c.keys[i] = c.keys[i - 1]
+	}
+	c.keys[at] = k
+	c.count = n + 1
+	return at
+}
+
+// Removes key `idx` from `c`.
+curve_remove :: proc "contextless" (c: ^Curve, idx: int) {
+	if c == nil do return
+	n := math.clamp(c.count, 0, CURVE_KEYS_MAX)
+	if idx < 0 || idx >= n do return
+	for j in idx ..< n - 1 {
+		c.keys[j] = c.keys[j + 1]
+	}
+	c.keys[n - 1] = Curve_Key{}
+	c.count = n - 1
+}
+
+// Computes Catmull-Rom smooth handles for key `idx`.
+curve_smooth :: proc "contextless" (c: ^Curve, idx: int) {
+	if c == nil do return
+	n := math.clamp(c.count, 0, CURVE_KEYS_MAX)
+	if idx < 0 || idx >= n do return
+	k := &c.keys[idx]
+	left := (k.time - c.keys[idx - 1].time) if idx > 0 else f32(0.0)
+	right := (c.keys[idx + 1].time - k.time) if idx < n - 1 else f32(0.0)
+	slope := f32(0.0)
+	if idx > 0 && idx < n - 1 && left + right > 0.0 {
+		slope = (c.keys[idx + 1].value - c.keys[idx - 1].value) / (left + right)
+	}
+	k.in_handle = base.Vec2{x = -left / 3.0, y = (-left / 3.0) * slope}
+	k.out_handle = base.Vec2{x = right / 3.0, y = (right / 3.0) * slope}
+	k.broken = false
+}
+
+// Formats `c` as a Formula struct literal into `arena`.
+curve_text :: proc(arena: ^memory.Arena, c: Curve) -> string {
+	if arena == nil do return ""
+	b := strings.builder_make(arena)
+	n := math.clamp(c.count, 0, CURVE_KEYS_MAX)
+	h_args := [1]format.Value{format.value(n)}
+	if s, ok := format.format_arena(arena, "debug.Curve{{count = {0}", h_args[:]); ok {
+		_ = strings.builder_append_string(&b, s)
+	}
+	if n > 0 {
+		_ = strings.builder_append_string(&b, ", keys = {")
+		for i in 0 ..< n {
+			if i > 0 do _ = strings.builder_append_string(&b, ", ")
+			k := c.keys[i]
+			k_args := [3]format.Value{format.value(i), format.value(k.time), format.value(k.value)}
+			if ks, ok := format.format_arena(arena, "{0} = {{time = {1}, value = {2}}}", k_args[:]); ok {
+				_ = strings.builder_append_string(&b, ks)
+			}
+		}
+		_ = strings.builder_append_byte(&b, '}')
+	}
+	_ = strings.builder_append_byte(&b, '}')
+	return strings.builder_to_string(&b)
+}
+
+// ============================================================================
+// Undo-Backed Curve Editor & `gt:draw` Renderer
+// ============================================================================
+
+CURVE_UNDO_ACTION :: undo.Action_Kind(1)
+
+Curve_Editor :: struct {
+	id:            Curve_Id,
+	selected_key:  int, // -1 when none
+	view_min_t:    f32,
+	view_max_t:    f32,
+	view_min_v:    f32,
+	view_max_v:    f32,
+	history:       undo.Stack,
+	history_bytes: [16384]u8,
+}
+
+curve_editor_init :: proc "contextless" (ed: ^Curve_Editor, id: Curve_Id) {
+	if ed == nil do return
+	ed^ = Curve_Editor{
+		id           = id,
+		selected_key = -1,
+		view_min_t   = 0.0,
+		view_max_t   = 1.0,
+		view_min_v   = 0.0,
+		view_max_v   = 1.0,
+	}
+	undo.stack_init(&ed.history, ed.history_bytes[:], 64, 0)
+}
+
+// Records a curve edit snapshot onto the editor's `gt:undo.Stack`.
+curve_editor_record :: proc "contextless" (ed: ^Curve_Editor, before: ^Curve, after: ^Curve, now_ms: i64 = 0) -> bool {
+	if ed == nil || before == nil || after == nil do return false
+	b_bytes := ([^]u8)(before)[:size_of(Curve)]
+	a_bytes := ([^]u8)(after)[:size_of(Curve)]
+	return undo.stack_push(&ed.history, CURVE_UNDO_ACTION, b_bytes, a_bytes, 0, 0, undo.Merge_Key(0), now_ms)
+}
+
+curve_editor_undo :: proc "contextless" (ed: ^Curve_Editor, target: ^Curve) -> bool {
+	if ed == nil || target == nil do return false
+	step := undo.stack_undo_step(&ed.history)
+	if !step.ok || len(step.before) < size_of(Curve) do return false
+	dst := ([^]u8)(target)[:size_of(Curve)]
+	_ = memory.bytes_copy(dst, step.before[:size_of(Curve)])
+	return true
+}
+
+curve_editor_redo :: proc "contextless" (ed: ^Curve_Editor, target: ^Curve) -> bool {
+	if ed == nil || target == nil do return false
+	step := undo.stack_redo_step(&ed.history)
+	if !step.ok || len(step.after) < size_of(Curve) do return false
+	dst := ([^]u8)(target)[:size_of(Curve)]
+	_ = memory.bytes_copy(dst, step.after[:size_of(Curve)])
+	return true
+}
+
+// Renders `c` (and optional `play` cursor) inside `bounds` via `gt:draw`.
+curve_editor_draw :: proc(dc: ^draw.Context, ed: ^Curve_Editor, c: Curve, bounds: draw.Rect, play: ^Playback = nil) {
+	if dc == nil || ed == nil || draw.rect_empty(bounds) do return
+	draw.rect(dc, bounds, draw.hex(0x14171FFF), 4.0)
+	draw.rect_outline(dc, bounds, 1.0, draw.hex(0x343C4CFF), 4.0)
+
+	t0 := ed.view_min_t
+	t1 := ed.view_max_t
+	if t1 <= t0 do t1 = t0 + 1.0
+	v0 := ed.view_min_v
+	v1 := ed.view_max_v
+	if v1 <= v0 do v1 = v0 + 1.0
+
+	sz := draw.rect_size(bounds)
+	samples: [49]base.Vec2
+	for i in 0 ..< 49 {
+		u := f32(i) / 48.0
+		t := t0 + (t1 - t0) * u
+		v := curve_eval(c, t)
+		vn := (v - v0) / (v1 - v0)
+		samples[i] = base.Vec2{
+			x = bounds.min.x + u * sz.x,
+			y = bounds.max.y - base.clamp_f32(vn, 0.0, 1.0) * sz.y,
+		}
+	}
+	draw.polyline(dc, samples[:], 2.0, draw.hex(0x3B82F6FF))
+
+	n := math.clamp(c.count, 0, CURVE_KEYS_MAX)
+	for i in 0 ..< n {
+		k := c.keys[i]
+		u := (k.time - t0) / (t1 - t0)
+		vn := (k.value - v0) / (v1 - v0)
+		pt := base.Vec2{
+			x = bounds.min.x + u * sz.x,
+			y = bounds.max.y - base.clamp_f32(vn, 0.0, 1.0) * sz.y,
+		}
+		col := draw.hex(0xF59E0BFF) if i == ed.selected_key else draw.hex(0xE8ECF4FF)
+		draw.circle(dc, pt, 4.0, col)
+	}
+
+	if play != nil {
+		u := base.clamp_f32((play.time - t0) / (t1 - t0), 0.0, 1.0)
+		px := bounds.min.x + u * sz.x
+		draw.line(dc, base.Vec2{x = px, y = bounds.min.y}, base.Vec2{x = px, y = bounds.max.y}, 1.5, draw.hex(0xEF4444FF))
+	}
+}

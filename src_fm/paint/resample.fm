@@ -1,0 +1,233 @@
+module paint
+
+// Canvas resampling (Keys cubic convolution a = -0.75 and nearest neighbor)
+// and streaming area-averaged RGBA8 thumbnail downscaling.
+
+import "formula:math"
+import "formula:memory"
+
+Filter :: enum u8 {
+	Cubic   = 0, // Keys cubic convolution widened by reduction factor
+	Nearest = 1, // pixel center sampling
+}
+
+Rect :: struct {
+	x: int,
+	y: int,
+	w: int,
+	h: int,
+}
+
+@(private)
+Taps :: struct {
+	first: int,
+	w:     []f32,
+}
+
+@(private)
+CUBIC_A :: f32(-0.75)
+
+@(private)
+cubic_kernel :: proc "contextless" (v: f32) -> f32 {
+	x := math.absolute(v)
+	if x < 1.0 do return ((CUBIC_A + 2.0) * x - (CUBIC_A + 3.0)) * x * x + 1.0
+	if x < 2.0 do return ((CUBIC_A * x - 5.0 * CUBIC_A) * x + 8.0 * CUBIC_A) * x - 4.0 * CUBIC_A
+	return 0.0
+}
+
+@(private)
+sample_pixel :: proc "contextless" (c: Canvas, x: int, y: int) -> Pixel {
+	if x < 0 || y < 0 || x >= c.width || y >= c.height do return Pixel{}
+	return c.pixels[y * c.width + x]
+}
+
+@(private)
+compute_weights :: proc(scratch: ^memory.Arena, start: int, count: int, n: int) -> ([]Taps, bool) {
+	out, ok := memory.arena_allocate_slice(scratch, Taps, n)
+	if !ok do return nil, false
+	ratio := f32(count) / f32(n)
+	stretch := ratio if ratio > 1.0 else f32(1.0)
+	support := 2.0 * stretch
+
+	for i in 0 ..< n {
+		centre := f32(start) + (f32(i) + 0.5) * ratio
+		first := int(math.floor_f64(f64(centre - support)))
+		last := int(math.ceiling_f64(f64(centre + support)))
+		tap_count := last - first
+		if tap_count < 1 do tap_count = 1
+		w, ok_w := memory.arena_allocate_slice(scratch, f32, tap_count)
+		if !ok_w do return nil, false
+		total := f32(0.0)
+		for k in 0 ..< tap_count {
+			val := cubic_kernel((f32(first + k) + 0.5 - centre) / stretch)
+			w[k] = val
+			total += val
+		}
+		if total != 0.0 {
+			for k in 0 ..< tap_count {
+				w[k] /= total
+				if first + k < start || first + k >= start + count {
+					w[k] = 0.0
+				}
+			}
+		}
+		out[i] = Taps{first = first, w = w}
+	}
+	return out, true
+}
+
+// Composites the `from` rect of `src` into the `to` rect of `dst`.
+draw_canvas :: proc(dst: ^Canvas, scratch: ^memory.Arena, src: Canvas, to: Rect, from: Rect, filter: Filter = .Cubic) {
+	if dst == nil || to.w <= 0 || to.h <= 0 || from.w <= 0 || from.h <= 0 do return
+
+	switch filter {
+	case .Nearest:
+		for j in 0 ..< to.h {
+			y := to.y + j
+			if y < 0 || y >= dst.height do continue
+			sy := from.y + int((f32(j) + 0.5) * f32(from.h) / f32(to.h))
+			for i in 0 ..< to.w {
+				x := to.x + i
+				if x < 0 || x >= dst.width do continue
+				sx := from.x + int((f32(i) + 0.5) * f32(from.w) / f32(to.w))
+				idx := y * dst.width + x
+				dst.pixels[idx] = pixel_over(dst.pixels[idx], sample_pixel(src, sx, sy))
+			}
+		}
+	case .Cubic:
+		if scratch == nil do return
+		mark := memory.arena_mark(scratch)
+		defer memory.arena_reset(scratch, mark)
+
+		cols, ok_c := compute_weights(scratch, from.x, from.w, to.w)
+		rows, ok_r := compute_weights(scratch, from.y, from.h, to.h)
+		if !ok_c || !ok_r || len(cols) == 0 || len(rows) == 0 do return
+
+		lo := rows[0].first
+		if lo < 0 do lo = 0
+		last_r := rows[len(rows) - 1]
+		hi := last_r.first + len(last_r.w)
+		if hi > src.height do hi = src.height
+		span_y := hi - lo
+		if span_y < 0 do span_y = 0
+
+		across, ok_a := memory.arena_allocate_slice(scratch, Pixel, span_y * to.w)
+		if !ok_a do return
+
+		for y in lo ..< hi {
+			row_base := (y - lo) * to.w
+			for i in 0 ..< len(cols) {
+				c := cols[i]
+				sum := Pixel{}
+				for k in 0 ..< len(c.w) {
+					w := c.w[k]
+					if w == 0.0 do continue
+					sp := sample_pixel(src, c.first + k, y)
+					sum.r += sp.r * w
+					sum.g += sp.g * w
+					sum.b += sp.b * w
+					sum.a += sp.a * w
+				}
+				across[row_base + i] = sum
+			}
+		}
+
+		for j in 0 ..< len(rows) {
+			y := to.y + j
+			if y < 0 || y >= dst.height do continue
+			r := rows[j]
+			for i in 0 ..< to.w {
+				x := to.x + i
+				if x < 0 || x >= dst.width do continue
+				sum := Pixel{}
+				for k in 0 ..< len(r.w) {
+					w := r.w[k]
+					if w == 0.0 do continue
+					sy := r.first + k
+					if sy >= lo && sy < hi {
+						ap := across[(sy - lo) * to.w + i]
+						sum.r += ap.r * w
+						sum.g += ap.g * w
+						sum.b += ap.b * w
+						sum.a += ap.a * w
+					}
+				}
+				// Clamp negative cubic lobe overshoots.
+				sum.a = clamp_f32(sum.a, 0.0, 1.0)
+				sum.r = clamp_f32(sum.r, 0.0, sum.a)
+				sum.g = clamp_f32(sum.g, 0.0, sum.a)
+				sum.b = clamp_f32(sum.b, 0.0, sum.a)
+				idx := y * dst.width + x
+				dst.pixels[idx] = pixel_over(dst.pixels[idx], sum)
+			}
+		}
+	}
+}
+
+// Allocates a resized copy of `src` at `width` x `height`.
+resize :: proc(
+	arena:   ^memory.Arena,
+	scratch: ^memory.Arena,
+	src:     Canvas,
+	width:   int,
+	height:  int,
+	filter:  Filter = .Cubic,
+) -> (out: Canvas, err: Surface_Error) {
+	out, err = canvas_make(arena, width, height)
+	if err != .None do return Canvas{}, err
+	draw_canvas(&out, scratch, src, Rect{x = 0, y = 0, w = width, h = height}, Rect{x = 0, y = 0, w = src.width, h = src.height}, filter)
+	return out, .None
+}
+
+// Alpha-weighted area average shrink of straight RGBA8 `src` (sw x sh) to (dw x dh).
+rgba_shrink :: proc "contextless" (
+	arena: ^memory.Arena,
+	src:   []u8,
+	sw:    int,
+	sh:    int,
+	dw:    int,
+	dh:    int,
+) -> (out: []u8, err: Surface_Error) {
+	if arena == nil do return nil, .Invalid_Argument
+	if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || dw > sw || dh > sh || len(src) < sw * sh * 4 {
+		return nil, .Invalid_Dimensions
+	}
+	buf, ok := memory.arena_allocate_bytes(arena, dw * dh * 4, 4)
+	if !ok do return nil, .Out_Of_Memory
+
+	for dy in 0 ..< dh {
+		y0 := (dy * sh) / dh
+		y1 := ((dy + 1) * sh) / dh
+		for dx in 0 ..< dw {
+			x0 := (dx * sw) / dw
+			x1 := ((dx + 1) * sw) / dw
+			r := u64(0)
+			g := u64(0)
+			b := u64(0)
+			a := u64(0)
+			for y in y0 ..< y1 {
+				for x in x0 ..< x1 {
+					off := (y * sw + x) * 4
+					pa := u64(src[off + 3])
+					r += u64(src[off]) * pa
+					g += u64(src[off + 1]) * pa
+					b += u64(src[off + 2]) * pa
+					a += pa
+				}
+			}
+			out_off := (dy * dw + dx) * 4
+			if a > 0 {
+				buf[out_off] = u8(r / a)
+				buf[out_off + 1] = u8(g / a)
+				buf[out_off + 2] = u8(b / a)
+			} else {
+				buf[out_off] = 0
+				buf[out_off + 1] = 0
+				buf[out_off + 2] = 0
+			}
+			area := u64((y1 - y0) * (x1 - x0))
+			buf[out_off + 3] = u8(a / area) if area > 0 else 0
+		}
+	}
+	return buf, .None
+}

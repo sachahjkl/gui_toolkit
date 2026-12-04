@@ -1,0 +1,136 @@
+module debug
+
+// Widget and layout inspector: records widget bounding boxes and interaction
+// states per frame, supports point hit-testing (deepest child first), and draws
+// wireframe highlight overlays through `gt:draw` and `gt:render`.
+
+import "gt:base"
+import "gt:draw"
+import "gt:render"
+import "gt:ui"
+
+MAX_INSPECTED_WIDGETS :: 512
+
+Inspected_Widget :: struct {
+	id:      base.Id,
+	name:    string,
+	rect:    base.Rect,
+	depth:   int,
+	hovered: bool,
+	focused: bool,
+	active:  bool,
+}
+
+Layout_Inspector :: struct {
+	enabled:     bool,
+	widgets:     [MAX_INSPECTED_WIDGETS]Inspected_Widget,
+	count:       int,
+	selected_id: base.Id,
+	hovered_id:  base.Id,
+}
+
+inspector_init :: proc "contextless" (ins: ^Layout_Inspector) {
+	if ins == nil do return
+	ins^ = Layout_Inspector{}
+}
+
+inspector_begin_frame :: proc "contextless" (ins: ^Layout_Inspector) {
+	if ins == nil do return
+	ins.count = 0
+}
+
+inspector_record :: proc "contextless" (
+	ins:   ^Layout_Inspector,
+	s:     ^ui.State,
+	id:    base.Id,
+	name:  string,
+	rect:  base.Rect,
+	depth: int = 0,
+) {
+	if ins == nil || ins.count >= MAX_INSPECTED_WIDGETS do return
+	hovered := s != nil && s.hot_id == id && id != base.ID_NONE
+	focused := s != nil && s.focused_id == id && id != base.ID_NONE
+	active := s != nil && s.active_id == id && id != base.ID_NONE
+	ins.widgets[ins.count] = Inspected_Widget{
+		id      = id,
+		name    = name,
+		rect    = rect,
+		depth   = depth,
+		hovered = hovered,
+		focused = focused,
+		active  = active,
+	}
+	ins.count += 1
+}
+
+// Finds the deepest inspected widget containing `pt` (last recorded on depth ties).
+inspector_hit_test :: proc "contextless" (ins: ^Layout_Inspector, pt: base.Vec2) -> (idx: int, found: bool) {
+	if ins == nil do return -1, false
+	best := -1
+	best_depth := -1
+	for i in 0 ..< ins.count {
+		w := ins.widgets[i]
+		if base.rect_contains(w.rect, pt) && w.depth >= best_depth {
+			best = i
+			best_depth = w.depth
+		}
+	}
+	return best, best >= 0
+}
+
+inspector_pick :: proc "contextless" (ins: ^Layout_Inspector, pt: base.Vec2) -> base.Id {
+	idx, ok := inspector_hit_test(ins, pt)
+	if !ok {
+		if ins != nil do ins.selected_id = base.ID_NONE
+		return base.ID_NONE
+	}
+	ins.selected_id = ins.widgets[idx].id
+	return ins.selected_id
+}
+
+inspector_selected :: proc "contextless" (ins: ^Layout_Inspector) -> (w: Inspected_Widget, ok: bool) {
+	if ins == nil || ins.selected_id == base.ID_NONE do return Inspected_Widget{}, false
+	for i in 0 ..< ins.count {
+		if ins.widgets[i].id == ins.selected_id do return ins.widgets[i], true
+	}
+	return Inspected_Widget{}, false
+}
+
+// Draws inspected widget wireframes and selection highlight via `gt:draw`.
+inspector_draw_overlay :: proc(dc: ^draw.Context, ins: ^Layout_Inspector) {
+	if dc == nil || ins == nil || !ins.enabled do return
+	for i in 0 ..< ins.count {
+		w := ins.widgets[i]
+		r := draw.rect_from_base(w.rect)
+		if w.id == ins.selected_id && w.id != base.ID_NONE {
+			draw.rect(dc, r, draw.hex(0x3B82F630))
+			draw.rect_outline(dc, r, 2.0, draw.hex(0x3B82F6FF))
+			if len(w.name) > 0 {
+				draw.text(dc, base.Vec2{x = r.min.x + 2.0, y = r.min.y + 2.0}, w.name, 11.0, draw.hex(0xFFFFFFFF))
+			}
+		} else if w.hovered {
+			draw.rect_outline(dc, r, 1.5, draw.hex(0x22C55EFF))
+		} else {
+			draw.rect_outline(dc, r, 1.0, draw.hex(0x94A3B866))
+		}
+	}
+}
+
+// Draws inspected widget wireframes directly onto a `gt:render.Draw_List`.
+inspector_draw_render :: proc "contextless" (list: ^render.Draw_List, ins: ^Layout_Inspector) {
+	if list == nil || ins == nil || !ins.enabled do return
+	for i in 0 ..< ins.count {
+		w := ins.widgets[i]
+		if w.id == ins.selected_id && w.id != base.ID_NONE {
+			render.draw_fill_rect(list, w.rect, base.color_hex(0x3B82F630))
+			render.draw_border_rect(list, w.rect, 0.0, 2.0, base.color_hex(0x3B82F6FF))
+			if len(w.name) > 0 {
+				render.draw_text(list, w.rect.x + 2.0, w.rect.y + 2.0, w.name, 11.0, base.color_hex(0xFFFFFFFF))
+			}
+		} else if w.hovered {
+			render.draw_border_rect(list, w.rect, 0.0, 1.5, base.color_hex(0x22C55EFF))
+		} else {
+			render.draw_border_rect(list, w.rect, 0.0, 1.0, base.color_hex(0x94A3B866))
+		}
+	}
+}

@@ -1,0 +1,28 @@
+module testkit
+
+// Process memory and kernel handle inspection for leak and endurance tests.
+// Platform implementations live in `process_linux.fm`, `process_windows.fm`,
+// and `process_other.fm`.
+
+Process_State :: struct {
+	resident:     i64, // bytes in physical memory (VmRSS / WorkingSetSize)
+	private:      i64, // private bytes (RssAnon + VmSwap / PrivateUsage)
+	handles:      i64, // open file descriptors or kernel handles
+	gdi_objects:  i64, // Windows GDI objects (0 elsewhere)
+	user_objects: i64, // Windows USER objects (0 elsewhere)
+}
+
+Memory_Split :: struct {
+	heap_allocated: i64,
+	heap_committed: i64,
+	vm_rw:          i64,
+	vm_exec:        i64,
+}
+
+process_state :: proc() -> Process_State {
+	return native_process_state()
+}
+
+memory_split :: proc() -> Memory_Split {
+	return native_memory_split()
+}

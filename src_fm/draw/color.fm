@@ -1,0 +1,177 @@
+module draw
+
+// Linear RGBA color utilities built on `formula:color` and `gt:base`.
+// Freestanding Layer 1: zero OS imports, zero globals.
+
+import "formula:color"
+import "formula:math"
+import "gt:base"
+
+// Straight linear RGBA color in [0, 1].
+Color :: struct {
+	r: f32,
+	g: f32,
+	b: f32,
+	a: f32,
+}
+
+Vec4 :: struct {
+	x: f32,
+	y: f32,
+	z: f32,
+	w: f32,
+}
+
+WHITE       :: Color{r = 1.0, g = 1.0, b = 1.0, a = 1.0}
+BLACK       :: Color{r = 0.0, g = 0.0, b = 0.0, a = 1.0}
+TRANSPARENT :: Color{r = 0.0, g = 0.0, b = 0.0, a = 0.0}
+
+Blend_Space :: enum u8 {
+	Linear = 0,
+	Srgb   = 1,
+}
+
+Interpolation :: enum u8 {
+	Target = 0,
+	Srgb   = 1,
+	Linear = 2,
+}
+
+Image_Filter :: enum u8 {
+	Smooth    = 0,
+	Pixelated = 1,
+	Nearest   = 2,
+}
+
+@(private)
+LUMINANCE_EPSILON :: f32(1e-6)
+
+// Decodes a single sRGB channel in [0, 1] to linear light via `formula:color`.
+srgb_decode :: proc "contextless" (c: f32) -> f32 {
+	return color.srgb_channel_to_linear(c)
+}
+
+// Encodes a single linear-light channel in [0, 1] to sRGB via `formula:color`.
+srgb_encode :: proc "contextless" (c: f32) -> f32 {
+	return color.linear_channel_to_srgb(c)
+}
+
+// Converts sRGB [0, 1] channels into linear draw.Color.
+srgb :: proc "contextless" (r: f32, g: f32, b: f32, a: f32 = 1.0) -> Color {
+	return Color{
+		r = color.srgb_channel_to_linear(r),
+		g = color.srgb_channel_to_linear(g),
+		b = color.srgb_channel_to_linear(b),
+		a = base.clamp_f32(a, 0.0, 1.0),
+	}
+}
+
+// Decodes 0xRRGGBBAA sRGB hex into linear draw.Color.
+hex :: proc "contextless" (v: u32) -> Color {
+	return srgb(
+		f32((v >> 24) & 0xFF) / 255.0,
+		f32((v >> 16) & 0xFF) / 255.0,
+		f32((v >> 8) & 0xFF) / 255.0,
+		f32(v & 0xFF) / 255.0,
+	)
+}
+
+// Converts HSV (hue in turns, s/v in [0, 1]) to linear draw.Color.
+hsv :: proc "contextless" (h: f32, s: f32, v: f32, a: f32 = 1.0) -> Color {
+	frac := h - f32(math.floor_f64(f64(h)))
+	hh := frac * 6.0
+	i := int(hh)
+	f := hh - f32(i)
+	p := v * (1.0 - s)
+	q := v * (1.0 - s * f)
+	t := v * (1.0 - s * (1.0 - f))
+	r := f32(0.0)
+	g := f32(0.0)
+	b := f32(0.0)
+	switch i {
+	case 0: r = v; g = t; b = p
+	case 1: r = q; g = v; b = p
+	case 2: r = p; g = v; b = t
+	case 3: r = p; g = q; b = v
+	case 4: r = t; g = p; b = v
+	case:   r = v; g = p; b = q
+	}
+	return srgb(r, g, b, a)
+}
+
+// Converts 0xRRGGBBAA hex to sRGB HSV (hue in turns [0, 1)).
+hsv_from_hex :: proc "contextless" (v: u32) -> (h: f32, s: f32, val: f32) {
+	r := f32((v >> 24) & 0xFF) / 255.0
+	g := f32((v >> 16) & 0xFF) / 255.0
+	b := f32((v >> 8) & 0xFF) / 255.0
+	mx := math.maximum(math.maximum(r, g), b)
+	mn := math.minimum(math.minimum(r, g), b)
+	d := mx - mn
+	val = mx
+	s = 0.0 if mx == 0.0 else (d / mx)
+	if d == 0.0 {
+		h = 0.0
+	} else if mx == r {
+		seg := (g - b) / d
+		seg -= 6.0 * f32(math.floor_f64(f64(seg) / 6.0))
+		h = seg / 6.0
+	} else if mx == g {
+		h = ((b - r) / d + 2.0) / 6.0
+	} else {
+		h = ((r - g) / d + 4.0) / 6.0
+	}
+	if h < 0.0 do h += 1.0
+	return h, s, val
+}
+
+mix :: proc "contextless" (a: Color, b: Color, t: f32) -> Color {
+	return Color{
+		r = a.r + (b.r - a.r) * t,
+		g = a.g + (b.g - a.g) * t,
+		b = a.b + (b.b - a.b) * t,
+		a = a.a + (b.a - a.a) * t,
+	}
+}
+
+color_to_srgb8 :: proc "contextless" (c: Color) -> base.Color {
+	return color.to_srgb8(color.Linear_Rgb{
+		r = base.clamp_f32(c.r, 0.0, 1.0),
+		g = base.clamp_f32(c.g, 0.0, 1.0),
+		b = base.clamp_f32(c.b, 0.0, 1.0),
+		a = base.clamp_f32(c.a, 0.0, 1.0),
+	})
+}
+
+color_from_srgb8 :: proc "contextless" (c: base.Color) -> Color {
+	lin := color.to_linear_rgb(c)
+	return Color{r = lin.r, g = lin.g, b = lin.b, a = lin.a}
+}
+
+@(private)
+color_luminance :: proc "contextless" (c: Color) -> f32 {
+	return base.clamp_f32(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0.0, 1.0)
+}
+
+// Luminance-matched alpha for blending `color` over `over` in `space` like Linear.
+alpha_like_linear :: proc "contextless" (space: Blend_Space, col: Color, alpha: f32, over: Color) -> f32 {
+	if space == .Linear || alpha <= 0.0 || alpha >= 1.0 do return alpha
+	yc := color_luminance(col)
+	yb := color_luminance(over)
+	sc := srgb_encode(yc)
+	sb := srgb_encode(yb)
+	if math.absolute(sc - sb) < 1.0 / 255.0 do return alpha
+	want := srgb_encode(alpha * yc + (1.0 - alpha) * yb)
+	return base.clamp_f32((want - sb) / (sc - sb), 0.0, 1.0)
+}
+
+// Luminance-matched alpha for blending `color` over `over` in `space` like sRGB.
+alpha_like_srgb :: proc "contextless" (space: Blend_Space, col: Color, alpha: f32, over: Color) -> f32 {
+	if space == .Srgb || alpha <= 0.0 || alpha >= 1.0 do return alpha
+	yc := color_luminance(col)
+	yb := color_luminance(over)
+	if math.absolute(yc - yb) < LUMINANCE_EPSILON do return alpha
+	sc := srgb_encode(yc)
+	sb := srgb_encode(yb)
+	want := srgb_decode(sb + alpha * (sc - sb))
+	return base.clamp_f32((want - yb) / (yc - yb), 0.0, 1.0)
+}

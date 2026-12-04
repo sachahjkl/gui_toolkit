@@ -1,0 +1,204 @@
+module draw
+
+// 2D affine transforms using CSS/SVG column-vector convention:
+//   x' = a*x + c*y + e
+//   y' = b*x + d*y + f
+// Screen space is y-down, so positive turns rotate clockwise.
+// Freestanding Layer 1: zero OS imports, zero globals.
+
+import "formula:math"
+import "gt:base"
+
+Vec2 :: base.Vec2
+
+// Axis-aligned bounding rectangle with explicit min/max corners.
+Rect :: struct {
+	min: Vec2,
+	max: Vec2,
+}
+
+@(private)
+AFFINE_SINGULAR_DET :: f32(1e-12)
+
+Affine :: struct {
+	a: f32,
+	b: f32,
+	c: f32,
+	d: f32,
+	e: f32,
+	f: f32,
+}
+
+AFFINE_IDENTITY :: Affine{a = 1.0, b = 0.0, c = 0.0, d = 1.0, e = 0.0, f = 0.0}
+
+// Legacy uniform scale + offset transform.
+Xform :: struct {
+	scale:  f32,
+	offset: Vec2,
+}
+
+rect_from_base :: proc "contextless" (r: base.Rect) -> Rect {
+	return Rect{
+		min = Vec2{x = r.x, y = r.y},
+		max = Vec2{x = r.x + r.width, y = r.y + r.height},
+	}
+}
+
+rect_to_base :: proc "contextless" (r: Rect) -> base.Rect {
+	w := r.max.x - r.min.x
+	h := r.max.y - r.min.y
+	if w < 0.0 do w = 0.0
+	if h < 0.0 do h = 0.0
+	return base.Rect{x = r.min.x, y = r.min.y, width = w, height = h}
+}
+
+rect_size :: proc "contextless" (r: Rect) -> Vec2 {
+	return Vec2{x = r.max.x - r.min.x, y = r.max.y - r.min.y}
+}
+
+rect_center :: proc "contextless" (r: Rect) -> Vec2 {
+	return Vec2{x = (r.min.x + r.max.x) * 0.5, y = (r.min.y + r.max.y) * 0.5}
+}
+
+rect_empty :: proc "contextless" (r: Rect) -> bool {
+	return r.max.x <= r.min.x || r.max.y <= r.min.y
+}
+
+rect_contains :: proc "contextless" (r: Rect, p: Vec2) -> bool {
+	return p.x >= r.min.x && p.x < r.max.x && p.y >= r.min.y && p.y < r.max.y
+}
+
+rect_pad :: proc "contextless" (r: Rect, d: f32) -> Rect {
+	return Rect{
+		min = Vec2{x = r.min.x - d, y = r.min.y - d},
+		max = Vec2{x = r.max.x + d, y = r.max.y + d},
+	}
+}
+
+rect_shift :: proc "contextless" (r: Rect, d: Vec2) -> Rect {
+	return Rect{
+		min = Vec2{x = r.min.x + d.x, y = r.min.y + d.y},
+		max = Vec2{x = r.max.x + d.x, y = r.max.y + d.y},
+	}
+}
+
+rect_intersect :: proc "contextless" (a: Rect, b: Rect) -> Rect {
+	return Rect{
+		min = Vec2{x = math.maximum(a.min.x, b.min.x), y = math.maximum(a.min.y, b.min.y)},
+		max = Vec2{x = math.minimum(a.max.x, b.max.x), y = math.minimum(a.max.y, b.max.y)},
+	}
+}
+
+rect_union :: proc "contextless" (a: Rect, b: Rect) -> Rect {
+	if rect_empty(a) do return b
+	if rect_empty(b) do return a
+	return Rect{
+		min = Vec2{x = math.minimum(a.min.x, b.min.x), y = math.minimum(a.min.y, b.min.y)},
+		max = Vec2{x = math.maximum(a.max.x, b.max.x), y = math.maximum(a.max.y, b.max.y)},
+	}
+}
+
+// Composes `m` after `n`: affine_apply(affine_mul(m, n), p) == affine_apply(m, affine_apply(n, p)).
+affine_mul :: proc "contextless" (m: Affine, n: Affine) -> Affine {
+	return Affine{
+		a = m.a * n.a + m.c * n.b,
+		b = m.b * n.a + m.d * n.b,
+		c = m.a * n.c + m.c * n.d,
+		d = m.b * n.c + m.d * n.d,
+		e = m.a * n.e + m.c * n.f + m.e,
+		f = m.b * n.e + m.d * n.f + m.f,
+	}
+}
+
+affine_translate :: proc "contextless" (t: Vec2) -> Affine {
+	return Affine{a = 1.0, d = 1.0, e = t.x, f = t.y}
+}
+
+affine_scale :: proc "contextless" (s: Vec2) -> Affine {
+	return Affine{a = s.x, d = s.y}
+}
+
+// Clockwise rotation by `turns` (1.0 = full circle).
+affine_rotate :: proc "contextless" (turns: f32) -> Affine {
+	s64, c64 := math.sine_cosine(math.Turns(f64(turns)))
+	s := f32(s64)
+	c := f32(c64)
+	return Affine{a = c, b = s, c = -s, d = c}
+}
+
+// CSS skew(ax, ay) in turns: x' = x + tan(ax)*y, y' = y + tan(ay)*x.
+affine_skew :: proc "contextless" (ax: f32, ay: f32 = 0.0) -> Affine {
+	return Affine{
+		a = 1.0,
+		b = f32(math.tangent(math.Turns(f64(ay)))),
+		c = f32(math.tangent(math.Turns(f64(ax)))),
+		d = 1.0,
+	}
+}
+
+// Applies `m` around `origin`: translate(origin) * m * translate(-origin).
+affine_around :: proc "contextless" (m: Affine, origin: Vec2) -> Affine {
+	neg := Vec2{x = -origin.x, y = -origin.y}
+	return affine_mul(affine_translate(origin), affine_mul(m, affine_translate(neg)))
+}
+
+affine_apply :: proc "contextless" (m: Affine, p: Vec2) -> Vec2 {
+	return Vec2{
+		x = m.a * p.x + m.c * p.y + m.e,
+		y = m.b * p.x + m.d * p.y + m.f,
+	}
+}
+
+affine_apply_vector :: proc "contextless" (m: Affine, v: Vec2) -> Vec2 {
+	return Vec2{
+		x = m.a * v.x + m.c * v.y,
+		y = m.b * v.x + m.d * v.y,
+	}
+}
+
+affine_determinant :: proc "contextless" (m: Affine) -> f32 {
+	return m.a * m.d - m.b * m.c
+}
+
+affine_inverse :: proc "contextless" (m: Affine) -> (inv: Affine, ok: bool) {
+	det := affine_determinant(m)
+	if math.absolute(det) < AFFINE_SINGULAR_DET do return AFFINE_IDENTITY, false
+	k := 1.0 / det
+	inv = Affine{
+		a = m.d * k,
+		b = -m.b * k,
+		c = -m.c * k,
+		d = m.a * k,
+	}
+	inv.e = -(inv.a * m.e + inv.c * m.f)
+	inv.f = -(inv.b * m.e + inv.d * m.f)
+	return inv, true
+}
+
+affine_bounds :: proc "contextless" (m: Affine, r: Rect) -> Rect {
+	p0 := affine_apply(m, r.min)
+	p1 := affine_apply(m, Vec2{x = r.max.x, y = r.min.y})
+	p2 := affine_apply(m, Vec2{x = r.min.x, y = r.max.y})
+	p3 := affine_apply(m, r.max)
+	min_x := math.minimum(math.minimum(p0.x, p1.x), math.minimum(p2.x, p3.x))
+	min_y := math.minimum(math.minimum(p0.y, p1.y), math.minimum(p2.y, p3.y))
+	max_x := math.maximum(math.maximum(p0.x, p1.x), math.maximum(p2.x, p3.x))
+	max_y := math.maximum(math.maximum(p0.y, p1.y), math.maximum(p2.y, p3.y))
+	return Rect{min = Vec2{x = min_x, y = min_y}, max = Vec2{x = max_x, y = max_y}}
+}
+
+affine_is_identity :: proc "contextless" (m: Affine) -> bool {
+	return m.a == 1.0 && m.b == 0.0 && m.c == 0.0 && m.d == 1.0 && m.e == 0.0 && m.f == 0.0
+}
+
+affine_scale_factor :: proc "contextless" (m: Affine) -> f32 {
+	return math.square_root_f32(math.absolute(affine_determinant(m)))
+}
+
+affine_is_scale_translate :: proc "contextless" (m: Affine) -> bool {
+	return m.b == 0.0 && m.c == 0.0 && m.a == m.d && m.a > 0.0
+}
+
+affine_from_xform :: proc "contextless" (x: Xform) -> Affine {
+	return Affine{a = x.scale, d = x.scale, e = x.offset.x, f = x.offset.y}
+}

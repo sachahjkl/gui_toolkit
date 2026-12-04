@@ -1,0 +1,29 @@
+module testkit
+
+// Windows process memory and handle counts via `kernel32.dll` and `user32.dll`.
+
+import "formula:windows"
+
+foreign _ {
+	GetCurrentProcess      :: proc "win64" () -> windows.Handle ---
+	GetProcessHandleCount  :: proc "win64" (process: windows.Handle, count: ^u32) -> i32 ---
+	GetGuiResources        :: proc "win64" (process: windows.Handle, flags: u32) -> u32 ---
+}
+
+@(private)
+native_process_state :: proc() -> Process_State {
+	s := Process_State{}
+	h := GetCurrentProcess()
+	n: u32
+	if GetProcessHandleCount(h, &n) != 0 {
+		s.handles = i64(n)
+	}
+	s.gdi_objects = i64(GetGuiResources(h, 0))
+	s.user_objects = i64(GetGuiResources(h, 1))
+	return s
+}
+
+@(private)
+native_memory_split :: proc "contextless" () -> Memory_Split {
+	return Memory_Split{}
+}

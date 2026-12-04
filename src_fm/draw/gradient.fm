@@ -1,0 +1,194 @@
+module draw
+
+// CSS Images 4 gradients: linear, radial, and conic gradients with stop
+// positions, transition hints, repeating periods, and color-space interpolation
+// (sRGB, Linear, Oklab, Oklch). Freestanding Layer 1: zero OS imports.
+
+import "formula:color"
+import "formula:math"
+import "gt:base"
+
+Gradient_Kind :: enum u8 {
+	Linear = 0,
+	Radial = 1,
+	Conic  = 2,
+}
+
+Gradient_Space :: enum u8 {
+	Srgb   = 0,
+	Linear = 1,
+	Oklab  = 2,
+	Oklch  = 3,
+	Lab    = 4,
+	Lch    = 5,
+	Hsl    = 6,
+	Hwb    = 7,
+}
+
+Hue_Method :: enum u8 {
+	Shorter    = 0,
+	Longer     = 1,
+	Increasing = 2,
+	Decreasing = 3,
+}
+
+Gradient_Flag :: enum u8 {
+	Repeating = 0,
+	Dither    = 1,
+	Repeat_X  = 2,
+	Repeat_Y  = 3,
+}
+
+Gradient_Flags :: bit_set[Gradient_Flag; u8]
+
+MAX_GRADIENT_STOPS :: 16
+
+@(private)
+GRADIENT_ZERO_PERIOD :: f32(1e-6)
+
+Gradient_Stop :: struct {
+	color:    Color,
+	pos:      f32,
+	has_hint: bool,
+	hint:     f32,
+}
+
+Gradient :: struct {
+	kind:    Gradient_Kind,
+	flags:   Gradient_Flags,
+	space:   Gradient_Space,
+	hue:     Hue_Method,
+	start:   Vec2,
+	end:     Vec2,
+	center:  Vec2,
+	radii:   Vec2,
+	angle:   f32, // conic start angle in turns clockwise from up
+	stops:   []Gradient_Stop,
+	tile:    Rect,
+	spacing: Vec2,
+}
+
+@(private)
+eval_hint :: proc "contextless" (f: f32, hint: f32) -> f32 {
+	if hint <= 0.0 do return 1.0
+	if hint >= 1.0 do return 0.0
+	if hint == 0.5 do return f
+	// Monotone quadratic remap matching CSS midpoint hint at f = hint -> 0.5.
+	if f <= hint {
+		return 0.5 * (f / hint)
+	}
+	return 0.5 + 0.5 * ((f - hint) / (1.0 - hint))
+}
+
+@(private)
+mix_in_space :: proc "contextless" (a: Color, b: Color, f: f32, space: Gradient_Space) -> Color {
+	t := base.clamp_f32(f, 0.0, 1.0)
+	switch space {
+	case .Linear:
+		return mix(a, b, t)
+	case .Srgb, .Hsl, .Hwb:
+		ar := srgb_encode(a.r)
+		ag := srgb_encode(a.g)
+		ab := srgb_encode(a.b)
+		br := srgb_encode(b.r)
+		bg := srgb_encode(b.g)
+		bb := srgb_encode(b.b)
+		return srgb(
+			ar + (br - ar) * t,
+			ag + (bg - ag) * t,
+			ab + (bb - ab) * t,
+			a.a + (b.a - a.a) * t,
+		)
+	case .Oklab, .Lab:
+		la := color.oklab_from_linear_rgb(color.Linear_Rgb{r = a.r, g = a.g, b = a.b, a = a.a})
+		lb := color.oklab_from_linear_rgb(color.Linear_Rgb{r = b.r, g = b.g, b = b.b, a = b.a})
+		mixed := color.Oklab{
+			lightness   = la.lightness + (lb.lightness - la.lightness) * t,
+			green_red   = la.green_red + (lb.green_red - la.green_red) * t,
+			blue_yellow = la.blue_yellow + (lb.blue_yellow - la.blue_yellow) * t,
+			alpha       = la.alpha + (lb.alpha - la.alpha) * t,
+		}
+		out := color.linear_rgb_from_oklab(mixed)
+		return Color{r = out.r, g = out.g, b = out.b, a = out.a}
+	case .Oklch, .Lch:
+		ca := color.oklch_from_oklab(color.oklab_from_linear_rgb(color.Linear_Rgb{r = a.r, g = a.g, b = a.b, a = a.a}))
+		cb := color.oklch_from_oklab(color.oklab_from_linear_rgb(color.Linear_Rgb{r = b.r, g = b.g, b = b.b, a = b.a}))
+		dh := f64(math.shortest_turn_delta(ca.hue, cb.hue))
+		hue := math.wrap_turns(math.Turns(f64(ca.hue) + dh * f64(t)))
+		mixed := color.Oklch{
+			lightness = ca.lightness + (cb.lightness - ca.lightness) * t,
+			chroma    = ca.chroma + (cb.chroma - ca.chroma) * t,
+			hue       = hue,
+			alpha     = ca.alpha + (cb.alpha - ca.alpha) * t,
+		}
+		out := color.linear_rgb_from_oklab(color.oklab_from_oklch(mixed))
+		return Color{r = out.r, g = out.g, b = out.b, a = out.a}
+	}
+	return mix(a, b, t)
+}
+
+// Evaluates gradient `g` at point `at` (relative to gradient origin).
+gradient_eval :: proc "contextless" (g: Gradient, at: Vec2) -> Color {
+	n := len(g.stops)
+	if n <= 0 do return TRANSPARENT
+	if n == 1 do return g.stops[0].color
+
+	t := f32(0.0)
+	switch g.kind {
+	case .Linear:
+		dx := g.end.x - g.start.x
+		dy := g.end.y - g.start.y
+		dd := dx * dx + dy * dy
+		if dd <= 1e-12 do return g.stops[n - 1].color
+		qx := at.x - g.start.x
+		qy := at.y - g.start.y
+		t = (qx * dx + qy * dy) / dd
+	case .Radial:
+		rx := g.radii.x if g.radii.x > 1e-6 else f32(1e-6)
+		ry := g.radii.y if g.radii.y > 1e-6 else f32(1e-6)
+		nx := (at.x - g.center.x) / rx
+		ny := (at.y - g.center.y) / ry
+		t = math.square_root_f32(nx * nx + ny * ny)
+	case .Conic:
+		dx := at.x - g.center.x
+		dy := at.y - g.center.y
+		// Clockwise from up (-Y) in turns.
+		ang := f32(math.arc_tangent_2(f64(dx), f64(-dy)))
+		rel := ang - g.angle
+		t = rel - f32(math.floor_f64(f64(rel)))
+	}
+
+	t0 := g.stops[0].pos
+	t1 := g.stops[n - 1].pos
+	if .Repeating in g.flags {
+		period := t1 - t0
+		if period <= GRADIENT_ZERO_PERIOD {
+			// CSS Images 4 §3.6: zero-period repeating gradient averages its stops.
+			acc := Color{}
+			for i in 0 ..< n {
+				acc.r += g.stops[i].color.r
+				acc.g += g.stops[i].color.g
+				acc.b += g.stops[i].color.b
+				acc.a += g.stops[i].color.a
+			}
+			inv := 1.0 / f32(n)
+			return Color{r = acc.r * inv, g = acc.g * inv, b = acc.b * inv, a = acc.a * inv}
+		}
+		u := (t - t0) / period
+		t = t0 + (u - f32(math.floor_f64(f64(u)))) * period
+	}
+
+	if t <= g.stops[0].pos do return g.stops[0].color
+	for i in 1 ..< n {
+		if t > g.stops[i].pos do continue
+		prev := g.stops[i - 1]
+		curr := g.stops[i]
+		span := curr.pos - prev.pos
+		f := ((t - prev.pos) / span) if span > 0.0 else f32(1.0)
+		if prev.has_hint {
+			f = eval_hint(f, base.clamp_f32(prev.hint, 0.0, 1.0))
+		}
+		return mix_in_space(prev.color, curr.color, f, g.space)
+	}
+	return g.stops[n - 1].color
+}

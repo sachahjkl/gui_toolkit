@@ -1,0 +1,118 @@
+module paint
+
+// Solid color, linear gradient, and radial gradient paints with ordered stops.
+
+import "formula:math"
+
+Paint_Kind :: enum u8 {
+	Solid  = 0,
+	Linear = 1, // along the line from `start` to `end`
+	Radial = 2, // from `start` (center) out to `radius`
+}
+
+Spread :: enum u8 {
+	Pad    = 0, // clamp to end colors
+	Repeat = 1, // tile modulo 1
+}
+
+Stop :: struct {
+	at:    f32, // 0 to 1, sorted ascending
+	color: Color,
+}
+
+MAX_STOPS :: 8
+
+Paint :: struct {
+	kind:       Paint_Kind,
+	color:      Color,
+	start:      Vec2,
+	end:        Vec2,
+	radius:     f32,
+	spread:     Spread,
+	stops:      [MAX_STOPS]Stop,
+	stop_count: int,
+}
+
+solid :: proc "contextless" (color: Color) -> Paint {
+	return Paint{kind = .Solid, color = color}
+}
+
+linear :: proc "contextless" (start: Vec2, end: Vec2, from: Color, to: Color, spread: Spread = .Pad) -> Paint {
+	p := Paint{kind = .Linear, start = start, end = end, spread = spread}
+	add_stop(&p, 0.0, from)
+	add_stop(&p, 1.0, to)
+	return p
+}
+
+radial :: proc "contextless" (center: Vec2, radius: f32, from: Color, to: Color, spread: Spread = .Pad) -> Paint {
+	p := Paint{kind = .Radial, start = center, radius = radius, spread = spread}
+	add_stop(&p, 0.0, from)
+	add_stop(&p, 1.0, to)
+	return p
+}
+
+// Inserts a stop in ascending order of `at` (ties placed after existing stops).
+add_stop :: proc "contextless" (p: ^Paint, at: f32, color: Color) {
+	if p == nil || p.stop_count >= MAX_STOPS do return
+	i := p.stop_count
+	for i > 0 && p.stops[i - 1].at > at {
+		p.stops[i] = p.stops[i - 1]
+		i -= 1
+	}
+	p.stops[i] = Stop{at = at, color = color}
+	p.stop_count += 1
+}
+
+set_stops :: proc "contextless" (p: ^Paint, stops: []Stop) {
+	if p == nil do return
+	p.stop_count = 0
+	for i in 0 ..< len(stops) {
+		add_stop(p, stops[i].at, stops[i].color)
+	}
+}
+
+// Evaluates `p` at `at` in path coordinates.
+shade :: proc "contextless" (p: Paint, at: Vec2) -> Color {
+	t := f32(0.0)
+	switch p.kind {
+	case .Solid:
+		return p.color
+	case .Linear:
+		if p.stop_count <= 0 do return Color{}
+		dx := p.end.x - p.start.x
+		dy := p.end.y - p.start.y
+		dd := dx * dx + dy * dy
+		if dd == 0.0 do return p.stops[p.stop_count - 1].color
+		qx := at.x - p.start.x
+		qy := at.y - p.start.y
+		t = (qx * dx + qy * dy) / dd
+	case .Radial:
+		if p.stop_count <= 0 do return Color{}
+		if p.radius <= 0.0 do return p.stops[p.stop_count - 1].color
+		t = vec2_len(Vec2{x = at.x - p.start.x, y = at.y - p.start.y}) / p.radius
+	}
+
+	switch p.spread {
+	case .Pad:
+		t = clamp_f32(t, 0.0, 1.0)
+	case .Repeat:
+		t -= f32(math.floor_f64(f64(t)))
+	}
+
+	if p.stop_count <= 0 do return Color{}
+	if t <= p.stops[0].at do return p.stops[0].color
+	for i in 1 ..< p.stop_count {
+		if t > p.stops[i].at do continue
+		prev := p.stops[i - 1]
+		curr := p.stops[i]
+		span := curr.at - prev.at
+		f := ((t - prev.at) / span) if span > 0.0 else f32(1.0)
+		return Color{
+			r = prev.color.r + (curr.color.r - prev.color.r) * f,
+			g = prev.color.g + (curr.color.g - prev.color.g) * f,
+			b = prev.color.b + (curr.color.b - prev.color.b) * f,
+			a = prev.color.a + (curr.color.a - prev.color.a) * f,
+		}
+	}
+	return p.stops[p.stop_count - 1].color
+}

@@ -1,0 +1,32 @@
+module testkit
+
+// Condition-based bounded wait helper for tests. Polls `ready(data)` and yields
+// between checks, never waiting for a fixed delay.
+
+import "formula:os"
+import "formula:threads"
+
+Timeout_Ms :: distinct i64
+
+Await_Status :: enum u8 {
+	Ready            = 0,
+	Timed_Out        = 1,
+	Invalid_Argument = 2,
+}
+
+AWAIT_LIMIT_MS :: Timeout_Ms(30_000)
+
+// Waits until `ready(data)` returns true or `limit_ms` elapses.
+await :: proc(data: ^$T, ready: proc(data: ^T) -> bool, limit_ms: Timeout_Ms = AWAIT_LIMIT_MS) -> Await_Status {
+	if ready == nil do return .Invalid_Argument
+	start_ns := os.monotonic_nanoseconds()
+	limit_ns := i64(limit_ms) * 1_000_000
+	if limit_ns < 0 do limit_ns = 0
+	for !ready(data) {
+		if os.monotonic_nanoseconds() - start_ns >= limit_ns {
+			return .Timed_Out
+		}
+		threads.sleep_milliseconds(0)
+	}
+	return .Ready
+}

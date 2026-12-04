@@ -1,0 +1,59 @@
+module build
+
+// Cross-compilation verification build script for the 6 final packages
+// (`paint`, `draw`, `terminal`, `testkit`, `debug`, `winrt`) targeting Windows
+// x86-64 PE32+ (`--define TARGET_OS=Windows`).
+
+import "base:compiler"
+import "formula:pe"
+
+#run build()
+
+build :: proc() {
+	w := compiler.workspace_create()
+	assert(compiler.workspace_compile(w, "entry.fm"))
+
+	k32_procs := [?]string{
+		"GetStdHandle", "CreateFileW", "ReadFile", "WriteFile", "CloseHandle",
+		"SetFilePointerEx", "GetFileSizeEx", "SetEndOfFile", "DeleteFileW",
+		"MoveFileExW", "CreateDirectoryW", "RemoveDirectoryW", "GetFileAttributesW",
+		"FindFirstFileW", "FindNextFileW", "FindClose", "CreateProcessW",
+		"CreatePipe", "PeekNamedPipe", "SetHandleInformation",
+		"GetEnvironmentVariableW", "GetEnvironmentStringsW", "FreeEnvironmentStringsW",
+		"GetCurrentDirectoryW", "GetSystemInfo", "CreateThread",
+		"WaitForSingleObject", "GetExitCodeProcess", "VirtualAlloc", "VirtualFree",
+		"VirtualProtect", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "GlobalFree",
+		"QueryPerformanceCounter", "QueryPerformanceFrequency", "Sleep",
+		"GetCurrentProcessId", "GetCommandLineW", "GetLastError",
+		"GetConsoleMode", "SetConsoleMode", "ExitProcess",
+		"CreateEventW", "SetEvent", "GetCurrentProcess", "GetProcessHandleCount",
+		"CreatePseudoConsole", "ResizePseudoConsole", "ClosePseudoConsole",
+		"InitializeProcThreadAttributeList", "UpdateProcThreadAttribute",
+		"DeleteProcThreadAttributeList", "TerminateProcess",
+	}
+	user32_procs := [?]string{
+		"RegisterClassExW", "CreateWindowExW", "DefWindowProcW", "ShowWindow",
+		"DestroyWindow", "PeekMessageW", "GetMessageW", "WaitMessage",
+		"TranslateMessage", "DispatchMessageW", "GetClientRect", "GetDC",
+		"ReleaseDC", "OpenClipboard", "EmptyClipboard", "SetClipboardData",
+		"GetClipboardData", "CloseClipboard", "GetGuiResources",
+	}
+	gdi32_procs := [?]string{"StretchDIBits"}
+	ole32_procs := [?]string{"CoWaitForMultipleHandles"}
+	winrt_procs := [?]string{
+		"RoInitialize", "RoUninitialize", "RoGetActivationFactory", "RoActivateInstance",
+	}
+	winrt_str_procs := [?]string{
+		"WindowsCreateString", "WindowsDeleteString", "WindowsGetStringRawBuffer",
+	}
+
+	imports := [6]pe.Import_Library{
+		{library_name = "kernel32.dll", procedures = k32_procs[:]},
+		{library_name = "user32.dll", procedures = user32_procs[:]},
+		{library_name = "gdi32.dll", procedures = gdi32_procs[:]},
+		{library_name = "ole32.dll", procedures = ole32_procs[:]},
+		{library_name = "api-ms-win-core-winrt-l1-1-0.dll", procedures = winrt_procs[:]},
+		{library_name = "api-ms-win-core-winrt-string-l1-1-0.dll", procedures = winrt_str_procs[:]},
+	}
+	assert(pe.write_windows(w, "main", pe.SUBSYSTEM_WINDOWS_CUI, imports[:], nil, "draw_ui_extras_win_check.exe"))
+}

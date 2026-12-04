@@ -1,0 +1,174 @@
+module paint
+
+// Freestanding RGBA8 conversion, PNG encode/decode (via `formula:image`),
+// Windows .ico container encoding, and 32-bit DIB encoding.
+
+import "formula:image"
+import "formula:memory"
+
+// Converts premultiplied Canvas pixels to straight RGBA8 bytes.
+to_rgba8 :: proc "contextless" (arena: ^memory.Arena, c: Canvas) -> (out: []u8, err: Surface_Error) {
+	if arena == nil do return nil, .Invalid_Argument
+	if c.width <= 0 || c.height <= 0 || len(c.pixels) < c.width * c.height do return nil, .Invalid_Dimensions
+	buf, ok := memory.arena_allocate_bytes(arena, c.width * c.height * 4, 4)
+	if !ok do return nil, .Out_Of_Memory
+
+	count := c.width * c.height
+	for i in 0 ..< count {
+		p := c.pixels[i]
+		a := clamp_f32(p.a, 0.0, 1.0)
+		a8 := u8(round_f32(a * 255.0))
+		off := i * 4
+		if a8 == 0 {
+			buf[off] = 0
+			buf[off + 1] = 0
+			buf[off + 2] = 0
+			buf[off + 3] = 0
+			continue
+		}
+		buf[off] = u8(round_f32(clamp_f32(p.r / a, 0.0, 1.0) * 255.0))
+		buf[off + 1] = u8(round_f32(clamp_f32(p.g / a, 0.0, 1.0) * 255.0))
+		buf[off + 2] = u8(round_f32(clamp_f32(p.b / a, 0.0, 1.0) * 255.0))
+		buf[off + 3] = a8
+	}
+	return buf, .None
+}
+
+// Creates a premultiplied Canvas from straight RGBA8 bytes.
+from_rgba8 :: proc "contextless" (arena: ^memory.Arena, rgba: []u8, width: int, height: int) -> (c: Canvas, err: Surface_Error) {
+	if width <= 0 || height <= 0 || len(rgba) < width * height * 4 do return Canvas{}, .Invalid_Dimensions
+	c, err = canvas_make(arena, width, height)
+	if err != .None do return Canvas{}, err
+	count := width * height
+	for i in 0 ..< count {
+		off := i * 4
+		a := f32(rgba[off + 3]) / 255.0
+		c.pixels[i] = Pixel{
+			r = (f32(rgba[off]) / 255.0) * a,
+			g = (f32(rgba[off + 1]) / 255.0) * a,
+			b = (f32(rgba[off + 2]) / 255.0) * a,
+			a = a,
+		}
+	}
+	return c, .None
+}
+
+// Encodes `c` as a PNG byte slice using `formula:image.png_encode`.
+png_encode :: proc(arena: ^memory.Arena, scratch: ^memory.Arena, c: Canvas) -> (data: []u8, err: Surface_Error) {
+	if arena == nil || scratch == nil do return nil, .Invalid_Argument
+	mark := memory.arena_mark(scratch)
+	defer memory.arena_reset(scratch, mark)
+
+	rgba, rerr := to_rgba8(scratch, c)
+	if rerr != .None do return nil, rerr
+	img := image.Image{width = c.width, height = c.height, pixels = rgba}
+	out, ierr := image.png_encode(arena, img)
+	if ierr != .None do return nil, .Codec_Error
+	return out, .None
+}
+
+// Decodes a PNG byte slice into a Canvas using `formula:image.png_decode`.
+png_decode :: proc(arena: ^memory.Arena, scratch: ^memory.Arena, data: []u8) -> (c: Canvas, err: Surface_Error) {
+	if arena == nil || scratch == nil do return Canvas{}, .Invalid_Argument
+	mark := memory.arena_mark(scratch)
+	defer memory.arena_reset(scratch, mark)
+
+	img, ierr := image.png_decode(scratch, data)
+	if ierr != .None do return Canvas{}, .Codec_Error
+	return from_rgba8(arena, img.pixels, img.width, img.height)
+}
+
+Ico_Entry :: struct {
+	size: int,
+	data: []u8,
+}
+
+@(private) ICO_HEADER     :: 6
+@(private) ICO_ENTRY      :: 16
+@(private) ICO_TYPE_ICON  :: u16(1)
+@(private) ICO_PLANES     :: u16(1)
+@(private) ICO_BITS       :: u16(32)
+@(private) BITMAPINFO_LEN :: u32(40)
+
+@(private)
+put_u16_le :: proc "contextless" (dst: []u8, off: int, v: u16) {
+	dst[off] = u8(v & 0xFF)
+	dst[off + 1] = u8((v >> 8) & 0xFF)
+}
+
+@(private)
+put_u32_le :: proc "contextless" (dst: []u8, off: int, v: u32) {
+	dst[off] = u8(v & 0xFF)
+	dst[off + 1] = u8((v >> 8) & 0xFF)
+	dst[off + 2] = u8((v >> 16) & 0xFF)
+	dst[off + 3] = u8((v >> 24) & 0xFF)
+}
+
+// Encodes an .ico file from PNG or DIB entries.
+ico_encode :: proc "contextless" (arena: ^memory.Arena, entries: []Ico_Entry) -> (out: []u8, err: Surface_Error) {
+	if arena == nil do return nil, .Invalid_Argument
+	total := ICO_HEADER + ICO_ENTRY * len(entries)
+	for i in 0 ..< len(entries) {
+		total += len(entries[i].data)
+	}
+	buf, ok := memory.arena_allocate_bytes(arena, total, 4)
+	if !ok do return nil, .Out_Of_Memory
+
+	put_u16_le(buf, 0, 0)
+	put_u16_le(buf, 2, ICO_TYPE_ICON)
+	put_u16_le(buf, 4, u16(len(entries)))
+
+	offset := ICO_HEADER + ICO_ENTRY * len(entries)
+	for i in 0 ..< len(entries) {
+		e := entries[i]
+		d := ICO_HEADER + ICO_ENTRY * i
+		dim := u8(0) if e.size >= 256 else u8(e.size)
+		buf[d] = dim
+		buf[d + 1] = dim
+		buf[d + 2] = 0
+		buf[d + 3] = 0
+		put_u16_le(buf, d + 4, ICO_PLANES)
+		put_u16_le(buf, d + 6, ICO_BITS)
+		put_u32_le(buf, d + 8, u32(len(e.data)))
+		put_u32_le(buf, d + 12, u32(offset))
+		if len(e.data) > 0 {
+			_ = memory.bytes_copy(buf[offset : offset + len(e.data)], e.data)
+		}
+		offset += len(e.data)
+	}
+	return buf, .None
+}
+
+// Encodes `c` as a 32-bit bottom-up BGRA DIB with BITMAPINFOHEADER and AND mask.
+dib_encode :: proc "contextless" (arena: ^memory.Arena, scratch: ^memory.Arena, c: Canvas) -> (out: []u8, err: Surface_Error) {
+	if arena == nil || scratch == nil do return nil, .Invalid_Argument
+	mark := memory.arena_mark(scratch)
+	defer memory.arena_reset(scratch, mark)
+
+	rgba, rerr := to_rgba8(scratch, c)
+	if rerr != .None do return nil, rerr
+
+	mask_row := ((c.width + 31) / 32) * 4
+	total := int(BITMAPINFO_LEN) + c.width * c.height * 4 + mask_row * c.height
+	buf, ok := memory.arena_allocate_bytes(arena, total, 4)
+	if !ok do return nil, .Out_Of_Memory
+
+	put_u32_le(buf, 0, BITMAPINFO_LEN)
+	put_u32_le(buf, 4, u32(i32(c.width)))
+	put_u32_le(buf, 8, u32(i32(2 * c.height)))
+	put_u16_le(buf, 12, 1)
+	put_u16_le(buf, 14, ICO_BITS)
+
+	at := int(BITMAPINFO_LEN)
+	for y := c.height - 1; y >= 0; y -= 1 {
+		for x in 0 ..< c.width {
+			off := (y * c.width + x) * 4
+			buf[at] = rgba[off + 2]
+			buf[at + 1] = rgba[off + 1]
+			buf[at + 2] = rgba[off]
+			buf[at + 3] = rgba[off + 3]
+			at += 4
+		}
+	}
+	return buf, .None
+}

@@ -1,0 +1,14 @@
+#+build !linux !windows
+module testkit
+
+// Fallback process memory/handle queries on targets without /proc or Win32.
+
+@(private)
+native_process_state :: proc "contextless" () -> Process_State {
+	return Process_State{}
+}
+
+@(private)
+native_memory_split :: proc "contextless" () -> Memory_Split {
+	return Memory_Split{}
+}

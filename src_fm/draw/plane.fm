@@ -1,0 +1,340 @@
+module draw
+
+// Projective 3D planes (CSS Transforms 2 / preserve-3d): 4x4 column-major
+// matrices, plane layer lifecycle, backface culling, painter's order sorting,
+// and plane crossing detection. Freestanding Layer 1: zero OS imports.
+
+import "formula:collections"
+import "formula:math"
+
+// Column-major 4x4 matrix (CSS matrix3d order: m[col * 4 + row]).
+Mat4 :: [16]f32
+
+MAT4_IDENTITY :: Mat4{
+	1.0, 0.0, 0.0, 0.0,
+	0.0, 1.0, 0.0, 0.0,
+	0.0, 0.0, 1.0, 0.0,
+	0.0, 0.0, 0.0, 1.0,
+}
+
+Vec3 :: struct {
+	x: f32,
+	y: f32,
+	z: f32,
+}
+
+MAX_PLANE_CUTS         :: 8
+PLANE_MAX_TAPS_DEFAULT :: 8
+@(private)
+PLANE_W_MIN            :: f32(1e-6)
+@(private)
+PLANE_DENSITY_MIN      :: f32(1e-6)
+@(private)
+PLANE_TOL_DIST         :: f32(0.02)
+
+Plane_Fx :: struct {
+	cache_id:  Cache_Id,
+	cache_key: Cache_Key,
+	mips:      bool,
+}
+
+Plane_Cut :: struct {
+	n: Vec3,
+	d: f32,
+}
+
+Plane_Layer :: struct {
+	id:       Plane_Id,
+	origin:   Vec2,
+	scale:    f32,
+	width:    int,
+	height:   int,
+	kept:     bool,
+	direct:   bool,
+	mips:     bool,
+	cmd_from: int,
+	cmd_to:   int,
+}
+
+Plane_Draw :: struct {
+	blend:     Blend_Mode,
+	cull_back: bool,
+	retain:    bool,
+	max_taps:  int,
+	cuts:      []Plane_Cut,
+}
+
+Plane_Part :: struct {
+	layer: Plane_Layer,
+	m:     Mat4,
+	alpha: f32,
+	o:     Plane_Draw,
+}
+
+Plane_Item :: struct {
+	parts:  []Plane_Part,
+	geom:   Plane_Layer,
+	geom_m: Mat4,
+	skip:   bool,
+}
+
+mat4_mul :: proc "contextless" (a: Mat4, b: Mat4) -> Mat4 {
+	r := Mat4{}
+	for c in 0 ..< 4 {
+		for row in 0 ..< 4 {
+			s := f32(0.0)
+			for k in 0 ..< 4 {
+				s += a[k * 4 + row] * b[c * 4 + k]
+			}
+			r[c * 4 + row] = s
+		}
+	}
+	return r
+}
+
+mat4_apply :: proc "contextless" (m: Mat4, p: Vec3) -> Vec4 {
+	return Vec4{
+		x = m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12],
+		y = m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
+		z = m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14],
+		w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15],
+	}
+}
+
+mat4_from_affine :: proc "contextless" (a: Affine) -> Mat4 {
+	return Mat4{
+		a.a, a.b, 0.0, 0.0,
+		a.c, a.d, 0.0, 0.0,
+		0.0, 0.0, 1.0, 0.0,
+		a.e, a.f, 0.0, 1.0,
+	}
+}
+
+mat4_translate :: proc "contextless" (x: f32, y: f32, z: f32) -> Mat4 {
+	m := MAT4_IDENTITY
+	m[12] = x
+	m[13] = y
+	m[14] = z
+	return m
+}
+
+mat4_perspective :: proc "contextless" (distance: f32) -> Mat4 {
+	m := MAT4_IDENTITY
+	if distance > 0.0 {
+		m[11] = -1.0 / distance
+	}
+	return m
+}
+
+mat4_rotate_y :: proc "contextless" (turns: f32) -> Mat4 {
+	s64, c64 := math.sine_cosine(math.Turns(f64(turns)))
+	s := f32(s64)
+	c := f32(c64)
+	return Mat4{
+		c,   0.0, -s,  0.0,
+		0.0, 1.0, 0.0, 0.0,
+		s,   0.0, c,   0.0,
+		0.0, 0.0, 0.0, 1.0,
+	}
+}
+
+mat4_rotate_x :: proc "contextless" (turns: f32) -> Mat4 {
+	s64, c64 := math.sine_cosine(math.Turns(f64(turns)))
+	s := f32(s64)
+	c := f32(c64)
+	return Mat4{
+		1.0, 0.0, 0.0, 0.0,
+		0.0, c,   s,   0.0,
+		0.0, -s,  c,   0.0,
+		0.0, 0.0, 0.0, 1.0,
+	}
+}
+
+// Returns true when `pl` projected by `m` faces away from the viewer (+z).
+plane_faces_away :: proc "contextless" (pl: Plane_Layer, m: Mat4) -> bool {
+	if pl.scale <= 0.0 || pl.width <= 0 || pl.height <= 0 do return true
+	w_u := f32(pl.width) / pl.scale
+	h_u := f32(pl.height) / pl.scale
+	h0 := mat4_apply(m, Vec3{x = pl.origin.x, y = pl.origin.y, z = 0.0})
+	h1 := mat4_apply(m, Vec3{x = pl.origin.x + w_u, y = pl.origin.y, z = 0.0})
+	h2 := mat4_apply(m, Vec3{x = pl.origin.x, y = pl.origin.y + h_u, z = 0.0})
+	if h0.w <= PLANE_W_MIN || h1.w <= PLANE_W_MIN || h2.w <= PLANE_W_MIN do return true
+	p0 := Vec2{x = h0.x / h0.w, y = h0.y / h0.w}
+	p1 := Vec2{x = h1.x / h1.w, y = h1.y / h1.w}
+	p2 := Vec2{x = h2.x / h2.w, y = h2.y / h2.w}
+	cross := (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x)
+	return cross < 0.0
+}
+
+// Screen units per plane frame unit at the center of `pl`.
+plane_density :: proc "contextless" (pl: Plane_Layer, m: Mat4) -> f32 {
+	if pl.scale <= 0.0 do return 1.0
+	mid := Vec2{
+		x = pl.origin.x + (f32(pl.width) / pl.scale) * 0.5,
+		y = pl.origin.y + (f32(pl.height) / pl.scale) * 0.5,
+	}
+	h0 := mat4_apply(m, Vec3{x = mid.x, y = mid.y, z = 0.0})
+	h1 := mat4_apply(m, Vec3{x = mid.x + 1.0, y = mid.y, z = 0.0})
+	h2 := mat4_apply(m, Vec3{x = mid.x, y = mid.y + 1.0, z = 0.0})
+	if h0.w <= PLANE_W_MIN || h1.w <= PLANE_W_MIN || h2.w <= PLANE_W_MIN do return 1.0
+	p0 := Vec2{x = h0.x / h0.w, y = h0.y / h0.w}
+	p1 := Vec2{x = h1.x / h1.w, y = h1.y / h1.w}
+	p2 := Vec2{x = h2.x / h2.w, y = h2.y / h2.w}
+	ax := p1.x - p0.x
+	ay := p1.y - p0.y
+	bx := p2.x - p0.x
+	by := p2.y - p0.y
+	s := math.square_root_f32(math.absolute(ax * by - ay * bx))
+	return s if s > PLANE_DENSITY_MIN else f32(1.0)
+}
+
+// Projected bounding rectangle of `pl` through `m`.
+plane_projected_bounds :: proc "contextless" (pl: Plane_Layer, m: Mat4) -> (bounds: Rect, valid: bool) {
+	if pl.scale <= 0.0 || pl.width <= 0 || pl.height <= 0 do return Rect{}, false
+	w_u := f32(pl.width) / pl.scale
+	h_u := f32(pl.height) / pl.scale
+	corners := [4]Vec3{
+		Vec3{x = pl.origin.x, y = pl.origin.y, z = 0.0},
+		Vec3{x = pl.origin.x + w_u, y = pl.origin.y, z = 0.0},
+		Vec3{x = pl.origin.x + w_u, y = pl.origin.y + h_u, z = 0.0},
+		Vec3{x = pl.origin.x, y = pl.origin.y + h_u, z = 0.0},
+	}
+	min_x := f32(1e30)
+	min_y := f32(1e30)
+	max_x := f32(-1e30)
+	max_y := f32(-1e30)
+	for i in 0 ..< 4 {
+		h := mat4_apply(m, corners[i])
+		if h.w <= PLANE_W_MIN do return Rect{}, false
+		px := h.x / h.w
+		py := h.y / h.w
+		if px < min_x do min_x = px
+		if py < min_y do min_y = py
+		if px > max_x do max_x = px
+		if py > max_y do max_y = py
+	}
+	return Rect{min = Vec2{x = min_x, y = min_y}, max = Vec2{x = max_x, y = max_y}}, true
+}
+
+@(private)
+plane_center_z :: proc "contextless" (pl: Plane_Layer, m: Mat4) -> f32 {
+	if pl.scale <= 0.0 do return 0.0
+	cx := pl.origin.x + (f32(pl.width) / pl.scale) * 0.5
+	cy := pl.origin.y + (f32(pl.height) / pl.scale) * 0.5
+	h := mat4_apply(m, Vec3{x = cx, y = cy, z = 0.0})
+	if h.w <= PLANE_W_MIN do return -1e9
+	return h.z / h.w
+}
+
+// Opens a projective plane layer over `bounds` at `raster_scale`.
+push_plane :: proc(c: ^Context, bounds: Rect, raster_scale: f32, fx: Plane_Fx = {}) -> (draw_content: bool) {
+	if c == nil || c.rec != nil do return false
+	s := raster_scale if raster_scale > 0.0 else f32(1.0)
+	ox := f32(math.floor_f64(f64(bounds.min.x * s))) / s
+	oy := f32(math.floor_f64(f64(bounds.min.y * s))) / s
+	w := int(math.ceiling_f64(f64((bounds.max.x - ox) * s)))
+	h := int(math.ceiling_f64(f64((bounds.max.y - oy) * s)))
+	if w <= 0 || h <= 0 do return false
+
+	c.next_plane_id = Plane_Id(u32(c.next_plane_id) + 1)
+	pl := Plane_Layer{
+		id       = c.next_plane_id,
+		origin   = Vec2{x = ox, y = oy},
+		scale    = s,
+		width    = w,
+		height   = h,
+		mips     = fx.mips,
+		cmd_from = c.commands.count,
+	}
+
+	key := Cache_Key(hash_mix(hash_f32(CACHE_SALT_PLANE, s), u64(fx.cache_key)))
+	ask := cache_ask(c, fx.cache_id, key, Rect{min = Vec2{0.0, 0.0}, max = Vec2{f32(w), f32(h)}})
+	kept := ask.status == .Hit
+	pl.kept = kept
+
+	_ = collections.array_append(&c.open_planes, Open_Plane{
+		pl        = pl,
+		cache_ask = ask,
+		discard   = kept,
+	})
+	push_xform(c, affine_mul(affine_scale(Vec2{x = s, y = s}), affine_translate(Vec2{x = -ox, y = -oy})))
+	return !kept
+}
+
+// Closes the innermost open plane and returns its Plane_Layer handle.
+pop_plane :: proc(c: ^Context) -> Plane_Layer {
+	if c == nil || c.open_planes.count <= 0 do return Plane_Layer{}
+	pop_xform(c)
+	op, _ := collections.array_pop(&c.open_planes)
+	op.pl.cmd_to = c.commands.count
+	if op.cache_ask.status == .Miss_Store {
+		_ = cache_store(
+			c,
+			op.cache_ask.id,
+			op.cache_ask.key,
+			op.pl.origin,
+			op.pl.width,
+			op.pl.height,
+			Rect{min = Vec2{0.0, 0.0}, max = Vec2{f32(op.pl.width), f32(op.pl.height)}},
+		)
+	}
+	return op.pl
+}
+
+discard_plane :: proc "contextless" (c: ^Context, pl: Plane_Layer) {
+	_ = c
+	_ = pl
+}
+
+// Composites `pl` through projective matrix `m`.
+draw_plane :: proc(c: ^Context, pl: Plane_Layer, m: Mat4, alpha: f32 = 1.0, o: Plane_Draw = {}) {
+	if c == nil || c.rec != nil || pl.id == Plane_Id(0) do return
+	if o.cull_back && plane_faces_away(pl, m) do return
+	bounds, valid := plane_projected_bounds(pl, m)
+	if !valid do return
+	c.frame_has_plane = true
+	// Record projected plane composite bounds for scene/damage tracking.
+	xf_bounds := affine_bounds(current_xform(c), bounds)
+	record_span_part(c, current_span(c), hash_mix(u64(pl.id), hash_f32(u64(0x706c616e), alpha)), xf_bounds)
+}
+
+pop_plane_draw :: proc(c: ^Context, m: Mat4, alpha: f32 = 1.0, o: Plane_Draw = {}) {
+	draw_plane(c, pop_plane(c), m, alpha, o)
+}
+
+// Sorts and draws multiple 3D plane items back-to-front by projected center z
+// (painter's order, preserving original paint order on ties).
+draw_planes :: proc(c: ^Context, items: []Plane_Item, out_order: []int = nil) {
+	if c == nil || len(items) == 0 || c.rec != nil do return
+	n := len(items)
+	// Insertion sort indices by center z ascending (back-to-front), stable on ties.
+	order_buf: [64]int
+	depth_buf: [64]f32
+	count := n if n <= 64 else 64
+	for i in 0 ..< count {
+		order_buf[i] = i
+		depth_buf[i] = plane_center_z(items[i].geom, items[i].geom_m)
+	}
+	for i in 1 ..< count {
+		key_idx := order_buf[i]
+		key_z := depth_buf[i]
+		j := i - 1
+		for j >= 0 && depth_buf[j] > key_z + PLANE_TOL_DIST {
+			order_buf[j + 1] = order_buf[j]
+			depth_buf[j + 1] = depth_buf[j]
+			j -= 1
+		}
+		order_buf[j + 1] = key_idx
+		depth_buf[j + 1] = key_z
+	}
+	for i in 0 ..< count {
+		idx := order_buf[i]
+		if len(out_order) > i do out_order[i] = idx
+		it := items[idx]
+		if it.skip do continue
+		for p in 0 ..< len(it.parts) {
+			part := it.parts[p]
+			draw_plane(c, part.layer, part.m, part.alpha, part.o)
+		}
+	}
+}

@@ -1,0 +1,121 @@
+module testkit
+
+// Deterministic headless GUI test harness built on `gt:host`, `gt:ui`,
+// `gt:platform`, `gt:render`, and `gt:base`. Never opens any desktop window.
+
+import "formula:memory"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:render"
+import "gt:ui"
+
+Harness_Id :: distinct u64
+
+Session_Status :: enum u8 {
+	Ok          = 0,
+	Open_Failed = 1,
+	Closed      = 2,
+	Timed_Out   = 3,
+}
+
+Headless_Session :: struct {
+	id:            Harness_Id,
+	shared:        host.Shared,
+	h:             host.Host,
+	open:          bool,
+	frames_stepped: int,
+	last_checksum: u64,
+}
+
+// Opens a deterministic headless UI session strictly inside `arena`.
+session_open :: proc(
+	sess:   ^Headless_Session,
+	arena:  ^memory.Arena,
+	id:     Harness_Id,
+	width:  int,
+	height: int,
+	build:  host.Build_Proc,
+	user:   rawptr,
+	preset: ui.Theme_Preset = .Dark,
+) -> Session_Status {
+	if sess == nil || arena == nil || width <= 0 || height <= 0 do return .Open_Failed
+	sess^ = Headless_Session{id = id}
+	opts := host.Window_Options{
+		title       = "headless-test",
+		size        = base.Vec2{x = f32(width), y = f32(height)},
+		headless    = true,
+		preset      = preset,
+		render_mode = .Software,
+	}
+	if !host.host_open_arena(&sess.h, &sess.shared, arena, opts, build, user) {
+		return .Open_Failed
+	}
+	sess.open = true
+	return .Ok
+}
+
+session_close :: proc(sess: ^Headless_Session) {
+	if sess == nil || !sess.open do return
+	host.host_close(&sess.h)
+	host.shared_destroy(&sess.shared)
+	sess.open = false
+}
+
+// Advances the synthetic clock by `dt_ms` and renders one headless frame.
+session_step :: proc(sess: ^Headless_Session, dt_ms: i64 = 16) -> bool {
+	if sess == nil || !sess.open do return false
+	platform.window_advance_clock(&sess.h.win, dt_ms * 1_000_000)
+	if !host.host_frame(&sess.h) do return false
+	sess.frames_stepped += 1
+	sess.last_checksum = render.framebuffer_checksum(&sess.h.fb)
+	return true
+}
+
+// Injects a synthetic input event into the headless window queue.
+session_inject :: proc "contextless" (sess: ^Headless_Session, ev: base.Input_Event) -> bool {
+	if sess == nil || !sess.open do return false
+	return platform.window_inject_event(&sess.h.win, ev)
+}
+
+session_move_mouse :: proc "contextless" (sess: ^Headless_Session, x: f32, y: f32) -> bool {
+	return session_inject(sess, base.Input_Event{kind = .Mouse_Move, position = base.Vec2{x = x, y = y}})
+}
+
+session_click :: proc(sess: ^Headless_Session, x: f32, y: f32, button: base.Mouse_Button = .Left) -> bool {
+	if !session_move_mouse(sess, x, y) do return false
+	if !session_inject(sess, base.Input_Event{kind = .Mouse_Down, position = base.Vec2{x = x, y = y}, button = button}) do return false
+	if !session_step(sess) do return false
+	if !session_inject(sess, base.Input_Event{kind = .Mouse_Up, position = base.Vec2{x = x, y = y}, button = button}) do return false
+	return session_step(sess)
+}
+
+session_press_key :: proc(sess: ^Headless_Session, key: base.Key, mods: base.Modifiers = {}) -> bool {
+	if !session_inject(sess, base.Input_Event{kind = .Key_Down, key = key, modifiers = mods}) do return false
+	if !session_step(sess) do return false
+	if !session_inject(sess, base.Input_Event{kind = .Key_Up, key = key, modifiers = mods}) do return false
+	return session_step(sess)
+}
+
+// Reads pixel (x, y) as 0x00RRGGBB from the headless framebuffer.
+session_pixel_at :: proc "contextless" (sess: ^Headless_Session, x: int, y: int) -> (pixel: u32, ok: bool) {
+	if sess == nil || !sess.open do return 0, false
+	if x < 0 || y < 0 || x >= sess.h.fb.width || y >= sess.h.fb.height do return 0, false
+	return sess.h.fb.pixels[y * sess.h.fb.width + x], true
+}
+
+// Steps frames until `pred(sess, user)` is true or `max_frames` frames are rendered.
+session_await_frame :: proc(
+	sess:       ^Headless_Session,
+	user:       rawptr,
+	pred:       proc(sess: ^Headless_Session, user: rawptr) -> bool,
+	max_frames: int = 120,
+) -> Session_Status {
+	if sess == nil || !sess.open || pred == nil do return .Closed
+	for _ in 0 ..< max_frames {
+		if pred(sess, user) do return .Ok
+		if !session_step(sess) do return .Closed
+	}
+	if pred(sess, user) do return .Ok
+	return .Timed_Out
+}
