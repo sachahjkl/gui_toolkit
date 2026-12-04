@@ -1,0 +1,304 @@
+module lucide
+
+// Font-based and pure-vector Lucide icon draw helpers on `gt:font` and
+// `gt:render`. Zero OS imports and zero mutable package globals.
+
+import "formula:math"
+import "gt:base"
+import "gt:font"
+import "gt:render"
+
+// Loads the embedded Lucide TrueType font into a caller-owned `gt:font.Font_System`.
+load_font :: proc "contextless" (fs: ^font.Font_System) -> bool {
+	ttf := transmute([]u8)string(DATA)
+	return font.font_load_ttf(fs, ttf)
+}
+
+// Loads a caller-supplied Lucide TrueType font slice (e.g. a subset) into `fs`.
+load_font_bytes :: proc "contextless" (fs: ^font.Font_System, ttf_bytes: []u8) -> bool {
+	return font.font_load_ttf(fs, ttf_bytes)
+}
+
+// Draws a Lucide icon glyph at `(x, y)` using the `gt:render.Draw_List`.
+draw_icon :: proc "contextless" (
+	list:       ^render.Draw_List,
+	x:          f32,
+	y:          f32,
+	glyph:      string,
+	pixel_size: f32,
+	color:      base.Color,
+) {
+	if list == nil || len(glyph) == 0 || pixel_size <= 0.0 || color.a == 0 do return
+	render.draw_text(list, x, y, glyph, pixel_size, color)
+}
+
+// Draws a Lucide icon glyph centered inside `rect`.
+draw_icon_centered :: proc "contextless" (
+	list:       ^render.Draw_List,
+	rect:       base.Rect,
+	glyph:      string,
+	pixel_size: f32,
+	color:      base.Color,
+) {
+	if list == nil || len(glyph) == 0 || pixel_size <= 0.0 || color.a == 0 do return
+	x := rect.x + (rect.width - pixel_size) * 0.5
+	y := rect.y + (rect.height - pixel_size) * 0.5
+	render.draw_text(list, x, y, glyph, pixel_size, color)
+}
+
+// Draws a Lucide icon by kebab-case name (e.g. "search") at `(x, y)`.
+draw_icon_by_name :: proc "contextless" (
+	list:       ^render.Draw_List,
+	x:          f32,
+	y:          f32,
+	name:       string,
+	pixel_size: f32,
+	color:      base.Color,
+) -> bool {
+	glyph, ok := glyph_of(name)
+	if !ok do return false
+	draw_icon(list, x, y, glyph, pixel_size, color)
+	return true
+}
+
+// ============================================================================
+// Pure-Vector 24x24 Lucide Primitives (Zero TTF Requirement)
+// ============================================================================
+
+Vector_Op_Kind :: enum u8 {
+	Line   = 0, // (x0, y0) -> (x1, y1)
+	Rect   = 1, // (x0, y0, x1=w, y1=h, r=radius)
+	Circle = 2, // center (x0, y0), radius r (stroked via polyline ring)
+	Dot    = 3, // filled circle at (x0, y0), radius r
+}
+
+Vector_Op :: struct {
+	kind: Vector_Op_Kind,
+	x0:   f32,
+	y0:   f32,
+	x1:   f32,
+	y1:   f32,
+	r:    f32,
+}
+
+Vector_Icon :: struct {
+	name:  string,
+	glyph: string,
+	start: int,
+	count: int,
+}
+
+// Compact 24x24 vector icon stroke primitives for core UI icons so Modus
+// modules and zero-TTF builds can render crisp Lucide icons directly.
+VECTOR_OPS :: [78]Vector_Op{
+	// 0..2: x (2 ops)
+	{kind = .Line, x0 = 18, y0 = 6, x1 = 6, y1 = 18},
+	{kind = .Line, x0 = 6, y0 = 6, x1 = 18, y1 = 18},
+	// 2..4: plus (2 ops)
+	{kind = .Line, x0 = 12, y0 = 5, x1 = 12, y1 = 19},
+	{kind = .Line, x0 = 5, y0 = 12, x1 = 19, y1 = 12},
+	// 4..5: minus (1 op)
+	{kind = .Line, x0 = 5, y0 = 12, x1 = 19, y1 = 12},
+	// 5..7: check (2 ops)
+	{kind = .Line, x0 = 4, y0 = 12, x1 = 9, y1 = 17},
+	{kind = .Line, x0 = 9, y0 = 17, x1 = 20, y1 = 6},
+	// 7..9: search (2 ops)
+	{kind = .Circle, x0 = 11, y0 = 11, r = 8},
+	{kind = .Line, x0 = 21, y0 = 21, x1 = 16.65, y1 = 16.65},
+	// 9..11: chevron-down (2 ops)
+	{kind = .Line, x0 = 6, y0 = 9, x1 = 12, y1 = 15},
+	{kind = .Line, x0 = 12, y0 = 15, x1 = 18, y1 = 9},
+	// 11..13: chevron-up (2 ops)
+	{kind = .Line, x0 = 18, y0 = 15, x1 = 12, y1 = 9},
+	{kind = .Line, x0 = 12, y0 = 9, x1 = 6, y1 = 15},
+	// 13..15: chevron-left (2 ops)
+	{kind = .Line, x0 = 15, y0 = 18, x1 = 9, y1 = 12},
+	{kind = .Line, x0 = 9, y0 = 12, x1 = 15, y1 = 6},
+	// 15..17: chevron-right (2 ops)
+	{kind = .Line, x0 = 9, y0 = 18, x1 = 15, y1 = 12},
+	{kind = .Line, x0 = 15, y0 = 12, x1 = 9, y1 = 6},
+	// 17..20: arrow-left (3 ops)
+	{kind = .Line, x0 = 19, y0 = 12, x1 = 5, y1 = 12},
+	{kind = .Line, x0 = 12, y0 = 19, x1 = 5, y1 = 12},
+	{kind = .Line, x0 = 5, y0 = 12, x1 = 12, y1 = 5},
+	// 20..23: arrow-right (3 ops)
+	{kind = .Line, x0 = 5, y0 = 12, x1 = 19, y1 = 12},
+	{kind = .Line, x0 = 12, y0 = 5, x1 = 19, y1 = 12},
+	{kind = .Line, x0 = 19, y0 = 12, x1 = 12, y1 = 19},
+	// 23..26: arrow-up (3 ops)
+	{kind = .Line, x0 = 12, y0 = 19, x1 = 12, y1 = 5},
+	{kind = .Line, x0 = 5, y0 = 12, x1 = 12, y1 = 5},
+	{kind = .Line, x0 = 12, y0 = 5, x1 = 19, y1 = 12},
+	// 26..29: arrow-down (3 ops)
+	{kind = .Line, x0 = 12, y0 = 5, x1 = 12, y1 = 19},
+	{kind = .Line, x0 = 19, y0 = 12, x1 = 12, y1 = 19},
+	{kind = .Line, x0 = 12, y0 = 19, x1 = 5, y1 = 12},
+	// 29..32: menu (3 ops)
+	{kind = .Line, x0 = 4, y0 = 6, x1 = 20, y1 = 6},
+	{kind = .Line, x0 = 4, y0 = 12, x1 = 20, y1 = 12},
+	{kind = .Line, x0 = 4, y0 = 18, x1 = 20, y1 = 18},
+	// 32..36: zoom-in (4 ops)
+	{kind = .Circle, x0 = 11, y0 = 11, r = 8},
+	{kind = .Line, x0 = 21, y0 = 21, x1 = 16.65, y1 = 16.65},
+	{kind = .Line, x0 = 11, y0 = 8, x1 = 11, y1 = 14},
+	{kind = .Line, x0 = 8, y0 = 11, x1 = 14, y1 = 11},
+	// 36..39: zoom-out (3 ops)
+	{kind = .Circle, x0 = 11, y0 = 11, r = 8},
+	{kind = .Line, x0 = 21, y0 = 21, x1 = 16.65, y1 = 16.65},
+	{kind = .Line, x0 = 8, y0 = 11, x1 = 14, y1 = 11},
+	// 39..42: info (3 ops)
+	{kind = .Circle, x0 = 12, y0 = 12, r = 10},
+	{kind = .Line, x0 = 12, y0 = 16, x1 = 12, y1 = 12},
+	{kind = .Dot, x0 = 12, y0 = 8, r = 1.0},
+	// 42..47: alert-triangle (5 ops)
+	{kind = .Line, x0 = 12, y0 = 3, x1 = 2, y1 = 20},
+	{kind = .Line, x0 = 2, y0 = 20, x1 = 22, y1 = 20},
+	{kind = .Line, x0 = 22, y0 = 20, x1 = 12, y1 = 3},
+	{kind = .Line, x0 = 12, y0 = 9, x1 = 12, y1 = 13},
+	{kind = .Dot, x0 = 12, y0 = 17, r = 1.0},
+	// 47..50: save (3 ops)
+	{kind = .Rect, x0 = 3, y0 = 3, x1 = 18, y1 = 18, r = 2},
+	{kind = .Rect, x0 = 7, y0 = 3, x1 = 8, y1 = 5, r = 0},
+	{kind = .Rect, x0 = 7, y0 = 13, x1 = 10, y1 = 8, r = 0},
+	// 50..53: copy (3 ops)
+	{kind = .Rect, x0 = 8, y0 = 8, x1 = 14, y1 = 14, r = 2},
+	{kind = .Line, x0 = 4, y0 = 16, x1 = 4, y1 = 4},
+	{kind = .Line, x0 = 4, y0 = 4, x1 = 16, y1 = 4},
+	// 53..57: folder (4 ops)
+	{kind = .Rect, x0 = 2, y0 = 6, x1 = 20, y1 = 14, r = 2},
+	{kind = .Line, x0 = 2, y0 = 6, x1 = 4, y1 = 4},
+	{kind = .Line, x0 = 4, y0 = 4, x1 = 10, y1 = 4},
+	{kind = .Line, x0 = 10, y0 = 4, x1 = 12, y1 = 6},
+	// 57..60: file (3 ops)
+	{kind = .Rect, x0 = 4, y0 = 2, x1 = 16, y1 = 20, r = 2},
+	{kind = .Line, x0 = 14, y0 = 2, x1 = 14, y1 = 8},
+	{kind = .Line, x0 = 14, y0 = 8, x1 = 20, y1 = 8},
+	// 60..63: play (3 ops)
+	{kind = .Line, x0 = 6, y0 = 3, x1 = 20, y1 = 12},
+	{kind = .Line, x0 = 20, y0 = 12, x1 = 6, y1 = 21},
+	{kind = .Line, x0 = 6, y0 = 21, x1 = 6, y1 = 3},
+	// 63..65: pause (2 ops)
+	{kind = .Rect, x0 = 6, y0 = 4, x1 = 4, y1 = 16, r = 1},
+	{kind = .Rect, x0 = 14, y0 = 4, x1 = 4, y1 = 16, r = 1},
+	// 65..70: trash (5 ops)
+	{kind = .Line, x0 = 3, y0 = 6, x1 = 21, y1 = 6},
+	{kind = .Rect, x0 = 5, y0 = 6, x1 = 14, y1 = 15, r = 2},
+	{kind = .Line, x0 = 8, y0 = 6, x1 = 8, y1 = 4},
+	{kind = .Line, x0 = 8, y0 = 4, x1 = 16, y1 = 4},
+	{kind = .Line, x0 = 16, y0 = 4, x1 = 16, y1 = 6},
+	// 70..73: home (3 ops)
+	{kind = .Line, x0 = 3, y0 = 10, x1 = 12, y1 = 3},
+	{kind = .Line, x0 = 12, y0 = 3, x1 = 21, y1 = 10},
+	{kind = .Rect, x0 = 5, y0 = 10, x1 = 14, y1 = 11, r = 1},
+	// 73..78: settings (5 ops)
+	{kind = .Circle, x0 = 12, y0 = 12, r = 3},
+	{kind = .Circle, x0 = 12, y0 = 12, r = 8},
+	{kind = .Line, x0 = 12, y0 = 2, x1 = 12, y1 = 4},
+	{kind = .Line, x0 = 12, y0 = 20, x1 = 12, y1 = 22},
+	{kind = .Line, x0 = 2, y0 = 12, x1 = 4, y1 = 12},
+}
+
+VECTOR_ICONS :: [27]Vector_Icon{
+	{name = "x", glyph = X, start = 0, count = 2},
+	{name = "plus", glyph = PLUS, start = 2, count = 2},
+	{name = "minus", glyph = MINUS, start = 4, count = 1},
+	{name = "check", glyph = CHECK, start = 5, count = 2},
+	{name = "search", glyph = SEARCH, start = 7, count = 2},
+	{name = "chevron-down", glyph = CHEVRON_DOWN, start = 9, count = 2},
+	{name = "chevron-up", glyph = CHEVRON_UP, start = 11, count = 2},
+	{name = "chevron-left", glyph = CHEVRON_LEFT, start = 13, count = 2},
+	{name = "chevron-right", glyph = CHEVRON_RIGHT, start = 15, count = 2},
+	{name = "arrow-left", glyph = ARROW_LEFT, start = 17, count = 3},
+	{name = "arrow-right", glyph = ARROW_RIGHT, start = 20, count = 3},
+	{name = "arrow-up", glyph = ARROW_UP, start = 23, count = 3},
+	{name = "arrow-down", glyph = ARROW_DOWN, start = 26, count = 3},
+	{name = "menu", glyph = MENU, start = 29, count = 3},
+	{name = "zoom-in", glyph = ZOOM_IN, start = 32, count = 4},
+	{name = "zoom-out", glyph = ZOOM_OUT, start = 36, count = 3},
+	{name = "info", glyph = INFO, start = 39, count = 3},
+	{name = "alert-triangle", glyph = ALERT_TRIANGLE, start = 42, count = 5},
+	{name = "save", glyph = SAVE, start = 47, count = 3},
+	{name = "copy", glyph = COPY, start = 50, count = 3},
+	{name = "folder", glyph = FOLDER, start = 53, count = 4},
+	{name = "file", glyph = FILE, start = 57, count = 3},
+	{name = "play", glyph = PLAY, start = 60, count = 3},
+	{name = "pause", glyph = PAUSE, start = 63, count = 2},
+	{name = "trash-2", glyph = TRASH_2, start = 65, count = 5},
+	{name = "home", glyph = HOME, start = 70, count = 3},
+	{name = "settings", glyph = SETTINGS, start = 73, count = 5},
+}
+
+// Looks up built-in vector stroke primitives by icon name.
+vector_of :: proc "contextless" (name: string) -> (icon: Vector_Icon, ok: bool) {
+	for i in 0 ..< len(VECTOR_ICONS) {
+		if VECTOR_ICONS[i].name == name do return VECTOR_ICONS[i], true
+	}
+	return Vector_Icon{}, false
+}
+
+// Draws a stroked circle in 24x24 icon space using 16 polyline segments.
+@(private)
+draw_vector_ring :: proc "contextless" (
+	list:      ^render.Draw_List,
+	cx:        f32,
+	cy:        f32,
+	radius:    f32,
+	thickness: f32,
+	color:     base.Color,
+) {
+	SEGMENTS :: 16
+	prev_x := cx + radius
+	prev_y := cy
+	for i in 1 ..= SEGMENTS {
+		angle := math.Turns(f64(i) / f64(SEGMENTS))
+		sn, cs := math.sine_cosine(angle)
+		nx := cx + radius * f32(cs)
+		ny := cy + radius * f32(sn)
+		render.draw_line(list, base.Vec2{x = prev_x, y = prev_y}, base.Vec2{x = nx, y = ny}, thickness, color)
+		prev_x = nx
+		prev_y = ny
+	}
+}
+
+// Renders a built-in Lucide vector icon scaled into `rect` onto `list`.
+draw_vector :: proc "contextless" (
+	list:         ^render.Draw_List,
+	rect:         base.Rect,
+	name:         string,
+	color:        base.Color,
+	stroke_width: f32 = 2.0,
+) -> bool {
+	if list == nil || color.a == 0 || base.rect_is_empty(rect) do return false
+	icon, ok := vector_of(name)
+	if !ok do return false
+	sx := rect.width / 24.0
+	sy := rect.height / 24.0
+	scale := sx if sx < sy else sy
+	ox := rect.x + (rect.width - 24.0 * scale) * 0.5
+	oy := rect.y + (rect.height - 24.0 * scale) * 0.5
+	sw := stroke_width * scale
+	if sw < 1.0 do sw = 1.0
+
+	for i in 0 ..< icon.count {
+		op := VECTOR_OPS[icon.start + i]
+		switch op.kind {
+		case .Line:
+			p0 := base.Vec2{x = ox + op.x0 * scale, y = oy + op.y0 * scale}
+			p1 := base.Vec2{x = ox + op.x1 * scale, y = oy + op.y1 * scale}
+			render.draw_line(list, p0, p1, sw, color)
+		case .Rect:
+			r := base.Rect{
+				x      = ox + op.x0 * scale,
+				y      = oy + op.y0 * scale,
+				width  = op.x1 * scale,
+				height = op.y1 * scale,
+			}
+			render.draw_border_rect(list, r, op.r * scale, sw, color)
+		case .Circle:
+			draw_vector_ring(list, ox + op.x0 * scale, oy + op.y0 * scale, op.r * scale, sw, color)
+		case .Dot:
+			render.draw_circle(list, base.Vec2{x = ox + op.x0 * scale, y = oy + op.y0 * scale}, op.r * scale, color)
+		}
+	}
+	return true
+}

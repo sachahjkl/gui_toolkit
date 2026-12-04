@@ -1,0 +1,22 @@
+module test_modus_entry
+
+// Executes the freestanding Modus v9 entry module (`modus/entry.fm`) end-to-end
+// verifying both the stack-only `entry()` and full workspace `layer1_media_full()`.
+
+import "formula:os"
+import modus_entry "modus/entry.fm"
+
+// run: test_modus_entry_executes_all_7_modules() == 1
+test_modus_entry_executes_all_7_modules :: proc() -> int {
+	if modus_entry.entry() != 0 do return 10
+
+	ws_bytes := int(modus_entry.layer1_media_workspace_bytes())
+	if ws_bytes <= 0 do return 11
+	ws, ok := os.memory_allocate(ws_bytes)
+	if !ok do return 12
+	defer _ = os.memory_free(ws)
+
+	cmds := modus_entry.layer1_media_full(raw_data(ws), i64(ws_bytes))
+	if cmds <= 20 do return 13
+	return 1
+}

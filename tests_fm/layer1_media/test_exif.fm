@@ -1,0 +1,232 @@
+module test_exif
+
+// Unit tests for freestanding `gt:exif`: JPEG APP1, PNG eXIf, WebP EXIF,
+// camera/exposure/GPS/dimensions/thumbnail parsing, lossless orientation write,
+// exposure formatting, and orientation turn round-trips.
+
+import "formula:memory"
+import "formula:os"
+import "gt:exif"
+
+@(private)
+put_be16 :: proc "contextless" (b: []u8, at: int, v: u16) {
+	b[at] = u8(v >> 8)
+	b[at + 1] = u8(v & 0xFF)
+}
+
+@(private)
+put_be32 :: proc "contextless" (b: []u8, at: int, v: u32) {
+	b[at] = u8(v >> 24)
+	b[at + 1] = u8(v >> 16)
+	b[at + 2] = u8(v >> 8)
+	b[at + 3] = u8(v & 0xFF)
+}
+
+@(private)
+put_le32 :: proc "contextless" (b: []u8, at: int, v: u32) {
+	b[at] = u8(v & 0xFF)
+	b[at + 1] = u8(v >> 8)
+	b[at + 2] = u8(v >> 16)
+	b[at + 3] = u8(v >> 24)
+}
+
+@(private)
+put_ifd_entry :: proc "contextless" (b: []u8, at: int, tag: u16, typ: u16, count: u32, val: u32) {
+	put_be16(b, at, tag)
+	put_be16(b, at + 2, typ)
+	put_be32(b, at + 4, count)
+	put_be32(b, at + 8, val)
+}
+
+// Builds a rich big-endian TIFF block with IFD0, ExifIFD, GPSIFD, and IFD1 thumbnail.
+@(private)
+build_sample_tiff :: proc "contextless" (out: []u8) -> int {
+	// Header: MM, 42, IFD0 at offset 8
+	out[0] = 'M'
+	out[1] = 'M'
+	put_be16(out, 2, 42)
+	put_be32(out, 4, 8)
+
+	// Layout:
+	// IFD0 at 8: 5 entries (2 + 5*12 + 4 = 66 bytes -> ends at 74)
+	// ExifIFD at 80: 6 entries (2 + 6*12 + 4 = 78 bytes -> ends at 158)
+	// GPSIFD at 160: 6 entries (2 + 6*12 + 4 = 78 bytes -> ends at 238)
+	// IFD1 at 240: 2 entries (2 + 2*12 + 4 = 30 bytes -> ends at 270)
+	// Data area starts at 280.
+
+	// Strings & rationals in data area:
+	make_off :: 280 // "Canon\0" (6)
+	_ = memory.bytes_copy(out[make_off : make_off + 6], transmute([]u8)string("Canon\x00"))
+	model_off :: 290 // "EOS R5\0" (7)
+	_ = memory.bytes_copy(out[model_off : model_off + 7], transmute([]u8)string("EOS R5\x00"))
+	taken_off :: 300 // "2026:12:04 10:30:00\0" (20)
+	_ = memory.bytes_copy(out[taken_off : taken_off + 20], transmute([]u8)string("2026:12:04 10:30:00\x00"))
+
+	exp_off :: 320 // 1/250 s
+	put_be32(out, exp_off, 1)
+	put_be32(out, exp_off + 4, 250)
+
+	fnum_off :: 328 // f/2.8 -> 28/10
+	put_be32(out, fnum_off, 28)
+	put_be32(out, fnum_off + 4, 10)
+
+	focal_off :: 336 // 50.0 mm -> 500/10
+	put_be32(out, focal_off, 500)
+	put_be32(out, focal_off + 4, 10)
+
+	// GPS Lat: 48 deg 51 min 24 sec N (Paris ~48.856667)
+	lat_off :: 344
+	put_be32(out, lat_off + 0, 48); put_be32(out, lat_off + 4, 1)
+	put_be32(out, lat_off + 8, 51); put_be32(out, lat_off + 12, 1)
+	put_be32(out, lat_off + 16, 24); put_be32(out, lat_off + 20, 1)
+
+	// GPS Lon: 2 deg 21 min 0 sec W -> -2.35
+	lon_off :: 368
+	put_be32(out, lon_off + 0, 2); put_be32(out, lon_off + 4, 1)
+	put_be32(out, lon_off + 8, 21); put_be32(out, lon_off + 12, 1)
+	put_be32(out, lon_off + 16, 0); put_be32(out, lon_off + 20, 1)
+
+	// GPS Alt: 120 m below sea level (alt_ref=1 -> -120)
+	alt_off :: 392
+	put_be32(out, alt_off, 120)
+	put_be32(out, alt_off + 4, 1)
+
+	// Embedded thumbnail JPEG at 400 (6 bytes: FF D8 FF D9 00 00)
+	thumb_off :: 400
+	thumb_len :: 4
+	out[thumb_off] = 0xFF
+	out[thumb_off + 1] = 0xD8
+	out[thumb_off + 2] = 0xFF
+	out[thumb_off + 3] = 0xD9
+
+	// IFD0 at 8
+	put_be16(out, 8, 5)
+	put_ifd_entry(out, 10 + 0 * 12, 0x010F, 2, 6, make_off)
+	put_ifd_entry(out, 10 + 1 * 12, 0x0110, 2, 7, model_off)
+	put_ifd_entry(out, 10 + 2 * 12, 0x0112, 3, 1, u32(6) << 16) // SHORT 6 in top 2 bytes for BE
+	put_ifd_entry(out, 10 + 3 * 12, 0x8769, 4, 1, 80)           // ExifIFD
+	put_ifd_entry(out, 10 + 4 * 12, 0x8825, 4, 1, 160)          // GPSIFD
+	put_be32(out, 10 + 5 * 12, 240)                             // Next IFD -> IFD1
+
+	// ExifIFD at 80
+	put_be16(out, 80, 6)
+	put_ifd_entry(out, 82 + 0 * 12, 0x829A, 5, 1, exp_off)
+	put_ifd_entry(out, 82 + 1 * 12, 0x829D, 5, 1, fnum_off)
+	put_ifd_entry(out, 82 + 2 * 12, 0x8827, 3, 1, u32(400) << 16) // ISO 400
+	put_ifd_entry(out, 82 + 3 * 12, 0x9003, 2, 20, taken_off)
+	put_ifd_entry(out, 82 + 4 * 12, 0x920A, 5, 1, focal_off)
+	put_ifd_entry(out, 82 + 5 * 12, 0xA002, 4, 1, 4000)           // PixelXDimension
+	put_be32(out, 82 + 6 * 12, 0)
+
+	// GPSIFD at 160
+	put_be16(out, 160, 6)
+	put_ifd_entry(out, 162 + 0 * 12, 1, 2, 2, (u32('N') << 24))
+	put_ifd_entry(out, 162 + 1 * 12, 2, 5, 3, lat_off)
+	put_ifd_entry(out, 162 + 2 * 12, 3, 2, 2, (u32('W') << 24))
+	put_ifd_entry(out, 162 + 3 * 12, 4, 5, 3, lon_off)
+	put_ifd_entry(out, 162 + 4 * 12, 5, 1, 1, u32(1) << 24)
+	put_ifd_entry(out, 162 + 5 * 12, 6, 5, 1, alt_off)
+	put_be32(out, 162 + 6 * 12, 0)
+
+	// IFD1 at 240
+	put_be16(out, 240, 2)
+	put_ifd_entry(out, 242 + 0 * 12, 0x0201, 4, 1, thumb_off)
+	put_ifd_entry(out, 242 + 1 * 12, 0x0202, 4, 1, thumb_len)
+	put_be32(out, 242 + 2 * 12, 0)
+
+	return 408
+}
+
+// run: test_exif_read_write_and_containers() == 1
+test_exif_read_write_and_containers :: proc() -> int {
+	backing, ok_mem := os.memory_allocate(64 * 1024)
+	if !ok_mem do return 10
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	tiff_buf: [512]u8
+	tiff_len := build_sample_tiff(tiff_buf[:])
+	tiff := tiff_buf[:tiff_len]
+
+	// 1. Wrap in JPEG APP1
+	jpeg_buf: [600]u8
+	jpeg_buf[0] = 0xFF
+	jpeg_buf[1] = 0xD8
+	jpeg_buf[2] = 0xFF
+	jpeg_buf[3] = 0xE1
+	put_be16(jpeg_buf[:], 4, u16(2 + 6 + tiff_len))
+	_ = memory.bytes_copy(jpeg_buf[6:12], transmute([]u8)string("Exif\x00\x00"))
+	_ = memory.bytes_copy(jpeg_buf[12 : 12 + tiff_len], tiff)
+	sos_at := 12 + tiff_len
+	jpeg_buf[sos_at] = 0xFF
+	jpeg_buf[sos_at + 1] = 0xDA
+	jpeg_buf[sos_at + 2] = 0xFF
+	jpeg_buf[sos_at + 3] = 0xD9
+	jpeg := jpeg_buf[:sos_at + 4]
+
+	info := exif.read(&arena, jpeg)
+	if !info.found do return 11
+	if info.orientation != 6 do return 12
+	if info.make != "Canon" || info.model != "EOS R5" do return 13
+	if info.taken != "2026:12:04 10:30:00" do return 14
+	if info.exposure[0] != 1 || info.exposure[1] != 250 do return 15
+	if info.f_number < 2.79 || info.f_number > 2.81 do return 16
+	if info.iso != 400 do return 17
+	if info.focal < 49.9 || info.focal > 50.1 do return 18
+	if info.pixels[0] != 4000 do return 19
+	if !info.gps do return 20
+	if info.latitude < 48.856 || info.latitude > 48.857 do return 21
+	if info.longitude > -2.349 || info.longitude < -2.351 do return 22
+	if info.altitude > -119.9 || info.altitude < -120.1 do return 23
+
+	// Zero-alloc orientation and thumbnail
+	if exif.orientation(jpeg) != 6 do return 24
+	thumb := exif.thumbnail(jpeg)
+	if len(thumb) != 4 || thumb[0] != 0xFF || thumb[1] != 0xD8 do return 25
+
+	// 2. Lossless set_orientation: Changed in-place
+	changed, res1 := exif.set_orientation(&arena, jpeg, 8)
+	if res1 != .Changed || exif.orientation(changed) != 8 do return 26
+
+	// 3. Lossless set_orientation: Inserted on bare JPEG (SOI + SOS)
+	bare := [6]u8{0xFF, 0xD8, 0xFF, 0xDA, 0xFF, 0xD9}
+	inserted, res2 := exif.set_orientation(&arena, bare[:], 3)
+	if res2 != .Inserted || exif.orientation(inserted) != 3 do return 27
+
+	// 4. Refused on non-JPEG
+	not_jpeg := [4]u8{0x89, 'P', 'N', 'G'}
+	_, res3 := exif.set_orientation(&arena, not_jpeg[:], 1)
+	if res3 != .Refused do return 28
+
+	// 5. PNG eXIf chunk extraction
+	png_buf: [600]u8
+	_ = memory.bytes_copy(png_buf[:8], transmute([]u8)string("\x89PNG\r\n\x1a\n"))
+	put_be32(png_buf[:], 8, u32(tiff_len))
+	_ = memory.bytes_copy(png_buf[12:16], transmute([]u8)string("eXIf"))
+	_ = memory.bytes_copy(png_buf[16 : 16 + tiff_len], tiff)
+	png := png_buf[:20 + tiff_len]
+	if exif.orientation(png) != 6 do return 29
+
+	// 6. WebP EXIF chunk extraction
+	webp_buf: [600]u8
+	_ = memory.bytes_copy(webp_buf[:4], transmute([]u8)string("RIFF"))
+	put_le32(webp_buf[:], 4, u32(4 + 8 + tiff_len))
+	_ = memory.bytes_copy(webp_buf[8:12], transmute([]u8)string("WEBP"))
+	_ = memory.bytes_copy(webp_buf[12:16], transmute([]u8)string("EXIF"))
+	put_le32(webp_buf[:], 16, u32(tiff_len))
+	_ = memory.bytes_copy(webp_buf[20 : 20 + tiff_len], tiff)
+	webp := webp_buf[:20 + tiff_len]
+	if exif.orientation(webp) != 6 do return 30
+
+	// 7. Exposure words & orientation turn round-trips
+	w1, ok_w1 := exif.exposure_words(&arena, [2]u32{1, 250})
+	if !ok_w1 || w1 != "1/250 s" do return 31
+	w2, ok_w2 := exif.exposure_words(&arena, [2]u32{5, 2})
+	if !ok_w2 || w2 != "2.5 s" do return 32
+	for o in 1 ..= 8 {
+		t := exif.orientation_turn(o)
+		if exif.turn_orientation(t) != o do return 33
+	}
+
+	return 1
+}

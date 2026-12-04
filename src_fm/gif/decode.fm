@@ -1,0 +1,541 @@
+module gif
+
+// Freestanding GIF87a/GIF89a still and animated decoder: LZW decompression
+// (up to 12-bit), interlacing, transparency, all 4 disposal modes, and browser-
+// compatible frame delays. Zero OS imports and zero mutable package globals.
+
+import "formula:memory"
+
+MAX_DECODE_PIXELS    :: 1 << 26
+FAST_DELAY_MS        :: 20
+SLOW_DELAY_MS        :: 100
+FRAMES_BYTES_DEFAULT :: 768 << 20
+
+@(private) BLOCK_EXTENSION       :: 0x21
+@(private) BLOCK_IMAGE           :: 0x2C
+@(private) BLOCK_TRAILER         :: 0x3B
+@(private) LABEL_GRAPHIC_CONTROL :: 0xF9
+@(private) FLAG_TABLE            :: 0x80
+@(private) FLAG_INTERLACED       :: 0x40
+@(private) DECODE_MAX_BITS       :: 12
+@(private) DECODE_MAX_CODES      :: 1 << DECODE_MAX_BITS
+
+// What a frame leaves for the next frame (GCE disposal method).
+Disposal :: enum u8 {
+	None       = 0,
+	Keep       = 1,
+	Background = 2,
+	Previous   = 3,
+}
+
+// One decoded animation frame: full canvas straight RGBA8 plus display delay.
+Frame :: struct {
+	pixels:   []u8,
+	delay_ms: int,
+}
+
+Frames_Options :: struct {
+	max_bytes: int,  // pixel budget across all frames (0 -> FRAMES_BYTES_DEFAULT)
+	first:     bool, // decode only the first frame
+}
+
+@(private)
+Byte_Buf :: struct {
+	arena:    ^memory.Arena,
+	data:     [^]u8,
+	length:   int,
+	capacity: int,
+}
+
+@(private)
+buf_make :: proc "contextless" (arena: ^memory.Arena) -> Byte_Buf {
+	return Byte_Buf{arena = arena}
+}
+
+@(private)
+buf_reserve :: proc "contextless" (b: ^Byte_Buf, need: int) -> bool {
+	if b == nil || b.arena == nil || need < 0 do return false
+	if need <= b.capacity do return true
+	cap := b.capacity
+	if cap < 256 do cap = 256
+	for cap < need {
+		cap *= 2
+	}
+	mem, ok := memory.arena_allocate_bytes_uninitialized(b.arena, cap, 1)
+	if !ok do return false
+	if b.length > 0 && b.data != nil {
+		_ = memory.bytes_copy(mem[:b.length], b.data[:b.length])
+	}
+	b.data = raw_data(mem)
+	b.capacity = cap
+	return true
+}
+
+@(private)
+buf_clear :: proc "contextless" (b: ^Byte_Buf) {
+	if b != nil do b.length = 0
+}
+
+@(private)
+buf_resize :: proc "contextless" (b: ^Byte_Buf, n: int) -> bool {
+	if !buf_reserve(b, n) do return false
+	b.length = n
+	return true
+}
+
+@(private)
+buf_slice :: proc "contextless" (b: ^Byte_Buf) -> []u8 {
+	if b == nil || b.length <= 0 || b.data == nil do return nil
+	return b.data[:b.length]
+}
+
+@(private)
+buf_append_byte :: proc "contextless" (b: ^Byte_Buf, v: u8) -> bool {
+	if !buf_reserve(b, b.length + 1) do return false
+	b.data[b.length] = v
+	b.length += 1
+	return true
+}
+
+@(private)
+buf_append_bytes :: proc "contextless" (b: ^Byte_Buf, src: []u8) -> bool {
+	if len(src) == 0 do return true
+	if !buf_reserve(b, b.length + len(src)) do return false
+	_ = memory.bytes_copy(b.data[b.length : b.length + len(src)], src)
+	b.length += len(src)
+	return true
+}
+
+@(private)
+buf_append_string :: proc "contextless" (b: ^Byte_Buf, s: string) -> bool {
+	return buf_append_bytes(b, transmute([]u8)s)
+}
+
+// Streaming GIF frame decoder backed by a caller-provided arena.
+Decoder :: struct {
+	width:   int,
+	height:  int,
+	frames:  int,
+	r:       Reader,
+	screen:  [2]int,
+	global:  []u8,
+	canvas:  []u8,
+	before:  []u8,
+	codes:   Byte_Buf,
+	indices: Byte_Buf,
+	pending: Disposal,
+	rect:    [4]int,
+	failed:  bool,
+	arena:   ^memory.Arena,
+}
+
+// Initializes `d` from `data` (must outlive `d`) using `arena` for working storage.
+decoder_init :: proc "contextless" (d: ^Decoder, arena: ^memory.Arena, data: []u8) -> bool {
+	if d == nil || arena == nil do return false
+	d^ = Decoder{
+		r       = Reader{data = data},
+		arena   = arena,
+		codes   = buf_make(arena),
+		indices = buf_make(arena),
+	}
+	r := &d.r
+	sig := reader_take(r, 6)
+	if r.failed || (!bytes_eq_str(sig, "GIF87a") && !bytes_eq_str(sig, "GIF89a")) do return false
+	d.screen = [2]int{reader_u16(r), reader_u16(r)}
+	packed := reader_byte(r)
+	_ = reader_byte(r)
+	_ = reader_byte(r)
+	if (packed & FLAG_TABLE) != 0 {
+		d.global = reader_take(r, 3 << uint((packed & 7) + 1))
+	}
+	return !r.failed
+}
+
+// Decodes the next frame onto `d.canvas` (straight RGBA8, valid until next call).
+next_frame :: proc "contextless" (d: ^Decoder) -> (pixels: []u8, delay_ms: int, ok: bool) {
+	if d == nil || d.failed do return nil, 0, false
+	r := &d.r
+	transparent := -1
+	delay := 0
+	disposal := Disposal.None
+	for !r.failed {
+		blk := reader_byte(r)
+		if blk == BLOCK_EXTENSION {
+			if reader_byte(r) == LABEL_GRAPHIC_CONTROL {
+				gce := reader_take(r, reader_byte(r))
+				if len(gce) >= 4 {
+					disp := (int(gce[0]) >> 2) & 7
+					if disp > 3 do disp = 3
+					disposal = Disposal(disp)
+					transparent = int(gce[3]) if (gce[0] & 1) != 0 else -1
+					delay = (int(gce[1]) | (int(gce[2]) << 8)) * 10
+				}
+			}
+			skip_blocks(r)
+		} else if blk == BLOCK_IMAGE {
+			if !frame_read(d, transparent, disposal) {
+				d.failed = true
+				return nil, 0, false
+			}
+			d.frames += 1
+			out_delay := SLOW_DELAY_MS if delay < FAST_DELAY_MS else delay
+			return d.canvas, out_delay, true
+		} else {
+			d.failed = true
+			return nil, 0, false
+		}
+	}
+	d.failed = true
+	return nil, 0, false
+}
+
+// Decodes the first frame of a GIF as straight RGBA8 in `arena`.
+decode :: proc "contextless" (arena: ^memory.Arena, data: []u8) -> (rgba: []u8, width: int, height: int, ok: bool) {
+	if arena == nil do return nil, 0, 0, false
+	d: Decoder
+	if !decoder_init(&d, arena, data) do return nil, 0, 0, false
+	px, _, first := next_frame(&d)
+	if !first do return nil, 0, 0, false
+	return px, d.width, d.height, true
+}
+
+// Returns the canvas dimensions from header + first frame descriptor without allocating.
+canvas_size :: proc "contextless" (data: []u8) -> (size: [2]int, ok: bool) {
+	r := Reader{data = data}
+	sig := reader_take(&r, 6)
+	if r.failed || (!bytes_eq_str(sig, "GIF87a") && !bytes_eq_str(sig, "GIF89a")) do return [2]int{}, false
+	sw := reader_u16(&r)
+	sh := reader_u16(&r)
+	packed := reader_byte(&r)
+	_ = reader_byte(&r)
+	_ = reader_byte(&r)
+	if (packed & FLAG_TABLE) != 0 {
+		_ = reader_take(&r, 3 << uint((packed & 7) + 1))
+	}
+	for !r.failed {
+		blk := reader_byte(&r)
+		if blk == BLOCK_EXTENSION {
+			_ = reader_byte(&r)
+			skip_blocks(&r)
+		} else if blk == BLOCK_IMAGE {
+			left := reader_u16(&r)
+			top := reader_u16(&r)
+			fw := reader_u16(&r)
+			fh := reader_u16(&r)
+			if r.failed do return [2]int{}, false
+			w := sw if sw > left + fw else left + fw
+			h := sh if sh > top + fh else top + fh
+			return [2]int{w, h}, w > 0 && h > 0
+		} else {
+			return [2]int{}, false
+		}
+	}
+	return [2]int{}, false
+}
+
+// Decodes all frames of a GIF into `arena` within `o.max_bytes`.
+decode_frames :: proc "contextless" (
+	arena: ^memory.Arena,
+	data:  []u8,
+	o:     Frames_Options = Frames_Options{},
+) -> (frames: []Frame, width: int, height: int, ok: bool) {
+	if arena == nil do return nil, 0, 0, false
+	d: Decoder
+	if !decoder_init(&d, arena, data) do return nil, 0, 0, false
+	most := o.max_bytes if o.max_bytes > 0 else FRAMES_BYTES_DEFAULT
+
+	// Growable frame list in `arena`.
+	cap := 16
+	list, ok_l := memory.arena_allocate_slice(arena, Frame, cap)
+	if !ok_l do return nil, 0, 0, false
+	count := 0
+
+	for {
+		px, delay, has_next := next_frame(&d)
+		if !has_next do break
+		if count > 0 && (count + 1) * len(px) > most do break
+		copied, ok_cp := memory.arena_clone_bytes(arena, px)
+		if !ok_cp do return nil, 0, 0, false
+		if count >= cap {
+			new_cap := cap * 2
+			grown, ok_g := memory.arena_allocate_slice(arena, Frame, new_cap)
+			if !ok_g do return nil, 0, 0, false
+			for i in 0 ..< count {
+				grown[i] = list[i]
+			}
+			list = grown
+			cap = new_cap
+		}
+		list[count] = Frame{pixels = copied, delay_ms = delay}
+		count += 1
+		if o.first do break
+	}
+	if count == 0 do return nil, 0, 0, false
+	return list[:count], d.width, d.height, true
+}
+
+@(private)
+frame_read :: proc "contextless" (d: ^Decoder, transparent: int, disposal: Disposal) -> bool {
+	r := &d.r
+	left := reader_u16(r)
+	top := reader_u16(r)
+	fw := reader_u16(r)
+	fh := reader_u16(r)
+	flags := reader_byte(r)
+	palette := d.global
+	if (flags & FLAG_TABLE) != 0 {
+		palette = reader_take(r, 3 << uint((flags & 7) + 1))
+	}
+	min_size := reader_byte(r)
+	if r.failed || len(palette) == 0 || min_size < 1 || min_size > 8 do return false
+	if fw * fh > MAX_DECODE_PIXELS do return false
+
+	if len(d.canvas) == 0 {
+		w := d.screen[0] if d.screen[0] > left + fw else left + fw
+		h := d.screen[1] if d.screen[1] > top + fh else top + fh
+		if w == 0 || h == 0 || w * h > MAX_DECODE_PIXELS do return false
+		d.width = w
+		d.height = h
+		buf, ok_c := memory.arena_allocate_bytes(d.arena, w * h * 4, 4)
+		if !ok_c do return false
+		d.canvas = buf
+	} else {
+		dispose_canvas(d)
+	}
+
+	buf_clear(&d.codes)
+	if !gather_blocks(r, &d.codes) do return false
+	cut := r.failed
+
+	interlaced := (flags & FLAG_INTERLACED) != 0
+	rows := fh
+	if !interlaced {
+		rem := d.height - top
+		if rem < 0 do rem = 0
+		if rem < rows do rows = rem
+	}
+	if !buf_resize(&d.indices, fw * rows) do return false
+	ind_slice := buf_slice(&d.indices)
+	count, lzw_ok := lzw_decode(buf_slice(&d.codes), min_size, ind_slice)
+	if !lzw_ok do return false
+	if cut && count < len(ind_slice) do return false
+
+	if disposal == .Previous {
+		if len(d.before) == 0 {
+			bef, ok_b := memory.arena_allocate_bytes_uninitialized(d.arena, len(d.canvas), 4)
+			if !ok_b do return false
+			d.before = bef
+		}
+		_ = memory.bytes_copy(d.before, d.canvas)
+	}
+	d.pending = disposal
+	d.rect = [4]int{left, top, fw, fh}
+	row_count := ((count + fw - 1) / fw) if fw > 0 else 0
+	for row in 0 ..< row_count {
+		y := top + (interlaced_row(row, fh) if interlaced else row)
+		if y >= d.height do continue
+		rem_px := count - row * fw
+		cols := fw if fw < rem_px else rem_px
+		row_base := row * fw
+		for x in 0 ..< cols {
+			cx := left + x
+			if cx >= d.width do break
+			idx := int(ind_slice[row_base + x])
+			if idx == transparent || idx * 3 + 2 >= len(palette) do continue
+			o := (y * d.width + cx) * 4
+			d.canvas[o] = palette[idx * 3]
+			d.canvas[o + 1] = palette[idx * 3 + 1]
+			d.canvas[o + 2] = palette[idx * 3 + 2]
+			d.canvas[o + 3] = 255
+		}
+	}
+	return true
+}
+
+@(private)
+dispose_canvas :: proc "contextless" (d: ^Decoder) {
+	switch d.pending {
+	case .None, .Keep:
+	case .Background:
+		x0 := d.rect[0]
+		y0 := d.rect[1]
+		x1 := x0 + d.rect[2]
+		if x1 > d.width do x1 = d.width
+		y1 := y0 + d.rect[3]
+		if y1 > d.height do y1 = d.height
+		for y in y0 ..< y1 {
+			for x in x0 ..< x1 {
+				o := (y * d.width + x) * 4
+				d.canvas[o] = 0
+				d.canvas[o + 1] = 0
+				d.canvas[o + 2] = 0
+				d.canvas[o + 3] = 0
+			}
+		}
+	case .Previous:
+		if len(d.before) == len(d.canvas) {
+			_ = memory.bytes_copy(d.canvas, d.before)
+		}
+	}
+	d.pending = .None
+}
+
+@(private)
+interlaced_row :: proc "contextless" (i_in: int, height: int) -> int {
+	i := i_in
+	n0 := (height + 7) / 8
+	if i < n0 do return i * 8
+	i -= n0
+	n1 := (height + 3) / 8
+	if i < n1 do return 4 + i * 8
+	i -= n1
+	n2 := (height + 1) / 4
+	if i < n2 do return 2 + i * 4
+	i -= n2
+	return 1 + i * 2
+}
+
+@(private)
+lzw_decode :: proc "contextless" (data: []u8, min_size: int, out: []u8) -> (count: int, ok: bool) {
+	prefix: [DECODE_MAX_CODES]u16
+	suffix: [DECODE_MAX_CODES]u8
+	first:  [DECODE_MAX_CODES]u8
+	length: [DECODE_MAX_CODES]u16
+	clear_code := 1 << uint(min_size)
+	end_code := clear_code + 1
+	for c in 0 ..< clear_code {
+		suffix[c] = u8(c)
+		first[c] = u8(c)
+		length[c] = 1
+	}
+
+	width := uint(min_size + 1)
+	next := end_code + 1
+	previous := -1
+	bits := u32(0)
+	held := uint(0)
+	at := 0
+
+	for count < len(out) {
+		for held < width {
+			if at >= len(data) do return count, true
+			bits |= u32(data[at]) << held
+			at += 1
+			held += 8
+		}
+		code := int(bits & ((u32(1) << width) - 1))
+		bits >>= width
+		held -= width
+
+		if code == clear_code {
+			width = uint(min_size + 1)
+			next = end_code + 1
+			previous = -1
+			continue
+		}
+		if code == end_code do return count, true
+		if previous < 0 {
+			if code > clear_code do return count, false
+			out[count] = u8(code)
+			count += 1
+			previous = code
+			continue
+		}
+		if code > next do return count, false
+
+		n := int(length[code]) if code < next else int(length[previous]) + 1
+		c := code
+		i := n - 1
+		if code == next {
+			if count + i < len(out) do out[count + i] = first[previous]
+			c = previous
+			i -= 1
+		}
+		for i >= 0 {
+			if count + i < len(out) do out[count + i] = suffix[c]
+			c = int(prefix[c])
+			i -= 1
+		}
+		count += n
+		if count > len(out) do count = len(out)
+
+		if next < DECODE_MAX_CODES {
+			start := first[code] if code < next else first[previous]
+			prefix[next] = u16(previous)
+			suffix[next] = start
+			first[next] = first[previous]
+			length[next] = length[previous] + 1
+			next += 1
+			if next == (1 << width) && width < DECODE_MAX_BITS do width += 1
+		}
+		previous = code
+	}
+	return count, true
+}
+
+@(private)
+Reader :: struct {
+	data:   []u8,
+	at:     int,
+	failed: bool,
+}
+
+@(private)
+reader_byte :: proc "contextless" (r: ^Reader) -> int {
+	if r.failed || r.at >= len(r.data) {
+		r.failed = true
+		return 0
+	}
+	r.at += 1
+	return int(r.data[r.at - 1])
+}
+
+@(private)
+reader_u16 :: proc "contextless" (r: ^Reader) -> int {
+	lo := reader_byte(r)
+	hi := reader_byte(r)
+	return lo | (hi << 8)
+}
+
+@(private)
+reader_take :: proc "contextless" (r: ^Reader, n: int) -> []u8 {
+	if r.failed || n < 0 || n > len(r.data) - r.at {
+		r.failed = true
+		return nil
+	}
+	start := r.at
+	r.at += n
+	return r.data[start : r.at]
+}
+
+@(private)
+skip_blocks :: proc "contextless" (r: ^Reader) {
+	for !r.failed {
+		n := reader_byte(r)
+		if n == 0 do return
+		_ = reader_take(r, n)
+	}
+}
+
+@(private)
+gather_blocks :: proc "contextless" (r: ^Reader, out: ^Byte_Buf) -> bool {
+	for !r.failed {
+		n := reader_byte(r)
+		if n == 0 do return true
+		if n > len(r.data) - r.at {
+			if !buf_append_bytes(out, r.data[r.at:]) do return false
+			r.at = len(r.data)
+			r.failed = true
+			return true
+		}
+		chunk := reader_take(r, n)
+		if !buf_append_bytes(out, chunk) do return false
+	}
+	return true
+}
+
+@(private)
+bytes_eq_str :: proc "contextless" (b: []u8, s: string) -> bool {
+	if len(b) != len(s) do return false
+	return memory.bytes_equal(b, transmute([]u8)s)
+}

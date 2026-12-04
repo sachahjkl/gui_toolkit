@@ -1,0 +1,228 @@
+module ink
+
+// Bounding boxes, hit-testing, and `gt:render` drawing helpers for freehand ink
+// strokes. Zero OS imports and zero mutable package globals.
+
+import "formula:math"
+import "formula:memory"
+import "gt:base"
+import "gt:render"
+
+// Computes the axis-aligned bounding box of a stroke outline (including round caps).
+bounds_outline :: proc "contextless" (o: Outline) -> base.Rect {
+	n := len(o.left)
+	if n == 0 || len(o.right) != n do return base.Rect{}
+	min_x := o.left[0][0]
+	max_x := o.left[0][0]
+	min_y := o.left[0][1]
+	max_y := o.left[0][1]
+	for i in 0 ..< n {
+		lp := o.left[i]
+		rp := o.right[i]
+		if lp[0] < min_x do min_x = lp[0]
+		if lp[0] > max_x do max_x = lp[0]
+		if lp[1] < min_y do min_y = lp[1]
+		if lp[1] > max_y do max_y = lp[1]
+		if rp[0] < min_x do min_x = rp[0]
+		if rp[0] > max_x do max_x = rp[0]
+		if rp[1] < min_y do min_y = rp[1]
+		if rp[1] > max_y do max_y = rp[1]
+	}
+	if o.round_start {
+		r := v2_len(v2_sub(o.left[0], o.right[0])) * 0.5
+		c := v2_mul(v2_add(o.left[0], o.right[0]), 0.5)
+		if c[0] - r < min_x do min_x = c[0] - r
+		if c[0] + r > max_x do max_x = c[0] + r
+		if c[1] - r < min_y do min_y = c[1] - r
+		if c[1] + r > max_y do max_y = c[1] + r
+	}
+	if o.round_end {
+		r := v2_len(v2_sub(o.left[n - 1], o.right[n - 1])) * 0.5
+		c := v2_mul(v2_add(o.left[n - 1], o.right[n - 1]), 0.5)
+		if c[0] - r < min_x do min_x = c[0] - r
+		if c[0] + r > max_x do max_x = c[0] + r
+		if c[1] - r < min_y do min_y = c[1] - r
+		if c[1] + r > max_y do max_y = c[1] + r
+	}
+	return base.Rect{x = min_x, y = min_y, width = max_x - min_x, height = max_y - min_y}
+}
+
+// Computes the axis-aligned bounding box of a closed polygon.
+bounds_polygon :: proc "contextless" (pts: [][2]f32) -> base.Rect {
+	if len(pts) == 0 do return base.Rect{}
+	min_x := pts[0][0]
+	max_x := pts[0][0]
+	min_y := pts[0][1]
+	max_y := pts[0][1]
+	for p in pts {
+		if p[0] < min_x do min_x = p[0]
+		if p[0] > max_x do max_x = p[0]
+		if p[1] < min_y do min_y = p[1]
+		if p[1] > max_y do max_y = p[1]
+	}
+	return base.Rect{x = min_x, y = min_y, width = max_x - min_x, height = max_y - min_y}
+}
+
+// Computes the axis-aligned bounding box of raw stroke samples padded by `pad`.
+bounds_samples :: proc "contextless" (samples: []Sample, pad: f32 = 0.0) -> base.Rect {
+	if len(samples) == 0 do return base.Rect{}
+	min_x := samples[0].at[0]
+	max_x := samples[0].at[0]
+	min_y := samples[0].at[1]
+	max_y := samples[0].at[1]
+	for s in samples {
+		if s.at[0] < min_x do min_x = s.at[0]
+		if s.at[0] > max_x do max_x = s.at[0]
+		if s.at[1] < min_y do min_y = s.at[1]
+		if s.at[1] > max_y do max_y = s.at[1]
+	}
+	p := pad if pad > 0.0 else f32(0.0)
+	return base.Rect{x = min_x - p, y = min_y - p, width = (max_x - min_x) + 2.0 * p, height = (max_y - min_y) + 2.0 * p}
+}
+
+// Squared distance from point `p` to segment `(a, b)`.
+@(private)
+dist_sq_segment :: proc "contextless" (p: [2]f32, a: [2]f32, b: [2]f32) -> f32 {
+	ab := v2_sub(b, a)
+	ap := v2_sub(p, a)
+	len_sq := ab[0] * ab[0] + ab[1] * ab[1]
+	if len_sq <= 1e-12 do return ap[0] * ap[0] + ap[1] * ap[1]
+	t := clamp_f32((ap[0] * ab[0] + ap[1] * ab[1]) / len_sq, 0.0, 1.0)
+	dx := ap[0] - ab[0] * t
+	dy := ap[1] - ab[1] * t
+	return dx * dx + dy * dy
+}
+
+// Tests whether `point` lies inside closed polygon `pts` (non-zero winding rule).
+hit_test_polygon :: proc "contextless" (pts: [][2]f32, point: base.Vec2) -> bool {
+	n := len(pts)
+	if n < 3 do return false
+	winding := 0
+	for i in 0 ..< n {
+		a := pts[i]
+		b := pts[(i + 1) % n]
+		if a[1] <= point.y {
+			if b[1] > point.y {
+				if (b[0] - a[0]) * (point.y - a[1]) - (point.x - a[0]) * (b[1] - a[1]) > 0.0 {
+					winding += 1
+				}
+			}
+		} else {
+			if b[1] <= point.y {
+				if (b[0] - a[0]) * (point.y - a[1]) - (point.x - a[0]) * (b[1] - a[1]) < 0.0 {
+					winding -= 1
+				}
+			}
+		}
+	}
+	return winding != 0
+}
+
+// Tests whether `point` hits stroke `o` within `tolerance` units of its centerline capsules.
+hit_test_outline :: proc "contextless" (o: Outline, point: base.Vec2, tolerance: f32 = 0.0) -> bool {
+	n := len(o.left)
+	if n == 0 || len(o.right) != n do return false
+	tol := tolerance if tolerance > 0.0 else f32(0.0)
+	bb := bounds_outline(o)
+	if point.x < bb.x - tol || point.x > bb.x + bb.width + tol ||
+	   point.y < bb.y - tol || point.y > bb.y + bb.height + tol {
+		return false
+	}
+	pt := [2]f32{point.x, point.y}
+	if n == 1 {
+		c := v2_mul(v2_add(o.left[0], o.right[0]), 0.5)
+		r := v2_len(v2_sub(o.left[0], o.right[0])) * 0.5 + tol
+		d := v2_sub(pt, c)
+		return d[0] * d[0] + d[1] * d[1] <= r * r
+	}
+	for i in 0 ..< n - 1 {
+		c0 := v2_mul(v2_add(o.left[i], o.right[i]), 0.5)
+		c1 := v2_mul(v2_add(o.left[i + 1], o.right[i + 1]), 0.5)
+		r0 := v2_len(v2_sub(o.left[i], o.right[i])) * 0.5
+		r1 := v2_len(v2_sub(o.left[i + 1], o.right[i + 1])) * 0.5
+		r := (r0 if r0 > r1 else r1) + tol
+		if dist_sq_segment(pt, c0, c1) <= r * r do return true
+	}
+	return false
+}
+
+// Tests whether `point` lies within `radius` of the polyline formed by `samples`.
+hit_test_samples :: proc "contextless" (samples: []Sample, point: base.Vec2, radius: f32) -> bool {
+	if len(samples) == 0 || radius < 0.0 do return false
+	pt := [2]f32{point.x, point.y}
+	r2 := radius * radius
+	if len(samples) == 1 {
+		d := v2_sub(pt, samples[0].at)
+		return d[0] * d[0] + d[1] * d[1] <= r2
+	}
+	for i in 0 ..< len(samples) - 1 {
+		if dist_sq_segment(pt, samples[i].at, samples[i + 1].at) <= r2 do return true
+	}
+	return false
+}
+
+// Draws an ink `Outline` onto a `gt:render.Draw_List` using centerline variable-width
+// line segments and round end caps.
+draw_outline :: proc "contextless" (list: ^render.Draw_List, o: Outline, color: base.Color) {
+	n := len(o.left)
+	if list == nil || n == 0 || len(o.right) != n || color.a == 0 do return
+	if n == 1 {
+		c := v2_mul(v2_add(o.left[0], o.right[0]), 0.5)
+		r := v2_len(v2_sub(o.left[0], o.right[0])) * 0.5
+		if r < 0.5 do r = 0.5
+		render.draw_circle(list, base.Vec2{x = c[0], y = c[1]}, r, color)
+		return
+	}
+	if o.round_start {
+		c := v2_mul(v2_add(o.left[0], o.right[0]), 0.5)
+		r := v2_len(v2_sub(o.left[0], o.right[0])) * 0.5
+		if r > 0.25 do render.draw_circle(list, base.Vec2{x = c[0], y = c[1]}, r, color)
+	}
+	for i in 0 ..< n - 1 {
+		c0 := v2_mul(v2_add(o.left[i], o.right[i]), 0.5)
+		c1 := v2_mul(v2_add(o.left[i + 1], o.right[i + 1]), 0.5)
+		w0 := v2_len(v2_sub(o.left[i], o.right[i]))
+		w1 := v2_len(v2_sub(o.left[i + 1], o.right[i + 1]))
+		w := (w0 + w1) * 0.5
+		if w < 0.5 do w = 0.5
+		render.draw_line(list, base.Vec2{x = c0[0], y = c0[1]}, base.Vec2{x = c1[0], y = c1[1]}, w, color)
+	}
+	if o.round_end {
+		c := v2_mul(v2_add(o.left[n - 1], o.right[n - 1]), 0.5)
+		r := v2_len(v2_sub(o.left[n - 1], o.right[n - 1])) * 0.5
+		if r > 0.25 do render.draw_circle(list, base.Vec2{x = c[0], y = c[1]}, r, color)
+	}
+}
+
+// Traces `samples` with `pen` using temporary memory in `arena` and draws onto `list`.
+draw_stroke :: proc "contextless" (arena: ^memory.Arena, list: ^render.Draw_List, samples: []Sample, pen: Pen, color: base.Color) {
+	if arena == nil || list == nil || len(samples) == 0 || color.a == 0 do return
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	o := outline(arena, samples, pen)
+	draw_outline(list, o, color)
+}
+
+// Draws a `Laid` ink stroke (pieces and blobs with per-piece density alpha) onto `list`.
+draw_laid :: proc "contextless" (list: ^render.Draw_List, laid: Laid, color: base.Color) {
+	if list == nil || color.a == 0 do return
+	base_a := f32(color.a) / 255.0 * clamp_f32(laid.opacity, 0.0, 1.0)
+	for p in laid.pieces {
+		a := clamp_f32(base_a * p.density, 0.0, 1.0)
+		if a <= 0.0 do continue
+		c := base.Color{r = color.r, g = color.g, b = color.b, a = u8(a * 255.0 + 0.5)}
+		c0 := v2_mul(v2_add(p.quad[0], p.quad[3]), 0.5)
+		c1 := v2_mul(v2_add(p.quad[1], p.quad[2]), 0.5)
+		w0 := v2_len(v2_sub(p.quad[0], p.quad[3]))
+		w1 := v2_len(v2_sub(p.quad[1], p.quad[2]))
+		w := (w0 + w1) * 0.5
+		if w < 0.5 do w = 0.5
+		render.draw_line(list, base.Vec2{x = c0[0], y = c0[1]}, base.Vec2{x = c1[0], y = c1[1]}, w, c)
+	}
+	for bl in laid.blobs {
+		a := clamp_f32(base_a * bl.density, 0.0, 1.0)
+		if a <= 0.0 || bl.radius <= 0.0 do continue
+		c := base.Color{r = color.r, g = color.g, b = color.b, a = u8(a * 255.0 + 0.5)}
+		render.draw_circle(list, base.Vec2{x = bl.center[0], y = bl.center[1]}, bl.radius, c)
+	}
+}

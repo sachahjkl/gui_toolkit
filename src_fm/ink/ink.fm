@@ -1,0 +1,696 @@
+module ink
+
+// Freestanding freehand ink geometry engine: pointer samples to variable-width
+// outlines via EMA streamline smoothing, 16 ms speed estimation, centripetal
+// Catmull-Rom curvature-adaptive resampling, bidirectional arc-length smoothing,
+// stylus pressure & tilt, round/chisel/brush nibs, and tapers.
+// Zero OS imports and zero mutable package globals.
+
+import "formula:math"
+import "formula:memory"
+
+// One pointer sample along a stroke.
+Sample :: struct {
+	at:       [2]f32, // position in caller's units
+	time:     f64,    // milliseconds, non-decreasing
+	pressure: f32,    // 0..1 (0 = unknown: width follows speed)
+	tilt:     [2]f32, // turns, -0.25..0.25 ({0, 0} = upright)
+}
+
+Nib :: enum u8 {
+	Round  = 0,
+	Chisel = 1,
+	Brush  = 2,
+}
+
+// How a pen's ink lies on paper (`lay`). All zero = solid opaque ink.
+Ink :: struct {
+	opacity:  f32,
+	dwell:    f32,
+	pool:     f32,
+	skip:     f32,
+	grain:    f32,
+	pressure: f32,
+}
+
+// Pen configuration; `scaled` scales width and tapers together.
+Pen :: struct {
+	nib:         Nib,
+	width:       f32,
+	thinning:    f32,
+	smoothing:   f32,
+	taper_start: f32,
+	taper_end:   f32,
+	nib_angle:   f32,
+	min_width:   f32,
+	tilt:        f32,
+	ink:         Ink,
+}
+
+// Two edges of a stroke from start to end (`len(left) == len(right)`).
+Outline :: struct {
+	left:        [][2]f32,
+	right:       [][2]f32,
+	round_start: bool,
+	round_end:   bool,
+}
+
+CAP_POINTS :: 7
+
+PEN_BALLPOINT :: Pen{
+	nib       = .Round,
+	width     = 2.0,
+	thinning  = 0.35,
+	smoothing = 0.5,
+	min_width = 0.35,
+	ink       = Ink{skip = 0.8, dwell = 0.2, pressure = 0.4},
+}
+
+PEN_FOUNTAIN :: Pen{
+	nib         = .Chisel,
+	width       = 3.0,
+	thinning    = 0.3,
+	smoothing   = 0.5,
+	taper_start = 3.0,
+	taper_end   = 8.0,
+	nib_angle   = 1.0 / 12.0,
+	min_width   = 0.08,
+	tilt        = 0.7,
+	ink         = Ink{opacity = 0.84, pool = 0.5, dwell = 0.3, pressure = 0.3},
+}
+
+PEN_FELT :: Pen{
+	nib       = .Round,
+	width     = 3.0,
+	thinning  = 0.1,
+	smoothing = 0.5,
+	min_width = 0.6,
+	tilt      = 0.8,
+	ink       = Ink{opacity = 0.85, grain = 0.5, dwell = 0.2},
+}
+
+PEN_BRUSH :: Pen{
+	nib         = .Brush,
+	width       = 6.0,
+	thinning    = 0.8,
+	smoothing   = 0.6,
+	taper_start = 12.0,
+	taper_end   = 24.0,
+	min_width   = 0.05,
+	tilt        = 1.0,
+	ink         = Ink{opacity = 0.88, grain = 0.7, pool = 0.3, dwell = 0.4, pressure = 0.5},
+}
+
+SPEED_REFERENCE :: f32(0.2)
+SPEED_WINDOW_MS :: f64(16.0)
+CHISEL_EDGE     :: f32(0.12)
+TILT_WIDEN      :: f32(0.6)
+TILT_LIGHT      :: f32(0.35)
+
+@(private) TILT_MAX          :: f32(89.0 / 360.0)
+@(private) TILT_AZIMUTH_LO   :: f32(0.1)
+@(private) TILT_AZIMUTH_HI   :: f32(0.35)
+@(private) RESAMPLE_TURN     :: f32(8.0 / 360.0)
+@(private) RESAMPLE_MIN_STEP :: f32(0.02)
+@(private) RESAMPLE_SPACING  :: f32(0.3)
+
+// Returns `pen` with width and tapers multiplied by `k`.
+scaled :: proc "contextless" (pen: Pen, k: f32) -> Pen {
+	p := pen
+	p.width *= k
+	p.taper_start *= k
+	p.taper_end *= k
+	return p
+}
+
+// ============================================================================
+// Internal Math & Growable List Helpers
+// ============================================================================
+
+@(private)
+Vec2_List :: struct {
+	arena:    ^memory.Arena,
+	data:     [^][2]f32,
+	count:    int,
+	capacity: int,
+}
+
+@(private)
+Point :: struct {
+	at:       [2]f32,
+	pressure: f32,
+	speed:    f32,
+	s:        f32,
+	factor:   f32,
+	lean:     [2]f32,
+	dir:      [2]f32,
+	edge:     [2]f32,
+	span:     f32,
+	thick:    f32,
+}
+
+@(private)
+Point_List :: struct {
+	arena:    ^memory.Arena,
+	data:     [^]Point,
+	count:    int,
+	capacity: int,
+}
+
+@(private)
+point_list_append :: proc "contextless" (l: ^Point_List, val: Point) -> bool {
+	if l.count >= l.capacity {
+		new_cap := l.capacity * 2
+		if new_cap < 32 do new_cap = 32
+		buf, ok := memory.arena_allocate_slice(l.arena, Point, new_cap)
+		if !ok do return false
+		for i in 0 ..< l.count {
+			buf[i] = l.data[i]
+		}
+		l.data = raw_data(buf)
+		l.capacity = new_cap
+	}
+	l.data[l.count] = val
+	l.count += 1
+	return true
+}
+
+@(private)
+v2_add :: proc "contextless" (a: [2]f32, b: [2]f32) -> [2]f32 { return [2]f32{a[0] + b[0], a[1] + b[1]} }
+@(private)
+v2_sub :: proc "contextless" (a: [2]f32, b: [2]f32) -> [2]f32 { return [2]f32{a[0] - b[0], a[1] - b[1]} }
+@(private)
+v2_mul :: proc "contextless" (a: [2]f32, s: f32) -> [2]f32 { return [2]f32{a[0] * s, a[1] * s} }
+@(private)
+v2_div :: proc "contextless" (a: [2]f32, s: f32) -> [2]f32 { return [2]f32{a[0] / s, a[1] / s} }
+@(private)
+v2_lerp :: proc "contextless" (a: [2]f32, b: [2]f32, t: f32) -> [2]f32 {
+	return [2]f32{a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t}
+}
+@(private)
+v2_len :: proc "contextless" (v: [2]f32) -> f32 {
+	return math.square_root_f32(v[0] * v[0] + v[1] * v[1])
+}
+@(private)
+v2_is_zero :: proc "contextless" (v: [2]f32) -> bool {
+	return v[0] == 0.0 && v[1] == 0.0
+}
+
+@(private)
+clamp_f32 :: proc "contextless" (v: f32, lo: f32, hi: f32) -> f32 {
+	if v < lo do return lo
+	if v > hi do return hi
+	return v
+}
+
+@(private)
+max_f32 :: proc "contextless" (a: f32, b: f32) -> f32 {
+	return a if a > b else b
+}
+
+@(private)
+min_f32 :: proc "contextless" (a: f32, b: f32) -> f32 {
+	return a if a < b else b
+}
+
+@(private)
+abs_f32 :: proc "contextless" (v: f32) -> f32 {
+	return -v if v < 0.0 else v
+}
+
+@(private)
+lerp_f32 :: proc "contextless" (a: f32, b: f32, t: f32) -> f32 {
+	return a + (b - a) * t
+}
+
+@(private)
+smoothstep_f32 :: proc "contextless" (lo: f32, hi: f32, x: f32) -> f32 {
+	t := clamp_f32((x - lo) / (hi - lo), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+}
+
+// Freestanding exp(x) for x <= 0 (used in exponential arc-length smoothing).
+@(private)
+exp_neg_f32 :: proc "contextless" (x: f32) -> f32 {
+	if x >= 0.0 do return 1.0
+	if x < -40.0 do return 0.0
+	// Range reduction: exp(x) = 2^k * exp(r) where r = x - k * ln(2), |r| <= ln(2)/2.
+	LN2 :: f64(0.6931471805599453)
+	INV_LN2 :: f64(1.4426950408889634)
+	xd := f64(x)
+	k := int(math.floor_f64(xd * INV_LN2 + 0.5))
+	r := xd - f64(k) * LN2
+	// 6th-order Horner Taylor polynomial on [-0.35, 0.35]: relative error < 1e-8.
+	er := 1.0 + r * (1.0 + r * (0.5 + r * (1.0 / 6.0 + r * (1.0 / 24.0 + r * (1.0 / 120.0 + r * (1.0 / 720.0))))))
+	// Apply 2^k (k <= 0).
+	scale := 1.0
+	if k < 0 {
+		for _ in 0 ..< (-k) {
+			scale *= 0.5
+		}
+	} else if k > 0 {
+		for _ in 0 ..< k {
+			scale *= 2.0
+		}
+	}
+	return f32(er * scale)
+}
+
+@(private)
+turn_sincos :: proc "contextless" (t: f32) -> (f32, f32) {
+	s, c := math.sine_cosine(math.Turns(f64(t)))
+	return f32(s), f32(c)
+}
+
+@(private)
+turn_cos :: proc "contextless" (t: f32) -> f32 {
+	return f32(math.cosine(math.Turns(f64(t))))
+}
+
+@(private)
+turn_tan :: proc "contextless" (t: f32) -> f32 {
+	return f32(math.tangent(math.Turns(f64(t))))
+}
+
+@(private)
+turn_atan2 :: proc "contextless" (y: f32, x: f32) -> f32 {
+	return f32(math.arc_tangent_2(f64(y), f64(x)))
+}
+
+@(private)
+turn_acos :: proc "contextless" (x: f32) -> f32 {
+	cx := clamp_f32(x, -1.0, 1.0)
+	y := math.square_root_f32(max_f32(1.0 - cx * cx, 0.0))
+	return turn_atan2(y, cx)
+}
+
+// ============================================================================
+// Tilt, Chisel, Streamline, Resampling, Outline
+// ============================================================================
+
+@(private)
+lean_of :: proc "contextless" (tilt: [2]f32) -> [2]f32 {
+	if (tilt[0] == 0.0 && tilt[1] == 0.0) || tilt[0] != tilt[0] || tilt[1] != tilt[1] {
+		return [2]f32{0.0, 0.0}
+	}
+	x := turn_tan(clamp_f32(tilt[0], -TILT_MAX, TILT_MAX))
+	y := turn_tan(clamp_f32(tilt[1], -TILT_MAX, TILT_MAX))
+	inv := 1.0 / math.square_root_f32(1.0 + x * x + y * y)
+	return [2]f32{x * inv, y * inv}
+}
+
+@(private)
+tilt_widen :: proc "contextless" (pen: Pen, lean: [2]f32) -> f32 {
+	if pen.nib == .Chisel do return 1.0
+	return 1.0 + TILT_WIDEN * clamp_f32(pen.tilt, 0.0, 1.0) * v2_len(lean)
+}
+
+@(private)
+chisel_share :: proc "contextless" (sin_v: f32) -> f32 {
+	e2 := CHISEL_EDGE * CHISEL_EDGE
+	return math.square_root_f32(sin_v * sin_v * (1.0 - e2) + e2)
+}
+
+@(private)
+chisel_edge :: proc "contextless" (nib: [2]f32, lean: [2]f32, tilt: f32) -> [2]f32 {
+	m := v2_len(lean)
+	k := clamp_f32(tilt, 0.0, 1.0) * smoothstep_f32(TILT_AZIMUTH_LO, TILT_AZIMUTH_HI, m)
+	if !(k > 0.0) do return nib
+	a := v2_div(lean, m)
+	e := [2]f32{a[1], -a[0]}
+	d0 := [2]f32{nib[0] * nib[0] - nib[1] * nib[1], 2.0 * nib[0] * nib[1]}
+	d1 := [2]f32{e[0] * e[0] - e[1] * e[1], 2.0 * e[0] * e[1]}
+	d := v2_add(d0, v2_mul(v2_sub(d1, d0), k))
+	if v2_len(d) < 1e-4 do return nib
+	s, c := turn_sincos(0.5 * turn_atan2(d[1], d[0]))
+	return [2]f32{c, s}
+}
+
+// Computes the two-edge outline of a stroke into `arena`.
+outline :: proc "contextless" (arena: ^memory.Arena, samples: []Sample, pen: Pen) -> Outline {
+	o, _ := trace(arena, samples, pen)
+	return o
+}
+
+@(private)
+trace :: proc "contextless" (arena: ^memory.Arena, samples: []Sample, pen: Pen) -> (Outline, []Point) {
+	if arena == nil || len(samples) == 0 || !(pen.width > 0.0) do return Outline{}, nil
+	width := pen.width
+	thinning := clamp_f32(pen.thinning, 0.0, 1.0)
+	min_width := clamp_f32(pen.min_width, 0.0, 1.0) * width
+	has_pressure := false
+	for s in samples {
+		if s.pressure > 0.0 {
+			has_pressure = true
+			break
+		}
+	}
+
+	speeds, ok_sp := memory.arena_allocate_slice_uninitialized(arena, f32, len(samples))
+	if !ok_sp do return Outline{}, nil
+	measured := sample_speeds(arena, samples, speeds)
+	if !measured {
+		for i in 0 ..< len(speeds) {
+			speeds[i] = -1.0
+		}
+	}
+	timed := !has_pressure && measured
+	eps := max_f32(width * 1e-3, 1e-6)
+
+	follow := 1.0 - 0.85 * clamp_f32(pen.smoothing, 0.0, 1.0)
+	line := Point_List{arena = arena}
+	at := samples[0].at
+	_ = point_list_append(&line, Point{at = at, pressure = samples[0].pressure, speed = speeds[0], lean = lean_of(samples[0].tilt)})
+	for i in 1 ..< len(samples) {
+		at = v2_add(at, v2_mul(v2_sub(samples[i].at, at), follow))
+		keep_point(&line, Point{at = at, pressure = samples[i].pressure, speed = speeds[i], lean = lean_of(samples[i].tilt)}, eps)
+	}
+	last_idx := len(samples) - 1
+	keep_point(&line, Point{at = samples[last_idx].at, pressure = samples[last_idx].pressure, speed = speeds[last_idx], lean = lean_of(samples[last_idx].tilt)}, eps)
+
+	if line.count < 2 {
+		f := pressure_factor(line.data[0].pressure, thinning) if has_pressure else f32(1.0)
+		one, ok_one := memory.arena_allocate_slice(arena, Point, 1)
+		if !ok_one do return Outline{}, nil
+		one[0] = line.data[0]
+		if pen.nib == .Chisel {
+			sn, cs := turn_sincos(pen.nib_angle)
+			one[0].edge = chisel_edge([2]f32{cs, -sn}, line.data[0].lean, pen.tilt)
+			one[0].span = max_f32(width * f, min_width)
+			one[0].thick = max_f32(width * f * CHISEL_EDGE, min_width)
+		}
+		return make_dot(arena, line.data[0].at, max_f32(width * f * tilt_widen(pen, line.data[0].lean), min_width)), one
+	}
+
+	pts_list := Point_List{arena = arena}
+	resample(line.data[:line.count], pen, &pts_list)
+	n := pts_list.count
+	if n == 0 do return Outline{}, nil
+	pts := pts_list.data[:n]
+	total := pts[n - 1].s
+
+	for i in 0 ..< n {
+		if has_pressure {
+			pts[i].factor = pressure_factor(pts[i].pressure, thinning)
+		} else if timed {
+			v := max_f32(pts[i].speed, 0.0) / (width * SPEED_REFERENCE)
+			g := (v / (0.35 + v)) if pen.nib == .Brush else (v / (1.0 + v))
+			pts[i].factor = 1.0 - thinning * g
+		} else {
+			pts[i].factor = 1.0
+		}
+	}
+
+	reach := width * 1.5
+	for i in 1 ..< n {
+		a := 1.0 - exp_neg_f32(-(pts[i].s - pts[i - 1].s) / reach)
+		pts[i].factor = pts[i - 1].factor + (pts[i].factor - pts[i - 1].factor) * a
+		pts[i].lean = v2_add(pts[i - 1].lean, v2_mul(v2_sub(pts[i].lean, pts[i - 1].lean), a))
+	}
+	for i := n - 2; i >= 0; i -= 1 {
+		a := 1.0 - exp_neg_f32(-(pts[i + 1].s - pts[i].s) / reach)
+		pts[i].factor = pts[i + 1].factor + (pts[i].factor - pts[i + 1].factor) * a
+		pts[i].lean = v2_add(pts[i + 1].lean, v2_mul(v2_sub(pts[i].lean, pts[i + 1].lean), a))
+	}
+
+	taper_start := max_f32(pen.taper_start, 0.0)
+	taper_end := max_f32(pen.taper_end, 0.0)
+	if taper_start + taper_end > total && (taper_start + taper_end) > 0.0 {
+		k := total / (taper_start + taper_end)
+		taper_start *= k
+		taper_end *= k
+	}
+	ns, nc := turn_sincos(pen.nib_angle)
+	nib := [2]f32{nc, -ns}
+
+	left, ok_l := memory.arena_allocate_slice_uninitialized(arena, [2]f32, n)
+	right, ok_r := memory.arena_allocate_slice_uninitialized(arena, [2]f32, n)
+	if !ok_l || !ok_r do return Outline{}, nil
+	o := Outline{
+		left        = left,
+		right       = right,
+		round_start = taper_start <= 0.0,
+		round_end   = taper_end <= 0.0,
+	}
+	for i in 0 ..< n {
+		p := pts[i]
+		dir := p.dir
+		w := width * p.factor * tilt_widen(pen, p.lean)
+		ends := f32(1.0)
+		if taper_start > 0.0 do ends *= ease_taper(p.s / taper_start, pen.nib)
+		if taper_end > 0.0 do ends *= ease_taper((total - p.s) / taper_end, pen.nib)
+		if pen.nib == .Chisel {
+			e := chisel_edge(nib, p.lean, pen.tilt)
+			pts[i].edge = e
+			pts[i].span = max_f32(w, min_width) * ends
+			pts[i].thick = max_f32(w * CHISEL_EDGE, min_width) * ends
+			w *= chisel_share(dir[0] * e[1] - dir[1] * e[0])
+		}
+		w = max_f32(w, min_width) * ends
+		side := [2]f32{-dir[1] * w * 0.5, dir[0] * w * 0.5}
+		o.left[i] = v2_add(p.at, side)
+		o.right[i] = v2_sub(p.at, side)
+	}
+	return o, pts
+}
+
+// Returns the stroke outline as one closed polygon allocated in `arena`.
+polygon :: proc "contextless" (arena: ^memory.Arena, o: Outline) -> [][2]f32 {
+	n := len(o.left)
+	if arena == nil || n == 0 || len(o.right) != n do return nil
+	count := 2 * n + (CAP_POINTS if o.round_start else 0) + (CAP_POINTS if o.round_end else 0)
+	out, ok := memory.arena_allocate_slice_uninitialized(arena, [2]f32, count)
+	if !ok do return nil
+	k := 0
+	for p in o.left {
+		out[k] = p
+		k += 1
+	}
+	if o.round_end {
+		k += cap_arc(out[k:], o.left[n - 1], o.right[n - 1])
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		out[k] = o.right[i]
+		k += 1
+	}
+	if o.round_start {
+		k += cap_arc(out[k:], o.right[0], o.left[0])
+	}
+	return out
+}
+
+// Returns the stroke outline triangulated as CCW triangles (y-up) in `arena`.
+triangles :: proc "contextless" (arena: ^memory.Arena, o: Outline) -> [][3][2]f32 {
+	n := len(o.left)
+	if arena == nil || n == 0 || len(o.right) != n do return nil
+	fan :: CAP_POINTS + 1
+	count := 2 * (n - 1) + (fan if o.round_start else 0) + (fan if o.round_end else 0)
+	out, ok := memory.arena_allocate_slice_uninitialized(arena, [3][2]f32, count)
+	if !ok do return nil
+	k := 0
+	for i in 0 ..< n - 1 {
+		out[k] = [3][2]f32{o.left[i], o.right[i], o.left[i + 1]}
+		out[k + 1] = [3][2]f32{o.left[i + 1], o.right[i], o.right[i + 1]}
+		k += 2
+	}
+	if o.round_end {
+		k += cap_fan(out[k:], o.left[n - 1], o.right[n - 1])
+	}
+	if o.round_start {
+		k += cap_fan(out[k:], o.right[0], o.left[0])
+	}
+	return out
+}
+
+@(private)
+pressure_factor :: proc "contextless" (pressure: f32, thinning: f32) -> f32 {
+	return 1.0 - thinning * (1.0 - clamp_f32(pressure, 0.0, 1.0))
+}
+
+@(private)
+ease_taper :: proc "contextless" (t: f32, nib: Nib) -> f32 {
+	x := clamp_f32(t, 0.0, 1.0)
+	if nib == .Brush do return (1.0 - turn_cos(x * 0.5)) * 0.5
+	return x * (2.0 - x)
+}
+
+@(private)
+keep_point :: proc "contextless" (line: ^Point_List, p: Point, eps: f32) {
+	if v2_len(v2_sub(p.at, line.data[line.count - 1].at)) > eps {
+		_ = point_list_append(line, p)
+	}
+}
+
+@(private)
+sample_speeds :: proc "contextless" (arena: ^memory.Arena, samples: []Sample, speeds: []f32) -> bool {
+	n := len(samples)
+	if n < 2 || !(samples[n - 1].time > samples[0].time) do return false
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	along, ok := memory.arena_allocate_slice(arena, f32, n)
+	if !ok do return false
+	for i in 1 ..< n {
+		along[i] = along[i - 1] + v2_len(v2_sub(samples[i].at, samples[i - 1].at))
+	}
+	for i in 0 ..< n {
+		lo := i
+		hi := i
+		for samples[hi].time - samples[lo].time < SPEED_WINDOW_MS && (lo > 0 || hi < n - 1) {
+			if lo > 0 do lo -= 1
+			if samples[hi].time - samples[lo].time < SPEED_WINDOW_MS && hi < n - 1 do hi += 1
+		}
+		dt := samples[hi].time - samples[lo].time
+		speeds[i] = ((along[hi] - along[lo]) / f32(dt)) if dt > 0.0 else f32(0.0)
+	}
+	return true
+}
+
+@(private)
+catmull_rom :: proc "contextless" (p0: [2]f32, p1: [2]f32, p2: [2]f32, p3: [2]f32, u: f32) -> [2]f32 {
+	t0 := f32(0.0)
+	t1 := t0 + math.square_root_f32(v2_len(v2_sub(p1, p0)))
+	t2 := t1 + math.square_root_f32(v2_len(v2_sub(p2, p1)))
+	t3 := t2 + math.square_root_f32(v2_len(v2_sub(p3, p2)))
+	t := t1 + (t2 - t1) * u
+	a1 := v2_div(v2_add(v2_mul(p0, t1 - t), v2_mul(p1, t - t0)), t1 - t0)
+	a2 := v2_div(v2_add(v2_mul(p1, t2 - t), v2_mul(p2, t - t1)), t2 - t1)
+	a3 := v2_div(v2_add(v2_mul(p2, t3 - t), v2_mul(p3, t - t2)), t3 - t2)
+	b1 := v2_div(v2_add(v2_mul(a1, t2 - t), v2_mul(a2, t - t0)), t2 - t0)
+	b2 := v2_div(v2_add(v2_mul(a2, t3 - t), v2_mul(a3, t - t1)), t3 - t1)
+	return v2_div(v2_add(v2_mul(b1, t2 - t), v2_mul(b2, t - t1)), t2 - t1)
+}
+
+@(private)
+resample_point_at :: proc "contextless" (line: []Point, i: int, at: [2]f32, dir: [2]f32, s: f32, w: f32) -> Point {
+	return Point{
+		at       = at,
+		pressure = lerp_f32(line[i].pressure, line[i + 1].pressure, w),
+		speed    = lerp_f32(line[i].speed, line[i + 1].speed, w),
+		lean     = v2_lerp(line[i].lean, line[i + 1].lean, w),
+		s        = s,
+		dir      = dir,
+	}
+}
+
+@(private)
+resample :: proc "contextless" (line: []Point, pen: Pen, out: ^Point_List) {
+	k := len(line)
+	first := line[0]
+	first.s = 0.0
+	_ = point_list_append(out, first)
+	spacing := pen.width * RESAMPLE_SPACING
+	min_step := pen.width * RESAMPLE_MIN_STEP
+	half := pen.width * 0.5
+	nib_sn, nib_cs := turn_sincos(pen.nib_angle)
+	nib := [2]f32{nib_cs, -nib_sn}
+	acc := f32(0.0)
+	last := f32(0.0)
+	cos_turn := turn_cos(RESAMPLE_TURN)
+	walk := min_f32(spacing * 0.25, min_step * 0.5)
+	prev_dir := [2]f32{0.0, 0.0}
+	edges: [2][2]f32
+	heading: [2][2]f32
+
+	for i in 0 ..< k - 1 {
+		p1 := line[i].at
+		p2 := line[i + 1].at
+		p0 := line[i - 1].at if i > 0 else v2_sub(v2_mul(p1, 2.0), p2)
+		p3 := line[i + 2].at if i + 2 < k else v2_sub(v2_mul(p2, 2.0), p1)
+		steps := int(math.ceiling_f64(f64(v2_len(v2_sub(p2, p1)) / walk)))
+		if steps < 1 do steps = 1
+		if steps > 4096 do steps = 4096
+
+		prev := p1
+		for j in 1 ..= steps {
+			u := f32(j) / f32(steps)
+			q := p2 if j == steps else v2_add(p1, catmull_rom(v2_sub(p0, p1), [2]f32{0, 0}, v2_sub(p2, p1), v2_sub(p3, p1), u))
+			d := v2_len(v2_sub(q, prev))
+			if !(d > 0.0) do continue
+			dir := v2_div(v2_sub(q, prev), d)
+			h := half
+			if pen.nib == .Chisel {
+				lean := v2_lerp(line[i].lean, line[i + 1].lean, (f32(j) - 0.5) / f32(steps))
+				e := chisel_edge(nib, lean, pen.tilt)
+				h *= chisel_share(dir[0] * e[1] - dir[1] * e[0])
+			}
+			side := [2]f32{-dir[1] * h, dir[0] * h}
+			if v2_is_zero(prev_dir) {
+				prev_dir = dir
+				edges = [2][2]f32{v2_add(prev, side), v2_sub(prev, side)}
+				out.data[0].dir = dir
+			}
+			step_dir: [2][2]f32
+			next_edges := [2][2]f32{v2_add(q, side), v2_sub(q, side)}
+			bent := false
+			for e in 0 ..< 2 {
+				v := v2_sub(next_edges[e], edges[e])
+				l := v2_len(v)
+				if l > 1e-12 do step_dir[e] = v2_div(v, l)
+				if v2_is_zero(heading[e]) do heading[e] = step_dir[e]
+				if l < d * 0.5 do continue
+				if step_dir[e][0] * heading[e][0] + step_dir[e][1] * heading[e][1] < cos_turn {
+					bent = true
+				}
+			}
+			if bent && acc - last >= min_step {
+				_ = point_list_append(out, resample_point_at(line, i, prev, prev_dir, acc, f32(j - 1) / f32(steps)))
+				last = acc
+				heading = step_dir
+			}
+			for last + spacing <= acc + d {
+				f := (last + spacing - acc) / d
+				_ = point_list_append(out, resample_point_at(line, i, v2_add(prev, v2_mul(v2_sub(q, prev), f)), dir, last + spacing, (f32(j - 1) + f) / f32(steps)))
+				last += spacing
+				heading = step_dir
+			}
+			acc += d
+			prev = q
+			prev_dir = dir
+			edges = next_edges
+		}
+	}
+	end_pt := line[k - 1]
+	end_pt.s = acc
+	end_pt.dir = prev_dir
+	if out.count > 1 && acc - out.data[out.count - 1].s < min_f32(spacing * 0.25, min_step) {
+		out.data[out.count - 1] = end_pt
+	} else {
+		_ = point_list_append(out, end_pt)
+	}
+}
+
+@(private)
+make_dot :: proc "contextless" (arena: ^memory.Arena, at: [2]f32, w: f32) -> Outline {
+	left, ok_l := memory.arena_allocate_slice_uninitialized(arena, [2]f32, 1)
+	right, ok_r := memory.arena_allocate_slice_uninitialized(arena, [2]f32, 1)
+	if !ok_l || !ok_r do return Outline{}
+	left[0] = [2]f32{at[0], at[1] + w * 0.5}
+	right[0] = [2]f32{at[0], at[1] - w * 0.5}
+	return Outline{left = left, right = right, round_start = true, round_end = true}
+}
+
+@(private)
+cap_arc :: proc "contextless" (out: [][2]f32, from: [2]f32, to: [2]f32) -> int {
+	c := v2_mul(v2_add(from, to), 0.5)
+	v := v2_sub(from, c)
+	r := v2_len(v)
+	a0 := turn_atan2(v[1], v[0])
+	for i in 1 ..= CAP_POINTS {
+		s, k := turn_sincos(a0 - 0.5 * f32(i) / f32(CAP_POINTS + 1))
+		out[i - 1] = [2]f32{c[0] + k * r, c[1] + s * r}
+	}
+	return CAP_POINTS
+}
+
+@(private)
+cap_fan :: proc "contextless" (out: [][3][2]f32, from: [2]f32, to: [2]f32) -> int {
+	ring: [CAP_POINTS + 2][2]f32
+	ring[0] = from
+	_ = cap_arc(ring[1 : CAP_POINTS + 1], from, to)
+	ring[CAP_POINTS + 1] = to
+	c := v2_mul(v2_add(from, to), 0.5)
+	for i in 0 ..< CAP_POINTS + 1 {
+		out[i] = [3][2]f32{c, ring[i + 1], ring[i]}
+	}
+	return CAP_POINTS + 1
+}

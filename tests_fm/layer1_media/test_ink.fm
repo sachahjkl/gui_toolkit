@@ -1,0 +1,121 @@
+module test_ink
+
+// Unit tests for freestanding `gt:ink`: all 4 pen presets, Catmull-Rom
+// resampling, speed & pressure thinning, stylus tilt, tapers, polygon &
+// triangles, physical ink model (`lay` + `levels`), bounding boxes,
+// hit-testing, and `gt:render` drawing.
+
+import "formula:memory"
+import "formula:os"
+import "gt:base"
+import "gt:font"
+import "gt:ink"
+import "gt:render"
+
+// run: test_ink_strokes_laid_hit_and_draw() == 1
+test_ink_strokes_laid_hit_and_draw :: proc() -> int {
+	backing, ok_mem := os.memory_allocate(2 * 1024 * 1024)
+	if !ok_mem do return 10
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	// 1. Single-sample dot
+	dot_samples := [1]ink.Sample{{at = [2]f32{50.0, 50.0}, time = 0.0}}
+	dot_o := ink.outline(&arena, dot_samples[:], ink.PEN_BALLPOINT)
+	if len(dot_o.left) != 1 || !dot_o.round_start || !dot_o.round_end do return 11
+	if !ink.hit_test_outline(dot_o, base.vec2(50.0, 50.0)) do return 12
+	if ink.hit_test_outline(dot_o, base.vec2(80.0, 80.0)) do return 13
+
+	// 2. Curved stroke with varying speed (slow start -> fast middle -> slow stop)
+	samples: [24]ink.Sample
+	for i in 0 ..< 24 {
+		t := f32(i) / 23.0
+		x := 10.0 + t * 180.0
+		y := 50.0 + 25.0 * (4.0 * t * (1.0 - t))
+		// Slow at start and end, fast in the middle
+		dt := 40.0 if (i < 4 || i > 19) else 4.0
+		tm := 0.0 if i == 0 else samples[i - 1].time + dt
+		samples[i] = ink.Sample{at = [2]f32{x, y}, time = tm}
+	}
+
+	pen := ink.scaled(ink.PEN_BALLPOINT, 2.0)
+	o := ink.outline(&arena, samples[:], pen)
+	if len(o.left) < 10 || len(o.left) != len(o.right) do return 14
+
+	// Width at slow start should exceed width at fast middle
+	w_start := (o.left[1][0] - o.right[1][0]) * (o.left[1][0] - o.right[1][0]) + (o.left[1][1] - o.right[1][1]) * (o.left[1][1] - o.right[1][1])
+	mid := len(o.left) / 2
+	w_mid := (o.left[mid][0] - o.right[mid][0]) * (o.left[mid][0] - o.right[mid][0]) + (o.left[mid][1] - o.right[mid][1]) * (o.left[mid][1] - o.right[mid][1])
+	if !(w_start > w_mid) do return 15
+
+	// Polygon and triangles
+	poly := ink.polygon(&arena, o)
+	expected_poly := 2 * len(o.left) + 2 * ink.CAP_POINTS
+	if len(poly) != expected_poly do return 16
+	tris := ink.triangles(&arena, o)
+	if len(tris) != 2 * (len(o.left) - 1) + 2 * (ink.CAP_POINTS + 1) do return 17
+
+	// Bounding box and hit testing
+	bb := ink.bounds_outline(o)
+	if bb.width < 170.0 || bb.height < 20.0 do return 18
+	mid_pt := base.vec2((o.left[mid][0] + o.right[mid][0]) * 0.5, (o.left[mid][1] + o.right[mid][1]) * 0.5)
+	if !ink.hit_test_outline(o, mid_pt) do return 19
+	if !ink.hit_test_polygon(poly, mid_pt) do return 20
+	if ink.hit_test_polygon(poly, base.vec2(5.0, 5.0)) do return 21
+	if !ink.hit_test_samples(samples[:], base.vec2(10.0, 50.0), 2.0) do return 22
+
+	// 3. Pressure + tilt sensitivity (Brush & Fountain chisel)
+	p_low: [8]ink.Sample
+	p_hi:  [8]ink.Sample
+	for i in 0 ..< 8 {
+		p_low[i] = ink.Sample{at = [2]f32{f32(i) * 15.0, 20.0}, time = f64(i) * 10.0, pressure = 0.2, tilt = [2]f32{0.0, 0.0}}
+		p_hi[i] = ink.Sample{at = [2]f32{f32(i) * 15.0, 20.0}, time = f64(i) * 10.0, pressure = 0.9, tilt = [2]f32{0.1, 0.0}}
+	}
+	o_low := ink.outline(&arena, p_low[:], ink.PEN_BRUSH)
+	o_hi := ink.outline(&arena, p_hi[:], ink.PEN_BRUSH)
+	if len(o_low.left) < 4 || len(o_hi.left) < 4 do return 23
+	ml := len(o_low.left) / 2
+	mh := len(o_hi.left) / 2
+	dl2 := (o_low.left[ml][1] - o_low.right[ml][1]) * (o_low.left[ml][1] - o_low.right[ml][1])
+	dh2 := (o_hi.left[mh][1] - o_hi.right[mh][1]) * (o_hi.left[mh][1] - o_hi.right[mh][1])
+	if !(dh2 > dl2) do return 24
+
+	// 4. Physical ink model (`lay` + `levels`) across Fountain, Felt, Brush, Ballpoint
+	fountain_laid := ink.lay(&arena, samples[:], ink.scaled(ink.PEN_FOUNTAIN, 2.0), 42)
+	if len(fountain_laid.pieces) < 10 || len(fountain_laid.blobs) < 2 do return 25
+	fountain_levels := ink.levels(&arena, fountain_laid, 4)
+	if len(fountain_levels) == 0 do return 26
+	for lv in fountain_levels {
+		if lv.alpha <= 0.0 || lv.alpha > 1.0 || len(lv.contours) == 0 do return 27
+	}
+
+	brush_laid := ink.lay(&arena, samples[:], ink.PEN_BRUSH, 99)
+	if len(brush_laid.pieces) < 20 do return 28
+	felt_laid := ink.lay(&arena, samples[:], ink.PEN_FELT, 7)
+	if len(felt_laid.pieces) < 10 do return 29
+
+	// 5. Render to gt:render.Draw_List and rasterize to framebuffer
+	cmds, ok_cm := memory.arena_allocate_slice(&arena, render.Draw_Command, 1024)
+	pixels, ok_px := memory.arena_allocate_slice(&arena, u32, 220 * 100)
+	if !ok_cm || !ok_px do return 30
+	dl: render.Draw_List
+	render.draw_list_init(&dl, cmds)
+	ink.draw_outline(&dl, o, base.color_rgb(20, 30, 80))
+	ink.draw_laid(&dl, fountain_laid, base.color_rgba(120, 20, 40, 220))
+	if dl.count < 20 do return 31
+
+	fb: render.Framebuffer
+	if !render.framebuffer_init(&fb, pixels, 220, 100) do return 32
+	bg := base.color_rgb(250, 248, 244)
+	render.framebuffer_clear(&fb, bg)
+	fs: font.Font_System
+	render.rasterize(&fb, &dl, &fs)
+	bg_u32 := (u32(bg.r) << 16) | (u32(bg.g) << 8) | u32(bg.b)
+	drawn := 0
+	for p in fb.pixels {
+		if p != bg_u32 do drawn += 1
+	}
+	if drawn < 200 do return 33
+
+	return 1
+}

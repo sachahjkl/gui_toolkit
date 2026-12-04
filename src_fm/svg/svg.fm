@@ -1,0 +1,1502 @@
+module svg
+
+// Freestanding SVG parser: XML tree, CSS stylesheets (`css.fm`), viewBox,
+// transforms, colors (hex/rgb/hsl/named/gradients), path d (M/L/H/V/C/S/Q/T/A/Z),
+// rect/circle/ellipse/line/polyline/polygon/g/use/text/tspan/markers.
+// Zero OS imports and zero mutable package globals.
+
+import "formula:math"
+import "formula:memory"
+import "formula:strings"
+
+Vec2  :: [2]f32
+Color :: [4]f32 // straight RGBA in 0..1
+
+// Parsed SVG drawing allocated in a caller-owned arena.
+Document :: struct {
+	view:  [4]f32, // viewBox: x, y, width, height
+	items: []Item,
+	ok:    bool,
+}
+
+Item :: union {
+	Shape,
+	Text,
+}
+
+Seg_Kind :: enum u8 {
+	Move  = 0,
+	Line  = 1,
+	Quad  = 2,
+	Cubic = 3,
+	Close = 4,
+}
+
+Seg :: struct {
+	kind: Seg_Kind,
+	c1:   Vec2,
+	c2:   Vec2,
+	p:    Vec2,
+}
+
+Shape :: struct {
+	segs:         []Seg,
+	has_fill:     bool,
+	fill:         Color,
+	has_stroke:   bool,
+	stroke:       Color,
+	stroke_width: f32,
+	dash:         []f32,
+	evenodd:      bool,
+}
+
+Anchor :: enum u8 {
+	Start  = 0,
+	Middle = 1,
+	End    = 2,
+}
+
+Text :: struct {
+	at:     Vec2,
+	anchor: Anchor,
+	size:   f32,
+	bold:   bool,
+	color:  Color,
+	text:   string,
+}
+
+// ============================================================================
+// Internal Arena-Backed Contextless Growable List
+// ============================================================================
+
+@(private)
+List :: struct($T: typeid) {
+	arena:    ^memory.Arena,
+	data:     [^]T,
+	count:    int,
+	capacity: int,
+}
+
+@(private)
+list_make :: proc "contextless" (arena: ^memory.Arena, $T: typeid) -> List(T) {
+	return List(T){arena = arena}
+}
+
+@(private)
+list_reserve :: proc "contextless" (l: ^List($T), need: int) -> bool {
+	if l == nil || l.arena == nil || need < 0 do return false
+	if need <= l.capacity do return true
+	cap := l.capacity
+	if cap < 8 do cap = 8
+	for cap < need {
+		cap *= 2
+	}
+	buf, ok := memory.arena_allocate_slice(l.arena, T, cap)
+	if !ok do return false
+	for i in 0 ..< l.count {
+		buf[i] = l.data[i]
+	}
+	l.data = raw_data(buf)
+	l.capacity = cap
+	return true
+}
+
+@(private)
+list_append :: proc "contextless" (l: ^List($T), val: T) -> bool {
+	if !list_reserve(l, l.count + 1) do return false
+	l.data[l.count] = val
+	l.count += 1
+	return true
+}
+
+@(private)
+list_slice :: proc "contextless" (l: ^List($T)) -> []T {
+	if l == nil || l.count <= 0 || l.data == nil do return nil
+	return l.data[:l.count]
+}
+
+// ============================================================================
+// Public Entry Point
+// ============================================================================
+
+// Parses SVG XML source `src` into a `Document` allocated inside `arena`.
+parse :: proc "contextless" (arena: ^memory.Arena, src: string) -> (doc: Document, ok: bool) {
+	if arena == nil || len(src) == 0 do return Document{}, false
+	p := Parser{
+		src     = src,
+		at      = 0,
+		arena   = arena,
+		items   = list_make(arena, Item),
+		markers = list_make(arena, Marker_Entry),
+		rules   = list_make(arena, Css_Rule),
+	}
+	root := read_tree(&p)
+	if root == nil do return Document{}, false
+	p.tree = root
+	svg_node := find_svg(root)
+	if svg_node == nil do return Document{}, false
+
+	doc.view = view_of(&p, svg_node)
+	collect_markers(&p, svg_node)
+	collect_sheets(&p, svg_node)
+	base_style := Style{
+		has_fill     = true,
+		fill         = Color{0, 0, 0, 1},
+		stroke_width = 1.0,
+		font_size    = 16.0,
+		opacity      = 1.0,
+	}
+	walk(&p, svg_node, IDENTITY, base_style)
+	doc.items = list_slice(&p.items)
+	doc.ok = true
+	return doc, true
+}
+
+// ============================================================================
+// XML Tree Parser
+// ============================================================================
+
+@(private)
+Attr :: struct {
+	key:   string,
+	value: string,
+}
+
+@(private)
+Node :: struct {
+	name:     string,
+	attrs:    List(Attr),
+	children: List(^Node),
+	text:     string,
+	parent:   ^Node,
+}
+
+@(private)
+Marker_Entry :: struct {
+	id:   string,
+	node: ^Node,
+}
+
+@(private)
+Parser :: struct {
+	src:       string,
+	at:        int,
+	arena:     ^memory.Arena,
+	items:     List(Item),
+	markers:   List(Marker_Entry),
+	tree:      ^Node,
+	rules:     List(Css_Rule),
+	use_depth: int,
+}
+
+@(private) USE_DEPTH :: 8
+
+@(private)
+node_new :: proc "contextless" (arena: ^memory.Arena) -> ^Node {
+	n, ok := memory.arena_allocate(arena, Node)
+	if !ok do return nil
+	n.attrs = list_make(arena, Attr)
+	n.children = list_make(arena, ^Node)
+	return n
+}
+
+@(private)
+read_tree :: proc "contextless" (p: ^Parser) -> ^Node {
+	root := node_new(p.arena)
+	if root == nil do return nil
+	stack := list_make(p.arena, ^Node)
+	if !list_append(&stack, root) do return nil
+	s := p.src
+	for p.at < len(s) {
+		top := stack.data[stack.count - 1]
+		lt := strings.index_byte(s[p.at:], '<')
+		if lt < 0 do break
+		if lt > 0 do text_add(p, top, s[p.at : p.at + lt])
+		p.at += lt
+		rest := s[p.at:]
+		if strings.has_prefix(rest, "<!--") {
+			end := strings.index_string(rest, "-->")
+			p.at = len(s) if end < 0 else p.at + end + 3
+		} else if strings.has_prefix(rest, "<![CDATA[") {
+			end := strings.index_string(rest, "]]>")
+			if end < 0 {
+				p.at = len(s)
+				break
+			}
+			text_add(p, top, rest[9:end])
+			p.at += end + 3
+		} else if strings.has_prefix(rest, "<?") || strings.has_prefix(rest, "<!") {
+			end := strings.index_byte(rest, '>')
+			p.at = len(s) if end < 0 else p.at + end + 1
+		} else if strings.has_prefix(rest, "</") {
+			end := strings.index_byte(rest, '>')
+			p.at = len(s) if end < 0 else p.at + end + 1
+			if stack.count > 1 do stack.count -= 1
+		} else {
+			n, closed := read_tag(p)
+			if n == nil do return root
+			n.parent = top
+			_ = list_append(&top.children, n)
+			if !closed do _ = list_append(&stack, n)
+		}
+	}
+	return root
+}
+
+@(private)
+read_tag :: proc "contextless" (p: ^Parser) -> (n: ^Node, closed: bool) {
+	s := p.src
+	i := p.at + 1
+	start := i
+	for i < len(s) && !is_space(s[i]) && s[i] != '>' && s[i] != '/' {
+		i += 1
+	}
+	n = node_new(p.arena)
+	if n == nil do return nil, false
+	n.name = s[start:i]
+	for i < len(s) {
+		for i < len(s) && is_space(s[i]) {
+			i += 1
+		}
+		if i >= len(s) do return nil, false
+		if s[i] == '>' {
+			p.at = i + 1
+			return n, false
+		}
+		if s[i] == '/' && i + 1 < len(s) && s[i + 1] == '>' {
+			p.at = i + 2
+			return n, true
+		}
+		k := i
+		for i < len(s) && s[i] != '=' && !is_space(s[i]) && s[i] != '>' && s[i] != '/' {
+			i += 1
+		}
+		key := s[k:i]
+		for i < len(s) && is_space(s[i]) {
+			i += 1
+		}
+		value := ""
+		if i < len(s) && s[i] == '=' {
+			i += 1
+			for i < len(s) && is_space(s[i]) {
+				i += 1
+			}
+			if i < len(s) && (s[i] == '"' || s[i] == '\'') {
+				q := s[i]
+				end := strings.index_byte(s[i + 1:], q)
+				if end < 0 do return nil, false
+				value = decode_entities(p.arena, s[i + 1 : i + 1 + end])
+				i += end + 2
+			}
+		}
+		if len(key) > 0 {
+			_ = list_append(&n.attrs, Attr{key = key, value = value})
+		} else {
+			i += 1
+		}
+	}
+	return nil, false
+}
+
+@(private)
+text_add :: proc "contextless" (p: ^Parser, n: ^Node, raw: string) {
+	t := decode_entities(p.arena, raw)
+	if len(n.text) == 0 {
+		n.text = t
+	} else {
+		b := strings.builder_make(p.arena)
+		_ = strings.builder_append_string(&b, n.text)
+		_ = strings.builder_append_string(&b, t)
+		n.text = strings.builder_to_string(&b)
+	}
+	if n.name == "text" && n.children.count > 0 && len(strings.trim_space(t)) > 0 {
+		c := node_new(p.arena)
+		if c != nil {
+			c.name = "tspan"
+			c.text = t
+			_ = list_append(&n.children, c)
+		}
+	}
+}
+
+@(private)
+is_space :: proc "contextless" (c: u8) -> bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+@(private)
+decode_entities :: proc "contextless" (arena: ^memory.Arena, s: string) -> string {
+	if strings.index_byte(s, '&') < 0 do return s
+	b := strings.builder_make(arena)
+	i := 0
+	for i < len(s) {
+		if s[i] != '&' {
+			_ = strings.builder_append_byte(&b, s[i])
+			i += 1
+			continue
+		}
+		end := strings.index_byte(s[i:], ';')
+		if end < 0 {
+			_ = strings.builder_append_byte(&b, s[i])
+			i += 1
+			continue
+		}
+		name := s[i + 1 : i + end]
+		if name == "lt" {
+			_ = strings.builder_append_byte(&b, '<')
+		} else if name == "gt" {
+			_ = strings.builder_append_byte(&b, '>')
+		} else if name == "amp" {
+			_ = strings.builder_append_byte(&b, '&')
+		} else if name == "quot" {
+			_ = strings.builder_append_byte(&b, '"')
+		} else if name == "apos" {
+			_ = strings.builder_append_byte(&b, '\'')
+		} else if name == "nbsp" {
+			_ = strings.builder_append_rune(&b, 0xA0)
+		} else if strings.has_prefix(name, "#x") || strings.has_prefix(name, "#X") {
+			v, ok := strings.parse_hex(name[2:])
+			if ok do _ = strings.builder_append_rune(&b, u32(v))
+		} else if strings.has_prefix(name, "#") {
+			v, ok := strings.parse_uint(name[1:])
+			if ok do _ = strings.builder_append_rune(&b, u32(v))
+		} else {
+			_ = strings.builder_append_string(&b, s[i : i + end + 1])
+		}
+		i += end + 1
+	}
+	return strings.builder_to_string(&b)
+}
+
+@(private)
+node_attr :: proc "contextless" (n: ^Node, key: string) -> (string, bool) {
+	if n == nil do return "", false
+	for i in 0 ..< n.attrs.count {
+		if n.attrs.data[i].key == key do return n.attrs.data[i].value, true
+	}
+	return "", false
+}
+
+@(private)
+find_svg :: proc "contextless" (n: ^Node) -> ^Node {
+	if n == nil do return nil
+	if n.name == "svg" do return n
+	for i in 0 ..< n.children.count {
+		if found := find_svg(n.children.data[i]); found != nil do return found
+	}
+	return nil
+}
+
+@(private)
+view_of :: proc "contextless" (p: ^Parser, svg_node: ^Node) -> [4]f32 {
+	if vb, ok := node_attr(svg_node, "viewBox"); ok {
+		nums := parse_numbers(p.arena, vb)
+		if len(nums) == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+			return [4]f32{nums[0], nums[1], nums[2], nums[3]}
+		}
+	}
+	w_str, has_w := node_attr(svg_node, "width")
+	h_str, has_h := node_attr(svg_node, "height")
+	w, _ := parse_length(w_str, has_w, false)
+	h, _ := parse_length(h_str, has_h, false)
+	return [4]f32{0.0, 0.0, w, h}
+}
+
+@(private)
+collect_markers :: proc "contextless" (p: ^Parser, n: ^Node) {
+	if n == nil do return
+	if n.name == "marker" {
+		if id, ok := node_attr(n, "id"); ok {
+			_ = list_append(&p.markers, Marker_Entry{id = id, node = n})
+		}
+		return
+	}
+	for i in 0 ..< n.children.count {
+		collect_markers(p, n.children.data[i])
+	}
+}
+
+@(private)
+find_marker :: proc "contextless" (p: ^Parser, id: string) -> ^Node {
+	for i := p.markers.count - 1; i >= 0; i -= 1 {
+		if p.markers.data[i].id == id do return p.markers.data[i].node
+	}
+	return nil
+}
+
+// ============================================================================
+// Style, Colors, Numbers, Transforms
+// ============================================================================
+
+@(private)
+Style :: struct {
+	has_fill:       bool,
+	fill:           Color,
+	has_stroke:     bool,
+	stroke:         Color,
+	stroke_width:   f32,
+	dash:           []f32,
+	font_size:      f32,
+	bold:           bool,
+	anchor:         Anchor,
+	opacity:        f32,
+	fill_opacity:   f32,
+	stroke_opacity: f32,
+	evenodd:        bool,
+}
+
+@(private)
+Affine :: [6]f32
+
+@(private)
+IDENTITY :: Affine{1.0, 0.0, 0.0, 1.0, 0.0, 0.0}
+
+@(private)
+affine_mul :: proc "contextless" (m: Affine, n: Affine) -> Affine {
+	return Affine{
+		m[0] * n[0] + m[2] * n[1],
+		m[1] * n[0] + m[3] * n[1],
+		m[0] * n[2] + m[2] * n[3],
+		m[1] * n[2] + m[3] * n[3],
+		m[0] * n[4] + m[2] * n[5] + m[4],
+		m[1] * n[4] + m[3] * n[5] + m[5],
+	}
+}
+
+@(private)
+affine_apply :: proc "contextless" (m: Affine, v: Vec2) -> Vec2 {
+	return Vec2{m[0] * v[0] + m[2] * v[1] + m[4], m[1] * v[0] + m[3] * v[1] + m[5]}
+}
+
+@(private)
+affine_scale :: proc "contextless" (m: Affine) -> f32 {
+	sx := math.square_root_f32(m[0] * m[0] + m[1] * m[1])
+	sy := math.square_root_f32(m[2] * m[2] + m[3] * m[3])
+	return (sx + sy) * 0.5
+}
+
+@(private)
+transform_of :: proc "contextless" (arena: ^memory.Arena, s: string) -> Affine {
+	m := IDENTITY
+	rest := s
+	for {
+		open := strings.index_byte(rest, '(')
+		close := strings.index_byte(rest, ')')
+		if open < 0 || close < open do break
+		raw_name := rest[:open]
+		// Trim leading commas and whitespace.
+		ns := 0
+		for ns < len(raw_name) && (is_space(raw_name[ns]) || raw_name[ns] == ',') {
+			ns += 1
+		}
+		name := strings.trim_space(raw_name[ns:])
+		v := parse_numbers(arena, rest[open + 1 : close])
+		t := IDENTITY
+		if name == "translate" {
+			if len(v) >= 1 do t[4] = v[0]
+			if len(v) >= 2 do t[5] = v[1]
+		} else if name == "scale" {
+			if len(v) >= 1 {
+				t[0] = v[0]
+				t[3] = v[0]
+			}
+			if len(v) >= 2 do t[3] = v[1]
+		} else if name == "rotate" {
+			if len(v) >= 1 {
+				sn, cs := math.sine_cosine(math.turns_from_degrees(f64(v[0])))
+				t = Affine{f32(cs), f32(sn), f32(-sn), f32(cs), 0.0, 0.0}
+				if len(v) >= 3 {
+					t = affine_mul(affine_mul(Affine{1, 0, 0, 1, v[1], v[2]}, t), Affine{1, 0, 0, 1, -v[1], -v[2]})
+				}
+			}
+		} else if name == "skewX" {
+			if len(v) >= 1 do t[2] = f32(math.tangent(math.turns_from_degrees(f64(v[0]))))
+		} else if name == "skewY" {
+			if len(v) >= 1 do t[1] = f32(math.tangent(math.turns_from_degrees(f64(v[0]))))
+		} else if name == "matrix" {
+			if len(v) >= 6 do t = Affine{v[0], v[1], v[2], v[3], v[4], v[5]}
+		}
+		m = affine_mul(m, t)
+		rest = rest[close + 1:]
+	}
+	return m
+}
+
+@(private)
+style_set :: proc "contextless" (arena: ^memory.Arena, st: ^Style, key: string, value: string) {
+	v := strings.trim_space(value)
+	if key == "fill" {
+		st.fill, st.has_fill = parse_paint(v, st.fill, st.has_fill)
+	} else if key == "stroke" {
+		st.stroke, st.has_stroke = parse_paint(v, st.stroke, st.has_stroke)
+	} else if key == "stroke-width" {
+		w, ok := parse_length(v, true, false)
+		if ok do st.stroke_width = w
+	} else if key == "stroke-dasharray" {
+		st.dash = nil if v == "none" else parse_numbers(arena, v)
+	} else if key == "font-size" {
+		w, ok := parse_length(v, true, false)
+		if ok do st.font_size = w
+	} else if key == "font-weight" {
+		st.bold = v == "bold" || v == "bolder" || (len(v) > 0 && v[0] >= '6' && v[0] <= '9')
+	} else if key == "text-anchor" {
+		if v == "middle" {
+			st.anchor = .Middle
+		} else if v == "end" {
+			st.anchor = .End
+		} else {
+			st.anchor = .Start
+		}
+	} else if key == "opacity" {
+		o, ok := parse_f32(v)
+		if ok do st.opacity = clamp_f32(o, 0.0, 1.0)
+	} else if key == "fill-opacity" {
+		o, ok := parse_f32(v)
+		if ok do st.fill_opacity = clamp_f32(o, 0.0, 1.0)
+	} else if key == "stroke-opacity" {
+		o, ok := parse_f32(v)
+		if ok do st.stroke_opacity = clamp_f32(o, 0.0, 1.0)
+	} else if key == "fill-rule" {
+		st.evenodd = v == "evenodd"
+	}
+}
+
+@(private)
+style_of :: proc "contextless" (p: ^Parser, n: ^Node, parent: Style) -> Style {
+	st := parent
+	st.opacity = 1.0
+	for i in 0 ..< n.attrs.count {
+		a := n.attrs.data[i]
+		style_set(p.arena, &st, a.key, a.value)
+	}
+	normal, important := sheet_decls(p, n)
+	for d in normal {
+		style_set(p.arena, &st, d.key, d.value)
+	}
+	if css, ok := node_attr(n, "style"); ok {
+		for d in decls_read(p.arena, css) {
+			style_set(p.arena, &st, d.key, d.value)
+		}
+	}
+	for d in important {
+		style_set(p.arena, &st, d.key, d.value)
+	}
+	return st
+}
+
+@(private)
+parse_paint :: proc "contextless" (v: string, prev: Color, prev_has: bool) -> (Color, bool) {
+	if v == "none" || v == "transparent" do return Color{}, false
+	c, ok := color_of(v)
+	if ok do return c, true
+	return prev, prev_has
+}
+
+// Parses #rgb, #rgba, #rrggbb, #rrggbbaa, rgb(), rgba(), hsl(), hsla(), and common CSS color names.
+color_of :: proc "contextless" (v: string) -> (Color, bool) {
+	s := strings.trim_space(v)
+	if len(s) == 0 do return Color{}, false
+	if s[0] == '#' {
+		h := s[1:]
+		if len(h) != 3 && len(h) != 4 && len(h) != 6 && len(h) != 8 do return Color{}, false
+		digits: [8]int
+		for i in 0 ..< len(h) {
+			d, ok := hex_digit(h[i])
+			if !ok do return Color{}, false
+			digits[i] = d
+		}
+		if len(h) == 3 || len(h) == 4 {
+			c := Color{f32(digits[0] * 17) / 255.0, f32(digits[1] * 17) / 255.0, f32(digits[2] * 17) / 255.0, 1.0}
+			if len(h) == 4 do c[3] = f32(digits[3] * 17) / 255.0
+			return c, true
+		}
+		c := Color{
+			f32(digits[0] * 16 + digits[1]) / 255.0,
+			f32(digits[2] * 16 + digits[3]) / 255.0,
+			f32(digits[4] * 16 + digits[5]) / 255.0,
+			1.0,
+		}
+		if len(h) == 8 do c[3] = f32(digits[6] * 16 + digits[7]) / 255.0
+		return c, true
+	}
+	if strings.has_prefix(s, "rgb") {
+		open := strings.index_byte(s, '(')
+		close := strings.last_index_byte(s, ')')
+		if open < 0 || close < open do return Color{}, false
+		inner := s[open + 1 : close]
+		c := Color{0, 0, 0, 1}
+		part_idx := 0
+		pos := 0
+		for pos <= len(inner) && part_idx < 4 {
+			comma := strings.index_byte(inner[pos:], ',')
+			seg := inner[pos:] if comma < 0 else inner[pos : pos + comma]
+			t := strings.trim_space(seg)
+			pct := strings.has_suffix(t, "%")
+			num_str := strings.trim_suffix(t, "%")
+			n, ok := parse_f32(num_str)
+			if !ok do return Color{}, false
+			if part_idx == 3 {
+				c[3] = (n / 100.0) if pct else n
+			} else {
+				c[part_idx] = (n / 100.0) if pct else (n / 255.0)
+			}
+			part_idx += 1
+			if comma < 0 do break
+			pos += comma + 1
+		}
+		if part_idx < 3 do return Color{}, false
+		return c, true
+	}
+	if strings.has_prefix(s, "hsl") {
+		open := strings.index_byte(s, '(')
+		close := strings.last_index_byte(s, ')')
+		if open < 0 || close < open do return Color{}, false
+		vals: [4]f32
+		vc := parse_numbers_fixed(s[open + 1 : close], vals[:])
+		if vc < 3 do return Color{}, false
+		h := vals[0] / 360.0 - f32(math.floor_f64(f64(vals[0] / 360.0)))
+		sat := clamp_f32(vals[1] / 100.0, 0.0, 1.0)
+		l := clamp_f32(vals[2] / 100.0, 0.0, 1.0)
+		q := (l * (1.0 + sat)) if l < 0.5 else (l + sat - l * sat)
+		pp := 2.0 * l - q
+		c := Color{hsl_hue(pp, q, h + 1.0 / 3.0), hsl_hue(pp, q, h), hsl_hue(pp, q, h - 1.0 / 3.0), 1.0}
+		if vc >= 4 {
+			a := (vals[3] / 100.0) if vals[3] > 1.0 else vals[3]
+			c[3] = clamp_f32(a, 0.0, 1.0)
+		}
+		return c, true
+	}
+	if strings.ascii_equal_fold(s, "black") do return Color{0, 0, 0, 1}, true
+	if strings.ascii_equal_fold(s, "white") do return Color{1, 1, 1, 1}, true
+	if strings.ascii_equal_fold(s, "red") do return Color{1, 0, 0, 1}, true
+	if strings.ascii_equal_fold(s, "green") do return Color{0, 0.5, 0, 1}, true
+	if strings.ascii_equal_fold(s, "blue") do return Color{0, 0, 1, 1}, true
+	if strings.ascii_equal_fold(s, "gray") || strings.ascii_equal_fold(s, "grey") do return Color{0.5, 0.5, 0.5, 1}, true
+	if strings.ascii_equal_fold(s, "yellow") do return Color{1, 1, 0, 1}, true
+	if strings.ascii_equal_fold(s, "orange") do return Color{1, 0.647, 0, 1}, true
+	if strings.ascii_equal_fold(s, "purple") do return Color{0.5, 0, 0.5, 1}, true
+	if strings.ascii_equal_fold(s, "cyan") do return Color{0, 1, 1, 1}, true
+	if strings.ascii_equal_fold(s, "magenta") do return Color{1, 0, 1, 1}, true
+	if strings.ascii_equal_fold(s, "lightgrey") || strings.ascii_equal_fold(s, "lightgray") do return Color{0.827, 0.827, 0.827, 1}, true
+	if strings.ascii_equal_fold(s, "darkgrey") || strings.ascii_equal_fold(s, "darkgray") do return Color{0.663, 0.663, 0.663, 1}, true
+	return Color{}, false
+}
+
+@(private)
+hsl_hue :: proc "contextless" (pp: f32, q: f32, t_in: f32) -> f32 {
+	t := t_in - f32(math.floor_f64(f64(t_in)))
+	if t < 1.0 / 6.0 do return pp + (q - pp) * 6.0 * t
+	if t < 0.5 do return q
+	if t < 2.0 / 3.0 do return pp + (q - pp) * (2.0 / 3.0 - t) * 6.0
+	return pp
+}
+
+@(private)
+hex_digit :: proc "contextless" (c: u8) -> (int, bool) {
+	if c >= '0' && c <= '9' do return int(c - '0'), true
+	if c >= 'a' && c <= 'f' do return int(c - 'a' + 10), true
+	if c >= 'A' && c <= 'F' do return int(c - 'A' + 10), true
+	return 0, false
+}
+
+@(private)
+parse_numbers_fixed :: proc "contextless" (s: string, out: []f32) -> int {
+	count := 0
+	i := 0
+	for i < len(s) && count < len(out) {
+		for i < len(s) && !starts_number(s, i) {
+			i += 1
+		}
+		if i >= len(s) do break
+		n, used := number_at(s, i)
+		if used == 0 {
+			i += 1
+			continue
+		}
+		out[count] = n
+		count += 1
+		i += used
+	}
+	return count
+}
+
+@(private)
+parse_numbers :: proc "contextless" (arena: ^memory.Arena, s: string) -> []f32 {
+	out := list_make(arena, f32)
+	i := 0
+	for i < len(s) {
+		for i < len(s) && !starts_number(s, i) {
+			i += 1
+		}
+		if i >= len(s) do break
+		n, used := number_at(s, i)
+		if used == 0 {
+			i += 1
+			continue
+		}
+		_ = list_append(&out, n)
+		i += used
+	}
+	return list_slice(&out)
+}
+
+@(private)
+starts_number :: proc "contextless" (s: string, i: int) -> bool {
+	c := s[i]
+	if (c >= '0' && c <= '9') || c == '-' || c == '+' do return true
+	return c == '.' && i + 1 < len(s) && s[i + 1] >= '0' && s[i + 1] <= '9'
+}
+
+@(private)
+number_at :: proc "contextless" (s: string, i: int) -> (f32, int) {
+	j := i
+	if j < len(s) && (s[j] == '-' || s[j] == '+') do j += 1
+	digits := false
+	dot := false
+	for j < len(s) {
+		c := s[j]
+		if c >= '0' && c <= '9' {
+			digits = true
+			j += 1
+			continue
+		}
+		if c == '.' && !dot {
+			dot = true
+			j += 1
+			continue
+		}
+		break
+	}
+	if !digits do return 0.0, 0
+	if j < len(s) && (s[j] == 'e' || s[j] == 'E') {
+		k := j + 1
+		if k < len(s) && (s[k] == '-' || s[k] == '+') do k += 1
+		if k < len(s) && s[k] >= '0' && s[k] <= '9' {
+			for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+				k += 1
+			}
+			j = k
+		}
+	}
+	v, _ := parse_f32(s[i:j])
+	return v, j - i
+}
+
+@(private)
+parse_f32 :: proc "contextless" (s: string) -> (f32, bool) {
+	t := strings.trim_space(s)
+	if len(t) == 0 do return 0.0, false
+	i := 0
+	neg := false
+	if t[i] == '-' {
+		neg = true
+		i += 1
+	} else if t[i] == '+' {
+		i += 1
+	}
+	if i >= len(t) do return 0.0, false
+	acc := 0.0
+	digits := 0
+	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+		acc = acc * 10.0 + f64(t[i] - '0')
+		digits += 1
+		i += 1
+	}
+	if i < len(t) && t[i] == '.' {
+		i += 1
+		frac := 0.1
+		for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+			acc += f64(t[i] - '0') * frac
+			frac *= 0.1
+			digits += 1
+			i += 1
+		}
+	}
+	if digits == 0 do return 0.0, false
+	if i < len(t) && (t[i] == 'e' || t[i] == 'E') {
+		i += 1
+		eneg := false
+		if i < len(t) && t[i] == '-' {
+			eneg = true
+			i += 1
+		} else if i < len(t) && t[i] == '+' {
+			i += 1
+		}
+		edig := 0
+		eval := 0
+		for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+			if eval < 300 do eval = eval * 10 + int(t[i] - '0')
+			edig += 1
+			i += 1
+		}
+		if edig == 0 do return 0.0, false
+		if eneg {
+			for _ in 0 ..< eval {
+				acc *= 0.1
+			}
+		} else {
+			for _ in 0 ..< eval {
+				acc *= 10.0
+			}
+		}
+	}
+	if i != len(t) do return 0.0, false
+	if neg do acc = -acc
+	return f32(acc), true
+}
+
+@(private)
+parse_length :: proc "contextless" (s: string, found: bool, plain: bool) -> (f32, bool) {
+	if !found do return 0.0, false
+	t := strings.trim_space(s)
+	if len(t) == 0 do return 0.0, false
+	n, used := number_at(t, 0)
+	if used == 0 do return 0.0, false
+	unit := t[used:]
+	if len(unit) == 0 || unit == "px" || plain do return n, true
+	if unit == "pt" do return n * 4.0 / 3.0, true
+	if unit == "em" do return n * 16.0, true
+	return 0.0, false
+}
+
+// ============================================================================
+// Elements -> Items
+// ============================================================================
+
+@(private)
+walk :: proc "contextless" (p: ^Parser, n: ^Node, m: Affine, parent: Style) {
+	if n == nil do return
+	switch n.name {
+	case "defs", "marker", "title", "desc", "style", "script", "clipPath", "mask", "pattern", "filter", "symbol", "linearGradient", "radialGradient", "metadata":
+		return
+	}
+	st := style_of(p, n, parent)
+	st.opacity *= parent.opacity
+	gradient_colors(p, n, &st)
+	mm := m
+	if t, ok := node_attr(n, "transform"); ok {
+		mm = affine_mul(m, transform_of(p.arena, t))
+	}
+	if n.name == "svg" || n.name == "g" || n.name == "a" || n.name == "switch" {
+		for i in 0 ..< n.children.count {
+			walk(p, n.children.data[i], mm, st)
+		}
+	} else if n.name == "use" {
+		ref, found := node_attr(n, "href")
+		if !found do ref, found = node_attr(n, "xlink:href")
+		if !found || !strings.has_prefix(ref, "#") || p.use_depth >= USE_DEPTH do return
+		target := find_id(p.tree, ref[1:])
+		if target == nil do return
+		xs, has_x := node_attr(n, "x")
+		ys, has_y := node_attr(n, "y")
+		x, _ := parse_length(xs, has_x, false)
+		y, _ := parse_length(ys, has_y, false)
+		p.use_depth += 1
+		walk(p, target, affine_mul(mm, Affine{1, 0, 0, 1, x, y}), st)
+		p.use_depth -= 1
+	} else if n.name == "path" {
+		d, _ := node_attr(n, "d")
+		shape_add(p, n, path_of(p.arena, d), mm, st)
+	} else if n.name == "rect" {
+		xs, hx := node_attr(n, "x")
+		ys, hy := node_attr(n, "y")
+		ws, hw := node_attr(n, "width")
+		hs, hh := node_attr(n, "height")
+		rxs, hrx := node_attr(n, "rx")
+		rys, hry := node_attr(n, "ry")
+		x, _ := parse_length(xs, hx, false)
+		y, _ := parse_length(ys, hy, false)
+		w, _ := parse_length(ws, hw, false)
+		h, _ := parse_length(hs, hh, false)
+		rx, ok_rx := parse_length(rxs, hrx, false)
+		ry, ok_ry := parse_length(rys, hry, false)
+		if !ok_rx do rx = ry
+		if !ok_ry do ry = rx
+		if rx > w * 0.5 do rx = w * 0.5
+		if ry > h * 0.5 do ry = h * 0.5
+		if w > 0.0 && h > 0.0 {
+			shape_add(p, n, rect_path(p.arena, x, y, w, h, rx, ry), mm, st)
+		}
+	} else if n.name == "circle" || n.name == "ellipse" {
+		cxs, hcx := node_attr(n, "cx")
+		cys, hcy := node_attr(n, "cy")
+		cx, _ := parse_length(cxs, hcx, false)
+		cy, _ := parse_length(cys, hcy, false)
+		rx := f32(0.0)
+		ry := f32(0.0)
+		if n.name == "circle" {
+			rs, hr := node_attr(n, "r")
+			r, _ := parse_length(rs, hr, false)
+			rx = r
+			ry = r
+		} else {
+			rxs, hrx := node_attr(n, "rx")
+			rys, hry := node_attr(n, "ry")
+			rx, _ = parse_length(rxs, hrx, false)
+			ry, _ = parse_length(rys, hry, false)
+		}
+		if rx > 0.0 && ry > 0.0 {
+			shape_add(p, n, ellipse_path(p.arena, cx, cy, rx, ry), mm, st)
+		}
+	} else if n.name == "line" {
+		x1s, hx1 := node_attr(n, "x1")
+		y1s, hy1 := node_attr(n, "y1")
+		x2s, hx2 := node_attr(n, "x2")
+		y2s, hy2 := node_attr(n, "y2")
+		x1, _ := parse_length(x1s, hx1, false)
+		y1, _ := parse_length(y1s, hy1, false)
+		x2, _ := parse_length(x2s, hx2, false)
+		y2, _ := parse_length(y2s, hy2, false)
+		st.has_fill = false
+		segs := [2]Seg{{kind = .Move, p = Vec2{x1, y1}}, {kind = .Line, p = Vec2{x2, y2}}}
+		shape_add(p, n, segs[:], mm, st)
+	} else if n.name == "polyline" || n.name == "polygon" {
+		pts, _ := node_attr(n, "points")
+		v := parse_numbers(p.arena, pts)
+		segs := list_make(p.arena, Seg)
+		i := 0
+		for i + 1 < len(v) {
+			k := Seg_Kind.Move if i == 0 else Seg_Kind.Line
+			_ = list_append(&segs, Seg{kind = k, p = Vec2{v[i], v[i + 1]}})
+			i += 2
+		}
+		if n.name == "polygon" && segs.count > 0 {
+			_ = list_append(&segs, Seg{kind = .Close})
+		}
+		shape_add(p, n, list_slice(&segs), mm, st)
+	} else if n.name == "text" {
+		text_items(p, n, mm, st)
+	}
+}
+
+@(private)
+first_gradient_stop :: proc "contextless" (p: ^Parser, ref: string) -> (Color, bool) {
+	if !strings.has_prefix(ref, "url(#") do return Color{}, false
+	id := strings.trim_suffix(strings.trim_prefix(ref, "url(#"), ")")
+	for _ in 0 ..< USE_DEPTH {
+		g := find_id(p.tree, id)
+		if g == nil do return Color{}, false
+		for i in 0 ..< g.children.count {
+			c := g.children.data[i]
+			if c.name != "stop" do continue
+			col, ok := node_property(c, "stop-color")
+			if ok {
+				v, ok_col := color_of(col)
+				if ok_col do return v, true
+			}
+		}
+		next, linked := node_attr(g, "href")
+		if !linked do next, linked = node_attr(g, "xlink:href")
+		if !linked || !strings.has_prefix(next, "#") do return Color{}, false
+		id = next[1:]
+	}
+	return Color{}, false
+}
+
+@(private)
+gradient_colors :: proc "contextless" (p: ^Parser, n: ^Node, st: ^Style) {
+	if v, ok := node_property(n, "fill"); ok && strings.has_prefix(v, "url(") {
+		c, found := first_gradient_stop(p, v)
+		st.fill = c
+		st.has_fill = found
+	}
+	if v, ok := node_property(n, "stroke"); ok && strings.has_prefix(v, "url(") {
+		c, found := first_gradient_stop(p, v)
+		st.stroke = c
+		st.has_stroke = found
+	}
+}
+
+@(private)
+node_property :: proc "contextless" (n: ^Node, key: string) -> (string, bool) {
+	if css, has := node_attr(n, "style"); has {
+		pos := 0
+		for pos <= len(css) {
+			semi := strings.index_byte(css[pos:], ';')
+			decl := css[pos:] if semi < 0 else css[pos : pos + semi]
+			colon := strings.index_byte(decl, ':')
+			if colon > 0 && strings.trim_space(decl[:colon]) == key {
+				return strings.trim_space(decl[colon + 1:]), true
+			}
+			if semi < 0 do break
+			pos += semi + 1
+		}
+	}
+	v, found := node_attr(n, key)
+	return strings.trim_space(v), found
+}
+
+@(private)
+find_id :: proc "contextless" (n: ^Node, id: string) -> ^Node {
+	if n == nil do return nil
+	if v, ok := node_attr(n, "id"); ok && v == id do return n
+	for i in 0 ..< n.children.count {
+		if f := find_id(n.children.data[i], id); f != nil do return f
+	}
+	return nil
+}
+
+@(private)
+shape_add :: proc "contextless" (p: ^Parser, n: ^Node, segs: []Seg, m: Affine, st: Style) {
+	if len(segs) == 0 do return
+	sc := affine_scale(m)
+	sw := st.stroke_width * sc
+	out, ok := memory.arena_allocate_slice_uninitialized(p.arena, Seg, len(segs))
+	if !ok do return
+	for i in 0 ..< len(segs) {
+		s := segs[i]
+		out[i] = Seg{
+			kind = s.kind,
+			c1   = affine_apply(m, s.c1),
+			c2   = affine_apply(m, s.c2),
+			p    = affine_apply(m, s.p),
+		}
+	}
+	fa := st.opacity * (1.0 if st.fill_opacity == 0.0 else st.fill_opacity)
+	sa := st.opacity * (1.0 if st.stroke_opacity == 0.0 else st.stroke_opacity)
+	fill := st.fill
+	if st.has_fill do fill[3] *= fa
+	stroke := st.stroke
+	if st.has_stroke do stroke[3] *= sa
+	dash: []f32 = nil
+	if len(st.dash) > 0 {
+		d_buf, ok_d := memory.arena_allocate_slice_uninitialized(p.arena, f32, len(st.dash))
+		if ok_d {
+			for i in 0 ..< len(st.dash) {
+				d_buf[i] = st.dash[i] * sc
+			}
+			dash = d_buf
+		}
+	}
+	item_val: Item = Shape{
+		segs         = out,
+		has_fill     = st.has_fill,
+		fill         = fill,
+		has_stroke   = st.has_stroke,
+		stroke       = stroke,
+		stroke_width = sw,
+		dash         = dash,
+		evenodd      = st.evenodd,
+	}
+	_ = list_append(&p.items, item_val)
+	markers_add(p, n, segs, m, st)
+}
+
+@(private)
+markers_add :: proc "contextless" (p: ^Parser, n: ^Node, segs: []Seg, m: Affine, st: Style) {
+	keys := [2]string{"marker-start", "marker-end"}
+	for ki in 0 ..< 2 {
+		key := keys[ki]
+		ref, ok := node_property(n, key)
+		if !ok || !strings.has_prefix(ref, "url(#") do continue
+		id := strings.trim_suffix(strings.trim_prefix(ref, "url(#"), ")")
+		mk := find_marker(p, id)
+		if mk == nil do continue
+		is_start := ki == 0
+		at, dir := ends_of(segs, is_start)
+		angle := f64(0.0)
+		orient, _ := node_attr(mk, "orient")
+		if orient == "auto" {
+			angle = f64(math.arc_tangent_2(f64(dir[1]), f64(dir[0])))
+		} else if orient == "auto-start-reverse" {
+			angle = f64(math.arc_tangent_2(f64(dir[1]), f64(dir[0]))) + (0.5 if is_start else 0.0)
+		} else {
+			if deg, ok_a := parse_f32(orient); ok_a {
+				angle = f64(math.turns_from_degrees(f64(deg)))
+			}
+		}
+		mws, hmw := node_attr(mk, "markerWidth")
+		mhs, hmh := node_attr(mk, "markerHeight")
+		mw, ok_mw := parse_length(mws, hmw, false)
+		mh, ok_mh := parse_length(mhs, hmh, false)
+		if !ok_mw do mw = 3.0
+		if !ok_mh do mh = 3.0
+		rxs, hrx := node_attr(mk, "refX")
+		rys, hry := node_attr(mk, "refY")
+		rx, _ := parse_length(rxs, hrx, false)
+		ry, _ := parse_length(rys, hry, false)
+		vb := view_of(p, mk)
+		sx := f32(1.0)
+		sy := f32(1.0)
+		if vb[2] > 0.0 && vb[3] > 0.0 {
+			sx = mw / vb[2]
+			sy = mh / vb[3]
+			s := sx if sx < sy else sy
+			sx = s
+			sy = s
+		}
+		units, _ := node_attr(mk, "markerUnits")
+		k := f32(1.0) if units == "userSpaceOnUse" else st.stroke_width
+		sn, cs := math.sine_cosine(math.Turns(angle))
+		t := affine_mul(m, Affine{1, 0, 0, 1, at[0], at[1]})
+		t = affine_mul(t, Affine{f32(cs), f32(sn), f32(-sn), f32(cs), 0, 0})
+		t = affine_mul(t, Affine{k * sx, 0, 0, k * sy, 0, 0})
+		t = affine_mul(t, Affine{1, 0, 0, 1, -rx, -ry})
+		inner := style_of(p, mk, Style{
+			has_fill     = true,
+			fill         = Color{0, 0, 0, 1},
+			stroke_width = 1.0,
+			font_size    = st.font_size,
+			opacity      = 1.0,
+		})
+		inner.opacity *= st.opacity
+		for ci in 0 ..< mk.children.count {
+			walk(p, mk.children.data[ci], t, inner)
+		}
+	}
+}
+
+@(private)
+ends_of :: proc "contextless" (segs: []Seg, is_start: bool) -> (at: Vec2, dir: Vec2) {
+	if is_start {
+		at = segs[0].p
+		for i in 1 ..< len(segs) {
+			s := segs[i]
+			to := s.c1 if (s.kind == .Cubic || s.kind == .Quad) else s.p
+			if to[0] != at[0] || to[1] != at[1] {
+				return at, Vec2{to[0] - at[0], to[1] - at[1]}
+			}
+		}
+		return at, Vec2{1, 0}
+	}
+	last := len(segs) - 1
+	for last > 0 && segs[last].kind == .Close {
+		last -= 1
+	}
+	at = segs[last].p
+	prev := segs[last - 1].p if last > 0 else at
+	from := prev
+	if segs[last].kind == .Cubic {
+		from = segs[last].c2
+	} else if segs[last].kind == .Quad {
+		from = segs[last].c1
+	}
+	if from[0] == at[0] && from[1] == at[1] do from = prev
+	return at, Vec2{at[0] - from[0], at[1] - from[1]}
+}
+
+@(private)
+rect_path :: proc "contextless" (arena: ^memory.Arena, x: f32, y: f32, w: f32, h: f32, rx: f32, ry: f32) -> []Seg {
+	segs := list_make(arena, Seg)
+	if rx <= 0.0 || ry <= 0.0 {
+		_ = list_append(&segs, Seg{kind = .Move, p = Vec2{x, y}})
+		_ = list_append(&segs, Seg{kind = .Line, p = Vec2{x + w, y}})
+		_ = list_append(&segs, Seg{kind = .Line, p = Vec2{x + w, y + h}})
+		_ = list_append(&segs, Seg{kind = .Line, p = Vec2{x, y + h}})
+		_ = list_append(&segs, Seg{kind = .Close})
+		return list_slice(&segs)
+	}
+	K :: f32(0.5522848)
+	_ = list_append(&segs, Seg{kind = .Move, p = Vec2{x + rx, y}})
+	_ = list_append(&segs, Seg{kind = .Line, p = Vec2{x + w - rx, y}})
+	_ = list_append(&segs, Seg{kind = .Cubic, c1 = Vec2{x + w - rx + rx * K, y}, c2 = Vec2{x + w, y + ry - ry * K}, p = Vec2{x + w, y + ry}})
+	_ = list_append(&segs, Seg{kind = .Line, p = Vec2{x + w, y + h - ry}})
+	_ = list_append(&segs, Seg{kind = .Cubic, c1 = Vec2{x + w, y + h - ry + ry * K}, c2 = Vec2{x + w - rx + rx * K, y + h}, p = Vec2{x + w - rx, y + h}})
+	_ = list_append(&segs, Seg{kind = .Line, p = Vec2{x + rx, y + h}})
+	_ = list_append(&segs, Seg{kind = .Cubic, c1 = Vec2{x + rx - rx * K, y + h}, c2 = Vec2{x, y + h - ry + ry * K}, p = Vec2{x, y + h - ry}})
+	_ = list_append(&segs, Seg{kind = .Line, p = Vec2{x, y + ry}})
+	_ = list_append(&segs, Seg{kind = .Cubic, c1 = Vec2{x, y + ry - ry * K}, c2 = Vec2{x + rx - rx * K, y}, p = Vec2{x + rx, y}})
+	_ = list_append(&segs, Seg{kind = .Close})
+	return list_slice(&segs)
+}
+
+@(private)
+ellipse_path :: proc "contextless" (arena: ^memory.Arena, cx: f32, cy: f32, rx: f32, ry: f32) -> []Seg {
+	K :: f32(0.5522848)
+	segs := list_make(arena, Seg)
+	_ = list_append(&segs, Seg{kind = .Move, p = Vec2{cx + rx, cy}})
+	_ = list_append(&segs, Seg{kind = .Cubic, c1 = Vec2{cx + rx, cy + ry * K}, c2 = Vec2{cx + rx * K, cy + ry}, p = Vec2{cx, cy + ry}})
+	_ = list_append(&segs, Seg{kind = .Cubic, c1 = Vec2{cx - rx * K, cy + ry}, c2 = Vec2{cx - rx, cy + ry * K}, p = Vec2{cx - rx, cy}})
+	_ = list_append(&segs, Seg{kind = .Cubic, c1 = Vec2{cx - rx, cy - ry * K}, c2 = Vec2{cx - rx * K, cy - ry}, p = Vec2{cx, cy - ry}})
+	_ = list_append(&segs, Seg{kind = .Cubic, c1 = Vec2{cx + rx * K, cy - ry}, c2 = Vec2{cx + rx, cy - ry * K}, p = Vec2{cx + rx, cy}})
+	_ = list_append(&segs, Seg{kind = .Close})
+	return list_slice(&segs)
+}
+
+// Parses an SVG path `d` attribute into absolute segments (arcs converted to cubics).
+path_of :: proc "contextless" (arena: ^memory.Arena, d: string) -> []Seg {
+	segs := list_make(arena, Seg)
+	cur := Vec2{0, 0}
+	start := Vec2{0, 0}
+	last_ctrl := Vec2{0, 0}
+	last_cmd := u8(0)
+	cmd := u8(0)
+	i := 0
+	for i < len(d) {
+		c := d[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+			cmd = c
+			i += 1
+			if c == 'Z' || c == 'z' {
+				_ = list_append(&segs, Seg{kind = .Close})
+				cur = start
+				last_cmd = c
+				continue
+			}
+		}
+		if cmd == 0 {
+			i += 1
+			continue
+		}
+		low := cmd | 0x20
+		want := 0
+		if low == 'm' || low == 'l' || low == 't' {
+			want = 2
+		} else if low == 'h' || low == 'v' {
+			want = 1
+		} else if low == 'c' {
+			want = 6
+		} else if low == 's' || low == 'q' {
+			want = 4
+		} else if low == 'a' {
+			want = 7
+		} else {
+			i += 1
+			continue
+		}
+		v: [7]f32
+		got := 0
+		for got < want && i < len(d) {
+			for i < len(d) && (is_space(d[i]) || d[i] == ',') {
+				i += 1
+			}
+			if i >= len(d) do break
+			if low == 'a' && (got == 3 || got == 4) && (d[i] == '0' || d[i] == '1') {
+				v[got] = f32(d[i] - '0')
+				got += 1
+				i += 1
+				continue
+			}
+			if !starts_number(d, i) do break
+			n, used := number_at(d, i)
+			if used == 0 do break
+			v[got] = n
+			got += 1
+			i += used
+		}
+		if got < want {
+			for i < len(d) && !((d[i] >= 'A' && d[i] <= 'Z') || (d[i] >= 'a' && d[i] <= 'z')) {
+				i += 1
+			}
+			continue
+		}
+		rel := cmd >= 'a'
+		bx := cur[0] if rel else f32(0.0)
+		by := cur[1] if rel else f32(0.0)
+		if low == 'm' {
+			cur = Vec2{bx + v[0], by + v[1]}
+			start = cur
+			_ = list_append(&segs, Seg{kind = .Move, p = cur})
+			cmd = 'l' if rel else 'L'
+		} else if low == 'l' {
+			cur = Vec2{bx + v[0], by + v[1]}
+			_ = list_append(&segs, Seg{kind = .Line, p = cur})
+		} else if low == 'h' {
+			cur = Vec2{bx + v[0], cur[1]}
+			_ = list_append(&segs, Seg{kind = .Line, p = cur})
+		} else if low == 'v' {
+			cur = Vec2{cur[0], by + v[0]}
+			_ = list_append(&segs, Seg{kind = .Line, p = cur})
+		} else if low == 'c' {
+			c1 := Vec2{bx + v[0], by + v[1]}
+			c2 := Vec2{bx + v[2], by + v[3]}
+			pt := Vec2{bx + v[4], by + v[5]}
+			_ = list_append(&segs, Seg{kind = .Cubic, c1 = c1, c2 = c2, p = pt})
+			last_ctrl = c2
+			cur = pt
+		} else if low == 's' {
+			lc := last_cmd | 0x20
+			c1 := Vec2{2.0 * cur[0] - last_ctrl[0], 2.0 * cur[1] - last_ctrl[1]} if (lc == 'c' || lc == 's') else cur
+			c2 := Vec2{bx + v[0], by + v[1]}
+			pt := Vec2{bx + v[2], by + v[3]}
+			_ = list_append(&segs, Seg{kind = .Cubic, c1 = c1, c2 = c2, p = pt})
+			last_ctrl = c2
+			cur = pt
+		} else if low == 'q' {
+			c1 := Vec2{bx + v[0], by + v[1]}
+			pt := Vec2{bx + v[2], by + v[3]}
+			_ = list_append(&segs, Seg{kind = .Quad, c1 = c1, p = pt})
+			last_ctrl = c1
+			cur = pt
+		} else if low == 't' {
+			lc := last_cmd | 0x20
+			c1 := Vec2{2.0 * cur[0] - last_ctrl[0], 2.0 * cur[1] - last_ctrl[1]} if (lc == 'q' || lc == 't') else cur
+			pt := Vec2{bx + v[0], by + v[1]}
+			_ = list_append(&segs, Seg{kind = .Quad, c1 = c1, p = pt})
+			last_ctrl = c1
+			cur = pt
+		} else if low == 'a' {
+			pt := Vec2{bx + v[5], by + v[6]}
+			arx := -v[0] if v[0] < 0.0 else v[0]
+			ary := -v[1] if v[1] < 0.0 else v[1]
+			arc_add(&segs, cur, arx, ary, f64(math.turns_from_degrees(f64(v[2]))), v[3] != 0.0, v[4] != 0.0, pt)
+			cur = pt
+		}
+		last_cmd = cmd
+	}
+	return list_slice(&segs)
+}
+
+@(private)
+arc_point :: proc "contextless" (c: Vec2, rx: f64, ry: f64, cs: f64, sn: f64, t: f64) -> Vec2 {
+	s, k := math.sine_cosine(math.Turns(t))
+	x := rx * k
+	y := ry * s
+	return Vec2{c[0] + f32(cs * x - sn * y), c[1] + f32(sn * x + cs * y)}
+}
+
+@(private)
+arc_deriv :: proc "contextless" (rx: f64, ry: f64, cs: f64, sn: f64, t: f64) -> Vec2 {
+	s, k := math.sine_cosine(math.Turns(t))
+	x := -rx * s
+	y := ry * k
+	return Vec2{f32(cs * x - sn * y), f32(sn * x + cs * y)}
+}
+
+@(private)
+arc_add :: proc "contextless" (segs: ^List(Seg), from: Vec2, rx_in: f32, ry_in: f32, rot: f64, large: bool, sweep: bool, to: Vec2) {
+	rx := f64(rx_in)
+	ry := f64(ry_in)
+	if rx == 0.0 || ry == 0.0 || (from[0] == to[0] && from[1] == to[1]) {
+		_ = list_append(segs, Seg{kind = .Line, p = to})
+		return
+	}
+	sn, cs := math.sine_cosine(math.Turns(rot))
+	dx := f64(from[0] - to[0]) * 0.5
+	dy := f64(from[1] - to[1]) * 0.5
+	x1 := cs * dx + sn * dy
+	y1 := -sn * dx + cs * dy
+	lambda := (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
+	if lambda > 1.0 {
+		s := math.square_root(lambda)
+		rx *= s
+		ry *= s
+	}
+	num := rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1
+	den := rx * rx * y1 * y1 + ry * ry * x1 * x1
+	ratio := (num / den) if den > 0.0 else 0.0
+	if ratio < 0.0 do ratio = 0.0
+	k := math.square_root(ratio)
+	if large == sweep do k = -k
+	cxp := k * rx * y1 / ry
+	cyp := -k * ry * x1 / rx
+	midx := f64(from[0] + to[0]) * 0.5
+	midy := f64(from[1] + to[1]) * 0.5
+	c := Vec2{f32(cs * cxp - sn * cyp + midx), f32(sn * cxp + cs * cyp + midy)}
+
+	ux := (x1 - cxp) / rx
+	uy := (y1 - cyp) / ry
+	vx := (-x1 - cxp) / rx
+	vy := (-y1 - cyp) / ry
+	t1 := f64(math.arc_tangent_2(uy, ux))
+	dt := f64(math.arc_tangent_2(ux * vy - uy * vx, ux * vx + uy * vy))
+	if !sweep && dt > 0.0 do dt -= 1.0
+	if sweep && dt < 0.0 do dt += 1.0
+	abs_dt := -dt if dt < 0.0 else dt
+	n := int(math.ceiling_f64(abs_dt / 0.25))
+	if n < 1 do n = 1
+	step := dt / f64(n)
+	kk := f32(4.0 / 3.0 * math.tangent(math.Turns(step * 0.25)))
+	t := t1
+	for idx in 0 ..< n {
+		a := t
+		b := t + step
+		p0 := arc_point(c, rx, ry, cs, sn, a)
+		p1 := arc_point(c, rx, ry, cs, sn, b)
+		d0 := arc_deriv(rx, ry, cs, sn, a)
+		d1 := arc_deriv(rx, ry, cs, sn, b)
+		c1 := Vec2{p0[0] + kk * d0[0], p0[1] + kk * d0[1]}
+		c2 := Vec2{p1[0] - kk * d1[0], p1[1] - kk * d1[1]}
+		end_pt := to if idx == n - 1 else p1
+		_ = list_append(segs, Seg{kind = .Cubic, c1 = c1, c2 = c2, p = end_pt})
+		t = b
+	}
+}
+
+@(private)
+text_coord :: proc "contextless" (n: ^Node, key: string, size: f32) -> (f32, bool) {
+	raw, ok := node_attr(n, key)
+	if !ok do return 0.0, false
+	t := strings.trim_space(raw)
+	if strings.has_suffix(t, "em") {
+		v, used := number_at(t, 0)
+		if used == 0 do return 0.0, false
+		return v * size, true
+	}
+	return parse_length(t, true, true)
+}
+
+@(private)
+text_items :: proc "contextless" (p: ^Parser, n: ^Node, m: Affine, st: Style) {
+	x, _ := text_coord(n, "x", st.font_size)
+	y, _ := text_coord(n, "y", st.font_size)
+	if dy, ok := text_coord(n, "dy", st.font_size); ok do y += dy
+	has_spans := false
+	for i in 0 ..< n.children.count {
+		if n.children.data[i].name == "tspan" {
+			has_spans = true
+			break
+		}
+	}
+	if !has_spans {
+		item_text(p, n.text, Vec2{x, y}, m, st)
+		return
+	}
+	at := Vec2{x, y}
+	for i in 0 ..< n.children.count {
+		c := n.children.data[i]
+		if c.name != "tspan" do continue
+		cs := style_of(p, c, st)
+		cs.opacity *= st.opacity
+		if tx, ok := text_coord(c, "x", cs.font_size); ok do at[0] = tx
+		if ty, ok := text_coord(c, "y", cs.font_size); ok do at[1] = ty
+		if dy, ok := text_coord(c, "dy", cs.font_size); ok do at[1] += dy
+		line := c.text
+		words := 0
+		for wi in 0 ..< c.children.count {
+			if c.children.data[wi].name == "tspan" do words += 1
+		}
+		if words > 0 {
+			b := strings.builder_make(p.arena)
+			first := true
+			for wi in 0 ..< c.children.count {
+				w := c.children.data[wi]
+				if w.name != "tspan" do continue
+				if first {
+					ws := style_of(p, w, cs)
+					cs.bold = ws.bold
+					first = false
+				}
+				_ = strings.builder_append_string(&b, w.text)
+			}
+			line = strings.builder_to_string(&b)
+		}
+		item_text(p, line, at, m, cs)
+	}
+}
+
+@(private)
+item_text :: proc "contextless" (p: ^Parser, s: string, at: Vec2, m: Affine, st: Style) {
+	t := strings.trim_space(s)
+	if len(t) == 0 do return
+	col := st.fill if st.has_fill else Color{0, 0, 0, 1}
+	col[3] *= st.opacity * (1.0 if st.fill_opacity == 0.0 else st.fill_opacity)
+	cloned, ok := memory.arena_clone_string(p.arena, t)
+	if !ok do cloned = t
+	item_val: Item = Text{
+		at     = affine_apply(m, at),
+		anchor = st.anchor,
+		size   = st.font_size * affine_scale(m),
+		bold   = st.bold,
+		color  = col,
+		text   = cloned,
+	}
+	_ = list_append(&p.items, item_val)
+}
+
+@(private)
+clamp_f32 :: proc "contextless" (v: f32, lo: f32, hi: f32) -> f32 {
+	if v < lo do return lo
+	if v > hi do return hi
+	return v
+}

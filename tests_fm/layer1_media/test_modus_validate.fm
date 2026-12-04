@@ -1,0 +1,31 @@
+module test_modus_validate
+
+// Compiles `modus/entry.fm` (which imports all 7 Layer 1 media modules) into
+// an in-memory Modus v9 `.module` during `#run` and validates zero foreign
+// imports, clean `module_image.write`, Modus v9 header magic, and contract validation.
+
+#collection modus "/home/sacha/Projects/formula/build/modus/library/modus"
+
+import "base:compiler"
+import "formula:module_image"
+import mod_contract "modus:contract/module"
+
+MODUS_OK :: #run validate_modus_module()
+
+validate_modus_module :: proc() -> int {
+	w := compiler.workspace_create()
+	if !compiler.workspace_compile(w, "modus/entry.fm") do return 10
+	if compiler.foreign_count(w) != 0 do return 11
+	file, refusal := module_image.write(w, "entry", "gui_toolkit Layer 1 media modules.")
+	if refusal.refusal != .None do return 12
+	if mod_contract.validate(file) != .None do return 13
+	if len(file) < 64 do return 14
+	if file[0] != 'M' || file[1] != 'O' || file[2] != 'D' || file[3] != 'U' || file[4] != 'L' || file[5] != 'E' do return 15
+	if file[8] != 9 do return 16
+	return 1
+}
+
+// run: test_modus_v9_module_validates() == 1
+test_modus_v9_module_validates :: proc() -> int {
+	return MODUS_OK
+}

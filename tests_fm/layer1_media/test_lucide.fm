@@ -1,0 +1,89 @@
+module test_lucide
+
+// Unit tests for freestanding `gt:lucide`: 1,876-icon catalog, binary search,
+// reverse lookup, TTF font loading, vector paths, and `gt:render` drawing.
+
+import "formula:memory"
+import "formula:os"
+import "gt:base"
+import "gt:font"
+import "gt:lucide"
+import "gt:render"
+
+// run: test_lucide_catalog_and_draw() == 1
+test_lucide_catalog_and_draw :: proc() -> int {
+	if lucide.icon_count() != 1876 do return 10
+
+	// Verify sorted order and binary search lookup across catalog.
+	prev := ""
+	for i in 0 ..< lucide.icon_count() {
+		entry, ok := lucide.icon_at(i)
+		if !ok do return 11
+		if len(entry.name) == 0 || len(entry.glyph) == 0 do return 12
+		if i > 0 && !(prev < entry.name) do return 13
+		prev = entry.name
+	}
+
+	g_search, ok_s := lucide.glyph_of("search")
+	if !ok_s || g_search != lucide.SEARCH do return 14
+	g_first, ok_f := lucide.glyph_of("a-arrow-down")
+	if !ok_f || g_first != lucide.A_ARROW_DOWN do return 15
+	g_last, ok_l := lucide.glyph_of("zoom-out")
+	if !ok_l || g_last != lucide.ZOOM_OUT do return 16
+	_, ok_miss := lucide.glyph_of("definitely-not-an-icon")
+	if ok_miss do return 17
+
+	// Reverse lookup and codepoint decoding.
+	cp := lucide.codepoint_of(lucide.A_ARROW_DOWN)
+	if cp != 0xE585 do return 18
+	rev, ok_rev := lucide.name_of(lucide.SEARCH)
+	if !ok_rev || rev != "search" do return 19
+
+	// Verify embedded TTF data starts with TrueType SFNT magic (0x00010000).
+	ttf := lucide.DATA
+	if len(ttf) < 100000 do return 20
+	if ttf[0] != 0x00 || ttf[1] != 0x01 || ttf[2] != 0x00 || ttf[3] != 0x00 do return 21
+
+	// Allocate arena for Font_System, Draw_List, and Framebuffer.
+	backing, ok_mem := os.memory_allocate(512 * 1024)
+	if !ok_mem do return 22
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	fs, ok_fs := memory.arena_allocate(&arena, font.Font_System)
+	atlas, ok_at := memory.arena_allocate_bytes(&arena, 128 * 128, 8)
+	scratch, ok_sc := memory.arena_allocate_bytes(&arena, 32768, 8)
+	cmds, ok_cm := memory.arena_allocate_slice(&arena, render.Draw_Command, 256)
+	txt, ok_tx := memory.arena_allocate_bytes(&arena, 4096, 8)
+	pixels, ok_px := memory.arena_allocate_slice(&arena, u32, 128 * 64)
+	if !ok_fs || !ok_at || !ok_sc || !ok_cm || !ok_tx || !ok_px do return 23
+
+	if !font.font_init(fs, atlas, 128, 128, scratch) do return 24
+	if !lucide.load_font(fs) do return 25
+
+	dl: render.Draw_List
+	render.draw_list_init(&dl, cmds, txt)
+
+	// Draw both TTF icons and pure-vector Lucide icons.
+	lucide.draw_icon(&dl, 4.0, 4.0, lucide.SEARCH, 24.0, base.color_rgb(240, 240, 240))
+	if !lucide.draw_icon_by_name(&dl, 34.0, 4.0, "check", 24.0, base.color_rgb(80, 220, 120)) do return 26
+	lucide.draw_icon_centered(&dl, base.rect(64.0, 4.0, 28.0, 28.0), lucide.ALERT_TRIANGLE, 20.0, base.color_rgb(255, 190, 50))
+	if !lucide.draw_vector(&dl, base.rect(4.0, 34.0, 24.0, 24.0), "search", base.color_rgb(100, 180, 255), 2.0) do return 27
+	if !lucide.draw_vector(&dl, base.rect(34.0, 34.0, 24.0, 24.0), "save", base.color_rgb(220, 120, 255), 2.0) do return 28
+	if !lucide.draw_vector(&dl, base.rect(64.0, 34.0, 24.0, 24.0), "alert-triangle", base.color_rgb(255, 100, 100), 2.0) do return 29
+	if lucide.draw_vector(&dl, base.rect(0, 0, 24, 24), "nonexistent", base.color_rgb(255, 255, 255)) do return 30
+
+	fb: render.Framebuffer
+	if !render.framebuffer_init(&fb, pixels, 128, 64) do return 31
+	bg := base.color_rgb(20, 22, 26)
+	render.framebuffer_clear(&fb, bg)
+	render.rasterize(&fb, &dl, fs)
+
+	bg_u32 := (u32(bg.r) << 16) | (u32(bg.g) << 8) | u32(bg.b)
+	drawn := 0
+	for p in fb.pixels {
+		if p != bg_u32 do drawn += 1
+	}
+	if drawn < 100 do return 32
+	return 1
+}

@@ -1,0 +1,549 @@
+module qr
+
+// QR Code module decoder: BCH format/version decoding, unmasking, zigzag
+// codeword extraction, block deinterleaving, Berlekamp-Massey + Chien + Forney
+// Reed-Solomon correction, and segment parsing. Zero OS imports and zero globals.
+
+import "formula:memory"
+
+Decode_Error :: enum u8 {
+	None             = 0,
+	Not_Found        = 1,
+	Bad_Size         = 2,
+	Bad_Format       = 3,
+	Too_Damaged      = 4,
+	Bad_Data         = 5,
+	Unsupported_Mode = 6,
+	Out_Of_Memory    = 7,
+}
+
+Decoded :: struct {
+	data:    []u8,
+	version: int,
+	ecc:     Ecc,
+	mask:    int,
+	errors:  int, // codewords corrected by Reed-Solomon
+}
+
+// Decodes a `size x size` row-major module matrix (true = dark, no quiet zone).
+// Output payload bytes are allocated in `arena`.
+decode_modules :: proc "contextless" (arena: ^memory.Arena, modules: []bool, size: int) -> (result: Decoded, err: Decode_Error) {
+	if arena == nil do return Decoded{}, .Out_Of_Memory
+	if size < 21 || size > 177 || ((size - 17) % 4) != 0 || len(modules) < size * size {
+		return Decoded{}, .Bad_Size
+	}
+	version := (size - 17) / 4
+	ecc, mask, fmt_err := read_format(modules, size)
+	if fmt_err != .None do return Decoded{}, fmt_err
+
+	mark := memory.arena_mark(arena)
+
+	m_mods, ok_m := memory.arena_allocate_slice(arena, bool, size * size)
+	m_func, ok_f := memory.arena_allocate_slice(arena, bool, size * size)
+	if !ok_m || !ok_f {
+		memory.arena_reset(arena, mark)
+		return Decoded{}, .Out_Of_Memory
+	}
+	m := Matrix{
+		size     = size,
+		version  = version,
+		ecc      = ecc,
+		modules  = m_mods,
+		function = m_func,
+	}
+	draw_function_patterns(&m)
+	for i in 0 ..< size * size {
+		m.modules[i] = modules[i]
+	}
+	apply_mask(&m, mask)
+
+	raw_len := raw_data_modules(version) / 8
+	raw, ok_raw := memory.arena_allocate_bytes(arena, raw_len, 1)
+	if !ok_raw {
+		memory.arena_reset(arena, mark)
+		return Decoded{}, .Out_Of_Memory
+	}
+	read_codewords(&m, raw)
+
+	data, corrected, cb_err := correct_blocks(arena, raw, version, ecc)
+	if cb_err != .None {
+		memory.arena_reset(arena, mark)
+		return Decoded{}, cb_err
+	}
+
+	// Parse segments into a temporary buffer, then rewind scratch and copy final payload into `arena`.
+	tmp_out, ok_tmp := memory.arena_allocate_bytes_uninitialized(arena, 8192, 1)
+	if !ok_tmp {
+		memory.arena_reset(arena, mark)
+		return Decoded{}, .Out_Of_Memory
+	}
+	out_len, seg_err := parse_segments_into(data, version, tmp_out)
+	if seg_err != .None {
+		memory.arena_reset(arena, mark)
+		return Decoded{}, seg_err
+	}
+
+	// Copy out_len bytes via stack/safe slice after resetting arena if possible,
+	// or keep in arena cleanly by copying to a local buffer for <= 4096 bytes.
+	if out_len <= 4096 {
+		local_copy: [4096]u8
+		if out_len > 0 {
+			_ = memory.bytes_copy(local_copy[:out_len], tmp_out[:out_len])
+		}
+		memory.arena_reset(arena, mark)
+		final_data: []u8 = nil
+		if out_len > 0 {
+			ok_fin: bool
+			final_data, ok_fin = memory.arena_clone_bytes(arena, local_copy[:out_len])
+			if !ok_fin do return Decoded{}, .Out_Of_Memory
+		}
+		return Decoded{data = final_data, version = version, ecc = ecc, mask = mask, errors = corrected}, .None
+	}
+	return Decoded{data = tmp_out[:out_len], version = version, ecc = ecc, mask = mask, errors = corrected}, .None
+}
+
+// ============================================================================
+// Format and Version Information
+// ============================================================================
+
+@(private)
+read_format :: proc "contextless" (modules: []bool, size: int) -> (ecc: Ecc, mask: int, err: Decode_Error) {
+	a := 0
+	b := 0
+	for i in 0 ..< 6 {
+		if modules[i * size + 8] do a |= 1 << uint(i)
+	}
+	if modules[7 * size + 8] do a |= 1 << 6
+	if modules[8 * size + 8] do a |= 1 << 7
+	if modules[8 * size + 7] do a |= 1 << 8
+	for i in 9 ..< 15 {
+		if modules[8 * size + (14 - i)] do a |= 1 << uint(i)
+	}
+	for i in 0 ..< 8 {
+		if modules[8 * size + (size - 1 - i)] do b |= 1 << uint(i)
+	}
+	for i in 8 ..< 15 {
+		if modules[(size - 15 + i) * size + 8] do b |= 1 << uint(i)
+	}
+
+	best := -1
+	best_dist := 4
+	for data in 0 ..< 32 {
+		rem := data
+		for _ in 0 ..< 10 {
+			rem = (rem << 1) ~ ((rem >> 9) * 0x537)
+		}
+		code := ((data << 10) | rem) ~ 0x5412
+		da := bit_count(code ~ a)
+		if da < best_dist {
+			best = data
+			best_dist = da
+		}
+		db := bit_count(code ~ b)
+		if db < best_dist {
+			best = data
+			best_dist = db
+		}
+	}
+	if best < 0 do return .Low, 0, .Bad_Format
+	levels := [4]Ecc{.Medium, .Low, .High, .Quartile}
+	return levels[best >> 3], best & 7, .None
+}
+
+@(private)
+bit_count :: proc "contextless" (v: int) -> int {
+	n := 0
+	x := v
+	for x != 0 {
+		x &= x - 1
+		n += 1
+	}
+	return n
+}
+
+@(private)
+read_version :: proc "contextless" (modules: []bool, size: int) -> int {
+	if size < 45 do return (size - 17) / 4
+	a := 0
+	b := 0
+	for i in 0 ..< 18 {
+		x := size - 11 + (i % 3)
+		y := i / 3
+		if modules[y * size + x] do a |= 1 << uint(i)
+		if modules[x * size + y] do b |= 1 << uint(i)
+	}
+	best := 0
+	best_dist := 4
+	for v in 7 ..= MAX_VERSION {
+		rem := v
+		for _ in 0 ..< 12 {
+			rem = (rem << 1) ~ ((rem >> 11) * 0x1F25)
+		}
+		code := (v << 12) | rem
+		da := bit_count(code ~ a)
+		if da < best_dist {
+			best = v
+			best_dist = da
+		}
+		db := bit_count(code ~ b)
+		if db < best_dist {
+			best = v
+			best_dist = db
+		}
+	}
+	return best
+}
+
+// ============================================================================
+// Codewords and Reed-Solomon Block Correction
+// ============================================================================
+
+@(private)
+read_codewords :: proc "contextless" (m: ^Matrix, out: []u8) {
+	i := 0
+	right := m.size - 1
+	for right >= 1 {
+		if right == 6 do right = 5
+		for vert in 0 ..< m.size {
+			for j in 0 ..< 2 {
+				x := right - j
+				upward := ((right + 1) & 2) == 0
+				y := (m.size - 1 - vert) if upward else vert
+				if m.function[y * m.size + x] || i >= len(out) * 8 do continue
+				if m.modules[y * m.size + x] {
+					out[i >> 3] |= u8(0x80) >> uint(i & 7)
+				}
+				i += 1
+			}
+		}
+		right -= 2
+	}
+}
+
+@(private)
+correct_blocks :: proc "contextless" (arena: ^memory.Arena, raw: []u8, version: int, ecc: Ecc) -> (data: []u8, corrected: int, err: Decode_Error) {
+	blocks := ECC_BLOCKS[int(ecc)][version]
+	ecc_len := ECC_PER_BLOCK[int(ecc)][version]
+	short_blocks := blocks - (len(raw) % blocks)
+	short_len := len(raw) / blocks
+	stride := short_len + 1
+
+	block_storage, ok_bs := memory.arena_allocate_bytes(arena, blocks * stride, 1)
+	if !ok_bs do return nil, 0, .Out_Of_Memory
+	at := 0
+	for i in 0 ..< stride {
+		for j in 0 ..< blocks {
+			if i == short_len - ecc_len && j < short_blocks do continue
+			block_storage[j * stride + i] = raw[at]
+			at += 1
+		}
+	}
+
+	gf := gf_make()
+	total_data := data_codewords(version, ecc)
+	out, ok_out := memory.arena_allocate_bytes_uninitialized(arena, total_data, 1)
+	if !ok_out do return nil, 0, .Out_Of_Memory
+	out_pos := 0
+	word_buf: [256]u8
+
+	for j in 0 ..< blocks {
+		blk := block_storage[j * stride : (j + 1) * stride]
+		n := short_len - ecc_len + (0 if j < short_blocks else 1)
+		word := word_buf[:n + ecc_len]
+		_ = memory.bytes_copy(word[:n], blk[:n])
+		_ = memory.bytes_copy(word[n:], blk[stride - ecc_len : stride])
+		fixed, ok_rs := rs_correct(&gf, word, ecc_len)
+		if !ok_rs do return nil, 0, .Too_Damaged
+		corrected += fixed
+		_ = memory.bytes_copy(out[out_pos : out_pos + n], word[:n])
+		out_pos += n
+	}
+	return out[:out_pos], corrected, .None
+}
+
+// ============================================================================
+// Reed-Solomon Decoding (Berlekamp-Massey + Chien + Forney)
+// ============================================================================
+
+@(private)
+Gf :: struct {
+	exp: [512]u8,
+	log: [256]int,
+}
+
+@(private)
+gf_make :: proc "contextless" () -> Gf {
+	gf := Gf{}
+	x := 1
+	for i in 0 ..< 255 {
+		gf.exp[i] = u8(x)
+		gf.log[x] = i
+		x <<= 1
+		if (x & 0x100) != 0 do x ~= 0x11D
+	}
+	for i in 255 ..< 512 {
+		gf.exp[i] = gf.exp[i - 255]
+	}
+	return gf
+}
+
+@(private)
+gf_mul :: proc "contextless" (gf: ^Gf, a: u8, b: u8) -> u8 {
+	if a == 0 || b == 0 do return 0
+	return gf.exp[gf.log[a] + gf.log[b]]
+}
+
+@(private)
+gf_div :: proc "contextless" (gf: ^Gf, a: u8, b: u8) -> u8 {
+	if a == 0 do return 0
+	return gf.exp[gf.log[a] + 255 - gf.log[b]]
+}
+
+@(private)
+gf_alpha :: proc "contextless" (gf: ^Gf, e: int) -> u8 {
+	return gf.exp[e % 255]
+}
+
+@(private)
+gf_alpha_inv :: proc "contextless" (gf: ^Gf, e: int) -> u8 {
+	return gf.exp[(255 - (e % 255)) % 255]
+}
+
+@(private)
+rs_correct :: proc "contextless" (gf: ^Gf, word: []u8, nsym: int) -> (fixed: int, ok: bool) {
+	if nsym <= 0 || nsym > 64 do return 0, false
+	n := len(word)
+	synd_buf: [64]u8
+	synd := synd_buf[:nsym]
+	if !syndromes(gf, word, synd) do return 0, true
+
+	lambda: [65]u8
+	prev: [65]u8
+	tmp: [65]u8
+	lambda[0] = 1
+	prev[0] = 1
+	l := 0
+	m := 1
+	b := u8(1)
+	for k in 0 ..< nsym {
+		d := synd[k]
+		for i in 1 ..= l {
+			d ~= gf_mul(gf, lambda[i], synd[k - i])
+		}
+		if d == 0 {
+			m += 1
+			continue
+		}
+		coef := gf_div(gf, d, b)
+		grow := 2 * l <= k
+		if grow {
+			for i in 0 ..= nsym {
+				tmp[i] = lambda[i]
+			}
+		}
+		for i in 0 ..= nsym - m {
+			lambda[i + m] ~= gf_mul(gf, coef, prev[i])
+		}
+		if grow {
+			l = k + 1 - l
+			for i in 0 ..= nsym {
+				prev[i] = tmp[i]
+			}
+			b = d
+			m = 1
+		} else {
+			m += 1
+		}
+	}
+	if l == 0 || 2 * l > nsym do return 0, false
+
+	positions: [64]int
+	pos_count := 0
+	for j in 0 ..< n {
+		x := gf_alpha_inv(gf, n - 1 - j)
+		v := u8(0)
+		for i := l; i >= 0; i -= 1 {
+			v = gf_mul(gf, v, x) ~ lambda[i]
+		}
+		if v == 0 {
+			if pos_count >= 64 do return 0, false
+			positions[pos_count] = j
+			pos_count += 1
+		}
+	}
+	if pos_count != l do return 0, false
+
+	omega: [64]u8
+	for i in 0 ..< nsym {
+		lim := i if i < l else l
+		for j in 0 ..= lim {
+			omega[i] ~= gf_mul(gf, synd[i - j], lambda[j])
+		}
+	}
+	for pi in 0 ..< pos_count {
+		j := positions[pi]
+		e := n - 1 - j
+		x := gf_alpha(gf, e)
+		x_inv := gf_alpha_inv(gf, e)
+		om := u8(0)
+		for i := nsym - 1; i >= 0; i -= 1 {
+			om = gf_mul(gf, om, x_inv) ~ omega[i]
+		}
+		dl := u8(0)
+		x2 := gf_mul(gf, x_inv, x_inv)
+		pow := u8(1)
+		for i := 1; i <= l; i += 2 {
+			dl ~= gf_mul(gf, lambda[i], pow)
+			pow = gf_mul(gf, pow, x2)
+		}
+		if dl == 0 do return 0, false
+		word[j] ~= gf_mul(gf, x, gf_div(gf, om, dl))
+	}
+	if syndromes(gf, word, synd) do return 0, false
+	return l, true
+}
+
+@(private)
+syndromes :: proc "contextless" (gf: ^Gf, word: []u8, out: []u8) -> bool {
+	any := false
+	for i in 0 ..< len(out) {
+		a := gf_alpha(gf, i)
+		s := u8(0)
+		for c in word {
+			s = gf_mul(gf, s, a) ~ c
+		}
+		out[i] = s
+		if s != 0 do any = true
+	}
+	return any
+}
+
+// ============================================================================
+// Segment Bitstream Parsing
+// ============================================================================
+
+@(private)
+Bit_Reader :: struct {
+	data: []u8,
+	at:   int,
+}
+
+@(private)
+bits_left :: proc "contextless" (r: ^Bit_Reader) -> int {
+	return len(r.data) * 8 - r.at
+}
+
+@(private)
+take_bits :: proc "contextless" (r: ^Bit_Reader, count: int) -> (v: int, ok: bool) {
+	if count > bits_left(r) do return 0, false
+	for _ in 0 ..< count {
+		bit := int((r.data[r.at >> 3] >> uint(7 - (r.at & 7))) & 1)
+		v = (v << 1) | bit
+		r.at += 1
+	}
+	return v, true
+}
+
+@(private)
+parse_segments_into :: proc "contextless" (data: []u8, version: int, out: []u8) -> (out_len: int, err: Decode_Error) {
+	r := Bit_Reader{data = data, at = 0}
+	pos := 0
+	for bits_left(&r) >= 4 {
+		mode, _ := take_bits(&r, 4)
+		switch mode {
+		case 0x0:
+			return pos, .None
+		case 0x1:
+			e := read_numeric_into(&r, out, &pos, version)
+			if e != .None do return 0, e
+		case 0x2:
+			e := read_alphanumeric_into(&r, out, &pos, version)
+			if e != .None do return 0, e
+		case 0x4:
+			e := read_bytes_into(&r, out, &pos, version)
+			if e != .None do return 0, e
+		case 0x7:
+			first, ok := take_bits(&r, 8)
+			if !ok do return 0, .Bad_Data
+			extra := 0
+			if (first & 0x80) != 0 {
+				extra = 8 if (first & 0xC0) == 0x80 else 16
+			}
+			_, ok2 := take_bits(&r, extra)
+			if !ok2 do return 0, .Bad_Data
+		case 0x5:
+			// FNC1 first position
+		case 0x9:
+			_, ok := take_bits(&r, 8)
+			if !ok do return 0, .Bad_Data
+		case 0x3:
+			_, ok := take_bits(&r, 16)
+			if !ok do return 0, .Bad_Data
+		case:
+			return 0, .Unsupported_Mode
+		}
+	}
+	return pos, .None
+}
+
+@(private)
+read_numeric_into :: proc "contextless" (r: ^Bit_Reader, out: []u8, pos: ^int, version: int) -> Decode_Error {
+	n, ok := take_bits(r, count_bits(.Numeric, version))
+	if !ok do return .Bad_Data
+	limits := [4]int{0, 10, 100, 1000}
+	for n > 0 {
+		digits := n if n < 3 else 3
+		v, got := take_bits(r, digits * 3 + 1)
+		if !got || v >= limits[digits] do return .Bad_Data
+		if pos^ + digits > len(out) do return .Out_Of_Memory
+		buf: [3]u8
+		rem := v
+		for i := digits - 1; i >= 0; i -= 1 {
+			buf[i] = u8('0' + (rem % 10))
+			rem /= 10
+		}
+		for i in 0 ..< digits {
+			out[pos^] = buf[i]
+			pos^ += 1
+		}
+		n -= digits
+	}
+	return .None
+}
+
+@(private)
+read_alphanumeric_into :: proc "contextless" (r: ^Bit_Reader, out: []u8, pos: ^int, version: int) -> Decode_Error {
+	n, ok := take_bits(r, count_bits(.Alphanumeric, version))
+	if !ok do return .Bad_Data
+	tbl := transmute([]u8)string(ALPHANUMERIC)
+	for n >= 2 {
+		v, got := take_bits(r, 11)
+		if !got || v >= 45 * 45 do return .Bad_Data
+		if pos^ + 2 > len(out) do return .Out_Of_Memory
+		out[pos^] = tbl[v / 45]
+		out[pos^ + 1] = tbl[v % 45]
+		pos^ += 2
+		n -= 2
+	}
+	if n == 1 {
+		v, got := take_bits(r, 6)
+		if !got || v >= 45 do return .Bad_Data
+		if pos^ + 1 > len(out) do return .Out_Of_Memory
+		out[pos^] = tbl[v]
+		pos^ += 1
+	}
+	return .None
+}
+
+@(private)
+read_bytes_into :: proc "contextless" (r: ^Bit_Reader, out: []u8, pos: ^int, version: int) -> Decode_Error {
+	n, ok := take_bits(r, count_bits(.Byte, version))
+	if !ok || n * 8 > bits_left(r) do return .Bad_Data
+	if pos^ + n > len(out) do return .Out_Of_Memory
+	for _ in 0 ..< n {
+		v, _ := take_bits(r, 8)
+		out[pos^] = u8(v)
+		pos^ += 1
+	}
+	return .None
+}

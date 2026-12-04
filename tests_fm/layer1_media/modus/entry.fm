@@ -1,0 +1,182 @@
+module layer1_media_modus
+
+// 100% freestanding Modus v9 `.module` proving that all 7 Layer 1 media
+// modules (`gt:lucide`, `gt:i18n`, `gt:svg`, `gt:gif`, `gt:exif`, `gt:qr`,
+// `gt:ink`) compile cleanly into a validated Modus v9 `.module` with zero OS
+// imports, zero thread imports, zero FFI, and zero mutable package globals.
+
+import "formula:memory"
+import "gt:base"
+import "gt:exif"
+import "gt:font"
+import "gt:gif"
+import "gt:i18n"
+import "gt:ink"
+import "gt:lucide"
+import "gt:qr"
+import "gt:render"
+import "gt:svg"
+
+// Compact stack-safe Modus entry point exercising all 7 Layer 1 modules.
+@(export)
+entry :: proc "contextless" () -> int {
+	backing: [24 * 1024]u8
+	arena := memory.arena_make(backing[:])
+
+	// 1. gt:lucide
+	g, ok_g := lucide.glyph_of("search")
+	if !ok_g || g != lucide.SEARCH do return 1
+
+	// 2. gt:i18n (inline program catalog)
+	prog := [1]i18n.Catalog{{language = "fr", text = "language fr\n\nen Save\nfr Enregistrer\n"}}
+	fr, _, ok_fr := i18n.load(&arena, "fr-CA", prog[:], false, false)
+	if !ok_fr || fr == nil || i18n.tr(fr, "Save") != "Enregistrer" do return 2
+
+	// 3. gt:exif (orientation + turn round-trip on minimal JPEG APP1)
+	bare := [6]u8{0xFF, 0xD8, 0xFF, 0xDA, 0xFF, 0xD9}
+	rot, wr := exif.set_orientation(&arena, bare[:], 6)
+	if wr != .Inserted || exif.orientation(rot) != 6 do return 3
+
+	// 4. gt:qr (encode + decode round-trip)
+	mark_qr := memory.arena_mark(&arena)
+	code, qerr := qr.encode(&arena, "MODUS9", .Low)
+	if qerr != .None do return 4
+	dec, derr := qr.decode_modules(&arena, code.modules, code.size)
+	if derr != .None || transmute(string)dec.data != "MODUS9" do return 5
+	memory.arena_reset(&arena, mark_qr)
+
+	// 5. gt:gif (canvas_size + decode of a 1x1 GIF89a)
+	mark_gif := memory.arena_mark(&arena)
+	tiny_gif := [?]u8{
+		'G', 'I', 'F', '8', '9', 'a',
+		1, 0, 1, 0,
+		0x80, 0, 0,
+		10, 20, 30, 0, 0, 0,
+		0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0,
+		2, 2, 0x44, 0x01, 0,
+		0x3B,
+	}
+	gsz, ok_gsz := gif.canvas_size(tiny_gif[:])
+	if !ok_gsz || gsz[0] != 1 || gsz[1] != 1 do return 6
+	gpx, gw, gh, ok_gd := gif.decode(&arena, tiny_gif[:])
+	if !ok_gd || gw != 1 || gh != 1 || gpx[0] != 10 || gpx[1] != 20 || gpx[2] != 30 do return 7
+	memory.arena_reset(&arena, mark_gif)
+
+	// 6. gt:svg (parse + rasterize 16x16 red rect)
+	mark_svg := memory.arena_mark(&arena)
+	doc, ok_svg := svg.parse(&arena, `<svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" fill="#ff0000"/></svg>`)
+	if !ok_svg || !doc.ok do return 8
+	img := svg.raster(&arena, &doc, 1.0)
+	if !img.ok || img.pixels[(8 * 16 + 8) * 4] < 250 do return 9
+	memory.arena_reset(&arena, mark_svg)
+
+	// 7. gt:ink (outline + hit test)
+	samples := [3]ink.Sample{
+		{at = [2]f32{0.0, 10.0}, time = 0.0},
+		{at = [2]f32{20.0, 10.0}, time = 20.0},
+		{at = [2]f32{40.0, 10.0}, time = 40.0},
+	}
+	o := ink.outline(&arena, samples[:], ink.PEN_BALLPOINT)
+	if len(o.left) < 2 || !ink.hit_test_outline(o, base.vec2(20.0, 10.0), 1.0) do return 10
+
+	return 0
+}
+
+// Workspace size required for `layer1_media_full`.
+@(export)
+layer1_media_workspace_bytes :: proc "contextless" () -> i64 {
+	return i64(2 * 1024 * 1024)
+}
+
+// Full-featured freestanding exercise of all 7 modules (including full GIF89a
+// encoder, embedded toolkit French catalog, Lucide vector + TTF, SVG raster,
+// QR RGBA render+scan, EXIF read/write, and Ink physical lay+levels+draw).
+@(export)
+layer1_media_full :: proc "contextless" (workspace_ptr: [^]u8, workspace_len: i64) -> i64 {
+	if workspace_ptr == nil || workspace_len < layer1_media_workspace_bytes() do return -1
+	arena := memory.arena_make(workspace_ptr[:int(workspace_len)])
+
+	// 1. gt:lucide + gt:font + gt:render
+	fs, ok_fs := memory.arena_allocate(&arena, font.Font_System)
+	atlas, ok_at := memory.arena_allocate_bytes(&arena, 128 * 128, 8)
+	scratch, ok_sc := memory.arena_allocate_bytes(&arena, 16384, 8)
+	cmds, ok_cm := memory.arena_allocate_slice(&arena, render.Draw_Command, 512)
+	txt, ok_tx := memory.arena_allocate_bytes(&arena, 4096, 8)
+	if !ok_fs || !ok_at || !ok_sc || !ok_cm || !ok_tx do return -2
+	if !font.font_init(fs, atlas, 128, 128, scratch) do return -3
+	if !lucide.load_font(fs) do return -4
+	dl: render.Draw_List
+	render.draw_list_init(&dl, cmds, txt)
+	if !lucide.draw_vector(&dl, base.rect(2, 2, 24, 24), "search", base.color_rgb(255, 255, 255)) do return -5
+
+	// 2. gt:i18n with full embedded toolkit French catalog
+	fr, _, ok_fr := i18n.load(&arena, "fr-FR", nil, true, false)
+	if !ok_fr || fr == nil do return -6
+	if i18n.tr(fr, "unknown preference", i18n.Domain.Toolkit) != "réglage inconnu" do return -7
+	pct, ok_pct := i18n.percent(&arena, fr, 0.75, 0)
+	if !ok_pct || pct != "75\xC2\xA0%" do return -8
+
+	// 3. gt:gif full animated encode + decode round-trip
+	{
+		mark := memory.arena_mark(&arena)
+		f0: [8 * 8 * 4]u8
+		for i in 0 ..< 64 {
+			f0[i * 4 + 0] = 30
+			f0[i * 4 + 1] = 180
+			f0[i * 4 + 2] = 240
+			f0[i * 4 + 3] = 255
+		}
+		enc: gif.Encoder
+		if !gif.begin(&enc, &arena, 8, 8, 0) do return -9
+		if !gif.add_frame(&enc, f0[:], 0, 10) do return -10
+		encoded, ok_end := gif.end(&enc)
+		if !ok_end || len(encoded) == 0 do return -11
+		px, gw, gh, ok_dec := gif.decode(&arena, encoded)
+		if !ok_dec || gw != 8 || gh != 8 || px[0] != 240 || px[1] != 180 || px[2] != 30 do return -12
+		memory.arena_reset(&arena, mark)
+	}
+
+	// 4. gt:qr encode -> render_rgba -> decode_rgba
+	{
+		mark := memory.arena_mark(&arena)
+		code, qerr := qr.encode(&arena, "LAYER1-MEDIA-OK", .Medium)
+		if qerr != .None do return -13
+		rgba, qw, qh, ok_r := qr.render_rgba(&arena, code, 3, qr.QUIET_ZONE)
+		if !ok_r do return -14
+		dec, derr := qr.decode_rgba(&arena, rgba, qw, qh, qw * 4, false)
+		if derr != .None || transmute(string)dec.data != "LAYER1-MEDIA-OK" do return -15
+		qr.draw_code(&dl, code, base.rect(30, 2, 48, 48))
+		memory.arena_reset(&arena, mark)
+	}
+
+	// 5. gt:svg parse + raster
+	{
+		mark := memory.arena_mark(&arena)
+		doc, ok_svg := svg.parse(&arena, `<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="10" fill="rgb(10, 200, 50)"/></svg>`)
+		if !ok_svg do return -16
+		img := svg.raster(&arena, &doc, 1.0)
+		if !img.ok || img.pixels[(16 * 32 + 16) * 4 + 1] < 190 do return -17
+		memory.arena_reset(&arena, mark)
+	}
+
+	// 6. gt:exif insert orientation + read back
+	bare := [6]u8{0xFF, 0xD8, 0xFF, 0xDA, 0xFF, 0xD9}
+	rot, wr := exif.set_orientation(&arena, bare[:], 8)
+	if wr != .Inserted || exif.orientation(rot) != 8 do return -18
+
+	// 7. gt:ink lay + levels + draw
+	samples := [5]ink.Sample{
+		{at = [2]f32{4, 60}, time = 0},
+		{at = [2]f32{24, 52}, time = 15},
+		{at = [2]f32{48, 64}, time = 30},
+		{at = [2]f32{72, 54}, time = 45},
+		{at = [2]f32{96, 62}, time = 60},
+	}
+	laid := ink.lay(&arena, samples[:], ink.PEN_FOUNTAIN, 123)
+	if len(laid.pieces) == 0 || len(laid.blobs) == 0 do return -19
+	lvs := ink.levels(&arena, laid, 3)
+	if len(lvs) == 0 do return -20
+	ink.draw_laid(&dl, laid, base.color_rgb(30, 40, 120))
+
+	return i64(dl.count)
+}
