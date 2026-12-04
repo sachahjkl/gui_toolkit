@@ -360,14 +360,14 @@ async_save_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Res
 	push_context ctx {
 		job := (^Async_Save_Job)(user_data)
 		if job == nil || job.file_path_len <= 0 {
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		p := transmute(string)(job.file_path_buf[:job.file_path_len])
 		data := job.payload_buf[:job.payload_len]
 		ok := fsx.write_file_atomic(p, data)
 		job.ok = ok
-		res.ok = ok
+		res.status = .Ok if ok else .Failed
 		res.value_ptr = user_data
 	}
 }
@@ -375,17 +375,17 @@ async_save_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Res
 // Serializes `s` into `job` and submits atomic persistence to `pool` without blocking UI.
 save_async :: proc "contextless" (
 	pool:      ^tasks.Task_Pool,
-	channel:   u32,
+	channel:   tasks.Channel,
 	s:         ^Store,
 	file_path: string,
 	job:       ^Async_Save_Job,
 ) -> tasks.Task_Ticket {
 	if pool == nil || s == nil || job == nil || len(file_path) == 0 {
-		return tasks.Task_Ticket{ok = false}
+		return tasks.Task_Ticket{channel = channel, status = .Failed}
 	}
 	job.file_path_len = copy_str_fixed(job.file_path_buf[:], file_path)
 	text, ok := serialize_json_into(s, job.payload_buf[:])
-	if !ok do return tasks.Task_Ticket{ok = false}
+	if !ok do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job.payload_len = len(text)
 	job.ok = false
 	s.dirty = false

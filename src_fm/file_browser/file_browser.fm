@@ -19,7 +19,7 @@ MAX_FILTERED :: 1024
 File_Browser :: struct {
 	path_edit:      ui.Line_Edit,
 	filter_edit:    ui.Line_Edit,
-	channel:        u32,
+	channel:        tasks.Channel,
 	loading:        bool,
 	loaded:         bool,
 	selected_index: int,
@@ -51,7 +51,7 @@ init :: proc "contextless" (
 	fb:            ^File_Browser,
 	arena_backing: []u8,
 	initial_dir:   string,
-	channel:       u32 = 1,
+	channel:       tasks.Channel = tasks.Channel(1),
 ) {
 	if fb == nil do return
 	fb^ = File_Browser{
@@ -79,7 +79,7 @@ navigate :: proc "contextless" (fb: ^File_Browser, pool: ^tasks.Task_Pool, dir_p
 	fb.loading = true
 	fb.selected_index = -1
 	ticket := fsx.submit_list_async(pool, fb.channel, &fb.job)
-	if !ticket.ok {
+	if !tasks.ticket_ok(ticket) {
 		fb.loading = false
 		return false
 	}
@@ -90,8 +90,8 @@ navigate :: proc "contextless" (fb: ^File_Browser, pool: ^tasks.Task_Pool, dir_p
 on_task_result :: proc "contextless" (fb: ^File_Browser, res: tasks.Task_Result) -> bool {
 	if fb == nil || res.channel != fb.channel do return false
 	fb.loading = false
-	fb.loaded = res.ok
-	if res.ok {
+	fb.loaded = res.status == .Ok
+	if res.status == .Ok {
 		fb.entries = fb.job.entries
 	} else {
 		fb.entries = nil

@@ -85,11 +85,11 @@ test_crash_bar_persistence_issue_url_and_ui :: proc() -> int {
 	defer _ = os.memory_free(rjob_mem)
 	rjob := (^crash_bar.Read_Job)(raw_data(rjob_mem))
 
-	tk := crash_bar.bar_read_async(pool, crash_bar.Channel(0), bar, rjob)
-	if !tk.ok do return 14
+	tk := crash_bar.bar_read_async(pool, tasks.Channel(0), bar, rjob)
+	if tk.status != .Ok do return 14
 	for tasks.pool_step_inline(pool) {}
 	res, has := tasks.pool_poll(pool)
-	if !has || !res.ok || rjob.status != .Loaded do return 15
+	if !has || res.status != .Ok || rjob.status != .Loaded do return 15
 	_ = crash_bar.bar_apply_read(bar, rjob)
 	if crash_bar.bar_reason(bar) != "assertion failed" do return 16
 

@@ -2,7 +2,7 @@ module update
 
 import "formula:os"
 
-CURRENT_PLATFORM :: PLATFORM_LINUX_X64
+CURRENT_PLATFORM :: "linux-x64"
 
 swap_in :: proc(exe: string, next: string) -> Error {
 	if !os.set_file_mode(next, 0o755) {

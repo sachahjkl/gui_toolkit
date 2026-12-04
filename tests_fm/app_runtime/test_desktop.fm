@@ -67,10 +67,10 @@ test_desktop_uri_list_mime_trash_and_theme :: proc() -> int {
 	pool := (^tasks.Task_Pool)(raw_data(pool_mem))
 
 	job: desktop.Desktop_Job
-	tk := desktop.detect_theme_async(pool, desktop.Channel(0), &job)
-	if !tk.ok do return 20
+	tk := desktop.detect_theme_async(pool, tasks.Channel(0), &job)
+	if tk.status != .Ok do return 20
 	for tasks.pool_step_inline(pool) {}
 	res, has := tasks.pool_poll(pool)
-	if !has || !res.ok || job.status != .Succeeded do return 21
+	if !has || res.status != .Ok || job.status != .Succeeded do return 21
 	return 1
 }

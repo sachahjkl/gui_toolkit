@@ -10,7 +10,7 @@ import "formula:memory"
 import "formula:utf8"
 
 Layout_Options :: struct {
-	primary_face: int,
+	primary_face: Face_Index,
 	size_px:      f32,
 	max_width:    f32, // 0 = no soft wrap (mandatory breaks only)
 	base_dir:     Base_Direction,
@@ -20,8 +20,8 @@ Layout_Options :: struct {
 }
 
 Layout_Glyph :: struct {
-	face_idx:  int,
-	gid:       u32,
+	face_idx:  Face_Index,
+	gid:       Glyph_Id,
 	cluster:   u32, // UTF-8 byte offset in original paragraph text
 	x:         f32, // pixel x from line left
 	y:         f32, // pixel y (baseline - y_offset)
@@ -59,7 +59,7 @@ Logical_Run :: struct {
 	byte_end:   int,
 	level:      u8,
 	script:     [4]u8,
-	face_idx:   int,
+	face_idx:   Face_Index,
 }
 
 @(private)
@@ -81,7 +81,7 @@ tags_equal :: proc "contextless" (a: [4]u8, b: [4]u8) -> bool {
 segment_logical_runs :: proc(
 	arena:      ^memory.Arena,
 	db:         ^Font_Db,
-	primary:    int,
+	primary:    Face_Index,
 	slice_text: string,
 	levels:     []u8,
 	sruns:      []Script_Run,
@@ -320,7 +320,7 @@ layout_paragraph :: proc(
 	if arena == nil || db == nil || db.count == 0 do return Layout{}, false
 	eff_opts := opts
 	if eff_opts.size_px <= 0.0 do eff_opts.size_px = 16.0
-	if eff_opts.primary_face < 0 || eff_opts.primary_face >= db.count do eff_opts.primary_face = 0
+	if int(eff_opts.primary_face) < 0 || int(eff_opts.primary_face) >= db.count do eff_opts.primary_face = Face_Index(0)
 
 	pm, ok_pm := db_metrics(db, eff_opts.primary_face)
 	if !ok_pm || pm.upem <= 0 do return Layout{}, false

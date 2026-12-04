@@ -16,8 +16,10 @@ make_seed :: proc "contextless" (tag: u8) -> crypto.Ed25519_Seed {
 
 // run: test_update_semver_manifest_signature_and_place() == 1
 test_update_semver_manifest_signature_and_place :: proc() -> int {
-	abuf: [32768]u8
-	arena := memory.arena_make(abuf[:])
+	slab, ok_slab := os.memory_allocate(256 * 1024)
+	if !ok_slab do return 99
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
 
 	// SemVer parsing and ordering.
 	if !update.version_valid("1.2.3") || update.version_valid("1.2") || update.version_valid("1.2.3-rc1") do return 1
@@ -106,7 +108,8 @@ test_update_semver_manifest_signature_and_place :: proc() -> int {
 	_ = os.make_directory_all(dir)
 	defer _ = os.remove_tree(dir)
 
-	exe_path, _ := path.join(&arena, dir, "wren")
+	exe_path, ok_ep := path.join(&arena, dir, "wren")
+	if !ok_ep do return 115
 	_ = os.write_entire_file(exe_path, transmute([]u8)string("old-binary"))
 	if update.place(exe_path, fake_elf[:], checked, true) != .Refused do return 15
 	if update.place(exe_path, fake_elf[:], checked, false) != .None do return 16

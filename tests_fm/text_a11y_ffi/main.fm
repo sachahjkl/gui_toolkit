@@ -47,7 +47,7 @@ test_text_full :: proc(arena: ^memory.Arena) -> (rc: int, glyph_pixels_nonzero: 
 	// 1. Register embedded Roboto Regular from memory.
 	roboto_bytes := transmute([]u8)string(ROBOTO_TTF)
 	roboto_idx, ok_rob := text.db_add_memory(&db, arena, roboto_bytes)
-	if !ok_rob || roboto_idx != 0 do return 11, 0, 0, 0
+	if !ok_rob || roboto_idx != text.Face_Index(0) do return 11, 0, 0, 0
 
 	rob_face := text.db_face(&db, roboto_idx)
 	rob_m, ok_m := text.db_metrics(&db, roboto_idx)
@@ -64,7 +64,7 @@ test_text_full :: proc(arena: ^memory.Arena) -> (rc: int, glyph_pixels_nonzero: 
 
 	// 2. Discover a system font with Arabic coverage (fallback face).
 	ar_path, ok_ar_path := text.find_system_font(arena, ":lang=ar")
-	ar_idx := -1
+	ar_idx := text.FACE_NONE
 	if ok_ar_path {
 		if text.file_face_count(ar_path) <= 0 do return 17, 0, 0, 0
 		idx, ok_add := text.db_add_file(&db, arena, ar_path)
@@ -74,7 +74,7 @@ test_text_full :: proc(arena: ^memory.Arena) -> (rc: int, glyph_pixels_nonzero: 
 		_ = text.db_discover_system_fonts(&db, arena, 12)
 		ar_idx = text.db_resolve_face(&db, roboto_idx, 0x0645) // ARABIC LETTER MEEM
 	}
-	if ar_idx < 0 || !text.face_has_glyph(text.db_face(&db, ar_idx), 0x0645) do return 19, 0, 0, 0
+	if int(ar_idx) < 0 || !text.face_has_glyph(text.db_face(&db, ar_idx), 0x0645) do return 19, 0, 0, 0
 
 	// 3. Shape English LTR text (verify advances, clusters, visual order).
 	en_text :: "Hello, World! fi fl"
@@ -88,7 +88,7 @@ test_text_full :: proc(arena: ^memory.Arena) -> (rc: int, glyph_pixels_nonzero: 
 	if en_layout.width <= 80.0 || en_layout.line_height <= 16.0 do return 21, 0, 0, 0
 	for g in en_layout.glyphs {
 		if g.rtl do return 22, 0, 0, 0
-		if g.gid == 0 do return 23, 0, 0, 0
+		if g.gid == text.GLYPH_MISSING do return 23, 0, 0, 0
 		if g.x_advance <= 0.0 do return 24, 0, 0, 0
 	}
 
@@ -106,7 +106,7 @@ test_text_full :: proc(arena: ^memory.Arena) -> (rc: int, glyph_pixels_nonzero: 
 	})
 	if !ok_fr || len(fr_layout.lines) != 1 || len(fr_layout.glyphs) < 30 do return 27, 0, 0, 0
 	for g in fr_layout.glyphs {
-		if g.gid == 0 do return 28, 0, 0, 0
+		if g.gid == text.GLYPH_MISSING do return 28, 0, 0, 0
 		if int(g.cluster) >= len(fr_text) do return 29, 0, 0, 0
 	}
 
@@ -135,7 +135,7 @@ test_text_full :: proc(arena: ^memory.Arena) -> (rc: int, glyph_pixels_nonzero: 
 	if first_cluster <= last_cluster do return 36, 0, 0, 0
 	used_fallback := false
 	for g in ar_layout.glyphs {
-		if !g.rtl || g.gid == 0 do return 37, 0, 0, 0
+		if !g.rtl || g.gid == text.GLYPH_MISSING do return 37, 0, 0, 0
 		if g.face_idx != roboto_idx do used_fallback = true
 	}
 	if !used_fallback do return 38, 0, 0, 0

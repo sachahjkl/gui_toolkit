@@ -15,8 +15,11 @@ ATLAS_DEFAULT_HEIGHT :: 512
 GLYPH_TABLE_CAPACITY :: 1024 // power of two for open-addressing hash lookup
 GLYPH_TABLE_MASK     :: GLYPH_TABLE_CAPACITY - 1
 
+Glyph_Key :: distinct u64
+Lru_Stamp :: distinct u64
+
 Glyph_Entry :: struct {
-	key:       u64,  // (code_point << 16) | quantized_pixel_size
+	key:       Glyph_Key, // (code_point << 16) | quantized_pixel_size
 	atlas_x:   i16,
 	atlas_y:   i16,
 	width:     i16,
@@ -24,7 +27,7 @@ Glyph_Entry :: struct {
 	offset_x:  i16,  // horizontal offset from pen origin to bitmap left edge
 	offset_y:  i16,  // vertical offset from baseline to bitmap top edge (negative = above)
 	advance:   f32,  // horizontal pen advance in pixels
-	lru_stamp: u64,
+	lru_stamp: Lru_Stamp,
 	valid:     bool,
 }
 
@@ -46,7 +49,7 @@ Font_System :: struct {
 	// Open-addressing LRU cache of rasterized glyphs.
 	entries:        [GLYPH_TABLE_CAPACITY]Glyph_Entry,
 	entry_count:    int,
-	lru_clock:      u64,
+	lru_clock:      Lru_Stamp,
 	eviction_count: u64,
 	cache_hits:     u64,
 	cache_misses:   u64,
@@ -99,13 +102,13 @@ font_atlas_reset :: proc "contextless" (fs: ^Font_System) {
 }
 
 @(private)
-glyph_cache_key :: proc "contextless" (code_point: u32, pixel_size: int) -> u64 {
-	return (u64(code_point) << 16) | u64(pixel_size & 0xFFFF)
+glyph_cache_key :: proc "contextless" (code_point: u32, pixel_size: int) -> Glyph_Key {
+	return Glyph_Key((u64(code_point) << 16) | u64(pixel_size & 0xFFFF))
 }
 
 @(private)
-glyph_hash_slot :: proc "contextless" (key: u64) -> int {
-	h := key * u64(0x9E3779B97F4A7C15)
+glyph_hash_slot :: proc "contextless" (key: Glyph_Key) -> int {
+	h := u64(key) * u64(0x9E3779B97F4A7C15)
 	h ~= h >> 32
 	return int(h & u64(GLYPH_TABLE_MASK))
 }
@@ -192,7 +195,7 @@ glyph_cache_insert :: proc "contextless" (fs: ^Font_System, entry: Glyph_Entry) 
 	// Keep load factor <= 75% by evicting the lowest LRU stamp entry when busy.
 	if fs.entry_count >= (GLYPH_TABLE_CAPACITY * 3) / 4 {
 		oldest_idx := -1
-		oldest_stamp := u64(0xFFFF_FFFF_FFFF_FFFF)
+		oldest_stamp := Lru_Stamp(0xFFFF_FFFF_FFFF_FFFF)
 		for i in 0 ..< GLYPH_TABLE_CAPACITY {
 			if fs.entries[i].valid && fs.entries[i].lru_stamp < oldest_stamp {
 				oldest_stamp = fs.entries[i].lru_stamp
@@ -279,7 +282,7 @@ font_glyph_get :: proc "contextless" (fs: ^Font_System, code_point: u32, pixel_s
 		item := &fs.entries[slot]
 		if !item.valid do break
 		if item.key == key {
-			fs.lru_clock += 1
+			fs.lru_clock = Lru_Stamp(u64(fs.lru_clock) + 1)
 			item.lru_stamp = fs.lru_clock
 			fs.cache_hits += 1
 			return item^, true
@@ -288,7 +291,7 @@ font_glyph_get :: proc "contextless" (fs: ^Font_System, code_point: u32, pixel_s
 	}
 
 	fs.cache_misses += 1
-	fs.lru_clock += 1
+	fs.lru_clock = Lru_Stamp(u64(fs.lru_clock) + 1)
 
 	if fs.has_ttf {
 		gid := std_font.glyph_index(&fs.face, code_point)

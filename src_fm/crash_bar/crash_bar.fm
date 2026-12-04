@@ -22,8 +22,6 @@ REPORT_CAPACITY   :: 16384
 REASON_CAPACITY   :: 256
 SESSION_MARKER    :: ".session"
 
-Channel :: distinct u32
-
 Read_Status :: enum u8 {
 	Idle    = 0,
 	Reading = 1,
@@ -389,7 +387,7 @@ read_job_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Resul
 	push_context ctx {
 		job := (^Read_Job)(user_data)
 		if job == nil || job.path_len <= 0 {
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		backing: [REPORT_CAPACITY + 256]u8
@@ -402,18 +400,18 @@ read_job_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Resul
 			job.text_len = 0
 			job.status = .Failed
 		}
-		res.ok = job.status == .Loaded
-		res.status = i32(job.status)
+		res.status = .Ok if job.status == .Loaded else .Failed
+		res.value_int = i64(job.status)
 		res.value_ptr = rawptr(job)
 	}
 }
 
-bar_read_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, b: ^Bar, job: ^Read_Job) -> tasks.Task_Ticket {
-	if pool == nil || b == nil || job == nil || b.report_len <= 0 do return tasks.Task_Ticket{ok = false}
+bar_read_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, b: ^Bar, job: ^Read_Job) -> tasks.Task_Ticket {
+	if pool == nil || b == nil || job == nil || b.report_len <= 0 do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	b.read_status = .Reading
 	job^ = Read_Job{status = .Reading}
 	job.path_len = copy_buf_cb(job.path_buf[:], bar_report_path(b))
-	return tasks.pool_submit(pool, u32(channel), read_job_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, read_job_worker, rawptr(job))
 }
 
 bar_apply_read :: proc "contextless" (b: ^Bar, job: ^Read_Job) -> Action {

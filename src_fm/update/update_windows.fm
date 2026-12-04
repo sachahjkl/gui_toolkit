@@ -4,7 +4,7 @@ import "formula:memory"
 import "formula:os"
 import "formula:strings"
 
-CURRENT_PLATFORM :: PLATFORM_WINDOWS_X64
+CURRENT_PLATFORM :: "windows-x64"
 
 swap_in :: proc(exe: string, next: string) -> Error {
 	buf: [1024]u8

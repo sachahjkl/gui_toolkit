@@ -135,11 +135,11 @@ test_store_async_and_document_writer :: proc() -> int {
 	if !store.store_set(s, "recent", "/docs/notes.md") do return 6
 
 	job: store.Store_Job
-	tk := store.store_save_async(pool, store.Channel(1), s, &job)
-	if !tk.ok do return 7
+	tk := store.store_save_async(pool, tasks.Channel(1), s, &job)
+	if tk.status != .Ok do return 7
 	for tasks.pool_step_inline(pool) {}
 	res, has := tasks.pool_poll(pool)
-	if !has || !res.ok || job.status != .Saved do return 8
+	if !has || res.status != .Ok || job.status != .Saved do return 8
 
 	// Reload into a fresh store asynchronously.
 	s2_mem, ok_sm2 := os.memory_allocate(size_of(store.Store))
@@ -149,11 +149,11 @@ test_store_async_and_document_writer :: proc() -> int {
 	store.store_init(s2, fpath)
 
 	load_job: store.Store_Job
-	tk2 := store.store_load_async(pool, store.Channel(2), s2, &load_job)
-	if !tk2.ok do return 10
+	tk2 := store.store_load_async(pool, tasks.Channel(2), s2, &load_job)
+	if tk2.status != .Ok do return 10
 	for tasks.pool_step_inline(pool) {}
 	res2, has2 := tasks.pool_poll(pool)
-	if !has2 || !res2.ok || load_job.status != .Loaded do return 11
+	if !has2 || res2.status != .Ok || load_job.status != .Loaded do return 11
 
 	vbuf: [128]u8
 	v, ok_v := store.store_get(s2, "theme", vbuf[:])
@@ -172,11 +172,11 @@ test_store_async_and_document_writer :: proc() -> int {
 
 	if !store.writer_put_merged(dw, transmute([]u8)string("delta"), merge_append_marker, nil) do return 17
 	djob: store.Document_Job
-	tk3 := store.writer_flush_async(pool, store.Channel(3), dw, &djob)
-	if !tk3.ok do return 18
+	tk3 := store.writer_flush_async(pool, tasks.Channel(3), dw, &djob)
+	if tk3.status != .Ok do return 18
 	for tasks.pool_step_inline(pool) {}
 	res3, has3 := tasks.pool_poll(pool)
-	if !has3 || !res3.ok || djob.status != .Saved do return 19
+	if !has3 || res3.status != .Ok || djob.status != .Saved do return 19
 
 	final_bytes, ok_r := os.read_entire_file(&arena, dpath)
 	if !ok_r || transmute(string)final_bytes != "base+delta" do return 20

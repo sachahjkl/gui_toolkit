@@ -214,7 +214,7 @@ showcase_init :: proc(app: ^Showcase_App) {
 		}
 	}
 	app.tree_idx = ui.tree_index_build(app.tree_rows[:], app.tree_parents[:], app.tree_ends[:])
-	file_browser.init(&app.browser, app.fb_arena_buf[:], "src_fm", 1)
+	file_browser.init(&app.browser, app.fb_arena_buf[:], "src_fm", tasks.Channel(1))
 
 	// Tab 4: Settings + Config + Shortcuts
 	prefs_page.state_init(&app.prefs, .Dark)

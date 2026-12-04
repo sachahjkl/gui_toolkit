@@ -176,16 +176,16 @@ test_licence_store_seed_and_async :: proc() -> int {
 	defer _ = os.memory_free(job_mem)
 	job := (^licence.Store_Job)(raw_data(job_mem))
 
-	tk := licence.store_install_async(pool, licence.Channel(1), st, key_txt, job)
-	if !tk.ok do return 8
+	tk := licence.store_install_async(pool, tasks.Channel(1), st, key_txt, job)
+	if tk.status != .Ok do return 8
 	for tasks.pool_step_inline(pool) {}
 	r, has := tasks.pool_poll(pool)
-	if !has || !r.ok || job.err != .None do return 9
+	if !has || r.status != .Ok || job.err != .None do return 9
 
-	tk2 := licence.store_read_async(pool, licence.Channel(2), st, job)
-	if !tk2.ok do return 10
+	tk2 := licence.store_read_async(pool, tasks.Channel(2), st, job)
+	if tk2.status != .Ok do return 10
 	for tasks.pool_step_inline(pool) {}
 	r2, has2 := tasks.pool_poll(pool)
-	if !has2 || !r2.ok || job.status.state != .Registered do return 11
+	if !has2 || r2.status != .Ok || job.status.state != .Registered do return 11
 	return 1
 }

@@ -232,7 +232,7 @@ store_job_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Resu
 	push_context ctx {
 		job := (^Store_Job)(user_data)
 		if job == nil || job.store == nil {
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		switch job.op {
@@ -240,38 +240,38 @@ store_job_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Resu
 			arena := memory.arena_make(job.arena_buf[:])
 			job.status = store_read(&arena, job.store)
 			job.err = job.status.err
-			res.ok = true
-			res.status = i32(job.err)
+			res.status = .Ok
+			res.value_int = i64(job.err)
 		case .Install:
 			txt := transmute(string)(job.text_buf[:job.text_len])
 			job.err = store_install(job.store, txt)
-			res.ok = job.err == .None
-			res.status = i32(job.err)
+			res.status = .Ok if job.err == .None else .Failed
+			res.value_int = i64(job.err)
 		case .Remove:
 			removed := store_remove(job.store)
 			job.err = .None if removed else .Not_Written
-			res.ok = removed
-			res.status = i32(job.err)
+			res.status = .Ok if removed else .Failed
+			res.value_int = i64(job.err)
 		}
 		res.value_ptr = rawptr(job)
 	}
 }
 
-store_read_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, s: ^Store, job: ^Store_Job) -> tasks.Task_Ticket {
-	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{ok = false}
+store_read_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, s: ^Store, job: ^Store_Job) -> tasks.Task_Ticket {
+	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Store_Job{op = .Read, store = s}
-	return tasks.pool_submit(pool, u32(channel), store_job_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, store_job_worker, rawptr(job))
 }
 
-store_install_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, s: ^Store, text: string, job: ^Store_Job) -> tasks.Task_Ticket {
-	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{ok = false}
+store_install_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, s: ^Store, text: string, job: ^Store_Job) -> tasks.Task_Ticket {
+	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Store_Job{op = .Install, store = s}
 	job.text_len = copy_buf(job.text_buf[:], text)
-	return tasks.pool_submit(pool, u32(channel), store_job_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, store_job_worker, rawptr(job))
 }
 
-store_remove_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, s: ^Store, job: ^Store_Job) -> tasks.Task_Ticket {
-	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{ok = false}
+store_remove_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, s: ^Store, job: ^Store_Job) -> tasks.Task_Ticket {
+	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Store_Job{op = .Remove, store = s}
-	return tasks.pool_submit(pool, u32(channel), store_job_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, store_job_worker, rawptr(job))
 }

@@ -352,7 +352,7 @@ rasterize_outline :: proc(
 rasterize_glyph :: proc(
 	arena:   ^memory.Arena,
 	face:    Face,
-	gid:     u32,
+	gid:     Glyph_Id,
 	size_px: f32,
 	hinted:  bool = false,
 ) -> (bmp: Glyph_Bitmap, ok: bool) {

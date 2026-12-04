@@ -88,8 +88,8 @@ native_clipboard_get_text :: proc(win: ^Window, dst: []u8) -> (text: string, ok:
 }
 
 native_window_surface :: proc "contextless" (win: ^Window) -> Native_Surface_Handle {
-	if win == nil do return Native_Surface_Handle{socket_fd = -1, scale_120 = 120}
-	scale := win.scale_120 if win.scale_120 > 0 else u32(120)
+	if win == nil do return Native_Surface_Handle{socket_fd = -1, scale_120 = SCALE_120_ONE}
+	scale := win.scale_120 if u32(win.scale_120) > 0 else SCALE_120_ONE
 	return Native_Surface_Handle{
 		kind        = .Modus,
 		socket_fd   = -1,

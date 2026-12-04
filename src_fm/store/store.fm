@@ -22,7 +22,6 @@ MAX_PATH_LEN  :: 512
 MAX_DOC_BYTES :: 65536
 MAX_KEPT      :: 128
 
-Channel       :: distinct u32
 Store_Version :: distinct u64
 Entry_Index   :: distinct int
 
@@ -436,12 +435,12 @@ store_save_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Res
 	push_context ctx {
 		job := (^Store_Job)(user_data)
 		if job == nil || job.target == nil {
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		job.status = store_flush_sync(job.target)
-		res.ok = job.status == .Saved
-		res.status = i32(job.status)
+		res.status = .Ok if job.status == .Saved else .Failed
+		res.value_int = i64(job.status)
 		res.value_ptr = rawptr(job)
 	}
 }
@@ -452,7 +451,7 @@ store_load_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Res
 	push_context ctx {
 		job := (^Store_Job)(user_data)
 		if job == nil || job.target == nil {
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		s := job.target
@@ -462,8 +461,8 @@ store_load_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Res
 		sync.spin_lock_release(&s.lock)
 		if plen <= 0 {
 			job.status = .Not_Found
-			res.ok = true
-			res.status = i32(job.status)
+			res.status = .Ok
+			res.value_int = i64(job.status)
 			res.value_ptr = rawptr(job)
 			return
 		}
@@ -480,22 +479,22 @@ store_load_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Res
 		} else {
 			job.status = .Not_Found
 		}
-		res.ok = true
-		res.status = i32(job.status)
+		res.status = .Ok
+		res.value_int = i64(job.status)
 		res.value_ptr = rawptr(job)
 	}
 }
 
-store_save_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, s: ^Store, job: ^Store_Job) -> tasks.Task_Ticket {
-	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{ok = false}
+store_save_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, s: ^Store, job: ^Store_Job) -> tasks.Task_Ticket {
+	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Store_Job{target = s, status = .Pending}
-	return tasks.pool_submit(pool, u32(channel), store_save_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, store_save_worker, rawptr(job))
 }
 
-store_load_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, s: ^Store, job: ^Store_Job) -> tasks.Task_Ticket {
-	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{ok = false}
+store_load_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, s: ^Store, job: ^Store_Job) -> tasks.Task_Ticket {
+	if pool == nil || s == nil || job == nil do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Store_Job{target = s, status = .Pending}
-	return tasks.pool_submit(pool, u32(channel), store_load_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, store_load_worker, rawptr(job))
 }
 
 // ============================================================================
@@ -615,20 +614,20 @@ writer_flush_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_R
 	push_context ctx {
 		job := (^Document_Job)(user_data)
 		if job == nil || job.writer == nil {
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		job.status = writer_flush_sync(job.writer)
-		res.ok = job.status == .Saved
-		res.status = i32(job.status)
+		res.status = .Ok if job.status == .Saved else .Failed
+		res.value_int = i64(job.status)
 		res.value_ptr = rawptr(job)
 	}
 }
 
-writer_flush_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, w: ^Document_Writer, job: ^Document_Job) -> tasks.Task_Ticket {
-	if pool == nil || w == nil || job == nil do return tasks.Task_Ticket{ok = false}
+writer_flush_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, w: ^Document_Writer, job: ^Document_Job) -> tasks.Task_Ticket {
+	if pool == nil || w == nil || job == nil do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Document_Job{writer = w, status = .Pending}
-	return tasks.pool_submit(pool, u32(channel), writer_flush_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, writer_flush_worker, rawptr(job))
 }
 
 // ============================================================================

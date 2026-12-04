@@ -294,9 +294,11 @@ test_wave3_tasks_cancel_and_wait :: proc() -> int {
 	if !tasks.pool_start(pool, 2) do return 41
 	defer tasks.pool_stop(pool)
 
+	ch7 := tasks.Channel(7)
+	ch8 := tasks.Channel(8)
 	ctx: Cancel_Wait_Ctx
-	t1 := tasks.pool_submit(pool, 7, slow_worker_proc, rawptr(&ctx))
-	if !t1.ok do return 42
+	t1 := tasks.pool_submit(pool, ch7, slow_worker_proc, rawptr(&ctx))
+	if t1.status != .Ok do return 42
 
 	// Bounded wait until worker is actively executing inside `slow_worker_proc`.
 	for _ in 0 ..< 500 {
@@ -304,24 +306,25 @@ test_wave3_tasks_cancel_and_wait :: proc() -> int {
 		threads.sleep_milliseconds(1)
 	}
 	if ctx.entered.load(.Acquire) == 0 do return 43
-	if tasks.pool_channel_in_flight(pool, 7) < 1 do return 44
+	if tasks.pool_channel_in_flight(pool, ch7) < 1 do return 44
 
 	// Concurrently submit work on an independent channel 8.
-	t_other := tasks.pool_submit(pool, 8, other_channel_proc, nil)
-	if !t_other.ok do return 45
+	t_other := tasks.pool_submit(pool, ch8, other_channel_proc, nil)
+	if t_other.status != .Ok do return 45
 
 	// Cancel channel 7 and wait until active worker exits before touching/freeing ctx!
-	cancel_serial := tasks.pool_cancel_and_wait(pool, 7)
+	cancel_serial := tasks.pool_cancel_and_wait(pool, ch7)
 	if cancel_serial <= t1.serial do return 46
 	if ctx.finished.load(.Acquire) != 1 do return 47
 	if ctx.payload != 4242 do return 48
-	if tasks.pool_channel_in_flight(pool, 7) != 0 do return 49
+	if tasks.pool_channel_in_flight(pool, ch7) != 0 do return 49
 
 	// Queue a job that is immediately cancelled before stepping on a fresh inline pool.
 	inline_pool: tasks.Task_Pool
 	ran_flag: Atomic(u32)
-	_ = tasks.pool_submit(&inline_pool, 5, should_not_run_proc, rawptr(&ran_flag))
-	_ = tasks.pool_cancel_and_wait(&inline_pool, 5)
+	ch5 := tasks.Channel(5)
+	_ = tasks.pool_submit(&inline_pool, ch5, should_not_run_proc, rawptr(&ran_flag))
+	_ = tasks.pool_cancel_and_wait(&inline_pool, ch5)
 	for tasks.pool_step_inline(&inline_pool) {}
 	if ran_flag.load(.Acquire) != 0 do return 50
 
@@ -331,8 +334,8 @@ test_wave3_tasks_cancel_and_wait :: proc() -> int {
 		for {
 			r, has := tasks.pool_poll(pool)
 			if !has do break
-			if r.channel == 7 do return 51
-			if r.channel == 8 && r.value_int == 777 do got_other = true
+			if r.channel == ch7 do return 51
+			if r.channel == ch8 && r.value_int == 777 do got_other = true
 		}
 		if got_other do break
 		threads.sleep_milliseconds(1)

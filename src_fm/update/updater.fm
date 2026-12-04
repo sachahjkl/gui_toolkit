@@ -164,7 +164,7 @@ place :: proc(exe: string, data: []u8, m: Manifest, elevated: bool = false, plat
 		return .Not_Written
 	}
 
-	verify_mem, ok_m := os.memory_allocate(len(data) + 64)
+	verify_mem, ok_m := os.memory_allocate(len(data) + len(next_path) + 4096)
 	if !ok_m {
 		_ = os.remove_file(next_path)
 		return .Not_Written_Whole
@@ -226,7 +226,7 @@ updater_check_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_
 	push_context ctx {
 		job := (^Updater_Job)(user_data)
 		if job == nil || job.updater == nil {
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		u := job.updater
@@ -237,7 +237,7 @@ updater_check_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_
 			u.serial = Status_Serial(u64(u.serial) + 1)
 			sync.spin_lock_release(&u.lock)
 			job.outcome = .Up_To_Date
-			res.ok = true
+			res.status = .Ok
 			return
 		}
 		u.phase = .Checking
@@ -256,7 +256,7 @@ updater_check_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_
 			sync.spin_lock_release(&u.lock)
 			job.err = .Network_Failed
 			job.outcome = .Failed
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 
@@ -264,7 +264,7 @@ updater_check_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_
 		if !alloc_ok {
 			job.err = .Network_Failed
 			job.outcome = .Failed
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		defer _ = os.memory_free(scratch)
@@ -274,7 +274,7 @@ updater_check_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_
 		if !mn_ok {
 			job.err = .Bad_Manifest
 			job.outcome = .Failed
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		ub1 := strings.builder_make(&arena)
@@ -298,7 +298,7 @@ updater_check_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_
 			sync.spin_lock_release(&u.lock)
 			job.err = .Network_Failed
 			job.outcome = .Failed
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 
@@ -312,7 +312,7 @@ updater_check_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_
 				sync.spin_lock_release(&u.lock)
 				job.err = .Bad_Encoding
 				job.outcome = .Failed
-				res.ok = false
+				res.status = .Failed
 				return
 			}
 			sig_str = transmute(string)s_resp.body
@@ -339,8 +339,8 @@ updater_check_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_
 			job.outcome = .Failed
 		}
 		sync.spin_lock_release(&u.lock)
-		res.ok = job.outcome != .Failed
-		res.status = i32(v_err)
+		res.status = .Ok if job.outcome != .Failed else .Failed
+		res.value_int = i64(v_err)
 		res.value_ptr = rawptr(job)
 	}
 }
@@ -351,7 +351,7 @@ updater_download_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Ta
 	push_context ctx {
 		job := (^Updater_Job)(user_data)
 		if job == nil || job.updater == nil {
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		u := job.updater
@@ -364,7 +364,7 @@ updater_download_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Ta
 			sync.spin_lock_release(&u.lock)
 			job.err = .Bad_Manifest
 			job.outcome = .Failed
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		vlen := copy_buf_u(ver_copy[:], transmute(string)(u.version_buf[:u.version_len]))
@@ -396,7 +396,7 @@ updater_download_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Ta
 			sync.spin_lock_release(&u.lock)
 			job.err = .Not_Written
 			job.outcome = .Failed
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		defer _ = os.memory_free(dl_mem)
@@ -418,7 +418,7 @@ updater_download_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Ta
 			sync.spin_lock_release(&u.lock)
 			job.err = .Network_Failed
 			job.outcome = .Failed
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 
@@ -438,20 +438,20 @@ updater_download_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Ta
 			job.outcome = .Failed
 		}
 		sync.spin_lock_release(&u.lock)
-		res.ok = p_err == .None
-		res.status = i32(p_err)
+		res.status = .Ok if p_err == .None else .Failed
+		res.value_int = i64(p_err)
 		res.value_ptr = rawptr(job)
 	}
 }
 
-updater_check_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel_Id, u: ^Updater, job: ^Updater_Job, asked: bool = true) -> tasks.Task_Ticket {
-	if pool == nil || u == nil || job == nil do return tasks.Task_Ticket{ok = false}
+updater_check_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, u: ^Updater, job: ^Updater_Job, asked: bool = true) -> tasks.Task_Ticket {
+	if pool == nil || u == nil || job == nil do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Updater_Job{op = .Check, updater = u, asked = asked, outcome = .Pending}
-	return tasks.pool_submit(pool, u32(channel), updater_check_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, updater_check_worker, rawptr(job))
 }
 
-updater_download_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel_Id, u: ^Updater, job: ^Updater_Job, asked: bool = true) -> tasks.Task_Ticket {
-	if pool == nil || u == nil || job == nil do return tasks.Task_Ticket{ok = false}
+updater_download_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, u: ^Updater, job: ^Updater_Job, asked: bool = true) -> tasks.Task_Ticket {
+	if pool == nil || u == nil || job == nil do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Updater_Job{op = .Download, updater = u, asked = asked, outcome = .Pending}
-	return tasks.pool_submit(pool, u32(channel), updater_download_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, updater_download_worker, rawptr(job))
 }

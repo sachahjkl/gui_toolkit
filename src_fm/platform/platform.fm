@@ -30,18 +30,23 @@ Native_Surface_Kind :: enum u8 {
 	Modus   = 4,
 }
 
+Scale_120 :: distinct u32
+Window_Id :: distinct u32
+
+SCALE_120_ONE :: Scale_120(120)
+
 // Platform-specific surface handles consumed by `gt:gpu` for direct swapchain
 // or compositor surface attachment.
 Native_Surface_Handle :: struct {
 	kind:        Native_Surface_Kind,
-	display:     rawptr,  // X11 xcb_connection_t*, Wayland wl_display*, or Win32 HINSTANCE (nil for raw AF_UNIX)
-	window:      uintptr, // X11 Window ID, Wayland wl_surface* / object ID, or Win32 HWND
-	object_id:   u32,     // raw Wayland wl_surface object ID or X11 Window ID
-	socket_fd:   i32,     // raw Linux AF_UNIX socket descriptor (-1 when unused)
-	pixels:      []u32,   // Modus caller-supplied BGRA8 framebuffer slice
-	stride:      int,     // Modus row stride in pixels (0 => width)
-	scale_120:   u32,     // HiDPI fractional scale in 120ths (120 = 1.0x, 240 = 2.0x)
-	has_wsi_ptr: bool,    // true when display/window or Modus pixels can attach a GPU surface directly
+	display:     rawptr,    // X11 xcb_connection_t*, Wayland wl_display*, or Win32 HINSTANCE (nil for raw AF_UNIX)
+	window:      uintptr,   // X11 Window ID, Wayland wl_surface* / object ID, or Win32 HWND
+	object_id:   Window_Id, // raw Wayland wl_surface object ID or X11 Window ID
+	socket_fd:   i32,       // raw Linux AF_UNIX socket descriptor (-1 when unused)
+	pixels:      []u32,     // Modus caller-supplied BGRA8 framebuffer slice
+	stride:      int,       // Modus row stride in pixels (0 => width)
+	scale_120:   Scale_120, // HiDPI fractional scale in 120ths (120 = 1.0x, 240 = 2.0x)
+	has_wsi_ptr: bool,      // true when display/window or Modus pixels can attach a GPU surface directly
 }
 
 Window_Config :: struct {
@@ -58,7 +63,7 @@ Window :: struct {
 	backend:       Window_Backend,
 	width:         int,
 	height:        int,
-	scale_120:     u32,
+	scale_120:     Scale_120,
 	closed:        bool,
 	visible:       bool,
 	dark_title:    bool,
@@ -82,7 +87,7 @@ window_open :: proc(win: ^Window, cfg: Window_Config) -> bool {
 		backend   = .Headless,
 		width     = w,
 		height    = h,
-		scale_120 = 120,
+		scale_120 = SCALE_120_ONE,
 		closed    = false,
 		visible   = false,
 		clock_ns  = 0,
@@ -124,16 +129,16 @@ window_size :: proc "contextless" (win: ^Window) -> base.Vec2 {
 
 // Returns the window's HiDPI scale factor (1.0 when 96 DPI / scale_120 == 120).
 window_scale :: proc "contextless" (win: ^Window) -> f32 {
-	if win == nil || win.scale_120 == 0 do return 1.0
+	if win == nil || win.scale_120 == Scale_120(0) do return 1.0
 	return f32(win.scale_120) / 120.0
 }
 
 // Returns the native OS/compositor surface handles for `gt:gpu` swapchain binding.
 window_native_surface :: proc "contextless" (win: ^Window) -> Native_Surface_Handle {
 	if win == nil {
-		return Native_Surface_Handle{socket_fd = -1, scale_120 = 120}
+		return Native_Surface_Handle{socket_fd = -1, scale_120 = SCALE_120_ONE}
 	}
-	scale := win.scale_120 if win.scale_120 > 0 else u32(120)
+	scale := win.scale_120 if u32(win.scale_120) > 0 else SCALE_120_ONE
 	if win.backend == .Headless {
 		return Native_Surface_Handle{
 			kind      = .None,

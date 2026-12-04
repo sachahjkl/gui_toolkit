@@ -99,8 +99,10 @@ fuzzy_score :: proc "contextless" (needle: string, haystack: string) -> (score: 
 // Frecency Table
 // ============================================================================
 
+Frecency_Key :: distinct u64
+
 Frecency_Entry :: struct {
-	key:   u64,
+	key:   Frecency_Key,
 	score: u32,
 }
 
@@ -109,14 +111,14 @@ Frecency :: struct {
 	count:   int,
 }
 
-frecency_key :: proc "contextless" (name: string) -> u64 {
+frecency_key :: proc "contextless" (name: string) -> Frecency_Key {
 	h := hash.fnv1a_64_string(name)
-	if h == 0 do return 1
-	return h
+	if h == 0 do return Frecency_Key(1)
+	return Frecency_Key(h)
 }
 
 @(private)
-frecency_find :: proc "contextless" (table: ^Frecency, key: u64) -> (place: int, found: bool) {
+frecency_find :: proc "contextless" (table: ^Frecency, key: Frecency_Key) -> (place: int, found: bool) {
 	count := table.count
 	if count < 0 do count = 0
 	if count > FRECENCY_CAPACITY do count = FRECENCY_CAPACITY
@@ -162,7 +164,7 @@ frecency_bonus :: proc "contextless" (table: ^Frecency, name: string) -> int {
 }
 
 @(private)
-frecency_add_key :: proc "contextless" (table: ^Frecency, key: u64, batch: []u64) {
+frecency_add_key :: proc "contextless" (table: ^Frecency, key: Frecency_Key, batch: []Frecency_Key) {
 	place, found := frecency_find(table, key)
 	if found {
 		next := table.entries[place].score + FRECENCY_USE_WEIGHT
@@ -202,7 +204,7 @@ frecency_add_key :: proc "contextless" (table: ^Frecency, key: u64, batch: []u64
 // Decays all kept scores by ceil(score / 32) and boosts up to 16 distinct names by W=1024.
 frecency_note_use :: proc "contextless" (table: ^Frecency, names: []string) {
 	if table == nil do return
-	keys: [FRECENCY_NAMES_PER_USE]u64
+	keys: [FRECENCY_NAMES_PER_USE]Frecency_Key
 	key_count := 0
 	for name in names {
 		if key_count >= FRECENCY_NAMES_PER_USE do break
@@ -229,7 +231,7 @@ frecency_note_use :: proc "contextless" (table: ^Frecency, names: []string) {
 		decay := (e.score + (u32(1) << FRECENCY_DECAY_SHIFT) - 1) >> FRECENCY_DECAY_SHIFT
 		if e.score > decay {
 			e.score -= decay
-			if e.key != 0 {
+			if e.key != Frecency_Key(0) {
 				table.entries[kept] = e
 				kept += 1
 			}

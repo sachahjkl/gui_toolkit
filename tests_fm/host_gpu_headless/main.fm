@@ -182,7 +182,7 @@ main :: proc() -> int {
 		return 12
 	}
 	ns := platform.window_native_surface(&gpu_host.win)
-	if ns.kind != .None || ns.has_wsi_ptr || ns.scale_120 != 120 || platform.window_scale(&gpu_host.win) != 1.0 {
+	if ns.kind != .None || ns.has_wsi_ptr || ns.scale_120 != platform.SCALE_120_ONE || platform.window_scale(&gpu_host.win) != 1.0 {
 		_ = os.write_standard_error("host_gpu_headless: unexpected headless Native_Surface_Handle\n")
 		return 13
 	}

@@ -76,19 +76,19 @@ test_fsx_atomic_write_list_walk_and_async :: proc() -> int {
 	pool: tasks.Task_Pool
 	job_arena: [32768]u8
 	list_job := fsx.Async_List_Job{dir_path = root, dirs_first = true, arena_backing = job_arena[:]}
-	t1 := fsx.submit_list_async(&pool, 2, &list_job)
-	if !t1.ok do return 27
+	t1 := fsx.submit_list_async(&pool, tasks.Channel(2), &list_job)
+	if t1.status != .Ok do return 27
 	if !tasks.pool_step_inline(&pool) do return 28
 	res1, has1 := tasks.pool_poll(&pool)
-	if !has1 || !res1.ok || res1.value_int != 3 || len(list_job.entries) != 3 do return 29
+	if !has1 || res1.status != .Ok || res1.value_int != 3 || len(list_job.entries) != 3 do return 29
 
 	walk_arena: [32768]u8
 	walk_job := fsx.Async_Walk_Job{root = root, pattern = "*.fm", max_depth = 4, max_results = 32, arena_backing = walk_arena[:]}
-	t2 := fsx.submit_walk_async(&pool, 3, &walk_job)
-	if !t2.ok do return 30
+	t2 := fsx.submit_walk_async(&pool, tasks.Channel(3), &walk_job)
+	if t2.status != .Ok do return 30
 	if !tasks.pool_step_inline(&pool) do return 31
 	res2, has2 := tasks.pool_poll(&pool)
-	if !has2 || !res2.ok || res2.value_int != 2 do return 32
+	if !has2 || res2.status != .Ok || res2.value_int != 2 do return 32
 
 	return 1
 }
@@ -143,11 +143,11 @@ test_config_store_json_and_async_save :: proc() -> int {
 	// Async non-blocking save via `gt:tasks`.
 	pool: tasks.Task_Pool
 	save_job: config.Async_Save_Job
-	ticket := config.save_async(&pool, 5, &loaded, cfg_path, &save_job)
-	if !ticket.ok || loaded.dirty do return 51
+	ticket := config.save_async(&pool, tasks.Channel(5), &loaded, cfg_path, &save_job)
+	if ticket.status != .Ok || loaded.dirty do return 51
 	if !tasks.pool_step_inline(&pool) do return 52
 	res, has := tasks.pool_poll(&pool)
-	if !has || !res.ok || !save_job.ok do return 53
+	if !has || res.status != .Ok || !save_job.ok do return 53
 
 	// Verify file on disk reflects reset defaults ("Dark").
 	verify: config.Store

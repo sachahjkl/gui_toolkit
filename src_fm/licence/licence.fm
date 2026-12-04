@@ -17,7 +17,6 @@ MAX_TEXT     :: 8192
 MAX_FIELD    :: 256
 MAX_EDITIONS :: 4
 
-Channel      :: distinct u32
 Seat_Count   :: distinct int
 Update_Years :: distinct int
 Day_Count    :: distinct int

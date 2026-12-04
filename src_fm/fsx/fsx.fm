@@ -444,7 +444,7 @@ list_job_task_proc :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Re
 	push_context ctx {
 		job := (^Async_List_Job)(user_data)
 		ok := run_list_job(job)
-		res.ok = ok
+		res.status = .Ok if ok else .Failed
 		res.value_int = i64(len(job.entries)) if ok else 0
 		res.value_ptr = user_data
 	}
@@ -456,18 +456,18 @@ walk_job_task_proc :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Re
 	push_context ctx {
 		job := (^Async_Walk_Job)(user_data)
 		ok := run_walk_job(job)
-		res.ok = ok
+		res.status = .Ok if ok else .Failed
 		res.value_int = i64(len(job.matches)) if ok else 0
 		res.value_ptr = user_data
 	}
 }
 
 // Submits a non-blocking directory listing onto `pool` so the UI thread never blocks on disk I/O.
-submit_list_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: u32, job: ^Async_List_Job) -> tasks.Task_Ticket {
+submit_list_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, job: ^Async_List_Job) -> tasks.Task_Ticket {
 	return tasks.pool_submit(pool, channel, list_job_task_proc, rawptr(job))
 }
 
 // Submits a non-blocking recursive glob walk onto `pool`.
-submit_walk_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: u32, job: ^Async_Walk_Job) -> tasks.Task_Ticket {
+submit_walk_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, job: ^Async_Walk_Job) -> tasks.Task_Ticket {
 	return tasks.pool_submit(pool, channel, walk_job_task_proc, rawptr(job))
 }

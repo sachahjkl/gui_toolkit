@@ -13,7 +13,7 @@ Compute_Input :: struct {
 compute_square :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
 	inp := (^Compute_Input)(user_data)
 	res.value_int = inp.value * inp.value
-	res.status = 0
+	res.status = .Ok
 }
 
 // run: test_tasks_inline_stale_cancellation() == 1
@@ -23,17 +23,22 @@ test_tasks_inline_stale_cancellation :: proc() -> int {
 	defer _ = os.memory_free(backing)
 	pool := (^tasks.Task_Pool)(raw_data(backing))
 
+	// Invalid channel must return .Invalid_Channel (no dual ok bool).
+	bad := tasks.pool_submit(pool, tasks.Channel(tasks.MAX_CHANNELS), compute_square, nil)
+	if bad.status != .Invalid_Channel || tasks.ticket_ok(bad) do return 0
+
+	ch3 := tasks.Channel(3)
 	in1 := Compute_Input{value = 7}
 	in2 := Compute_Input{value = 11}
-	t1 := tasks.pool_submit(pool, 3, compute_square, rawptr(&in1))
-	t2 := tasks.pool_submit(pool, 3, compute_square, rawptr(&in2))
-	if !t1.ok || !t2.ok || t2.serial <= t1.serial do return 0
+	t1 := tasks.pool_submit(pool, ch3, compute_square, rawptr(&in1))
+	t2 := tasks.pool_submit(pool, ch3, compute_square, rawptr(&in2))
+	if !tasks.ticket_ok(t1) || !tasks.ticket_ok(t2) || t2.serial <= t1.serial do return 0
 
 	// Step both queued jobs synchronously: serial 1 is already superseded by serial 2 and drops.
 	for tasks.pool_step_inline(pool) {}
 
 	r, has := tasks.pool_poll(pool)
-	if !has || r.channel != 3 || r.serial != t2.serial || r.value_int != 121 do return 0
+	if !has || r.status != .Ok || r.channel != ch3 || r.serial != t2.serial || r.value_int != 121 do return 0
 	_, more := tasks.pool_poll(pool)
 	if more do return 0
 	if pool.dropped_stale.load(.Acquire) < 1 do return 0
@@ -52,8 +57,8 @@ test_tasks_worker_pool_async :: proc() -> int {
 
 	inputs := [4]Compute_Input{{value = 3}, {value = 4}, {value = 5}, {value = 6}}
 	for i in 0 ..< 4 {
-		tk := tasks.pool_submit(pool, u32(i), compute_square, rawptr(&inputs[i]))
-		if !tk.ok do return 0
+		tk := tasks.pool_submit(pool, tasks.Channel(i), compute_square, rawptr(&inputs[i]))
+		if tk.status != .Ok do return 0
 	}
 
 	// Bounded wait loop (never fixed delay without condition).
@@ -63,6 +68,7 @@ test_tasks_worker_pool_async :: proc() -> int {
 		for {
 			r, has := tasks.pool_poll(pool)
 			if !has do break
+			if r.status != .Ok do return 0
 			sum += r.value_int
 			got += 1
 		}

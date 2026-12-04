@@ -13,7 +13,6 @@ import "formula:strings"
 
 SCHEMA :: 1
 
-Channel_Id     :: distinct u32
 Status_Serial  :: distinct u64
 Schema_Version :: distinct int
 

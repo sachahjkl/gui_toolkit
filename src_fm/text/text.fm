@@ -19,6 +19,13 @@ when target.OS == .Windows {
 
 ABI_VERSION :: u32(2)
 
+Glyph_Id      :: distinct u32
+Face_Index    :: distinct int
+Palette_Index :: distinct u32
+
+GLYPH_MISSING :: Glyph_Id(0)
+FACE_NONE     :: Face_Index(-1)
+
 // Flag bit on `C_Glyph.flags`: glyph has no ink (e.g. space), set when `with_ink` is requested.
 GLYPH_FLAG_NO_INK :: u32(1 << 0)
 
@@ -136,7 +143,7 @@ Shape_Options :: struct {
 }
 
 Shaped_Glyph :: struct {
-	id:        u32,
+	id:        Glyph_Id,
 	cluster:   u32,
 	x_advance: f32,
 	y_advance: f32,
@@ -235,26 +242,26 @@ face_metrics :: proc(face: Face) -> (metrics: Metrics, ok: bool) {
 	return m, true
 }
 
-// Maps Unicode code points to glyph IDs (0 = missing). `out_gids` must have length >= `len(codepoints)`.
-face_glyphs :: proc(face: Face, codepoints: []u32, out_gids: []u32) -> bool {
+// Maps Unicode code points to glyph IDs (GLYPH_MISSING = missing). `out_gids` must have length >= `len(codepoints)`.
+face_glyphs :: proc(face: Face, codepoints: []u32, out_gids: []Glyph_Id) -> bool {
 	if face == nil do return false
 	if len(codepoints) == 0 do return true
 	if len(out_gids) < len(codepoints) do return false
-	return gt_face_glyphs(face, raw_data(codepoints), uint(len(codepoints)), raw_data(out_gids)) != 0
+	return gt_face_glyphs(face, raw_data(codepoints), uint(len(codepoints)), ([^]u32)(raw_data(out_gids))) != 0
 }
 
-// Maps a single Unicode code point to its glyph ID (0 = missing).
-face_glyph_id :: proc(face: Face, codepoint: u32) -> u32 {
-	if face == nil do return 0
+// Maps a single Unicode code point to its glyph ID (GLYPH_MISSING = missing).
+face_glyph_id :: proc(face: Face, codepoint: u32) -> Glyph_Id {
+	if face == nil do return GLYPH_MISSING
 	cp := [1]u32{codepoint}
 	gid := [1]u32{0}
-	if gt_face_glyphs(face, &cp[0], 1, &gid[0]) == 0 do return 0
-	return gid[0]
+	if gt_face_glyphs(face, &cp[0], 1, &gid[0]) == 0 do return GLYPH_MISSING
+	return Glyph_Id(gid[0])
 }
 
 // Reports whether `face` maps `codepoint` to a non-zero glyph ID.
 face_has_glyph :: proc(face: Face, codepoint: u32) -> bool {
-	return face_glyph_id(face, codepoint) != 0
+	return face_glyph_id(face, codepoint) != GLYPH_MISSING
 }
 
 // Reads the PostScript name of `face` into `arena`.
@@ -280,9 +287,9 @@ face_table :: proc(face: Face, tag: [4]u8) -> (bytes: []u8, ok: bool) {
 }
 
 // Reports whether `gid` is a COLR v0 or COLR v1 color glyph.
-color_glyph_kind :: proc(face: Face, gid: u32) -> Color_Glyph_Kind {
+color_glyph_kind :: proc(face: Face, gid: Glyph_Id) -> Color_Glyph_Kind {
 	if face == nil do return .None
-	switch gt_color_glyph(face, gid) {
+	switch gt_color_glyph(face, u32(gid)) {
 	case 1:
 		return .Colr_V0
 	case 2:
@@ -292,47 +299,47 @@ color_glyph_kind :: proc(face: Face, gid: u32) -> Color_Glyph_Kind {
 }
 
 // Reads RGBA8 entries of CPAL palette `palette_index` into `arena`.
-face_palette :: proc(arena: ^memory.Arena, face: Face, palette_index: u32 = 0) -> (colors: [][4]u8, ok: bool) {
+face_palette :: proc(arena: ^memory.Arena, face: Face, palette_index: Palette_Index = Palette_Index(0)) -> (colors: [][4]u8, ok: bool) {
 	if arena == nil || face == nil do return nil, false
-	need := gt_palette(face, palette_index, nil, 0)
+	need := gt_palette(face, u32(palette_index), nil, 0)
 	if need == 0 do return nil, false
 	buf, ok_buf := memory.arena_allocate_slice(arena, [4]u8, int(need))
 	if !ok_buf do return nil, false
-	got := gt_palette(face, palette_index, raw_data(buf), need)
+	got := gt_palette(face, u32(palette_index), raw_data(buf), need)
 	if got == 0 || got > need do return nil, false
 	return buf[:int(got)], true
 }
 
 // Reads horizontal advance and ink bounding box of `gid` in font units (y up).
-glyph_box :: proc(face: Face, gid: u32) -> (box: Glyph_Box, ok: bool) {
+glyph_box :: proc(face: Face, gid: Glyph_Id) -> (box: Glyph_Box, ok: bool) {
 	if face == nil do return Glyph_Box{}, false
 	b: Glyph_Box
-	if gt_glyph_box(face, gid, &b) == 0 do return Glyph_Box{}, false
+	if gt_glyph_box(face, u32(gid), &b) == 0 do return Glyph_Box{}, false
 	return b, true
 }
 
 // Extracts the unhinted outline path elements of `gid` (font units, y up) into `arena`.
-glyph_outline :: proc(arena: ^memory.Arena, face: Face, gid: u32) -> (els: []Path_El, ok: bool) {
+glyph_outline :: proc(arena: ^memory.Arena, face: Face, gid: Glyph_Id) -> (els: []Path_El, ok: bool) {
 	if arena == nil || face == nil do return nil, false
-	need := gt_glyph_outline(face, gid, nil, 0)
+	need := gt_glyph_outline(face, u32(gid), nil, 0)
 	if need < 0 do return nil, false
 	if need == 0 do return nil, true
 	buf, ok_buf := memory.arena_allocate_slice(arena, Path_El, need)
 	if !ok_buf do return nil, false
-	got := gt_glyph_outline(face, gid, raw_data(buf), uint(need))
+	got := gt_glyph_outline(face, u32(gid), raw_data(buf), uint(need))
 	if got < 0 || got > need do return nil, false
 	return buf[:got], true
 }
 
 // Extracts the auto-hinted (light vertical) outline path elements of `gid` at `ppem` pixels (pixels, y up).
-glyph_outline_hinted :: proc(arena: ^memory.Arena, face: Face, gid: u32, ppem: f32) -> (els: []Path_El, ok: bool) {
+glyph_outline_hinted :: proc(arena: ^memory.Arena, face: Face, gid: Glyph_Id, ppem: f32) -> (els: []Path_El, ok: bool) {
 	if arena == nil || face == nil || ppem <= 0.0 do return nil, false
-	need := gt_glyph_outline_hinted(face, gid, ppem, nil, 0)
+	need := gt_glyph_outline_hinted(face, u32(gid), ppem, nil, 0)
 	if need < 0 do return nil, false
 	if need == 0 do return nil, true
 	buf, ok_buf := memory.arena_allocate_slice(arena, Path_El, need)
 	if !ok_buf do return nil, false
-	got := gt_glyph_outline_hinted(face, gid, ppem, raw_data(buf), uint(need))
+	got := gt_glyph_outline_hinted(face, u32(gid), ppem, raw_data(buf), uint(need))
 	if got < 0 || got > need do return nil, false
 	return buf[:got], true
 }
@@ -457,7 +464,7 @@ shape_run :: proc(
 	for i in 0 ..< got {
 		g := raw_buf[i]
 		out[i] = Shaped_Glyph{
-			id        = g.id,
+			id        = Glyph_Id(g.id),
 			cluster   = g.cluster,
 			x_advance = g.x_advance,
 			y_advance = g.y_advance,
@@ -524,14 +531,14 @@ db_add_memory :: proc(
 	name:  string = "",
 	index: u32 = 0,
 	axes:  []Axis = nil,
-) -> (face_idx: int, ok: bool) {
-	if db == nil || db.count >= MAX_DB_FACES do return -1, false
+) -> (face_idx: Face_Index, ok: bool) {
+	if db == nil || db.count >= MAX_DB_FACES do return FACE_NONE, false
 	face, ok_open := face_open_memory(data, index, axes)
-	if !ok_open do return -1, false
+	if !ok_open do return FACE_NONE, false
 	m, ok_m := face_metrics(face)
 	if !ok_m || m.upem <= 0 {
 		face_close(face)
-		return -1, false
+		return FACE_NONE, false
 	}
 
 	resolved_name := clone_string(arena, name)
@@ -550,7 +557,7 @@ db_add_memory :: proc(
 		owned      = true,
 	}
 	db.count += 1
-	return idx, true
+	return Face_Index(idx), true
 }
 
 // Opens a font file and registers it in `db` (deduplicating exact `(path, index)` pairs).
@@ -561,20 +568,20 @@ db_add_file :: proc(
 	name:  string = "",
 	index: u32 = 0,
 	axes:  []Axis = nil,
-) -> (face_idx: int, ok: bool) {
-	if db == nil || len(path) == 0 do return -1, false
+) -> (face_idx: Face_Index, ok: bool) {
+	if db == nil || len(path) == 0 do return FACE_NONE, false
 	for i in 0 ..< db.count {
 		if db.entries[i].path == path && db.entries[i].face_index == index {
-			return i, true
+			return Face_Index(i), true
 		}
 	}
-	if db.count >= MAX_DB_FACES do return -1, false
+	if db.count >= MAX_DB_FACES do return FACE_NONE, false
 	face, ok_open := face_open_file(path, index, axes)
-	if !ok_open do return -1, false
+	if !ok_open do return FACE_NONE, false
 	m, ok_m := face_metrics(face)
 	if !ok_m || m.upem <= 0 {
 		face_close(face)
-		return -1, false
+		return FACE_NONE, false
 	}
 
 	resolved_name := clone_string(arena, name)
@@ -593,33 +600,35 @@ db_add_file :: proc(
 		owned      = true,
 	}
 	db.count += 1
-	return idx, true
+	return Face_Index(idx), true
 }
 
-db_face :: proc "contextless" (db: ^Font_Db, face_idx: int) -> Face {
-	if db == nil || face_idx < 0 || face_idx >= db.count do return nil
-	return db.entries[face_idx].face
+db_face :: proc "contextless" (db: ^Font_Db, face_idx: Face_Index) -> Face {
+	idx := int(face_idx)
+	if db == nil || idx < 0 || idx >= db.count do return nil
+	return db.entries[idx].face
 }
 
-db_metrics :: proc "contextless" (db: ^Font_Db, face_idx: int) -> (Metrics, bool) {
-	if db == nil || face_idx < 0 || face_idx >= db.count do return Metrics{}, false
-	return db.entries[face_idx].metrics, true
+db_metrics :: proc "contextless" (db: ^Font_Db, face_idx: Face_Index) -> (Metrics, bool) {
+	idx := int(face_idx)
+	if db == nil || idx < 0 || idx >= db.count do return Metrics{}, false
+	return db.entries[idx].metrics, true
 }
 
 // Resolves a face index capable of rendering `codepoint`, preferring `primary_idx`
 // and falling back across remaining faces in `db` in registration order.
-db_resolve_face :: proc(db: ^Font_Db, primary_idx: int, codepoint: u32) -> int {
-	if db == nil || db.count == 0 do return -1
-	base_idx := primary_idx
+db_resolve_face :: proc(db: ^Font_Db, primary_idx: Face_Index, codepoint: u32) -> Face_Index {
+	if db == nil || db.count == 0 do return FACE_NONE
+	base_idx := int(primary_idx)
 	if base_idx < 0 || base_idx >= db.count do base_idx = 0
 	// Whitespace and control characters stay with the primary face so runs do not fragment.
-	if codepoint <= 0x20 || codepoint == 0xA0 do return base_idx
-	if face_has_glyph(db.entries[base_idx].face, codepoint) do return base_idx
+	if codepoint <= 0x20 || codepoint == 0xA0 do return Face_Index(base_idx)
+	if face_has_glyph(db.entries[base_idx].face, codepoint) do return Face_Index(base_idx)
 	for i in 0 ..< db.count {
 		if i == base_idx do continue
-		if face_has_glyph(db.entries[i].face, codepoint) do return i
+		if face_has_glyph(db.entries[i].face, codepoint) do return Face_Index(i)
 	}
-	return base_idx
+	return Face_Index(base_idx)
 }
 
 @(private)

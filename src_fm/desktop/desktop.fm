@@ -15,7 +15,6 @@ import "gt:tasks"
 MAX_FIELD_LEN :: 512
 MAX_BODY_LEN  :: 1024
 
-Channel    :: distinct u32
 Timeout_Ms :: distinct i32
 
 Urgency :: enum u8 {
@@ -249,7 +248,7 @@ desktop_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result
 	push_context ctx {
 		job := (^Desktop_Job)(user_data)
 		if job == nil {
-			res.ok = false
+			res.status = .Failed
 			return
 		}
 		target := transmute(string)(job.target_buf[:job.target_len])
@@ -278,52 +277,52 @@ desktop_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result
 			ok = true
 		}
 		job.status = .Succeeded if ok else .Failed
-		res.ok = ok
+		res.status = .Ok if ok else .Failed
 		res.value_int = i64(job.theme)
 		res.value_ptr = rawptr(job)
 	}
 }
 
-open_url_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job, url: string) -> tasks.Task_Ticket {
-	if pool == nil || job == nil || !sanitize_url(url) do return tasks.Task_Ticket{ok = false}
+open_url_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, job: ^Desktop_Job, url: string) -> tasks.Task_Ticket {
+	if pool == nil || job == nil || !sanitize_url(url) do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Desktop_Job{kind = .Open_Url, status = .Pending}
 	job.target_len = copy_buf_d(job.target_buf[:], url)
-	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, desktop_worker, rawptr(job))
 }
 
-open_file_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job, file_path: string) -> tasks.Task_Ticket {
-	if pool == nil || job == nil || len(file_path) == 0 do return tasks.Task_Ticket{ok = false}
+open_file_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, job: ^Desktop_Job, file_path: string) -> tasks.Task_Ticket {
+	if pool == nil || job == nil || len(file_path) == 0 do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Desktop_Job{kind = .Open_File, status = .Pending}
 	job.target_len = copy_buf_d(job.target_buf[:], file_path)
-	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, desktop_worker, rawptr(job))
 }
 
-reveal_file_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job, file_path: string) -> tasks.Task_Ticket {
-	if pool == nil || job == nil || len(file_path) == 0 do return tasks.Task_Ticket{ok = false}
+reveal_file_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, job: ^Desktop_Job, file_path: string) -> tasks.Task_Ticket {
+	if pool == nil || job == nil || len(file_path) == 0 do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Desktop_Job{kind = .Reveal_File, status = .Pending}
 	job.target_len = copy_buf_d(job.target_buf[:], file_path)
-	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, desktop_worker, rawptr(job))
 }
 
-trash_file_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job, file_path: string) -> tasks.Task_Ticket {
-	if pool == nil || job == nil || len(file_path) == 0 do return tasks.Task_Ticket{ok = false}
+trash_file_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, job: ^Desktop_Job, file_path: string) -> tasks.Task_Ticket {
+	if pool == nil || job == nil || len(file_path) == 0 do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Desktop_Job{kind = .Trash_File, status = .Pending}
 	job.target_len = copy_buf_d(job.target_buf[:], file_path)
-	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, desktop_worker, rawptr(job))
 }
 
-notify_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job, req: Notification_Request) -> tasks.Task_Ticket {
-	if pool == nil || job == nil || len(req.title) == 0 do return tasks.Task_Ticket{ok = false}
+notify_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, job: ^Desktop_Job, req: Notification_Request) -> tasks.Task_Ticket {
+	if pool == nil || job == nil || len(req.title) == 0 do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Desktop_Job{kind = .Notify, urgency = req.urgency, timeout_ms = req.timeout_ms, status = .Pending}
 	job.app_len = copy_buf_d(job.app_buf[:], req.app_name)
 	job.title_len = copy_buf_d(job.title_buf[:], req.title)
 	job.body_len = copy_buf_d(job.body_buf[:], req.body)
 	job.icon_len = copy_buf_d(job.icon_buf[:], req.icon)
-	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, desktop_worker, rawptr(job))
 }
 
-detect_theme_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: Channel, job: ^Desktop_Job) -> tasks.Task_Ticket {
-	if pool == nil || job == nil do return tasks.Task_Ticket{ok = false}
+detect_theme_async :: proc "contextless" (pool: ^tasks.Task_Pool, channel: tasks.Channel, job: ^Desktop_Job) -> tasks.Task_Ticket {
+	if pool == nil || job == nil do return tasks.Task_Ticket{channel = channel, status = .Failed}
 	job^ = Desktop_Job{kind = .Detect_Theme, status = .Pending}
-	return tasks.pool_submit(pool, u32(channel), desktop_worker, rawptr(job))
+	return tasks.pool_submit(pool, channel, desktop_worker, rawptr(job))
 }

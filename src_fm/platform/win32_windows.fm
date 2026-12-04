@@ -208,7 +208,7 @@ win32_window_proc :: proc "win64" (hwnd: windows.Handle, msg: u32, wparam: uintp
 		if msg == windows.WM_DPICHANGED {
 			dpi := u32(wparam & 0xFFFF)
 			if dpi >= 48 && dpi <= 960 {
-				win.scale_120 = (dpi * 120 + 48) / 96
+				win.scale_120 = Scale_120((dpi * 120 + 48) / 96)
 			}
 			return 0
 		}
@@ -443,8 +443,8 @@ native_clipboard_get_text :: proc(win: ^Window, dst: []u8) -> (text: string, ok:
 }
 
 native_window_surface :: proc "contextless" (win: ^Window) -> Native_Surface_Handle {
-	if win == nil do return Native_Surface_Handle{socket_fd = -1, scale_120 = 120}
-	scale := win.scale_120 if win.scale_120 > 0 else u32(120)
+	if win == nil do return Native_Surface_Handle{socket_fd = -1, scale_120 = SCALE_120_ONE}
+	scale := win.scale_120 if u32(win.scale_120) > 0 else SCALE_120_ONE
 	valid := win.native.hwnd != nil && uintptr(win.native.hwnd) != windows.INVALID_HANDLE_VALUE
 	return Native_Surface_Handle{
 		kind        = .Win32,

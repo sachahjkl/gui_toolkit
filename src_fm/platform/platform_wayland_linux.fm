@@ -679,7 +679,7 @@ wl_dispatch_message :: proc(win: ^Window, obj: u32, opcode: u16, payload: []u8) 
 		if len(payload) >= 4 {
 			factor := i32(x11_get_u32_le(payload, 0))
 			if factor >= 1 && factor <= 8 {
-				win.scale_120 = u32(factor) * 120
+				win.scale_120 = Scale_120(u32(factor) * 120)
 			}
 		}
 		return
@@ -1098,15 +1098,15 @@ wl_window_present :: proc(win: ^Window, pixels: []u32, width: int, height: int) 
 }
 
 wl_native_surface :: proc "contextless" (win: ^Window) -> Native_Surface_Handle {
-	if win == nil do return Native_Surface_Handle{socket_fd = -1, scale_120 = 120}
+	if win == nil do return Native_Surface_Handle{socket_fd = -1, scale_120 = SCALE_120_ONE}
 	wl := &win.native.wl
-	scale := win.scale_120 if win.scale_120 > 0 else u32(120)
+	scale := win.scale_120 if u32(win.scale_120) > 0 else SCALE_120_ONE
 	win_handle := wl.external_surface if wl.external_surface != 0 else uintptr(wl.surface_id)
 	return Native_Surface_Handle{
 		kind        = .Wayland,
 		display     = wl.external_display,
 		window      = win_handle,
-		object_id   = wl.surface_id,
+		object_id   = Window_Id(wl.surface_id),
 		socket_fd   = wl.socket_fd,
 		scale_120   = scale,
 		has_wsi_ptr = wl.external_display != nil && wl.external_surface != 0,

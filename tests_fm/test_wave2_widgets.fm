@@ -246,7 +246,7 @@ test_popover_context_menu_toast_tabs_and_file_browser :: proc() -> int {
 	pool: tasks.Task_Pool
 	fb_arena: [32768]u8
 	fb: file_browser.File_Browser
-	file_browser.init(&fb, fb_arena[:], "src_fm", 4)
+	file_browser.init(&fb, fb_arena[:], "src_fm", tasks.Channel(4))
 	if !file_browser.navigate(&fb, &pool, "src_fm") || !fb.loading do return 0
 	if !tasks.pool_step_inline(&pool) do return 0
 	if !file_browser.poll(&fb, &pool) || fb.loading || len(fb.entries) == 0 do return 0

@@ -473,14 +473,14 @@ x11_window_close :: proc(win: ^Window) {
 }
 
 x11_native_surface :: proc "contextless" (win: ^Window) -> Native_Surface_Handle {
-	if win == nil do return Native_Surface_Handle{socket_fd = -1, scale_120 = 120}
+	if win == nil do return Native_Surface_Handle{socket_fd = -1, scale_120 = SCALE_120_ONE}
 	x := &win.native.x11
-	scale := win.scale_120 if win.scale_120 > 0 else u32(120)
+	scale := win.scale_120 if u32(win.scale_120) > 0 else SCALE_120_ONE
 	return Native_Surface_Handle{
 		kind        = .X11,
 		display     = x.display_handle,
 		window      = uintptr(x.window_id),
-		object_id   = x.window_id,
+		object_id   = Window_Id(x.window_id),
 		socket_fd   = x.socket_fd,
 		scale_120   = scale,
 		has_wsi_ptr = x.display_handle != nil && x.window_id != 0,
