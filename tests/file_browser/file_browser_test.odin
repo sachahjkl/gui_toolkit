@@ -565,6 +565,27 @@ the_local_source_shows_a_new_file_without_a_reload :: proc(t: ^testing.T) {
 	}
 }
 
+// The thread that follows the folder shown runs at the normal priority. At Windows' lowest, the busy threads of a loaded
+// machine kept it from running: on the CI's WARP runner (test programs side by side, each making frames without a
+// pause) it did not run for 20 s, and the test above never saw its new file.
+@(test)
+the_folder_watch_thread_runs_at_the_normal_priority :: proc(t: ^testing.T) {
+	if _, known := thread_priorities(""); !known { return }
+	root := fmt.tprintf("%s/gui_toolkit_file_watch_priority_%d", fsx.temp_dir(context.temp_allocator), os.get_pid())
+	fsx.remove_tree(root)
+	fsx.make_dirs(root)
+	defer fsx.remove_tree(root)
+	app: App
+	defer app_destroy(&app)
+	app.local = true
+	s := start(t, &app)
+	open(s, &app, .Open, {start_dir = root})
+	// (the ui package's name of the thread; it is set as the thread begins to run)
+	session.wait_until(s, proc(s: ^session.Session) -> bool { p, _ := thread_priorities("gt folder watch"); return len(p) > 0 }, "the folder watch's thread")
+	priorities, _ := thread_priorities("gt folder watch")
+	for p in priorities { testing.expect_value(t, p, 0) }   // (THREAD_PRIORITY_NORMAL; the lowest is -2)
+}
+
 // The row of a menu whose id is `id` (a row is named mi_<its rank>_<its id>), nil when none is built.
 @(private = "file")
 menu_row :: proc(s: ^session.Session, id: string) -> ^ui.Box {

@@ -66,6 +66,7 @@ Run :: struct {
 	next_ask:        i32,
 	context_object:  js.Value,             // activate's context (retained): its language changes (Language)
 	ended:      bool,                      // stopped or failed: the thread leaves its loop
+	linger:     bool,                      // test_linger: the process stays after its runtime ended
 }
 
 // The plugin's runtime in its process (child.odin): its start, then its turns until a Stop, a Quit or the end of the
@@ -87,6 +88,12 @@ plugin_thread :: proc(p: ^Plugin) {
 	}
 	run_close(&r)
 	event_post(p, r.serial, .Ended)
+	// (test_linger: the process stays until the program closes its input, which its reader says with a Quit)
+	for linger := r.linger; linger; {
+		m := queue_take(p)
+		linger = m.kind != .Quit
+		message_free(m)
+	}
 	plugin_release(p)
 }
 
@@ -205,6 +212,9 @@ run_turn :: proc(r: ^Run, m: Message) {
 	case .Test_Hang:
 		// (a host procedure stuck in the system: the interrupt flag is never read, only a kill ends it)
 		for { time.sleep(time.Second) }
+	case .Test_Linger:
+		// (a process slower to go than its runtime to end: the program must not write to it after its Ended)
+		r.ended, r.linger = true, true
 	case .Test_Escape:
 		read, create, socket := escape_try(m.text, m.command)
 		got := make([dynamic]string, context.temp_allocator)

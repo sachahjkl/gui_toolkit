@@ -53,6 +53,7 @@ plugins.host_close(&app.plugins)
 | `list_info(h, plugin_id, view_id, key)`, `list_scroll_to(h, plugin_id, view_id, key, row)` | What the host knows of a view's lazy list (its rows built, its asks, the answers dropped, its active row and whether it has the keyboard); scrolls it to a row. For a test or a program's own page. |
 | `restart(h, id)` | A `Failed` plugin is `Ready` again: its next use starts a new process. A failed view's Restart calls it. |
 | `test_crash(h, id)`, `test_hang(h, id)` | A test's hooks: the plugin's process panics at its next turn, or waits there where no interrupt reaches it. |
+| `test_linger(h, id)` | A test's hook: the plugin's runtime ends at its next turn and its process stays until the program closes its input. The plugin is `Ready` once the process is gone. |
 | `test_escape(h, id, read_path, create_dir)` | A test's hook: the plugin's process tries to read a file, create one and open a TCP socket; a toast says which it could (`escaped: none` when isolated). |
 | `sandbox_available()` | Whether this system can isolate a plugin's process, and why not. |
 | `reload(h)` | Stops every runtime and reads the folder again. |

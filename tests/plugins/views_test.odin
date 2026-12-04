@@ -146,3 +146,20 @@ a_handler_that_never_returns_leaves_the_window_building :: proc(t: ^testing.T) {
 	wait_state(s, fx, "counter", .Running, START_WAIT)
 	session.wait_text(s, "Count: 0", WAIT)
 }
+
+// A process slower to go than its runtime to end (test_linger), then Start: the new process renders the view. The
+// interface heard the old runtime's Ended while that process's sender still waited on the plugin's queue, and the
+// sender took the new process's first message (its view's opening) to the old one: the view kept its last list (the
+// CI's "Count: 0" after Stop and Start, when the old process was slow to go).
+@(test)
+a_start_after_a_slow_end_renders_the_view :: proc(t: ^testing.T) {
+	s, fx, _ := open_counter(t)
+	session.click(s, "pv:add")
+	session.wait_text(s, "Count: 1", WAIT)
+	plugins.test_linger(&fx.host, "counter")
+	wait_state(s, fx, "counter", .Ready)
+	session.wait_text(s, "Stopped.", WAIT)
+	session.click(s, "pv_status_act")   // (the view's Start)
+	wait_state(s, fx, "counter", .Running, START_WAIT)
+	session.wait_text(s, "Count: 0", WAIT)
+}

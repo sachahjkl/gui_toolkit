@@ -155,6 +155,7 @@ Message_Kind :: enum u8 {
 	Stop,         // the child's reader raises the interrupt flag at once (it is read while a script runs)
 	Test_Crash,   // the child's runtime panics at this turn (test_crash)
 	Test_Hang,    // the child's runtime waits for ever outside the engine, where no interrupt reaches it (test_hang)
+	Test_Linger,  // the child's runtime ends at this turn, and its process stays until its input ends (test_linger)
 	// the broker's answer to the request `serial` (broker.odin): `flag` ok; `is_flag` a value is there (files.pick:
 	// none, the person picked nothing); `text` the value or the error's message; `key` the error's name; `number` a
 	// response's status; `command` its address

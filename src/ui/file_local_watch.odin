@@ -71,20 +71,24 @@ local_watch_start :: proc(s: ^State) -> ^File_Local_Watch {
 	lw.follows = make(map[u64]Local_Follow, a)
 	lw.box = task_box_of(s)
 	sync.atomic_add(&lw.box.refs, 1)
-	// (the thread frees itself with the allocator it was made with, after the State may be gone: the process's heap, not
-	// the caller's, which may be a test's tracker, destroyed by then)
-	started: ^thread.Thread
-	{
-		context.allocator = a
-		started = thread.create_and_start_with_data(lw, local_watch_run, priority = .Low, self_cleanup = true, name = LOCAL_WATCH_THREAD)
-	}
-	if started == nil {
+	if folder_watch_thread_start(lw, local_watch_run, LOCAL_WATCH_THREAD) == nil {
 		delete(lw.follows)
 		local_watch_release(lw)   // (the thread's reference)
 		local_watch_release(lw)
 		return nil
 	}
 	return lw
+}
+
+// A thread that waits on an fsx.Watch and posts what it is told: the local source's and the file tree's. At the normal
+// priority: it runs a moment per change, and at Windows' lowest the busy threads of a loaded machine kept it from
+// running at all (more than 20 s on the CI's WARP runner, where test programs side by side make frames without a
+// pause: a file made in the folder shown never showed). It frees itself with the allocator it was made with, after its
+// owner may be gone: the process's heap, not the caller's, which may be a test's tracker, destroyed by then.
+@(private)
+folder_watch_thread_start :: proc(data: rawptr, run: proc(data: rawptr), name: string) -> ^thread.Thread {
+	context.allocator = runtime.heap_allocator()
+	return thread.create_and_start_with_data(data, run, self_cleanup = true, name = name)
 }
 
 // The waiting thread: what it is told goes to `told`, and one wake is posted while none is queued.

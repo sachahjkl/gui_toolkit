@@ -32,6 +32,11 @@ files (themes.txt, the preferences) need the same thing. One watcher in `gt:fsx`
   interface thread never calls the system for it. The wake is written only once the watch is open, under the lock
   (`watch_close` cannot free it between the test and the write).
 - **The heap's memory.** The set is shared by two threads; a frame's or a test's allocator is not.
+- **The waiting thread runs at the normal priority** (`ui.folder_watch_thread_start`, the local source's and the file
+  tree's). It runs a moment per change, so a low priority saves nothing; at Windows' lowest it waits for a free
+  processor, and a busy machine has none. Found on the WARP CI: test programs side by side, each making frames without a
+  pause, kept the thread from running for more than 20 s, and a file made in the folder shown never showed. Linux's
+  scheduler gives every ordinary thread its share: Odin's priorities change nothing there.
 - **The picker follows through its source.** `File_Source.watch(src, path, reply)` follows one folder per picker;
   `file_reply_changed(reply)` says it changed, as often as it does. A server's source can push its own changes the same
   way. nil: no follow, F5 stays the way.

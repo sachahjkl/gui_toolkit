@@ -547,8 +547,15 @@ capabilities. Written on 2026-11-18.
   `plugins.toml` until the person turns it on. The markers of slice 1 went: they told a crash of the whole program
   inside a plugin, which cannot happen any more; a program killed takes its children with it (their input ends), which
   is no plugin's fault.
+- **The interface hears Ended last.** The reader stops the sender as soon as the child's runtime says Ended, then
+  reads the process's end, and tells the interface Ended only after its last write to the plugin (the turn's clock,
+  `ended`). Ended told at once, a Start that followed pushed the new process's first message (its view's opening) to
+  the plugin's queue while the old sender still waited on it: the old sender took it to the dead process, and the view
+  never rendered. Found on the Linux CI, where the old process was slow to go. Stop's kill does not read `closed`
+  (set at the child's Ended): it kills a process not reaped yet.
 - **Tests' hooks**: `test_crash` panics in the child's runtime (what an engine's bug does), `test_hang` waits there
-  where no interrupt is read.
+  where no interrupt is read, `test_linger` ends the runtime while its process stays until its input ends (a process
+  slower to go than its runtime to end).
 - **What this does not do**: the child runs with the person's rights, as the program does. Since slice 3 every call
   that reaches files, the network or the clipboard is the program's broker's (see below), so what the API reaches is
   closed; on Linux the system's sandbox takes the rest away ("As built: the sandbox"); Windows and macOS are next

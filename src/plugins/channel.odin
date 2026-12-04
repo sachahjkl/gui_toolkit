@@ -36,7 +36,7 @@ Channel :: struct {
 	reaped:     bool,         // its end was read: the handle is gone, nothing may kill it any more
 	input:      ^os.File,     // the program's end of the child's standard input (the sender's)
 	output:     ^os.File,     // ... of its standard output (the reader's)
-	closed:     bool,         // (atomic) the child's output ended: the sender stops
+	closed:     bool,         // (atomic) the child said Ended, or its output ended: the sender stops
 	ended_seen: bool,         // the child said Ended (the reader's)
 	pending:    i32,          // (atomic) messages written that no turn answered yet: the bound counts from the oldest
 }
@@ -73,8 +73,9 @@ channel_send :: proc(p: ^Plugin, ch: ^Channel) {
 	serial := p.serial
 	if why := channel_open(p, ch); why != "" {
 		event_deliver(p, serial, .Failed, text = why)
-		event_deliver(p, serial, .Ended)
+		// (before Ended: once the interface hears it, a restart resets this word for the next process)
 		sync.atomic_store(&p.ended, true)
+		event_deliver(p, serial, .Ended)
 		link_release(p.link)
 		return
 	}
@@ -145,7 +146,7 @@ channel_open :: proc(p: ^Plugin, ch: ^Channel) -> string {
 	return ""
 }
 
-// The next message to write, or none once the child's output ended (its reader closed the channel).
+// The next message to write, or none once the child said Ended or its output ended (its reader closed the channel).
 @(private)
 sender_take :: proc(p: ^Plugin, ch: ^Channel) -> (m: Message, ok: bool) {
 	q := &p.queue
@@ -205,7 +206,15 @@ channel_read :: proc(p: ^Plugin, ch: ^Channel) {
 			busy_less(p, ch)
 			turn_done(p)
 		case .Ended:
+			// (its runtime ended: nothing more is written to it, and the interface hears it only once the process is
+			// read for good, below. Told here, a restart pushed the next process's first messages while this sender
+			// still waited on the same queue, which took them to the dead pipe: the new view never rendered)
 			ch.ended_seen = true
+			sender_stop(p, ch)
+			request_free(&req)
+			delete(title); delete(text)
+			plugin_api.list_free(list)
+			continue
 		case .Request:
 			// (stamped here, while its turn runs: by the interface's thread the turn may be over)
 			req.gesture = turn_is_gesture(p)
@@ -221,24 +230,28 @@ channel_read :: proc(p: ^Plugin, ch: ^Channel) {
 	sync.lock(&ch.lock)
 	ch.reaped = true
 	sync.unlock(&ch.lock)
+	// (every word of this process's in the plugin is written before the interface hears of the end: once it has, a
+	// restart resets them, and pushes the next process's messages to the same queue, which this sender must not take)
 	sync.atomic_store(&ch.pending, 0)
 	sync.atomic_store(&p.busy_since, 0)
-	// (the sender stops before the interface hears of the end: once it has, a restart pushes the next process's
-	// messages to the same queue, which this sender must not take to a dead pipe)
+	sender_stop(p, ch)
+	// (the runtime did not say it ended: the process crashed, was killed, or broke its channel)
+	if !ch.ended_seen && (!sync.atomic_load(&p.stop) || broken != "") {
+		why := broken != "" ? broken : fmt.tprintf("its process ended without a word (%s)", exit_words(state))
+		event_deliver(p, serial, .Crashed, text = why)
+	}
+	sync.atomic_store(&p.ended, true)
+	event_deliver(p, serial, .Ended)
+	link_release(p.link)
+}
+
+// The sender takes no more messages of the plugin's queue for this process (it ends, and closes the child's input).
+@(private)
+sender_stop :: proc(p: ^Plugin, ch: ^Channel) {
 	sync.atomic_store(&ch.closed, true)
 	sync.lock(&p.queue.lock)
 	sync.broadcast(&p.queue.came)
 	sync.unlock(&p.queue.lock)
-	if !ch.ended_seen {
-		// (the runtime did not say it ended: the process crashed, was killed, or broke its channel)
-		if !sync.atomic_load(&p.stop) || broken != "" {
-			why := broken != "" ? broken : fmt.tprintf("its process ended without a word (%s)", exit_words(state))
-			event_deliver(p, serial, .Crashed, text = why)
-		}
-		event_deliver(p, serial, .Ended)
-	}
-	sync.atomic_store(&p.ended, true)
-	link_release(p.link)
 }
 
 @(private)
@@ -255,7 +268,8 @@ channel_kill :: proc(ch: ^Channel) {
 	if ch.started && !ch.reaped { _ = os.process_kill(ch.process) }
 }
 
-// Stop's bound: the child of `ch` is killed when its runtime has not ended (a chore, STOP_BOUND_MS after the Stop).
+// Stop's bound: the child of `ch` is killed when it was not read for good (a chore, STOP_BOUND_MS after the Stop). Not
+// `closed`: that is set as its runtime says Ended, and a process may stay after that.
 @(private)
 stop_bound :: proc(p: ^Plugin) {
 	ch := p.ch
@@ -264,7 +278,7 @@ stop_bound :: proc(p: ^Plugin) {
 	sync.atomic_add(&ch.refs, 1)
 	if !tasks.add(ui.chores(), proc(data: rawptr) {
 		ch := (^Channel)(data)
-		if !sync.atomic_load(&ch.closed) { channel_kill(ch) }
+		channel_kill(ch)   // (nothing once reaped)
 		channel_release(ch)
 	}, ch, {after_ms = STOP_BOUND_MS}) {
 		channel_release(ch)
@@ -291,4 +305,10 @@ test_escape :: proc(h: ^Host, id: string, read_path, create_dir: string) {
 // waits for ever. Interface thread.
 test_hang :: proc(h: ^Host, id: string) {
 	if p := find(h, id); p != nil && p.alive { queue_push(p, {kind = .Test_Hang}) }
+}
+
+// Makes a plugin's runtime end at its next turn while its process stays until its input ends, a test's way to see a
+// process slower to go than its runtime to end: the plugin is Ready once its process is gone. Interface thread.
+test_linger :: proc(h: ^Host, id: string) {
+	if p := find(h, id); p != nil && p.alive { queue_push(p, {kind = .Test_Linger}) }
 }
