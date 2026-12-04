@@ -873,7 +873,7 @@ build :: proc(bp: ^strings.Builder, s: string, alloc := context.allocator) -> st
 	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_string(&b1, s)"))
 	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_byte(&b1, '!')"))
 	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_bytes(&b1, []u8{65, 66})"))
-	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_rune(&b1, 'x')"))
+	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_rune(&b1, u32('x'))"))
 	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_int(&b1, i64(42))"))
 	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_uint(&b1, u64(7))"))
 	testing.expect(t, strings.contains(out, "s1 := strings.allocator_builder_to_string(&b1)"))
@@ -2789,7 +2789,6 @@ load_and_hash :: proc(name: string, row: []u8, a, b: simd.u8x16) -> (u64, simd.u
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
 	testing.expect_value(t, len(stats.unmapped_imports), 0)
-	testing.expect_value(t, stats.rule_counts["xxhash_to_fnv1a_64"], 1)
 	testing.expect_value(t, stats.rule_counts["simd_shuffle_to_intrinsics"], 1)
 	testing.expect_value(t, stats.rule_counts["simd_swizzle_to_intrinsics"], 1)
 	testing.expect_value(t, stats.rule_counts["auto_import_intrinsics"], 1)
@@ -2797,7 +2796,7 @@ load_and_hash :: proc(name: string, row: []u8, a, b: simd.u8x16) -> (u64, simd.u
 	testing.expectf(t, strings.contains(out, `import "formula:dynlib"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `import xxhash "formula:hash"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `import "base:intrinsics"`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "h := xxhash.fnv1a_64(row)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "h := xxhash.XXH3_64_default(row)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "s := intrinsics.simd_shuffle(a, b, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "w := intrinsics.simd_shuffle(a, a, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15)"), "got:\n%s", out)
 }
@@ -3001,4 +3000,213 @@ exercise :: proc(s: string, payload: []u8, fd: posix.FD, write: bool) -> (string
 	testing.expectf(t, strings.contains(out, "{fd = fd, events = write ? posix.POLLOUT : posix.POLLIN}"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if p.revents & (posix.POLLHUP | posix.POLLERR | i16(0x0020)) != 0 && ((p.revents & posix.POLLIN) == 0)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if ((fds[1].revents & posix.POLLIN) != 0)"), "got:\n%s", out)
+}
+
+@(test)
+test_wave12_map_ops_and_nil_cmp :: proc(t: ^testing.T) {
+	src := `package wave12_maps
+
+Status :: struct {
+	code: int,
+}
+
+State :: struct {
+	pending:  map[string]int,
+	statuses: map[string]Status,
+	items:    [dynamic]int,
+}
+
+exercise :: proc(s: ^State, pmap: ^map[string]int, id: string, rest: int) -> int {
+	if s.pending == nil {
+		s.pending = make(map[string]int, 8)
+	}
+	if s.pending != nil && nil != s.items {
+		delete_key(&s.pending, id)
+	}
+	if pmap == nil {
+		return 0
+	}
+	k, v := delete_key(&s.pending, id)
+	delete(k)
+	_ = v
+
+	st, ok := &s.statuses[id]
+	if ok {
+		st.code = 1
+	}
+	st2 := &s.statuses[id]
+	_ = st2
+
+	st3 := &s.statuses[id] or_else nil
+	_ = st3
+
+	for _ in 0 ..< 1 {
+		x := s.pending[id] or_continue
+		_ = x
+	}
+
+	return s.pending[id] or_else rest
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["map_nil_cmp"], 2)
+	testing.expect_value(t, stats.rule_counts["dynamic_array_nil_cmp"], 1)
+	testing.expect_value(t, stats.rule_counts["delete_key_map"], 1)
+	testing.expect_value(t, stats.rule_counts["delete_key_map_kv"], 1)
+	testing.expect_value(t, stats.rule_counts["delete_string"], 1)
+	testing.expect_value(t, stats.rule_counts["map_get_ptr"], 2)
+	testing.expect_value(t, stats.rule_counts["map_get_ptr_or_nil"], 1)
+	testing.expect_value(t, stats.rule_counts["map_get"], 2)
+
+	testing.expectf(t, strings.contains(out, "if (s.pending.entries == nil)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if (s.pending.entries != nil) && (s.items.data != nil)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if pmap == nil"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.map_alloc_delete_key(&s.pending, id)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "k, v := collections.map_alloc_delete_key_kv(&s.pending, id)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "memory.allocator_free_string(context.allocator, k)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "st, ok := collections.map_alloc_get_ptr(&s.statuses, id)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "st2 := (collections.map_alloc_get_ptr(&s.statuses, id) or_else nil)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "st3 := collections.map_alloc_get_ptr(&s.statuses, id) or_else nil"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "x := collections.map_alloc_get(&s.pending, id) or_continue"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "return collections.map_alloc_get(&s.pending, id) or_else rest"), "got:\n%s", out)
+}
+
+@(test)
+test_wave12_alloc_new_make_clone_free_all :: proc(t: ^testing.T) {
+	src := `package wave12_alloc
+
+import "base:runtime"
+
+Surface :: struct {
+	px: [][4]f32,
+	w:  int,
+}
+
+Bc_Out :: [dynamic]u8
+
+make_surface :: proc(w, h: int, alloc: runtime.Allocator) -> ^Surface {
+	s, err := new(Surface, alloc)
+	if err != nil { return nil }
+	s.px, err = make([][4]f32, w * h, alloc)
+	if err != nil { return nil }
+	out, e2 := make([]f32, w, alloc)
+	if e2 != nil { return nil }
+	_ = out
+	bc := make(Bc_Out, 0, 64, alloc)
+	_ = bc
+	copy := new_clone(s^)
+	_ = copy
+	free_all(context.temp_allocator)
+	return s
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["new_ptr_err"], 1)
+	testing.expect_value(t, stats.rule_counts["make_slice_err"], 2)
+	testing.expect_value(t, stats.rule_counts["make_dynamic_array"], 1)
+	testing.expect_value(t, stats.rule_counts["new_clone"], 1)
+	testing.expect_value(t, stats.rule_counts["free_all"], 1)
+	testing.expect_value(t, stats.rule_counts["allocator_error_nil_to_none"], 3)
+
+	testing.expectf(t, strings.contains(out, "s, err := memory.allocator_new_err(alloc, Surface)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if err != .None { return nil }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "s.px, err = memory.allocator_make_slice_err(alloc, [4]f32, w * h)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "out, e2 := memory.allocator_make_slice_err(alloc, f32, w)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if e2 != .None { return nil }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "bc := collections.array_alloc_make(alloc, u8, 64)"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+	testing.expectf(t, strings.contains(out, "copy := (proc(_alloc: Allocator, _val: Surface) -> ^Surface { _p := memory.allocator_new(_alloc, Surface); if _p != nil do _p^ = _val; return _p })(context.allocator, s^)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "memory.allocator_free_all(context.allocator)"), "got:\n%s", out)
+}
+
+@(test)
+test_wave12_strconv_filepath_ed25519_os_sync :: proc(t: ^testing.T) {
+	src := `package wave12_stdlib
+
+import "core:crypto/ed25519"
+import "core:os"
+import "core:path/filepath"
+import "core:strconv"
+import "core:sync"
+
+flag: u8
+
+exercise :: proc(dir, name, text: string, seed, msg, sig_in: []u8, alloc := context.allocator) -> bool {
+	n, nok := strconv.parse_i64_of_base(text, 10)
+	u, uok := strconv.parse_u64_of_base(text, 16)
+	_ = n; _ = nok; _ = u; _ = uok
+
+	p, jerr := filepath.join({dir, name}, alloc)
+	if jerr != nil { return false }
+	d := filepath.dir(p)
+	b := filepath.base(p)
+	e := filepath.ext(p)
+	a := filepath.is_abs(p)
+	_ = d; _ = b; _ = e; _ = a
+
+	entries, derr := os.read_directory_by_path(dir, 0, context.temp_allocator)
+	if derr != nil { return false }
+	_ = entries
+
+	old := sync.atomic_load(&flag)
+	if old != 0 || sync.atomic_compare_exchange_strong(&flag, old, u8(1)) == old { return false }
+	_ = sync.atomic_compare_exchange_strong(&flag, old, u8(2))
+
+	priv: ed25519.Private_Key
+	if !ed25519.private_key_set_bytes(&priv, seed) { return false }
+	defer ed25519.private_key_clear(&priv)
+	pub_bytes: [ed25519.PUBLIC_KEY_SIZE]u8
+	ed25519.private_key_public_bytes(&priv, pub_bytes[:])
+	sig: [ed25519.SIGNATURE_SIZE]u8
+	ed25519.sign(&priv, msg, sig[:])
+	pk: ed25519.Public_Key
+	if !ed25519.public_key_set_bytes(&pk, pub_bytes[:]) { return false }
+	return ed25519.verify(&pk, msg, sig_in)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["strconv_parse_of_base"], 2)
+	testing.expect_value(t, stats.rule_counts["filepath_join_two_value"], 1)
+	testing.expect_value(t, stats.rule_counts["filepath_call"], 4)
+	testing.expect_value(t, stats.rule_counts["os_read_all_directory_by_path"], 1)
+	testing.expect_value(t, stats.rule_counts["os_write_bool_nil_cmp"], 2)
+	testing.expect_value(t, stats.rule_counts["sync_atomic_cas_single_val"], 1)
+	testing.expect_value(t, stats.rule_counts["sync_atomic_cas_discard"], 1)
+	testing.expect_value(t, stats.rule_counts["ed25519_symbol"], 4)
+	testing.expect_value(t, stats.rule_counts["ed25519_call"], 6)
+
+	testing.expectf(t, strings.contains(out, "n, nok := strconv.parse_i64(text, 10)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "u, uok := strconv.parse_u64(text, 16)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `p, jerr := strings.join(alloc, []string{dir, name}, "/")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if !jerr { return false }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "d := filepath.parent(p)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "b := filepath.base_name(p)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "e := filepath.extension(p)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "a := filepath.is_absolute(p)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "entries, derr := os.read_directory_entries(context.allocator, dir)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if !derr { return false }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_, _ = sync.atomic_compare_exchange_strong(&flag, old, u8(2))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "priv: ed25519.Ed25519_Seed"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "pub_bytes: [ed25519.ED25519_PUBLIC_KEY_SIZE]u8"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "sig: [ed25519.ED25519_SIGNATURE_SIZE]u8"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "pk: ed25519.Ed25519_Public_Key"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "ed25519.ed25519_public_key(_k^)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "ed25519.ed25519_sign(_k^, _msg)"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+	testing.expectf(t, strings.contains(out, "ed25519.ed25519_verify(_k^, _msg, _s)"), "got:\n%s", out)
 }

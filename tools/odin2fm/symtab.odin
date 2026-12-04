@@ -5,11 +5,12 @@ import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
 
-BUILTIN_POSIX_PKG   :: "formula:posix"
-BUILTIN_JSON_PKG    :: "formula:json"
-BUILTIN_BUILTIN_PKG :: "base:builtin"
-BUILTIN_OS_PKG      :: "formula:os"
-BUILTIN_BASE64_PKG  :: "formula:encoding/base64"
+BUILTIN_POSIX_PKG    :: "formula:posix"
+BUILTIN_JSON_PKG     :: "formula:json"
+BUILTIN_BUILTIN_PKG  :: "base:builtin"
+BUILTIN_OS_PKG       :: "formula:os"
+BUILTIN_BASE64_PKG   :: "formula:encoding/base64"
+BUILTIN_FILEPATH_PKG :: "formula:path"
 
 Container_Kind :: enum u8 {
 	Other = 0,
@@ -301,7 +302,7 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 	}
 	if len(resolved_dir) > 0 {
 		if resolved_dir == BUILTIN_POSIX_PKG || resolved_dir == BUILTIN_JSON_PKG || resolved_dir == BUILTIN_BUILTIN_PKG ||
-		   resolved_dir == BUILTIN_OS_PKG || resolved_dir == BUILTIN_BASE64_PKG {
+		   resolved_dir == BUILTIN_OS_PKG || resolved_dir == BUILTIN_BASE64_PKG || resolved_dir == BUILTIN_FILEPATH_PKG {
 			out.pkg_dir = resolved_dir
 		} else {
 			out.pkg_dir = project_index_own(idx, resolved_dir)
@@ -359,6 +360,9 @@ resolve_file_import_dirs :: proc(
 			continue
 		case "core:encoding/base64":
 			out^[alias] = BUILTIN_BASE64_PKG
+			continue
+		case "core:path/filepath", "formula:path":
+			out^[alias] = BUILTIN_FILEPATH_PKG
 			continue
 		}
 
@@ -1014,6 +1018,13 @@ symtab_infer_expr :: proc(
 				ti.raw_type = ""
 				return ti
 			}
+			if id.name == "new_clone" && len(e.args) >= 1 {
+				ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals, file_imports)
+				ti.is_ptr = true
+				ti.is_proc_type = false
+				ti.raw_type = ""
+				return ti
+			}
 			if (id.name == "pop" || id.name == "pop_safe") && len(e.args) == 1 {
 				arr_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals, file_imports)
 				if arr_ti.kind == .Dynamic_Array {
@@ -1046,6 +1057,14 @@ symtab_infer_expr :: proc(
 					case "new":
 						if len(e.args) >= 1 {
 							ti := symtab_type_from_expr(pkg, src, e.args[0], ss, file_imports)
+							ti.is_ptr = true
+							ti.is_proc_type = false
+							ti.raw_type = ""
+							return ti
+						}
+					case "new_clone":
+						if len(e.args) >= 1 {
+							ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals, file_imports)
 							ti.is_ptr = true
 							ti.is_proc_type = false
 							ti.raw_type = ""
@@ -1163,10 +1182,31 @@ symtab_infer_multi_rhs :: proc(
 		if call, is_call := cur.derived_expr.(^ast.Call_Expr); is_call {
 			if id, is_id := call.expr.derived_expr.(^ast.Ident); is_id && pkg != nil {
 				if id.name == "make" && len(call.args) >= 1 {
-					if _, is_da := call.args[0].derived_expr.(^ast.Dynamic_Array_Type); is_da {
+					ti := symtab_type_from_expr(pkg, src, call.args[0], ss, file_imports)
+					if ti.kind == .Dynamic_Array || ti.kind == .Slice {
 						out := make([]Type_Info, 2, allocator)
-						out[0] = symtab_type_from_expr(pkg, src, call.args[0], ss, file_imports)
+						out[0] = ti
 						out[1] = Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
+						return out
+					}
+				}
+				if id.name == "new" && len(call.args) >= 1 {
+					ti := symtab_type_from_expr(pkg, src, call.args[0], ss, file_imports)
+					ti.is_ptr = true
+					ti.is_proc_type = false
+					ti.raw_type = ""
+					out := make([]Type_Info, 2, allocator)
+					out[0] = ti
+					out[1] = Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
+					return out
+				}
+				if id.name == "delete_key" && len(call.args) == 2 {
+					map_ti := symtab_infer_expr(pkg, ss, src, call.args[0], file_globals, file_imports)
+					if map_ti.kind == .Map {
+						key_ti, val_ti := symtab_map_kv_types(pkg, map_ti)
+						out := make([]Type_Info, 2, allocator)
+						out[0] = key_ti
+						out[1] = val_ti
 						return out
 					}
 				}
@@ -1191,6 +1231,18 @@ symtab_infer_multi_rhs :: proc(
 						out := make([]Type_Info, 2, allocator)
 						out[0] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
 						out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+						return out
+					}
+					if target_dir == BUILTIN_OS_PKG && (se.field.name == "read_all_directory_by_path" || se.field.name == "read_directory_by_path") {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{kind = .Slice, elem_type = "os.File_Info", raw_type = "[]os.File_Info"}
+						out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
+						return out
+					}
+					if target_dir == BUILTIN_FILEPATH_PKG && se.field.name == "join" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
+						out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 						return out
 					}
 					if target_dir == BUILTIN_BASE64_PKG && se.field.name == "decode" {
