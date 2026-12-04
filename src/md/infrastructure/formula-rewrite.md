@@ -1,6 +1,30 @@
 # Pure-Formula Rewrite (`src_fm/`)
 
-Waves 1 through 4 implement the pure-Formula rewrite of `gui_toolkit` beside the existing Odin tree (`src/`) so both stacks can be benchmarked side by side until migration completes. The rewrite deletes redundant infrastructure layers by building directly on the Formula standard library, keeps zero global UI state, never blocks the UI thread, and compiles without C, Rust, or Zig toolchains.
+`src_fm/` is the Formula rewrite of `gui_toolkit` beside the existing Odin tree (`src/`). Odin `src/` stays untouched until the Formula stack reaches full functional parity across all desktop programs.
+
+## Three-Layer Freestanding-First Architecture
+
+The rewrite separates the toolkit into three strict layers so the core compiles without OS or FFI dependencies (including directly as a Modus `.module`), while heavy external engines stay cleanly isolated behind explicit `proc "c"` boundaries:
+
+1. **Layer 1 — Freestanding Core (zero OS imports, zero FFI, zero globals)**:
+   Compiles identically on Linux, Windows, headless tests, `#run`, and Modus `.module`.
+   - Core geometry, layout, rendering, and widgets: `gt:base`, `gt:font`, `gt:render` (draw list + fast software SDF rasterizer), `gt:ui` (immediate-mode layout, themes, widgets, virtual lists, sticky tree, data table, text area, command palette).
+   - Pure-data subsystems: `gt:undo`, `gt:shortcuts`, `gt:diff`, `gt:syntax`, `gt:markdown`, `gt:vt`, `gt:svg`, `gt:ink`, `gt:marks`, `gt:i18n`, `gt:exif`, `gt:gif`, `gt:qr`, and pure JSON/schema helpers of `gt:config`.
+   - Rule: Layer 1 modules must never import `formula:os`, `formula:threads`, `formula:linux`, `formula:windows`, or any `foreign import`. Any async or filesystem widget (such as `file_browser`) accepts caller-supplied data/callbacks or lives in Layer 2.
+2. **Layer 2 — Platform, OS & GPU Boundaries (`*_linux.fm`, `*_windows.fm`, `*_modus.fm`, `*_headless.fm`)**:
+   Isolates every host syscall, thread, windowing protocol, and GPU backend behind one portable API:
+   - `gt:tasks` (bounded worker pool + per-channel serial cancellation)
+   - `gt:fsx` (atomic writes, directory listings, watches, metadata)
+   - `gt:platform` (Headless, Wayland/X11 on Linux, Win32 on Windows, Modus compositor on Modus; clipboard, DPI, drag-and-drop, pen/touchpad)
+   - `gt:render` GPU backends (Vulkan 1.3 on Linux, Direct3D 12 on Windows, Modus compositor surface on Modus, software rasterizer fallback)
+   - `gt:host` (window lifecycle, event loop, frame pacing, `gt:prefs_page`, desktop/shell integration)
+3. **Layer 3 — Controlled External Native Dependencies (`proc "c"` FFI boundaries)**:
+   Heavy domain engines stay in `native/` (`libgt_native.so` / `gt_native.dll`, plus optional `vt`/`h264`/`ocr`) and are imported only through dedicated optional Formula wrapper modules. Nothing in Layer 1 or Layer 2 imports Layer 3; each program opts in only to the native modules it needs:
+   - `gt:pdf` -> `native/gt` (`hayro` Rust PDF renderer and writer, used by `feuille`)
+   - `gt:image` -> `native/gt` (`zune-jpeg`, `jpeg-decoder`, `image-webp`, used by `galerie`)
+   - `gt:filesearch` -> `native/gt` (`fff` file search engine)
+   - `gt:mermaid` -> `native/gt` (Mermaid diagram layout)
+   - `gt:text` / `gt:a11y` -> `native/gt` (HarfBuzz shaping, AccessKit accessibility)
 
 ## Layered Module Graph
 
@@ -111,5 +135,6 @@ Media and document codecs (`gif`, `exif`, `h264`, `mux`, `pdf`, `svg`, `qr`, `oc
 
 - **Global active `ui.State` pointer**: Refused. Every `ui.*` call takes `state: ^State` explicitly so multiple windows, headless tests, and background preview renders never collide or depend on thread-local globals.
 - **Per-frame heap allocations**: Refused. Draw commands, layout containers, clip stack, widget state hash table, and glyph atlas all operate inside pre-allocated arenas or fixed-capacity rings.
-- **External C/Rust/Zig build steps for core GUI**: Refused. Pure Formula compiles directly to standalone ELF64 and PE32+ executables via `formula:elf` and `formula:pe`.
+- **External C/Rust/Zig dependencies inside Layer 1 core GUI**: Refused. Layer 1 compiles purely in Formula (including as a Modus `.module`), while heavy domain engines (`hayro` PDF, `jpeg`/`webp`, `filesearch`, `mermaid`, `text`/`a11y`) are explicitly allowed in Layer 3 behind clean `proc "c"` FFI boundaries.
+- **Premature deletion of Odin `src/` or prototype replacements**: Refused. Odin `src/` stays intact until `src_fm/` reaches real functional parity (including Layer 2 GPU/windowing backends and Layer 3 native engine bindings).
 - **Per-frame O(N) widget or tree scans**: Refused. `virtual_list` computes visible bounds in O(1); `tree_view` computes sticky parent rows in O(depth) over precomputed `parents` and `ends` arrays.
