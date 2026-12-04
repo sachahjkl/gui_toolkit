@@ -1,4 +1,4 @@
-# Publishes site/ (plain HTML and CSS, its pages made by tk site_build) to GitHub Pages: https://gt.sacha.house/
+# Publishes site/ (plain HTML and CSS, built by pure-Formula tk site build) to GitHub Pages: https://gt.sacha.house/
 # Pages use the "GitHub Actions" source (set once: gh api -X POST repos/sachahjkl/gui_toolkit/pages -f build_type=workflow).
 name: Pages
 
@@ -13,6 +13,8 @@ on:
       - "skills/**"
       - "tools/tk/**"
       - "src/site/**"
+      - "flake.nix"
+      - "flake.lock"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -28,30 +30,22 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    container: debian:bookworm   # (deb.debian.org, not the runner's Ubuntu mirrors)
+    timeout-minutes: 15
     steps:
-      - name: Debian's packages
-        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates curl clang lld zstd webp >/dev/null
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
-      # the site, made by tk (Odin, the same pinned archive as the Linux job of ci.yml): the changelog's pages, what each page says
-      # when shared, the Docs section, the agent skills' catalog (skills/), the pictures in WebP (webp: cwebp)
-      - name: Odin dev-2026-11a
-        env:
-          ODIN_TAG: dev-2026-11a
-          ODIN_SHA256: 65c9f6e97d6f8a30930e151f270ce5aeaa98fe8b2ba49fe067394e2af04f7618
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: Mic92/niks3-action@v1
+        with:
+          server-url: https://cache.froment.software
+      - name: Build static site with pure-Formula tk
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/odin.tar.gz" "https://github.com/odin-lang/Odin/releases/download/$ODIN_TAG/odin-linux-amd64-$ODIN_TAG.tar.gz"
-          echo "$ODIN_SHA256  $RUNNER_TEMP/odin.tar.gz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/odin" && tar -xzf "$RUNNER_TEMP/odin.tar.gz" -C "$RUNNER_TEMP/odin"
-          dirname "$(find "$RUNNER_TEMP/odin" -maxdepth 3 -name odin -type f | head -1)" >> "$GITHUB_PATH"
-      - run: mkdir -p build && odin run tools/tk -out:build/tk -- site_build site _site
+          TK_OUT="$(nix build --no-link --print-out-paths .#tk)"
+          "$TK_OUT/bin/tk" site build site _site
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
-  # A job of its own: the list of a run's artifacts can be late, and a deployment in the step after the upload found none.
-  # It can also run again alone.
   deploy:
     needs: build
     runs-on: ubuntu-24.04

@@ -1,0 +1,511 @@
+module vt_ghostty_ffi_test
+
+#collection gt "../../src"
+
+// End-to-end Layer 3 native FFI verification binary linked dynamically against
+// `libghostty-vt.so` with zero external C linker (`formula:elf.write_dynamic`).
+// Verifies every Ghostty C ABI struct size and field offset, then exercises
+// terminal creation, ANSI SGR styling, UTF-8 graphemes, colors/palette,
+// resize reflow, OSC window title callback, DSR PTY reply callback,
+// key & mouse encoders, scrollback/viewport scrolling, selection, and formatter.
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import vt "gt:vt_ghostty"
+
+CUSTOM_RED :: u32(0xCC3344FF)
+CUSTOM_FG  :: u32(0xDDDDDDFF)
+CUSTOM_BG  :: u32(0x101010FF)
+
+Heard :: struct {
+	sent_buf:    [256]u8,
+	sent_len:    int,
+	title_buf:   [256]u8,
+	title_len:   int,
+	title_calls: int,
+	resizes:     int,
+	last_cols:   int,
+	last_rows:   int,
+	last_cell_w: int,
+	last_cell_h: int,
+}
+
+heard_sent :: proc(h: ^Heard) -> string {
+	return transmute(string)h.sent_buf[:h.sent_len]
+}
+
+heard_title :: proc(h: ^Heard) -> string {
+	return transmute(string)h.title_buf[:h.title_len]
+}
+
+on_send :: proc(user: rawptr, data: string) {
+	if user == nil do return
+	h := (^Heard)(user)
+	raw := transmute([]u8)data
+	for b in raw {
+		if h.sent_len < len(h.sent_buf) {
+			h.sent_buf[h.sent_len] = b
+			h.sent_len += 1
+		}
+	}
+}
+
+on_title :: proc(user: rawptr, title_text: string) {
+	if user == nil do return
+	h := (^Heard)(user)
+	h.title_calls += 1
+	raw := transmute([]u8)title_text
+	n := len(raw)
+	if n > len(h.title_buf) do n = len(h.title_buf)
+	for i in 0 ..< n {
+		h.title_buf[i] = raw[i]
+	}
+	h.title_len = n
+}
+
+on_resized :: proc(user: rawptr, cols: int, rows: int, cell_w: int, cell_h: int) {
+	if user == nil do return
+	h := (^Heard)(user)
+	h.resizes += 1
+	h.last_cols = cols
+	h.last_rows = rows
+	h.last_cell_w = cell_w
+	h.last_cell_h = cell_h
+}
+
+make_callbacks :: proc(h: ^Heard) -> vt.Callbacks {
+	return vt.Callbacks{
+		user    = rawptr(h),
+		send    = on_send,
+		title   = on_title,
+		resized = on_resized,
+	}
+}
+
+make_colours :: proc() -> vt.Colours {
+	return vt.Colours{
+		foreground = CUSTOM_FG,
+		background = CUSTOM_BG,
+		named = [16]u32{
+			0x000000FF, CUSTOM_RED, 0x33AA33FF, 0xAAAA33FF,
+			0x3333AAFF, 0xAA33AAFF, 0x33AAAAFF, 0xCCCCCCFF,
+			0x555555FF, 0xFF5555FF, 0x55FF55FF, 0xFFFF55FF,
+			0x5555FFFF, 0xFF55FFFF, 0x55FFFFFF, 0xFFFFFFFF,
+		},
+	}
+}
+
+// Reads viewport row `target_row` text trimmed of trailing empty/space cells into `buf`.
+read_row_trimmed :: proc(t: ^vt.Terminal, target_row: int, buf: []u8) -> (text: string, ok: bool) {
+	if vt.rows_begin(t) != .Ok do return "", false
+	for {
+		info, has_row := vt.rows_next(t)
+		if !has_row do break
+		if info.row != target_row do continue
+		if vt.row_cells_begin(t) != .Ok do return "", false
+		n := 0
+		cell: vt.Cell
+		for vt.row_cells_next(t, &cell) {
+			if cell.utf8_len == 0 {
+				if n < len(buf) {
+					buf[n] = ' '
+					n += 1
+				}
+			} else {
+				for i in 0 ..< cell.utf8_len {
+					if n < len(buf) {
+						buf[n] = cell.utf8_buf[i]
+						n += 1
+					}
+				}
+			}
+		}
+		for n > 0 && buf[n - 1] == ' ' {
+			n -= 1
+		}
+		return transmute(string)buf[:n], true
+	}
+	return "", false
+}
+
+// 1. Verify every Ghostty C ABI struct size and critical field offset.
+test_abi_layouts :: proc() -> int {
+	if size_of(vt.Vt_Style_Color) != 4 do return 10
+	if size_of(vt.Vt_Style) != 16 do return 11
+	if size_of(vt.Vt_Scroll) != 24 do return 12
+	if size_of(vt.Vt_String) != 16 do return 13
+	if size_of(vt.Vt_Codepoints) != 24 do return 14
+	if size_of(vt.Vt_Scrollbar) != 24 do return 15
+	if size_of(vt.Vt_Mouse_Size) != 40 do return 16
+	if size_of(vt.Vt_Point) != 24 do return 17
+	if size_of(vt.Vt_Grid_Ref) != 16 do return 18
+	if size_of(vt.Vt_Selection) != 40 do return 19
+	if size_of(vt.Vt_Row_Selection) != 16 do return 20
+	if size_of(vt.Vt_Colors) != 792 do return 21
+	if size_of(vt.Vt_Mode) != 4 do return 22
+	if size_of(vt.Vt_Mouse_Position) != 8 do return 23
+
+	// Verify exact field offsets in memory for value-passed and out-param structs.
+	pt: vt.Vt_Point
+	if uintptr(&pt.value) - uintptr(&pt) != 8 do return 24
+	if uintptr(&pt.value.coord.x) - uintptr(&pt) != 8 do return 25
+	if uintptr(&pt.value.coord.y) - uintptr(&pt) != 12 do return 26
+
+	sc: vt.Vt_Scroll
+	if uintptr(&sc.value) - uintptr(&sc) != 8 do return 27
+
+	sel: vt.Vt_Selection
+	if uintptr(&sel.end) - uintptr(&sel) != 16 do return 28
+	if uintptr(&sel.rectangle) - uintptr(&sel) != 32 do return 29
+
+	cols: vt.Vt_Colors
+	if uintptr(&cols.background) - uintptr(&cols) != 8 do return 30
+	if uintptr(&cols.foreground) - uintptr(&cols) != 11 do return 31
+	if uintptr(&cols.cursor) - uintptr(&cols) != 14 do return 32
+	if uintptr(&cols.cursor_has_value) - uintptr(&cols) != 17 do return 33
+	if uintptr(&cols.palette) - uintptr(&cols) != 18 do return 34
+
+	return 0
+}
+
+// 2. Render state: ANSI SGR bold + custom red + UTF-8 graphemes + colors + cursor + palette.
+test_render_sgr_utf8 :: proc(arena: ^memory.Arena) -> int {
+	colours := make_colours()
+	pal := vt.palette_generate(colours)
+	if pal[1].r != 0xCC || pal[1].g != 0x33 || pal[1].b != 0x44 do return 40
+	// Verify Ghostty generated non-zero color cube / grayscale entries beyond the 16 named.
+	if pal[255].r == 0 && pal[255].g == 0 && pal[255].b == 0 do return 41
+
+	heard: Heard
+	t, st := vt.terminal_create(arena, 20, 4, make_callbacks(&heard), colours)
+	if st != .Ok || t == nil do return 42
+	defer vt.terminal_destroy(t)
+
+	vt.feed(t, "hello\r\n\x1b[1;31mred\x1b[0m café")
+
+	snap, ust := vt.render_update(t)
+	if ust != .Ok do return 43
+	if snap.dirty == .None do return 44
+	if snap.background.r != 0x10 || snap.background.g != 0x10 || snap.background.b != 0x10 do return 45
+	if snap.foreground.r != 0xDD || snap.foreground.g != 0xDD || snap.foreground.b != 0xDD do return 46
+	if !snap.cursor.shown || snap.cursor.x != 8 || snap.cursor.y != 1 do return 47
+
+	row0_buf: [64]u8
+	row0, ok0 := read_row_trimmed(t, 0, row0_buf[:])
+	if !ok0 || row0 != "hello" do return 48
+
+	row1_buf: [64]u8
+	row1, ok1 := read_row_trimmed(t, 1, row1_buf[:])
+	if !ok1 || row1 != "red café" do return 49
+
+	// Inspect cell-level styles, colors, and UTF-8 codepoints directly.
+	if vt.rows_begin(t) != .Ok do return 50
+	checked_r0 := false
+	checked_r1 := false
+	for {
+		info, ok_r := vt.rows_next(t)
+		if !ok_r do break
+		if vt.row_cells_begin(t) != .Ok do return 51
+		cell: vt.Cell
+		for vt.row_cells_next(t, &cell) {
+			if info.row == 0 && cell.col == 0 {
+				if vt.cell_text(&cell) != "h" do return 52
+				if .Bold in cell.flags do return 53
+				if cell.fg.r != 0xDD || cell.fg.g != 0xDD || cell.fg.b != 0xDD do return 54
+				checked_r0 = true
+			}
+			if info.row == 1 && cell.col == 0 {
+				if vt.cell_text(&cell) != "r" do return 55
+				if !(.Bold in cell.flags) do return 56
+				if cell.fg.r != 0xCC || cell.fg.g != 0x33 || cell.fg.b != 0x44 do return 57
+			}
+			if info.row == 1 && cell.col == 7 {
+				// 'é' = U+00E9 (2 UTF-8 bytes)
+				if cell.codepoint_count != 1 || cell.codepoints[0] != 0x00E9 do return 58
+				if vt.cell_text(&cell) != "é" do return 59
+				if .Bold in cell.flags do return 60
+				checked_r1 = true
+			}
+		}
+	}
+	if !checked_r0 || !checked_r1 do return 61
+
+	// Cleaning render state marks next unchanged update as `.None`.
+	if vt.render_clean(t) != .Ok do return 62
+	snap2, ust2 := vt.render_update(t)
+	if ust2 != .Ok || snap2.dirty != .None do return 63
+
+	return 0
+}
+
+// 3. Resize reflow and resized callback.
+test_resize_reflow :: proc(arena: ^memory.Arena) -> int {
+	heard: Heard
+	t, st := vt.terminal_create(arena, 10, 4, make_callbacks(&heard), make_colours())
+	if st != .Ok || t == nil do return 70
+	defer vt.terminal_destroy(t)
+
+	vt.feed(t, "abcdefghijKLMNO")
+	_, ust := vt.render_update(t)
+	if ust != .Ok do return 71
+
+	b0: [64]u8
+	b1: [64]u8
+	r0, ok0 := read_row_trimmed(t, 0, b0[:])
+	r1, ok1 := read_row_trimmed(t, 1, b1[:])
+	if !ok0 || !ok1 || r0 != "abcdefghij" || r1 != "KLMNO" do return 72
+
+	if vt.resize(t, 20, 4, 8, 16) != .Ok do return 73
+	if heard.resizes != 1 || heard.last_cols != 20 || heard.last_rows != 4 || heard.last_cell_w != 8 || heard.last_cell_h != 16 {
+		return 74
+	}
+
+	_, ust2 := vt.render_update(t)
+	if ust2 != .Ok do return 75
+	r0_after, ok2 := read_row_trimmed(t, 0, b0[:])
+	r1_after, ok3 := read_row_trimmed(t, 1, b1[:])
+	if !ok2 || !ok3 || r0_after != "abcdefghijKLMNO" || r1_after != "" do return 76
+
+	return 0
+}
+
+// 4. OSC 2 / OSC 0 title callback and DSR `\x1b[6n` PTY reply callback.
+test_callbacks_title_dsr :: proc(arena: ^memory.Arena) -> int {
+	heard: Heard
+	t, st := vt.terminal_create(arena, 20, 4, make_callbacks(&heard), make_colours())
+	if st != .Ok || t == nil do return 80
+	defer vt.terminal_destroy(t)
+
+	// Device Status Report (cursor position query): after "ab", cursor is row 1 col 3 (1-based).
+	vt.feed(t, "ab\x1b[6n")
+	if heard_sent(&heard) != "\x1b[1;3R" do return 81
+
+	// OSC 2 window title change callback.
+	vt.feed(t, "\x1b]2;Ghostty Formula\x07")
+	if heard.title_calls != 1 do return 82
+	if heard_title(&heard) != "Ghostty Formula" do return 83
+	if vt.title(t) != "Ghostty Formula" do return 84
+
+	// OSC 0 also updates title.
+	vt.feed(t, "\x1b]0;Second Title\x07")
+	if heard.title_calls != 2 || heard_title(&heard) != "Second Title" || vt.title(t) != "Second Title" do return 85
+
+	return 0
+}
+
+// 5. Key encoder (Enter, Arrows normal + DECCKM app cursor, Ctrl+C, unshifted key) and Mouse encoder.
+test_encoders_and_modes :: proc(arena: ^memory.Arena) -> int {
+	heard: Heard
+	t, st := vt.terminal_create(arena, 20, 4, make_callbacks(&heard), make_colours())
+	if st != .Ok || t == nil do return 90
+	defer vt.terminal_destroy(t)
+
+	buf: [64]u8
+
+	n, est := vt.encode_key(t, vt.Key_Input{key = .Enter}, buf[:])
+	if est != .Ok || (transmute(string)buf[:n]) != "\r" do return 91
+
+	n, est = vt.encode_key(t, vt.Key_Input{key = .Arrow_Up}, buf[:])
+	if est != .Ok || (transmute(string)buf[:n]) != "\x1b[A" do return 92
+
+	n, est = vt.encode_key(t, vt.Key_Input{key = .Arrow_Down}, buf[:])
+	if est != .Ok || (transmute(string)buf[:n]) != "\x1b[B" do return 93
+
+	n, est = vt.encode_key(t, vt.Key_Input{key = .C, mods = {.Ctrl}}, buf[:])
+	if est != .Ok || (transmute(string)buf[:n]) != "\x03" do return 94
+
+	// Plain printable key without utf8 emits 0 bytes (character comes from text input).
+	n, est = vt.encode_key(t, vt.Key_Input{key = .A}, buf[:])
+	if est != .Ok || n != 0 do return 95
+
+	// Plain printable key WITH utf8 (tests Vt_String by-value ABI!).
+	n, est = vt.encode_key(t, vt.Key_Input{key = .A, utf8 = "a"}, buf[:])
+	if est != .Ok || (transmute(string)buf[:n]) != "a" do return 96
+
+	// Enable DECCKM application cursor keys (`\x1b[?1h`).
+	vt.feed(t, "\x1b[?1h")
+	n, est = vt.encode_key(t, vt.Key_Input{key = .Arrow_Up}, buf[:])
+	if est != .Ok || (transmute(string)buf[:n]) != "\x1bOA" do return 97
+
+	// Modes: initially off.
+	m0 := vt.modes(t)
+	if (.Bracketed_Paste in m0) || (.Mouse_Tracking in m0) do return 98
+
+	// Enable bracketed paste (`\x1b[?2004h`) and SGR mouse tracking (`\x1b[?1000h\x1b[?1006h`).
+	vt.feed(t, "\x1b[?2004h\x1b[?1000h\x1b[?1006h")
+	m1 := vt.modes(t)
+	if !(.Bracketed_Paste in m1) || !(.Mouse_Tracking in m1) do return 99
+
+	// Encode mouse press at (20, 24) on 160x64 screen with 8x16 cells -> col=2 (1-based 3), row=1 (1-based 2).
+	// Tests Vt_Mouse_Position by-value ABI (`{f32, f32}`)!
+	n, est = vt.encode_mouse(t, vt.Mouse_Input{
+		action        = .Press,
+		button        = .Left,
+		x             = 20.0,
+		y             = 24.0,
+		screen_width  = 160,
+		screen_height = 64,
+		cell_width    = 8,
+		cell_height   = 16,
+	}, buf[:])
+	if est != .Ok || (transmute(string)buf[:n]) != "\x1b[<0;3;2M" do return 100
+
+	n, est = vt.encode_mouse(t, vt.Mouse_Input{
+		action        = .Release,
+		button        = .Left,
+		x             = 20.0,
+		y             = 24.0,
+		screen_width  = 160,
+		screen_height = 64,
+		cell_width    = 8,
+		cell_height   = 16,
+	}, buf[:])
+	if est != .Ok || (transmute(string)buf[:n]) != "\x1b[<0;3;2m" do return 101
+
+	return 0
+}
+
+// 6. Selection, formatted text extraction, scrollback, and viewport scrolling.
+test_selection_formatter_scroll :: proc(arena: ^memory.Arena) -> int {
+	heard: Heard
+	t, st := vt.terminal_create(arena, 20, 4, make_callbacks(&heard), make_colours())
+	if st != .Ok || t == nil do return 110
+	defer vt.terminal_destroy(t)
+
+	vt.feed(t, "hello world\r\nnext")
+	_, ust := vt.render_update(t)
+	if ust != .Ok do return 111
+
+	if vt.has_selection(t) do return 112
+	if vt.select_begin(t, 6, 0) != .Ok do return 113
+	if vt.select_extend(t, 10, 0) != .Ok do return 114
+	if !vt.has_selection(t) do return 115
+
+	sel_text, sst := vt.selection_text(t, arena)
+	if sst != .Ok || sel_text != "world" do return 116
+
+	// Verify render state exposes row selection span and `.Selected` cell flags.
+	_, ust = vt.render_update(t)
+	if ust != .Ok do return 117
+	if vt.rows_begin(t) != .Ok do return 118
+	r0_info, has_r0 := vt.rows_next(t)
+	if !has_r0 || !r0_info.has_selection || r0_info.selection_start != 6 || r0_info.selection_end != 10 {
+		return 119
+	}
+	if vt.row_cells_begin(t) != .Ok do return 120
+	cell: vt.Cell
+	selected_count := 0
+	for vt.row_cells_next(t, &cell) {
+		if cell.col >= 6 && cell.col <= 10 {
+			if !(.Selected in cell.flags) do return 121
+			selected_count += 1
+		} else {
+			if .Selected in cell.flags do return 122
+		}
+	}
+	if selected_count != 5 do return 123
+
+	// Full formatted text includes both lines.
+	full_text, fst := vt.format_text(t, arena)
+	if fst != .Ok || !strings.has_prefix(full_text, "hello world\nnext") do return 124
+
+	vt.select_drop(t)
+	if vt.has_selection(t) do return 125
+
+	// Push lines into scrollback and verify scrollbar + `scroll_viewport` (Vt_Scroll by-value ABI!).
+	vt.feed(t, "\r\nL3\r\nL4\r\nL5\r\nL6\r\nL7\r\nL8")
+	bar, bst := vt.scrollbar(t)
+	if bst != .Ok || bar.length != 4 || bar.total < 8 do return 126
+
+	if vt.scroll_viewport(t, .Top) != .Ok do return 127
+	bar_top, bst_top := vt.scrollbar(t)
+	if bst_top != .Ok || bar_top.offset != 0 do return 128
+
+	if vt.scroll_viewport(t, .Delta, 2) != .Ok do return 129
+	bar_mid, bst_mid := vt.scrollbar(t)
+	if bst_mid != .Ok || bar_mid.offset != 2 do return 130
+
+	if vt.scroll_viewport(t, .Bottom) != .Ok do return 131
+	bar_bot, bst_bot := vt.scrollbar(t)
+	if bst_bot != .Ok || bar_bot.offset != bar_bot.total - bar_bot.length do return 132
+
+	// Select all across scrollback + viewport (`VT_POINT_SCREEN` by-value ABI).
+	if vt.select_all(t) != .Ok do return 133
+	all_text, ast := vt.selection_text(t, arena)
+	if ast != .Ok || !strings.contains(all_text, "hello world") || !strings.contains(all_text, "L8") {
+		return 134
+	}
+
+	return 0
+}
+
+main :: proc() -> int {
+	backing, ok := os.memory_allocate(4 * 1024 * 1024)
+	if !ok do return 1
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	t0 := os.monotonic_nanoseconds()
+	rc := test_abi_layouts()
+	if rc != 0 {
+		fargs := [1]format.Value{format.value(rc)}
+		if line, fok := format.format_arena(&arena, "vt_ghostty_ffi: test_abi_layouts failed (rc={0})\n", fargs[:]); fok {
+			_ = os.write_standard_error(line)
+		}
+		return rc
+	}
+
+	rc = test_render_sgr_utf8(&arena)
+	if rc != 0 {
+		fargs := [1]format.Value{format.value(rc)}
+		if line, fok := format.format_arena(&arena, "vt_ghostty_ffi: test_render_sgr_utf8 failed (rc={0})\n", fargs[:]); fok {
+			_ = os.write_standard_error(line)
+		}
+		return rc
+	}
+
+	rc = test_resize_reflow(&arena)
+	if rc != 0 {
+		fargs := [1]format.Value{format.value(rc)}
+		if line, fok := format.format_arena(&arena, "vt_ghostty_ffi: test_resize_reflow failed (rc={0})\n", fargs[:]); fok {
+			_ = os.write_standard_error(line)
+		}
+		return rc
+	}
+
+	rc = test_callbacks_title_dsr(&arena)
+	if rc != 0 {
+		fargs := [1]format.Value{format.value(rc)}
+		if line, fok := format.format_arena(&arena, "vt_ghostty_ffi: test_callbacks_title_dsr failed (rc={0})\n", fargs[:]); fok {
+			_ = os.write_standard_error(line)
+		}
+		return rc
+	}
+
+	rc = test_encoders_and_modes(&arena)
+	if rc != 0 {
+		fargs := [1]format.Value{format.value(rc)}
+		if line, fok := format.format_arena(&arena, "vt_ghostty_ffi: test_encoders_and_modes failed (rc={0})\n", fargs[:]); fok {
+			_ = os.write_standard_error(line)
+		}
+		return rc
+	}
+
+	rc = test_selection_formatter_scroll(&arena)
+	if rc != 0 {
+		fargs := [1]format.Value{format.value(rc)}
+		if line, fok := format.format_arena(&arena, "vt_ghostty_ffi: test_selection_formatter_scroll failed (rc={0})\n", fargs[:]); fok {
+			_ = os.write_standard_error(line)
+		}
+		return rc
+	}
+	t1 := os.monotonic_nanoseconds()
+
+	fargs := [1]format.Value{format.value(f64(t1 - t0) / 1_000_000.0)}
+	if line, fok := format.format_arena(&arena, "vt_ghostty_ffi PASS: all 6 suites ({0:.2f}ms)\n", fargs[:]); fok {
+		_ = os.write_standard_output(line)
+	}
+	return 0
+}

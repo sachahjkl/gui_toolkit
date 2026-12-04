@@ -292,7 +292,7 @@ Layer 10 gave a slider's knob and a switch the relief's colours, not their form:
 disc on a lit run and the switch a rounded channel, where 1995 had a rectangular thumb and a check box. Two fields of
 `Theme_Look`, each with its zero value the form of before:
 
-- `knob: Knob_Form`. `Standard`: the round knob of [the slider](../../ui/widgets_ext.odin) as it was. `Keys`: a key of
+- `knob: Knob_Form`. `Standard`: the round knob of [the slider](../../ui/widgets.fm) as it was. `Keys`: a key of
   the relief (`machined_bevel`, radius 0), 0.6 em wide and 1.1 em tall on whole pixels (`slider_key_rect`), on a well
   of the relief 4 logical pixels tall (`slider_key_track`) with no lit run: the value is the key's place. The key does
   not grow under the pointer nor sink while it is dragged (Windows' thumb did neither; the scroll bar's `Keys` thumb is

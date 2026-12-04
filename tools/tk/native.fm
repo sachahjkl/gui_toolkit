@@ -1,0 +1,402 @@
+module tk
+
+// Native Rust static library builder (`native/gt` -> `build/native/libgt_native.a`
+// or `gt_native.lib`) with canonical SHA-256 `STAMP` caching matching `flake.nix .#native`
+// and `$GT_NATIVE_PREBUILT` reuse. Zero mutable globals.
+
+import "base:target"
+import "formula:collections"
+import "formula:crypto"
+import "formula:encoding"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:sort"
+import "formula:strings"
+import "gt:toolbox"
+
+NATIVE_CRATE_REL    :: "native/gt"
+NATIVE_OUT_REL      :: "build/native"
+NATIVE_STAMP_FILE   :: "STAMP"
+NATIVE_PREBUILT_ENV :: "GT_NATIVE_PREBUILT"
+NATIVE_PROFILE_ENV  :: "GT_NATIVE_PROFILE"
+
+// Individual optional components of the `native/gt` crate.
+Native_Feature :: enum u8 {
+	Text       = 0,
+	Mermaid    = 1,
+	A11y       = 2,
+	Webp       = 3,
+	Pdf        = 4,
+	Filesearch = 5,
+	Jpeg       = 6,
+}
+
+Native_Features :: bit_set[Native_Feature; u8]
+
+// 64-hex lowercase SHA-256 stamp of native crate inputs and enabled features.
+Native_Stamp :: distinct string
+
+// Outcome of building or reusing `native/gt`.
+Native_Build_Status :: enum u8 {
+	Up_To_Date     = 0,
+	Reused_Prebuilt = 1,
+	Built          = 2,
+	Failed         = 3,
+}
+
+// Structured result of `build_native_library`.
+Native_Build_Result :: struct {
+	status:   Native_Build_Status,
+	lib_path: string,
+	stamp:    Native_Stamp,
+	detail:   string,
+}
+
+// Default feature set for all targets (matches flake.nix .#native canonical STAMP).
+native_default_features :: proc "contextless" () -> Native_Features {
+	return {.Text, .Mermaid, .A11y, .Webp, .Pdf, .Filesearch, .Jpeg}
+}
+
+// Feature token name in canonical cargo order.
+native_feature_name :: proc "contextless" (f: Native_Feature) -> string {
+	switch f {
+	case .Text:       return "text"
+	case .Mermaid:    return "mermaid"
+	case .A11y:       return "a11y"
+	case .Webp:       return "webp"
+	case .Pdf:        return "pdf"
+	case .Filesearch: return "filesearch"
+	case .Jpeg:       return "jpeg"
+	}
+	return ""
+}
+
+// Parses a comma-separated feature list into `Native_Features`.
+native_parse_features :: proc(arena: ^memory.Arena, raw: string) -> (feats: Native_Features, err: string) {
+	trimmed := strings.trim_space(raw)
+	if len(trimmed) == 0 do return native_default_features(), ""
+
+	out: Native_Features
+	pos := 0
+	for pos <= len(trimmed) {
+		end := pos
+		for end < len(trimmed) && trimmed[end] != ',' do end += 1
+		tok := strings.trim_space(trimmed[pos:end])
+		if len(tok) > 0 {
+			switch tok {
+			case "text":       out = out | {.Text}
+			case "mermaid":    out = out | {.Mermaid}
+			case "a11y":       out = out | {.A11y}
+			case "webp":       out = out | {.Webp}
+			case "pdf":        out = out | {.Pdf}
+			case "filesearch": out = out | {.Filesearch}
+			case "jpeg":       out = out | {.Jpeg}
+			case:
+				fargs := [1]format.Value{format.value(tok)}
+				msg, _ := format.format_arena(arena, "unknown native feature '{}' (text, mermaid, a11y, webp, pdf, filesearch, jpeg)", fargs[:])
+				return {}, msg
+			}
+		}
+		if end >= len(trimmed) do break
+		pos = end + 1
+	}
+	if out == {} do return {}, "no native feature requested"
+	return out, ""
+}
+
+// Formats `feats` as a canonical comma-separated string for cargo and STAMP hashing.
+native_format_features :: proc(arena: ^memory.Arena, feats: Native_Features) -> string {
+	order := [7]Native_Feature{.Text, .Mermaid, .A11y, .Webp, .Pdf, .Filesearch, .Jpeg}
+	b := strings.builder_make(arena)
+	first := true
+	for f in order {
+		if f in feats {
+			if !first do _ = strings.builder_append_byte(&b, ',')
+			_ = strings.builder_append_string(&b, native_feature_name(f))
+			first = false
+		}
+	}
+	return strings.builder_to_string(&b)
+}
+
+@(private)
+native_lib_filename :: proc "contextless" () -> string {
+	when target.OS == .Windows {
+		return "gt_native.lib"
+	} else {
+		return "libgt_native.a"
+	}
+}
+
+@(private)
+collect_crate_src_files :: proc(arena: ^memory.Arena, root: string, rel_dir: string, out: ^collections.Dynamic_Array(string)) {
+	full_dir, jok := path.join(arena, root, rel_dir)
+	if !jok || !os.is_directory(full_dir) do return
+	entries, ok := os.list_directory(arena, full_dir)
+	if !ok do return
+	for e in entries {
+		if strings.has_prefix(e.name, ".") do continue
+		child_rel, r_ok := path.join(arena, rel_dir, e.name)
+		if !r_ok do continue
+		if e.is_directory {
+			collect_crate_src_files(arena, root, child_rel, out)
+		} else {
+			_ = collections.array_append(out, child_rel)
+		}
+	}
+}
+
+// Computes canonical SHA-256 stamp across all native crates' `src/`, `Cargo.toml`, `Cargo.lock`,
+// and `extra` (matches `flake.nix .#native` and `tools/tk/native.odin`).
+native_compute_stamp :: proc(arena: ^memory.Arena, root: string, extra: string) -> (stamp: Native_Stamp, ok: bool) {
+	crates := [8]string{
+		"native/gt",
+		"native/text",
+		"native/mermaid",
+		"native/a11y",
+		"native/webp",
+		"native/pdf",
+		"native/filesearch",
+		"native/jpeg",
+	}
+
+	files := collections.array_make(arena, string)
+	for crate in crates {
+		toml_rel, _ := path.join(arena, crate, "Cargo.toml")
+		lock_rel, _ := path.join(arena, crate, "Cargo.lock")
+		src_rel, _ := path.join(arena, crate, "src")
+		_ = collections.array_append(&files, toml_rel)
+		_ = collections.array_append(&files, lock_rel)
+		collect_crate_src_files(arena, root, src_rel, &files)
+	}
+	file_slice := collections.array_slice(&files)
+	sort.sort_slice(file_slice, str_less)
+
+	sha := crypto.sha256_init()
+	for rel in file_slice {
+		mark := memory.arena_mark(arena)
+		full, jok := path.join(arena, root, rel)
+		if !jok {
+			memory.arena_reset(arena, mark)
+			return Native_Stamp(""), false
+		}
+		data, rok := os.read_entire_file(arena, full)
+		if !rok {
+			memory.arena_reset(arena, mark)
+			return Native_Stamp(""), false
+		}
+		crypto.sha256_update(&sha, data)
+		memory.arena_reset(arena, mark)
+	}
+	crypto.sha256_update(&sha, transmute([]u8)extra)
+	digest := crypto.sha256_final(&sha)
+
+	hex_buf: [crypto.SHA256_DIGEST_SIZE * 2]u8
+	written, hex_err := encoding.hex_encode(hex_buf[:], digest[:])
+	if hex_err != .None do return Native_Stamp(""), false
+	cloned, cok := memory.arena_clone_string(arena, transmute(string)written)
+	if !cok do return Native_Stamp(""), false
+	return Native_Stamp(cloned), true
+}
+
+// Checks whether `lib_path` and `stamp_path` both exist and `stamp_path` equals `expected`.
+native_stamp_matches :: proc(arena: ^memory.Arena, lib_path: string, stamp_path: string, expected: Native_Stamp) -> bool {
+	if !os.path_exists(lib_path) || !os.path_exists(stamp_path) do return false
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	data, ok := os.read_entire_file(arena, stamp_path)
+	if !ok do return false
+	return strings.trim_space(transmute(string)data) == string(expected)
+}
+
+@(private)
+write_stamp_file :: proc(arena: ^memory.Arena, stamp_path: string, stamp: Native_Stamp) -> bool {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, string(stamp))
+	_ = strings.builder_append_byte(&b, '\n')
+	return toolbox.write_if_changed(arena, stamp_path, strings.builder_to_string(&b))
+}
+
+@(private)
+try_prebuilt_dir :: proc(arena: ^memory.Arena, dir: string, lib_name: string, expected: Native_Stamp) -> (lib_path: string, matched: bool) {
+	lib_sub, _ := path.join(arena, dir, "lib")
+	cand1_lib, _ := path.join(arena, lib_sub, lib_name)
+	cand1_stamp, _ := path.join(arena, lib_sub, NATIVE_STAMP_FILE)
+	if native_stamp_matches(arena, cand1_lib, cand1_stamp, expected) {
+		return cand1_lib, true
+	}
+	cand2_lib, _ := path.join(arena, dir, lib_name)
+	cand2_stamp, _ := path.join(arena, dir, NATIVE_STAMP_FILE)
+	if native_stamp_matches(arena, cand2_lib, cand2_stamp, expected) {
+		return cand2_lib, true
+	}
+	return "", false
+}
+
+// Builds or reuses `native/gt` into `build/native/<lib_file>` with `STAMP` caching.
+build_native_library :: proc(
+	arena:   ^memory.Arena,
+	root:    string,
+	feats:   Native_Features,
+	profile: string = "",
+	force:   bool = false,
+) -> Native_Build_Result {
+	res := Native_Build_Result{status = .Failed}
+	manifest, _ := path.join(arena, root, "native/gt/Cargo.toml")
+	if !os.path_exists(manifest) {
+		res.detail = "native/gt/Cargo.toml not found"
+		return res
+	}
+
+	build_prof := strings.trim_space(profile)
+	if len(build_prof) == 0 {
+		if env_p, ok := os.environment_get(arena, NATIVE_PROFILE_ENV); ok && len(strings.trim_space(env_p)) > 0 {
+			build_prof = strings.trim_space(env_p)
+		} else {
+			build_prof = "release"
+		}
+	}
+
+	asked := native_format_features(arena, feats)
+	default_str := native_format_features(arena, native_default_features())
+	stamp_extra := asked
+	if build_prof != "release" {
+		sargs := [2]format.Value{format.value(asked), format.value(build_prof)}
+		stamp_extra, _ = format.format_arena(arena, "{}|{}", sargs[:])
+	}
+
+	stamp, stamp_ok := native_compute_stamp(arena, root, stamp_extra)
+	if !stamp_ok {
+		res.detail = "cannot hash native/ crate sources"
+		return res
+	}
+	default_stamp, default_ok := native_compute_stamp(arena, root, default_str)
+	is_subset_of_default := (feats - native_default_features()) == {}
+
+	out_dir, _ := path.join(arena, root, NATIVE_OUT_REL)
+	lib_name := native_lib_filename()
+	dst_lib, _ := path.join(arena, out_dir, lib_name)
+	stamp_path, _ := path.join(arena, out_dir, NATIVE_STAMP_FILE)
+	res.lib_path = dst_lib
+	res.stamp = stamp
+
+	// 1. Check `$GT_NATIVE_PREBUILT` (Nix `.#native`) when default features match.
+	if !force && build_prof == "release" && default_ok && is_subset_of_default {
+		if prebuilt, has_env := os.environment_get(arena, NATIVE_PREBUILT_ENV); has_env && len(strings.trim_space(prebuilt)) > 0 {
+			pre_dir := strings.trim_space(prebuilt)
+			if pre_lib, matched := try_prebuilt_dir(arena, pre_dir, lib_name, default_stamp); matched {
+				_ = os.make_directory_all(out_dir)
+				if !os.copy_file(arena, pre_lib, dst_lib) {
+					res.detail = "cannot copy prebuilt native library"
+					return res
+				}
+				if !write_stamp_file(arena, stamp_path, default_stamp) {
+					res.detail = "cannot write build/native/STAMP"
+					return res
+				}
+				res.status = .Reused_Prebuilt
+				res.stamp = default_stamp
+				return res
+			}
+		}
+	}
+
+	// 2. Check existing local `build/native/STAMP` cache.
+	if !force {
+		if native_stamp_matches(arena, dst_lib, stamp_path, stamp) ||
+			(build_prof == "release" && default_ok && is_subset_of_default && native_stamp_matches(arena, dst_lib, stamp_path, default_stamp)) {
+			res.status = .Up_To_Date
+			return res
+		}
+	}
+
+	// 3. Build locally with `cargo build --release --locked --lib`.
+	target_dir, _ := path.join(arena, out_dir, "target")
+	_ = os.make_directory_all(target_dir)
+
+	cmd := collections.array_make(arena, string)
+	_ = collections.array_append(&cmd, "cargo")
+	_ = collections.array_append(&cmd, "build")
+	if build_prof == "release" {
+		_ = collections.array_append(&cmd, "--release")
+	} else {
+		_ = collections.array_append(&cmd, "--profile")
+		_ = collections.array_append(&cmd, build_prof)
+	}
+	_ = collections.array_append(&cmd, "--locked")
+	_ = collections.array_append(&cmd, "--lib")
+	_ = collections.array_append(&cmd, "--manifest-path")
+	_ = collections.array_append(&cmd, manifest)
+	_ = collections.array_append(&cmd, "--target-dir")
+	_ = collections.array_append(&cmd, target_dir)
+	_ = collections.array_append(&cmd, "--no-default-features")
+	_ = collections.array_append(&cmd, "--features")
+	_ = collections.array_append(&cmd, asked)
+
+	if !toolbox.run(arena, collections.array_slice(&cmd), toolbox.Run_Options{dir = root, echo = true}) {
+		res.detail = "cargo build failed"
+		return res
+	}
+
+	prof_dir, _ := path.join(arena, target_dir, build_prof)
+	src_lib, _ := path.join(arena, prof_dir, lib_name)
+	if !os.path_exists(src_lib) {
+		res.detail = "cargo succeeded but output library is missing"
+		return res
+	}
+	if !os.copy_file(arena, src_lib, dst_lib) {
+		res.detail = "cannot copy built native library into build/native"
+		return res
+	}
+	if !write_stamp_file(arena, stamp_path, stamp) {
+		res.detail = "cannot write build/native/STAMP"
+		return res
+	}
+	res.status = .Built
+	return res
+}
+
+// CLI `native [-features:...] [-profile:release] [-force]`: builds `native/gt` with `STAMP` caching.
+cmd_native :: proc(arena: ^memory.Arena, args: []string) -> toolbox.Exit {
+	lay := detect_layout(arena, toolbox.flag_value(args, "root"))
+	feats, ferr := native_parse_features(arena, toolbox.flag_value(args, "features"))
+	if len(ferr) > 0 {
+		toolbox.write_line_err(arena, ferr)
+		return .Usage
+	}
+	profile := toolbox.flag_value(args, "profile")
+	force := toolbox.has_flag(args, "force")
+
+	res := build_native_library(arena, lay.root, feats, profile, force)
+	switch res.status {
+	case .Up_To_Date:
+		fargs := [1]format.Value{format.value(res.lib_path)}
+		if msg, ok := format.format_arena(arena, "native: up to date ({})\n", fargs[:]); ok {
+			toolbox.write_stdout(msg)
+		}
+		return .Done
+	case .Reused_Prebuilt:
+		fargs := [1]format.Value{format.value(res.lib_path)}
+		if msg, ok := format.format_arena(arena, "native: reused prebuilt ({})\n", fargs[:]); ok {
+			toolbox.write_stdout(msg)
+		}
+		return .Done
+	case .Built:
+		fargs := [1]format.Value{format.value(res.lib_path)}
+		if msg, ok := format.format_arena(arena, "native: built {}\n", fargs[:]); ok {
+			toolbox.write_stdout(msg)
+		}
+		return .Done
+	case .Failed:
+		fargs := [1]format.Value{format.value(res.detail)}
+		if msg, ok := format.format_arena(arena, "native: {}\n", fargs[:]); ok {
+			toolbox.write_stderr(msg)
+		}
+		return .Failed
+	}
+	return .Failed
+}

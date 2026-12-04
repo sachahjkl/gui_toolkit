@@ -1,5 +1,7 @@
 @echo off
-:: Shortcut: build.bat [example] [-debug] is tk build (tools/tk). Every other command: odin run tools\tk -- <command>.
+:: Shortcut: build.bat [example] [-release] builds tools\tk and forwards to tk build.
 cd /D "%~dp0"
 if not exist build mkdir build
-odin run tools\tk -out:build\tk.exe -keep-executable -- build %*
+formula --collection gt=src --out build build tools\tk\build.fm
+if errorlevel 1 exit /b %errorlevel%
+build\tk.exe build %*

@@ -1,6 +1,6 @@
-# Pure-Formula Rewrite (`src_fm/`)
+# Pure-Formula Architecture (`src/`)
 
-`src_fm/` is the Formula rewrite of `gui_toolkit` beside the existing Odin tree (`src/`). Odin `src/` stays untouched until the Formula stack reaches full functional parity across all desktop programs.
+`gui_toolkit` is implemented in pure Formula (`src/`, `tools/tk/`, `tests/`, `examples/`, `apps/`). All Odin sources are retired while keeping the Layer 3 external native engines (`native/gt` in Rust and `libghostty-vt` in Zig) behind explicit `proc "c"` FFI boundaries.
 
 ## Three-Layer Freestanding-First Architecture
 
@@ -28,7 +28,7 @@ The rewrite separates the toolkit into three strict layers so the core compiles 
 
 ## Layered Module Graph
 
-`src_fm/` is imported as the `gt` collection (`--collection gt=src_fm` or `#collection gt`). Dependencies strictly flow downward with no cycles:
+`src/` is imported as the `gt` collection (`--collection gt=src` or `#collection gt`). Dependencies strictly flow downward with no cycles:
 
 ```
 gt:base  ──►  gt:tasks
@@ -85,9 +85,9 @@ gt:base  ──►  gt:tasks
 
 - **Portable `gt:fsx.write_file_atomic`**: Replaces raw Linux syscall 82/90 calls with Formula `9e2b879`'s portable `os.rename_file` and `os.set_file_mode`, giving identical atomic temp-file replacement on Linux and Windows while preserving existing Unix file permissions on Linux.
 - **Native Win32 clipboard and full input pump (`gt:platform`)**: Wires `windows.clipboard_open`/`empty`/`set_data`/`get_data`/`close` and `windows.global_allocate`/`lock`/`unlock`/`free` with UTF-8 <-> UTF-16LE (`CF_UNICODETEXT`) surrogate-pair conversion, plus full Win32 `WM_SIZE`, `WM_LBUTTONUP`, `WM_RBUTTONDOWN`/`UP`, `WM_MBUTTONDOWN`/`UP`, `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`, `WM_KEYUP`, `WM_CHAR`, and `VK_*` event pumping. Example and tool `build.fm` scripts check `target.OS == .Windows || compiler.HOST_OS == .Windows` for `--define TARGET_OS=Windows` PE32+ cross-compilation.
-- **Shared pure-Formula VT100/ANSI emulator (`gt:vt`)**: Promotes `src_fm/vt/vt.fm` as a reusable zero-global terminal emulator with 16/256/24-bit SGR colors, a 4,096-line circular scrollback ring, O(1) ring-indexed full-screen scrolling, alternate screen (`?1049h`/`l`), DECSTBM scroll regions, OSC 0/2 window titles, and case-insensitive scrollback search with zero Zig or `libghostty-vt` dependencies.
+- **Shared pure-Formula VT100/ANSI emulator (`gt:vt`)**: Promotes `src/vt/vt.fm` as a reusable zero-global terminal emulator with 16/256/24-bit SGR colors, a 4,096-line circular scrollback ring, O(1) ring-indexed full-screen scrolling, alternate screen (`?1049h`/`l`), DECSTBM scroll regions, OSC 0/2 window titles, and case-insensitive scrollback search with zero Zig or `libghostty-vt` dependencies.
 - **Inline Markdown and `tree_view` status lamps (`gt:markdown`, `gt:ui`)**: Adds non-scrolling `markdown.render_blocks(s, doc)` for embedding parsed Markdown directly inside cards and timelines without nested scroll areas, and adds optional `status_color: base.Color` lamp dots and right-aligned `badge_text: string` pills on `ui.Tree_Row` (including sticky parent rows).
-- **Nix flake pin (`flake.nix`)**: Pins `github:sachahjkl/formula/9e2b879` alongside the existing Odin setup and exposes `packages.x86_64-linux.tk_fm`, `packages.x86_64-linux.formula`, and `checks.x86_64-linux.formula_tests` (running `tests_fm` in debug and `--release` inside the Nix sandbox).
+- **Nix flake & Zero-Odin Cutover (`flake.nix`)**: Pins `github:sachahjkl/formula/v0.4.3`, retires all Odin sources while retaining Layer 3 `native/gt` (Rust) and `libghostty-vt` (Zig) in `.#native`, promotes `src/`, `tools/tk/`, `tests/`, `examples/`, and `apps/` to pure Formula, and exposes `packages.x86_64-linux.tk`, `packages.x86_64-linux.formula`, `packages.x86_64-linux.native`, `packages.x86_64-linux.vt`, and `checks.x86_64-linux.formula_tests`.
 
 ## Mapping the 85 Odin Packages
 

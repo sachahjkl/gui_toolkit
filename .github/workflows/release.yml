@@ -1,14 +1,7 @@
 name: Release
 
-# The programs and native library of a release: when `tk release` publishes a GitHub release, the examples meant to be shown
-# (tools/tk/demos.odin) are built for Windows x64 from its tag and attached to it, one zip each (tk demos), with
-# gt-runtime-windows-x64.zip and gt-skills.zip, the agent skills with that tag's references (tools/tk/skills.odin);
-# gt-file-picker for Windows and Linux (tk file_picker_package: gt-file-picker-windows-x64.zip,
-# gt-file-picker-linux-x64.tar.gz); and prebuilt gt_native static libraries with their canonical source STAMP and SHA-256
-# (gt-native-windows-x64.zip, gt-native-linux-x64.tar.gz compiled in debian:bookworm for glibc 2.36 compatibility), and
-# libghostty-vt beside them with its VT_STAMP (tk vt_package: gt-vt-windows-x64.zip, gt-vt-linux-x64.tar.gz; Zig and
-# Ghostty pinned in tools/tk/native_vt.odin, Zig's own glibc headers on Linux).
-# A manual run with a tag attaches them to a release that is already out (one published before this workflow, or a failed run).
+# Builds and attaches pure-Formula release artifacts and prebuilt Layer 3 Rust native libraries
+# (gt_native for Windows x64 and Linux x64 glibc 2.36) when a GitHub release is published.
 on:
   release:
     types: [published]
@@ -23,80 +16,10 @@ permissions:
   id-token: write
 
 jobs:
-  demos:
-    name: Demo programs (Windows x64)
-    runs-on: windows-2025
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
-
-      - uses: ./.github/actions/setup-odin
-
-      # (the demos need no native library nor shader step on Windows: DirectWrite and Direct3D 12, the DXIL is in the sources;
-      # tk fetches the Agility SDK the programs embed)
-      - name: The demos (tk demos)
-        shell: pwsh
-        timeout-minutes: 12
-        # (odin build, not odin run: run deletes the executable it made, and the next step runs it again)
-        run: New-Item -ItemType Directory -Force build | Out-Null; odin build tools/tk -vet -out:build/tk.exe; if ($LASTEXITCODE) { exit 1 }; ./build/tk.exe demos -out:build/demos
-
-      - name: gt-file-picker (tk file_picker_package)
-        shell: pwsh
-        timeout-minutes: 5
-        run: ./build/tk.exe file_picker_package -out:build/demos
-
-      - name: Attach them to the release
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload $env:TAG (Get-ChildItem build/demos/*.zip).FullName --clobber
-
-  native-windows:
-    name: gt_native (Windows x64)
-    runs-on: windows-2025
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
-
-      - uses: ./.github/actions/setup-odin
-
-      - name: Build and package gt-native-windows-x64.zip (full release profile)
-        shell: pwsh
-        timeout-minutes: 30
-        env:
-          GT_NATIVE_BUILD_LOCAL: "1"
-        run: |
-          New-Item -ItemType Directory -Force build | Out-Null
-          odin build tools/tk -vet -out:build/tk.exe
-          if ($LASTEXITCODE) { exit 1 }
-          ./build/tk.exe native_package -out:build/release
-          if ($LASTEXITCODE) { exit 1 }
-
-      - name: Build and package gt-vt-windows-x64.zip (libghostty-vt, Zig)
-        shell: pwsh
-        timeout-minutes: 15
-        run: |
-          ./build/tk.exe vt_package -out:build/release
-          if ($LASTEXITCODE) { exit 1 }
-
-      - name: Attach to release
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload $env:TAG build/release/gt-native-windows-x64.zip build/release/gt-native-windows-x64.zip.sha256 build/release/gt-vt-windows-x64.zip build/release/gt-vt-windows-x64.zip.sha256 --clobber
-
-  native-linux:
-    name: gt_native (Linux x64, glibc 2.36)
+  binaries-and-demos:
+    name: Pure-Formula binaries & demos (Linux + Windows PE32+)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -107,12 +30,79 @@ jobs:
         with:
           server-url: https://cache.froment.software
 
-      # Build inside debian:bookworm (glibc 2.36) so the static archive links on Ubuntu 22.04+, Debian 12+, NixOS, Arch, and Fedora.
-      - name: Build libgt_native.a in debian:bookworm (glibc 2.36, full release profile)
-        timeout-minutes: 20
+      - name: Build Linux and Windows PE32+ companion binaries and demos
         run: |
-          mkdir -p build/native
-          docker run --rm -v "$PWD:/work" -w /work -e GT_NATIVE_BUILD_LOCAL=1 debian:bookworm bash -euo pipefail -c '
+          nix develop --command bash -euo pipefail -c '
+            mkdir -p build/release/linux build/release/windows build/release/zips
+            formula --release --collection gt=src --out build/release/linux build apps/file-picker/build.fm
+            formula --release --collection gt=src --out build/release/linux build apps/gt-runtime/build.fm
+            tar -czf build/release/zips/gt-file-picker-linux-x64.tar.gz -C build/release/linux gt-file-picker
+            tar -czf build/release/zips/gt-runtime-linux-x64.tar.gz -C build/release/linux gt-runtime
+
+            formula --release --collection gt=src --target windows --out build/release/windows build apps/file-picker/build.fm
+            formula --release --collection gt=src --target windows --out build/release/windows build apps/gt-runtime/build.fm
+            (cd build/release/windows && zip -q ../zips/gt-file-picker-windows-x64.zip gt-file-picker.exe)
+            (cd build/release/windows && zip -q ../zips/gt-runtime-windows-x64.zip gt-runtime.exe)
+
+            for ex in showcase hello todo docking markdown effects; do
+              formula --release --collection gt=src --target windows --out build/release/windows build "examples/$ex/build.fm"
+              (cd build/release/windows && zip -q "../zips/gt-demo-$ex-windows-x64.zip" "$ex.exe")
+            done
+          '
+
+      - name: Attach archives to release
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" build/release/zips/* --clobber
+
+  native-windows:
+    name: gt_native (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: Build and package gt-native-windows-x64.zip (full release profile)
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          New-Item -ItemType Directory -Force build/release/win-native | Out-Null
+          cargo build --release --locked --lib `
+            --manifest-path native/gt/Cargo.toml `
+            --target-dir build/native/target `
+            --no-default-features `
+            --features text,mermaid,a11y,webp,pdf,filesearch,jpeg
+          Copy-Item build/native/target/release/gt_native.lib build/release/win-native/gt_native.lib
+          Copy-Item build/native/target/release/gt_native.dll build/release/win-native/gt_native.dll
+          Compress-Archive -Path build/release/win-native/* -DestinationPath build/release/gt-native-windows-x64.zip -Force
+          (Get-FileHash -Algorithm SHA256 build/release/gt-native-windows-x64.zip).Hash.ToLower() | Out-File -Encoding ascii build/release/gt-native-windows-x64.zip.sha256
+
+      - name: Attach to release
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload $env:TAG build/release/gt-native-windows-x64.zip build/release/gt-native-windows-x64.zip.sha256 --clobber
+
+  native-linux:
+    name: gt_native (Linux x64, glibc 2.36)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: Build and package libgt_native.{a,so} in debian:bookworm (glibc 2.36)
+        timeout-minutes: 25
+        run: |
+          mkdir -p build/release/linux-native
+          docker run --rm -v "$PWD:/work" -w /work debian:bookworm bash -euo pipefail -c '
             apt-get update -qq
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates build-essential
             curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
@@ -121,33 +111,24 @@ jobs:
               --manifest-path native/gt/Cargo.toml \
               --target-dir build/native/target \
               --no-default-features \
-              --features text,mermaid,webp,pdf,filesearch,jpeg
-            cp build/native/target/release/libgt_native.a build/native/libgt_native.a
+              --features text,mermaid,a11y,webp,pdf,filesearch,jpeg
+            cp build/native/target/release/libgt_native.a build/release/linux-native/libgt_native.a
+            cp build/native/target/release/libgt_native.so build/release/linux-native/libgt_native.so
           '
-
-      # (libghostty-vt: Zig targets x86_64-linux-gnu with its own glibc headers, so it is built here, not in debian:bookworm)
-      - name: Package gt-native-linux-x64.tar.gz, build and package gt-vt-linux-x64.tar.gz, and their .sha256
-        timeout-minutes: 15
-        run: |
-          nix develop --command sh -c '
-            set -e
-            mkdir -p build
-            odin build tools/tk -vet -out:build/tk
-            ./build/tk native_package -pack-only -out:build/release
-            ./build/tk vt_package -out:build/release
-          '
+          tar -czf build/release/gt-native-linux-x64.tar.gz -C build/release/linux-native libgt_native.a libgt_native.so
+          sha256sum build/release/gt-native-linux-x64.tar.gz | awk '{print $1}' > build/release/gt-native-linux-x64.tar.gz.sha256
 
       - name: Attach to release
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" build/release/gt-native-linux-x64.tar.gz build/release/gt-native-linux-x64.tar.gz.sha256 build/release/gt-vt-linux-x64.tar.gz build/release/gt-vt-linux-x64.tar.gz.sha256 --clobber
+        run: gh release upload "$TAG" build/release/gt-native-linux-x64.tar.gz build/release/gt-native-linux-x64.tar.gz.sha256 --clobber
 
-  file-picker-linux:
-    name: gt-file-picker (Linux x64)
+  vt-linux:
+    name: libghostty-vt (Linux x64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -158,20 +139,18 @@ jobs:
         with:
           server-url: https://cache.froment.software
 
-      # (in the flake's shell, as the CI's Linux job: the pinned Odin, prebuilt native library from cache.froment.software, patchelf)
-      - name: gt-file-picker (tk file_picker_package)
+      - name: Package gt-vt-linux-x64.tar.gz from .#vt and .#vt-shared
         run: |
-          export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
-          nix develop --command sh -c '
-            set -e
-            mkdir -p build
-            odin build tools/tk -vet -out:build/tk
-            build/tk file_picker_package -out:build/release
-          '
+          VT_STATIC="$(nix build --no-link --print-out-paths .#vt)"
+          VT_SHARED="$(nix build --no-link --print-out-paths .#vt-shared)"
+          mkdir -p build/release/vt-linux
+          cp "$VT_STATIC/lib/libghostty-vt.a" "$VT_STATIC/lib/VT_STAMP" "$VT_SHARED/lib/libghostty-vt.so" build/release/vt-linux/
+          tar -czf build/release/gt-vt-linux-x64.tar.gz -C build/release/vt-linux libghostty-vt.a libghostty-vt.so VT_STAMP
+          sha256sum build/release/gt-vt-linux-x64.tar.gz | awk '{print $1}' > build/release/gt-vt-linux-x64.tar.gz.sha256
 
-      - name: Attach it to the release
+      - name: Attach to release
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" build/release/gt-file-picker-linux-x64.tar.gz --clobber
+        run: gh release upload "$TAG" build/release/gt-vt-linux-x64.tar.gz build/release/gt-vt-linux-x64.tar.gz.sha256 --clobber

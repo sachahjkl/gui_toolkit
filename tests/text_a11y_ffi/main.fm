@@ -1,0 +1,394 @@
+module text_a11y_ffi_test
+
+#collection gt "../../src"
+
+// End-to-end Layer 3 native FFI verification binary linked dynamically against
+// `libgt_native.so` with zero external C linker (`formula:elf.write_dynamic`).
+// Exercises `gt:text` (Fontations + HarfRust + ICU4X bidi/line-breaking +
+// outline glyph rasterization) and `gt:a11y` (AccessKit tree builder + mirror
+// validation + adapter lifecycle).
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:a11y"
+import "gt:text"
+
+ROBOTO_TTF :: #load("../../src/font/data/Roboto-Regular.ttf")
+
+Wake_State :: struct {
+	wakes:   int,
+	actions: int,
+}
+
+on_a11y_wake :: proc "c" (user: rawptr) {
+	if user != nil {
+		st := (^Wake_State)(user)
+		st.wakes += 1
+	}
+}
+
+on_a11y_action :: proc(user: rawptr, req: a11y.Request) {
+	_ = req
+	if user != nil {
+		st := (^Wake_State)(user)
+		st.actions += 1
+	}
+}
+
+test_text_full :: proc(arena: ^memory.Arena) -> (rc: int, glyph_pixels_nonzero: int, arabic_glyphs: int, wrapped_lines: int) {
+	if text.abi_version() != text.ABI_VERSION do return 10, 0, 0, 0
+
+	db: text.Font_Db
+	text.db_init(&db)
+	defer text.db_destroy(&db)
+
+	// 1. Register embedded Roboto Regular from memory.
+	roboto_bytes := transmute([]u8)string(ROBOTO_TTF)
+	roboto_idx, ok_rob := text.db_add_memory(&db, arena, roboto_bytes)
+	if !ok_rob || roboto_idx != text.Face_Index(0) do return 11, 0, 0, 0
+
+	rob_face := text.db_face(&db, roboto_idx)
+	rob_m, ok_m := text.db_metrics(&db, roboto_idx)
+	if !ok_m || rob_m.upem <= 0 || rob_m.ascent <= 0 || rob_m.num_glyphs < 100 do return 12, 0, 0, 0
+
+	ps_name, ok_ps := text.face_postscript_name(arena, rob_face)
+	if !ok_ps || !strings.contains(ps_name, "Roboto") do return 13, 0, 0, 0
+
+	head_tbl, ok_tbl := text.face_table(rob_face, [4]u8{'h', 'e', 'a', 'd'})
+	if !ok_tbl || len(head_tbl) < 54 do return 14, 0, 0, 0
+
+	if !text.face_has_glyph(rob_face, 'A') do return 15, 0, 0, 0
+	if text.color_glyph_kind(rob_face, text.face_glyph_id(rob_face, 'A')) != .None do return 16, 0, 0, 0
+
+	// 2. Discover a system font with Arabic coverage (fallback face).
+	ar_path, ok_ar_path := text.find_system_font(arena, ":lang=ar")
+	ar_idx := text.FACE_NONE
+	if ok_ar_path {
+		if text.file_face_count(ar_path) <= 0 do return 17, 0, 0, 0
+		idx, ok_add := text.db_add_file(&db, arena, ar_path)
+		if !ok_add do return 18, 0, 0, 0
+		ar_idx = idx
+	} else {
+		_ = text.db_discover_system_fonts(&db, arena, 12)
+		ar_idx = text.db_resolve_face(&db, roboto_idx, 0x0645) // ARABIC LETTER MEEM
+	}
+	if int(ar_idx) < 0 || !text.face_has_glyph(text.db_face(&db, ar_idx), 0x0645) do return 19, 0, 0, 0
+
+	// 3. Shape English LTR text (verify advances, clusters, visual order).
+	en_text :: "Hello, World! fi fl"
+	en_layout, ok_en := text.layout_paragraph(arena, &db, en_text, text.Layout_Options{
+		primary_face = roboto_idx,
+		size_px      = 24.0,
+		base_dir     = .Auto,
+		with_ink     = true,
+	})
+	if !ok_en || len(en_layout.lines) != 1 || len(en_layout.glyphs) < 12 do return 20, 0, 0, 0
+	if en_layout.width <= 80.0 || en_layout.line_height <= 16.0 do return 21, 0, 0, 0
+	for g in en_layout.glyphs {
+		if g.rtl do return 22, 0, 0, 0
+		if g.gid == text.GLYPH_MISSING do return 23, 0, 0, 0
+		if g.x_advance <= 0.0 do return 24, 0, 0, 0
+	}
+
+	// 4. Shape French accented text (UTF-8 multi-byte clusters, no .notdef).
+	fr_text :: "Café, naïve, déjà vu — cœur & façade (Élève)"
+	fr_runs, ok_fr_sr := text.scripts(arena, fr_text)
+	if !ok_fr_sr || len(fr_runs) == 0 do return 25, 0, 0, 0
+	if fr_runs[0].tag[0] != 'L' || fr_runs[0].tag[1] != 'a' || fr_runs[0].tag[2] != 't' || fr_runs[0].tag[3] != 'n' {
+		return 26, 0, 0, 0
+	}
+	fr_layout, ok_fr := text.layout_paragraph(arena, &db, fr_text, text.Layout_Options{
+		primary_face = roboto_idx,
+		size_px      = 20.0,
+		base_dir     = .LTR,
+	})
+	if !ok_fr || len(fr_layout.lines) != 1 || len(fr_layout.glyphs) < 30 do return 27, 0, 0, 0
+	for g in fr_layout.glyphs {
+		if g.gid == text.GLYPH_MISSING do return 28, 0, 0, 0
+		if int(g.cluster) >= len(fr_text) do return 29, 0, 0, 0
+	}
+
+	// 5. Shape Arabic RTL text with automatic font fallback + bidi level check.
+	ar_text :: "مرحبا بالعالم"
+	ar_levels, ok_ar_bi := text.bidi_levels(arena, ar_text, .Auto)
+	if !ok_ar_bi || len(ar_levels) != len(ar_text) do return 30, 0, 0, 0
+	if (ar_levels[0] & 1) == 0 do return 31, 0, 0, 0 // must resolve to RTL (odd level)
+
+	ar_sruns, ok_ar_sr := text.scripts(arena, ar_text)
+	if !ok_ar_sr || len(ar_sruns) == 0 do return 32, 0, 0, 0
+	if ar_sruns[0].tag[0] != 'A' || ar_sruns[0].tag[1] != 'r' || ar_sruns[0].tag[2] != 'a' || ar_sruns[0].tag[3] != 'b' {
+		return 33, 0, 0, 0
+	}
+
+	ar_layout, ok_ar := text.layout_paragraph(arena, &db, ar_text, text.Layout_Options{
+		primary_face = roboto_idx, // Roboto has no Arabic -> forces fallback to ar_idx!
+		size_px      = 24.0,
+		base_dir     = .Auto,
+	})
+	if !ok_ar || len(ar_layout.lines) != 1 || len(ar_layout.glyphs) < 6 do return 34, 0, 0, 0
+	if !ar_layout.lines[0].base_rtl || ar_layout.width <= 40.0 do return 35, 0, 0, 0
+	// Visual RTL glyphs run left-to-right with descending logical cluster offsets.
+	first_cluster := ar_layout.glyphs[0].cluster
+	last_cluster := ar_layout.glyphs[len(ar_layout.glyphs) - 1].cluster
+	if first_cluster <= last_cluster do return 36, 0, 0, 0
+	used_fallback := false
+	for g in ar_layout.glyphs {
+		if !g.rtl || g.gid == text.GLYPH_MISSING do return 37, 0, 0, 0
+		if g.face_idx != roboto_idx do used_fallback = true
+	}
+	if !used_fallback do return 38, 0, 0, 0
+	arabic_glyphs = len(ar_layout.glyphs)
+
+	// Mixed bidi paragraph (English + Arabic + English).
+	mixed_text :: "Hello مرحبا world"
+	mix_layout, ok_mix := text.layout_paragraph(arena, &db, mixed_text, text.Layout_Options{
+		primary_face = roboto_idx,
+		size_px      = 20.0,
+		base_dir     = .Auto,
+	})
+	if !ok_mix || len(mix_layout.lines) != 1 do return 39, 0, 0, 0
+	seen_ltr := false
+	seen_rtl := false
+	for g in mix_layout.glyphs {
+		if g.rtl {
+			seen_rtl = true
+		} else {
+			seen_ltr = true
+		}
+	}
+	if !seen_ltr || !seen_rtl do return 40, 0, 0, 0
+
+	// 6. Multiline wrapping (mandatory '\n' + ICU4X UAX #14 soft breaks + Thai LSTM breaks).
+	br_basic, ok_br := text.line_breaks(arena, "hello world\nnext")
+	if !ok_br || len(br_basic) != 2 do return 41, 0, 0, 0
+	if br_basic[0].offset != 6 || br_basic[0].mandatory do return 42, 0, 0, 0
+	if br_basic[1].offset != 12 || !br_basic[1].mandatory do return 43, 0, 0, 0
+
+	br_thai, ok_thai := text.line_breaks(arena, "ภาษาไทยทดสอบ")
+	if !ok_thai || len(br_thai) < 2 do return 44, 0, 0, 0
+
+	wrap_text :: "The quick brown fox jumps over the lazy dog.\nDeuxième ligne avec beaucoup de mots pour tester le retour automatique à la ligne."
+	wrap_layout, ok_wrap := text.layout_paragraph(arena, &db, wrap_text, text.Layout_Options{
+		primary_face = roboto_idx,
+		size_px      = 16.0,
+		max_width    = 160.0,
+		base_dir     = .LTR,
+	})
+	if !ok_wrap || len(wrap_layout.lines) < 4 do return 45, 0, 0, 0
+	for i in 1 ..< len(wrap_layout.lines) {
+		if wrap_layout.lines[i].baseline_y <= wrap_layout.lines[i - 1].baseline_y do return 46, 0, 0, 0
+	}
+	wrapped_lines = len(wrap_layout.lines)
+
+	// 7. Glyph rasterization: unhinted + hinted on Latin ('A'), French ('é'), and shaped Arabic glyph.
+	gid_A := text.face_glyph_id(rob_face, 'A')
+	bmp_A, ok_rA := text.rasterize_glyph(arena, rob_face, gid_A, 32.0, false)
+	if !ok_rA || bmp_A.width <= 4 || bmp_A.height <= 8 || bmp_A.advance <= 0.0 do return 47, 0, 0, 0
+	if len(bmp_A.pixels) != bmp_A.width * bmp_A.height do return 48, 0, 0, 0
+
+	nz_A := 0
+	max_A: u8 = 0
+	for p in bmp_A.pixels {
+		if p > 0 do nz_A += 1
+		if p > max_A do max_A = p
+	}
+	if nz_A < 40 || max_A < 200 do return 49, 0, 0, 0
+
+	// Auto-hinted rasterization on accented 'é' (U+00E9).
+	gid_e_acute := text.face_glyph_id(rob_face, 0x00E9)
+	bmp_e, ok_re := text.rasterize_glyph(arena, rob_face, gid_e_acute, 24.0, true)
+	if !ok_re || bmp_e.width <= 3 || bmp_e.height <= 6 do return 50, 0, 0, 0
+	nz_e := 0
+	for p in bmp_e.pixels {
+		if p > 0 do nz_e += 1
+	}
+	if nz_e < 20 do return 51, 0, 0, 0
+
+	// Rasterize a shaped Arabic glyph from the fallback face.
+	ar_first := ar_layout.glyphs[0]
+	bmp_ar, ok_rar := text.rasterize_glyph(arena, text.db_face(&db, ar_first.face_idx), ar_first.gid, 28.0, false)
+	if !ok_rar || bmp_ar.width <= 2 || bmp_ar.height <= 2 do return 52, 0, 0, 0
+	nz_ar := 0
+	for p in bmp_ar.pixels {
+		if p > 0 do nz_ar += 1
+	}
+	if nz_ar < 10 do return 53, 0, 0, 0
+
+	// Space glyph has zero bitmap dimensions and positive advance.
+	gid_sp := text.face_glyph_id(rob_face, ' ')
+	bmp_sp, ok_rsp := text.rasterize_glyph(arena, rob_face, gid_sp, 24.0, false)
+	if !ok_rsp || bmp_sp.width != 0 || bmp_sp.height != 0 || bmp_sp.advance <= 0.0 do return 54, 0, 0, 0
+
+	glyph_pixels_nonzero = nz_A + nz_e + nz_ar
+	return 0, glyph_pixels_nonzero, arabic_glyphs, wrapped_lines
+}
+
+test_a11y_full :: proc(arena: ^memory.Arena) -> int {
+	if a11y.abi() != a11y.ABI_VERSION do return 60
+
+	wake_state := Wake_State{}
+	ad, ok_ad := a11y.adapter_new(nil, true, on_a11y_wake, &wake_state)
+	if !ok_ad || ad == nil do return 61
+	defer a11y.adapter_free(ad)
+
+	if a11y.adapter_state(ad) != .Off do return 62
+
+	// 1. Build a rich valid accessibility tree (Window -> Button, Text_Input + Text_Run, Slider, Check_Box).
+	b := a11y.builder_make(arena)
+	a11y.builder_set_tree(&b, 1, 2, true)
+
+	_, ok1 := a11y.builder_node(&b, 1, .Window)
+	if !ok1 do return 63
+	if !a11y.builder_bounds(&b, 0.0, 0.0, 1280.0, 720.0) do return 64
+	root_children := [4]a11y.Node_Id{2, 3, 4, 5}
+	if !a11y.builder_children(&b, root_children[:]) do return 65
+	if !a11y.builder_str(&b, .Label, "Formula Showcase") do return 66
+
+	// Button node (id=2).
+	btn_actions := a11y.Action_Set{.Click, .Focus}
+	_, ok2 := a11y.builder_node(&b, 2, .Button, {}, btn_actions)
+	if !ok2 do return 67
+	if !a11y.builder_bounds(&b, 16.0, 16.0, 140.0, 48.0) do return 68
+	if !a11y.builder_str(&b, .Label, "Save") do return 69
+	if !a11y.builder_str(&b, .Description, "Save active file") do return 70
+	if !a11y.builder_str(&b, .Keyboard_Shortcut, "Ctrl+S") do return 71
+
+	// Text_Input node (id=3) containing Text_Run (id=6).
+	inp_actions := a11y.Action_Set{.Focus, .Set_Value, .Set_Text_Selection}
+	_, ok3 := a11y.builder_node(&b, 3, .Text_Input, {}, inp_actions)
+	if !ok3 do return 72
+	if !a11y.builder_bounds(&b, 16.0, 64.0, 320.0, 96.0) do return 73
+	inp_children := [1]a11y.Node_Id{6}
+	if !a11y.builder_children(&b, inp_children[:]) do return 74
+	if !a11y.builder_str(&b, .Placeholder, "Enter title") do return 75
+	if !a11y.builder_selection(&b, 6, 0, 6, 5) do return 76
+
+	// Text_Run child (id=6).
+	_, ok6 := a11y.builder_node(&b, 6, .Text_Run)
+	if !ok6 do return 77
+	if !a11y.builder_bounds(&b, 20.0, 68.0, 100.0, 92.0) do return 78
+	if !a11y.builder_str(&b, .Value, "Hello", true) do return 79
+	char_lens := [5]u8{1, 1, 1, 1, 1}
+	char_pos := [5]f32{0.0, 8.0, 16.0, 24.0, 32.0}
+	char_w := [5]f32{8.0, 8.0, 8.0, 8.0, 8.0}
+	words := [1]u8{0}
+	if !a11y.builder_bytes(&b, .Character_Lengths, char_lens[:]) do return 80
+	if !a11y.builder_floats(&b, .Character_Positions, char_pos[:]) do return 81
+	if !a11y.builder_floats(&b, .Character_Widths, char_w[:]) do return 82
+	if !a11y.builder_bytes(&b, .Word_Starts, words[:]) do return 83
+	if !a11y.builder_text_direction(&b, .Left_To_Right) do return 84
+
+	// Slider node (id=4).
+	slider_actions := a11y.Action_Set{.Increment, .Decrement, .Set_Value}
+	_, ok4 := a11y.builder_node(&b, 4, .Slider, {}, slider_actions)
+	if !ok4 do return 85
+	if !a11y.builder_bounds(&b, 16.0, 112.0, 240.0, 136.0) do return 86
+	if !a11y.builder_str(&b, .Label, "Opacity") do return 87
+	if !a11y.builder_num(&b, .Numeric_Value, 0.75) do return 88
+	if !a11y.builder_num(&b, .Min_Numeric_Value, 0.0) do return 89
+	if !a11y.builder_num(&b, .Max_Numeric_Value, 1.0) do return 90
+	if !a11y.builder_num(&b, .Numeric_Value_Step, 0.05) do return 91
+	if !a11y.builder_orientation(&b, .Horizontal) do return 92
+
+	// Check_Box node (id=5).
+	_, ok5 := a11y.builder_node(&b, 5, .Check_Box, {.Live_Atomic}, {.Click})
+	if !ok5 do return 93
+	if !a11y.builder_bounds(&b, 16.0, 152.0, 180.0, 176.0) do return 94
+	if !a11y.builder_str(&b, .Label, "Dark Theme") do return 95
+	if !a11y.builder_toggled(&b, .True) do return 96
+	if !a11y.builder_live(&b, .Polite) do return 97
+	if !a11y.builder_expanded(&b, false) do return 98
+	if !a11y.builder_selected(&b, true) do return 99
+	if !a11y.builder_color(&b, .Foreground_Color, 0xE0, 0xE4, 0xF0, 0xFF) do return 100
+	if !a11y.builder_transform(&b, [6]f32{1.0, 0.0, 0.0, 1.0, 0.0, 0.0}) do return 101
+
+	res_valid := a11y.adapter_send(ad, &b, "gui_toolkit", "0.1.0")
+	// On Linux, AccessKit mirror validation succeeds and returns .Inactive; on Windows .Applied or .Inactive.
+	if res_valid == .Invalid || res_valid == .Failed do return 102
+
+	// 2. Verify Rust Mirror::check catches broken trees and returns .Invalid without crashing.
+	// 2a. Missing child (child 999 does not exist).
+	a11y.builder_clear(&b)
+	a11y.builder_set_tree(&b, 1, 1, true)
+	_, _ = a11y.builder_node(&b, 1, .Window)
+	missing_ch := [1]a11y.Node_Id{999}
+	_ = a11y.builder_children(&b, missing_ch[:])
+	if a11y.adapter_send(ad, &b) != .Invalid do return 103
+
+	// 2b. Unreachable orphan node (node 7 not referenced by root 1).
+	a11y.builder_clear(&b)
+	a11y.builder_set_tree(&b, 1, 1, true)
+	_, _ = a11y.builder_node(&b, 1, .Window)
+	_, _ = a11y.builder_node(&b, 7, .Button)
+	if a11y.adapter_send(ad, &b) != .Invalid do return 104
+
+	// 2c. Focus pointing to a non-existent node.
+	a11y.builder_clear(&b)
+	a11y.builder_set_tree(&b, 1, 404, true)
+	_, _ = a11y.builder_node(&b, 1, .Window)
+	if a11y.adapter_send(ad, &b) != .Invalid do return 105
+
+	// 2d. Duplicate child ID.
+	a11y.builder_clear(&b)
+	a11y.builder_set_tree(&b, 1, 2, true)
+	_, _ = a11y.builder_node(&b, 1, .Window)
+	dup_ch := [2]a11y.Node_Id{2, 2}
+	_ = a11y.builder_children(&b, dup_ch[:])
+	_, _ = a11y.builder_node(&b, 2, .Button)
+	if a11y.adapter_send(ad, &b) != .Invalid do return 106
+
+	// 3. Exercise window focus, WM_GETOBJECT, and action drain callback cleanly.
+	a11y.adapter_window_focus(ad, false)
+	a11y.adapter_window_focus(ad, true)
+	_, handled := a11y.adapter_wm_getobject(ad, 0, 0)
+	if handled do return 107
+
+	_, has_req := a11y.take_request(ad)
+	if has_req do return 108
+	drained := a11y.drain_requests(ad, on_a11y_action, &wake_state)
+	if drained != 0 || wake_state.actions != 0 do return 109
+
+	return 0
+}
+
+main :: proc() -> int {
+	backing, ok := os.memory_allocate(16 * 1024 * 1024)
+	if !ok do return 1
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	t0 := os.monotonic_nanoseconds()
+	rc_text, nz_px, ar_glyphs, w_lines := test_text_full(&arena)
+	if rc_text != 0 {
+		fargs := [1]format.Value{format.value(rc_text)}
+		if line, fok := format.format_arena(&arena, "text_a11y_ffi: test_text_full failed (rc={0})\n", fargs[:]); fok {
+			_ = os.write_standard_error(line)
+		}
+		return rc_text
+	}
+	t1 := os.monotonic_nanoseconds()
+
+	rc_a11y := test_a11y_full(&arena)
+	if rc_a11y != 0 {
+		fargs := [1]format.Value{format.value(rc_a11y)}
+		if line, fok := format.format_arena(&arena, "text_a11y_ffi: test_a11y_full failed (rc={0})\n", fargs[:]); fok {
+			_ = os.write_standard_error(line)
+		}
+		return rc_a11y
+	}
+	t2 := os.monotonic_nanoseconds()
+
+	fargs := [5]format.Value{
+		format.value(f64(t1 - t0) / 1_000_000.0),
+		format.value(f64(t2 - t1) / 1_000_000.0),
+		format.value(nz_px),
+		format.value(ar_glyphs),
+		format.value(w_lines),
+	}
+	if line, fok := format.format_arena(&arena, "text_a11y_ffi PASS: text={0:.2f}ms a11y={1:.2f}ms (raster_nonzero_px={2}, arabic_rtl_glyphs={3}, wrapped_lines={4})\n", fargs[:]); fok {
+		_ = os.write_standard_output(line)
+	}
+	return 0
+}
