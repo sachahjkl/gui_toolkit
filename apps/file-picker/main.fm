@@ -1,0 +1,658 @@
+module gt_file_picker
+
+// gt-file-picker: standalone file picker in pure Formula (`gt:host`, `gt:ui`,
+// `gt:file_browser`, `gt:dbus`, `gt:fsx`, `gt:platform`, `gt:base`).
+//
+//   gt-file-picker open [--multiple] [options]   choose file(s) to open
+//   gt-file-picker save [--name NAME] [options]  choose a path to save
+//   gt-file-picker folder [options]              choose a folder
+//   gt-file-picker --json < request.json         JSON request on stdin, JSON answer on stdout
+//   gt-file-picker --portal                      serve XDG portal FileChooser (Linux)
+//   gt-file-picker --headless-test               run headless self-test and exit 0
+
+import "base:target"
+import "formula:format"
+import "formula:json"
+import "formula:linux"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "formula:windows"
+import "gt:base"
+import "gt:file_browser"
+import "gt:fsx"
+import "gt:host"
+import "gt:platform"
+import "gt:tasks"
+import "gt:ui"
+
+WINDOW_WIDTH  :: f32(1000.0)
+WINDOW_HEIGHT :: f32(640.0)
+MAX_FILTERS   :: 16
+MAX_SELECTED  :: 64
+FB_ARENA_SIZE :: 512 * 1024
+
+USAGE_TEXT :: `gt-file-picker <open|save|folder> [options]
+gt-file-picker --json < request.json
+gt-file-picker --portal
+gt-file-picker --headless-test
+
+Options:
+  --title TEXT            window title
+  --folder PATH           initial folder
+  --filter NAME:PATTERNS  file filter (e.g. "Images:*.png;*.jpg")
+  --all-files             include an "All files" filter
+  --multiple              allow selecting multiple files (open)
+  --name NAME             suggested file name (save)
+  --accept WORD           accept button label
+  --remember ID           remember last folder under ID
+  --theme NAME[:MODE]     theme preset (Dark, Light, Ember, Paper)
+  --json                  read/write JSON
+  --headless-test         run headless rendering test and exit 0
+  --frames=N              render N headless frames and print timing
+  --help, -h              print this help
+`
+
+Exit_Code :: enum u8 {
+	Chosen    = 0,
+	Cancelled = 1,
+	Error     = 2,
+}
+
+Run_Mode :: enum u8 {
+	Help          = 0,
+	Portal        = 1,
+	Pick          = 2,
+	Headless_Test = 3,
+	Headless_Run  = 4,
+}
+
+Pick_Kind :: enum u8 {
+	Open   = 0,
+	Save   = 1,
+	Folder = 2,
+}
+
+Answer_Status :: enum u8 {
+	Chosen    = 0,
+	Cancelled = 1,
+	Failed    = 2,
+}
+
+Filter_Spec :: struct {
+	name:     string,
+	patterns: string,
+}
+
+Pick_Request :: struct {
+	kind:       Pick_Kind,
+	title:      string,
+	folder:     string,
+	name:       string,
+	accept:     string,
+	remember:   string,
+	multiple:   bool,
+	all_files:  bool,
+	filters:    [MAX_FILTERS]Filter_Spec,
+	filter_n:   int,
+	filter_idx: int,
+}
+
+Command :: struct {
+	mode:          Run_Mode,
+	frames:        int,
+	json_mode:     bool,
+	read_stdin:    bool,
+	theme_text:    string,
+	request:       Pick_Request,
+}
+
+Picker_App :: struct {
+	shared:        host.Shared,
+	main:          host.Host,
+	request:       Pick_Request,
+	fb:            file_browser.File_Browser,
+	fb_backing:    [FB_ARENA_SIZE]u8,
+	save_name:     ui.Line_Edit,
+	preset:        ui.Theme_Preset,
+	headless:      bool,
+
+	done:          bool,
+	status:        Answer_Status,
+	chosen_buf:    [1024]u8,
+	chosen_len:    int,
+	arg_buf:       [262144]u8,
+}
+
+@(private)
+parse_theme_preset :: proc "contextless" (text: string) -> (preset: ui.Theme_Preset, ok: bool) {
+	if len(text) == 0 do return .Ember, true
+	name := text
+	colon := strings.index_byte(text, ':')
+	if colon >= 0 {
+		mode := text[colon + 1:]
+		name = text[:colon]
+		if !strings.ascii_equal_fold(mode, "dark") &&
+			!strings.ascii_equal_fold(mode, "light") &&
+			!strings.ascii_equal_fold(mode, "system") {
+			return .Ember, false
+		}
+		if strings.ascii_equal_fold(mode, "light") && strings.ascii_equal_fold(name, "Ember") {
+			return .Paper, true
+		}
+	}
+	if strings.ascii_equal_fold(name, "Dark") || strings.ascii_equal_fold(name, "Midnight") do return .Dark, true
+	if strings.ascii_equal_fold(name, "Light") do return .Light, true
+	if strings.ascii_equal_fold(name, "Ember") do return .Ember, true
+	if strings.ascii_equal_fold(name, "Paper") do return .Paper, true
+	return .Ember, false
+}
+
+@(private)
+parse_args :: proc(arena: ^memory.Arena, args: []string) -> (cmd: Command, why: string) {
+	cmd = Command{
+		mode   = .Pick,
+		frames = 0,
+		request = Pick_Request{kind = .Open},
+	}
+	if env_val, found := os.environment_get(arena, "GT_HEADLESS"); found && env_val == "1" {
+		cmd.mode = .Headless_Test
+		cmd.frames = 4
+	}
+	has_kind := false
+	i := 1
+	for i < len(args) {
+		a := args[i]
+		if a == "--help" || a == "-h" {
+			cmd.mode = .Help
+			return cmd, ""
+		} else if a == "--portal" {
+			cmd.mode = .Portal
+			return cmd, ""
+		} else if a == "--headless-test" {
+			cmd.mode = .Headless_Test
+			cmd.frames = 4
+		} else if strings.has_prefix(a, "--frames=") {
+			if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+				cmd.mode = .Headless_Run
+				cmd.frames = int(parsed)
+			} else {
+				return cmd, "--frames expects a positive integer"
+			}
+		} else if a == "--json" {
+			cmd.json_mode = true
+		} else if a == "--multiple" {
+			cmd.request.multiple = true
+		} else if a == "--all-files" {
+			cmd.request.all_files = true
+		} else if a == "--title" && i + 1 < len(args) {
+			i += 1
+			cmd.request.title = args[i]
+		} else if a == "--folder" && i + 1 < len(args) {
+			i += 1
+			cmd.request.folder = args[i]
+		} else if a == "--name" && i + 1 < len(args) {
+			i += 1
+			cmd.request.name = args[i]
+		} else if a == "--accept" && i + 1 < len(args) {
+			i += 1
+			cmd.request.accept = args[i]
+		} else if a == "--remember" && i + 1 < len(args) {
+			i += 1
+			cmd.request.remember = args[i]
+		} else if a == "--theme" && i + 1 < len(args) {
+			i += 1
+			cmd.theme_text = args[i]
+		} else if a == "--filter" && i + 1 < len(args) {
+			i += 1
+			spec := args[i]
+			if cmd.request.filter_n < MAX_FILTERS {
+				colon := strings.index_byte(spec, ':')
+				if colon > 0 {
+					cmd.request.filters[cmd.request.filter_n] = Filter_Spec{
+						name     = spec[:colon],
+						patterns = spec[colon + 1:],
+					}
+				} else {
+					cmd.request.filters[cmd.request.filter_n] = Filter_Spec{
+						name     = spec,
+						patterns = spec,
+					}
+				}
+				cmd.request.filter_n += 1
+			}
+		} else if !has_kind && a == "open" {
+			cmd.request.kind = .Open
+			has_kind = true
+		} else if !has_kind && a == "save" {
+			cmd.request.kind = .Save
+			has_kind = true
+		} else if !has_kind && a == "folder" {
+			cmd.request.kind = .Folder
+			has_kind = true
+		} else {
+			return cmd, "unknown or incomplete argument"
+		}
+		i += 1
+	}
+	if cmd.mode == .Pick && !has_kind {
+		if cmd.json_mode {
+			cmd.read_stdin = true
+		} else {
+			cmd.mode = .Help
+		}
+	}
+	return cmd, ""
+}
+
+@(private)
+read_stdin_all :: proc(arena: ^memory.Arena) -> (text: string, ok: bool) {
+	b := strings.builder_make(arena)
+	chunk: [4096]u8
+	when target.OS == .Linux {
+		for {
+			n := linux.read_bytes(0, chunk[:])
+			if n == 0 do break
+			if n < 0 {
+				if n == -4 do continue
+				return "", false
+			}
+			for k in 0 ..< int(n) {
+				if !strings.builder_append_byte(&b, chunk[k]) do return "", false
+			}
+		}
+		return strings.builder_to_string(&b), true
+	} else when target.OS == .Windows {
+		handle := windows.standard_handle(windows.STD_INPUT_HANDLE)
+		for {
+			count, read_ok := windows.read_bytes(handle, chunk[:])
+			if !read_ok || count == 0 do break
+			for k in 0 ..< int(count) {
+				if !strings.builder_append_byte(&b, chunk[k]) do return "", false
+			}
+		}
+		return strings.builder_to_string(&b), true
+	} else {
+		return "", false
+	}
+}
+
+@(private)
+parse_request_json :: proc(arena: ^memory.Arena, text: string) -> (req: Pick_Request, why: string) {
+	tape, err := json.tape_parse(arena, text)
+	if err.kind != .None do return req, "request JSON is not valid"
+	root := json.tape_root(&tape)
+	if json.tape_kind(&tape, root) != .Object do return req, "request JSON must be an object"
+
+	kind_idx, has_kind := json.tape_object_get(&tape, root, "kind")
+	if !has_kind do return req, "request JSON is missing \"kind\""
+	kind_s, is_ks := json.tape_string(&tape, kind_idx)
+	if !is_ks do return req, "\"kind\" must be a string"
+	if kind_s == "open" {
+		req.kind = .Open
+	} else if kind_s == "save" {
+		req.kind = .Save
+	} else if kind_s == "folder" {
+		req.kind = .Folder
+	} else {
+		return req, "\"kind\" must be \"open\", \"save\", or \"folder\""
+	}
+
+	if idx, ok := json.tape_object_get(&tape, root, "title"); ok {
+		if s, is_s := json.tape_string(&tape, idx); is_s do req.title = s
+	}
+	if idx, ok := json.tape_object_get(&tape, root, "folder"); ok {
+		if s, is_s := json.tape_string(&tape, idx); is_s do req.folder = s
+	}
+	if idx, ok := json.tape_object_get(&tape, root, "name"); ok {
+		if s, is_s := json.tape_string(&tape, idx); is_s do req.name = s
+	}
+	if idx, ok := json.tape_object_get(&tape, root, "accept"); ok {
+		if s, is_s := json.tape_string(&tape, idx); is_s do req.accept = s
+	}
+	if idx, ok := json.tape_object_get(&tape, root, "multiple"); ok {
+		if b, is_b := json.tape_bool(&tape, idx); is_b do req.multiple = b
+	}
+	if idx, ok := json.tape_object_get(&tape, root, "all_files"); ok {
+		if b, is_b := json.tape_bool(&tape, idx); is_b do req.all_files = b
+	}
+	return req, ""
+}
+
+@(private)
+write_answer_json :: proc(arena: ^memory.Arena, status: Answer_Status, chosen: string, err_msg: string) {
+	b := strings.builder_make(arena)
+	w := json.writer_make(&b)
+	_ = json.write_object_begin(&w)
+	status_txt := "chosen" if status == .Chosen else ("cancelled" if status == .Cancelled else "failed")
+	_ = json.write_key(&w, "status")
+	_ = json.write_string(&w, status_txt)
+	_ = json.write_key(&w, "paths")
+	_ = json.write_array_begin(&w)
+	if status == .Chosen && len(chosen) > 0 {
+		_ = json.write_string(&w, chosen)
+	}
+	_ = json.write_array_end(&w)
+	if len(err_msg) > 0 {
+		_ = json.write_key(&w, "error")
+		_ = json.write_string(&w, err_msg)
+	}
+	_ = json.write_object_end(&w)
+	_ = strings.builder_append_byte(&b, '\n')
+	_ = os.write_standard_output(strings.builder_to_string(&b))
+}
+
+@(private)
+answer_error :: proc(arena: ^memory.Arena, json_mode: bool, why: string) -> int {
+	if json_mode {
+		write_answer_json(arena, .Failed, "", why)
+	} else {
+		_ = os.write_standard_error("gt-file-picker: ")
+		_ = os.write_standard_error(why)
+		_ = os.write_standard_error("\n")
+	}
+	return int(Exit_Code.Error)
+}
+
+@(private)
+set_chosen :: proc "contextless" (app: ^Picker_App, chosen: string) {
+	n := len(chosen)
+	if n > len(app.chosen_buf) do n = len(app.chosen_buf)
+	if n > 0 do _ = memory.bytes_copy(app.chosen_buf[:n], (transmute([]u8)chosen)[:n])
+	app.chosen_len = n
+	app.status = .Chosen
+	app.done = true
+}
+
+@(private)
+default_title :: proc "contextless" (req: Pick_Request) -> string {
+	if len(req.title) > 0 do return req.title
+	switch req.kind {
+	case .Open:   return "Open files" if req.multiple else "Open a file"
+	case .Save:   return "Save as"
+	case .Folder: return "Choose a folder"
+	}
+	return "Choose a file"
+}
+
+@(private)
+default_accept :: proc "contextless" (req: Pick_Request) -> string {
+	if len(req.accept) > 0 do return req.accept
+	switch req.kind {
+	case .Open:   return "Open"
+	case .Save:   return "Save"
+	case .Folder: return "Choose folder"
+	}
+	return "Open"
+}
+
+build_ui :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^Picker_App)(h.user)
+	s := h.state
+	if app == nil || s == nil do return
+
+	// Non-blocking poll of async directory listing worker.
+	if app.shared.pool != nil {
+		if file_browser.poll(&app.fb, app.shared.pool) {
+			s.want_redraw = true
+		}
+	}
+
+	// Escape cancels the picker.
+	for i in 0 ..< s.key_count {
+		ev := s.key_events[i]
+		if ev.kind == .Key_Down && ev.key == .Escape {
+			app.status = .Cancelled
+			app.done = true
+		}
+	}
+
+	em := ui.font_size(s)
+	ui.next(s, ui.Layout_Hint{width = ui.fill(), height = ui.fill()})
+	if ui.column_begin(s, 8.0) {
+		// Header bar: title + mode pill.
+		ui.next(s, ui.Layout_Hint{width = ui.fill()})
+		if ui.row_begin(s, 10.0) {
+			ui.spacer(s, ui.px(12.0))
+			_ = ui.label(s, default_title(app.request))
+			ui.spacer(s, ui.px(8.0))
+			if app.request.filter_n > 0 {
+				for fi in 0 ..< app.request.filter_n {
+					intent := ui.Button_Intent.Primary if app.request.filter_idx == fi else ui.Button_Intent.Secondary
+					if ui.button(s, app.request.filters[fi].name, app.request.filters[fi].name, intent).clicked {
+						app.request.filter_idx = fi
+					}
+				}
+			}
+			ui.row_end(s)
+		}
+
+		// Main non-blocking file browser view.
+		browser_h := size.y - (168.0 if app.request.kind == .Save else 124.0)
+		if browser_h < 120.0 do browser_h = 120.0
+		ui.next(s, ui.Layout_Hint{width = ui.fill()})
+		if ui.row_begin(s, 0.0) {
+			ui.spacer(s, ui.px(12.0))
+			ui.next(s, ui.Layout_Hint{width = ui.px(size.x - 24.0)})
+			if ui.column_begin(s, 6.0) {
+				fb_res := file_browser.draw(s, "picker", &app.fb, app.shared.pool, browser_h)
+				if len(fb_res.opened_file) > 0 && app.request.kind == .Open {
+					set_chosen(app, fb_res.opened_file)
+				}
+				if app.request.kind == .Save && fb_res.selected_idx >= 0 && fb_res.selected_idx < len(app.fb.entries) {
+					ent := app.fb.entries[fb_res.selected_idx]
+					if !ent.is_directory && len(ui.line_edit_string(&app.save_name)) == 0 {
+						ui.line_edit_set(&app.save_name, ent.name)
+					}
+				}
+				ui.column_end(s)
+			}
+			ui.row_end(s)
+		}
+
+		// Save filename row.
+		if app.request.kind == .Save {
+			ui.next(s, ui.Layout_Hint{width = ui.fill()})
+			if ui.row_begin(s, 8.0) {
+				ui.spacer(s, ui.px(12.0))
+				_ = ui.label(s, "File name:")
+				ui.next(s, ui.Layout_Hint{width = ui.px(size.x - 160.0)})
+				sr := ui.line_edit(s, "###save_name", &app.save_name, "document.txt")
+				if sr.submitted {
+					confirm_selection(app)
+				}
+				ui.row_end(s)
+			}
+		}
+
+		// Bottom action bar.
+		ui.next(s, ui.Layout_Hint{width = ui.fill()})
+		if ui.row_begin(s, 10.0) {
+			ui.spacer(s, ui.px(12.0))
+			cur_dir := ui.line_edit_string(&app.fb.path_edit)
+			_ = ui.label(s, cur_dir if len(cur_dir) > 0 else ".", true)
+			ui.spacer(s, ui.px(em))
+			if ui.button(s, "cancel", "Cancel", .Secondary).clicked {
+				app.status = .Cancelled
+				app.done = true
+			}
+			if ui.button(s, "accept", default_accept(app.request), .Primary).clicked {
+				confirm_selection(app)
+			}
+			ui.row_end(s)
+		}
+
+		ui.column_end(s)
+	}
+}
+
+@(private)
+confirm_selection :: proc(app: ^Picker_App) {
+	if app == nil do return
+	cur_dir := ui.line_edit_string(&app.fb.path_edit)
+	if app.request.kind == .Folder {
+		if app.fb.selected_index >= 0 && app.fb.selected_index < len(app.fb.entries) {
+			ent := app.fb.entries[app.fb.selected_index]
+			if ent.is_directory {
+				set_chosen(app, ent.full_path)
+				return
+			}
+		}
+		if len(cur_dir) > 0 do set_chosen(app, cur_dir)
+		return
+	}
+	if app.request.kind == .Save {
+		name := strings.trim_space(ui.line_edit_string(&app.save_name))
+		if len(name) == 0 do return
+		jbuf: [1024]u8
+		ja := memory.arena_make(jbuf[:])
+		if joined, ok := path.join(&ja, cur_dir, name); ok {
+			set_chosen(app, joined)
+		} else {
+			set_chosen(app, name)
+		}
+		return
+	}
+	// Open mode.
+	if app.fb.selected_index >= 0 && app.fb.selected_index < len(app.fb.entries) {
+		ent := app.fb.entries[app.fb.selected_index]
+		if ent.is_directory {
+			_ = file_browser.navigate(&app.fb, app.shared.pool, ent.full_path)
+		} else {
+			set_chosen(app, ent.full_path)
+		}
+	}
+}
+
+@(private)
+resolve_initial_folder :: proc(arena: ^memory.Arena, requested: string) -> string {
+	if len(requested) > 0 && os.is_directory(requested) do return requested
+	if cwd, ok := os.current_working_directory(arena); ok && len(cwd) > 0 do return cwd
+	if home, ok := os.environment_get(arena, "HOME"); ok && len(home) > 0 do return home
+	return "."
+}
+
+main :: proc() -> int {
+	app_raw, alloc_ok := os.memory_allocate(size_of(Picker_App))
+	if !alloc_ok do return int(Exit_Code.Error)
+	defer _ = os.memory_free(app_raw)
+	app := (^Picker_App)(raw_data(app_raw))
+	app^ = Picker_App{}
+
+	arg_arena := memory.arena_make(app.arg_buf[:])
+	args, _ := os.command_line_arguments(&arg_arena)
+	cmd, why := parse_args(&arg_arena, args)
+	if len(why) > 0 {
+		return answer_error(&arg_arena, cmd.json_mode, why)
+	}
+
+	switch cmd.mode {
+	case .Help:
+		_ = os.write_standard_output(USAGE_TEXT)
+		return int(Exit_Code.Chosen)
+	case .Portal:
+		return portal_serve(&arg_arena)
+	case .Pick, .Headless_Test, .Headless_Run:
+	}
+
+	if cmd.read_stdin {
+		stdin_txt, ok_in := read_stdin_all(&arg_arena)
+		if !ok_in do return answer_error(&arg_arena, true, "cannot read request from stdin")
+		parsed_req, rwhy := parse_request_json(&arg_arena, stdin_txt)
+		if len(rwhy) > 0 do return answer_error(&arg_arena, true, rwhy)
+		cmd.request = parsed_req
+	}
+
+	preset, preset_ok := parse_theme_preset(cmd.theme_text)
+	if !preset_ok {
+		return answer_error(&arg_arena, cmd.json_mode, "unknown theme preset (use Dark, Light, Ember, or Paper)")
+	}
+
+	app.request = cmd.request
+	app.preset = preset
+	app.headless = cmd.mode == .Headless_Test || cmd.mode == .Headless_Run
+	if len(app.request.name) > 0 {
+		ui.line_edit_set(&app.save_name, app.request.name)
+	}
+
+	opts := host.Window_Options{
+		title    = default_title(app.request),
+		size     = base.vec2(WINDOW_WIDTH, WINDOW_HEIGHT),
+		headless = app.headless,
+		preset   = preset,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, build_ui, rawptr(app)) {
+		return answer_error(&arg_arena, cmd.json_mode, "cannot open picker window")
+	}
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	app.main.background = ui.theme_lookup(&app.shared.theme, "background")
+	platform.window_set_dark_title(&app.main.win, app.shared.theme.dark)
+
+	initial_dir := resolve_initial_folder(&arg_arena, app.request.folder)
+	file_browser.init(&app.fb, app.fb_backing[:], initial_dir, tasks.Channel(1))
+	if !app.headless && app.shared.pool != nil {
+		if tasks.pool_start(app.shared.pool, 1) {
+			app.shared.pool_started = true
+		}
+	}
+	_ = file_browser.navigate(&app.fb, app.shared.pool, initial_dir)
+	if app.headless && app.shared.pool != nil {
+		_ = tasks.pool_step_inline(app.shared.pool)
+	}
+
+	if app.headless {
+		frames := cmd.frames if cmd.frames > 0 else 4
+		t0 := os.monotonic_nanoseconds()
+		for _ in 0 ..< frames {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return int(Exit_Code.Error)
+		}
+		t1 := os.monotonic_nanoseconds()
+		if app.main.draw_list.count <= 0 || app.main.state.boxes_built <= 0 {
+			return int(Exit_Code.Error)
+		}
+		checksum := host.host_checksum(&app.main)
+		if checksum == 0 do return int(Exit_Code.Error)
+
+		us_per_frame := f64(t1 - t0) / (f64(frames) * 1000.0)
+		out_buf: [256]u8
+		oa := memory.arena_make(out_buf[:])
+		fargs := [6]format.Value{
+			format.value(frames),
+			format.value(len(app.fb.entries)),
+			format.value(app.main.state.boxes_built),
+			format.value(app.main.draw_list.count),
+			format.value(us_per_frame),
+			format.value(checksum),
+		}
+		if line, ok := format.format_arena(&oa, "gt-file-picker: {0} frames, {1} entries, {2} boxes, {3} cmds, {4:.1f} us/frame, checksum=0x{5:016x}\n", fargs[:]); ok {
+			_ = os.write_standard_output(line)
+		}
+		return int(Exit_Code.Chosen)
+	}
+
+	platform.window_show(&app.main.win)
+	hosts := [1]^host.Host{&app.main}
+	for !app.done && !platform.window_is_closed(&app.main.win) {
+		host.hosts_wait(hosts[:], 16)
+		_ = host.host_frame(&app.main)
+	}
+	if !app.done {
+		app.status = .Cancelled
+	}
+
+	chosen := transmute(string)(app.chosen_buf[:app.chosen_len])
+	if cmd.json_mode {
+		write_answer_json(&arg_arena, app.status, chosen, "")
+	} else if app.status == .Chosen && len(chosen) > 0 {
+		_ = os.write_standard_output(chosen)
+		_ = os.write_standard_output("\n")
+	}
+
+	if app.status == .Chosen do return int(Exit_Code.Chosen)
+	if app.status == .Cancelled do return int(Exit_Code.Cancelled)
+	return int(Exit_Code.Error)
+}

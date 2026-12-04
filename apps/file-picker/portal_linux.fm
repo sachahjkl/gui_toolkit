@@ -1,0 +1,235 @@
+module gt_file_picker
+
+// Linux XDG Desktop Portal FileChooser backend (`--portal`) built directly on
+// `gt:dbus` and `formula:linux` syscalls (zero libdbus, zero libc).
+
+import "formula:linux"
+import "formula:memory"
+import "formula:os"
+import "gt:dbus"
+
+PORTAL_BUS_NAME   :: "org.freedesktop.impl.portal.desktop.gtfilepicker"
+PORTAL_IFACE      :: "org.freedesktop.impl.portal.FileChooser"
+PORTAL_INTROSPECT :: "org.freedesktop.DBus.Introspectable"
+PORTAL_PEER       :: "org.freedesktop.DBus.Peer"
+PORTAL_OBJ_PATH   :: "/org/freedesktop/portal/desktop"
+
+PORTAL_XML :: `<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.freedesktop.impl.portal.FileChooser">
+    <method name="OpenFile">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="SaveFile">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+  </interface>
+</node>
+`
+
+@(private)
+PORTAL_MSG_NOSIGNAL :: i32(0x4000)
+
+@(private)
+portal_send_all :: proc "contextless" (fd: i32, data: []u8) -> bool {
+	off := 0
+	for off < len(data) {
+		n := linux.socket_send_to(fd, data[off:], PORTAL_MSG_NOSIGNAL, nil, 0)
+		if n > 0 {
+			off += int(n)
+			continue
+		}
+		if n == -4 do continue // EINTR
+		if n == -11 { // EAGAIN
+			pfd := [1]linux.Poll_Descriptor{{descriptor = fd, events = linux.POLLOUT}}
+			if linux.poll_wait(pfd[:], 2000) > 0 do continue
+		}
+		return false
+	}
+	return true
+}
+
+@(private)
+portal_send_reply :: proc(fd: i32, serial: ^u32, arena: ^memory.Arena, req: ^dbus.Message, sig: string, body: []u8) -> bool {
+	serial^ += 1
+	wire := dbus.build_message(arena, dbus.Message{
+		type         = .Method_Return,
+		serial       = dbus.Serial(serial^),
+		reply_serial = req.serial,
+		destination  = req.sender,
+		signature    = sig,
+		body_bytes   = body,
+	})
+	if len(wire) == 0 do return false
+	return portal_send_all(fd, wire)
+}
+
+@(private)
+portal_send_error :: proc(fd: i32, serial: ^u32, arena: ^memory.Arena, req: ^dbus.Message, err_name: string, text: string) -> bool {
+	serial^ += 1
+	w := dbus.writer_make(arena)
+	dbus.w_string(&w, text)
+	wire := dbus.build_message(arena, dbus.Message{
+		type         = .Error,
+		serial       = dbus.Serial(serial^),
+		reply_serial = req.serial,
+		destination  = req.sender,
+		error_name   = err_name,
+		signature    = "s",
+		body_bytes   = dbus.writer_bytes(&w),
+	})
+	if len(wire) == 0 do return false
+	return portal_send_all(fd, wire)
+}
+
+@(private)
+portal_handle_file_chooser :: proc(fd: i32, serial: ^u32, arena: ^memory.Arena, req: ^dbus.Message) {
+	// Parse standard FileChooser header arguments: (o handle, s app_id, s parent, s title, a{sv} options).
+	r := dbus.msg_reader(req)
+	_ = dbus.r_string(&r) // handle
+	_ = dbus.r_string(&r) // app_id
+	_ = dbus.r_string(&r) // parent_window
+	title := dbus.r_string(&r)
+
+	mode_arg := "save" if req.member == "SaveFile" else "open"
+	child_args: [4]string
+	argc := 0
+	child_args[argc] = mode_arg
+	argc += 1
+	if len(title) > 0 {
+		child_args[argc] = "--title"
+		argc += 1
+		child_args[argc] = title
+		argc += 1
+	}
+
+	res, ran := os.run_process_capture_with_options(arena, "/proc/self/exe", child_args[:argc], os.Process_Options{})
+	response_code := u32(1) // 1 = cancelled, 0 = success, 2 = other error
+	uri_path := ""
+	if ran && res.exit_code == 0 {
+		trimmed := trim_newline(transmute(string)res.stdout_bytes)
+		if len(trimmed) > 0 {
+			response_code = 0
+			uri_path = trimmed
+		}
+	} else if !ran {
+		response_code = 2
+	}
+
+	// Build `(ua{sv})` FileChooser reply body.
+	w := dbus.writer_make(arena)
+	dbus.w_u32(&w, response_code)
+	arr := dbus.w_array_begin(&w, 8)
+	if response_code == 0 && len(uri_path) > 0 {
+		dbus.w_align(&w, 8)
+		dbus.w_string(&w, "uris")
+		dbus.w_signature(&w, "as")
+		uarr := dbus.w_array_begin(&w, 4)
+		// Format file:// URI into arena.
+		uri_buf, ok_u := memory.arena_allocate_bytes(arena, len(uri_path) + 7, 1)
+		if ok_u {
+			_ = memory.bytes_copy(uri_buf[:7], transmute([]u8)string("file://"))
+			_ = memory.bytes_copy(uri_buf[7:], transmute([]u8)uri_path)
+			dbus.w_string(&w, transmute(string)uri_buf)
+		}
+		dbus.w_array_end(&w, uarr)
+	}
+	dbus.w_array_end(&w, arr)
+	_ = portal_send_reply(fd, serial, arena, req, "ua{sv}", dbus.writer_bytes(&w))
+}
+
+@(private)
+trim_newline :: proc "contextless" (s: string) -> string {
+	end := len(s)
+	for end > 0 && (s[end - 1] == '\n' || s[end - 1] == '\r') {
+		end -= 1
+	}
+	// Take first line when multiple lines exist.
+	for i in 0 ..< end {
+		if s[i] == '\n' || s[i] == '\r' do return s[:i]
+	}
+	return s[:end]
+}
+
+// Serves `org.freedesktop.impl.portal.FileChooser` on the user's D-Bus session bus.
+portal_serve :: proc(arena: ^memory.Arena) -> int {
+	if arena == nil do return int(Exit_Code.Error)
+	conn := dbus.connect_bus(arena, .Session)
+	if conn == nil {
+		_ = os.write_standard_error("gt-file-picker: cannot connect to D-Bus session bus\n")
+		return int(Exit_Code.Error)
+	}
+	defer dbus.conn_close(conn)
+
+	flags: dbus.Name_Flags = {.Allow_Replacement, .Replace_Existing}
+	if dbus.request_name(conn, PORTAL_BUS_NAME, flags) != .Ok {
+		_ = os.write_standard_error("gt-file-picker: cannot claim portal bus name\n")
+		return int(Exit_Code.Error)
+	}
+
+	fd := i32(dbus.conn_fd(conn))
+	serial := u32(100)
+	rx_buf: [65536]u8
+	rx_len := 0
+	scratch_raw, ok_s := os.memory_allocate(262144)
+	if !ok_s do return int(Exit_Code.Error)
+	defer _ = os.memory_free(scratch_raw)
+
+	for dbus.conn_alive(conn) {
+		pfd := [1]linux.Poll_Descriptor{{descriptor = fd, events = linux.POLLIN}}
+		pr := linux.poll_wait(pfd[:], 250)
+		if pr < 0 {
+			if pr == -4 do continue
+			break
+		}
+		if pr == 0 do continue
+
+		n := linux.socket_receive_from(fd, rx_buf[rx_len:], 0, nil, nil)
+		if n == 0 do break
+		if n < 0 {
+			if n == -4 || n == -11 do continue
+			break
+		}
+		rx_len += int(n)
+
+		for rx_len > 0 {
+			msg_arena := memory.arena_make(scratch_raw)
+			msg, total, st := dbus.parse_message(&msg_arena, rx_buf[:rx_len])
+			if st == .Incomplete do break
+			if st == .Malformed {
+				return int(Exit_Code.Error)
+			}
+			rem := rx_len - total
+			for i in 0 ..< rem do rx_buf[i] = rx_buf[total + i]
+			rx_len = rem
+
+			if msg.type != .Method_Call do continue
+			if msg.iface == PORTAL_PEER && msg.member == "Ping" {
+				_ = portal_send_reply(fd, &serial, &msg_arena, &msg, "", nil)
+			} else if msg.iface == PORTAL_INTROSPECT && msg.member == "Introspect" {
+				w := dbus.writer_make(&msg_arena)
+				dbus.w_string(&w, PORTAL_XML)
+				_ = portal_send_reply(fd, &serial, &msg_arena, &msg, "s", dbus.writer_bytes(&w))
+			} else if msg.iface == PORTAL_IFACE && msg.path == PORTAL_OBJ_PATH &&
+				(msg.member == "OpenFile" || msg.member == "SaveFile" || msg.member == "SaveFiles") {
+				portal_handle_file_chooser(fd, &serial, &msg_arena, &msg)
+			} else {
+				_ = portal_send_error(fd, &serial, &msg_arena, &msg, "org.freedesktop.DBus.Error.UnknownMethod", "Unsupported method")
+			}
+		}
+	}
+	return int(Exit_Code.Chosen)
+}

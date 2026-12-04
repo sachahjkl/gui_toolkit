@@ -1,0 +1,30 @@
+#+build ignore
+module build
+
+// Builds the standalone `sample_tool` licence CLI (Linux ELF64 or Windows PE32+).
+//   formula --collection gt=src_fm --out /tmp/st_out build licence-worker/test/sample_tool/build.fm
+//   formula --collection gt=src_fm --target windows --out /tmp/st_out build licence-worker/test/sample_tool/build.fm
+
+import "base:compiler"
+import "base:target"
+import "formula:elf"
+import "formula:pe"
+import "formula:windows"
+
+TARGET_OS :: #config(TARGET_OS, "Linux")
+
+#run build()
+
+build :: proc() {
+	w := compiler.workspace_create()
+	assert(compiler.workspace_compile(w, "main.fm"))
+	when target.OS == .Windows || TARGET_OS == "Windows" || compiler.HOST_OS == .Windows {
+		k32 := windows.KERNEL32_PROCEDURES
+		imports := [1]pe.Import_Library{
+			{library_name = "kernel32.dll", procedures = k32[:]},
+		}
+		assert(pe.write_windows(w, "main", pe.SUBSYSTEM_WINDOWS_CUI, imports[:], nil, "sample_tool.exe"))
+	} else {
+		assert(elf.write(w, "main", "sample_tool"))
+	}
+}

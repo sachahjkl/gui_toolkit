@@ -29,7 +29,7 @@ test_vt_sgr_utf8_osc_alt_scrollback_and_search :: proc() -> int {
 	c0 := vt.cell(&g, 0, 0)
 	if c0.codepoint != 'H' do return 11
 	if c0.fg_rgb != 0x0C2238 || c0.bg_rgb != 0xC86432 do return 12
-	if (c0.attrs & (vt.ATTR_BOLD | vt.ATTR_UNDERLINE)) != (vt.ATTR_BOLD | vt.ATTR_UNDERLINE) do return 13
+	if !(.Bold in c0.attrs) || !(.Underline in c0.attrs) do return 13
 	if vt.cell(&g, 0, 3).codepoint != 0x00E9 do return 14 // 'é'
 	if vt.cell(&g, 0, 4).codepoint != 0x03BB do return 15 // 'λ'
 
@@ -39,7 +39,7 @@ test_vt_sgr_utf8_osc_alt_scrollback_and_search :: proc() -> int {
 	rfg, rbg, bg_def := vt.resolve_cell_colors(c0, def_fg, def_bg)
 	if bg_def || rfg.r != 12 || rfg.g != 34 || rfg.b != 56 || rbg.r != 200 do return 16
 
-	inv_cell := vt.Cell{codepoint = 'X', fg_rgb = vt.COLOR_DEFAULT, bg_rgb = vt.COLOR_DEFAULT, attrs = vt.ATTR_INVERSE}
+	inv_cell := vt.Cell{codepoint = 'X', fg_rgb = vt.COLOR_DEFAULT, bg_rgb = vt.COLOR_DEFAULT, attrs = {.Inverse}}
 	ifg, ibg, ibg_def := vt.resolve_cell_colors(inv_cell, def_fg, def_bg)
 	if ibg_def || ifg.r != 0x11 || ibg.r != 0xEE do return 17
 

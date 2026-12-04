@@ -82,7 +82,7 @@ terminal_draw :: proc "contextless" (t: ^Terminal, list: ^render.Draw_List, rect
 				continue
 			}
 			fg_col, _, _ := vt.resolve_cell_colors(c, t.style.foreground, t.style.background)
-			if (c.attrs & vt.ATTR_DIM) != 0 {
+			if .Dim in c.attrs {
 				fg_col.a = u8(f32(fg_col.a) * t.style.faint)
 			}
 			start_col := col
@@ -91,17 +91,17 @@ terminal_draw :: proc "contextless" (t: ^Terminal, list: ^render.Draw_List, rect
 				cc := cells[col]
 				if cc.codepoint == 0 || cc.codepoint == ' ' do break
 				cfg, _, _ := vt.resolve_cell_colors(cc, t.style.foreground, t.style.background)
-				if cfg.r != fg_col.r || cfg.g != fg_col.g || cfg.b != fg_col.b || ((cc.attrs & vt.ATTR_DIM) != (c.attrs & vt.ATTR_DIM)) do break
+				if cfg.r != fg_col.r || cfg.g != fg_col.g || cfg.b != fg_col.b || ((.Dim in cc.attrs) != (.Dim in c.attrs)) do break
 				enc, n := utf8.encode_rune(cc.codepoint)
 				if run_len + n > len(run_buf) do break
 				for k in 0 ..< n {
 					run_buf[run_len] = enc[k]
 					run_len += 1
 				}
-				if (cc.attrs & vt.ATTR_UNDERLINE) != 0 {
+				if .Underline in cc.attrs {
 					render.draw_fill_rect(list, base.Rect{x = t.origin.x + f32(col) * cw, y = row_y + ch - 2.0, width = cw, height = 1.0}, fg_col)
 				}
-				if (cc.attrs & vt.ATTR_STRIKE) != 0 {
+				if .Strike in cc.attrs {
 					render.draw_fill_rect(list, base.Rect{x = t.origin.x + f32(col) * cw, y = row_y + ch * 0.5, width = cw, height = 1.0}, fg_col)
 				}
 				col += 1
