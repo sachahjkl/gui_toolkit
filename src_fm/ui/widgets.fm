@@ -691,8 +691,10 @@ virtual_list_set_scroll :: proc "contextless" (s: ^State, id_key: string, scroll
 
 TREE_MAX_STICKY :: 5
 
+Tree_Row_Id :: distinct u64
+
 Tree_Row :: struct {
-	id:           u64,
+	id:           Tree_Row_Id,
 	label:        string,
 	depth:        u16,
 	has_children: bool,

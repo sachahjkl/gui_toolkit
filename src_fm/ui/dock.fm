@@ -7,8 +7,10 @@ import "gt:base"
 import "gt:font"
 import "gt:render"
 
+Pane_Id :: distinct u64
+
 Pane_Tab :: struct {
-	id:       u64,
+	id:       Pane_Id,
 	title:    string,
 	closable: bool,
 	dirty:    bool,

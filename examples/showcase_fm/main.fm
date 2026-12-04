@@ -206,7 +206,7 @@ showcase_init :: proc(app: ^Showcase_App) {
 	for i in 0 ..< TREE_ROW_COUNT {
 		is_dir := (i % 12) == 0
 		app.tree_rows[i] = ui.Tree_Row{
-			id           = u64(i + 1),
+			id           = ui.Tree_Row_Id(i + 1),
 			label        = "src_fm_group" if is_dir else "component.fm",
 			depth        = 0 if is_dir else 1,
 			has_children = is_dir,

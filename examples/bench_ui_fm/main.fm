@@ -70,7 +70,7 @@ bench_init_data :: proc(app: ^Bench_App) {
 	for i in 0 ..< TREE_ROW_COUNT {
 		is_dir := (i % 16) == 0
 		app.tree_rows[i] = ui.Tree_Row{
-			id           = u64(i + 1),
+			id           = ui.Tree_Row_Id(i + 1),
 			label        = "module_folder" if is_dir else "widget_item.fm",
 			depth        = 0 if is_dir else 1,
 			has_children = is_dir,
