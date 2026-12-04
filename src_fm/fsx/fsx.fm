@@ -2,10 +2,10 @@ module fsx
 
 // Safe filesystem helpers built directly on `formula:os`, `formula:path`,
 // `formula:glob`, `formula:sort`, and `gt:tasks`: atomic document writes
-// preserving permissions on Linux, sorted directory listings, recursive glob
-// walks (sync and async via `gt:tasks`), and human byte-size formatting.
+// preserving permissions on Linux via portable `os.rename_file` and
+// `os.set_file_mode`, sorted directory listings, recursive glob walks
+// (sync and async via `gt:tasks`), and human byte-size formatting.
 
-import "base:intrinsics"
 import "base:target"
 import "formula:format"
 import "formula:glob"
@@ -18,9 +18,7 @@ import "formula:strings"
 import "formula:windows"
 import "gt:tasks"
 
-LINUX_SYS_RENAME :: uintptr(82)
-LINUX_SYS_CHMOD  :: uintptr(90)
-LINUX_S_IFLNK    :: u32(0o120000)
+LINUX_S_IFLNK :: u32(0o120000)
 
 Entry :: struct {
 	name:         string,
@@ -116,68 +114,51 @@ to_cstring :: proc "contextless" (s: string, buf: []u8) -> bool {
 	return true
 }
 
-// Atomically writes `data` to `target_path` using a sibling temp file + rename,
-// preserving existing Unix file permissions when `target_path` already exists.
+// Atomically writes `data` to `target_path` using a sibling temp file and
+// portable `os.rename_file`, preserving existing Unix file permissions on Linux
+// via `os.set_file_mode` when `target_path` already exists.
 write_file_atomic :: proc(target_path: string, data: []u8) -> bool {
 	if len(target_path) == 0 do return false
 
+	mode := u32(0o644)
+	had_existing := false
 	when target.OS == .Linux {
-		dst_c: [4096]u8
-		if !to_cstring(target_path, dst_c[:]) do return false
-
-		mode := u32(0o644)
-		had_existing := false
-		st: linux.File_Status
-		if linux.file_status(&dst_c[0], &st) == 0 {
-			mode = st.mode & 0o777
-			had_existing = true
-		}
-
-		// Build unique sibling temp path: `<target_path>.tmp.<pid>.<ns>`.
-		tmp_buf: [4096]u8
-		tmp_arena := memory.arena_make(tmp_buf[:])
-		pid := linux.process_identifier()
-		ns := os.monotonic_nanoseconds()
-		fargs := [3]format.Value{format.value(target_path), format.value(pid), format.value(ns)}
-		tmp_path, fmt_ok := format.format_arena(&tmp_arena, "{0}.tmp.{1}.{2}", fargs[:])
-		if !fmt_ok do return false
-
-		tmp_c: [4096]u8
-		if !to_cstring(tmp_path, tmp_c[:]) do return false
-
-		flags := linux.O_WRONLY | linux.O_CREAT | linux.O_TRUNC
-		fd := linux.file_open(&tmp_c[0], flags, mode)
-		if fd < 0 do return false
-
-		written := 0
-		write_ok := true
-		for written < len(data) {
-			n := linux.write_bytes(i32(fd), data[written:])
-			if n <= 0 {
-				write_ok = false
-				break
+		dst_c: [1024]u8
+		if to_cstring(target_path, dst_c[:]) {
+			st: linux.File_Status
+			if linux.file_status(&dst_c[0], &st) == 0 {
+				mode = st.mode & 0o777
+				had_existing = true
 			}
-			written += int(n)
 		}
-		_ = linux.file_close(i32(fd))
-
-		if !write_ok {
-			_ = linux.file_unlink(&tmp_c[0])
-			return false
-		}
-		if had_existing {
-			_ = intrinsics.syscall(LINUX_SYS_CHMOD, uintptr(&tmp_c[0]), uintptr(mode))
-		}
-		rc := i64(intrinsics.syscall(LINUX_SYS_RENAME, uintptr(&tmp_c[0]), uintptr(&dst_c[0])))
-		if rc != 0 {
-			_ = linux.file_unlink(&tmp_c[0])
-			return false
-		}
-		return true
-	} else {
-		// Fallback on non-Linux targets until `formula:os` exposes `rename_file`.
-		return os.write_entire_file(target_path, data)
 	}
+
+	// Build unique sibling temp path: `<target_path>.tmp.<pid>.<ns>`.
+	tmp_buf: [1024]u8
+	tmp_arena := memory.arena_make(tmp_buf[:])
+	pid := u64(0)
+	when target.OS == .Linux {
+		pid = u64(linux.process_identifier())
+	} else when target.OS == .Windows {
+		pid = u64(windows.process_identifier())
+	}
+	ns := os.monotonic_nanoseconds()
+	fargs := [3]format.Value{format.value(target_path), format.value(pid), format.value(ns)}
+	tmp_path, fmt_ok := format.format_arena(&tmp_arena, "{0}.tmp.{1}.{2}", fargs[:])
+	if !fmt_ok do return false
+
+	if !os.write_entire_file(tmp_path, data) {
+		_ = os.remove_file(tmp_path)
+		return false
+	}
+	if had_existing {
+		_ = os.set_file_mode(tmp_path, mode)
+	}
+	if !os.rename_file(tmp_path, target_path) {
+		_ = os.remove_file(tmp_path)
+		return false
+	}
+	return true
 }
 
 @(private)

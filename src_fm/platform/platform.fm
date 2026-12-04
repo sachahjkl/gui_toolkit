@@ -153,8 +153,7 @@ window_present :: proc(win: ^Window, pixels: []u32, width: int, height: int) -> 
 }
 
 // Copies UTF-8 `text` into the clipboard (deterministic in-memory buffer for Headless,
-// system CLIPBOARD selection on X11, or in-window fallback on Win32 until Win32 clipboard
-// symbols are added to `formula:windows`).
+// system CLIPBOARD selection on X11, and native `CF_UNICODETEXT` clipboard on Win32).
 clipboard_set_text :: proc(win: ^Window, text: string) -> bool {
 	if win == nil do return false
 	src := transmute([]u8)text

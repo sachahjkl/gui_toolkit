@@ -697,6 +697,8 @@ Tree_Row :: struct {
 	depth:        u16,
 	has_children: bool,
 	expanded:     bool,
+	status_color: base.Color, // optional status lamp circle drawn when alpha > 0
+	badge_text:   string,     // optional right-aligned badge pill drawn when non-empty
 }
 
 // Precomputed parent/end indices rebuilt only when tree data changes (never per frame).
@@ -866,7 +868,35 @@ tree_view :: proc "contextless" (
 			prefix := "v " if (rows[i].has_children && rows[i].expanded) else ("> " if rows[i].has_children else "  ")
 			ty := rr.y + (rr.height - lh) * 0.5
 			render.draw_text(s.draw_list, rr.x + indent, ty, prefix, fs, ink)
-			render.draw_text(s.draw_list, rr.x + indent + 16.0, ty, rows[i].label, fs, ink)
+			label_x := rr.x + indent + 16.0
+			if rows[i].status_color.a > 0 {
+				render.draw_circle(s.draw_list, base.Vec2{x = label_x + 4.0, y = rr.y + rr.height * 0.5}, 3.5, rows[i].status_color)
+				label_x += 14.0
+			}
+			render.draw_text(s.draw_list, label_x, ty, rows[i].label, fs, ink)
+			if len(rows[i].badge_text) > 0 {
+				badge_fs := fs * 0.85
+				if badge_fs < 10.0 do badge_fs = 10.0
+				badge_lh := font.font_line_height(s.font_sys, badge_fs)
+				bw, _ := font.font_measure_text(s.font_sys, rows[i].badge_text, badge_fs)
+				pill_w := bw + 12.0
+				pill_h := badge_lh + 4.0
+				if pill_h > rr.height - 4.0 do pill_h = rr.height - 4.0
+				pill_r := base.Rect{
+					x      = rr.x + rr.width - pill_w - 6.0,
+					y      = rr.y + (rr.height - pill_h) * 0.5,
+					width  = pill_w,
+					height = pill_h,
+				}
+				if pill_r.x > label_x + 8.0 {
+					pill_bg := base.color_with_alpha(ink, 40) if is_sel else s.theme.surface_raised
+					pill_bd := base.color_with_alpha(ink, 96) if is_sel else (rows[i].status_color if rows[i].status_color.a > 0 else s.theme.border)
+					pill_ink := ink if is_sel else s.theme.text
+					render.draw_rounded_rect(s.draw_list, pill_r, pill_h * 0.5, pill_bg)
+					render.draw_border_rect(s.draw_list, pill_r, pill_h * 0.5, 1.0, pill_bd)
+					render.draw_text(s.draw_list, pill_r.x + 6.0, pill_r.y + (pill_r.height - badge_lh) * 0.5, rows[i].badge_text, badge_fs, pill_ink)
+				}
+			}
 		}
 	}
 
@@ -884,7 +914,33 @@ tree_view :: proc "contextless" (
 			indent := f32(rows[ri].depth) * 16.0 + 8.0
 			ty := sr.y + (sr.height - lh) * 0.5
 			render.draw_text(s.draw_list, sr.x + indent, ty, "v ", fs, s.theme.text_weak)
-			render.draw_text(s.draw_list, sr.x + indent + 16.0, ty, rows[ri].label, fs, s.theme.text)
+			label_x := sr.x + indent + 16.0
+			if rows[ri].status_color.a > 0 {
+				render.draw_circle(s.draw_list, base.Vec2{x = label_x + 4.0, y = sr.y + sr.height * 0.5}, 3.5, rows[ri].status_color)
+				label_x += 14.0
+			}
+			render.draw_text(s.draw_list, label_x, ty, rows[ri].label, fs, s.theme.text)
+			if len(rows[ri].badge_text) > 0 {
+				badge_fs := fs * 0.85
+				if badge_fs < 10.0 do badge_fs = 10.0
+				badge_lh := font.font_line_height(s.font_sys, badge_fs)
+				bw, _ := font.font_measure_text(s.font_sys, rows[ri].badge_text, badge_fs)
+				pill_w := bw + 12.0
+				pill_h := badge_lh + 4.0
+				if pill_h > sr.height - 4.0 do pill_h = sr.height - 4.0
+				pill_r := base.Rect{
+					x      = sr.x + sr.width - pill_w - 6.0,
+					y      = sr.y + (sr.height - pill_h) * 0.5,
+					width  = pill_w,
+					height = pill_h,
+				}
+				if pill_r.x > label_x + 8.0 {
+					pill_bd := rows[ri].status_color if rows[ri].status_color.a > 0 else s.theme.border
+					render.draw_rounded_rect(s.draw_list, pill_r, pill_h * 0.5, s.theme.surface_raised)
+					render.draw_border_rect(s.draw_list, pill_r, pill_h * 0.5, 1.0, pill_bd)
+					render.draw_text(s.draw_list, pill_r.x + 6.0, pill_r.y + (pill_r.height - badge_lh) * 0.5, rows[ri].badge_text, badge_fs, s.theme.text)
+				}
+			}
 		}
 	}
 

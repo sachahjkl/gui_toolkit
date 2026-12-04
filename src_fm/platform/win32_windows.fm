@@ -1,21 +1,194 @@
 module platform
 
 // Native Windows Win32 backend built directly on `formula:windows`
-// (`user32.dll` + `gdi32.dll`, zero MSVC). Presents 0x00RRGGBB framebuffers
-// via `StretchDIBits` (`windows.framebuffer_present`).
+// (`user32.dll` + `gdi32.dll` + `kernel32.dll`, zero MSVC). Presents 0x00RRGGBB
+// framebuffers via `StretchDIBits` (`windows.framebuffer_present`), pumps full
+// mouse/wheel/keyboard/text/resize events, and bridges the native Win32
+// `CF_UNICODETEXT` clipboard via UTF-8 <-> UTF-16LE conversion.
 
+import "formula:strings"
 import "formula:windows"
 import "gt:base"
 
 NATIVE_BACKEND :: Window_Backend.Win32
 
 Backend_State :: struct {
-	hwnd: windows.Handle,
-	hdc:  windows.Handle,
+	hwnd:           windows.Handle,
+	hdc:            windows.Handle,
+	last_mouse_x:   f32,
+	last_mouse_y:   f32,
+	mod_shift:      bool,
+	mod_ctrl:       bool,
+	mod_alt:        bool,
+	mod_super:      bool,
+	high_surrogate: u16,
 }
 
 @(private)
 win32_active_window: ^Window
+
+@(private)
+win32_modifiers :: proc "contextless" (win: ^Window) -> base.Modifiers {
+	if win == nil do return base.Modifiers{}
+	return base.Modifiers{
+		shift = win.native.mod_shift,
+		ctrl  = win.native.mod_ctrl,
+		alt   = win.native.mod_alt,
+		super = win.native.mod_super,
+	}
+}
+
+@(private)
+win32_mouse_modifiers :: proc "contextless" (win: ^Window, wparam: uintptr) -> base.Modifiers {
+	if win != nil {
+		win.native.mod_shift = (wparam & windows.MK_SHIFT) != 0
+		win.native.mod_ctrl = (wparam & windows.MK_CONTROL) != 0
+	}
+	return win32_modifiers(win)
+}
+
+@(private)
+win32_update_mod_key :: proc "contextless" (win: ^Window, vk: uintptr, down: bool) {
+	if win == nil do return
+	if vk == windows.VK_SHIFT || vk == windows.VK_LSHIFT || vk == windows.VK_RSHIFT {
+		win.native.mod_shift = down
+	} else if vk == windows.VK_CONTROL || vk == windows.VK_LCONTROL || vk == windows.VK_RCONTROL {
+		win.native.mod_ctrl = down
+	} else if vk == windows.VK_MENU || vk == windows.VK_LMENU || vk == windows.VK_RMENU {
+		win.native.mod_alt = down
+	} else if vk == windows.VK_LWIN || vk == windows.VK_RWIN {
+		win.native.mod_super = down
+	}
+}
+
+@(private)
+win32_map_vk :: proc "contextless" (vk: uintptr) -> base.Key {
+	if vk >= 0x30 && vk <= 0x39 {
+		return base.Key(vk)
+	}
+	if vk >= 0x41 && vk <= 0x5A {
+		return base.Key(vk)
+	}
+	if vk >= windows.VK_F1 && vk <= windows.VK_F12 {
+		return base.Key(112 + (vk - windows.VK_F1))
+	}
+	switch vk {
+	case windows.VK_ESCAPE:     return .Escape
+	case windows.VK_RETURN:     return .Enter
+	case windows.VK_TAB:        return .Tab
+	case windows.VK_BACK:       return .Backspace
+	case windows.VK_DELETE:     return .Delete
+	case windows.VK_SPACE:      return .Space
+	case windows.VK_LEFT:       return .Left
+	case windows.VK_RIGHT:      return .Right
+	case windows.VK_UP:         return .Up
+	case windows.VK_DOWN:       return .Down
+	case windows.VK_HOME:       return .Home
+	case windows.VK_END:        return .End
+	case windows.VK_PRIOR:      return .Page_Up
+	case windows.VK_NEXT:       return .Page_Down
+	case windows.VK_INSERT:     return .Insert
+	case windows.VK_OEM_COMMA:  return .Comma
+	case windows.VK_OEM_MINUS:  return .Minus
+	case windows.VK_OEM_PERIOD: return .Period
+	case windows.VK_OEM_2:      return .Slash
+	case windows.VK_OEM_1:      return .Semicolon
+	case windows.VK_OEM_PLUS:   return .Equal
+	case windows.VK_OEM_4:      return .Bracket_Left
+	case windows.VK_OEM_5:      return .Backslash
+	case windows.VK_OEM_6:      return .Bracket_Right
+	case windows.VK_OEM_3:      return .Grave
+	}
+	return .None
+}
+
+@(private)
+win32_utf8_to_utf16_len :: proc "contextless" (text: string) -> int {
+	bytes := transmute([]u8)text
+	units := 0
+	cursor := 0
+	for cursor < len(bytes) {
+		cp, width := strings.utf8_decode(text[cursor:])
+		if width <= 0 do break
+		cursor += width
+		units += 2 if cp > 0xFFFF else 1
+	}
+	return units
+}
+
+@(private)
+win32_utf8_to_utf16_write :: proc "contextless" (text: string, dst: [^]u16, cap_units: int) -> int {
+	if dst == nil || cap_units <= 0 do return 0
+	bytes := transmute([]u8)text
+	out := 0
+	cursor := 0
+	for cursor < len(bytes) {
+		cp, width := strings.utf8_decode(text[cursor:])
+		if width <= 0 do break
+		cursor += width
+		if cp <= 0xFFFF {
+			if out + 2 > cap_units do break
+			dst[out] = u16(cp)
+			out += 1
+		} else {
+			if out + 3 > cap_units do break
+			adj := cp - 0x10000
+			dst[out] = u16(0xD800 | (adj >> 10))
+			dst[out + 1] = u16(0xDC00 | (adj & 0x3FF))
+			out += 2
+		}
+	}
+	dst[out] = 0
+	return out
+}
+
+@(private)
+win32_utf16_to_utf8 :: proc "contextless" (src: [^]u16, dst: []u8) -> int {
+	if src == nil || len(dst) == 0 do return 0
+	pos := 0
+	i := 0
+	for {
+		u := u32(src[i])
+		if u == 0 do break
+		i += 1
+		cp := u
+		if u >= 0xD800 && u <= 0xDBFF {
+			next := u32(src[i])
+			if next >= 0xDC00 && next <= 0xDFFF {
+				cp = 0x10000 + ((u - 0xD800) << 10) + (next - 0xDC00)
+				i += 1
+			} else {
+				cp = 0xFFFD
+			}
+		} else if u >= 0xDC00 && u <= 0xDFFF {
+			cp = 0xFFFD
+		}
+		if cp < 0x80 {
+			if pos + 1 > len(dst) do break
+			dst[pos] = u8(cp)
+			pos += 1
+		} else if cp < 0x800 {
+			if pos + 2 > len(dst) do break
+			dst[pos] = u8(0xC0 | (cp >> 6))
+			dst[pos + 1] = u8(0x80 | (cp & 0x3F))
+			pos += 2
+		} else if cp < 0x10000 {
+			if pos + 3 > len(dst) do break
+			dst[pos] = u8(0xE0 | (cp >> 12))
+			dst[pos + 1] = u8(0x80 | ((cp >> 6) & 0x3F))
+			dst[pos + 2] = u8(0x80 | (cp & 0x3F))
+			pos += 3
+		} else {
+			if pos + 4 > len(dst) do break
+			dst[pos] = u8(0xF0 | (cp >> 18))
+			dst[pos + 1] = u8(0x80 | ((cp >> 12) & 0x3F))
+			dst[pos + 2] = u8(0x80 | ((cp >> 6) & 0x3F))
+			dst[pos + 3] = u8(0x80 | (cp & 0x3F))
+			pos += 4
+		}
+	}
+	return pos
+}
 
 @(private)
 win32_window_proc :: proc "win64" (hwnd: windows.Handle, msg: u32, wparam: uintptr, lparam: int) -> int {
@@ -33,25 +206,85 @@ win32_window_proc :: proc "win64" (hwnd: windows.Handle, msg: u32, wparam: uintp
 		return 0
 	}
 	if win != nil {
+		if msg == windows.WM_SIZE {
+			if wparam != windows.SIZE_MINIMIZED {
+				nw := int(u16(lparam & 0xFFFF))
+				nh := int(u16((lparam >> 16) & 0xFFFF))
+				if nw > 0 && nh > 0 && (nw != win.width || nh != win.height) {
+					_ = window_inject_event(win, base.Input_Event{kind = .Resize, width = nw, height = nh})
+				}
+			}
+			return 0
+		}
 		if msg == windows.WM_MOUSEMOVE {
 			px := f32(i16(lparam & 0xFFFF))
 			py := f32(i16((lparam >> 16) & 0xFFFF))
-			_ = window_inject_event(win, base.Input_Event{kind = .Mouse_Move, position = base.Vec2{x = px, y = py}})
+			win.native.last_mouse_x = px
+			win.native.last_mouse_y = py
+			mods := win32_mouse_modifiers(win, wparam)
+			_ = window_inject_event(win, base.Input_Event{kind = .Mouse_Move, position = base.Vec2{x = px, y = py}, modifiers = mods})
 			return 0
 		}
-		if msg == windows.WM_LBUTTONDOWN {
+		if msg == windows.WM_LBUTTONDOWN || msg == windows.WM_LBUTTONUP ||
+		   msg == windows.WM_RBUTTONDOWN || msg == windows.WM_RBUTTONUP ||
+		   msg == windows.WM_MBUTTONDOWN || msg == windows.WM_MBUTTONUP {
 			px := f32(i16(lparam & 0xFFFF))
 			py := f32(i16((lparam >> 16) & 0xFFFF))
-			_ = window_inject_event(win, base.Input_Event{kind = .Mouse_Down, position = base.Vec2{x = px, y = py}, button = .Left})
+			win.native.last_mouse_x = px
+			win.native.last_mouse_y = py
+			mods := win32_mouse_modifiers(win, wparam)
+			btn := base.Mouse_Button.Left
+			if msg == windows.WM_RBUTTONDOWN || msg == windows.WM_RBUTTONUP {
+				btn = .Right
+			} else if msg == windows.WM_MBUTTONDOWN || msg == windows.WM_MBUTTONUP {
+				btn = .Middle
+			}
+			is_down := msg == windows.WM_LBUTTONDOWN || msg == windows.WM_RBUTTONDOWN || msg == windows.WM_MBUTTONDOWN
+			kind := base.Input_Event_Kind.Mouse_Down if is_down else base.Input_Event_Kind.Mouse_Up
+			_ = window_inject_event(win, base.Input_Event{kind = kind, position = base.Vec2{x = px, y = py}, button = btn, modifiers = mods})
 			return 0
 		}
-		if msg == windows.WM_KEYDOWN {
-			key := base.Key.None
-			if wparam == windows.VK_ESCAPE do key = .Escape
-			else if wparam == windows.VK_SPACE do key = .Space
-			else if wparam == windows.VK_UP do key = .Up
-			else if wparam == windows.VK_DOWN do key = .Down
-			_ = window_inject_event(win, base.Input_Event{kind = .Key_Down, key = key})
+		if msg == windows.WM_MOUSEWHEEL || msg == windows.WM_MOUSEHWHEEL {
+			delta := i16((wparam >> 16) & 0xFFFF)
+			steps := f32(delta) / f32(windows.WHEEL_DELTA)
+			mods := win32_mouse_modifiers(win, wparam)
+			wheel := base.Vec2{x = 0.0, y = steps} if msg == windows.WM_MOUSEWHEEL else base.Vec2{x = steps, y = 0.0}
+			// WM_MOUSEWHEEL lparam carries screen coordinates; keep last client-space mouse position.
+			pos := base.Vec2{x = win.native.last_mouse_x, y = win.native.last_mouse_y}
+			_ = window_inject_event(win, base.Input_Event{kind = .Mouse_Wheel, position = pos, wheel = wheel, modifiers = mods})
+			return 0
+		}
+		if msg == windows.WM_KEYDOWN || msg == windows.WM_KEYUP {
+			is_down := msg == windows.WM_KEYDOWN
+			win32_update_mod_key(win, wparam, is_down)
+			key := win32_map_vk(wparam)
+			kind := base.Input_Event_Kind.Key_Down if is_down else base.Input_Event_Kind.Key_Up
+			_ = window_inject_event(win, base.Input_Event{kind = kind, key = key, modifiers = win32_modifiers(win)})
+			return 0
+		}
+		if msg == windows.WM_SYSKEYDOWN || msg == windows.WM_SYSKEYUP {
+			win32_update_mod_key(win, wparam, msg == windows.WM_SYSKEYDOWN)
+			return windows.DefWindowProcW(hwnd, msg, wparam, lparam)
+		}
+		if msg == windows.WM_CHAR {
+			unit := u32(wparam & 0xFFFF)
+			cp := unit
+			if unit >= 0xD800 && unit <= 0xDBFF {
+				win.native.high_surrogate = u16(unit)
+				return 0
+			} else if unit >= 0xDC00 && unit <= 0xDFFF {
+				if win.native.high_surrogate != 0 {
+					cp = 0x10000 + ((u32(win.native.high_surrogate) - 0xD800) << 10) + (unit - 0xDC00)
+					win.native.high_surrogate = 0
+				} else {
+					return 0
+				}
+			} else {
+				win.native.high_surrogate = 0
+			}
+			if cp >= 0x20 && cp != 0x7F {
+				_ = window_inject_event(win, base.Input_Event{kind = .Text_Input, codepoint = cp, modifiers = win32_modifiers(win)})
+			}
 			return 0
 		}
 	}
@@ -61,12 +294,8 @@ win32_window_proc :: proc "win64" (hwnd: windows.Handle, msg: u32, wparam: uintp
 native_window_open :: proc(win: ^Window, title: string, width: int, height: int) -> bool {
 	win32_active_window = win
 	class_name := [16]u16{'G', 'u', 'i', 'T', 'o', 'o', 'l', 'k', 'i', 't', 'W', 'n', 'd', 0}
-	title_utf16: [128]u16
-	tb := transmute([]u8)title
-	n := len(tb)
-	if n > 127 do n = 127
-	for i in 0 ..< n do title_utf16[i] = u16(tb[i])
-	title_utf16[n] = 0
+	title_utf16: [256]u16
+	_ = win32_utf8_to_utf16_write(title, &title_utf16[0], len(title_utf16))
 
 	wc := windows.Window_Class_Ex_W{
 		size             = u32(size_of(windows.Window_Class_Ex_W)),
@@ -145,19 +374,63 @@ native_window_present :: proc(win: ^Window, pixels: []u32, width: int, height: i
 	return windows.framebuffer_present(win.native.hdc, pixels, width, height)
 }
 
-// Win32 OS clipboard requires user32.dll (`OpenClipboard`, `EmptyClipboard`,
-// `SetClipboardData`, `GetClipboardData`, `CloseClipboard`, `CF_UNICODETEXT`)
-// and kernel32.dll (`GlobalAlloc`, `GlobalLock`, `GlobalUnlock`, `GlobalFree`,
-// `GMEM_MOVEABLE`) in `formula:windows`. Until exported, falls back cleanly to
-// the window's in-memory clipboard buffer.
+// Writes UTF-8 `text` to the Win32 clipboard as NUL-terminated UTF-16LE (`CF_UNICODETEXT`).
 native_clipboard_set_text :: proc(win: ^Window, text: string) -> bool {
-	_ = win
-	_ = text
-	return false
+	units := win32_utf8_to_utf16_len(text)
+	byte_count := uint((units + 1) * size_of(u16))
+	hmem, alloc_ok := windows.global_allocate(windows.GMEM_MOVEABLE | windows.GMEM_ZEROINIT, byte_count)
+	if !alloc_ok do return false
+
+	ptr := windows.global_lock(hmem)
+	if ptr == nil {
+		_ = windows.global_free(hmem)
+		return false
+	}
+	_ = win32_utf8_to_utf16_write(text, ([^]u16)(ptr), units + 1)
+	_ = windows.global_unlock(hmem)
+
+	owner: windows.Handle = nil
+	if win != nil && windows.handle_valid(win.native.hwnd) {
+		owner = win.native.hwnd
+	}
+	if !windows.clipboard_open(owner) {
+		_ = windows.global_free(hmem)
+		return false
+	}
+	if !windows.clipboard_empty() {
+		_ = windows.clipboard_close()
+		_ = windows.global_free(hmem)
+		return false
+	}
+	_, set_ok := windows.clipboard_set_data(windows.CF_UNICODETEXT, hmem)
+	_ = windows.clipboard_close()
+	// Win32 transfers ownership of `hmem` to the system on success; free only on failure.
+	if !set_ok {
+		_ = windows.global_free(hmem)
+		return false
+	}
+	return true
 }
 
+// Reads `CF_UNICODETEXT` from the Win32 clipboard and converts UTF-16LE into UTF-8 `dst`.
 native_clipboard_get_text :: proc(win: ^Window, dst: []u8) -> (text: string, ok: bool) {
-	_ = win
-	_ = dst
-	return "", false
+	owner: windows.Handle = nil
+	if win != nil && windows.handle_valid(win.native.hwnd) {
+		owner = win.native.hwnd
+	}
+	if !windows.clipboard_open(owner) do return "", false
+	hdata, got := windows.clipboard_get_data(windows.CF_UNICODETEXT)
+	if !got {
+		_ = windows.clipboard_close()
+		return "", false
+	}
+	ptr := windows.global_lock(hdata)
+	if ptr == nil {
+		_ = windows.clipboard_close()
+		return "", false
+	}
+	written := win32_utf16_to_utf8(([^]u16)(ptr), dst)
+	_ = windows.global_unlock(hdata)
+	_ = windows.clipboard_close()
+	return transmute(string)(dst[:written]), true
 }

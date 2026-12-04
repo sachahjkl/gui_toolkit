@@ -1,6 +1,6 @@
 # Pure-Formula Rewrite (`src_fm/`)
 
-Waves 1, 2, and 3 implement the pure-Formula rewrite of `gui_toolkit` beside the existing Odin tree (`src/`) so both stacks can be benchmarked side by side until migration completes. The rewrite deletes redundant infrastructure layers by building directly on the Formula standard library, keeps zero global UI state, never blocks the UI thread, and compiles without C, Rust, or Zig toolchains.
+Waves 1 through 4 implement the pure-Formula rewrite of `gui_toolkit` beside the existing Odin tree (`src/`) so both stacks can be benchmarked side by side until migration completes. The rewrite deletes redundant infrastructure layers by building directly on the Formula standard library, keeps zero global UI state, never blocks the UI thread, and compiles without C, Rust, or Zig toolchains.
 
 ## Layered Module Graph
 
@@ -13,6 +13,7 @@ gt:base  ──►  gt:tasks
    ├──► gt:shortcuts
    ├──► gt:diff
    ├──► gt:syntax
+   ├──► gt:vt
    ├──► gt:fsx ──► gt:config
    ├──► gt:platform
    ├──► gt:font
@@ -53,8 +54,16 @@ gt:base  ──►  gt:tasks
 - **`gt:ui.data_table` full mouse and keyboard UX**: Adds `double_clicked_row` (400 ms threshold), `right_clicked_row`, and focused keyboard navigation (`Up`, `Down`, `Page_Up`, `Page_Down`, `Home`, `End`) with immediate same-frame scroll-into-view.
 - **`gt:tasks.pool_cancel_and_wait`**: Tracks active workers per channel (`channel_in_flight: [MAX_CHANNELS]Atomic(u32)`) using a sequentially consistent Dekker check against `channel_serials` so tab or window teardown cancels pending jobs and waits until active channel workers finish before callers free buffers.
 - **`gt:fsx.Entry` metadata**: Populates `mtime_unix: i64`, `mode: u32`, and `is_symlink: bool` via `stat_entry_metadata` (using `newfstatat(..., AT_SYMLINK_NOFOLLOW)` on Linux and `Find_Data_W` on Windows) and adds `Sort_By.Modified`.
-- **`gt:platform` clipboard API**: Adds `clipboard_set_text` and `clipboard_get_text` with a deterministic 16 KiB in-memory buffer for Headless tests, raw X11 `CLIPBOARD` selection ownership/`SelectionRequest`/`ConvertSelection` on Linux, and an in-window fallback on Windows until `formula:windows` exports Win32 clipboard and global-memory symbols.
+- **`gt:platform` clipboard API**: Adds `clipboard_set_text` and `clipboard_get_text` with a deterministic 16 KiB in-memory buffer for Headless tests, raw X11 `CLIPBOARD` selection ownership/`SelectionRequest`/`ConvertSelection` on Linux, and native Win32 `CF_UNICODETEXT` clipboard on Windows (wired in Wave 4).
 - **Fast `gt:render.Image_Blit` and `gt:ui.image_box`**: Uses 16.16 fixed-point nearest-neighbor and bilinear scaling with alpha blending for clipped RGBA8 (`[]u8`, compatible with `formula:image.Image.pixels`) and BGRA8 (`[]u32`) buffers without increasing `size_of(Draw_Command)`, paired with `ui.image_box` (`Contain`, `Cover`, `Stretch`, `Pixel`).
+
+### Wave 4 Portable APIs, Shared VT100, Inline Markdown, Status Lamps, and Nix Pin
+
+- **Portable `gt:fsx.write_file_atomic`**: Replaces raw Linux syscall 82/90 calls with Formula `9e2b879`'s portable `os.rename_file` and `os.set_file_mode`, giving identical atomic temp-file replacement on Linux and Windows while preserving existing Unix file permissions on Linux.
+- **Native Win32 clipboard and full input pump (`gt:platform`)**: Wires `windows.clipboard_open`/`empty`/`set_data`/`get_data`/`close` and `windows.global_allocate`/`lock`/`unlock`/`free` with UTF-8 <-> UTF-16LE (`CF_UNICODETEXT`) surrogate-pair conversion, plus full Win32 `WM_SIZE`, `WM_LBUTTONUP`, `WM_RBUTTONDOWN`/`UP`, `WM_MBUTTONDOWN`/`UP`, `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`, `WM_KEYUP`, `WM_CHAR`, and `VK_*` event pumping. Example and tool `build.fm` scripts check `target.OS == .Windows || compiler.HOST_OS == .Windows` for `--define TARGET_OS=Windows` PE32+ cross-compilation.
+- **Shared pure-Formula VT100/ANSI emulator (`gt:vt`)**: Promotes `src_fm/vt/vt.fm` as a reusable zero-global terminal emulator with 16/256/24-bit SGR colors, a 4,096-line circular scrollback ring, O(1) ring-indexed full-screen scrolling, alternate screen (`?1049h`/`l`), DECSTBM scroll regions, OSC 0/2 window titles, and case-insensitive scrollback search with zero Zig or `libghostty-vt` dependencies.
+- **Inline Markdown and `tree_view` status lamps (`gt:markdown`, `gt:ui`)**: Adds non-scrolling `markdown.render_blocks(s, doc)` for embedding parsed Markdown directly inside cards and timelines without nested scroll areas, and adds optional `status_color: base.Color` lamp dots and right-aligned `badge_text: string` pills on `ui.Tree_Row` (including sticky parent rows).
+- **Nix flake pin (`flake.nix`)**: Pins `github:sachahjkl/formula/9e2b879` alongside the existing Odin setup and exposes `packages.x86_64-linux.tk_fm`, `packages.x86_64-linux.formula`, and `checks.x86_64-linux.formula_tests` (running `tests_fm` in debug and `--release` inside the Nix sandbox).
 
 ## Mapping the 85 Odin Packages
 
@@ -94,9 +103,9 @@ gt:base  ──►  gt:tasks
 | `ui`, `undo`, `notices`, `crash_bar` (core) | `gt:ui` | Zero-global immediate layout, themes, widgets, virtual list, sticky tree, palette |
 | `host` | `gt:host` | Window + UI state + renderer + shared resources |
 
-### Deferred to Later Waves (49 specialized / app-domain packages)
+### Deferred to Later Waves (48 specialized / app-domain packages)
 
-Media and document codecs (`gif`, `exif`, `h264`, `mux`, `pdf`, `svg`, `qr`, `ocr`, `image`, `pictures`, `capture`, `film`, `ink`, `marks`), rich content (`mermaid`, `flowgraph`, `lucide`, `i18n`), terminal and scripting (`pty`, `vt`, `term`, `terminal`, `js`, `plugins`, `plugin_api`, `rpc`, `cdp`, `devtools`, `debug`), desktop integration and distribution (`desktop`, `file_request`, `filesearch`, `location`, `secrets`, `setup`, `shell_thumbnail`, `console_launcher`, `crash`, `instance`, `licence`, `remote`, `update`, `changelog`, `release`, `site`, `toolbox`). Wave 2 ported `undo`, `shortcuts`, `config`, `fsx`, `diff`, `syntax`, `markdown`, and `prefs_page` onto the Wave 1 core.
+Media and document codecs (`gif`, `exif`, `h264`, `mux`, `pdf`, `svg`, `qr`, `ocr`, `image`, `pictures`, `capture`, `film`, `ink`, `marks`), rich content (`mermaid`, `flowgraph`, `lucide`, `i18n`), terminal and scripting (`pty`, `term`, `terminal`, `js`, `plugins`, `plugin_api`, `rpc`, `cdp`, `devtools`, `debug`), desktop integration and distribution (`desktop`, `file_request`, `filesearch`, `location`, `secrets`, `setup`, `shell_thumbnail`, `console_launcher`, `crash`, `instance`, `licence`, `remote`, `update`, `changelog`, `release`, `site`, `toolbox`). Wave 2 ported `undo`, `shortcuts`, `config`, `fsx`, `diff`, `syntax`, `markdown`, and `prefs_page` onto the Wave 1 core, and Wave 4 promoted `gt:vt`.
 
 ## Refused Designs
 

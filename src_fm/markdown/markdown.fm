@@ -443,20 +443,31 @@ draw_inline_line :: proc "contextless" (
 	return (pen_y - y) + lh
 }
 
-// Renders a parsed Markdown `Document` inside a scrollable `gt:ui` viewport.
-render_view :: proc "contextless" (
-	s:       ^ui.State,
-	id_key:  string,
-	doc:     ^Document,
-	height:  f32 = 300.0,
-) -> Render_Result {
-	res := Render_Result{}
-	if s == nil || doc == nil do return res
+@(private)
+format_list_marker :: proc "contextless" (num: int, out: []u8) -> string {
+	if len(out) < 3 do return "1."
+	v := num if num > 0 else 1
+	tmp: [12]u8
+	n := 0
+	for v > 0 && n < len(tmp) {
+		tmp[n] = u8('0' + (v % 10))
+		v /= 10
+		n += 1
+	}
+	pos := 0
+	for i := n - 1; i >= 0 && pos < len(out) - 1; i -= 1 {
+		out[pos] = tmp[i]
+		pos += 1
+	}
+	out[pos] = '.'
+	pos += 1
+	return transmute(string)(out[:pos])
+}
 
+@(private)
+estimate_content_height :: proc "contextless" (s: ^ui.State, doc: ^Document) -> f32 {
 	fs := ui.font_size(s)
 	lh := font.font_line_height(s.font_sys, fs) + 4.0
-
-	// Estimate content height for scrollbar (fast single pass over blocks).
 	est_h := f32(16.0)
 	for b in doc.blocks {
 		switch b.kind {
@@ -481,12 +492,23 @@ render_view :: proc "contextless" (
 			est_h += 14.0
 		}
 	}
+	return est_h
+}
 
-	_, ok := ui.scroll_area_begin(s, id_key, height, est_h)
-	if !ok do return res
+// Renders a parsed Markdown `Document` inline into the active `gt:ui` container
+// without creating a nested `scroll_area` (for cards, timelines, and message feeds).
+render_blocks :: proc "contextless" (s: ^ui.State, doc: ^Document) -> Render_Result {
+	res := Render_Result{}
+	if s == nil || doc == nil || len(doc.blocks) == 0 do return res
 
+	fs := ui.font_size(s)
+	lh := font.font_line_height(s.font_sys, fs) + 4.0
 	pal := syntax.palette_default(s.theme.dark)
 	spans: [64]syntax.Span
+
+	has_container := s.container_len > 0
+	y_start := s.containers[s.container_len - 1].cursor_y if has_container else f32(0.0)
+	parent_w := s.containers[s.container_len - 1].content_rect.width if has_container else s.viewport.width
 
 	for b in doc.blocks {
 		switch b.kind {
@@ -494,22 +516,19 @@ render_view :: proc "contextless" (
 			scale := f32(1.45) if b.level == 1 else (f32(1.25) if b.level == 2 else f32(1.1))
 			hfs := fs * scale
 			hlh := font.font_line_height(s.font_sys, hfs) + 6.0
-			r := ui.layout_alloc(s, 0.0, hlh)
+			r := ui.layout_alloc(s, parent_w, hlh)
 			if s.draw_list != nil {
-				parent_w := s.containers[s.container_len - 1].content_rect.width
 				_ = draw_inline_line(s, r.x + 4.0, r.y + 2.0, parent_w - 12.0, b.text, hfs, s.theme.text, &res.clicked_link)
 				if b.level <= 2 {
 					render.draw_fill_rect(s.draw_list, base.Rect{x = r.x + 4.0, y = r.y + hlh - 2.0, width = parent_w - 16.0, height = 1.0}, s.theme.border)
 				}
 			}
 		case .Paragraph:
-			parent_w := s.containers[s.container_len - 1].content_rect.width
 			r := ui.layout_alloc(s, parent_w, lh + 6.0)
 			if s.draw_list != nil {
 				_ = draw_inline_line(s, r.x + 4.0, r.y + 2.0, parent_w - 12.0, b.text, fs, s.theme.text, &res.clicked_link)
 			}
 		case .Blockquote:
-			parent_w := s.containers[s.container_len - 1].content_rect.width
 			r := ui.layout_alloc(s, parent_w, lh + 10.0)
 			if s.draw_list != nil {
 				render.draw_rounded_rect(s.draw_list, base.Rect{x = r.x + 4.0, y = r.y, width = parent_w - 14.0, height = r.height}, 3.0, s.theme.surface)
@@ -517,22 +536,20 @@ render_view :: proc "contextless" (
 				_ = draw_inline_line(s, r.x + 14.0, r.y + 4.0, parent_w - 28.0, b.text, fs, s.theme.text_weak, &res.clicked_link)
 			}
 		case .List_Item:
-			parent_w := s.containers[s.container_len - 1].content_rect.width
 			r := ui.layout_alloc(s, parent_w, lh + 2.0)
 			if s.draw_list != nil {
 				indent := f32(b.level) * 16.0 + 10.0
-				bullet := "•" if !b.ordered else "1."
+				marker_buf: [16]u8
+				bullet := "•" if !b.ordered else format_list_marker(b.list_num, marker_buf[:])
 				render.draw_text(s.draw_list, r.x + indent, r.y + 1.0, bullet, fs, s.theme.accent)
 				_ = draw_inline_line(s, r.x + indent + 18.0, r.y + 1.0, parent_w - indent - 24.0, b.text, fs, s.theme.text, &res.clicked_link)
 			}
 		case .Horizontal_Rule:
-			parent_w := s.containers[s.container_len - 1].content_rect.width
 			r := ui.layout_alloc(s, parent_w, 10.0)
 			if s.draw_list != nil {
 				render.draw_fill_rect(s.draw_list, base.Rect{x = r.x + 4.0, y = r.y + 4.0, width = parent_w - 16.0, height = 1.0}, s.theme.border)
 			}
 		case .Code_Block:
-			parent_w := s.containers[s.container_len - 1].content_rect.width
 			code_lines := 1
 			for ch in transmute([]u8)b.text {
 				if ch == '\n' do code_lines += 1
@@ -581,7 +598,6 @@ render_view :: proc "contextless" (
 				}
 			}
 		case .Table:
-			parent_w := s.containers[s.container_len - 1].content_rect.width
 			if len(b.table_rows) == 0 do continue
 			cols := len(b.table_rows[0].cells)
 			if cols < 1 do cols = 1
@@ -608,7 +624,32 @@ render_view :: proc "contextless" (
 		}
 	}
 
+	if has_container {
+		y_end := s.containers[s.container_len - 1].cursor_y
+		res.content_h = y_end - y_start
+		if res.content_h < 0.0 do res.content_h = 0.0
+	} else {
+		res.content_h = estimate_content_height(s, doc)
+	}
+	return res
+}
+
+// Renders a parsed Markdown `Document` inside a scrollable `gt:ui` viewport.
+render_view :: proc "contextless" (
+	s:       ^ui.State,
+	id_key:  string,
+	doc:     ^Document,
+	height:  f32 = 300.0,
+) -> Render_Result {
+	res := Render_Result{}
+	if s == nil || doc == nil do return res
+
+	est_h := estimate_content_height(s, doc)
+	_, ok := ui.scroll_area_begin(s, id_key, height, est_h)
+	if !ok do return res
+
+	res = render_blocks(s, doc)
 	ui.scroll_area_end(s)
-	res.content_h = est_h
+	if res.content_h < est_h do res.content_h = est_h
 	return res
 }

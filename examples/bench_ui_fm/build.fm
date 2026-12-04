@@ -3,6 +3,7 @@ module build
 // formula build examples/bench_ui_fm/build.fm writes the standalone benchmark `bench_ui_fm`.
 
 import "base:compiler"
+import "base:target"
 import "formula:elf"
 import "formula:pe"
 import "formula:windows"
@@ -12,7 +13,7 @@ import "formula:windows"
 build :: proc() {
 	w := compiler.workspace_create()
 	assert(compiler.workspace_compile(w, "main.fm"))
-	when compiler.HOST_OS == .Windows {
+	when target.OS == .Windows || compiler.HOST_OS == .Windows {
 		k32 := windows.KERNEL32_PROCEDURES
 		u32 := windows.USER32_PROCEDURES
 		g32 := windows.GDI32_PROCEDURES

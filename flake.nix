@@ -17,11 +17,17 @@
       url = "https://flakehub.com/f/cachix/git-hooks.nix/0.1";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    formula = {
+      url = "github:sachahjkl/formula/9e2b879e8ab3e23394fad126daced39303299e96";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.git-hooks.follows = "git-hooks";
+    };
   };
 
   outputs = {
     nixpkgs,
     git-hooks,
+    formula,
     ...
   }: let
     system = "x86_64-linux";
@@ -234,6 +240,51 @@
       wtype
     ];
 
+    formulaPkg = formula.packages.${system}.default;
+
+    # Pure-Formula project automation tool (`tools/tk_fm`), built with the pinned Formula compiler.
+    tkFm = pkgs.stdenvNoCC.mkDerivation {
+      pname = "tk_fm";
+      version = "0.1.0";
+      src = lib.fileset.toSource {
+        root = ./.;
+        fileset = ./tools/tk_fm;
+      };
+      nativeBuildInputs = [formulaPkg pkgs.makeWrapper];
+      dontConfigure = true;
+      dontFixup = true;
+      buildPhase = ''
+        runHook preBuild
+        formula --release --out "$TMPDIR/out" build tools/tk_fm/build.fm
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        install -Dm755 "$TMPDIR/out/tk_fm" "$out/bin/tk_fm"
+        wrapProgram "$out/bin/tk_fm" --set-default FORMULA_BIN "${formulaPkg}/bin/formula"
+        runHook postInstall
+      '';
+    };
+
+    # Pure-Formula unit test suite (`src_fm/` + `tests_fm/`) run in both debug and `--release` modes.
+    formulaTests =
+      pkgs.runCommand "gt-formula-tests" {
+        nativeBuildInputs = [formulaPkg];
+      } ''
+        export HOME="$TMPDIR"
+        cp -r ${
+          lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [./src_fm ./tests_fm];
+          }
+        } "$TMPDIR/work"
+        chmod -R u+w "$TMPDIR/work"
+        cd "$TMPDIR/work"
+        formula --collection gt=src_fm test tests_fm
+        formula --release --collection gt=src_fm test tests_fm
+        touch "$out"
+      '';
+
     preCommitCheck = git-hooks.lib.${system}.run {
       package = pkgs.prek;
       src = ./.;
@@ -246,12 +297,17 @@
   in {
     packages.${system} = {
       inherit odin shokado native zig vt;
+      formula = formulaPkg;
+      tk_fm = tkFm;
       native-rust = nativeRust;
       # the fonts the tests find, whatever the machine has (CI: FONTCONFIG_FILE=$(nix build .#test-fonts ...)): the text and
       # the color glyphs' tests look for these
       test-fonts = pkgs.makeFontsConf {fontDirectories = with pkgs; [dejavu_fonts noto-fonts-color-emoji];};
     };
-    checks.${system}.pre-commit = preCommitCheck;
+    checks.${system} = {
+      pre-commit = preCommitCheck;
+      formula_tests = formulaTests;
+    };
     formatter.${system} = pkgs.alejandra;
 
     devShells.${system}.default = pkgs.mkShell {
