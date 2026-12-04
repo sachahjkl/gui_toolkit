@@ -1579,3 +1579,241 @@ encoding_and_io_ops :: proc(w: io.Writer) -> (base64.Error, b64.Error) {
 	testing.expect(t, strings.contains(out, "encoding_and_io_ops :: proc(w: io.Writer) -> (base64.Encoding_Error, b64.Encoding_Error)"))
 	testing.expect_value(t, stats.flagged_counts["io_writer_unmapped"], 1)
 }
+
+@(test)
+test_wave6_endian_put_arg_swap :: proc(t: ^testing.T) {
+	src := `package wave6_endian
+
+import "core:encoding/endian"
+import end "core:encoding/endian"
+
+put_u16 :: proc(buf: []u8, val: u16) {
+	_ = buf
+	_ = val
+}
+
+write_all :: proc(buf: []u8, order: endian.Byte_Order, a: [dynamic]u8) {
+	endian.put_u16(buf[0:], .Little, u16(len(a))) // keep comment
+	endian.put_u32(buf[2:], .Big, u32(123))
+	endian.put_u64(buf[6:], order, 456)
+	endian.put_i16(buf[14:], .Little, -1)
+	endian.put_i32(buf[16:], .Little, -2)
+	endian.put_i64(buf[20:], .Big, -3)
+	end.put_f32(buf[28:], .Little, 1.5)
+	end.put_f64(buf[32:], .Big, 2.5)
+	put_u16(buf[0:], 7) // local proc must stay untouched
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["endian_put_swap_args"], 8)
+	testing.expectf(t, strings.contains(out, "endian.put_u16(buf[0:], u16(a.count), .Little) // keep comment"), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, "endian.put_u32(buf[2:], u32(123), .Big)"))
+	testing.expect(t, strings.contains(out, "endian.put_u64(buf[6:], 456, order)"))
+	testing.expect(t, strings.contains(out, "endian.put_i16(buf[14:], -1, .Little)"))
+	testing.expect(t, strings.contains(out, "endian.put_i32(buf[16:], -2, .Little)"))
+	testing.expect(t, strings.contains(out, "endian.put_i64(buf[20:], -3, .Big)"))
+	testing.expect(t, strings.contains(out, "end.put_f32(buf[28:], 1.5, .Little)"))
+	testing.expect(t, strings.contains(out, "end.put_f64(buf[32:], 2.5, .Big)"))
+	testing.expect(t, strings.contains(out, "put_u16(buf[0:], 7) // local proc must stay untouched"))
+}
+
+@(test)
+test_wave6_auto_cast_resolution :: proc(t: ^testing.T) {
+	file_a := `package wave6_ac
+
+import "core:sys/posix"
+
+Wl_Interface :: struct { name: cstring }
+
+Callback :: #type proc "c" (code: i32) -> i32
+
+Lib :: struct {
+	create:             proc "c" () -> rawptr,
+	win_fn:             proc "stdcall" (x: u32) -> i32,
+	cb:                 Callback,
+	registry_interface: ^Wl_Interface,
+	count:              u32,
+}
+
+g_lib: Lib
+`
+	file_b := `package wave6_ac
+
+import "core:sys/posix"
+
+load_lib :: proc(h: posix.Symbol_Table, l: ^Lib, raw_val: i64) -> u16 {
+	t := &g_lib
+	t.create = auto_cast posix.dlsym(h, "create")
+	l.win_fn = auto_cast posix.dlsym(h, "win_fn")
+	l.cb = auto_cast posix.dlsym(h, "cb")
+	l.registry_interface = auto_cast posix.dlsym(h, "wl_registry_interface")
+	l.count = auto_cast (raw_val + 1)
+
+	Local_Proc :: #type proc "system" (n: u32) -> u32
+	fn: Local_Proc = auto_cast posix.dlsym(h, "local_proc")
+	fn = auto_cast posix.dlsym(h, "local_proc_2")
+	_ = fn
+
+	typed_n: i32 = auto_cast raw_val
+	typed_n = auto_cast (raw_val * 2)
+	_ = typed_n
+
+	lit := Lib{count = auto_cast raw_val}
+	_ = lit
+
+	// Unknown target stays unresolved and is counted separately.
+	unknown := auto_cast raw_val
+	_ = unknown
+
+	return auto_cast raw_val
+}
+
+return_proc_ptr :: proc(h: posix.Symbol_Table) -> proc "c" () -> rawptr {
+	return auto_cast posix.dlsym(h, "create")
+}
+`
+	imap, imap_ok := import_map_build("")
+	testing.expect(t, imap_ok)
+	defer delete(imap)
+
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	inputs := [?]Source_Input{
+		{filename = "a.odin", src = file_a},
+		{filename = "b.odin", src = file_b},
+	}
+	outputs, ok := translate_package_sources(inputs[:], &opts, &stats)
+	defer {
+		for o in outputs do delete(o)
+		delete(outputs)
+	}
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	out := outputs[1]
+	testing.expectf(t, strings.contains(out, `t.create = transmute(proc "c" () -> rawptr)(posix.dlsym(h, "create"))`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, `l.win_fn = transmute(proc "win64" (x: u32) -> i32)(posix.dlsym(h, "win_fn"))`))
+	testing.expect(t, strings.contains(out, `l.cb = transmute(Callback)(posix.dlsym(h, "cb"))`))
+	testing.expect(t, strings.contains(out, `l.registry_interface = cast(^Wl_Interface)(posix.dlsym(h, "wl_registry_interface"))`))
+	testing.expect(t, strings.contains(out, `l.count = cast(u32)(raw_val + 1)`))
+	testing.expect(t, strings.contains(out, `fn: Local_Proc = transmute(Local_Proc)(posix.dlsym(h, "local_proc"))`))
+	testing.expect(t, strings.contains(out, `fn = transmute(Local_Proc)(posix.dlsym(h, "local_proc_2"))`))
+	testing.expect(t, strings.contains(out, `typed_n: i32 = cast(i32)(raw_val)`))
+	testing.expect(t, strings.contains(out, `typed_n = cast(i32)(raw_val * 2)`))
+	testing.expect(t, strings.contains(out, `lit := Lib{count = cast(u32)(raw_val)}`))
+	testing.expect(t, strings.contains(out, `unknown := auto_cast(raw_val)`))
+	testing.expect(t, strings.contains(out, `return cast(u16)(raw_val)`))
+	testing.expect(t, strings.contains(out, `return transmute(proc "c" () -> rawptr)(posix.dlsym(h, "create"))`))
+
+	testing.expect_value(t, stats.rule_counts["auto_cast_resolved"], 12)
+	testing.expect_value(t, stats.rule_counts["auto_cast_unresolved"], 1)
+	testing.expect_value(t, stats.flagged_counts["auto_cast_unresolved"], 1)
+}
+
+@(test)
+test_wave6_f16_filepath_abs_logger_level_and_clone_to_cstring :: proc(t: ^testing.T) {
+	src := `package wave6_quick
+
+import "base:runtime"
+import "core:path/filepath"
+import "core:strings"
+
+Elem :: enum u8 { f16, f32 }
+
+Atlas :: struct {
+	curves: [][4]f16,
+	dyn:    [dynamic][4]f16,
+	level:  runtime.Logger_Level,
+}
+
+quick_ops :: proc(p: string, ptr: rawptr, level: runtime.Logger_Level) -> cstring {
+	buf := make([][4]f16, 8)
+	_ = buf
+	_ = size_of(f16)
+	_ = transmute(f16)u16(0)
+	_ = (^f16)(ptr)^
+	e := Elem.f16
+	if e == .f16 { _ = level }
+
+	a1, _ := filepath.abs(p)
+	a2, _ := filepath.abs(p, context.temp_allocator)
+	_ = a1
+	_ = a2
+
+	c1 := strings.clone_to_cstring(p)
+	_ = c1
+	return strings.clone_to_cstring(p, context.temp_allocator)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	// Collision-safe auto-imports
+	testing.expectf(t, strings.contains(out, `import "formula:math"`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, `import "formula:os"`))
+	testing.expect(t, strings.contains(out, `import "formula:log"`))
+
+	// f16 -> math.Float16 without touching enum member f16 / .f16
+	testing.expect(t, strings.contains(out, "Elem :: enum u8 { f16, f32 }"))
+	testing.expect(t, strings.contains(out, "curves: [][4]math.Float16,"))
+	testing.expect(t, strings.contains(out, "dyn:    collections.Array([4]math.Float16),"))
+	testing.expect(t, strings.contains(out, "buf := memory.allocator_make_slice(context.allocator, [4]math.Float16, 8)"))
+	testing.expect(t, strings.contains(out, "_ = size_of(math.Float16)"))
+	testing.expect(t, strings.contains(out, "_ = transmute(math.Float16)u16(0)"))
+	testing.expect(t, strings.contains(out, "_ = (^math.Float16)(ptr)^"))
+	testing.expect(t, strings.contains(out, "e := Elem.f16"))
+	testing.expect(t, strings.contains(out, "if e == .f16"))
+
+	// runtime.Logger_Level -> log.Level
+	testing.expect(t, strings.contains(out, "level:  log.Level,"))
+	testing.expect(t, strings.contains(out, "level: log.Level) -> cstring"))
+
+	// filepath.abs -> os.path_abs
+	testing.expect(t, strings.contains(out, "a1, _ := os.path_abs(context.allocator, p)"))
+	testing.expect(t, strings.contains(out, "a2, _ := os.path_abs(context.allocator, p)"))
+
+	// strings.clone_to_cstring -> strings.clone_to_cstring(alloc, s), cstring preserved
+	testing.expect(t, strings.contains(out, "c1 := strings.clone_to_cstring(context.allocator, p)"))
+	testing.expect(t, strings.contains(out, "return strings.clone_to_cstring(context.allocator, p)"))
+}
+
+@(test)
+test_wave6_auto_import_collision_safety :: proc(t: ^testing.T) {
+	src := `package wave6_collide
+
+import "base:runtime"
+import "core:path/filepath"
+
+collide :: proc(math: int, os: int, log: int, p: string, lvl: runtime.Logger_Level) -> [4]f16 {
+	_ = math + os + log
+	_ = lvl
+	abs, _ := filepath.abs(p)
+	_ = abs
+	return {}
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, `import fm_math "formula:math"`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, `import fm_os "formula:os"`))
+	testing.expect(t, strings.contains(out, `import fm_log "formula:log"`))
+	testing.expect(t, strings.contains(out, "lvl: fm_log.Level) -> [4]fm_math.Float16"))
+	testing.expect(t, strings.contains(out, "abs, _ := fm_os.path_abs(context.allocator, p)"))
+}

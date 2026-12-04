@@ -16,16 +16,22 @@ Container_Kind :: enum u8 {
 }
 
 Type_Info :: struct {
-	kind:       Container_Kind,
-	is_ptr:     bool,
-	type_name:  string, // unqualified local struct/alias name or "Allocator"
-	elem_type:  string, // raw source text of element type
-	key_type:   string, // raw source text of map key type
-	val_type:   string, // raw source text of map value type
-	elem_expr:  ^ast.Expr,
-	key_expr:   ^ast.Expr,
-	val_expr:   ^ast.Expr,
-	origin_src: string, // source buffer owning elem_expr/key_expr/val_expr
+	kind:         Container_Kind,
+	is_ptr:       bool,
+	is_proc_type: bool,
+	type_name:    string, // unqualified local struct/alias name or "Allocator"
+	raw_type:     string, // exact declared Odin type text (trimmed)
+	elem_type:    string, // raw source text of element type
+	key_type:     string, // raw source text of map key type
+	val_type:     string, // raw source text of map value type
+	elem_expr:    ^ast.Expr,
+	key_expr:     ^ast.Expr,
+	val_expr:     ^ast.Expr,
+	origin_src:   string, // source buffer owning elem_expr/key_expr/val_expr
+}
+
+type_info_is_known :: proc(ti: Type_Info) -> bool {
+	return ti.kind != .Other || len(ti.type_name) > 0 || len(ti.raw_type) > 0
 }
 
 Struct_Info :: struct {
@@ -44,6 +50,7 @@ Package_Symtab :: struct {
 
 Scope_Frame :: struct {
 	vars:             map[string]Type_Info,
+	type_aliases:     map[string]Type_Info,
 	is_proc_boundary: bool,
 }
 
@@ -76,6 +83,7 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 scope_stack_destroy :: proc(ss: ^Scope_Stack) {
 	for &f in ss.frames {
 		delete(f.vars)
+		delete(f.type_aliases)
 	}
 	delete(ss.frames)
 }
@@ -91,11 +99,34 @@ scope_pop :: proc(ss: ^Scope_Stack) {
 	if len(ss.frames) == 0 do return
 	last := pop(&ss.frames)
 	delete(last.vars)
+	delete(last.type_aliases)
 }
 
 scope_set :: proc(ss: ^Scope_Stack, name: string, ti: Type_Info) {
 	if ss == nil || len(ss.frames) == 0 || len(name) == 0 || name == "_" do return
 	ss.frames[len(ss.frames) - 1].vars[name] = ti
+}
+
+scope_set_type_alias :: proc(ss: ^Scope_Stack, name: string, ti: Type_Info) {
+	if ss == nil || len(ss.frames) == 0 || len(name) == 0 || name == "_" do return
+	frame := &ss.frames[len(ss.frames) - 1]
+	if frame.type_aliases == nil {
+		frame.type_aliases = make(map[string]Type_Info, 4)
+	}
+	frame.type_aliases[name] = ti
+}
+
+scope_lookup_type_alias :: proc(ss: ^Scope_Stack, name: string) -> (ti: Type_Info, ok: bool) {
+	if ss == nil || len(name) == 0 do return {}, false
+	for i := len(ss.frames) - 1; i >= 0; i -= 1 {
+		if found_ti, found := ss.frames[i].type_aliases[name]; found {
+			return found_ti, true
+		}
+		if ss.frames[i].is_proc_boundary {
+			break
+		}
+	}
+	return {}, false
 }
 
 scope_lookup :: proc(ss: ^Scope_Stack, name: string) -> (ti: Type_Info, ok: bool) {
@@ -135,20 +166,33 @@ is_context_expr :: proc(expr: ^ast.Expr) -> bool {
 	return false
 }
 
-symtab_resolve_alias :: proc(pkg: ^Package_Symtab, ti: Type_Info) -> Type_Info {
-	if pkg == nil do return ti
+symtab_resolve_alias :: proc(pkg: ^Package_Symtab, ti: Type_Info, ss: ^Scope_Stack = nil) -> Type_Info {
+	if pkg == nil && ss == nil do return ti
 	cur := ti
+	orig_raw := ti.raw_type
 	for _ in 0..<8 {
 		if cur.kind != .Other || len(cur.type_name) == 0 do break
-		if target, ok := pkg.type_aliases[cur.type_name]; ok {
+		target: Type_Info
+		ok := false
+		if ss != nil {
+			target, ok = scope_lookup_type_alias(ss, cur.type_name)
+		}
+		if !ok && pkg != nil {
+			target, ok = pkg.type_aliases[cur.type_name]
+		}
+		if ok {
 			was_ptr := cur.is_ptr
 			cur = target
 			if was_ptr {
 				cur.is_ptr = true
+				cur.is_proc_type = false
 			}
 		} else {
 			break
 		}
+	}
+	if len(orig_raw) > 0 {
+		cur.raw_type = orig_raw
 	}
 	return cur
 }
@@ -171,34 +215,49 @@ symtab_lookup_struct_field :: proc(pkg: ^Package_Symtab, struct_name: string, fi
 	return {}, false
 }
 
-symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr) -> Type_Info {
+symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr, ss: ^Scope_Stack = nil) -> Type_Info {
 	if expr == nil do return {}
 	#partial switch e in expr.derived_expr {
 	case ^ast.Paren_Expr:
-		return symtab_type_from_expr(pkg, src, e.expr)
+		return symtab_type_from_expr(pkg, src, e.expr, ss)
 
 	case ^ast.Pointer_Type:
-		ti := symtab_type_from_expr(pkg, src, e.elem)
+		ti := symtab_type_from_expr(pkg, src, e.elem, ss)
 		ti.is_ptr = true
+		ti.is_proc_type = false
+		ti.raw_type = strings.trim_space(expr_src_slice(src, expr))
 		return ti
 
 	case ^ast.Multi_Pointer_Type:
-		ti := symtab_type_from_expr(pkg, src, e.elem)
+		ti := symtab_type_from_expr(pkg, src, e.elem, ss)
 		ti.is_ptr = true
+		ti.is_proc_type = false
+		ti.elem_type = expr_src_slice(src, e.elem)
+		ti.elem_expr = e.elem
+		ti.origin_src = src
+		ti.raw_type = strings.trim_space(expr_src_slice(src, expr))
 		return ti
 
 	case ^ast.Distinct_Type:
-		return symtab_type_from_expr(pkg, src, e.type)
+		return symtab_type_from_expr(pkg, src, e.type, ss)
 
 	case ^ast.Helper_Type:
-		return symtab_type_from_expr(pkg, src, e.type)
+		return symtab_type_from_expr(pkg, src, e.type, ss)
 
 	case ^ast.Poly_Type:
-		return symtab_type_from_expr(pkg, src, e.specialization)
+		return symtab_type_from_expr(pkg, src, e.specialization, ss)
+
+	case ^ast.Proc_Type:
+		return Type_Info{
+			raw_type     = strings.trim_space(expr_src_slice(src, expr)),
+			is_proc_type = true,
+			origin_src   = src,
+		}
 
 	case ^ast.Dynamic_Array_Type:
 		return Type_Info{
 			kind       = .Dynamic_Array,
+			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
 			elem_type  = expr_src_slice(src, e.elem),
 			elem_expr  = e.elem,
 			origin_src = src,
@@ -207,6 +266,7 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 	case ^ast.Map_Type:
 		return Type_Info{
 			kind       = .Map,
+			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
 			key_type   = expr_src_slice(src, e.key),
 			val_type   = expr_src_slice(src, e.value),
 			key_expr   = e.key,
@@ -218,43 +278,51 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 		kind: Container_Kind = .Slice if e.len == nil else .Fixed_Array
 		return Type_Info{
 			kind       = kind,
+			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
 			elem_type  = expr_src_slice(src, e.elem),
 			elem_expr  = e.elem,
 			origin_src = src,
 		}
 
+	case ^ast.Bit_Set_Type, ^ast.Typeid_Type:
+		return Type_Info{
+			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
+			origin_src = src,
+		}
+
 	case ^ast.Ident:
 		if e.name == "string" {
-			return Type_Info{kind = .String, type_name = "string"}
+			return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 		}
 		if e.name == "Source_Place" {
-			return Type_Info{kind = .Source_Place, type_name = "Source_Place"}
+			return Type_Info{kind = .Source_Place, type_name = "Source_Place", raw_type = "Source_Place"}
 		}
-		ti := Type_Info{type_name = e.name}
-		return symtab_resolve_alias(pkg, ti)
+		ti := Type_Info{type_name = e.name, raw_type = e.name}
+		return symtab_resolve_alias(pkg, ti, ss)
 
 	case ^ast.Selector_Expr:
+		raw := strings.trim_space(expr_src_slice(src, expr))
 		if e.field != nil {
 			switch e.field.name {
 			case "Allocator":
-				return Type_Info{type_name = "Allocator"}
+				return Type_Info{type_name = "Allocator", raw_type = "Allocator"}
 			case "Builder", "Allocator_Builder":
-				return Type_Info{type_name = "strings.Builder"}
+				return Type_Info{type_name = "strings.Builder", raw_type = raw}
 			case "Source_Code_Location", "Source_Place":
-				return Type_Info{kind = .Source_Place, type_name = "Source_Place"}
+				return Type_Info{kind = .Source_Place, type_name = "Source_Place", raw_type = "Source_Place"}
 			case "Tick":
-				return Type_Info{kind = .Tick, type_name = "Tick"}
+				return Type_Info{kind = .Tick, type_name = "Tick", raw_type = raw}
 			case "RW_Mutex":
-				return Type_Info{kind = .RW_Mutex, type_name = "RW_Mutex"}
+				return Type_Info{kind = .RW_Mutex, type_name = "RW_Mutex", raw_type = raw}
 			}
 		}
-		return {}
+		return Type_Info{raw_type = raw}
 
 	case ^ast.Call_Expr:
 		// Polymorphic type instantiation like `My_Struct(T)`.
 		if id, ok := e.expr.derived_expr.(^ast.Ident); ok {
-			ti := Type_Info{type_name = id.name}
-			return symtab_resolve_alias(pkg, ti)
+			ti := Type_Info{type_name = id.name, raw_type = strings.trim_space(expr_src_slice(src, expr))}
+			return symtab_resolve_alias(pkg, ti, ss)
 		}
 	}
 	return {}
@@ -307,58 +375,76 @@ is_known_string_returning_call :: proc(pkg_expr: ^ast.Expr, field_name: string) 
 	return false
 }
 
-symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, expr: ^ast.Expr) -> Type_Info {
+symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, expr: ^ast.Expr, file_globals: ^map[string]Type_Info = nil) -> Type_Info {
 	if expr == nil do return {}
 	#partial switch e in expr.derived_expr {
 	case ^ast.Paren_Expr:
-		return symtab_infer_expr(pkg, ss, src, e.expr)
+		return symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
 
 	case ^ast.Basic_Lit:
 		if e.tok.kind == .String {
-			return Type_Info{kind = .String, type_name = "string"}
+			return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 		}
 		return {}
 
 	case ^ast.Basic_Directive:
 		if e.name == "caller_location" || e.name == "location" {
-			return Type_Info{kind = .Source_Place, type_name = "Source_Place"}
+			return Type_Info{kind = .Source_Place, type_name = "Source_Place", raw_type = "Source_Place"}
 		}
 		return {}
 
 	case ^ast.Ident:
 		if ti, ok := scope_lookup(ss, e.name); ok {
-			return symtab_resolve_alias(pkg, ti)
+			return symtab_resolve_alias(pkg, ti, ss)
+		}
+		if file_globals != nil {
+			if ti, ok := file_globals^[e.name]; ok {
+				return symtab_resolve_alias(pkg, ti, ss)
+			}
 		}
 		if pkg != nil {
 			if ti, ok := pkg.globals[e.name]; ok {
-				return symtab_resolve_alias(pkg, ti)
+				return symtab_resolve_alias(pkg, ti, ss)
 			}
 		}
 		return {}
 
 	case ^ast.Unary_Expr:
 		if e.op.kind == .And {
-			ti := symtab_infer_expr(pkg, ss, src, e.expr)
+			ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
 			ti.is_ptr = true
+			ti.is_proc_type = false
+			ti.raw_type = ""
 			return ti
 		}
 		return {}
 
 	case ^ast.Deref_Expr:
-		ti := symtab_infer_expr(pkg, ss, src, e.expr)
+		ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
 		ti.is_ptr = false
+		if strings.has_prefix(ti.raw_type, "^") && !strings.has_prefix(ti.raw_type, "[^]") {
+			ti.raw_type = strings.trim_space(ti.raw_type[1:])
+			if strings.has_prefix(ti.raw_type, "proc ") || strings.has_prefix(ti.raw_type, "proc(") || strings.has_prefix(ti.raw_type, "proc\"") {
+				ti.is_proc_type = true
+			} else if len(ti.type_name) > 0 {
+				resolved := symtab_resolve_alias(pkg, Type_Info{type_name = ti.type_name}, ss)
+				ti.is_proc_type = resolved.is_proc_type
+			}
+		} else {
+			ti.raw_type = ""
+		}
 		return ti
 
 	case ^ast.Selector_Expr:
 		if is_context_expr(e.expr) && e.field != nil {
 			if e.field.name == "allocator" || e.field.name == "temp_allocator" {
-				return Type_Info{type_name = "Allocator"}
+				return Type_Info{type_name = "Allocator", raw_type = "Allocator"}
 			}
 		}
-		base_ti := symtab_infer_expr(pkg, ss, src, e.expr)
+		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
 		if e.field != nil {
 			if base_ti.kind == .Source_Place && (e.field.name == "file_path" || e.field.name == "file" || e.field.name == "procedure") {
-				return Type_Info{kind = .String, type_name = "string"}
+				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 			}
 			if len(base_ti.type_name) > 0 {
 				if fti, ok := symtab_lookup_struct_field(pkg, base_ti.type_name, e.field.name); ok {
@@ -369,21 +455,26 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 		return {}
 
 	case ^ast.Index_Expr:
-		base_ti := symtab_infer_expr(pkg, ss, src, e.expr)
+		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
 		switch base_ti.kind {
 		case .Dynamic_Array, .Slice, .Fixed_Array:
 			return symtab_elem_type(pkg, base_ti)
 		case .Map:
 			_, val_ti := symtab_map_kv_types(pkg, base_ti)
 			return val_ti
-		case .String, .Source_Place, .Tick, .RW_Mutex, .Other:
+		case .Other:
+			if base_ti.is_ptr && base_ti.elem_expr != nil {
+				return symtab_elem_type(pkg, base_ti)
+			}
+			return {}
+		case .String, .Source_Place, .Tick, .RW_Mutex:
 			return {}
 		}
 
 	case ^ast.Slice_Expr:
-		base_ti := symtab_infer_expr(pkg, ss, src, e.expr)
+		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals)
 		if base_ti.kind == .String {
-			return Type_Info{kind = .String, type_name = "string"}
+			return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 		}
 		if base_ti.elem_expr != nil {
 			return Type_Info{
@@ -397,69 +488,71 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 
 	case ^ast.Comp_Lit:
 		if e.type != nil {
-			return symtab_type_from_expr(pkg, src, e.type)
+			return symtab_type_from_expr(pkg, src, e.type, ss)
 		}
 		return {}
 
 	case ^ast.Type_Cast:
-		return symtab_type_from_expr(pkg, src, e.type)
+		return symtab_type_from_expr(pkg, src, e.type, ss)
 
 	case ^ast.Type_Assertion:
-		return symtab_type_from_expr(pkg, src, e.type)
+		return symtab_type_from_expr(pkg, src, e.type, ss)
 
 	case ^ast.Ternary_If_Expr:
-		ti := symtab_infer_expr(pkg, ss, src, e.x)
-		if ti.kind != .Other || len(ti.type_name) > 0 {
+		ti := symtab_infer_expr(pkg, ss, src, e.x, file_globals)
+		if type_info_is_known(ti) {
 			return ti
 		}
-		return symtab_infer_expr(pkg, ss, src, e.y)
+		return symtab_infer_expr(pkg, ss, src, e.y, file_globals)
 
 	case ^ast.Ternary_When_Expr:
-		ti := symtab_infer_expr(pkg, ss, src, e.x)
-		if ti.kind != .Other || len(ti.type_name) > 0 {
+		ti := symtab_infer_expr(pkg, ss, src, e.x, file_globals)
+		if type_info_is_known(ti) {
 			return ti
 		}
-		return symtab_infer_expr(pkg, ss, src, e.y)
+		return symtab_infer_expr(pkg, ss, src, e.y, file_globals)
 
 	case ^ast.Or_Else_Expr:
-		return symtab_infer_expr(pkg, ss, src, e.x)
+		return symtab_infer_expr(pkg, ss, src, e.x, file_globals)
 
 	case ^ast.Call_Expr:
 		if bd, is_bd := e.expr.derived_expr.(^ast.Basic_Directive); is_bd && bd.name == "location" {
-			return Type_Info{kind = .Source_Place, type_name = "Source_Place"}
+			return Type_Info{kind = .Source_Place, type_name = "Source_Place", raw_type = "Source_Place"}
 		}
 		if id, ok := e.expr.derived_expr.(^ast.Ident); ok {
 			if id.name == "string" {
-				return Type_Info{kind = .String, type_name = "string"}
+				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 			}
 			if id.name == "make" && len(e.args) >= 1 {
-				return symtab_type_from_expr(pkg, src, e.args[0])
+				return symtab_type_from_expr(pkg, src, e.args[0], ss)
 			}
 			if id.name == "new" && len(e.args) >= 1 {
-				ti := symtab_type_from_expr(pkg, src, e.args[0])
+				ti := symtab_type_from_expr(pkg, src, e.args[0], ss)
 				ti.is_ptr = true
+				ti.is_proc_type = false
+				ti.raw_type = ""
 				return ti
 			}
 			if (id.name == "pop" || id.name == "pop_safe") && len(e.args) == 1 {
-				arr_ti := symtab_infer_expr(pkg, ss, src, e.args[0])
+				arr_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals)
 				if arr_ti.kind == .Dynamic_Array {
 					return symtab_elem_type(pkg, arr_ti)
 				}
 			}
 			if pkg != nil {
 				if rti, rok := pkg.proc_returns[id.name]; rok {
-					return symtab_resolve_alias(pkg, rti)
+					return symtab_resolve_alias(pkg, rti, ss)
 				}
 				if _, sok := pkg.structs[id.name]; sok {
-					return Type_Info{type_name = id.name}
+					return Type_Info{type_name = id.name, raw_type = id.name}
 				}
 				if _, aok := pkg.type_aliases[id.name]; aok {
-					return symtab_resolve_alias(pkg, Type_Info{type_name = id.name})
+					return symtab_resolve_alias(pkg, Type_Info{type_name = id.name, raw_type = id.name}, ss)
 				}
 			}
 		} else if pe, pok := e.expr.derived_expr.(^ast.Paren_Expr); pok {
 			// Parenthesized pointer/type conversion such as `(^Log)(data)`.
-			return symtab_type_from_expr(pkg, src, pe.expr)
+			return symtab_type_from_expr(pkg, src, pe.expr, ss)
 		} else if se, sok := e.expr.derived_expr.(^ast.Selector_Expr); sok && se.field != nil {
 			switch se.field.name {
 			case "builder_make", "builder_make_none", "builder_make_len", "builder_make_len_cap", "allocator_builder_make":
@@ -468,10 +561,10 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				return Type_Info{kind = .Tick, type_name = "Tick"}
 			}
 			if is_known_string_returning_call(se.expr, se.field.name) {
-				return Type_Info{kind = .String, type_name = "string"}
+				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 			}
 			if strings.contains(se.field.name, "allocator") {
-				return Type_Info{type_name = "Allocator"}
+				return Type_Info{type_name = "Allocator", raw_type = "Allocator"}
 			}
 		}
 	}
@@ -535,13 +628,12 @@ extract_struct_info :: proc(pkg: ^Package_Symtab, src: string, st: ^ast.Struct_T
 	return si
 }
 
-@(private = "file")
 is_type_decl_rhs :: proc(expr: ^ast.Expr) -> bool {
 	if expr == nil do return false
 	#partial switch _ in expr.derived_expr {
 	case ^ast.Struct_Type, ^ast.Union_Type, ^ast.Enum_Type, ^ast.Dynamic_Array_Type,
 	     ^ast.Map_Type, ^ast.Array_Type, ^ast.Pointer_Type, ^ast.Multi_Pointer_Type,
-	     ^ast.Distinct_Type, ^ast.Bit_Set_Type, ^ast.Bit_Field_Type, ^ast.Proc_Type:
+	     ^ast.Distinct_Type, ^ast.Helper_Type, ^ast.Bit_Set_Type, ^ast.Bit_Field_Type, ^ast.Proc_Type:
 		return true
 	}
 	return false
@@ -661,7 +753,7 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 			if !s.is_mutable && idx < len(s.values) && s.values[idx] != nil {
 				if pl, is_pl := s.values[idx].derived_expr.(^ast.Proc_Lit); is_pl {
 					rti := first_proc_return_type(pkg, src, pl.type)
-					if rti.kind != .Other || len(rti.type_name) > 0 {
+					if type_info_is_known(rti) {
 						pkg.proc_returns[id.name] = rti
 					}
 					continue
@@ -674,18 +766,18 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 			if s.type != nil {
 				if pt, is_pt := s.type.derived_expr.(^ast.Proc_Type); is_pt && !s.is_mutable {
 					rti := first_proc_return_type(pkg, src, pt)
-					if rti.kind != .Other || len(rti.type_name) > 0 {
+					if type_info_is_known(rti) {
 						pkg.proc_returns[id.name] = rti
 					}
 					continue
 				}
 				ti := symtab_type_from_expr(pkg, src, s.type)
-				if ti.kind != .Other || len(ti.type_name) > 0 {
+				if type_info_is_known(ti) {
 					pkg.globals[id.name] = ti
 				}
 			} else if idx < len(s.values) && s.values[idx] != nil {
 				ti := symtab_infer_expr(pkg, nil, src, s.values[idx])
-				if ti.kind != .Other || len(ti.type_name) > 0 {
+				if type_info_is_known(ti) {
 					pkg.globals[id.name] = ti
 				}
 			}
@@ -725,6 +817,54 @@ scope_bind_struct_using :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, struct_n
 	}
 }
 
+// Collects top-level globals declared in a single file so platform-specific files
+// that share a global name (e.g. `sys: Linux_State` vs `sys: Windows_State`) resolve locally first.
+symtab_scan_file_globals :: proc(pkg: ^Package_Symtab, file: ^ast.File, out: ^map[string]Type_Info) {
+	if file == nil || out == nil do return
+	scan_stmt :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stmt, out: ^map[string]Type_Info) {
+		if stmt == nil do return
+		#partial switch s in stmt.derived_stmt {
+		case ^ast.When_Stmt:
+			if blk, ok := s.body.derived_stmt.(^ast.Block_Stmt); ok {
+				for child in blk.stmts do scan_stmt(pkg, src, child, out)
+			} else {
+				scan_stmt(pkg, src, s.body, out)
+			}
+			if s.else_stmt != nil {
+				if eblk, ok := s.else_stmt.derived_stmt.(^ast.Block_Stmt); ok {
+					for child in eblk.stmts do scan_stmt(pkg, src, child, out)
+				} else {
+					scan_stmt(pkg, src, s.else_stmt, out)
+				}
+			}
+		case ^ast.Value_Decl:
+			for name_expr, idx in s.names {
+				id, ok := name_expr.derived_expr.(^ast.Ident)
+				if !ok do continue
+				if !s.is_mutable && idx < len(s.values) && s.values[idx] != nil {
+					if _, is_pl := s.values[idx].derived_expr.(^ast.Proc_Lit); is_pl do continue
+					if is_type_decl_rhs(s.values[idx]) do continue
+				}
+				if s.type != nil {
+					if _, is_pt := s.type.derived_expr.(^ast.Proc_Type); is_pt && !s.is_mutable do continue
+					ti := symtab_type_from_expr(pkg, src, s.type)
+					if type_info_is_known(ti) {
+						out^[id.name] = ti
+					}
+				} else if idx < len(s.values) && s.values[idx] != nil {
+					ti := symtab_infer_expr(pkg, nil, src, s.values[idx], out)
+					if type_info_is_known(ti) {
+						out^[id.name] = ti
+					}
+				}
+			}
+		}
+	}
+	for decl in file.decls {
+		scan_stmt(pkg, file.src, decl, out)
+	}
+}
+
 // Binds procedure parameters and named results into the current scope frame.
 scope_bind_proc_sig :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, pt: ^ast.Proc_Type) {
 	if pt == nil do return
@@ -734,11 +874,11 @@ scope_bind_proc_sig :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string,
 			if field == nil do continue
 			ti: Type_Info
 			if field.type != nil {
-				ti = symtab_type_from_expr(pkg, src, field.type)
+				ti = symtab_type_from_expr(pkg, src, field.type, ss)
 			} else if field.default_value != nil {
 				ti = symtab_infer_expr(pkg, ss, src, field.default_value)
 			}
-			if ti.kind == .Other && len(ti.type_name) == 0 do continue
+			if !type_info_is_known(ti) do continue
 			for name_expr in field.names {
 				if id, ok := name_expr.derived_expr.(^ast.Ident); ok {
 					scope_set(ss, id.name, ti)

@@ -119,6 +119,7 @@ Auto_Import_Kind :: enum u8 {
 	Os,
 	Math,
 	Target,
+	Log,
 }
 
 @(private = "file")
@@ -161,6 +162,18 @@ AUTO_IMPORT_SPECS := [Auto_Import_Kind]Auto_Import_Spec{
 		candidates   = {"target", "fm_target", "fm_target_"},
 		stat_key     = "auto_import_target",
 	},
+	.Log = {
+		formula_path = "formula:log",
+		default_name = "log",
+		candidates   = {"log", "fm_log", "fm_log_"},
+		stat_key     = "auto_import_log",
+	},
+}
+
+@(private = "file")
+Auto_Cast_Target :: struct {
+	type_str: string,
+	is_proc:  bool,
 }
 
 @(private = "file")
@@ -172,32 +185,36 @@ Auto_Import_Slot :: struct {
 
 @(private = "file")
 Rewriter :: struct {
-	src:                string,
-	filename:           string,
-	opts:               ^Translate_Options,
-	stats:              ^Translate_Stats,
-	pkg:                ^Package_Symtab,
-	scopes:             Scope_Stack,
-	edits:              Edit_List,
-	scratch:            [dynamic]string, // heap strings referenced by edits, freed after apply
-	auto_imports:       [Auto_Import_Kind]Auto_Import_Slot,
-	math_aliases:       map[string]bool,
-	runtime_aliases:    map[string]bool,
-	strings_aliases:    map[string]bool,
-	os_aliases:         map[string]bool,
-	intrinsics_aliases: map[string]bool,
-	time_aliases:       map[string]bool,
-	fmt_aliases:        map[string]bool,
-	simd_aliases:       map[string]bool,
-	slice_aliases:      map[string]bool,
-	virtual_aliases:    map[string]bool,
-	linux_aliases:      map[string]bool,
-	mem_aliases:        map[string]bool,
-	sync_aliases:       map[string]bool,
-	base64_aliases:     map[string]bool,
-	io_aliases:         map[string]bool,
-	map_iter_counter:   int,
-	ctx_assign_counter: int,
+	src:                  string,
+	filename:             string,
+	opts:                 ^Translate_Options,
+	stats:                ^Translate_Stats,
+	pkg:                  ^Package_Symtab,
+	file_globals:         map[string]Type_Info,
+	scopes:               Scope_Stack,
+	edits:                Edit_List,
+	scratch:              [dynamic]string, // heap strings referenced by edits, freed after apply
+	auto_imports:         [Auto_Import_Kind]Auto_Import_Slot,
+	math_aliases:         map[string]bool,
+	runtime_aliases:      map[string]bool,
+	strings_aliases:      map[string]bool,
+	os_aliases:           map[string]bool,
+	intrinsics_aliases:   map[string]bool,
+	time_aliases:         map[string]bool,
+	fmt_aliases:          map[string]bool,
+	simd_aliases:         map[string]bool,
+	slice_aliases:        map[string]bool,
+	virtual_aliases:      map[string]bool,
+	linux_aliases:        map[string]bool,
+	mem_aliases:          map[string]bool,
+	sync_aliases:         map[string]bool,
+	base64_aliases:       map[string]bool,
+	io_aliases:           map[string]bool,
+	endian_aliases:       map[string]bool,
+	filepath_aliases:     map[string]bool,
+	current_return_types: []Auto_Cast_Target,
+	map_iter_counter:     int,
+	ctx_assign_counter:   int,
 }
 
 @(private = "file")
@@ -216,6 +233,7 @@ rewriter_owned :: proc(r: ^Rewriter, s: string) -> string {
 rewriter_destroy :: proc(r: ^Rewriter) {
 	edit_list_destroy(&r.edits)
 	scope_stack_destroy(&r.scopes)
+	delete(r.file_globals)
 	delete(r.math_aliases)
 	delete(r.runtime_aliases)
 	delete(r.strings_aliases)
@@ -231,10 +249,147 @@ rewriter_destroy :: proc(r: ^Rewriter) {
 	delete(r.sync_aliases)
 	delete(r.base64_aliases)
 	delete(r.io_aliases)
+	delete(r.endian_aliases)
+	delete(r.filepath_aliases)
 	for s in r.scratch {
 		delete(s)
 	}
 	delete(r.scratch)
+}
+
+@(private = "file")
+infer_expr :: proc(r: ^Rewriter, expr: ^ast.Expr) -> Type_Info {
+	return symtab_infer_expr(r.pkg, &r.scopes, r.src, expr, &r.file_globals)
+}
+
+@(private = "file")
+unwrap_auto_cast :: proc(expr: ^ast.Expr) -> (ac: ^ast.Auto_Cast, ok: bool) {
+	cur := expr
+	for cur != nil {
+		if pe, is_pe := cur.derived_expr.(^ast.Paren_Expr); is_pe {
+			cur = pe.expr
+			continue
+		}
+		if a, is_ac := cur.derived_expr.(^ast.Auto_Cast); is_ac && a.expr != nil {
+			return a, true
+		}
+		break
+	}
+	return nil, false
+}
+
+@(private = "file")
+is_proc_type_text :: proc(t: string) -> bool {
+	return strings.has_prefix(t, "proc ") || strings.has_prefix(t, "proc(") || strings.has_prefix(t, "proc\"")
+}
+
+@(private = "file")
+normalize_auto_cast_type :: proc(r: ^Rewriter, ti: Type_Info) -> (target: Auto_Cast_Target, ok: bool) {
+	raw := strings.trim_space(ti.raw_type)
+	if len(raw) == 0 do return {}, false
+	if strings.has_prefix(raw, "#type ") {
+		raw = strings.trim_space(raw[len("#type "):])
+	}
+	if len(raw) == 0 do return {}, false
+	if strings.contains(raw, "\n") || strings.contains(raw, "//") || strings.contains(raw, "/*") {
+		return {}, false
+	}
+	if strings.contains(raw, "[dynamic]") || strings.contains(raw, "map[") || strings.contains(raw, "bit_field") {
+		return {}, false
+	}
+	if strings.has_prefix(raw, "struct ") || strings.has_prefix(raw, "struct{") ||
+	   strings.has_prefix(raw, "union ") || strings.has_prefix(raw, "union{") ||
+	   strings.has_prefix(raw, "enum ") || strings.has_prefix(raw, "enum{") {
+		return {}, false
+	}
+
+	norm := raw
+	if strings.contains(norm, `"stdcall"`) {
+		norm, _ = strings.replace_all(norm, `"stdcall"`, `"win64"`, context.temp_allocator)
+	}
+	if strings.contains(norm, `"fastcall"`) {
+		norm, _ = strings.replace_all(norm, `"fastcall"`, `"win64"`, context.temp_allocator)
+	}
+	for tag in ([?]string{"#optional_ok", "#optional_allocator_error", "#bounds_check", "#no_bounds_check", "#no_broadcast", "#no_capture", "#const"}) {
+		if strings.contains(norm, tag) {
+			norm, _ = strings.replace_all(norm, tag, "", context.temp_allocator)
+		}
+	}
+	norm = strings.trim_space(norm)
+	if len(norm) == 0 do return {}, false
+
+	switch norm {
+	case "f16":
+		math_alias := use_auto_import(r, .Math)
+		norm = fmt.tprintf("%s.Float16", math_alias)
+	case "runtime.Allocator", "mem.Allocator":
+		norm = "Allocator"
+	case "runtime.Context":
+		norm = "Context"
+	case "runtime.Source_Code_Location":
+		norm = "Source_Place"
+	case "runtime.Logger_Level":
+		log_alias := use_auto_import(r, .Log)
+		norm = fmt.tprintf("%s.Level", log_alias)
+	case "linux.Fd":
+		norm = "i32"
+	}
+
+	return Auto_Cast_Target{
+		type_str = norm,
+		is_proc  = ti.is_proc_type || is_proc_type_text(norm),
+	}, true
+}
+
+@(private = "file")
+rewrite_auto_cast_with_target :: proc(r: ^Rewriter, ac: ^ast.Auto_Cast, target: Auto_Cast_Target, depth: int) {
+	if ac == nil || ac.expr == nil do return
+	// Visit inner expression first so child rewrites (e.g. map index reads) never discard our closing `)`.
+	visit_expr(r, ac.expr, false, false, depth + 1)
+	kw := "transmute" if target.is_proc else "cast"
+	if _, already_paren := ac.expr.derived_expr.(^ast.Paren_Expr); already_paren {
+		prefix := rewriter_owned(r, fmt.aprintf("%s(%s)", kw, target.type_str))
+		edit_replace(&r.edits, ac.op.pos.offset, ac.expr.pos.offset, prefix, depth)
+	} else {
+		prefix := rewriter_owned(r, fmt.aprintf("%s(%s)(", kw, target.type_str))
+		edit_replace(&r.edits, ac.op.pos.offset, ac.expr.pos.offset, prefix, depth)
+		edit_close(&r.edits, ac.expr.end.offset, ")", depth)
+	}
+	inc_rule(r.stats, "auto_cast_resolved")
+}
+
+@(private = "file")
+build_proc_return_targets :: proc(r: ^Rewriter, pt: ^ast.Proc_Type) -> []Auto_Cast_Target {
+	if pt == nil || pt.results == nil || len(pt.results.list) == 0 do return nil
+	targets := make([dynamic]Auto_Cast_Target, 0, len(pt.results.list), context.temp_allocator)
+	for field in pt.results.list {
+		if field == nil do continue
+		type_expr: ^ast.Expr
+		count := 1
+		if field.type != nil {
+			type_expr = field.type
+			if len(field.names) > 1 {
+				count = len(field.names)
+			}
+		} else if len(field.names) == 1 {
+			type_expr = field.names[0]
+		}
+		target: Auto_Cast_Target
+		if type_expr != nil {
+			ti := symtab_type_from_expr(r.pkg, r.src, type_expr, &r.scopes)
+			rendered := strings.trim_space(edits_apply_range(r.src, type_expr.pos.offset, type_expr.end.offset, &r.edits, context.temp_allocator))
+			if len(rendered) > 0 && !strings.contains(rendered, "\n") {
+				target = Auto_Cast_Target{
+					type_str = rendered,
+					is_proc  = ti.is_proc_type || is_proc_type_text(rendered),
+				}
+			}
+		}
+		for _ in 0..<count {
+			append(&targets, target)
+		}
+	}
+	return targets[:]
 }
 
 @(private = "file")
@@ -346,6 +501,8 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 	r.sync_aliases = make(map[string]bool, 4)
 	r.base64_aliases = make(map[string]bool, 4)
 	r.io_aliases = make(map[string]bool, 4)
+	r.endian_aliases = make(map[string]bool, 4)
+	r.filepath_aliases = make(map[string]bool, 4)
 
 	used_aliases := make(map[string]bool, len(file.imports) + 8, context.temp_allocator)
 	local_names := make(map[string]bool, 32, context.temp_allocator)
@@ -395,11 +552,18 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 			r.math_aliases[alias] = true
 			r.auto_imports[.Math].has_import = true
 			r.auto_imports[.Math].alias = alias
-		case "core:math/bits":
+		case "core:math/bits", "core:math/linalg":
 			if !r.auto_imports[.Math].has_import {
 				r.auto_imports[.Math].has_import = true
 				r.auto_imports[.Math].alias = alias
 			}
+		case "core:log", "formula:log":
+			r.auto_imports[.Log].has_import = true
+			r.auto_imports[.Log].alias = alias
+		case "core:encoding/endian":
+			r.endian_aliases[alias] = true
+		case "core:path/filepath", "formula:path":
+			r.filepath_aliases[alias] = true
 		case "core:strings", "formula:strings":
 			r.strings_aliases[alias] = true
 		case "base:runtime":
@@ -1590,11 +1754,20 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		// Handle `m[k] = v` -> `collections.map_alloc_set(&m, k, v)` when `m` is a tracked Map.
 		if s.op.kind == .Eq && len(s.lhs) == 1 && len(s.rhs) == 1 {
 			if idx, is_idx := s.lhs[0].derived_expr.(^ast.Index_Expr); is_idx {
-				ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, idx.expr)
+				ti := infer_expr(r, idx.expr)
 				if ti.kind == .Map {
 					visit_expr(r, idx.expr, false, false, depth + 1)
 					visit_expr(r, idx.index, false, false, depth + 1)
-					visit_expr(r, s.rhs[0], false, in_control_header, depth + 1)
+					if ac, is_ac := unwrap_auto_cast(s.rhs[0]); is_ac {
+						_, val_ti := symtab_map_kv_types(r.pkg, ti)
+						if target, tok := normalize_auto_cast_type(r, val_ti); tok {
+							rewrite_auto_cast_with_target(r, ac, target, depth + 1)
+						} else {
+							visit_expr(r, s.rhs[0], false, in_control_header, depth + 1)
+						}
+					} else {
+						visit_expr(r, s.rhs[0], false, in_control_header, depth + 1)
+					}
 					ptr_txt := ptr_arg_text(r, idx.expr, ti)
 					key_txt := edits_apply_range(r.src, idx.index.pos.offset, idx.index.end.offset, &r.edits, context.temp_allocator)
 					val_txt := edits_apply_range(r.src, s.rhs[0].pos.offset, s.rhs[0].end.offset, &r.edits, context.temp_allocator)
@@ -1610,7 +1783,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		// Flag compound assignment on map index (`m[k] += v`) without lowering LHS to an rvalue call.
 		if s.op.kind != .Eq && len(s.lhs) == 1 {
 			if idx, is_idx := s.lhs[0].derived_expr.(^ast.Index_Expr); is_idx {
-				ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, idx.expr)
+				ti := infer_expr(r, idx.expr)
 				if ti.kind == .Map {
 					record_flag(r.stats, r.filename, s.pos, "map_compound_assign", r.src[s.pos.offset:min(s.end.offset, s.pos.offset + 48)])
 					visit_expr(r, idx.expr, false, false, depth + 1)
@@ -1625,7 +1798,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		// Handle `v, ok = m[k]` -> `v, ok = collections.map_alloc_get(&m, k)` when `m` is a tracked Map.
 		if s.op.kind == .Eq && len(s.lhs) == 2 && len(s.rhs) == 1 {
 			if idx, is_idx := s.rhs[0].derived_expr.(^ast.Index_Expr); is_idx {
-				ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, idx.expr)
+				ti := infer_expr(r, idx.expr)
 				if ti.kind == .Map {
 					for e in s.lhs {
 						visit_expr(r, e, false, in_control_header, depth + 1)
@@ -1656,7 +1829,16 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		for e in s.lhs {
 			visit_expr(r, e, false, in_control_header, depth + 1)
 		}
-		for e in s.rhs {
+		for e, idx in s.rhs {
+			if s.op.kind == .Eq && len(s.lhs) == len(s.rhs) {
+				if ac, is_ac := unwrap_auto_cast(e); is_ac {
+					lhs_ti := infer_expr(r, s.lhs[idx])
+					if target, tok := normalize_auto_cast_type(r, lhs_ti); tok {
+						rewrite_auto_cast_with_target(r, ac, target, depth + 1)
+						continue
+					}
+				}
+			}
 			visit_expr(r, e, false, in_control_header, depth + 1)
 		}
 
@@ -1725,7 +1907,13 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 				}
 			}
 		}
-		for res in s.results {
+		for res, idx in s.results {
+			if len(s.results) == len(r.current_return_types) && len(r.current_return_types[idx].type_str) > 0 {
+				if ac, is_ac := unwrap_auto_cast(res); is_ac {
+					rewrite_auto_cast_with_target(r, ac, r.current_return_types[idx], depth + 1)
+					continue
+				}
+			}
 			visit_expr(r, res, false, false, depth + 1)
 		}
 
@@ -2020,22 +2208,36 @@ visit_value_decl :: proc(r: ^Rewriter, vd: ^ast.Value_Decl, is_top_level: bool, 
 		// Resolve inferred local types BEFORE visiting values (or from original AST) and bind AFTER visiting values
 		// so `x := make([dynamic]int)` or `x := x` resolves RHS in the outer scope.
 		inferred_locals: []Type_Info
+		decl_ti: Type_Info
+		decl_target: Auto_Cast_Target
+		if vd.type != nil {
+			decl_ti = symtab_type_from_expr(r.pkg, r.src, vd.type, &r.scopes)
+			type_txt := strings.trim_space(edits_apply_range(r.src, vd.type.pos.offset, vd.type.end.offset, &r.edits, context.temp_allocator))
+			if len(type_txt) > 0 && !strings.contains(type_txt, "\n") {
+				decl_target = Auto_Cast_Target{
+					type_str = type_txt,
+					is_proc  = decl_ti.is_proc_type || is_proc_type_text(type_txt),
+				}
+			}
+		}
 		if !is_top_level {
 			inferred_locals = make([]Type_Info, len(vd.names), context.temp_allocator)
-			decl_ti: Type_Info
-			if vd.type != nil {
-				decl_ti = symtab_type_from_expr(r.pkg, r.src, vd.type)
-			}
 			for _, i in vd.names {
 				if vd.type != nil {
 					inferred_locals[i] = decl_ti
 				} else if i < len(vd.values) {
-					inferred_locals[i] = symtab_infer_expr(r.pkg, &r.scopes, r.src, vd.values[i])
+					inferred_locals[i] = infer_expr(r, vd.values[i])
 				}
 			}
 		}
 
 		for val in vd.values {
+			if len(decl_target.type_str) > 0 {
+				if ac, is_ac := unwrap_auto_cast(val); is_ac {
+					rewrite_auto_cast_with_target(r, ac, decl_target, depth + 1)
+					continue
+				}
+			}
 			// Check whether this is a top-level type alias `Name :: SomeType` or proc/struct/enum/union.
 			visit_expr(r, val, false, in_control_header, depth + 1)
 		}
@@ -2043,6 +2245,10 @@ visit_value_decl :: proc(r: ^Rewriter, vd: ^ast.Value_Decl, is_top_level: bool, 
 		if !is_top_level {
 			for name, i in vd.names {
 				if id, ok := name.derived_expr.(^ast.Ident); ok {
+					if !vd.is_mutable && vd.type == nil && i < len(vd.values) && is_type_decl_rhs(vd.values[i]) {
+						scope_set_type_alias(&r.scopes, id.name, symtab_type_from_expr(r.pkg, r.src, vd.values[i], &r.scopes))
+						continue
+					}
 					scope_set(&r.scopes, id.name, inferred_locals[i])
 					if vd.is_using && len(inferred_locals[i].type_name) > 0 {
 						scope_bind_struct_using(r.pkg, &r.scopes, inferred_locals[i].type_name)
@@ -2161,6 +2367,13 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 
 	#partial switch e in expr.derived_expr {
 	case ^ast.Ident:
+		if in_type_pos && e.name == "f16" && is_builtin_unshadowed(r, "f16") && !(r.pkg != nil && "f16" in r.pkg.top_names) {
+			math_alias := use_auto_import(r, .Math)
+			rep := rewriter_owned(r, fmt.aprintf("%s.Float16", math_alias))
+			edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+			inc_rule(r.stats, "f16_to_math_float16")
+			return
+		}
 		if !in_type_pos && try_rewrite_odin_target_const(r, e, depth) {
 			return
 		}
@@ -2204,6 +2417,9 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		saved_ctx_assign := r.ctx_assign_counter
 		r.ctx_assign_counter = 0
 		defer r.ctx_assign_counter = saved_ctx_assign
+		saved_ret_types := r.current_return_types
+		r.current_return_types = build_proc_return_targets(r, e.type)
+		defer r.current_return_types = saved_ret_types
 		scope_push(&r.scopes, true)
 		defer scope_pop(&r.scopes)
 		scope_bind_proc_sig(r.pkg, &r.scopes, r.src, e.type)
@@ -2239,22 +2455,33 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		}
 		visit_expr(r, e.tag, false, false, depth + 1)
 		visit_expr(r, e.type, true, false, depth + 1)
-		cl_ti := symtab_type_from_expr(r.pkg, r.src, e.type) if e.type != nil else Type_Info{}
+		cl_ti := symtab_type_from_expr(r.pkg, r.src, e.type, &r.scopes) if e.type != nil else Type_Info{}
 		for elem in e.elems {
-			visit_expr(r, elem, false, false, depth + 1)
-			if cl_ti.kind == .Tick || cl_ti.kind == .Source_Place {
-				if fv, is_fv := elem.derived_expr.(^ast.Field_Value); is_fv {
-					if fid, is_fid := fv.field.derived_expr.(^ast.Ident); is_fid {
-						if cl_ti.kind == .Tick && fid.name == "_nsec" {
-							edit_replace(&r.edits, fid.pos.offset, fid.end.offset, "nanoseconds", depth + 2)
-							inc_rule(r.stats, "tick_nsec_to_nanoseconds")
-						} else if cl_ti.kind == .Source_Place && fid.name == "file_path" {
-							edit_replace(&r.edits, fid.pos.offset, fid.end.offset, "file", depth + 2)
-							inc_rule(r.stats, "source_place_file_path_to_file")
+			if fv, is_fv := elem.derived_expr.(^ast.Field_Value); is_fv {
+				if fid, is_fid := fv.field.derived_expr.(^ast.Ident); is_fid {
+					if len(cl_ti.type_name) > 0 {
+						if ac, is_ac := unwrap_auto_cast(fv.value); is_ac {
+							if fti, fok := symtab_lookup_struct_field(r.pkg, cl_ti.type_name, fid.name); fok {
+								if target, tok := normalize_auto_cast_type(r, fti); tok {
+									visit_expr(r, fv.field, false, false, depth + 2)
+									rewrite_auto_cast_with_target(r, ac, target, depth + 2)
+									continue
+								}
+							}
 						}
 					}
+					visit_expr(r, elem, false, false, depth + 1)
+					if cl_ti.kind == .Tick && fid.name == "_nsec" {
+						edit_replace(&r.edits, fid.pos.offset, fid.end.offset, "nanoseconds", depth + 2)
+						inc_rule(r.stats, "tick_nsec_to_nanoseconds")
+					} else if cl_ti.kind == .Source_Place && fid.name == "file_path" {
+						edit_replace(&r.edits, fid.pos.offset, fid.end.offset, "file", depth + 2)
+						inc_rule(r.stats, "source_place_file_path_to_file")
+					}
+					continue
 				}
 			}
+			visit_expr(r, elem, false, false, depth + 1)
 		}
 
 	case ^ast.Tag_Expr:
@@ -2331,6 +2558,13 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				if e.field.name == "Source_Code_Location" {
 					edit_replace(&r.edits, e.pos.offset, e.end.offset, "Source_Place", depth)
 					inc_rule(r.stats, "runtime_source_loc_to_source_place")
+					return
+				}
+				if e.field.name == "Logger_Level" {
+					log_alias := use_auto_import(r, .Log)
+					rep := rewriter_owned(r, fmt.aprintf("%s.Level", log_alias))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "runtime_logger_level_to_log")
 					return
 				}
 				if mapped, ok := map_runtime_arena_name(e.field.name); ok {
@@ -2503,8 +2737,15 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 			return
 		}
 		visit_expr(r, e.expr, false, false, depth + 1)
-		for arg in e.args {
-			visit_expr(r, arg, false, false, depth + 1)
+		is_type_query_builtin := false
+		if bid, is_bid := e.expr.derived_expr.(^ast.Ident); is_bid && len(e.args) == 1 && is_builtin_unshadowed(r, bid.name) {
+			if bid.name == "size_of" || bid.name == "align_of" || bid.name == "typeid_of" {
+				is_type_query_builtin = true
+			}
+		}
+		for arg, arg_idx in e.args {
+			arg_in_type := is_type_query_builtin && arg_idx == 0
+			visit_expr(r, arg, arg_in_type, false, depth + 1)
 		}
 
 	case ^ast.Field_Value:
@@ -2579,8 +2820,8 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		visit_expr(r, e.expr, false, in_control_header, depth + 1)
 
 	case ^ast.Auto_Cast:
-		// Formula does not have an `auto_cast` keyword; rewrite `auto_cast expr` -> `auto_cast(expr)`
-		// so Formula's parser accepts it cleanly while flagging it in diagnostics.
+		// Fallback when target type is unknown: Formula does not have an `auto_cast` keyword;
+		// rewrite `auto_cast expr` -> `auto_cast(expr)` so Formula's parser accepts it cleanly.
 		op_start := e.op.pos.offset
 		op_end := op_start + len(e.op.text)
 		if e.expr != nil {
@@ -2595,8 +2836,8 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				edit_replace(&r.edits, op_start, e.expr.pos.offset, "auto_cast(", depth)
 				edit_close(&r.edits, e.expr.end.offset, ")", depth)
 			}
-			inc_rule(r.stats, "wrap_auto_cast")
-			record_flag(r.stats, r.filename, e.pos, "auto_cast", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 48)])
+			inc_rule(r.stats, "auto_cast_unresolved")
+			record_flag(r.stats, r.filename, e.pos, "auto_cast_unresolved", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 48)])
 		}
 
 	case ^ast.Typeid_Type:
@@ -3549,6 +3790,87 @@ rewrite_strings_builder_make :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias:
 }
 
 @(private = "file")
+rewrite_strings_clone_to_cstring_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: string, depth: int) -> bool {
+	str_expr: ^ast.Expr
+	alloc_expr: ^ast.Expr
+	for arg in e.args {
+		if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+			if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+				switch fid.name {
+				case "allocator": alloc_expr = fv.value
+				case "s":         str_expr = fv.value
+				}
+				continue
+			}
+		}
+		if str_expr == nil {
+			str_expr = arg
+		} else if alloc_expr == nil {
+			alloc_expr = arg
+		}
+	}
+	if str_expr == nil do return false
+
+	visit_expr(r, str_expr, false, false, depth + 1)
+	if alloc_expr != nil {
+		visit_expr(r, alloc_expr, false, false, depth + 1)
+	}
+
+	str_txt := edits_apply_range(r.src, str_expr.pos.offset, str_expr.end.offset, &r.edits, context.temp_allocator)
+	alloc_txt := "context.allocator"
+	if alloc_expr != nil {
+		alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+	}
+
+	edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+	rep := rewriter_owned(r, fmt.aprintf("%s.clone_to_cstring(%s, %s)", pkg_alias, alloc_txt, str_txt))
+	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+	inc_rule(r.stats, "strings_clone_to_cstring")
+	return true
+}
+
+@(private = "file")
+rewrite_filepath_abs_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, depth: int) -> bool {
+	path_expr: ^ast.Expr
+	alloc_expr: ^ast.Expr
+	for arg in e.args {
+		if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+			if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+				switch fid.name {
+				case "allocator":  alloc_expr = fv.value
+				case "path", "p":  path_expr = fv.value
+				}
+				continue
+			}
+		}
+		if path_expr == nil {
+			path_expr = arg
+		} else if alloc_expr == nil {
+			alloc_expr = arg
+		}
+	}
+	if path_expr == nil do return false
+
+	visit_expr(r, path_expr, false, false, depth + 1)
+	if alloc_expr != nil {
+		visit_expr(r, alloc_expr, false, false, depth + 1)
+	}
+
+	path_txt := edits_apply_range(r.src, path_expr.pos.offset, path_expr.end.offset, &r.edits, context.temp_allocator)
+	alloc_txt := "context.allocator"
+	if alloc_expr != nil {
+		alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+	}
+
+	os_alias := use_auto_import(r, .Os)
+	edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+	rep := rewriter_owned(r, fmt.aprintf("%s.path_abs(%s, %s)", os_alias, alloc_txt, path_txt))
+	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+	inc_rule(r.stats, "filepath_abs_to_os")
+	return true
+}
+
+@(private = "file")
 rewrite_strings_split_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: string, fn_name: string, has_sep: bool, depth: int) -> bool {
 	s_expr: ^ast.Expr
 	sep_expr: ^ast.Expr
@@ -3856,6 +4178,10 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 				rewrite_strings_clone_call(r, e, false, depth)
 				return true
 			}
+		case "clone_to_cstring":
+			if len(e.args) >= 1 && len(e.args) <= 2 {
+				return rewrite_strings_clone_to_cstring_call(r, e, pkg_id.name, depth)
+			}
 		case "concatenate":
 			if len(e.args) >= 1 && len(e.args) <= 2 {
 				rewrite_strings_concatenate_call(r, e, false, depth)
@@ -4007,6 +4333,35 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 		}
 	}
 
+	if pkg_id.name in r.endian_aliases {
+		switch field {
+		case "put_u16", "put_u32", "put_u64", "put_i16", "put_i32", "put_i64", "put_f32", "put_f64":
+			if len(e.args) == 3 {
+				_, is_fv1 := e.args[1].derived_expr.(^ast.Field_Value)
+				_, is_fv2 := e.args[2].derived_expr.(^ast.Field_Value)
+				if !is_fv1 && !is_fv2 {
+					visit_expr(r, e.args[0], false, false, depth + 1)
+					visit_expr(r, e.args[1], false, false, depth + 1)
+					visit_expr(r, e.args[2], false, false, depth + 1)
+					order_txt := edits_apply_range(r.src, e.args[1].pos.offset, e.args[1].end.offset, &r.edits, context.temp_allocator)
+					val_txt := edits_apply_range(r.src, e.args[2].pos.offset, e.args[2].end.offset, &r.edits, context.temp_allocator)
+					edit_discard_range(&r.edits, e.args[1].pos.offset, e.args[1].end.offset)
+					edit_discard_range(&r.edits, e.args[2].pos.offset, e.args[2].end.offset)
+					edit_replace(&r.edits, e.args[1].pos.offset, e.args[1].end.offset, rewriter_owned(r, strings.clone(val_txt)), depth)
+					edit_replace(&r.edits, e.args[2].pos.offset, e.args[2].end.offset, rewriter_owned(r, strings.clone(order_txt)), depth)
+					inc_rule(r.stats, "endian_put_swap_args")
+					return true
+				}
+			}
+		}
+	}
+
+	if pkg_id.name in r.filepath_aliases {
+		if field == "abs" && len(e.args) >= 1 && len(e.args) <= 2 {
+			return rewrite_filepath_abs_call(r, e, depth)
+		}
+	}
+
 	if pkg_id.name in r.math_aliases {
 		if mapped, ok := map_math_call(field); ok {
 			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
@@ -4028,14 +4383,16 @@ translate_parsed_file :: proc(
 	allocator := context.allocator,
 ) -> string {
 	r := Rewriter{
-		src      = file.src,
-		filename = file.fullpath,
-		opts     = opts,
-		stats    = stats,
-		pkg      = pkg,
+		src          = file.src,
+		filename     = file.fullpath,
+		opts         = opts,
+		stats        = stats,
+		pkg          = pkg,
+		file_globals = make(map[string]Type_Info, 32),
 	}
 	defer rewriter_destroy(&r)
 
+	symtab_scan_file_globals(pkg, file, &r.file_globals)
 	scan_file_imports(&r, file)
 	rewrite_file_tags(&r, file)
 	rewrite_package_decl(&r, file.pkg_decl)
