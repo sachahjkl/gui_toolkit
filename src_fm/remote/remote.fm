@@ -1,0 +1,110 @@
+module remote
+
+// Freestanding remote-read state machine with monotonic ticket fencing.
+//
+//   Idle --begin--> Loading --settle--> Ready | Refused | Failed
+//     ^                | begin again: a new ticket invalidates older responses
+//     +----reset-------+
+//
+// Zero OS imports, zero heap allocation, zero mutable package globals.
+
+import "formula:memory"
+
+// Monotonic request fence token returned by `begin`.
+Ticket :: distinct u64
+
+// Current status of a remote read.
+State :: enum u8 {
+	Idle    = 0, // nothing read, nothing in flight
+	Loading = 1, // a read is in flight
+	Ready   = 2, // read succeeded
+	Refused = 3, // server rejected the request; `message` holds its text
+	Failed  = 4, // transport or parse failure; `message` explains why
+}
+
+// Outcome of applying a response carrying a `Ticket`.
+Answer_Status :: enum u8 {
+	Applied = 0, // ticket matched current read and updated state
+	Stale   = 1, // ticket belonged to a superseded or reset read
+}
+
+MESSAGE_CAPACITY :: 512
+
+// Value-type state machine for one remote resource.
+Remote :: struct {
+	state:       State,
+	ticket:      Ticket,
+	known:       bool,
+	message_len: int,
+	message_buf: [MESSAGE_CAPACITY]u8,
+}
+
+// Starts a new read and invalidates any in-flight responses from prior tickets.
+begin :: proc "contextless" (x: ^Remote) -> Ticket {
+	if x == nil do return Ticket(0)
+	x.ticket = Ticket(u64(x.ticket) + 1)
+	settle(x, .Loading, "")
+	return x.ticket
+}
+
+// Resets `x` to Idle, forgets prior loaded data, and invalidates in-flight tickets.
+reset :: proc "contextless" (x: ^Remote) {
+	if x == nil do return
+	x.ticket = Ticket(u64(x.ticket) + 1)
+	x.known = false
+	settle(x, .Idle, "")
+}
+
+// Transitions `x` to `state` and copies `msg` into its inline message buffer.
+settle :: proc "contextless" (x: ^Remote, state: State, msg: string) {
+	if x == nil do return
+	x.state = state
+	raw := transmute([]u8)msg
+	n := len(raw)
+	if n > MESSAGE_CAPACITY do n = MESSAGE_CAPACITY
+	if n > 0 {
+		_ = memory.bytes_copy(x.message_buf[:n], raw[:n])
+	}
+	x.message_len = n
+	if state == .Ready {
+		x.known = true
+	}
+}
+
+// Reports whether `ticket` matches the currently active read.
+current :: proc "contextless" (x: ^Remote, ticket: Ticket) -> bool {
+	if x == nil do return false
+	return x.ticket == ticket
+}
+
+// Applies an answer for `ticket`. Returns `.Stale` without changing `x` if superseded.
+answer :: proc "contextless" (x: ^Remote, ticket: Ticket, state: State, msg: string = "") -> Answer_Status {
+	if !current(x, ticket) do return .Stale
+	settle(x, state, msg)
+	return .Applied
+}
+
+// Returns the current status message slice owned by `x`.
+message :: proc "contextless" (x: ^Remote) -> string {
+	if x == nil || x.message_len <= 0 do return ""
+	return transmute(string)x.message_buf[:x.message_len]
+}
+
+// Reports whether loaded content can be shown (Ready, or reloading after a prior Ready).
+shows :: proc "contextless" (x: ^Remote) -> bool {
+	if x == nil do return false
+	return x.state == .Ready || (x.state == .Loading && x.known)
+}
+
+// Reports whether the last settled read ended in failure or server refusal.
+failed :: proc "contextless" (x: ^Remote) -> bool {
+	if x == nil do return false
+	return x.state == .Failed || x.state == .Refused
+}
+
+// Clears state and message while advancing `ticket` so late replies stay stale.
+destroy :: proc "contextless" (x: ^Remote) {
+	if x == nil do return
+	next_ticket := Ticket(u64(x.ticket) + 1)
+	x^ = Remote{ticket = next_ticket}
+}

@@ -1,0 +1,342 @@
+module image
+
+// Freestanding colour adjustments and 1D per-channel LUTs (levels, exposure,
+// Fritsch-Carlson monotone cubic curves, LUT composition, and application).
+// Zero OS imports and zero mutable globals.
+
+import "formula:math"
+import "formula:memory"
+import "gt:turn"
+
+@(private)
+luma_u8 :: proc "contextless" (r: u8, g: u8, b: u8) -> u32 {
+	return (77 * u32(r) + 150 * u32(g) + 29 * u32(b) + 128) >> 8
+}
+
+// Converts `img` to BT.601 grayscale in place, preserving alpha.
+grayscale :: proc "contextless" (img: Image) {
+	if !valid(img) do return
+	n := img.width * img.height * 4
+	for i := 0; i < n; i += 4 {
+		y := u8(luma_u8(img.pixels[i], img.pixels[i + 1], img.pixels[i + 2]))
+		img.pixels[i + 0] = y
+		img.pixels[i + 1] = y
+		img.pixels[i + 2] = y
+	}
+}
+
+// Inverts RGB channels of `img` in place, preserving alpha.
+invert :: proc "contextless" (img: Image) {
+	if !valid(img) do return
+	n := img.width * img.height * 4
+	for i := 0; i < n; i += 4 {
+		img.pixels[i + 0] = 255 - img.pixels[i + 0]
+		img.pixels[i + 1] = 255 - img.pixels[i + 1]
+		img.pixels[i + 2] = 255 - img.pixels[i + 2]
+	}
+}
+
+// Adjusts brightness (-1..1) and contrast (-1..1) in place using a 256-entry table.
+brightness_contrast :: proc "contextless" (img: Image, brightness: f32, contrast: f32) {
+	if !valid(img) do return
+	c := math.clamp(contrast, f32(-1.0), f32(0.999))
+	b := math.clamp(brightness, f32(-1.0), f32(1.0))
+	slope := turn.tan_f32((c + 1.0) / 8.0)
+	table: [256]u8
+	for i in 0 ..< 256 {
+		x := (f32(i) - 127.5) * slope + 127.5 + b * 255.0
+		table[i] = u8(math.clamp(x, f32(0.0), f32(255.0)) + 0.5)
+	}
+	n := img.width * img.height * 4
+	for i := 0; i < n; i += 4 {
+		img.pixels[i + 0] = table[img.pixels[i + 0]]
+		img.pixels[i + 1] = table[img.pixels[i + 1]]
+		img.pixels[i + 2] = table[img.pixels[i + 2]]
+	}
+}
+
+// Binarizes `img` in place at BT.601 luma `level`, preserving alpha.
+threshold :: proc "contextless" (img: Image, level: u8) {
+	if !valid(img) do return
+	n := img.width * img.height * 4
+	for i := 0; i < n; i += 4 {
+		v := u8(255) if luma_u8(img.pixels[i], img.pixels[i + 1], img.pixels[i + 2]) >= u32(level) else u8(0)
+		img.pixels[i + 0] = v
+		img.pixels[i + 1] = v
+		img.pixels[i + 2] = v
+	}
+}
+
+@(private)
+FIXED_SHIFT :: 4096
+
+@(private)
+apply_matrix :: proc "contextless" (img: Image, m: [3][3]f32) {
+	if !valid(img) do return
+	k: [3][3]i32
+	for j in 0 ..< 3 {
+		for i in 0 ..< 3 {
+			k[j][i] = i32(round_f32(m[j][i] * f32(FIXED_SHIFT)))
+		}
+	}
+	n := img.width * img.height * 4
+	for i := 0; i < n; i += 4 {
+		r := i32(img.pixels[i + 0])
+		g := i32(img.pixels[i + 1])
+		b := i32(img.pixels[i + 2])
+		for c in 0 ..< 3 {
+			v := (k[c][0] * r + k[c][1] * g + k[c][2] * b + FIXED_SHIFT / 2) / FIXED_SHIFT
+			img.pixels[i + c] = u8(math.clamp(v, i32(0), i32(255)))
+		}
+	}
+}
+
+// Adjusts colour saturation in place (0 = grayscale, 1 = unchanged, >1 = vivid).
+saturation :: proc "contextless" (img: Image, amount: f32) {
+	s := amount if amount > 0.0 else 0.0
+	m := [3][3]f32{
+		{0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s},
+		{0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s},
+		{0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s},
+	}
+	apply_matrix(img, m)
+}
+
+// Rotates hues around the colour wheel by `turns` (0.5 = opposite hue).
+hue_rotate :: proc "contextless" (img: Image, turns: f32) {
+	s, c := turn.sincos_f32(turns)
+	m := [3][3]f32{
+		{0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928},
+		{0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283},
+		{0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072},
+	}
+	apply_matrix(img, m)
+}
+
+// Applies a sepia tone matrix in place.
+sepia :: proc "contextless" (img: Image) {
+	m := [3][3]f32{
+		{0.393, 0.769, 0.189},
+		{0.349, 0.686, 0.168},
+		{0.272, 0.534, 0.131},
+	}
+	apply_matrix(img, m)
+}
+
+// ============================================================================
+// Pure-Formula Transcendentals for LUTs (ln, exp, pow)
+// ============================================================================
+
+@(private)
+LN2 :: f64(0.693147180559945309417)
+
+@(private)
+ln_f64 :: proc "contextless" (x: f64) -> f64 {
+	if x <= 0.0 do return -1e30
+	// Range reduce x = m * 2^k with m in [sqrt(0.5), sqrt(2)].
+	m := x
+	k := 0
+	for m > 1.4142135623730951 {
+		m *= 0.5
+		k += 1
+	}
+	for m < 0.7071067811865476 {
+		m *= 2.0
+		k -= 1
+	}
+	t := (m - 1.0) / (m + 1.0)
+	t2 := t * t
+	acc := t
+	term := t
+	for n := 3; n <= 19; n += 2 {
+		term *= t2
+		acc += term / f64(n)
+	}
+	return 2.0 * acc + f64(k) * LN2
+}
+
+@(private)
+exp_f64 :: proc "contextless" (x: f64) -> f64 {
+	if x > 700.0 do return 1e300
+	if x < -700.0 do return 0.0
+	k := int(math.floor_f64(x / LN2 + 0.5))
+	r := x - f64(k) * LN2
+	sum := 1.0
+	term := 1.0
+	for n := 1; n <= 16; n += 1 {
+		term = term * r / f64(n)
+		sum += term
+	}
+	if k >= 0 {
+		for _ in 0 ..< k { sum *= 2.0 }
+	} else {
+		for _ in 0 ..< -k { sum *= 0.5 }
+	}
+	return sum
+}
+
+@(private)
+pow_f64 :: proc "contextless" (base: f64, exp: f64) -> f64 {
+	if base <= 0.0 do return 0.0
+	if exp == 0.0 do return 1.0
+	return exp_f64(exp * ln_f64(base))
+}
+
+@(private)
+srgb_decode :: proc "contextless" (c: f32) -> f32 {
+	if c <= 0.04045 do return c / 12.92
+	return f32(pow_f64((f64(c) + 0.055) / 1.055, 2.4))
+}
+
+@(private)
+srgb_encode :: proc "contextless" (c0: f32) -> f32 {
+	c := math.clamp(c0, f32(0.0), f32(1.0))
+	if c <= 0.0031308 do return c * 12.92
+	return f32(1.055 * pow_f64(f64(c), 1.0 / 2.4) - 0.055)
+}
+
+// ============================================================================
+// 1D Lookup Tables
+// ============================================================================
+
+// Returns the identity LUT (every channel maps i -> i).
+lut_identity :: proc "contextless" () -> Lut {
+	l: Lut
+	for i in 0 ..< 256 {
+		v := u8(i)
+		l[i] = [4]u8{v, v, v, v}
+	}
+	return l
+}
+
+// Builds a levels LUT stretching [black, white] to [0, 1] with midtone `gamma`.
+lut_levels :: proc "contextless" (
+	black:    f32 = 0.0,
+	white:    f32 = 1.0,
+	gamma:    f32 = 1.0,
+	channels: Lut_Channels = LUT_COLORS,
+) -> Lut {
+	l := lut_identity()
+	span := white - black
+	if span < 1.0 / 255.0 do span = 1.0 / 255.0
+	g := gamma if gamma > 0.01 else 0.01
+	inv_gamma := 1.0 / f64(g)
+	for i in 0 ..< 256 {
+		x := math.clamp((f32(i) / 255.0 - black) / span, f32(0.0), f32(1.0))
+		y := f32(pow_f64(f64(x), inv_gamma))
+		v := u8(round_f32(math.clamp(y, f32(0.0), f32(1.0)) * 255.0))
+		if .Red in channels do l[i][0] = v
+		if .Green in channels do l[i][1] = v
+		if .Blue in channels do l[i][2] = v
+		if .Alpha in channels do l[i][3] = v
+	}
+	return l
+}
+
+// Builds a photographic exposure LUT in stops (linear-light 2^stops in sRGB).
+lut_exposure :: proc "contextless" (stops: f32, channels: Lut_Channels = LUT_COLORS) -> Lut {
+	l := lut_identity()
+	k := f32(pow_f64(2.0, f64(stops)))
+	for i in 0 ..< 256 {
+		y := srgb_encode(srgb_decode(f32(i) / 255.0) * k)
+		v := u8(round_f32(math.clamp(y, f32(0.0), f32(1.0)) * 255.0))
+		if .Red in channels do l[i][0] = v
+		if .Green in channels do l[i][1] = v
+		if .Blue in channels do l[i][2] = v
+		if .Alpha in channels do l[i][3] = v
+	}
+	return l
+}
+
+// Builds a monotone cubic spline LUT through `points` (Fritsch-Carlson).
+lut_curve :: proc "contextless" (arena: ^memory.Arena, points: [][2]f32, channels: Lut_Channels = LUT_COLORS) -> Lut {
+	n := len(points)
+	if n < 2 || arena == nil do return lut_identity()
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+
+	d, ok_d := memory.arena_allocate_slice(arena, f32, n - 1)
+	if !ok_d do return lut_identity()
+	m, ok_m := memory.arena_allocate_slice(arena, f32, n)
+	if !ok_m do return lut_identity()
+
+	for k in 0 ..< n - 1 {
+		dx := points[k + 1][0] - points[k][0]
+		d[k] = (points[k + 1][1] - points[k][1]) / dx if dx > 0.0 else 0.0
+	}
+	m[0] = d[0]
+	m[n - 1] = d[n - 2]
+	for k in 1 ..< n - 1 {
+		m[k] = 0.0 if (d[k - 1] * d[k] <= 0.0) else (d[k - 1] + d[k]) * 0.5
+	}
+	for k in 0 ..< n - 1 {
+		if d[k] == 0.0 {
+			m[k] = 0.0
+			m[k + 1] = 0.0
+			continue
+		}
+		a := m[k] / d[k]
+		b := m[k + 1] / d[k]
+		s := a * a + b * b
+		if s > 9.0 {
+			t := 3.0 / math.square_root_f32(s)
+			m[k] = t * a * d[k]
+			m[k + 1] = t * b * d[k]
+		}
+	}
+
+	l := lut_identity()
+	for i in 0 ..< 256 {
+		x := f32(i) / 255.0
+		y: f32
+		if x <= points[0][0] {
+			y = points[0][1]
+		} else if x >= points[n - 1][0] {
+			y = points[n - 1][1]
+		} else {
+			k := 0
+			for k < n - 2 && x > points[k + 1][0] { k += 1 }
+			h := points[k + 1][0] - points[k][0]
+			if h <= 0.0 {
+				y = points[k + 1][1]
+			} else {
+				t := (x - points[k][0]) / h
+				t2 := t * t
+				t3 := t2 * t
+				y = (2.0 * t3 - 3.0 * t2 + 1.0) * points[k][1] +
+					(t3 - 2.0 * t2 + t) * h * m[k] +
+					(-2.0 * t3 + 3.0 * t2) * points[k + 1][1] +
+					(t3 - t2) * h * m[k + 1]
+			}
+		}
+		v := u8(round_f32(math.clamp(y, f32(0.0), f32(1.0)) * 255.0))
+		if .Red in channels do l[i][0] = v
+		if .Green in channels do l[i][1] = v
+		if .Blue in channels do l[i][2] = v
+		if .Alpha in channels do l[i][3] = v
+	}
+	return l
+}
+
+// Composes two LUTs: applies `a` then `b` in a single table lookup.
+lut_then :: proc "contextless" (a: Lut, b: Lut) -> Lut {
+	l: Lut
+	for i in 0 ..< 256 {
+		for c in 0 ..< 4 {
+			l[i][c] = b[a[i][c]][c]
+		}
+	}
+	return l
+}
+
+// Applies `l` to every pixel of `img` in place.
+lut_apply :: proc "contextless" (img: Image, l: ^Lut) {
+	if !valid(img) || l == nil do return
+	n := img.width * img.height * 4
+	for i := 0; i < n; i += 4 {
+		img.pixels[i + 0] = l[img.pixels[i + 0]][0]
+		img.pixels[i + 1] = l[img.pixels[i + 1]][1]
+		img.pixels[i + 2] = l[img.pixels[i + 2]][2]
+		img.pixels[i + 3] = l[img.pixels[i + 3]][3]
+	}
+}

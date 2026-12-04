@@ -1,0 +1,42 @@
+module timefmt
+
+// Windows local UTC offset reader using `GetTimeZoneInformation` from kernel32.
+
+@(private)
+TIME_ZONE_ID_DAYLIGHT :: u32(2)
+
+@(private)
+Win_System_Time :: struct {
+	year:          u16,
+	month:         u16,
+	day_of_week:   u16,
+	day:           u16,
+	hour:          u16,
+	minute:        u16,
+	second:        u16,
+	milliseconds:  u16,
+}
+
+@(private)
+Win_Time_Zone_Information :: struct {
+	bias:          i32,
+	standard_name: [32]u16,
+	standard_date: Win_System_Time,
+	standard_bias: i32,
+	daylight_name: [32]u16,
+	daylight_date: Win_System_Time,
+	daylight_bias: i32,
+}
+
+foreign _ {
+	GetTimeZoneInformation :: proc "win64" (tzi: ^Win_Time_Zone_Information) -> u32 ---
+}
+
+// Reads the machine's current local UTC offset in minutes (daylight saving included).
+local_offset_read :: proc "contextless" () -> Offset_Minutes {
+	tzi: Win_Time_Zone_Information
+	r := GetTimeZoneInformation(&tzi)
+	if r == 0xFFFFFFFF do return Offset_Minutes(0)
+	extra := tzi.daylight_bias if r == TIME_ZONE_ID_DAYLIGHT else tzi.standard_bias
+	return Offset_Minutes(-(tzi.bias + extra))
+}

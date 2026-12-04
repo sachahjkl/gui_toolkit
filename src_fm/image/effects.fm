@@ -1,0 +1,419 @@
+module image
+
+// Freestanding blur, sharpen, pixelate, Porter-Duff composition, watermarking,
+// image stacking, borders, rounded corners, drop shadows, and gradient fills.
+
+import "formula:math"
+import "formula:memory"
+import "gt:turn"
+
+// ============================================================================
+// Gaussian Blur (3-Pass Box Approximation), Sharpen, Pixelate
+// ============================================================================
+
+@(private)
+blur_boxes :: proc "contextless" (sigma: f32) -> [3]int {
+	if sigma <= 0.0 do return [3]int{0, 0, 0}
+	ideal := math.square_root_f32(4.0 * sigma * sigma + 1.0)
+	lower := int(ideal)
+	if (lower % 2) == 0 do lower -= 1
+	if lower < 1 do lower = 1
+	upper := lower + 2
+	wl := f32(lower)
+	m := round_f32((12.0 * sigma * sigma - 3.0 * wl * wl - 12.0 * wl - 9.0) / (-4.0 * wl - 4.0))
+	out: [3]int
+	for i in 0 ..< 3 {
+		sz := lower if i < m else upper
+		out[i] = (sz - 1) / 2
+	}
+	return out
+}
+
+@(private)
+box_across_4 :: proc "contextless" (arena: ^memory.Arena, data: [][4]u16, width: int, height: int, r: int) {
+	if r <= 0 do return
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	line, ok := memory.arena_allocate_slice(arena, [4]u16, width)
+	if !ok do return
+	n := u32(2 * r + 1)
+	for y in 0 ..< height {
+		row := data[y * width : (y + 1) * width]
+		for x in 0 ..< width { line[x] = row[x] }
+		sum: [4]u32
+		for c in 0 ..< 4 { sum[c] = u32(line[0][c]) * u32(r + 1) }
+		for i := 1; i <= r; i += 1 {
+			idx := i if i < width else width - 1
+			for c in 0 ..< 4 { sum[c] += u32(line[idx][c]) }
+		}
+		for x in 0 ..< width {
+			for c in 0 ..< 4 { row[x][c] = u16((sum[c] + n / 2) / n) }
+			hi := x + r + 1
+			if hi >= width do hi = width - 1
+			lo := x - r
+			if lo < 0 do lo = 0
+			for c in 0 ..< 4 { sum[c] = sum[c] + u32(line[hi][c]) - u32(line[lo][c]) }
+		}
+	}
+}
+
+@(private)
+box_down_4 :: proc "contextless" (arena: ^memory.Arena, data: [][4]u16, width: int, height: int, r: int) {
+	if r <= 0 do return
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	sums, ok1 := memory.arena_allocate_slice(arena, [4]u32, width)
+	if !ok1 do return
+	kept, ok2 := memory.arena_allocate_slice(arena, [4]u16, (r + 1) * width)
+	if !ok2 do return
+	n := u32(2 * r + 1)
+	for x in 0 ..< width {
+		for c in 0 ..< 4 { sums[x][c] = u32(data[x][c]) * u32(r + 1) }
+		for i := 1; i <= r; i += 1 {
+			yi := i if i < height else height - 1
+			for c in 0 ..< 4 { sums[x][c] += u32(data[yi * width + x][c]) }
+		}
+	}
+	for y in 0 ..< height {
+		slot := (y % (r + 1)) * width
+		for x in 0 ..< width { kept[slot + x] = data[y * width + x] }
+		by := y + r + 1
+		if by >= height do by = height - 1
+		ay := y - r
+		if ay < 0 do ay = 0
+		aslot := (ay % (r + 1)) * width
+		for x in 0 ..< width {
+			for c in 0 ..< 4 {
+				data[y * width + x][c] = u16((sums[x][c] + n / 2) / n)
+				sums[x][c] = sums[x][c] + u32(data[by * width + x][c]) - u32(kept[aslot + x][c])
+			}
+		}
+	}
+}
+
+@(private)
+blur_wide_4 :: proc "contextless" (arena: ^memory.Arena, data: [][4]u16, width: int, height: int, radii: [3]int) {
+	for i in 0 ..< 3 { box_across_4(arena, data, width, height, radii[i]) }
+	for i in 0 ..< 3 { box_down_4(arena, data, width, height, radii[i]) }
+}
+
+// Returns a Gaussian-blurred copy of `img` (`radius < 1` returns a clone).
+blur :: proc "contextless" (arena: ^memory.Arena, img: Image, radius: f32) -> Image {
+	if arena == nil || !valid(img) do return Image{}
+	out := clone(arena, img)
+	if !valid(out) || radius < 1.0 do return out
+
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+
+	n := img.width * img.height
+	wide, ok := memory.arena_allocate_slice(arena, [4]u16, n)
+	if !ok do return out
+	for i in 0 ..< n {
+		p := i * 4
+		a := u32(img.pixels[p + 3])
+		wide[i] = [4]u16{
+			u16(u32(img.pixels[p + 0]) * a),
+			u16(u32(img.pixels[p + 1]) * a),
+			u16(u32(img.pixels[p + 2]) * a),
+			u16(a * 255),
+		}
+	}
+	blur_wide_4(arena, wide, img.width, img.height, blur_boxes(radius * 0.5))
+	for i in 0 ..< n {
+		p := i * 4
+		a := u32(wide[i][3])
+		if a == 0 {
+			out.pixels[p + 0] = 0; out.pixels[p + 1] = 0; out.pixels[p + 2] = 0; out.pixels[p + 3] = 0
+		} else {
+			r := (u32(wide[i][0]) * 255 + a / 2) / a
+			g := (u32(wide[i][1]) * 255 + a / 2) / a
+			b := (u32(wide[i][2]) * 255 + a / 2) / a
+			out.pixels[p + 0] = u8(r if r <= 255 else 255)
+			out.pixels[p + 1] = u8(g if g <= 255 else 255)
+			out.pixels[p + 2] = u8(b if b <= 255 else 255)
+			out.pixels[p + 3] = u8((a + 127) / 255)
+		}
+	}
+	return out
+}
+
+// Sharpens `img` in place with an unsharp mask of strength `amount`.
+sharpen :: proc "contextless" (arena: ^memory.Arena, img: Image, amount: f32) {
+	if arena == nil || !valid(img) || amount <= 0.0 do return
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+
+	n := img.width * img.height
+	wide, ok := memory.arena_allocate_slice(arena, [4]u16, n)
+	if !ok do return
+	for i in 0 ..< n {
+		p := i * 4
+		wide[i] = [4]u16{
+			u16(img.pixels[p + 0]) * 257,
+			u16(img.pixels[p + 1]) * 257,
+			u16(img.pixels[p + 2]) * 257,
+			u16(img.pixels[p + 3]) * 257,
+		}
+	}
+	blur_wide_4(arena, wide, img.width, img.height, blur_boxes(1.0))
+	k := i32(amount * 256.0 + 0.5)
+	for i in 0 ..< n {
+		p := i * 4
+		for c in 0 ..< 3 {
+			v := i32(img.pixels[p + c])
+			soft := i32(wide[i][c])
+			out_v := v + ((v * 257 - soft) * k) / (257 * 256)
+			img.pixels[p + c] = u8(math.clamp(out_v, i32(0), i32(255)))
+		}
+	}
+}
+
+// Pixelates `rect` (or the whole image when `rect.w <= 0`) into `cell` x `cell` blocks in place.
+pixelate :: proc "contextless" (img: Image, cell: int, rect: Rect = Rect{}) {
+	if !valid(img) || cell <= 1 do return
+	target := rect if (rect.w > 0 && rect.h > 0) else Rect{0, 0, img.width, img.height}
+	r := clip_rect(img, target)
+	if r.w == 0 do return
+	for cy := r.y; cy < r.y + r.h; cy += cell {
+		y1 := cy + cell
+		if y1 > r.y + r.h do y1 = r.y + r.h
+		for cx := r.x; cx < r.x + r.w; cx += cell {
+			x1 := cx + cell
+			if x1 > r.x + r.w do x1 = r.x + r.w
+			sum: [4]u64
+			for y in cy ..< y1 {
+				for x in cx ..< x1 {
+					p := pixel_get(img, x, y)
+					a := u64(p[3])
+					sum[0] += u64(p[0]) * a
+					sum[1] += u64(p[1]) * a
+					sum[2] += u64(p[2]) * a
+					sum[3] += a
+				}
+			}
+			count := u64((y1 - cy) * (x1 - cx))
+			mean := TRANSPARENT
+			if sum[3] > 0 {
+				mean[0] = u8((sum[0] + sum[3] / 2) / sum[3])
+				mean[1] = u8((sum[1] + sum[3] / 2) / sum[3])
+				mean[2] = u8((sum[2] + sum[3] / 2) / sum[3])
+				mean[3] = u8((sum[3] + count / 2) / count)
+			}
+			fill_rect(img, Rect{cx, cy, x1 - cx, y1 - cy}, mean)
+		}
+	}
+}
+
+// ============================================================================
+// Porter-Duff Source-Over Composition, Watermark, Combine
+// ============================================================================
+
+@(private)
+blend_over :: proc "contextless" (d: Color, s: Color, sa: u32) -> Color {
+	da := u32(d[3])
+	dk := da * (255 - sa)
+	a255 := sa * 255 + dk
+	if a255 == 0 do return TRANSPARENT
+	return Color{
+		u8((u32(s[0]) * sa * 255 + u32(d[0]) * dk + a255 / 2) / a255),
+		u8((u32(s[1]) * sa * 255 + u32(d[1]) * dk + a255 / 2) / a255),
+		u8((u32(s[2]) * sa * 255 + u32(d[2]) * dk + a255 / 2) / a255),
+		u8((a255 + 127) / 255),
+	}
+}
+
+// Composites `src` over `dst` in place at `(x, y)` with `opacity` in 0..1.
+draw_over :: proc "contextless" (dst: Image, src: Image, x: int, y: int, opacity: f32 = 1.0) {
+	if !valid(dst) || !valid(src) || opacity <= 0.0 do return
+	r := clip_rect(dst, Rect{x, y, src.width, src.height})
+	if r.w == 0 do return
+	k := u32(math.clamp(opacity, f32(0.0), f32(1.0)) * 255.0 + 0.5)
+	for j in 0 ..< r.h {
+		dy := r.y + j
+		sy := dy - y
+		for i in 0 ..< r.w {
+			dx := r.x + i
+			sx := dx - x
+			sp := pixel_get(src, sx, sy)
+			sa := (u32(sp[3]) * k + 127) / 255
+			if sa == 0 do continue
+			if sa == 255 {
+				pixel_set(dst, dx, dy, sp)
+			} else {
+				pixel_set(dst, dx, dy, blend_over(pixel_get(dst, dx, dy), sp, sa))
+			}
+		}
+	}
+}
+
+// Computes the top-left placement of `size` inside `frame` at `anchor` with `margin`.
+anchor_point :: proc "contextless" (frame: [2]int, size: [2]int, anchor: Anchor, margin: int) -> [2]int {
+	col := int(anchor) % 3
+	row := int(anchor) / 3
+	ax := margin
+	if col == 1 do ax = (frame[0] - size[0]) / 2
+	else if col == 2 do ax = frame[0] - size[0] - margin
+	ay := margin
+	if row == 1 do ay = (frame[1] - size[1]) / 2
+	else if row == 2 do ay = frame[1] - size[1] - margin
+	return [2]int{ax, ay}
+}
+
+// Composites `mark` onto `img` in place at `anchor` with `margin` and `opacity`.
+watermark :: proc "contextless" (
+	img:     Image,
+	mark:    Image,
+	anchor:  Anchor = .Bottom_Right,
+	margin:  int = 16,
+	opacity: f32 = 0.5,
+) {
+	at := anchor_point([2]int{img.width, img.height}, [2]int{mark.width, mark.height}, anchor, margin)
+	draw_over(img, mark, at[0], at[1], opacity)
+}
+
+// Places `images` side-by-side or stacked vertically with `gap` pixels of `background`.
+combine :: proc "contextless" (
+	arena:      ^memory.Arena,
+	images:     []Image,
+	vertical:   bool = false,
+	gap:        int = 0,
+	background: Color = TRANSPARENT,
+) -> Image {
+	along := 0
+	across := 0
+	count := 0
+	for i in 0 ..< len(images) {
+		img := images[i]
+		if !valid(img) do continue
+		if vertical {
+			along += img.height
+			if img.width > across do across = img.width
+		} else {
+			along += img.width
+			if img.height > across do across = img.height
+		}
+		count += 1
+	}
+	if count == 0 do return Image{}
+	g := gap if gap > 0 else 0
+	along += g * (count - 1)
+	out := create(arena, across, along, background) if vertical else create(arena, along, across, background)
+	if !valid(out) do return Image{}
+	at := 0
+	for i in 0 ..< len(images) {
+		img := images[i]
+		if !valid(img) do continue
+		if vertical {
+			place(out, img, (across - img.width) / 2, at)
+			at += img.height + g
+		} else {
+			place(out, img, at, (across - img.height) / 2)
+			at += img.width + g
+		}
+	}
+	return out
+}
+
+// ============================================================================
+// Borders, Rounded Corners, Drop Shadow, Gradient Background
+// ============================================================================
+
+// Draws a border around `img` (outside when `inside == false`, overlaid inside otherwise).
+border :: proc "contextless" (
+	arena:  ^memory.Arena,
+	img:    Image,
+	width:  int,
+	color:  Color,
+	inside: bool = false,
+) -> Image {
+	if !valid(img) do return Image{}
+	if width <= 0 do return clone(arena, img)
+	if !inside do return pad(arena, img, width, width, width, width, color)
+	out := clone(arena, img)
+	if !valid(out) do return Image{}
+	fill_rect(out, Rect{0, 0, out.width, width}, color)
+	fill_rect(out, Rect{0, out.height - width, out.width, width}, color)
+	fill_rect(out, Rect{0, 0, width, out.height}, color)
+	fill_rect(out, Rect{out.width - width, 0, width, out.height}, color)
+	return out
+}
+
+// Anti-aliases rounded corners of `radius` pixels by modulating corner alpha.
+round_corners :: proc "contextless" (arena: ^memory.Arena, img: Image, radius: f32) -> Image {
+	if !valid(img) do return Image{}
+	out := clone(arena, img)
+	if !valid(out) do return Image{}
+	half_min := f32(img.width if img.width < img.height else img.height) * 0.5
+	r := radius if radius < half_min else half_min
+	if r <= 0.0 do return out
+	n := int(math.ceiling_f64(f64(r)))
+	w := img.width
+	h := img.height
+	for y in 0 ..< n {
+		for x in 0 ..< n {
+			dx := r - (f32(x) + 0.5)
+			dy := r - (f32(y) + 0.5)
+			if dx <= 0.0 && dy <= 0.0 do continue
+			mx := dx if dx > 0.0 else 0.0
+			my := dy if dy > 0.0 else 0.0
+			d := math.square_root_f32(mx * mx + my * my)
+			k := math.clamp(r - d + 0.5, f32(0.0), f32(1.0))
+			if k >= 1.0 do continue
+			corners := [4][2]int{{x, y}, {w - 1 - x, y}, {x, h - 1 - y}, {w - 1 - x, h - 1 - y}}
+			for i in 0 ..< 4 {
+				cx := corners[i][0]
+				cy := corners[i][1]
+				if ((i & 1) == 1 && cx == x) || (i >= 2 && cy == y) do continue
+				off := (cy * w + cx) * 4 + 3
+				out.pixels[off] = u8(f32(out.pixels[off]) * k + 0.5)
+			}
+		}
+	}
+	return out
+}
+
+// Creates a solid `Fill`.
+solid :: proc "contextless" (color: Color) -> Fill {
+	return Fill{from = color, to = color, angle = 0.0}
+}
+
+// Composites `img` onto a solid or linear-gradient background with `margin` pixels around it.
+background :: proc "contextless" (arena: ^memory.Arena, img: Image, margin: int, fill: Fill) -> Image {
+	if !valid(img) do return Image{}
+	m := margin if margin > 0 else 0
+	out := create(arena, img.width + 2 * m, img.height + 2 * m)
+	if !valid(out) do return Image{}
+	if fill.from == fill.to {
+		fill_rect(out, Rect{0, 0, out.width, out.height}, fill.from)
+	} else {
+		table: [256]Color
+		for i in 0 ..< 256 {
+			t := f64(i) / 255.0
+			for k in 0 ..< 4 {
+				table[i][k] = u8(math.lerp(f64(fill.from[k]), f64(fill.to[k]), t) + 0.5)
+			}
+		}
+		s, c := turn.sincos_f32(fill.angle)
+		dx := s
+		dy := -c
+		w := f32(out.width)
+		h := f32(out.height)
+		adx := w * dx
+		if adx < 0.0 do adx = -adx
+		ady := h * dy
+		if ady < 0.0 do ady = -ady
+		length := adx + ady
+		if length <= 0.0 do length = 1.0
+		for y in 0 ..< out.height {
+			cy := f32(y) + 0.5 - h * 0.5
+			for x in 0 ..< out.width {
+				cx := f32(x) + 0.5 - w * 0.5
+				t := math.clamp((cx * dx + cy * dy) / length + 0.5, f32(0.0), f32(1.0))
+				pixel_set(out, x, y, table[int(t * 255.0 + 0.5)])
+			}
+		}
+	}
+	draw_over(out, img, m, m)
+	return out
+}

@@ -1,0 +1,624 @@
+module timefmt
+
+// Human-readable time, date, duration, stopwatch, size, and rate formatting.
+// Built on `formula:temporal` and `gt:i18n` with explicit caller-owned arenas
+// and language pointers (`nil` = English). Zero OS imports and zero globals.
+
+import "formula:math"
+import "formula:memory"
+import "formula:strings"
+import "formula:temporal"
+import "gt:i18n"
+
+// UTC timestamp in milliseconds since 1970-01-01T00:00:00Z.
+Epoch_Ms :: distinct f64
+
+// Non-negative or signed time span in milliseconds.
+Span_Ms :: distinct f64
+
+// Minutes added to UTC to obtain local civil time (e.g. +60 for CET, -300 for EST).
+Offset_Minutes :: distinct i32
+
+// Signed civil day index since 1970-01-01 on the local clock.
+Day_Number :: distinct i64
+
+// Byte count for size formatting.
+Byte_Count :: distinct i64
+
+// Options for `clock`.
+Clock_Flag :: enum u8 {
+	Hours12 = 0, // "2:32 pm", "12:05 am" instead of "14:32", "00:05"
+	Seconds = 1, // include ":ss"
+}
+Clock_Flags :: bit_set[Clock_Flag; u8]
+
+// Options for `stopwatch`.
+Stopwatch_Flag :: enum u8 {
+	Padded = 0, // zero-pad minutes below one hour ("00:07")
+	Days   = 1, // always show "d:hh:mm:ss"
+}
+Stopwatch_Flags :: bit_set[Stopwatch_Flag; u8]
+
+// Options for `moment`.
+Moment_Flag :: enum u8 {
+	Short    = 0, // compact single-field form ("14:32", "yesterday", "Nov 10")
+	Weekdays = 1, // name weekday for 2..6 days back ("Monday 14:32")
+	Hours12  = 2, // 12-hour clock
+	Seconds  = 3, // include seconds in clock
+}
+Moment_Flags :: bit_set[Moment_Flag; u8]
+
+// Unit base for `size` and `rate`.
+Size_Base :: enum u8 {
+	Binary_1024  = 0, // 1024-based: B, KB, MB, GB, TB, PB
+	Decimal_1000 = 1, // 1000-based: B, kB, MB, GB, TB, PB
+}
+
+MS_PER_S             :: 1000
+SECS_PER_MINUTE      :: 60
+SECS_PER_HOUR        :: 3600
+SECS_PER_DAY         :: 86400
+SECS_PER_WEEK        :: 86400 * 7
+MINUTES_PER_HOUR     :: 60
+MINUTES_PER_DAY      :: 24 * 60
+HOURS_HALF_DAY       :: 12
+DAYS_AFTER_HOURS     :: 48
+MOMENT_WEEKDAYS_MOST :: 6
+SIZE_TEXT_MOST       :: 48
+
+// ============================================================================
+// Private Formatting Helpers (supports %d, %02d, %s, %[0]s, %[1]d, %%)
+// ============================================================================
+
+@(private)
+Fmt_Arg_Kind :: enum u8 {
+	None   = 0,
+	Int    = 1,
+	String = 2,
+}
+
+@(private)
+Fmt_Arg :: struct {
+	kind: Fmt_Arg_Kind,
+	ival: i64,
+	sval: string,
+}
+
+@(private)
+append_padded_int :: proc "contextless" (b: ^strings.String_Builder, value: i64, min_width: int, zero_pad: bool) -> bool {
+	v := value
+	if v < 0 {
+		if !strings.builder_append_byte(b, '-') do return false
+		v = -v
+	}
+	digits: [24]u8
+	count := 0
+	u := u64(v)
+	if u == 0 {
+		digits[0] = '0'
+		count = 1
+	} else {
+		for u > 0 {
+			digits[count] = u8('0' + (u % 10))
+			u /= 10
+			count += 1
+		}
+	}
+	pad_char := u8('0') if zero_pad else u8(' ')
+	pad_w := min_width
+	for count < pad_w {
+		if !strings.builder_append_byte(b, pad_char) do return false
+		pad_w -= 1
+	}
+	for i := count - 1; i >= 0; i -= 1 {
+		if !strings.builder_append_byte(b, digits[i]) do return false
+	}
+	return true
+}
+
+// Evaluates a printf-style template with optional Odin positional indices `%[N]...`.
+@(private)
+format_template :: proc "contextless" (arena: ^memory.Arena, tmpl: string, args: []Fmt_Arg) -> string {
+	if arena == nil do return ""
+	b := strings.builder_make(arena)
+	raw := transmute([]u8)tmpl
+	i := 0
+	next_arg := 0
+	for i < len(raw) {
+		if raw[i] != '%' {
+			if !strings.builder_append_byte(&b, raw[i]) do return ""
+			i += 1
+			continue
+		}
+		i += 1
+		if i >= len(raw) do break
+		if raw[i] == '%' {
+			if !strings.builder_append_byte(&b, '%') do return ""
+			i += 1
+			continue
+		}
+		arg_idx := next_arg
+		explicit_idx := false
+		if raw[i] == '[' {
+			i += 1
+			idx := 0
+			for i < len(raw) && raw[i] >= '0' && raw[i] <= '9' {
+				idx = idx * 10 + int(raw[i] - '0')
+				i += 1
+			}
+			if i < len(raw) && raw[i] == ']' {
+				i += 1
+				arg_idx = idx
+				explicit_idx = true
+			}
+		}
+		zero_pad := false
+		if i < len(raw) && raw[i] == '0' {
+			zero_pad = true
+			i += 1
+		}
+		width := 0
+		for i < len(raw) && raw[i] >= '0' && raw[i] <= '9' {
+			width = width * 10 + int(raw[i] - '0')
+			i += 1
+		}
+		if i >= len(raw) do break
+		verb := raw[i]
+		i += 1
+		if !explicit_idx {
+			next_arg += 1
+		}
+		if arg_idx < 0 || arg_idx >= len(args) do continue
+		arg := args[arg_idx]
+		if verb == 'd' && arg.kind == .Int {
+			if !append_padded_int(&b, arg.ival, width, zero_pad) do return ""
+		} else if verb == 's' && arg.kind == .String {
+			if !strings.builder_append_string(&b, arg.sval) do return ""
+		}
+	}
+	return strings.builder_to_string(&b)
+}
+
+@(private)
+tr :: proc "contextless" (l: ^i18n.Language, text: string) -> string {
+	return i18n.tr_text(l, text, .Toolkit)
+}
+
+@(private)
+tr_ctx :: proc "contextless" (l: ^i18n.Language, ctx: string, text: string) -> string {
+	return i18n.tr_context(l, ctx, text, .Toolkit)
+}
+
+@(private)
+local_unix_seconds :: proc "contextless" (ms: Epoch_Ms, offset: Offset_Minutes) -> i64 {
+	utc_sec := i64(math.floor_f64(f64(ms) / f64(MS_PER_S)))
+	return utc_sec + i64(offset) * SECS_PER_MINUTE
+}
+
+@(private)
+local_plain_date :: proc "contextless" (ms: Epoch_Ms, offset: Offset_Minutes) -> temporal.Plain_Date {
+	days := temporal.floor_divide_i64(local_unix_seconds(ms, offset), SECS_PER_DAY)
+	return temporal.plain_date_from_epoch_days(days)
+}
+
+// ============================================================================
+// Duration & Age
+// ============================================================================
+
+// Formats a span in milliseconds to the second in its two largest units:
+// "45s", "4m 12s", "1h 03m", or "2d 05h" from `days_after_hours` hours onward.
+duration :: proc "contextless" (
+	arena:            ^memory.Arena,
+	ms:               Span_Ms,
+	l:                ^i18n.Language = nil,
+	days_after_hours: int = DAYS_AFTER_HOURS,
+) -> string {
+	clamped := f64(ms)
+	if clamped < 0.0 do clamped = 0.0
+	s := i64(clamped / f64(MS_PER_S))
+	if s < SECS_PER_MINUTE {
+		args := [1]Fmt_Arg{{kind = .Int, ival = s}}
+		return format_template(arena, tr(l, "%ds"), args[:])
+	}
+	if s < SECS_PER_HOUR {
+		args := [2]Fmt_Arg{
+			{kind = .Int, ival = s / SECS_PER_MINUTE},
+			{kind = .Int, ival = s % SECS_PER_MINUTE},
+		}
+		return format_template(arena, tr(l, "%dm %02ds"), args[:])
+	}
+	if s < i64(days_after_hours) * SECS_PER_HOUR {
+		args := [2]Fmt_Arg{
+			{kind = .Int, ival = s / SECS_PER_HOUR},
+			{kind = .Int, ival = (s / SECS_PER_MINUTE) % MINUTES_PER_HOUR},
+		}
+		return format_template(arena, tr(l, "%dh %02dm"), args[:])
+	}
+	args := [2]Fmt_Arg{
+		{kind = .Int, ival = s / SECS_PER_DAY},
+		{kind = .Int, ival = (s / SECS_PER_HOUR) % 24},
+	}
+	return format_template(arena, tr(l, "%dd %02dh"), args[:])
+}
+
+// Formats an age in its largest whole unit: "now" under a minute, then "3m", "2h", "5d", "2w".
+age :: proc "contextless" (arena: ^memory.Arena, ms: Span_Ms, l: ^i18n.Language = nil) -> string {
+	d := f64(ms) / f64(MS_PER_S)
+	if d < f64(SECS_PER_MINUTE) {
+		return tr(l, "now")
+	}
+	if d < f64(SECS_PER_HOUR) {
+		args := [1]Fmt_Arg{{kind = .Int, ival = i64(d / f64(SECS_PER_MINUTE))}}
+		return format_template(arena, tr(l, "%dm"), args[:])
+	}
+	if d < f64(SECS_PER_DAY) {
+		args := [1]Fmt_Arg{{kind = .Int, ival = i64(d / f64(SECS_PER_HOUR))}}
+		return format_template(arena, tr(l, "%dh"), args[:])
+	}
+	if d < f64(SECS_PER_WEEK) {
+		args := [1]Fmt_Arg{{kind = .Int, ival = i64(d / f64(SECS_PER_DAY))}}
+		return format_template(arena, tr(l, "%dd"), args[:])
+	}
+	args := [1]Fmt_Arg{{kind = .Int, ival = i64(d / f64(SECS_PER_WEEK))}}
+	return format_template(arena, tr(l, "%dw"), args[:])
+}
+
+// ============================================================================
+// Clock, Date, Weekday, Moment, ISO Date, Stopwatch
+// ============================================================================
+
+// Formats the local time of `ms`: "14:32", "15:32:05", "2:32 pm", "12:32 am".
+clock :: proc "contextless" (
+	arena:  ^memory.Arena,
+	ms:     Epoch_Ms,
+	offset: Offset_Minutes,
+	flags:  Clock_Flags = {},
+	l:      ^i18n.Language = nil,
+) -> string {
+	if arena == nil do return ""
+	secs := temporal.floor_modulo_i64(local_unix_seconds(ms, offset), SECS_PER_DAY)
+	total_min := secs / SECS_PER_MINUTE
+	hour := total_min / MINUTES_PER_HOUR
+	minute := total_min % MINUTES_PER_HOUR
+	second := secs % SECS_PER_MINUTE
+
+	b := strings.builder_make(arena)
+	if .Hours12 in flags {
+		hh := hour % HOURS_HALF_DAY
+		if hh == 0 do hh = HOURS_HALF_DAY
+		_ = append_padded_int(&b, hh, 0, false)
+		_ = strings.builder_append_byte(&b, ':')
+		_ = append_padded_int(&b, minute, 2, true)
+		if .Seconds in flags {
+			_ = strings.builder_append_byte(&b, ':')
+			_ = append_padded_int(&b, second, 2, true)
+		}
+		_ = strings.builder_append_byte(&b, ' ')
+		meridiem := tr(l, "am") if hour < HOURS_HALF_DAY else tr(l, "pm")
+		_ = strings.builder_append_string(&b, meridiem)
+		return strings.builder_to_string(&b)
+	}
+	_ = append_padded_int(&b, hour, 2, true)
+	_ = strings.builder_append_byte(&b, ':')
+	_ = append_padded_int(&b, minute, 2, true)
+	if .Seconds in flags {
+		_ = strings.builder_append_byte(&b, ':')
+		_ = append_padded_int(&b, second, 2, true)
+	}
+	return strings.builder_to_string(&b)
+}
+
+// Formats the local date of `ms`: "Nov 10" (FR: "10 nov.") or with year "Nov 10 2026".
+date :: proc "contextless" (
+	arena:  ^memory.Arena,
+	ms:     Epoch_Ms,
+	offset: Offset_Minutes,
+	year:   bool = false,
+	l:      ^i18n.Language = nil,
+) -> string {
+	d := local_plain_date(ms, offset)
+	months := [12]string{
+		tr_ctx(l, "month", "Jan"), tr_ctx(l, "month", "Feb"), tr_ctx(l, "month", "Mar"),
+		tr_ctx(l, "month", "Apr"), tr_ctx(l, "month", "May"), tr_ctx(l, "month", "Jun"),
+		tr_ctx(l, "month", "Jul"), tr_ctx(l, "month", "Aug"), tr_ctx(l, "month", "Sep"),
+		tr_ctx(l, "month", "Oct"), tr_ctx(l, "month", "Nov"), tr_ctx(l, "month", "Dec"),
+	}
+	m_idx := int(d.month) - 1
+	if m_idx < 0 || m_idx >= 12 do m_idx = 0
+	dm_args := [2]Fmt_Arg{
+		{kind = .String, sval = months[m_idx]},
+		{kind = .Int, ival = i64(d.day)},
+	}
+	day_month := format_template(arena, tr_ctx(l, "date", "%s %d"), dm_args[:])
+	if !year do return day_month
+	dy_args := [2]Fmt_Arg{
+		{kind = .String, sval = day_month},
+		{kind = .Int, ival = i64(d.year)},
+	}
+	return format_template(arena, tr_ctx(l, "date and year", "%s %d"), dy_args[:])
+}
+
+// Returns the signed local day number since 1970-01-01.
+local_day :: proc "contextless" (ms: Epoch_Ms, offset: Offset_Minutes) -> Day_Number {
+	return Day_Number(temporal.floor_divide_i64(local_unix_seconds(ms, offset), SECS_PER_DAY))
+}
+
+// Returns the full localized weekday name of `ms` on the local clock.
+weekday :: proc "contextless" (ms: Epoch_Ms, offset: Offset_Minutes, l: ^i18n.Language = nil) -> string {
+	d := local_plain_date(ms, offset)
+	wd := temporal.weekday(d)
+	switch wd {
+	case .Monday:    return tr_ctx(l, "weekday", "Monday")
+	case .Tuesday:   return tr_ctx(l, "weekday", "Tuesday")
+	case .Wednesday: return tr_ctx(l, "weekday", "Wednesday")
+	case .Thursday:  return tr_ctx(l, "weekday", "Thursday")
+	case .Friday:    return tr_ctx(l, "weekday", "Friday")
+	case .Saturday:  return tr_ctx(l, "weekday", "Saturday")
+	case .Sunday:    return tr_ctx(l, "weekday", "Sunday")
+	}
+	return tr_ctx(l, "weekday", "Monday")
+}
+
+// Formats `ms` relative to `now_ms` on the local clock ("today 14:32", "yesterday", "Monday 14:32", "Nov 10, 14:32").
+moment :: proc "contextless" (
+	arena:  ^memory.Arena,
+	ms:     Epoch_Ms,
+	now_ms: Epoch_Ms,
+	offset: Offset_Minutes,
+	flags:  Moment_Flags = {},
+	l:      ^i18n.Language = nil,
+) -> string {
+	cf: Clock_Flags = {}
+	if .Hours12 in flags do cf += {.Hours12}
+	if .Seconds in flags do cf += {.Seconds}
+	at := clock(arena, ms, offset, cf, l)
+	short := .Short in flags
+
+	if f64(now_ms) > 0.0 {
+		diff := i64(local_day(now_ms, offset)) - i64(local_day(ms, offset))
+		if diff == 0 {
+			if short do return at
+			args := [1]Fmt_Arg{{kind = .String, sval = at}}
+			return format_template(arena, tr(l, "today %s"), args[:])
+		}
+		if diff == 1 {
+			if short do return tr(l, "yesterday")
+			args := [1]Fmt_Arg{{kind = .String, sval = at}}
+			return format_template(arena, tr(l, "yesterday %s"), args[:])
+		}
+		if diff >= 2 && diff <= MOMENT_WEEKDAYS_MOST && (.Weekdays in flags) {
+			name := weekday(ms, offset, l)
+			if short do return name
+			args := [2]Fmt_Arg{
+				{kind = .String, sval = name},
+				{kind = .String, sval = at},
+			}
+			return format_template(arena, tr_ctx(l, "weekday and clock", "%s %s"), args[:])
+		}
+	}
+
+	show_year := f64(now_ms) > 0.0 && local_plain_date(ms, offset).year != local_plain_date(now_ms, offset).year
+	d := date(arena, ms, offset, show_year, l)
+	if short do return d
+	args := [2]Fmt_Arg{
+		{kind = .String, sval = d},
+		{kind = .String, sval = at},
+	}
+	return format_template(arena, tr(l, "%s, %s"), args[:])
+}
+
+// Formats the local ISO 8601 date ("2026-11-10") and optional 24-hour clock ("2026-11-10 14:32").
+iso_date :: proc "contextless" (
+	arena:      ^memory.Arena,
+	ms:         Epoch_Ms,
+	offset:     Offset_Minutes,
+	with_clock: bool = false,
+) -> string {
+	if arena == nil do return ""
+	d := local_plain_date(ms, offset)
+	b := strings.builder_make(arena)
+	_ = append_padded_int(&b, i64(d.year), 4, true)
+	_ = strings.builder_append_byte(&b, '-')
+	_ = append_padded_int(&b, i64(d.month), 2, true)
+	_ = strings.builder_append_byte(&b, '-')
+	_ = append_padded_int(&b, i64(d.day), 2, true)
+	if with_clock {
+		_ = strings.builder_append_byte(&b, ' ')
+		_ = strings.builder_append_string(&b, clock(arena, ms, offset, {}, nil))
+	}
+	return strings.builder_to_string(&b)
+}
+
+// Formats a span in milliseconds as a stopwatch ("0:07", "00:07", "1:02:03", "3:04:12:09").
+stopwatch :: proc "contextless" (
+	arena: ^memory.Arena,
+	ms:    Span_Ms,
+	flags: Stopwatch_Flags = {},
+) -> string {
+	if arena == nil do return ""
+	clamped := f64(ms)
+	if clamped < 0.0 do clamped = 0.0
+	s := i64(clamped / f64(MS_PER_S))
+	b := strings.builder_make(arena)
+	if .Days in flags {
+		_ = append_padded_int(&b, s / SECS_PER_DAY, 0, false)
+		_ = strings.builder_append_byte(&b, ':')
+		_ = append_padded_int(&b, (s / SECS_PER_HOUR) % 24, 2, true)
+		_ = strings.builder_append_byte(&b, ':')
+		_ = append_padded_int(&b, (s / SECS_PER_MINUTE) % MINUTES_PER_HOUR, 2, true)
+		_ = strings.builder_append_byte(&b, ':')
+		_ = append_padded_int(&b, s % SECS_PER_MINUTE, 2, true)
+		return strings.builder_to_string(&b)
+	}
+	if s >= SECS_PER_HOUR {
+		_ = append_padded_int(&b, s / SECS_PER_HOUR, 0, false)
+		_ = strings.builder_append_byte(&b, ':')
+		_ = append_padded_int(&b, (s / SECS_PER_MINUTE) % MINUTES_PER_HOUR, 2, true)
+		_ = strings.builder_append_byte(&b, ':')
+		_ = append_padded_int(&b, s % SECS_PER_MINUTE, 2, true)
+		return strings.builder_to_string(&b)
+	}
+	min_w := 2 if (.Padded in flags) else 0
+	_ = append_padded_int(&b, s / SECS_PER_MINUTE, min_w, .Padded in flags)
+	_ = strings.builder_append_byte(&b, ':')
+	_ = append_padded_int(&b, s % SECS_PER_MINUTE, 2, true)
+	return strings.builder_to_string(&b)
+}
+
+// ============================================================================
+// Byte Sizes & Transfer Rates
+// ============================================================================
+
+@(private)
+Buf_Writer :: struct {
+	buf: []u8,
+	pos: int,
+}
+
+@(private)
+bw_byte :: proc "contextless" (w: ^Buf_Writer, c: u8) {
+	if w.pos < len(w.buf) {
+		w.buf[w.pos] = c
+		w.pos += 1
+	}
+}
+
+@(private)
+bw_str :: proc "contextless" (w: ^Buf_Writer, s: string) {
+	raw := transmute([]u8)s
+	for i in 0 ..< len(raw) {
+		if w.pos >= len(w.buf) do break
+		w.buf[w.pos] = raw[i]
+		w.pos += 1
+	}
+}
+
+@(private)
+bw_uint :: proc "contextless" (w: ^Buf_Writer, value: u64) {
+	digits: [24]u8
+	count := 0
+	u := value
+	if u == 0 {
+		digits[0] = '0'
+		count = 1
+	} else {
+		for u > 0 {
+			digits[count] = u8('0' + (u % 10))
+			u /= 10
+			count += 1
+		}
+	}
+	for i := count - 1; i >= 0; i -= 1 {
+		bw_byte(w, digits[i])
+	}
+}
+
+@(private)
+write_size_bw :: proc "contextless" (w: ^Buf_Writer, bytes: Byte_Count, base_kind: Size_Base, l: ^i18n.Language) {
+	base: f64 = 1000.0 if base_kind == .Decimal_1000 else 1024.0
+	bval := i64(bytes)
+	if bval < 0 do bval = 0
+	if f64(bval) < base {
+		// Evaluate "%d B" / "%d o" directly without allocating.
+		tmpl := tr(l, "%d B")
+		raw := transmute([]u8)tmpl
+		i := 0
+		for i < len(raw) {
+			if raw[i] == '%' && i + 1 < len(raw) && raw[i + 1] == 'd' {
+				bw_uint(w, u64(bval))
+				i += 2
+			} else {
+				bw_byte(w, raw[i])
+				i += 1
+			}
+		}
+		return
+	}
+
+	units := [5]string{
+		tr(l, "kB") if base_kind == .Decimal_1000 else tr(l, "KB"),
+		tr(l, "MB"),
+		tr(l, "GB"),
+		tr(l, "TB"),
+		tr(l, "PB"),
+	}
+	v := f64(bval) / base
+	u := 0
+	for v >= base && u < len(units) - 1 {
+		v /= base
+		u += 1
+	}
+	if v >= base - 0.5 && u < len(units) - 1 {
+		v /= base
+		u += 1
+	}
+
+	if v < 9.95 {
+		scaled := u64(math.floor_f64(v * 10.0 + 0.5))
+		bw_uint(w, scaled / 10)
+		bw_byte(w, i18n.decimal_mark(l))
+		bw_byte(w, u8('0' + (scaled % 10)))
+	} else {
+		rounded := u64(math.floor_f64(v + 0.5))
+		bw_uint(w, rounded)
+	}
+	bw_str(w, i18n.NO_BREAK_SPACE)
+	bw_str(w, units[u])
+}
+
+// Writes a localized byte size into `buf` without allocating (truncates safely if `buf` is small).
+write_size :: proc "contextless" (
+	buf:       []u8,
+	bytes:     Byte_Count,
+	base_kind: Size_Base = .Binary_1024,
+	l:         ^i18n.Language = nil,
+) -> string {
+	w := Buf_Writer{buf = buf}
+	write_size_bw(&w, bytes, base_kind, l)
+	return transmute(string)buf[:w.pos]
+}
+
+// Formats a localized byte size into `arena` ("512 B", "7.0\u00A0KB", FR: "7,0\u00A0Ko").
+size :: proc "contextless" (
+	arena:     ^memory.Arena,
+	bytes:     Byte_Count,
+	base_kind: Size_Base = .Binary_1024,
+	l:         ^i18n.Language = nil,
+) -> string {
+	if arena == nil do return ""
+	tmp: [SIZE_TEXT_MOST]u8
+	s := write_size(tmp[:], bytes, base_kind, l)
+	out, ok := memory.arena_clone_bytes(arena, transmute([]u8)s)
+	if !ok do return ""
+	return transmute(string)out
+}
+
+// Writes a localized transfer rate into `buf` without allocating ("340\u00A0KB/s", "0 B/s").
+write_rate :: proc "contextless" (
+	buf:        []u8,
+	bytes_per_s: f64,
+	base_kind:  Size_Base = .Binary_1024,
+	l:          ^i18n.Language = nil,
+) -> string {
+	w := Buf_Writer{buf = buf}
+	clamped := bytes_per_s
+	if clamped < 0.0 do clamped = 0.0
+	write_size_bw(&w, Byte_Count(i64(clamped)), base_kind, l)
+	bw_str(&w, tr_ctx(l, "per second", "/s"))
+	return transmute(string)buf[:w.pos]
+}
+
+// Formats a localized transfer rate into `arena`.
+rate :: proc "contextless" (
+	arena:       ^memory.Arena,
+	bytes_per_s: f64,
+	base_kind:   Size_Base = .Binary_1024,
+	l:           ^i18n.Language = nil,
+) -> string {
+	if arena == nil do return ""
+	tmp: [SIZE_TEXT_MOST]u8
+	s := write_rate(tmp[:], bytes_per_s, base_kind, l)
+	out, ok := memory.arena_clone_bytes(arena, transmute([]u8)s)
+	if !ok do return ""
+	return transmute(string)out
+}

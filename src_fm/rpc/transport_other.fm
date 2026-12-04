@@ -1,0 +1,50 @@
+#+build !linux !windows
+module rpc
+
+// Freestanding/other-platform transport stub.
+
+Waker :: struct {
+	unused: u8,
+}
+
+waker_make :: proc "contextless" (w: ^Waker) -> bool {
+	_ = w
+	return false
+}
+
+waker_destroy :: proc "contextless" (w: ^Waker) {
+	_ = w
+}
+
+waker_wake :: proc "contextless" (w: ^Waker) {
+	_ = w
+}
+
+pipes_stop :: proc "contextless" (w: ^Waker) {
+	_ = w
+}
+
+writer_prepare :: proc "contextless" (fd: Transport_Handle) {
+	_ = fd
+}
+
+waker_wait :: proc "contextless" (w: ^Waker, handle: Transport_Handle, timeout_ms: i32) -> Wait_Result {
+	_ = w
+	_ = handle
+	_ = timeout_ms
+	return .Ended
+}
+
+write_pipe :: proc "contextless" (w: ^Waker, fd: Transport_Handle, data: []u8) -> bool {
+	_ = w
+	_ = fd
+	_ = data
+	return false
+}
+
+read_pipe :: proc "contextless" (w: ^Waker, fd: Transport_Handle, buf: []u8) -> int {
+	_ = w
+	_ = fd
+	_ = buf
+	return 0
+}

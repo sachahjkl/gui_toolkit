@@ -1,0 +1,327 @@
+module test_location_rpc_dbus_cdp
+
+// Comprehensive tests for `gt:location`, `gt:rpc`, `gt:dbus`, and `gt:cdp`.
+
+import "formula:encoding"
+import "formula:json"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:websocket"
+import "gt:cdp"
+import "gt:dbus"
+import "gt:location"
+import "gt:rpc"
+
+@(private)
+Rpc_Test_State :: struct {
+	reply_count: int,
+	last_tag:    rpc.Call_Tag,
+	last_status: rpc.Reply_Status,
+	last_sum:    i64,
+	last_code:   rpc.Error_Code,
+}
+
+@(private)
+rpc_add_handler :: proc(
+	arena:  ^memory.Arena,
+	tape:   ^json.Tape,
+	parsed: ^rpc.Parsed,
+	user:   rawptr,
+) -> (result_json: string, err_code: rpc.Error_Code, err_msg: string) {
+	_ = user
+	if !parsed.has_params do return "", rpc.INVALID_PARAMS, "missing params"
+	a_idx, ok_a := json.tape_object_get(tape, parsed.params_index, "a")
+	b_idx, ok_b := json.tape_object_get(tape, parsed.params_index, "b")
+	if !ok_a || !ok_b do return "", rpc.INVALID_PARAMS, "missing a/b"
+	a, oa := json.tape_int(tape, a_idx)
+	b, ob := json.tape_int(tape, b_idx)
+	if !oa || !ob do return "", rpc.INVALID_PARAMS, "non-int"
+	sb := strings.builder_make(arena)
+	_ = strings.builder_append_string(&sb, `{"sum":`)
+	_ = strings.builder_append_int(&sb, a + b)
+	_ = strings.builder_append_byte(&sb, '}')
+	return strings.builder_to_string(&sb), rpc.Error_Code(0), ""
+}
+
+@(private)
+rpc_reply_cb :: proc(tape: ^json.Tape, parsed: ^rpc.Parsed, tag: rpc.Call_Tag, user: rawptr) {
+	st := (^Rpc_Test_State)(user)
+	if st == nil do return
+	st.reply_count += 1
+	st.last_tag = tag
+	st.last_status = parsed.reply_status
+	if parsed.reply_status == .Ok && parsed.has_result {
+		if s_idx, ok_s := json.tape_object_get(tape, parsed.result_index, "sum"); ok_s {
+			if v, ok_v := json.tape_int(tape, s_idx); ok_v {
+				st.last_sum = v
+			}
+		}
+	} else if parsed.reply_status == .Remote_Error {
+		st.last_code = parsed.error.code
+	}
+}
+
+@(private)
+Frame_Collect :: struct {
+	count:      int,
+	faults:     int,
+	last_fault: rpc.Frame_Fault,
+	last_msg:   [256]u8,
+	last_len:   int,
+}
+
+@(private)
+frame_cb :: proc(user: rawptr, message: []u8, fault: rpc.Frame_Fault, size: int) {
+	_ = size
+	c := (^Frame_Collect)(user)
+	if fault != .None {
+		c.faults += 1
+		c.last_fault = fault
+		return
+	}
+	c.count += 1
+	n := len(message)
+	if n > len(c.last_msg) do n = len(c.last_msg)
+	if n > 0 {
+		_ = memory.bytes_copy(c.last_msg[:n], message[:n])
+	}
+	c.last_len = n
+}
+
+// run: test_location_rpc_dbus_and_cdp() == 1
+test_location_rpc_dbus_and_cdp :: proc() -> int {
+	backing, ok_mem := os.memory_allocate(4 * 1024 * 1024)
+	if !ok_mem do return 10
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	// =========================================================================
+	// 1. gt:location (URI parsing, percent codec, GVFS, mountinfo, resolve)
+	// =========================================================================
+	if location.is_uri("C:\\Users") || location.is_uri("/home/a") do return 11
+	if !location.is_uri("smb://nas/docs") || !location.is_uri("davs://h/x") do return 12
+
+	u, uerr := location.uri_parse(&arena, "smb://ann@files.local:445/Shared%20Docs/a%20b")
+	if uerr != .None || u.scheme != "smb" || u.scheme_kind != .Smb do return 13
+	if u.user != "ann" || u.host != "files.local" || u16(u.port) != 445 do return 14
+	if u.path != "/Shared Docs/a b" do return 15
+
+	v, verr := location.uri_parse(&arena, "sftp://[fe80::1]:2222/home")
+	if verr != .None || v.host != "[fe80::1]" || u16(v.port) != 2222 do return 16
+
+	if location.uri_text(&arena, location.Uri{scheme = "smb", host = "h", path = "/Shared Docs"}) != "smb://h/Shared%20Docs" do return 17
+	if location.percent_decode(&arena, "a%2Fb%zz") != "a/b%zz" do return 18
+
+	g, gok := location.gvfs_name_parse(&arena, "smb-share:server=files.local,share=docs,user=ann")
+	if !gok || g.kind != "smb-share" do return 19
+	if location.gvfs_uri(&arena, g) != "smb://ann@files.local/docs" do return 20
+	rest, holds := location.gvfs_holds(g, location.Uri{scheme = "smb", host = "FILES.local", path = "/docs/a/b"})
+	if !holds || rest != "a/b" do return 21
+	_, other := location.gvfs_holds(g, location.Uri{scheme = "smb", host = "files.local", path = "/other/a"})
+	if other do return 22
+
+	gd, gdok := location.gvfs_name_parse(&arena, "dav:host=cloud.example,ssl=true,prefix=%2Fremote.php%2Fdav")
+	if !gdok || location.gvfs_uri(&arena, gd) != "davs://cloud.example/remote.php/dav" do return 23
+	r2, h2 := location.gvfs_holds(gd, location.Uri{scheme = "davs", host = "cloud.example", path = "/remote.php/dav/files/x"})
+	if !h2 || r2 != "files/x" do return 24
+
+	if location.mount_source_uri(&arena, "nfs4", "nas:/export/media") != "nfs://nas/export/media" do return 25
+	if location.mount_source_uri(&arena, "cifs", "//nas/music") != "smb://nas/music" do return 26
+	if location.mount_source_uri(&arena, "fuse.sshfs", "me@box:/srv") != "sftp://me@box/srv" do return 27
+	if location.mount_source_uri(&arena, "ext4", "/dev/sda1") != "" do return 28
+	if location.share_label(&arena, "smb://nas/music") != "music on nas" do return 29
+
+	loc, lerr := location.resolve(&arena, "file:///tmp/a%20b")
+	if lerr != .None || loc.kind != .Path || loc.path != "/tmp/a b" do return 30
+	_, bad_lerr := location.resolve(&arena, "gopher://h/x")
+	if bad_lerr != .Not_A_Location do return 31
+
+	// =========================================================================
+	// 2. gt:rpc (Framer Lines & Content-Length, Tail, Dispatcher round-trip)
+	// =========================================================================
+	fc: Frame_Collect
+	fl := rpc.framer_make(&arena, .Lines, 64)
+	rpc.framer_feed(&fl, transmute([]u8)string("  \r\n{\"a\":"), frame_cb, rawptr(&fc))
+	rpc.framer_feed(&fl, transmute([]u8)string("1}\r\n"), frame_cb, rawptr(&fc))
+	if fc.count != 1 || transmute(string)fc.last_msg[:fc.last_len] != "{\"a\":1}" do return 32
+
+	fc2: Frame_Collect
+	fcl := rpc.framer_make(&arena, .Content_Length, 1024)
+	rpc.framer_feed(&fcl, transmute([]u8)string("content-length: 11\r\n\r\n{\"ok\":"), frame_cb, rawptr(&fc2))
+	rpc.framer_feed(&fcl, transmute([]u8)string("true}"), frame_cb, rawptr(&fc2))
+	if fc2.count != 1 || transmute(string)fc2.last_msg[:fc2.last_len] != "{\"ok\":true}" do return 33
+
+	// Tail ring wrap-around.
+	tail, tok := rpc.tail_make(&arena, 6)
+	if !tok do return 34
+	rpc.tail_write(&tail, transmute([]u8)string("abcd"))
+	rpc.tail_write(&tail, transmute([]u8)string("efgh"))
+	if rpc.tail_text(&arena, &tail) != "cdefgh" do return 35
+	if !rpc.depth_ok(transmute([]u8)string(`{"a":[{"b":1}]}`), 8) do return 36
+	if rpc.depth_ok(transmute([]u8)string(`[[[[[1]]]]]`), 3) do return 37
+
+	// Full client <-> server Dispatcher round-trip (Content_Length framing).
+	rstate: Rpc_Test_State
+	client_d: rpc.Dispatcher
+	server_d: rpc.Dispatcher
+	rpc.dispatcher_init(&client_d, &arena, .Content_Length, rpc_reply_cb)
+	rpc.dispatcher_init(&server_d, &arena, .Content_Length, nil)
+	if !rpc.dispatcher_register(&server_d, "math.add", rpc_add_handler) do return 38
+
+	req_id, serr := rpc.dispatcher_call(&client_d, "math.add", `{"a":19,"b":23}`, rpc.Call_Tag(77), rawptr(&rstate))
+	if serr != .None || i64(req_id) != 1 do return 39
+	req_id2, serr2 := rpc.dispatcher_call(&client_d, "unknown.method", `{}`, rpc.Call_Tag(88), rawptr(&rstate))
+	if serr2 != .None || i64(req_id2) != 2 do return 40
+
+	c_to_s := rpc.dispatcher_take_outbound(&client_d)
+	rpc.dispatcher_feed(&server_d, c_to_s)
+	s_to_c := rpc.dispatcher_take_outbound(&server_d)
+	rpc.dispatcher_feed(&client_d, s_to_c)
+	if rstate.reply_count != 2 do return 41
+	if rstate.last_sum != 42 do return 42
+	if rstate.last_status != .Remote_Error || rstate.last_code != rpc.METHOD_NOT_FOUND do return 43
+	if rstate.last_tag != rpc.Call_Tag(88) do return 44
+
+	cancel_wire := rpc.encode_cancel(&arena, .Lines, .LSP, rpc.Request_Id(9))
+	if strings.index_string(transmute(string)cancel_wire, "$/cancelRequest") < 0 do return 45
+
+	// =========================================================================
+	// 3. gt:dbus (wire marshal/unmarshal, big-endian, Message round-trip)
+	// =========================================================================
+	w := dbus.writer_make(&arena)
+	dbus.w_u8(&w, 0x5A)
+	dbus.w_u16(&w, 0x1234)
+	dbus.w_i32(&w, -42)
+	dbus.w_u64(&w, 0x0102030405060708)
+	dbus.w_bool(&w, true)
+	dbus.w_string(&w, "hello dbus")
+	dbus.w_signature(&w, "a{sv}")
+
+	// Write a{sv} dict with string + nested v(v(u)) entry.
+	dl, dc := dbus.arg_dict_begin(&w)
+	dbus.arg_dict_entry(&w, "app")
+	dbus.arg_variant_string(&w, "papier")
+	dbus.arg_dict_entry(&w, "scheme")
+	dbus.w_signature(&w, "v")
+	dbus.arg_variant_u32(&w, 2)
+	dbus.arg_dict_end(&w, dl, dc)
+
+	body := dbus.writer_bytes(&w)
+	wire_msg := dbus.build_message(&arena, dbus.Message{
+		type        = .Method_Call,
+		flags       = {.Allow_Interactive_Auth},
+		serial      = dbus.Serial(7),
+		destination = "org.freedesktop.portal.Desktop",
+		path        = "/org/freedesktop/portal/desktop",
+		iface       = "org.freedesktop.portal.Settings",
+		member      = "Read",
+		signature   = "yqitbsga{sv}",
+		body_bytes  = body,
+	})
+	if len(wire_msg) == 0 do return 50
+
+	// Truncated buffer reports .Incomplete; bad endianness byte reports .Malformed.
+	_, _, st_inc := dbus.parse_message(&arena, wire_msg[:len(wire_msg) - 1])
+	if st_inc != .Incomplete do return 51
+	bad_hdr := [16]u8{'X', 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0}
+	_, _, st_mal := dbus.parse_message(&arena, bad_hdr[:])
+	if st_mal != .Malformed do return 52
+
+	parsed_msg, total, st_ok := dbus.parse_message(&arena, wire_msg)
+	if st_ok != .Ok || total != len(wire_msg) do return 53
+	if parsed_msg.type != .Method_Call || parsed_msg.serial != dbus.Serial(7) do return 54
+	if !(.Allow_Interactive_Auth in parsed_msg.flags) do return 55
+	if parsed_msg.destination != "org.freedesktop.portal.Desktop" || parsed_msg.member != "Read" do return 56
+
+	rd := dbus.msg_reader(&parsed_msg)
+	if dbus.r_u8(&rd) != 0x5A do return 57
+	if dbus.r_u16(&rd) != 0x1234 do return 58
+	if dbus.r_i32(&rd) != -42 do return 59
+	if dbus.r_u64(&rd) != 0x0102030405060708 do return 60
+	if !dbus.r_bool(&rd) do return 61
+	if dbus.r_string(&rd) != "hello dbus" do return 62
+	if dbus.r_signature(&rd) != "a{sv}" do return 63
+
+	end_dict := dbus.r_array_begin(&rd, "{sv}")
+	dbus.r_align_entry(&rd)
+	if dbus.r_string(&rd) != "app" || dbus.r_variant_sig(&rd) != "s" || dbus.r_string(&rd) != "papier" do return 64
+	dbus.r_align_entry(&rd)
+	if dbus.r_string(&rd) != "scheme" do return 65
+	nested_val, ok_nv := dbus.read_variant_u32_nested(&rd)
+	if !ok_nv || nested_val != 2 || rd.pos != end_dict || rd.err do return 66
+
+	// Big-endian reader check + address & SASL uid_hex helpers.
+	be_bytes := [8]u8{0x01, 0x02, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44}
+	be_r := dbus.reader_make(be_bytes[:], true)
+	if dbus.r_u16(&be_r) != 0x0102 || dbus.r_u32(&be_r) != 0x11223344 || be_r.err do return 67
+	if dbus.unix_path_of(&arena, "unix:path=/run/user/1000/bus") != "/run/user/1000/bus" do return 68
+	if dbus.unix_path_of(&arena, "unix:abstract=/tmp/dbus-abc") != "@/tmp/dbus-abc" do return 69
+	if dbus.uid_hex(&arena, 1000) != "31303030" do return 70
+
+	// =========================================================================
+	// 4. gt:cdp (command/answer codec, HTTP/chunked, RFC 6455 WS, keys, frames)
+	// =========================================================================
+	req1 := cdp.encode_request(&arena, cdp.Command_Id(3), "Page.enable", "{}")
+	if req1 != `{"id":3,"method":"Page.enable","params":{}}` do return 80
+	req2 := cdp.encode_request(&arena, cdp.Command_Id(4), "Page.enable", "{}", cdp.Session_Id("S1"))
+	if req2 != `{"id":4,"method":"Page.enable","params":{},"sessionId":"S1"}` do return 81
+
+	_, ans_ev, aerr1 := cdp.parse_answer(&arena, `{"method":"Page.frame","params":{}}`, cdp.Command_Id(3))
+	if aerr1 != .None || ans_ev.kind != .Event || ans_ev.event_method != "Page.frame" do return 82
+
+	_, ans_err, aerr2 := cdp.parse_answer(&arena, `{"id":3,"error":{"code":-32000,"message":"no such box"}}`, cdp.Command_Id(3))
+	if aerr2 != .None || ans_err.kind != .Remote_Error || ans_err.error_code != -32000 || ans_err.error_message != "no such box" do return 83
+
+	t_res, ans_ok, aerr3 := cdp.parse_answer(&arena, `{"id":3,"result":{"nodes":[{"name":"ok_btn","text":"OK","x":10,"y":20,"w":80,"h":30}]}}`, cdp.Command_Id(3))
+	if aerr3 != .None || ans_ok.kind != .Result || !ans_ok.has_result do return 84
+	boxes, berr := cdp.parse_boxes(&arena, &t_res, ans_ok.result_index)
+	if berr != .None || len(boxes) != 1 || boxes[0].name != "ok_btn" || boxes[0].w != 80.0 do return 85
+
+	// Target discovery & socket_path.
+	if cdp.socket_path("ws://127.0.0.1:9222/devtools/page/1") != "/devtools/page/1" do return 86
+	if cdp.socket_path("http://127.0.0.1:9222/x") != "" do return 87
+	tlist, terr := cdp.parse_targets(&arena, `[{"id":"T1","title":"Papier","url":"app://main","webSocketDebuggerUrl":"ws://127.0.0.1:9222/devtools/page/1"}]`)
+	if terr != .None || len(tlist) != 1 || string(tlist[0].id) != "T1" || tlist[0].title != "Papier" do return 88
+
+	// Screencast frame base64 PNG decode.
+	raw_png := [4]u8{0x89, 'P', 'N', 'G'}
+	b64_buf: [16]u8
+	b64_png, _ := encoding.base64_encode(b64_buf[:], raw_png[:])
+	sc_sb := strings.builder_make(&arena)
+	_ = strings.builder_append_string(&sc_sb, `{"method":"Page.screencastFrame","params":{"sessionId":9,"metadata":{"timestamp":1.25},"data":"`)
+	_ = strings.builder_append_bytes(&sc_sb, b64_png)
+	_ = strings.builder_append_string(&sc_sb, `"}}`)
+	sc_frame, sc_err := cdp.parse_screencast_frame(&arena, strings.builder_to_string(&sc_sb))
+	if sc_err != .None || i64(sc_frame.session_id) != 9 || !memory.bytes_equal(sc_frame.png_bytes, raw_png[:]) do return 89
+
+	// HTTP response + chunked decoding via formula:http.
+	st1, body1, herr1 := cdp.http_parse(&arena, transmute([]u8)string("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi"))
+	if herr1 != .None || st1 != .Ok || transmute(string)body1 != "hi" do return 90
+	st2, body2, herr2 := cdp.http_parse(&arena, transmute([]u8)string("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"))
+	if herr2 != .None || st2 != .Ok || transmute(string)body2 != "abcde" do return 91
+
+	// RFC 6455 WebSocket upgrade verification + text frame round-trip.
+	ws_key := "dGhlIHNhbXBsZSBub25jZQ=="
+	ws_req := cdp.ws_build_upgrade_request(&arena, "127.0.0.1", cdp.Devtools_Port(9222), "/devtools/page/1", ws_key)
+	if strings.index_string(transmute(string)ws_req, "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==") < 0 do return 92
+	ws_resp := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+	ws_cons, ws_verr := cdp.ws_verify_upgrade_response(transmute([]u8)ws_resp, ws_key)
+	if ws_verr != .None || ws_cons != len(ws_resp) do return 93
+
+	ws_wire, ws_eerr := cdp.ws_encode_text(&arena, req1, [4]u8{0x12, 0x34, 0x56, 0x78})
+	if ws_eerr != .None do return 94
+	ws_dec, ws_dcons, ws_derr := cdp.ws_decode_frame(&arena, ws_wire)
+	if ws_derr != .None || ws_dcons != len(ws_wire) || ws_dec.opcode != websocket.Opcode.Text do return 95
+	if transmute(string)ws_dec.payload != req1 do return 96
+
+	// CDP key parser.
+	k1, m1, t1 := cdp.key_parts("ctrl+shift+t")
+	if k1 != "t" || m1 != (cdp.Key_Modifiers{.Ctrl, .Shift}) || t1 != "" do return 97
+	k2, m2, t2 := cdp.key_parts("Alt+space")
+	if k2 != " " || m2 != (cdp.Key_Modifiers{.Alt}) || t2 != " " do return 98
+	k3, _, _ := cdp.key_parts("ESC")
+	if k3 != "Escape" do return 99
+
+	return 1
+}

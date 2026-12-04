@@ -1,0 +1,161 @@
+module signing
+
+// Freestanding Ed25519 key codec and signing/verification built directly on
+// `formula:crypto` (RFC 8032 Ed25519) and `formula:encoding` (RFC 4648
+// Base64URL without padding). Zero OS imports and zero mutable globals.
+
+import "formula:crypto"
+import "formula:encoding"
+import "formula:memory"
+import "formula:strings"
+
+KEY_BYTES          :: crypto.ED25519_PUBLIC_KEY_SIZE // 32
+SEED_BYTES         :: crypto.ED25519_SEED_SIZE       // 32
+SIGNATURE_BYTES    :: crypto.ED25519_SIGNATURE_SIZE  // 64
+KEY_TEXT_LEN       :: 43 // base64url unpadded encoding of 32 bytes
+SIGNATURE_TEXT_LEN :: 86 // base64url unpadded encoding of 64 bytes
+
+// Strong domain type for a 32-byte Ed25519 secret seed.
+Seed :: distinct crypto.Ed25519_Seed
+
+// Strong domain type for a 32-byte compressed Ed25519 public key.
+Public_Key :: distinct crypto.Ed25519_Public_Key
+
+// Strong domain type for a 64-byte Ed25519 signature (R || S).
+Signature :: distinct crypto.Ed25519_Signature
+
+// Closed error enumeration for key encoding/decoding and signature verification.
+Error :: enum u8 {
+	None              = 0,
+	Invalid_Length    = 1,
+	Invalid_Encoding  = 2,
+	Invalid_Padding   = 3,
+	Invalid_Signature = 4,
+	Buffer_Too_Small  = 5,
+}
+
+@(private)
+has_padding_char :: proc "contextless" (text: string) -> bool {
+	return strings.index_byte(text, '=') >= 0
+}
+
+@(private)
+map_encoding_error :: proc "contextless" (err: encoding.Encoding_Error) -> Error {
+	switch err {
+	case .None:             return .None
+	case .Invalid_Padding:  return .Invalid_Padding
+	case .Buffer_Too_Small: return .Buffer_Too_Small
+	case .Invalid_Length:   return .Invalid_Length
+	case .Invalid_Character, .Non_Canonical_Bits, .Unexpected_End, .Varint_Overflow, .Invalid_Argument:
+		return .Invalid_Encoding
+	}
+	return .Invalid_Encoding
+}
+
+// Decodes a 32-byte key (public key or private seed) from unpadded base64url text.
+// Surrounding ASCII whitespace is ignored; padding `=` is rejected.
+key_decode :: proc "contextless" (text: string) -> (key: [KEY_BYTES]u8, err: Error) {
+	trimmed := strings.trim_space(text)
+	if has_padding_char(trimmed) do return {}, .Invalid_Padding
+	if len(trimmed) != KEY_TEXT_LEN do return {}, .Invalid_Length
+	buf: [KEY_BYTES]u8
+	decoded, dec_err := encoding.base64url_decode(buf[:], trimmed)
+	if dec_err != .None do return {}, map_encoding_error(dec_err)
+	if len(decoded) != KEY_BYTES do return {}, .Invalid_Length
+	return buf, .None
+}
+
+// Decodes a 32-byte Ed25519 secret seed from unpadded base64url text.
+seed_decode :: proc "contextless" (text: string) -> (seed: Seed, err: Error) {
+	raw, dec_err := key_decode(text)
+	if dec_err != .None do return {}, dec_err
+	return Seed(raw), .None
+}
+
+// Decodes a 32-byte Ed25519 public key from unpadded base64url text.
+public_key_decode :: proc "contextless" (text: string) -> (pub: Public_Key, err: Error) {
+	raw, dec_err := key_decode(text)
+	if dec_err != .None do return {}, dec_err
+	return Public_Key(raw), .None
+}
+
+// Encodes key bytes into caller-provided `dst` as unpadded base64url text.
+key_encode_into :: proc "contextless" (dst: []u8, key: []u8) -> (text: string, err: Error) {
+	written, enc_err := encoding.base64url_encode(dst, key, padded = false)
+	if enc_err != .None do return "", map_encoding_error(enc_err)
+	return transmute(string)written, .None
+}
+
+// Encodes key bytes as unpadded base64url text allocated in `arena`.
+key_encode :: proc "contextless" (arena: ^memory.Arena, key: []u8) -> (text: string, err: Error) {
+	if arena == nil do return "", .Buffer_Too_Small
+	need := encoding.base64url_encoded_len(len(key), padded = false)
+	buf, ok := memory.arena_allocate_bytes(arena, need, 1)
+	if !ok do return "", .Buffer_Too_Small
+	return key_encode_into(buf, key)
+}
+
+// Derives the typed Ed25519 public key from a typed secret `seed`.
+public_key_of_seed :: proc "contextless" (seed: Seed) -> Public_Key {
+	raw_seed := crypto.Ed25519_Seed(seed)
+	defer crypto.wipe_value(&raw_seed)
+	return Public_Key(crypto.ed25519_public_key(raw_seed))
+}
+
+// Derives the base64url public key text from a 32-byte seed slice into `arena`.
+public_key_of :: proc "contextless" (arena: ^memory.Arena, seed_bytes: []u8) -> (text: string, err: Error) {
+	if len(seed_bytes) != SEED_BYTES do return "", .Invalid_Length
+	raw_seed: crypto.Ed25519_Seed
+	defer crypto.wipe_value(&raw_seed)
+	_ = memory.bytes_copy(raw_seed[:], seed_bytes)
+	pub := crypto.ed25519_public_key(raw_seed)
+	return key_encode(arena, pub[:])
+}
+
+// Encodes a typed `Public_Key` as unpadded base64url text in `arena`.
+public_key_encode :: proc "contextless" (arena: ^memory.Arena, pub: Public_Key) -> (text: string, err: Error) {
+	raw := crypto.Ed25519_Public_Key(pub)
+	return key_encode(arena, raw[:])
+}
+
+// Signs `message` with `seed` per RFC 8032 Ed25519.
+sign :: proc "contextless" (seed: Seed, message: []u8) -> Signature {
+	raw_seed := crypto.Ed25519_Seed(seed)
+	defer crypto.wipe_value(&raw_seed)
+	return Signature(crypto.ed25519_sign(raw_seed, message))
+}
+
+// Verifies `signature` over `message` under `public_key`.
+verify :: proc "contextless" (public_key: Public_Key, message: []u8, signature: Signature) -> Error {
+	if !crypto.ed25519_verify(
+		crypto.Ed25519_Public_Key(public_key),
+		message,
+		crypto.Ed25519_Signature(signature),
+	) {
+		return .Invalid_Signature
+	}
+	return .None
+}
+
+// Encodes a 64-byte Ed25519 signature as unpadded base64url text in `arena`.
+signature_encode :: proc "contextless" (arena: ^memory.Arena, signature: Signature) -> (text: string, err: Error) {
+	raw := crypto.Ed25519_Signature(signature)
+	return key_encode(arena, raw[:])
+}
+
+// Decodes a 64-byte Ed25519 signature from unpadded base64url text.
+signature_decode :: proc "contextless" (text: string) -> (signature: Signature, err: Error) {
+	trimmed := strings.trim_space(text)
+	if has_padding_char(trimmed) do return {}, .Invalid_Padding
+	if len(trimmed) != SIGNATURE_TEXT_LEN do return {}, .Invalid_Length
+	buf: [SIGNATURE_BYTES]u8
+	decoded, dec_err := encoding.base64url_decode(buf[:], trimmed)
+	if dec_err != .None do return {}, map_encoding_error(dec_err)
+	if len(decoded) != SIGNATURE_BYTES do return {}, .Invalid_Length
+	return Signature(buf), .None
+}
+
+// Non-elidably zeroes a secret seed in place.
+wipe_seed :: proc "contextless" (seed: ^Seed) {
+	crypto.wipe_value(seed)
+}

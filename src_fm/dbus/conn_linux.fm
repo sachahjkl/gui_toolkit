@@ -1,0 +1,474 @@
+module dbus
+
+// Linux raw `AF_UNIX` D-Bus client built directly on `formula:linux` syscalls
+// (zero libc, zero libdbus). Supports SASL EXTERNAL authentication, Hello
+// handshake, synchronous method calls, one-way calls, signals, and signal
+// subscriptions.
+
+import "base:intrinsics"
+import "formula:linux"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+
+@(private) AF_UNIX      :: i32(1)
+@(private) SOCK_STREAM  :: i32(1)
+@(private) MSG_NOSIGNAL :: i32(0x4000)
+@(private) SYS_GETUID   :: uintptr(102)
+@(private) SYS_FCNTL    :: uintptr(72)
+@(private) F_GETFL      :: uintptr(3)
+@(private) F_SETFL      :: uintptr(4)
+@(private) O_NONBLOCK   :: i32(0x800)
+@(private) SEND_STALL_MS :: i32(5000)
+@(private) MAX_SUBS      :: 64
+@(private) IN_BUF_CAP    :: 131_072
+
+@(private)
+Sockaddr_Un :: struct {
+	family: u16,
+	path:   [108]u8,
+}
+
+@(private)
+Subscription :: struct {
+	active:  bool,
+	id:      Sub_Id,
+	iface:   string,
+	member:  string,
+	path:    string,
+	handler: Signal_Handler,
+	user:    rawptr,
+}
+
+// Active Linux D-Bus client connection (caller-owned via arena).
+Conn :: struct {
+	arena:       ^memory.Arena,
+	bus:         Bus_Kind,
+	state:       Conn_State,
+	fd:          Socket_Fd,
+	unique_name: string,
+	next_serial: Serial,
+	unix_fds:    bool,
+	in_buf:      [IN_BUF_CAP]u8,
+	in_len:      int,
+	subs:        [MAX_SUBS]Subscription,
+	next_sub_id: Sub_Id,
+}
+
+conn_fd :: proc "contextless" (c: ^Conn) -> Socket_Fd {
+	if c == nil do return Socket_Fd(-1)
+	return c.fd
+}
+
+conn_name :: proc "contextless" (c: ^Conn) -> string {
+	if c == nil do return ""
+	return c.unique_name
+}
+
+conn_unix_fds :: proc "contextless" (c: ^Conn) -> bool {
+	return c != nil && c.unix_fds
+}
+
+conn_alive :: proc "contextless" (c: ^Conn) -> bool {
+	return c != nil && c.state == .Ready && i32(c.fd) >= 0
+}
+
+@(private)
+conn_lost :: proc "contextless" (c: ^Conn) {
+	if c == nil || c.state == .Lost do return
+	c.state = .Lost
+	if i32(c.fd) >= 0 {
+		_ = linux.file_close(i32(c.fd))
+		c.fd = Socket_Fd(-1)
+	}
+}
+
+conn_close :: proc "contextless" (c: ^Conn) {
+	if c == nil do return
+	conn_lost(c)
+}
+
+@(private)
+bus_address :: proc(arena: ^memory.Arena, bus: Bus_Kind) -> string {
+	if bus == .Session {
+		if a, ok := os.environment_get(arena, "DBUS_SESSION_BUS_ADDRESS"); ok && len(a) > 0 do return a
+		if rt, ok := os.environment_get(arena, "XDG_RUNTIME_DIR"); ok && len(rt) > 0 {
+			b := strings.builder_make(arena)
+			_ = strings.builder_append_string(&b, "unix:path=")
+			_ = strings.builder_append_string(&b, rt)
+			_ = strings.builder_append_string(&b, "/bus")
+			return strings.builder_to_string(&b)
+		}
+		return ""
+	}
+	if a, ok := os.environment_get(arena, "DBUS_SYSTEM_BUS_ADDRESS"); ok && len(a) > 0 do return a
+	return "unix:path=/var/run/dbus/system_bus_socket"
+}
+
+@(private)
+set_nonblocking :: proc "contextless" (fd: i32) {
+	fl := i64(intrinsics.syscall(SYS_FCNTL, uintptr(fd), F_GETFL))
+	if fl >= 0 {
+		_ = intrinsics.syscall(SYS_FCNTL, uintptr(fd), F_SETFL, uintptr(i32(fl) | O_NONBLOCK))
+	}
+}
+
+@(private)
+send_all :: proc "contextless" (fd: i32, data: []u8) -> bool {
+	off := 0
+	for off < len(data) {
+		n := linux.socket_send_to(fd, data[off:], MSG_NOSIGNAL, nil, 0)
+		if n > 0 {
+			off += int(n)
+			continue
+		}
+		if n == -4 do continue // EINTR
+		if n == -11 { // EAGAIN
+			pfd := [1]linux.Poll_Descriptor{{descriptor = fd, events = linux.POLLOUT}}
+			if linux.poll_wait(pfd[:], SEND_STALL_MS) > 0 do continue
+		}
+		return false
+	}
+	return true
+}
+
+@(private)
+read_auth_line :: proc(fd: i32, buf: []u8, limit_ms: i32) -> string {
+	start_ns := os.monotonic_nanoseconds()
+	deadline_ns := start_ns + i64(limit_ms) * 1_000_000
+	n := 0
+	for n < len(buf) {
+		one: [1]u8
+		r := linux.socket_receive_from(fd, one[:], 0, nil, nil)
+		if r > 0 {
+			buf[n] = one[0]
+			n += 1
+			if n >= 2 && buf[n - 2] == '\r' && buf[n - 1] == '\n' {
+				return transmute(string)buf[:n - 2]
+			}
+			continue
+		}
+		if r == 0 do return ""
+		if r == -4 do continue // EINTR
+		if r == -11 { // EAGAIN
+			now := os.monotonic_nanoseconds()
+			rem_ms := i32((deadline_ns - now) / 1_000_000)
+			if rem_ms <= 0 do return ""
+			pfd := [1]linux.Poll_Descriptor{{descriptor = fd, events = linux.POLLIN}}
+			_ = linux.poll_wait(pfd[:], rem_ms)
+			continue
+		}
+		return ""
+	}
+	return ""
+}
+
+@(private)
+auth_external :: proc(c: ^Conn, unix_fds: bool) -> bool {
+	zero := [1]u8{0}
+	if !send_all(i32(c.fd), zero[:]) do return false
+	uid := u32(intrinsics.syscall(SYS_GETUID))
+	hex := uid_hex(c.arena, uid)
+	lb := strings.builder_make(c.arena)
+	_ = strings.builder_append_string(&lb, "AUTH EXTERNAL ")
+	_ = strings.builder_append_string(&lb, hex)
+	_ = strings.builder_append_string(&lb, "\r\n")
+	if !send_all(i32(c.fd), strings.builder_to_bytes(&lb)) do return false
+
+	line_buf: [512]u8
+	resp := read_auth_line(i32(c.fd), line_buf[:], BUS_CALL_TIMEOUT_MS)
+	if !strings.has_prefix(resp, "OK ") do return false
+
+	if unix_fds {
+		ask := "NEGOTIATE_UNIX_FD\r\n"
+		if !send_all(i32(c.fd), transmute([]u8)ask) do return false
+		fd_resp := read_auth_line(i32(c.fd), line_buf[:], BUS_CALL_TIMEOUT_MS)
+		c.unix_fds = fd_resp == "AGREE_UNIX_FD"
+	}
+	begin := "BEGIN\r\n"
+	return send_all(i32(c.fd), transmute([]u8)begin)
+}
+
+// Connects to the Linux session or system D-Bus daemon, authenticating via SASL EXTERNAL + Hello.
+connect_bus :: proc(arena: ^memory.Arena, bus: Bus_Kind, unix_fds: bool = false) -> ^Conn {
+	addr := bus_address(arena, bus)
+	if len(addr) == 0 do return nil
+	c := connect_bus_address(arena, addr, unix_fds)
+	if c != nil do c.bus = bus
+	return c
+}
+
+// Connects to an explicit D-Bus `unix:` address string.
+connect_bus_address :: proc(arena: ^memory.Arena, addr: string, unix_fds: bool = false) -> ^Conn {
+	if arena == nil do return nil
+	path := unix_path_of(arena, addr)
+	if len(path) == 0 do return nil
+	fd := linux.socket_open(AF_UNIX, SOCK_STREAM, 0)
+	if fd < 0 do return nil
+
+	sa: Sockaddr_Un
+	sa.family = u16(AF_UNIX)
+	addrlen: u32 = 0
+	if path[0] == '@' {
+		sa.path[0] = 0
+		n := len(path) - 1
+		if n > len(sa.path) - 1 do n = len(sa.path) - 1
+		_ = memory.bytes_copy(sa.path[1 : 1 + n], transmute([]u8)path[1 : 1 + n])
+		addrlen = u32(2 + 1 + n)
+	} else {
+		n := len(path)
+		if n > len(sa.path) - 1 do n = len(sa.path) - 1
+		_ = memory.bytes_copy(sa.path[:n], transmute([]u8)path[:n])
+		sa.path[n] = 0
+		addrlen = u32(2 + n + 1)
+	}
+	if linux.socket_connect(i32(fd), rawptr(&sa), addrlen) < 0 {
+		_ = linux.file_close(i32(fd))
+		return nil
+	}
+	set_nonblocking(i32(fd))
+
+	c, ok_c := memory.arena_allocate(arena, Conn)
+	if !ok_c {
+		_ = linux.file_close(i32(fd))
+		return nil
+	}
+	c^ = Conn{
+		arena       = arena,
+		state       = .Handshake,
+		fd          = Socket_Fd(i32(fd)),
+		next_serial = Serial(1),
+		next_sub_id = Sub_Id(1),
+	}
+	if !auth_external(c, unix_fds) {
+		conn_close(c)
+		return nil
+	}
+	c.state = .Ready
+	reply, status := call(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "", nil, BUS_CALL_TIMEOUT_MS)
+	if status != .Ok || reply.type != .Method_Return {
+		conn_close(c)
+		return nil
+	}
+	r := msg_reader(&reply)
+	c.unique_name = clone_str(arena, r_string(&r))
+	if len(c.unique_name) == 0 {
+		conn_close(c)
+		return nil
+	}
+	return c
+}
+
+@(private)
+next_serial :: proc "contextless" (c: ^Conn) -> Serial {
+	s := c.next_serial
+	c.next_serial = Serial(u32(s) + 1)
+	if u32(c.next_serial) == 0 do c.next_serial = Serial(1)
+	return s
+}
+
+@(private)
+pump_read :: proc "contextless" (c: ^Conn) -> bool {
+	if c == nil || i32(c.fd) < 0 do return false
+	for c.in_len < IN_BUF_CAP {
+		n := linux.socket_receive_from(i32(c.fd), c.in_buf[c.in_len:], 0, nil, nil)
+		if n > 0 {
+			c.in_len += int(n)
+			continue
+		}
+		if n == -4 do continue // EINTR
+		if n == -11 do return true // EAGAIN: caught up
+		conn_lost(c)
+		return false
+	}
+	return true
+}
+
+@(private)
+pop_message :: proc "contextless" (c: ^Conn) -> (msg: Message, status: Parse_Status) {
+	if c.in_len == 0 do return Message{}, .Incomplete
+	m, total, st := parse_message(c.arena, c.in_buf[:c.in_len])
+	if st == .Malformed {
+		conn_lost(c)
+		return Message{}, .Malformed
+	}
+	if st == .Incomplete do return Message{}, .Incomplete
+	rem := c.in_len - total
+	for i in 0 ..< rem {
+		c.in_buf[i] = c.in_buf[total + i]
+	}
+	c.in_len = rem
+	return m, .Ok
+}
+
+@(private)
+route_signal :: proc(c: ^Conn, msg: ^Message) {
+	if msg.type != .Signal do return
+	for i in 0 ..< MAX_SUBS {
+		s := &c.subs[i]
+		if !s.active || s.handler == nil do continue
+		if len(s.iface) > 0 && s.iface != msg.iface do continue
+		if len(s.member) > 0 && s.member != msg.member do continue
+		if len(s.path) > 0 && s.path != msg.path do continue
+		s.handler(s.user, msg)
+	}
+}
+
+// Drains readable bytes from the bus socket without blocking and dispatches signals.
+dispatch :: proc(c: ^Conn) {
+	if !conn_alive(c) do return
+	_ = pump_read(c)
+	for {
+		msg, st := pop_message(c)
+		if st != .Ok do break
+		route_signal(c, &msg)
+	}
+}
+
+// Performs a synchronous D-Bus method call with a bounded wait.
+call :: proc(
+	c:           ^Conn,
+	destination: string,
+	path:        string,
+	iface:       string,
+	member:      string,
+	signature:   string = "",
+	body:        []u8 = nil,
+	timeout_ms:  i32 = DEFAULT_CALL_TIMEOUT_MS,
+	interactive: bool = false,
+) -> (reply: Message, status: Call_Status) {
+	if !conn_alive(c) do return Message{}, .Disconnected
+	serial := next_serial(c)
+	flags: Msg_Flags = {.Allow_Interactive_Auth} if interactive else {}
+	wire := build_message(c.arena, Message{
+		type        = .Method_Call,
+		flags       = flags,
+		serial      = serial,
+		destination = destination,
+		path        = path,
+		iface       = iface,
+		member      = member,
+		signature   = signature,
+		body_bytes  = body,
+	})
+	if len(wire) == 0 || !send_all(i32(c.fd), wire) {
+		conn_lost(c)
+		return Message{}, .Disconnected
+	}
+
+	deadline_ns := os.monotonic_nanoseconds() + i64(timeout_ms) * 1_000_000
+	for {
+		if !pump_read(c) do return Message{}, .Disconnected
+		for {
+			msg, st := pop_message(c)
+			if st == .Malformed do return Message{}, .Disconnected
+			if st == .Incomplete do break
+			if (msg.type == .Method_Return || msg.type == .Error) && msg.reply_serial == serial {
+				return msg, .Ok if msg.type == .Method_Return else .Error
+			}
+			route_signal(c, &msg)
+		}
+		now := os.monotonic_nanoseconds()
+		rem_ms := i32((deadline_ns - now) / 1_000_000)
+		if rem_ms <= 0 do return Message{}, .Timeout
+		pfd := [1]linux.Poll_Descriptor{{descriptor = i32(c.fd), events = linux.POLLIN}}
+		_ = linux.poll_wait(pfd[:], rem_ms)
+	}
+}
+
+// Sends a one-way method call with `No_Reply_Expected`.
+call_noreply :: proc(
+	c:           ^Conn,
+	destination: string,
+	path:        string,
+	iface:       string,
+	member:      string,
+	signature:   string = "",
+	body:        []u8 = nil,
+) -> Call_Status {
+	if !conn_alive(c) do return .Disconnected
+	wire := build_message(c.arena, Message{
+		type        = .Method_Call,
+		flags       = {.No_Reply_Expected},
+		serial      = next_serial(c),
+		destination = destination,
+		path        = path,
+		iface       = iface,
+		member      = member,
+		signature   = signature,
+		body_bytes  = body,
+	})
+	if len(wire) == 0 || !send_all(i32(c.fd), wire) {
+		conn_lost(c)
+		return .Disconnected
+	}
+	return .Ok
+}
+
+// Emits a D-Bus signal.
+emit_signal :: proc(
+	c:         ^Conn,
+	path:      string,
+	iface:     string,
+	member:    string,
+	signature: string = "",
+	body:      []u8 = nil,
+) -> Call_Status {
+	if !conn_alive(c) do return .Disconnected
+	wire := build_message(c.arena, Message{
+		type       = .Signal,
+		serial     = next_serial(c),
+		path       = path,
+		iface      = iface,
+		member     = member,
+		signature  = signature,
+		body_bytes = body,
+	})
+	if len(wire) == 0 || !send_all(i32(c.fd), wire) {
+		conn_lost(c)
+		return .Disconnected
+	}
+	return .Ok
+}
+
+// Registers a local signal callback (caller may also send AddMatch if needed).
+subscribe :: proc(c: ^Conn, path: string, iface: string, member: string, handler: Signal_Handler, user: rawptr) -> Sub_Id {
+	if c == nil || handler == nil do return Sub_Id(0)
+	for i in 0 ..< MAX_SUBS {
+		if !c.subs[i].active {
+			id := c.next_sub_id
+			c.next_sub_id = Sub_Id(u32(id) + 1)
+			c.subs[i] = Subscription{
+				active  = true,
+				id      = id,
+				path    = clone_str(c.arena, path),
+				iface   = clone_str(c.arena, iface),
+				member  = clone_str(c.arena, member),
+				handler = handler,
+				user    = user,
+			}
+			return id
+		}
+	}
+	return Sub_Id(0)
+}
+
+unsubscribe :: proc "contextless" (c: ^Conn, id: Sub_Id) {
+	if c == nil || u32(id) == 0 do return
+	for i in 0 ..< MAX_SUBS {
+		if c.subs[i].active && c.subs[i].id == id {
+			c.subs[i].active = false
+			return
+		}
+	}
+}
+
+// Requests a well-known bus name via `org.freedesktop.DBus.RequestName`.
+request_name :: proc(c: ^Conn, name: string, flags: Name_Flags = {}) -> Call_Status {
+	if !conn_alive(c) do return .Disconnected
+	w := writer_make(c.arena)
+	w_string(&w, name)
+	w_u32(&w, u32(transmute(u8)flags))
+	_, status := call(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "su", writer_bytes(&w), BUS_CALL_TIMEOUT_MS)
+	return status
+}

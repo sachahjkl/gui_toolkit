@@ -1,0 +1,270 @@
+module cdp
+
+// Portable CDP HTTP/1.1 discovery and RFC 6455 WebSocket client built on
+// `formula:socket`, `formula:net`, `formula:http`, `formula:websocket`, and
+// `formula:encoding`. Compiles cleanly on Linux, Windows, and Modus.
+
+import "formula:encoding"
+import "formula:http"
+import "formula:json"
+import "formula:memory"
+import "formula:net"
+import "formula:socket"
+import "formula:strings"
+import "formula:websocket"
+
+@(private)
+CLIENT_BUF_CAP :: 65_536
+
+// Active CDP WebSocket client connected to a local DevTools server.
+Client :: struct {
+	stream:          socket.Tcp_Stream,
+	port:            Devtools_Port,
+	next_id:         Command_Id,
+	read_timeout_ms: i32,
+	session:         Session_Id,
+	mask_seed:       u32,
+	in_buf:          [CLIENT_BUF_CAP]u8,
+	in_len:          int,
+	connected:       bool,
+}
+
+// Performs a plain HTTP/1.1 GET to `127.0.0.1:<port><path>` (e.g. `/json/list`).
+http_get_local :: proc(
+	arena:      ^memory.Arena,
+	port:       Devtools_Port,
+	path:       string,
+	timeout_ms: i32 = 10_000,
+) -> (status: http.Status, body: []u8, err: Error) {
+	if arena == nil do return http.Status(0), nil, .Out_Of_Memory
+	ep := net.socket_address_ip4(net.IP4_LOOPBACK, u16(port))
+	stream, cerr := socket.tcp_connect(ep)
+	if cerr != .None do return http.Status(0), nil, .Disconnected
+	defer socket.tcp_close(&stream)
+	_ = socket.tcp_set_timeout_ms(stream, timeout_ms)
+
+	req_b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&req_b, "GET ")
+	_ = strings.builder_append_string(&req_b, path)
+	_ = strings.builder_append_string(&req_b, " HTTP/1.1\r\nHost: 127.0.0.1:")
+	_ = strings.builder_append_uint(&req_b, u64(port))
+	_ = strings.builder_append_string(&req_b, "\r\nConnection: close\r\nAccept: application/json\r\n\r\n")
+	if socket.tcp_write_all(stream, strings.builder_to_bytes(&req_b)) != .None {
+		return http.Status(0), nil, .Disconnected
+	}
+
+	raw_b := strings.builder_make(arena)
+	chunk: [4096]u8
+	for {
+		n, rerr := socket.tcp_read(stream, chunk[:])
+		if n > 0 {
+			if !strings.builder_append_bytes(&raw_b, chunk[:n]) {
+				return http.Status(0), nil, .Out_Of_Memory
+			}
+		}
+		if rerr == .Closed || n == 0 do break
+		if rerr == .Timed_Out do return http.Status(0), nil, .Timed_Out
+		if rerr != .None do break
+	}
+	return http_parse(arena, strings.builder_to_bytes(&raw_b))
+}
+
+// Lists DevTools targets served on `127.0.0.1:<port>/json/list`.
+targets :: proc(arena: ^memory.Arena, port: Devtools_Port) -> (list: []Target, err: Error) {
+	status, body, herr := http_get_local(arena, port, "/json/list")
+	if herr != .None do return nil, herr
+	if status != .Ok do return nil, .Http_Error
+	return parse_targets(arena, transmute(string)body)
+}
+
+// Opens a CDP WebSocket connection to `127.0.0.1:<port><path>` via RFC 6455 Upgrade.
+open :: proc(
+	arena:      ^memory.Arena,
+	port:       Devtools_Port,
+	path:       string,
+	timeout_ms: i32 = 10_000,
+) -> (client: Client, err: Error) {
+	if arena == nil do return Client{}, .Out_Of_Memory
+	ep := net.socket_address_ip4(net.IP4_LOOPBACK, u16(port))
+	stream, cerr := socket.tcp_connect(ep)
+	if cerr != .None do return Client{}, .Disconnected
+	_ = socket.tcp_set_timeout_ms(stream, timeout_ms)
+
+	// Fixed-length 16-byte nonce encoded as standard base64 for Sec-WebSocket-Key.
+	nonce := [16]u8{0x47, 0x54, 0x43, 0x44, 0x50, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x30, 0x21}
+	key_buf: [24]u8
+	key_written, kerr := encoding.base64_encode(key_buf[:], nonce[:])
+	if kerr != .None {
+		socket.tcp_close(&stream)
+		return Client{}, .Handshake_Failed
+	}
+	key_str := transmute(string)key_written
+	upgrade := ws_build_upgrade_request(arena, "127.0.0.1", port, path, key_str)
+	if socket.tcp_write_all(stream, upgrade) != .None {
+		socket.tcp_close(&stream)
+		return Client{}, .Disconnected
+	}
+
+	c := Client{
+		stream          = stream,
+		port            = port,
+		next_id         = Command_Id(0),
+		read_timeout_ms = DEFAULT_READ_MS,
+		mask_seed       = 0xA53C91E7,
+	}
+	for c.in_len < CLIENT_BUF_CAP {
+		n, rerr := socket.tcp_read(c.stream, c.in_buf[c.in_len:])
+		if rerr == .Timed_Out {
+			socket.tcp_close(&c.stream)
+			return Client{}, .Timed_Out
+		}
+		if rerr != .None || n <= 0 {
+			socket.tcp_close(&c.stream)
+			return Client{}, .Handshake_Failed
+		}
+		c.in_len += n
+		consumed, verr := ws_verify_upgrade_response(c.in_buf[:c.in_len], key_str)
+		if verr == .None {
+			rem := c.in_len - consumed
+			for i in 0 ..< rem { c.in_buf[i] = c.in_buf[consumed + i] }
+			c.in_len = rem
+			c.connected = true
+			_ = socket.tcp_set_timeout_ms(c.stream, c.read_timeout_ms)
+			return c, .None
+		}
+		// Keep reading until header terminator arrives.
+		if strings.index_string(transmute(string)c.in_buf[:c.in_len], "\r\n\r\n") >= 0 {
+			socket.tcp_close(&c.stream)
+			return Client{}, .Handshake_Failed
+		}
+	}
+	socket.tcp_close(&c.stream)
+	return Client{}, .Handshake_Failed
+}
+
+// Discovers the first target on `port` and opens a CDP WebSocket to it.
+connect :: proc(arena: ^memory.Arena, port: Devtools_Port) -> (client: Client, err: Error) {
+	list, terr := targets(arena, port)
+	if terr != .None do return Client{}, terr
+	if len(list) == 0 do return Client{}, .Disconnected
+	path := socket_path(list[0].web_socket_url)
+	if len(path) == 0 do return Client{}, .Protocol_Error
+	return open(arena, port, path)
+}
+
+// Closes the CDP client WebSocket connection.
+close :: proc "contextless" (c: ^Client) {
+	if c == nil do return
+	socket.tcp_close(&c.stream)
+	c.connected = false
+	c.in_len = 0
+}
+
+@(private)
+next_mask :: proc "contextless" (c: ^Client) -> [4]u8 {
+	// xorshift32 for client frame masking keys.
+	x := c.mask_seed
+	if x == 0 do x = 0x9E3779B9
+	x ~= x << 13
+	x ~= x >> 17
+	x ~= x << 5
+	c.mask_seed = x
+	return [4]u8{u8(x), u8(x >> 8), u8(x >> 16), u8(x >> 24)}
+}
+
+@(private)
+ws_send_text :: proc(c: ^Client, arena: ^memory.Arena, text: string) -> Error {
+	if c == nil || !c.connected do return .Disconnected
+	wire, werr := ws_encode_text(arena, text, next_mask(c))
+	if werr != .None do return werr
+	if socket.tcp_write_all(c.stream, wire) != .None {
+		close(c)
+		return .Disconnected
+	}
+	return .None
+}
+
+@(private)
+ws_recv_text :: proc(c: ^Client, arena: ^memory.Arena) -> (text: string, err: Error) {
+	if c == nil || !c.connected do return "", .Disconnected
+	for {
+		if c.in_len > 0 {
+			f, consumed, derr := ws_decode_frame(arena, c.in_buf[:c.in_len])
+			if derr == .None {
+				rem := c.in_len - consumed
+				for i in 0 ..< rem { c.in_buf[i] = c.in_buf[consumed + i] }
+				c.in_len = rem
+				if f.opcode == .Close {
+					close(c)
+					return "", .Disconnected
+				}
+				if f.opcode == .Ping {
+					// Reply with Pong.
+					pong_buf: [140]u8
+					pong := websocket.Frame{fin = true, opcode = .Pong, masked = true, mask_key = next_mask(c), payload = f.payload}
+					if pw, perr := websocket.websocket_encode_frame(pong_buf[:], pong); perr == .None {
+						_ = socket.tcp_write_all(c.stream, pw)
+					}
+					continue
+				}
+				if f.opcode == .Text || f.opcode == .Binary {
+					return transmute(string)f.payload, .None
+				}
+				continue
+			}
+		}
+		if c.in_len >= CLIENT_BUF_CAP do return "", .Protocol_Error
+		n, rerr := socket.tcp_read(c.stream, c.in_buf[c.in_len:])
+		if rerr == .Timed_Out do return "", .Timed_Out
+		if rerr != .None || n <= 0 {
+			close(c)
+			return "", .Disconnected
+		}
+		c.in_len += n
+	}
+}
+
+// Sends a fire-and-forget CDP command (id = ACK_ID).
+send_command :: proc(c: ^Client, arena: ^memory.Arena, method: string, params_json: string = "{}") -> Error {
+	if c == nil || !c.connected do return .Disconnected
+	req := encode_request(arena, ACK_ID, method, params_json, c.session)
+	return ws_send_text(c, arena, req)
+}
+
+// Sends a CDP command and waits for its matching response (ignoring interleaved events).
+call :: proc(
+	c:           ^Client,
+	arena:       ^memory.Arena,
+	method:      string,
+	params_json: string = "{}",
+) -> (tape: json.Tape, ans: Answer, err: Error) {
+	if c == nil || !c.connected do return json.Tape{}, Answer{}, .Disconnected
+	c.next_id = Command_Id(i64(c.next_id) + 1)
+	id := c.next_id
+	req := encode_request(arena, id, method, params_json, c.session)
+	serr := ws_send_text(c, arena, req)
+	if serr != .None do return json.Tape{}, Answer{}, serr
+
+	for {
+		msg, rerr := ws_recv_text(c, arena)
+		if rerr != .None do return json.Tape{}, Answer{}, rerr
+		t, a, perr := parse_answer(arena, msg, id)
+		if perr != .None do continue
+		if a.kind == .Result do return t, a, .None
+		if a.kind == .Remote_Error do return t, a, .Remote_Error
+	}
+}
+
+// Captures a PNG screenshot via `Page.captureScreenshot` and decodes its base64 payload.
+screenshot_png :: proc(c: ^Client, arena: ^memory.Arena) -> (png: []u8, err: Error) {
+	tape, ans, cerr := call(c, arena, "Page.captureScreenshot", `{"format":"png"}`)
+	if cerr != .None do return nil, cerr
+	if !ans.has_result do return nil, .Protocol_Error
+	b64 := tape_get_str(&tape, ans.result_index, "data")
+	if len(b64) == 0 do return nil, .Protocol_Error
+	dst, ok := memory.arena_allocate_bytes(arena, len(b64), 1)
+	if !ok do return nil, .Out_Of_Memory
+	decoded, derr := encoding.base64_decode(dst, b64)
+	if derr != .None do return nil, .Protocol_Error
+	return decoded, .None
+}

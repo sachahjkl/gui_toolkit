@@ -1,0 +1,124 @@
+module test_timefmt
+
+// Comprehensive EN and FR formatting tests for `gt:timefmt`.
+
+import "formula:memory"
+import "formula:os"
+import "gt:i18n"
+import "gt:timefmt"
+
+@(private)
+DAY_MS :: f64(timefmt.SECS_PER_DAY * timefmt.MS_PER_S)
+
+// run: test_timefmt_en_and_fr() == 1
+test_timefmt_en_and_fr :: proc() -> int {
+	backing, ok_mem := os.memory_allocate(2 * 1024 * 1024)
+	if !ok_mem do return 10
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	// Load embedded French toolkit catalogue via gt:i18n.
+	fr, _, ok_fr := i18n.load(&arena, "fr")
+	if !ok_fr || fr == nil do return 11
+
+	// =========================================================================
+	// 1. duration (EN + FR)
+	// =========================================================================
+	if timefmt.duration(&arena, timefmt.Span_Ms(0)) != "0s" do return 12
+	if timefmt.duration(&arena, timefmt.Span_Ms(-5_000)) != "0s" do return 13
+	if timefmt.duration(&arena, timefmt.Span_Ms(45_900)) != "45s" do return 14
+	if timefmt.duration(&arena, timefmt.Span_Ms(252_000)) != "4m 12s" do return 15
+	if timefmt.duration(&arena, timefmt.Span_Ms(3_780_000)) != "1h 03m" do return 16
+	if timefmt.duration(&arena, timefmt.Span_Ms(53 * 3_600_000)) != "2d 05h" do return 17
+	if timefmt.duration(&arena, timefmt.Span_Ms(25 * 3_600_000), nil, 24) != "1d 01h" do return 18
+
+	if timefmt.duration(&arena, timefmt.Span_Ms(45_000), fr) != "45 s" do return 19
+	if timefmt.duration(&arena, timefmt.Span_Ms(252_000), fr) != "4 min 12 s" do return 20
+	if timefmt.duration(&arena, timefmt.Span_Ms(53 * 3_600_000), fr) != "2 j 05 h" do return 21
+
+	// =========================================================================
+	// 2. age (EN + FR)
+	// =========================================================================
+	if timefmt.age(&arena, timefmt.Span_Ms(-1_000)) != "now" do return 22
+	if timefmt.age(&arena, timefmt.Span_Ms(3 * 60_000)) != "3m" do return 23
+	if timefmt.age(&arena, timefmt.Span_Ms(2 * 3_600_000 + 1)) != "2h" do return 24
+	if timefmt.age(&arena, timefmt.Span_Ms(5 * DAY_MS)) != "5d" do return 25
+	if timefmt.age(&arena, timefmt.Span_Ms(15 * DAY_MS)) != "2w" do return 26
+
+	if timefmt.age(&arena, timefmt.Span_Ms(10_000), fr) != "maintenant" do return 27
+	if timefmt.age(&arena, timefmt.Span_Ms(3 * 60_000), fr) != "3 min" do return 28
+	if timefmt.age(&arena, timefmt.Span_Ms(15 * DAY_MS), fr) != "2 sem." do return 29
+
+	// =========================================================================
+	// 3. clock, date, weekday, moment, iso_date, stopwatch (EN + FR)
+	// =========================================================================
+	at_clock := timefmt.Epoch_Ms(20_000 * DAY_MS + 14 * 3_600_000 + 32 * 60_000 + 5_000)
+	if timefmt.clock(&arena, at_clock, timefmt.Offset_Minutes(0)) != "14:32" do return 30
+	if timefmt.clock(&arena, at_clock, timefmt.Offset_Minutes(60), {.Seconds}) != "15:32:05" do return 31
+	if timefmt.clock(&arena, at_clock, timefmt.Offset_Minutes(0), {.Hours12}) != "2:32 pm" do return 32
+	if timefmt.clock(&arena, at_clock, timefmt.Offset_Minutes(10 * 60), {.Hours12}) != "12:32 am" do return 33
+	if timefmt.clock(&arena, at_clock, timefmt.Offset_Minutes(-15 * 60)) != "23:32" do return 34
+
+	// Tuesday 2026-11-10 11:20 UTC
+	now := timefmt.Epoch_Ms(1794309600000.0)
+	if timefmt.date(&arena, now, timefmt.Offset_Minutes(0)) != "Nov 10" do return 35
+	if timefmt.date(&arena, now, timefmt.Offset_Minutes(0), true) != "Nov 10 2026" do return 36
+	if timefmt.date(&arena, now, timefmt.Offset_Minutes(13 * 60)) != "Nov 11" do return 37
+	if timefmt.date(&arena, now, timefmt.Offset_Minutes(-12 * 60)) != "Nov 9" do return 38
+
+	// French positional date format: "%[1]d %[0]s" -> "10 nov."
+	if timefmt.date(&arena, now, timefmt.Offset_Minutes(0), false, fr) != "10 nov." do return 39
+	if timefmt.date(&arena, now, timefmt.Offset_Minutes(0), true, fr) != "10 nov. 2026" do return 40
+
+	if timefmt.weekday(now, timefmt.Offset_Minutes(0)) != "Tuesday" do return 41
+	if timefmt.weekday(now, timefmt.Offset_Minutes(0), fr) != "mardi" do return 42
+	if timefmt.iso_date(&arena, now, timefmt.Offset_Minutes(0)) != "2026-11-10" do return 43
+	if timefmt.iso_date(&arena, now, timefmt.Offset_Minutes(-12 * 60), true) != "2026-11-09 23:20" do return 44
+
+	// moment EN + FR
+	if timefmt.moment(&arena, timefmt.Epoch_Ms(f64(now) - 3_600_000), now, timefmt.Offset_Minutes(0)) != "today 10:20" do return 45
+	if timefmt.moment(&arena, timefmt.Epoch_Ms(f64(now) - 3_600_000), now, timefmt.Offset_Minutes(0), {.Short}) != "10:20" do return 46
+	if timefmt.moment(&arena, timefmt.Epoch_Ms(f64(now) - DAY_MS), now, timefmt.Offset_Minutes(0), {.Short}) != "yesterday" do return 47
+	if timefmt.moment(&arena, timefmt.Epoch_Ms(f64(now) - 2 * DAY_MS), now, timefmt.Offset_Minutes(0), {.Weekdays}) != "Sunday 11:20" do return 48
+	if timefmt.moment(&arena, timefmt.Epoch_Ms(f64(now) - 365 * DAY_MS), now, timefmt.Offset_Minutes(0), {.Short}) != "Nov 10 2025" do return 49
+
+	if timefmt.moment(&arena, timefmt.Epoch_Ms(f64(now) - DAY_MS), now, timefmt.Offset_Minutes(0), {.Short}, fr) != "hier" do return 50
+	if timefmt.moment(&arena, timefmt.Epoch_Ms(f64(now) - 3_600_000), now, timefmt.Offset_Minutes(0), {}, fr) != "aujourd'hui 10:20" do return 51
+
+	// stopwatch
+	if timefmt.stopwatch(&arena, timefmt.Span_Ms(-1_000)) != "0:00" do return 52
+	if timefmt.stopwatch(&arena, timefmt.Span_Ms(7_900), {.Padded}) != "00:07" do return 53
+	if timefmt.stopwatch(&arena, timefmt.Span_Ms(3_723_000)) != "1:02:03" do return 54
+	if timefmt.stopwatch(&arena, timefmt.Span_Ms(3 * DAY_MS + 4 * 3_600_000 + 12 * 60_000 + 9_000), {.Days}) != "3:04:12:09" do return 55
+
+	// =========================================================================
+	// 4. size & rate (EN + FR, binary 1024 + decimal 1000, no-break space)
+	// =========================================================================
+	if timefmt.size(&arena, timefmt.Byte_Count(512)) != "512 B" do return 56
+	if timefmt.size(&arena, timefmt.Byte_Count(-3)) != "0 B" do return 57
+	if timefmt.size(&arena, timefmt.Byte_Count(7 * 1024)) != "7.0\xC2\xA0KB" do return 58
+	if timefmt.size(&arena, timefmt.Byte_Count(12 * 1024 * 1024)) != "12\xC2\xA0MB" do return 59
+	if timefmt.size(&arena, timefmt.Byte_Count(1024 * 1024 - 100)) != "1.0\xC2\xA0MB" do return 60
+	if timefmt.size(&arena, timefmt.Byte_Count(1500), .Decimal_1000) != "1.5\xC2\xA0kB" do return 61
+	if timefmt.rate(&arena, 1.5 * 1024 * 1024) != "1.5\xC2\xA0MB/s" do return 62
+
+	// French size & rate: decimal comma + localized byte/Ko units.
+	if timefmt.size(&arena, timefmt.Byte_Count(512), .Binary_1024, fr) != "512 o" do return 63
+	if timefmt.size(&arena, timefmt.Byte_Count(7 * 1024), .Binary_1024, fr) != "7,0\xC2\xA0Ko" do return 64
+	if timefmt.rate(&arena, 1.5 * 1024 * 1024, .Binary_1024, fr) != "1,5\xC2\xA0Mo/s" do return 65
+
+	// Fixed-buffer zero-alloc truncation safety.
+	small: [3]u8
+	if timefmt.write_size(small[:], timefmt.Byte_Count(340 * 1024)) != "340" do return 66
+
+	// =========================================================================
+	// 5. Local timezone offset watch (bounded check)
+	// =========================================================================
+	watch: timefmt.Offset_Watch
+	off := timefmt.offset_watch_refresh(&watch)
+	if !timefmt.offset_watch_known(&watch) do return 67
+	if timefmt.offset_watch_minutes(&watch) != off do return 68
+	if i32(off) < -14 * 60 || i32(off) > 14 * 60 do return 69
+
+	return 1
+}

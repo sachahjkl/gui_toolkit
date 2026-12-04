@@ -1,0 +1,159 @@
+module location
+
+// Windows location backend: UNC paths for `smb://`, `file://host/...`, `dav://`,
+// `davs://`, and logical remote drive enumeration via kernel32.
+
+import "formula:memory"
+import "formula:strings"
+
+@(private)
+DRIVE_REMOTE :: u32(4)
+
+foreign _ {
+	GetLogicalDrives :: proc "win64" () -> u32 ---
+	GetDriveTypeW    :: proc "win64" (root: [^]u16) -> u32 ---
+}
+
+@(private)
+slashes_to_backslashes :: proc "contextless" (arena: ^memory.Arena, s: string) -> string {
+	buf, ok := memory.arena_clone_bytes(arena, transmute([]u8)s)
+	if !ok do return s
+	for i in 0 ..< len(buf) {
+		if buf[i] == '/' do buf[i] = '\\'
+	}
+	return transmute(string)buf
+}
+
+@(private)
+backslashes_to_slashes :: proc "contextless" (arena: ^memory.Arena, s: string) -> string {
+	buf, ok := memory.arena_clone_bytes(arena, transmute([]u8)s)
+	if !ok do return s
+	for i in 0 ..< len(buf) {
+		if buf[i] == '\\' do buf[i] = '/'
+	}
+	return transmute(string)buf
+}
+
+// Resolves a Windows path or URI (`file://`, `smb://`, `dav://`, `davs://`) to a local or UNC path.
+resolve :: proc(arena: ^memory.Arena, text: string) -> (loc: Location, err: Error) {
+	if arena == nil do return Location{}, .Out_Of_Memory
+	t := strings.trim_space(text)
+	if !is_uri(t) {
+		if len(t) == 0 do return Location{}, .Not_A_Location
+		c, ok := memory.arena_clone_string(arena, t)
+		if !ok do return Location{}, .Out_Of_Memory
+		return Location{path = c, kind = .Path, scheme = .Unknown}, .None
+	}
+	u, perr := uri_parse(arena, t)
+	if perr != .None do return Location{}, perr
+	back := slashes_to_backslashes(arena, u.path)
+	if u.scheme_kind == .File {
+		if len(u.host) > 0 && !strings.ascii_equal_fold(u.host, "localhost") {
+			sb := strings.builder_make(arena)
+			_ = strings.builder_append_string(&sb, "\\\\")
+			_ = strings.builder_append_string(&sb, u.host)
+			_ = strings.builder_append_string(&sb, back)
+			return Location{path = strings.builder_to_string(&sb), kind = .Network, scheme = .File, uri = t}, .None
+		}
+		p := back
+		if len(p) > 0 && p[0] == '\\' do p = p[1:]
+		return Location{path = p, kind = .Path, scheme = .File, uri = t}, .None
+	}
+	if u.scheme_kind == .Smb {
+		sb := strings.builder_make(arena)
+		_ = strings.builder_append_string(&sb, "\\\\")
+		_ = strings.builder_append_string(&sb, u.host)
+		_ = strings.builder_append_string(&sb, back)
+		return Location{path = strings.builder_to_string(&sb), kind = .Network, scheme = .Smb, uri = t}, .None
+	}
+	if u.scheme_kind == .Davs {
+		sb := strings.builder_make(arena)
+		_ = strings.builder_append_string(&sb, "\\\\")
+		_ = strings.builder_append_string(&sb, u.host)
+		_ = strings.builder_append_string(&sb, "@SSL\\DavWWWRoot")
+		_ = strings.builder_append_string(&sb, back)
+		return Location{path = strings.builder_to_string(&sb), kind = .Network, scheme = .Davs, uri = t}, .None
+	}
+	if u.scheme_kind == .Dav {
+		sb := strings.builder_make(arena)
+		_ = strings.builder_append_string(&sb, "\\\\")
+		_ = strings.builder_append_string(&sb, u.host)
+		_ = strings.builder_append_string(&sb, "\\DavWWWRoot")
+		_ = strings.builder_append_string(&sb, back)
+		return Location{path = strings.builder_to_string(&sb), kind = .Network, scheme = .Dav, uri = t}, .None
+	}
+	if is_network_scheme(u.scheme) {
+		return Location{kind = .Network, scheme = u.scheme_kind, uri = t}, .Unsupported
+	}
+	return Location{}, .Not_A_Location
+}
+
+// Windows accesses UNC shares directly without a separate mount step.
+mount :: proc(arena: ^memory.Arena, uri: string) -> (status: Mount_Status, detail: string) {
+	_ = arena
+	_ = uri
+	return .Mounted, ""
+}
+
+// Returns the UNC share root (`\\host\share`) and its `smb://` URI.
+share_root :: proc(arena: ^memory.Arena, path: string) -> (root: string, uri: string, found: bool) {
+	if arena == nil || !strings.has_prefix(path, "\\\\") do return "", "", false
+	rest := path[2:]
+	s1 := strings.index_byte(rest, '\\')
+	if s1 <= 0 do return "", "", false
+	host := rest[:s1]
+	if host == "?" || host == "." do return "", "", false
+	after := rest[s1 + 1:]
+	s2 := strings.index_byte(after, '\\')
+	share := after[:s2] if s2 >= 0 else after
+	if len(share) == 0 do return "", "", false
+
+	rb := strings.builder_make(arena)
+	_ = strings.builder_append_string(&rb, "\\\\")
+	_ = strings.builder_append_string(&rb, host)
+	_ = strings.builder_append_byte(&rb, '\\')
+	_ = strings.builder_append_string(&rb, share)
+	root = strings.builder_to_string(&rb)
+
+	pb := strings.builder_make(arena)
+	_ = strings.builder_append_byte(&pb, '/')
+	_ = strings.builder_append_string(&pb, share)
+	uri = uri_text(arena, Uri{scheme = "smb", host = host, path = strings.builder_to_string(&pb)})
+	return root, uri, true
+}
+
+// Formats a UNC share path as an `smb://` URI, or returns `path` unchanged.
+display :: proc(arena: ^memory.Arena, path: string) -> string {
+	root, uri, ok := share_root(arena, path)
+	if !ok do return path
+	rest := path[len(root):]
+	if len(rest) > 0 && rest[0] == '\\' do rest = rest[1:]
+	if len(rest) == 0 do return uri
+	fwd := backslashes_to_slashes(arena, rest)
+	sb := strings.builder_make(arena)
+	_ = strings.builder_append_string(&sb, uri)
+	_ = strings.builder_append_byte(&sb, '/')
+	_ = strings.builder_append_string(&sb, percent_encode(arena, fwd))
+	return strings.builder_to_string(&sb)
+}
+
+// Lists mapped remote network drives on Windows.
+shares :: proc(arena: ^memory.Arena) -> []Share {
+	if arena == nil do return nil
+	mask := GetLogicalDrives()
+	out, ok := memory.arena_allocate_slice(arena, Share, 26)
+	if !ok do return nil
+	count := 0
+	for i in 0 ..< 26 {
+		if (mask & (u32(1) << u32(i))) == 0 do continue
+		root_w := [4]u16{u16('A' + i), u16(':'), u16('\\'), 0}
+		if GetDriveTypeW(&root_w[0]) != DRIVE_REMOTE do continue
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_byte(&b, u8('A' + i))
+		_ = strings.builder_append_string(&b, ":\\")
+		drive := strings.builder_to_string(&b)
+		out[count] = Share{path = drive, label = drive, uri = drive}
+		count += 1
+	}
+	return out[:count]
+}

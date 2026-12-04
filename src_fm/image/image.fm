@@ -1,0 +1,285 @@
+module image
+
+// Unified RGBA8 image representation, decode/encode error enums, decode byte
+// budget gate, and pixel/rect primitives. Pixels are packed straight RGBA8
+// (4 bytes per pixel, row-major, no row padding). Zero mutable package globals.
+
+import "formula:math"
+import "formula:memory"
+import "formula:sync"
+import "formula:threads"
+
+// Pixel count along one axis (positive for valid images).
+Pixel_Dim :: distinct i32
+
+// Byte budget count for decode memory gating.
+Byte_Budget :: distinct i64
+
+// Packed straight RGBA8 picture allocated in a caller-owned arena.
+Image :: struct {
+	pixels: []u8,
+	width:  int,
+	height: int,
+}
+
+// Straight RGBA8 colour (red, green, blue, alpha in 0..255).
+Color :: [4]u8
+
+TRANSPARENT :: Color{0, 0, 0, 0}
+BLACK       :: Color{0, 0, 0, 255}
+WHITE       :: Color{255, 255, 255, 255}
+
+// Axis-aligned pixel rectangle.
+Rect :: struct {
+	x: int,
+	y: int,
+	w: int,
+	h: int,
+}
+
+// Image container formats recognized by `file_format` and `decode`.
+File_Format :: enum u8 {
+	Unknown = 0,
+	Png     = 1,
+	Jpeg    = 2,
+	Webp    = 3,
+	Bmp     = 4,
+	Gif     = 5,
+	Svg     = 6,
+}
+
+// Closed error enumeration returned by image decoding and header inspection.
+Decode_Error :: enum u8 {
+	None               = 0,
+	Unknown_Format     = 1,
+	Invalid_Header     = 2,
+	Too_Many_Pixels    = 3,
+	Too_Many_Bytes     = 4,
+	Unsupported_Format = 5,
+	Decode_Failed      = 6,
+	Out_Of_Memory      = 7,
+}
+
+// Closed error enumeration returned by image encoders.
+Encode_Error :: enum u8 {
+	None               = 0,
+	Invalid_Image      = 1,
+	Unsupported_Format = 2,
+	Encode_Failed      = 3,
+	Out_Of_Memory      = 4,
+}
+
+// Bit flags controlling `decode`.
+Decode_Flag :: enum u8 {
+	Orient = 0, // apply EXIF orientation automatically after decoding
+}
+Decode_Flags :: bit_set[Decode_Flag; u8]
+
+// Default pixel limit (8192 x 8192 = 67,108,864 pixels).
+DECODE_MAX_PIXELS :: 8192 * 8192
+
+// Default byte budget for `Decode_Gate` (1 GiB).
+GATE_BUDGET_DEFAULT :: Byte_Budget(1 << 30)
+
+// Decodes smaller than this threshold (4 MiB) pass the gate immediately.
+GATE_FROM_BYTES :: Byte_Budget(4 << 20)
+
+// Caller-owned memory budget gate limiting concurrent large decodes.
+Decode_Gate :: struct {
+	lock:    sync.Spin_Lock,
+	budget:  Byte_Budget,
+	held:    Byte_Budget,
+	waiting: int,
+}
+
+// Options passed to `decode`.
+Decode_Options :: struct {
+	flags:      Decode_Flags,
+	need_side:  int,          // target longest side for JPEG scaled IDCT (0 = full)
+	svg_scale:  f32,          // rasterization scale for SVG inputs (<= 0 defaults to 1.0)
+	max_pixels: int,          // pixel count cap (0 = DECODE_MAX_PIXELS)
+	max_bytes:  Byte_Budget,  // peak byte cap (0 = unlimited)
+	gate:       ^Decode_Gate, // optional concurrency byte gate
+}
+
+// Resampling kernel used by `resize` and `scale`.
+Filter :: enum u8 {
+	Lanczos3 = 0,
+	Bilinear = 1,
+	Box      = 2,
+}
+
+// Placement anchor inside a rectangular frame.
+Anchor :: enum u8 {
+	Top_Left     = 0,
+	Top          = 1,
+	Top_Right    = 2,
+	Left         = 3,
+	Center       = 4,
+	Right        = 5,
+	Bottom_Left  = 6,
+	Bottom       = 7,
+	Bottom_Right = 8,
+}
+
+// Linear gradient or solid fill specification (angle in turns, clockwise from up).
+Fill :: struct {
+	from:  Color,
+	to:    Color,
+	angle: f32,
+}
+
+// Per-channel 8-bit lookup table [value][r, g, b, a].
+Lut :: [256][4]u8
+
+// Channels targeted by a LUT generator.
+Lut_Channel :: enum u8 {
+	Red   = 0,
+	Green = 1,
+	Blue  = 2,
+	Alpha = 3,
+}
+Lut_Channels :: bit_set[Lut_Channel; u8]
+
+LUT_COLORS :: Lut_Channels{.Red, .Green, .Blue}
+
+// Converts 0xRRGGBB and `alpha` to a `Color`.
+hex :: proc "contextless" (rgb: u32, alpha: u8 = 255) -> Color {
+	return Color{u8((rgb >> 16) & 0xFF), u8((rgb >> 8) & 0xFF), u8(rgb & 0xFF), alpha}
+}
+
+// Reports whether `img` has positive dimensions and a backing buffer large enough.
+valid :: proc "contextless" (img: Image) -> bool {
+	if img.width <= 0 || img.height <= 0 do return false
+	return len(img.pixels) >= img.width * img.height * 4
+}
+
+// Allocates a `width` x `height` RGBA8 image in `arena`, filled with `color`.
+create :: proc "contextless" (arena: ^memory.Arena, width: int, height: int, color: Color = TRANSPARENT) -> Image {
+	if arena == nil || width <= 0 || height <= 0 do return Image{}
+	n := width * height * 4
+	buf, ok := memory.arena_allocate_bytes(arena, n, 4)
+	if !ok do return Image{}
+	img := Image{pixels = buf, width = width, height = height}
+	if color != TRANSPARENT {
+		fill_rect(img, Rect{0, 0, width, height}, color)
+	}
+	return img
+}
+
+// Returns a deep copy of `img` allocated in `arena`.
+clone :: proc "contextless" (arena: ^memory.Arena, img: Image) -> Image {
+	if arena == nil || !valid(img) do return Image{}
+	n := img.width * img.height * 4
+	buf, ok := memory.arena_allocate_bytes(arena, n, 4)
+	if !ok do return Image{}
+	_ = memory.bytes_copy(buf, img.pixels[:n])
+	return Image{pixels = buf, width = img.width, height = img.height}
+}
+
+// Clips `r` to the bounds of `img`.
+clip_rect :: proc "contextless" (img: Image, r: Rect) -> Rect {
+	x0 := r.x if r.x > 0 else 0
+	y0 := r.y if r.y > 0 else 0
+	x1 := r.x + r.w
+	if x1 > img.width do x1 = img.width
+	y1 := r.y + r.h
+	if y1 > img.height do y1 = img.height
+	if x1 <= x0 || y1 <= y0 do return Rect{}
+	return Rect{x = x0, y = y0, w = x1 - x0, h = y1 - y0}
+}
+
+// Fills every pixel in `r` (clipped to `img`) with `color`.
+fill_rect :: proc "contextless" (img: Image, r: Rect, color: Color) {
+	if !valid(img) do return
+	c := clip_rect(img, r)
+	if c.w == 0 do return
+	for y in c.y ..< c.y + c.h {
+		row_base := (y * img.width + c.x) * 4
+		for x in 0 ..< c.w {
+			off := row_base + x * 4
+			img.pixels[off + 0] = color[0]
+			img.pixels[off + 1] = color[1]
+			img.pixels[off + 2] = color[2]
+			img.pixels[off + 3] = color[3]
+		}
+	}
+}
+
+// Reads the RGBA8 pixel at `(x, y)` (returns TRANSPARENT if out of bounds).
+pixel_get :: proc "contextless" (img: Image, x: int, y: int) -> Color {
+	if !valid(img) || x < 0 || y < 0 || x >= img.width || y >= img.height do return TRANSPARENT
+	off := (y * img.width + x) * 4
+	return Color{img.pixels[off], img.pixels[off + 1], img.pixels[off + 2], img.pixels[off + 3]}
+}
+
+// Writes `color` to `(x, y)` if inside bounds.
+pixel_set :: proc "contextless" (img: Image, x: int, y: int, color: Color) {
+	if !valid(img) || x < 0 || y < 0 || x >= img.width || y >= img.height do return
+	off := (y * img.width + x) * 4
+	img.pixels[off + 0] = color[0]
+	img.pixels[off + 1] = color[1]
+	img.pixels[off + 2] = color[2]
+	img.pixels[off + 3] = color[3]
+}
+
+// ============================================================================
+// Decode_Gate (Caller-Owned Concurrency Budget)
+// ============================================================================
+
+// Sets the gate's byte budget (0 resets to `GATE_BUDGET_DEFAULT`).
+gate_set_budget :: proc "contextless" (g: ^Decode_Gate, bytes: Byte_Budget) {
+	if g == nil do return
+	sync.spin_lock_acquire(&g.lock)
+	g.budget = bytes if i64(bytes) > 0 else Byte_Budget(0)
+	sync.spin_lock_release(&g.lock)
+}
+
+// Acquires `bytes` from `g`, waiting while other decodes exceed the budget.
+gate_acquire :: proc(g: ^Decode_Gate, bytes: Byte_Budget) {
+	if g == nil || i64(bytes) < i64(GATE_FROM_BYTES) do return
+	sync.spin_lock_acquire(&g.lock)
+	g.waiting += 1
+	for {
+		budget := g.budget if i64(g.budget) > 0 else GATE_BUDGET_DEFAULT
+		if i64(g.held) == 0 || i64(g.held) + i64(bytes) <= i64(budget) {
+			g.waiting -= 1
+			g.held = Byte_Budget(i64(g.held) + i64(bytes))
+			sync.spin_lock_release(&g.lock)
+			return
+		}
+		sync.spin_lock_release(&g.lock)
+		threads.sleep_milliseconds(1)
+		sync.spin_lock_acquire(&g.lock)
+	}
+}
+
+// Releases `bytes` previously acquired from `g`.
+gate_release :: proc "contextless" (g: ^Decode_Gate, bytes: Byte_Budget) {
+	if g == nil || i64(bytes) < i64(GATE_FROM_BYTES) do return
+	sync.spin_lock_acquire(&g.lock)
+	next := i64(g.held) - i64(bytes)
+	if next < 0 do next = 0
+	g.held = Byte_Budget(next)
+	sync.spin_lock_release(&g.lock)
+}
+
+// Returns currently held bytes and waiting decode count.
+gate_counts :: proc "contextless" (g: ^Decode_Gate) -> (held: Byte_Budget, waiting: int) {
+	if g == nil do return Byte_Budget(0), 0
+	sync.spin_lock_acquire(&g.lock)
+	h := g.held
+	w := g.waiting
+	sync.spin_lock_release(&g.lock)
+	return h, w
+}
+
+// ============================================================================
+// Private Math Helpers (round, ceil, floor)
+// ============================================================================
+
+@(private)
+round_f32 :: proc "contextless" (x: f32) -> int {
+	if x >= 0.0 do return int(math.floor_f64(f64(x) + 0.5))
+	return int(math.ceiling_f64(f64(x) - 0.5))
+}

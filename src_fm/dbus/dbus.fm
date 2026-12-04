@@ -1,0 +1,661 @@
+module dbus
+
+// Freestanding D-Bus wire protocol marshaler, unmarshaler, message framer,
+// and address helpers. Supports little-endian and big-endian decoding,
+// natural D-Bus alignment, basic types, strings, object paths, signatures,
+// arrays, structs, dicts, and nested variants. Zero OS imports and zero globals.
+
+import "formula:memory"
+import "formula:strings"
+
+// D-Bus message serial number (always non-zero on wire).
+Serial :: distinct u32
+
+// Registered signal subscription identifier.
+Sub_Id :: distinct u32
+
+// Underlying Unix socket descriptor (-1 when disconnected or unsupported).
+Socket_Fd :: distinct i32
+
+// Well-known D-Bus bus selection.
+Bus_Kind :: enum u8 {
+	Session = 0,
+	System  = 1,
+}
+
+// D-Bus wire message type (byte 1 of fixed header).
+Msg_Type :: enum u8 {
+	Invalid       = 0,
+	Method_Call   = 1,
+	Method_Return = 2,
+	Error         = 3,
+	Signal        = 4,
+}
+
+// D-Bus wire header flag bits (byte 2 of fixed header).
+Msg_Flag :: enum u8 {
+	No_Reply_Expected      = 0, // 0x01
+	No_Auto_Start          = 1, // 0x02
+	Allow_Interactive_Auth = 2, // 0x04
+}
+Msg_Flags :: bit_set[Msg_Flag; u8]
+
+// RequestName flags.
+Name_Flag :: enum u8 {
+	Allow_Replacement = 0, // 0x01
+	Replace_Existing  = 1, // 0x02
+	Do_Not_Queue      = 2, // 0x04
+}
+Name_Flags :: bit_set[Name_Flag; u8]
+
+// Outcome of a D-Bus method call.
+Call_Status :: enum u8 {
+	Ok           = 0,
+	Error        = 1,
+	Timeout      = 2,
+	Disconnected = 3,
+	Unsupported  = 4,
+}
+
+// Result of attempting to parse one framed D-Bus message from a byte stream.
+Parse_Status :: enum u8 {
+	Ok         = 0,
+	Incomplete = 1,
+	Malformed  = 2,
+}
+
+// Connection lifecycle state.
+Conn_State :: enum u8 {
+	Disconnected = 0,
+	Handshake    = 1,
+	Ready        = 2,
+	Lost         = 3,
+}
+
+// Header field codes per D-Bus specification.
+FIELD_PATH         :: u8(1)
+FIELD_INTERFACE    :: u8(2)
+FIELD_MEMBER       :: u8(3)
+FIELD_ERROR_NAME   :: u8(4)
+FIELD_REPLY_SERIAL :: u8(5)
+FIELD_DESTINATION  :: u8(6)
+FIELD_SENDER       :: u8(7)
+FIELD_SIGNATURE    :: u8(8)
+FIELD_UNIX_FDS     :: u8(9)
+
+STRUCT_ALIGN            :: 8
+BODY_ALIGN              :: 8
+MIN_MESSAGE_BYTES       :: 16
+MAX_MESSAGE_BYTES       :: 1 << 27 // 128 MiB
+DEFAULT_CALL_TIMEOUT_MS :: 25_000
+BUS_CALL_TIMEOUT_MS     :: 5_000
+
+// Parsed or outgoing D-Bus message.
+Message :: struct {
+	type:         Msg_Type,
+	flags:        Msg_Flags,
+	serial:       Serial,
+	reply_serial: Serial,
+	path:         string,
+	iface:        string,
+	member:       string,
+	error_name:   string,
+	destination:  string,
+	sender:       string,
+	signature:    string,
+	unix_fds:     u32,
+	body_bytes:   []u8,
+	big_endian:   bool,
+}
+
+Signal_Handler :: #type proc(user: rawptr, msg: ^Message)
+Reply_Handler  :: #type proc(user: rawptr, status: Call_Status, msg: ^Message)
+
+// ============================================================================
+// Little-Endian D-Bus Wire Writer
+// ============================================================================
+
+Writer :: struct {
+	arena:    ^memory.Arena,
+	data:     [^]u8,
+	length:   int,
+	capacity: int,
+	base:     int,
+	failed:   bool,
+}
+
+writer_make :: proc "contextless" (arena: ^memory.Arena) -> Writer {
+	return Writer{arena = arena}
+}
+
+writer_bytes :: proc "contextless" (w: ^Writer) -> []u8 {
+	if w == nil || w.length <= 0 || w.data == nil do return nil
+	return w.data[:w.length]
+}
+
+@(private)
+w_reserve :: proc "contextless" (w: ^Writer, extra: int) -> bool {
+	if w == nil || w.failed || extra < 0 do return false
+	need := w.length + extra
+	if need <= w.capacity do return true
+	if w.arena == nil {
+		w.failed = true
+		return false
+	}
+	new_cap := w.capacity if w.capacity >= 64 else 64
+	for new_cap < need { new_cap *= 2 }
+	nb, ok := memory.arena_allocate_bytes(w.arena, new_cap, 1)
+	if !ok {
+		w.failed = true
+		return false
+	}
+	if w.length > 0 && w.data != nil {
+		_ = memory.bytes_copy(nb[:w.length], w.data[:w.length])
+	}
+	w.data = raw_data(nb)
+	w.capacity = new_cap
+	return true
+}
+
+w_align :: proc "contextless" (w: ^Writer, align: int) {
+	if w == nil || align <= 1 do return
+	rem := (w.length - w.base) % align
+	if rem == 0 do return
+	pad := align - rem
+	if !w_reserve(w, pad) do return
+	for i in 0 ..< pad {
+		w.data[w.length + i] = 0
+	}
+	w.length += pad
+}
+
+w_u8 :: proc "contextless" (w: ^Writer, v: u8) {
+	if !w_reserve(w, 1) do return
+	w.data[w.length] = v
+	w.length += 1
+}
+
+w_u16 :: proc "contextless" (w: ^Writer, v: u16) {
+	w_align(w, 2)
+	if !w_reserve(w, 2) do return
+	w.data[w.length + 0] = u8(v & 0xFF)
+	w.data[w.length + 1] = u8((v >> 8) & 0xFF)
+	w.length += 2
+}
+
+w_i16 :: proc "contextless" (w: ^Writer, v: i16) { w_u16(w, transmute(u16)v) }
+
+w_u32 :: proc "contextless" (w: ^Writer, v: u32) {
+	w_align(w, 4)
+	if !w_reserve(w, 4) do return
+	w.data[w.length + 0] = u8(v & 0xFF)
+	w.data[w.length + 1] = u8((v >> 8) & 0xFF)
+	w.data[w.length + 2] = u8((v >> 16) & 0xFF)
+	w.data[w.length + 3] = u8((v >> 24) & 0xFF)
+	w.length += 4
+}
+
+w_i32 :: proc "contextless" (w: ^Writer, v: i32) { w_u32(w, transmute(u32)v) }
+
+w_u64 :: proc "contextless" (w: ^Writer, v: u64) {
+	w_align(w, 8)
+	if !w_reserve(w, 8) do return
+	for i in 0 ..< 8 {
+		w.data[w.length + i] = u8((v >> u64(i * 8)) & 0xFF)
+	}
+	w.length += 8
+}
+
+w_i64 :: proc "contextless" (w: ^Writer, v: i64) { w_u64(w, transmute(u64)v) }
+w_f64 :: proc "contextless" (w: ^Writer, v: f64) { w_u64(w, transmute(u64)v) }
+w_bool :: proc "contextless" (w: ^Writer, v: bool) { w_u32(w, u32(1) if v else u32(0)) }
+
+w_bytes :: proc "contextless" (w: ^Writer, b: []u8) {
+	if len(b) == 0 do return
+	if !w_reserve(w, len(b)) do return
+	_ = memory.bytes_copy(w.data[w.length : w.length + len(b)], b)
+	w.length += len(b)
+}
+
+w_string :: proc "contextless" (w: ^Writer, s: string) {
+	w_u32(w, u32(len(s)))
+	w_bytes(w, transmute([]u8)s)
+	w_u8(w, 0)
+}
+
+w_signature :: proc "contextless" (w: ^Writer, s: string) {
+	w_u8(w, u8(len(s)))
+	w_bytes(w, transmute([]u8)s)
+	w_u8(w, 0)
+}
+
+w_array_begin :: proc "contextless" (w: ^Writer, elem_align: int) -> (len_at: int, content_at: int) {
+	w_align(w, 4)
+	len_at = w.length
+	w_u32(w, 0)
+	w_align(w, elem_align)
+	content_at = w.length
+	return len_at, content_at
+}
+
+w_array_end :: proc "contextless" (w: ^Writer, len_at: int, content_at: int) {
+	if w == nil || w.failed || len_at + 4 > w.length do return
+	n := u32(w.length - content_at)
+	w.data[len_at + 0] = u8(n & 0xFF)
+	w.data[len_at + 1] = u8((n >> 8) & 0xFF)
+	w.data[len_at + 2] = u8((n >> 16) & 0xFF)
+	w.data[len_at + 3] = u8((n >> 24) & 0xFF)
+}
+
+w_struct :: proc "contextless" (w: ^Writer) { w_align(w, STRUCT_ALIGN) }
+
+// Variant and dict helpers.
+arg_variant_string :: proc "contextless" (w: ^Writer, s: string) { w_signature(w, "s"); w_string(w, s) }
+arg_variant_bool   :: proc "contextless" (w: ^Writer, v: bool)   { w_signature(w, "b"); w_bool(w, v) }
+arg_variant_i32    :: proc "contextless" (w: ^Writer, v: i32)    { w_signature(w, "i"); w_i32(w, v) }
+arg_variant_u32    :: proc "contextless" (w: ^Writer, v: u32)    { w_signature(w, "u"); w_u32(w, v) }
+arg_variant_object :: proc "contextless" (w: ^Writer, s: string) { w_signature(w, "o"); w_string(w, s) }
+arg_dict_begin     :: proc "contextless" (w: ^Writer) -> (len_at: int, content_at: int) { return w_array_begin(w, STRUCT_ALIGN) }
+arg_dict_end       :: proc "contextless" (w: ^Writer, len_at: int, content_at: int) { w_array_end(w, len_at, content_at) }
+arg_dict_entry     :: proc "contextless" (w: ^Writer, key: string) { w_struct(w); w_string(w, key) }
+
+// Returns the D-Bus wire alignment of the first complete type in `sig`.
+sig_alignment :: proc "contextless" (sig: string) -> int {
+	if len(sig) == 0 do return 1
+	switch sig[0] {
+	case 'y', 'g', 'v':                     return 1
+	case 'n', 'q':                          return 2
+	case 'b', 'i', 'u', 's', 'o', 'a', 'h': return 4
+	case 'x', 't', 'd', '(', '{':           return 8
+	}
+	return 1
+}
+
+// Returns the character length of one complete type at the front of `sig`.
+signature_one :: proc "contextless" (sig: string) -> int {
+	if len(sig) == 0 do return 0
+	if sig[0] == 'a' do return 1 + signature_one(sig[1:])
+	if sig[0] == '(' {
+		depth := 1
+		i := 1
+		for i < len(sig) && depth > 0 {
+			if sig[i] == '(' do depth += 1
+			else if sig[i] == ')' do depth -= 1
+			i += 1
+		}
+		return i
+	}
+	if sig[0] == '{' {
+		depth := 1
+		i := 1
+		for i < len(sig) && depth > 0 {
+			if sig[i] == '{' do depth += 1
+			else if sig[i] == '}' do depth -= 1
+			i += 1
+		}
+		return i
+	}
+	return 1
+}
+
+// ============================================================================
+// Little/Big-Endian D-Bus Wire Reader
+// ============================================================================
+
+Reader :: struct {
+	buf:        []u8,
+	pos:        int,
+	base:       int,
+	big_endian: bool,
+	err:        bool,
+}
+
+reader_make :: proc "contextless" (buf: []u8, big_endian: bool = false, base: int = 0) -> Reader {
+	return Reader{buf = buf, base = base, big_endian = big_endian}
+}
+
+msg_reader :: proc "contextless" (msg: ^Message) -> Reader {
+	if msg == nil do return Reader{err = true}
+	return reader_make(msg.body_bytes, msg.big_endian)
+}
+
+r_align :: proc "contextless" (r: ^Reader, align: int) {
+	if r == nil || r.err || align <= 1 do return
+	for (r.pos - r.base) % align != 0 {
+		if r.pos >= len(r.buf) {
+			r.err = true
+			return
+		}
+		r.pos += 1
+	}
+}
+
+r_align_entry :: proc "contextless" (r: ^Reader) { r_align(r, STRUCT_ALIGN) }
+
+@(private)
+r_need :: proc "contextless" (r: ^Reader, n: int) -> bool {
+	if r == nil || r.err || n < 0 || r.pos + n > len(r.buf) {
+		if r != nil do r.err = true
+		return false
+	}
+	return true
+}
+
+r_u8 :: proc "contextless" (r: ^Reader) -> u8 {
+	if !r_need(r, 1) do return 0
+	v := r.buf[r.pos]
+	r.pos += 1
+	return v
+}
+
+r_u16 :: proc "contextless" (r: ^Reader) -> u16 {
+	r_align(r, 2)
+	if !r_need(r, 2) do return 0
+	b0 := r.buf[r.pos]
+	b1 := r.buf[r.pos + 1]
+	r.pos += 2
+	if r.big_endian do return (u16(b0) << 8) | u16(b1)
+	return u16(b0) | (u16(b1) << 8)
+}
+
+r_i16 :: proc "contextless" (r: ^Reader) -> i16 { return transmute(i16)r_u16(r) }
+
+r_u32 :: proc "contextless" (r: ^Reader) -> u32 {
+	r_align(r, 4)
+	if !r_need(r, 4) do return 0
+	b0 := r.buf[r.pos]
+	b1 := r.buf[r.pos + 1]
+	b2 := r.buf[r.pos + 2]
+	b3 := r.buf[r.pos + 3]
+	r.pos += 4
+	if r.big_endian {
+		return (u32(b0) << 24) | (u32(b1) << 16) | (u32(b2) << 8) | u32(b3)
+	}
+	return u32(b0) | (u32(b1) << 8) | (u32(b2) << 16) | (u32(b3) << 24)
+}
+
+r_i32 :: proc "contextless" (r: ^Reader) -> i32 { return transmute(i32)r_u32(r) }
+
+r_u64 :: proc "contextless" (r: ^Reader) -> u64 {
+	r_align(r, 8)
+	if !r_need(r, 8) do return 0
+	v: u64 = 0
+	if r.big_endian {
+		for i in 0 ..< 8 { v = (v << 8) | u64(r.buf[r.pos + i]) }
+	} else {
+		for i in 0 ..< 8 { v |= u64(r.buf[r.pos + i]) << u64(i * 8) }
+	}
+	r.pos += 8
+	return v
+}
+
+r_i64 :: proc "contextless" (r: ^Reader) -> i64 { return transmute(i64)r_u64(r) }
+r_f64 :: proc "contextless" (r: ^Reader) -> f64 { return transmute(f64)r_u64(r) }
+r_bool :: proc "contextless" (r: ^Reader) -> bool { return r_u32(r) != 0 }
+
+r_string :: proc "contextless" (r: ^Reader) -> string {
+	n := int(r_u32(r))
+	if !r_need(r, n + 1) do return ""
+	s := transmute(string)r.buf[r.pos : r.pos + n]
+	r.pos += n + 1
+	return s
+}
+
+r_signature :: proc "contextless" (r: ^Reader) -> string {
+	n := int(r_u8(r))
+	if !r_need(r, n + 1) do return ""
+	s := transmute(string)r.buf[r.pos : r.pos + n]
+	r.pos += n + 1
+	return s
+}
+
+r_array_begin :: proc "contextless" (r: ^Reader, elem_sig: string) -> int {
+	n := int(r_u32(r))
+	r_align(r, sig_alignment(elem_sig))
+	return r.pos + n
+}
+
+r_variant_sig :: proc "contextless" (r: ^Reader) -> string { return r_signature(r) }
+
+r_skip :: proc "contextless" (r: ^Reader, sig: string) -> int {
+	if r == nil || r.err do return len(sig)
+	if len(sig) == 0 do return 0
+	switch sig[0] {
+	case 'y':      _ = r_u8(r); return 1
+	case 'b':      _ = r_bool(r); return 1
+	case 'n':      _ = r_i16(r); return 1
+	case 'q':      _ = r_u16(r); return 1
+	case 'i', 'h': _ = r_i32(r); return 1
+	case 'u':      _ = r_u32(r); return 1
+	case 'x':      _ = r_i64(r); return 1
+	case 't':      _ = r_u64(r); return 1
+	case 'd':      _ = r_f64(r); return 1
+	case 's', 'o': _ = r_string(r); return 1
+	case 'g':      _ = r_signature(r); return 1
+	case 'v':
+		vs := r_signature(r)
+		_ = r_skip(r, vs)
+		return 1
+	case 'a':
+		inner := sig[1:]
+		if len(inner) == 0 {
+			r.err = true
+			return 1
+		}
+		used := signature_one(inner)
+		n := int(r_u32(r))
+		r_align(r, sig_alignment(inner))
+		end := r.pos + n
+		for r.pos < end && !r.err {
+			at := r.pos
+			_ = r_skip(r, inner)
+			if r.pos == at do r.err = true
+		}
+		r.pos = end if end <= len(r.buf) else len(r.buf)
+		return 1 + used
+	case '(':
+		r_align(r, STRUCT_ALIGN)
+		used := 1
+		for used < len(sig) && sig[used] != ')' {
+			used += r_skip(r, sig[used:])
+		}
+		return used + 1
+	case '{':
+		r_align(r, STRUCT_ALIGN)
+		used := 1
+		for used < len(sig) && sig[used] != '}' {
+			used += r_skip(r, sig[used:])
+		}
+		return used + 1
+	}
+	return 1
+}
+
+// Reads a variant (unwrapping nested v(v(...))) and returns its integer value as u32.
+read_variant_u32_nested :: proc "contextless" (r: ^Reader) -> (value: u32, ok: bool) {
+	vs := r_variant_sig(r)
+	for vs == "v" && !r.err { vs = r_variant_sig(r) }
+	if r.err do return 0, false
+	v: u32 = 0
+	if vs == "u" || vs == "i" || vs == "b" {
+		v = r_u32(r)
+	} else if vs == "y" {
+		v = u32(r_u8(r))
+	} else if vs == "q" || vs == "n" {
+		v = u32(r_u16(r))
+	} else if vs == "t" || vs == "x" {
+		v = u32(r_u64(r))
+	} else {
+		_ = r_skip(r, vs)
+		return 0, false
+	}
+	if r.err do return 0, false
+	return v, true
+}
+
+// ============================================================================
+// Message Framing & Parsing
+// ============================================================================
+
+@(private)
+put_header_field_str :: proc "contextless" (w: ^Writer, code: u8, type_sig: string, val: string) {
+	w_struct(w)
+	w_u8(w, code)
+	w_signature(w, type_sig)
+	if type_sig == "g" {
+		w_signature(w, val)
+	} else {
+		w_string(w, val)
+	}
+}
+
+@(private)
+put_header_field_u32 :: proc "contextless" (w: ^Writer, code: u8, val: u32) {
+	w_struct(w)
+	w_u8(w, code)
+	w_signature(w, "u")
+	w_u32(w, val)
+}
+
+// Builds a complete little-endian D-Bus wire message inside `arena`.
+build_message :: proc "contextless" (arena: ^memory.Arena, msg: Message) -> []u8 {
+	w := writer_make(arena)
+	w_u8(&w, 'l')
+	w_u8(&w, u8(msg.type))
+	w_u8(&w, transmute(u8)msg.flags)
+	w_u8(&w, 1) // protocol version 1
+	w_u32(&w, u32(len(msg.body_bytes)))
+	w_u32(&w, u32(msg.serial))
+
+	len_at, content_at := w_array_begin(&w, STRUCT_ALIGN)
+	if len(msg.path) > 0 do put_header_field_str(&w, FIELD_PATH, "o", msg.path)
+	if len(msg.iface) > 0 do put_header_field_str(&w, FIELD_INTERFACE, "s", msg.iface)
+	if len(msg.member) > 0 do put_header_field_str(&w, FIELD_MEMBER, "s", msg.member)
+	if len(msg.error_name) > 0 do put_header_field_str(&w, FIELD_ERROR_NAME, "s", msg.error_name)
+	if u32(msg.reply_serial) != 0 do put_header_field_u32(&w, FIELD_REPLY_SERIAL, u32(msg.reply_serial))
+	if len(msg.destination) > 0 do put_header_field_str(&w, FIELD_DESTINATION, "s", msg.destination)
+	if len(msg.signature) > 0 do put_header_field_str(&w, FIELD_SIGNATURE, "g", msg.signature)
+	if msg.unix_fds != 0 do put_header_field_u32(&w, FIELD_UNIX_FDS, msg.unix_fds)
+	w_array_end(&w, len_at, content_at)
+
+	w_align(&w, BODY_ALIGN)
+	w_bytes(&w, msg.body_bytes)
+	if w.failed do return nil
+	return writer_bytes(&w)
+}
+
+@(private)
+clone_str :: proc "contextless" (arena: ^memory.Arena, s: string) -> string {
+	if len(s) == 0 || arena == nil do return s
+	out, ok := memory.arena_clone_string(arena, s)
+	return out if ok else s
+}
+
+// Parses one D-Bus wire message from the front of `buf` into `arena`.
+parse_message :: proc "contextless" (arena: ^memory.Arena, buf: []u8) -> (msg: Message, total: int, status: Parse_Status) {
+	if len(buf) < MIN_MESSAGE_BYTES do return Message{}, 0, .Incomplete
+	if buf[0] != 'l' && buf[0] != 'B' do return Message{}, 0, .Malformed
+	big := buf[0] == 'B'
+	r := reader_make(buf, big)
+	_ = r_u8(&r)
+	msg.type = Msg_Type(r_u8(&r))
+	msg.flags = transmute(Msg_Flags)r_u8(&r)
+	_ = r_u8(&r) // protocol version
+	body_len := int(r_u32(&r))
+	msg.serial = Serial(r_u32(&r))
+	msg.big_endian = big
+
+	fields_len := int(r_u32(&r))
+	fields_start := r.pos
+	fields_end := fields_start + fields_len
+	if body_len < 0 || fields_len < 0 || fields_end + body_len > MAX_MESSAGE_BYTES {
+		return Message{}, 0, .Malformed
+	}
+	if fields_end > len(buf) do return Message{}, 0, .Incomplete
+
+	for r.pos < fields_end && !r.err {
+		r_align(&r, STRUCT_ALIGN)
+		if r.pos >= fields_end do break
+		code := r_u8(&r)
+		vsig := r_signature(&r)
+		switch code {
+		case FIELD_PATH:         msg.path = clone_str(arena, r_string(&r))
+		case FIELD_INTERFACE:    msg.iface = clone_str(arena, r_string(&r))
+		case FIELD_MEMBER:       msg.member = clone_str(arena, r_string(&r))
+		case FIELD_ERROR_NAME:   msg.error_name = clone_str(arena, r_string(&r))
+		case FIELD_REPLY_SERIAL: msg.reply_serial = Serial(r_u32(&r))
+		case FIELD_DESTINATION:  msg.destination = clone_str(arena, r_string(&r))
+		case FIELD_SENDER:       msg.sender = clone_str(arena, r_string(&r))
+		case FIELD_SIGNATURE:    msg.signature = clone_str(arena, r_signature(&r))
+		case FIELD_UNIX_FDS:     msg.unix_fds = r_u32(&r)
+		case:                    _ = r_skip(&r, vsig)
+		}
+	}
+	if r.err do return Message{}, 0, .Malformed
+	r.pos = fields_end
+	r_align(&r, BODY_ALIGN)
+	if r.err do return Message{}, 0, .Incomplete
+
+	body_start := r.pos
+	total = body_start + body_len
+	if total > len(buf) do return Message{}, 0, .Incomplete
+	if body_len > 0 {
+		if arena != nil {
+			bb, ok := memory.arena_clone_bytes(arena, buf[body_start : body_start + body_len])
+			if !ok do return Message{}, 0, .Malformed
+			msg.body_bytes = bb
+		} else {
+			msg.body_bytes = buf[body_start : body_start + body_len]
+		}
+	}
+	return msg, total, .Ok
+}
+
+// ============================================================================
+// Pure Address & SASL EXTERNAL Helpers
+// ============================================================================
+
+// Extracts the first Unix socket path from a D-Bus address string
+// ("unix:path=/run/..." or "unix:abstract=..." -> "@...").
+unix_path_of :: proc "contextless" (arena: ^memory.Arena, addr: string) -> string {
+	pos := 0
+	for pos < len(addr) {
+		semi := strings.index_byte(addr[pos:], ';')
+		entry := addr[pos : pos + semi] if semi >= 0 else addr[pos:]
+		pos = pos + semi + 1 if semi >= 0 else len(addr)
+		if !strings.has_prefix(entry, "unix:") do continue
+		fields := entry[5:]
+		fp := 0
+		for fp < len(fields) {
+			comma := strings.index_byte(fields[fp:], ',')
+			pair := fields[fp : fp + comma] if comma >= 0 else fields[fp:]
+			fp = fp + comma + 1 if comma >= 0 else len(fields)
+			if strings.has_prefix(pair, "path=") {
+				return pair[5:]
+			}
+			if strings.has_prefix(pair, "abstract=") {
+				if arena == nil do return ""
+				b := strings.builder_make(arena)
+				_ = strings.builder_append_byte(&b, '@')
+				_ = strings.builder_append_string(&b, pair[9:])
+				return strings.builder_to_string(&b)
+			}
+		}
+	}
+	return ""
+}
+
+// Encodes `uid` as lowercase ASCII hex of its decimal string (D-Bus SASL EXTERNAL format).
+uid_hex :: proc "contextless" (arena: ^memory.Arena, uid: u32) -> string {
+	if arena == nil do return ""
+	dec_b := strings.builder_make(arena)
+	_ = strings.builder_append_uint(&dec_b, u64(uid))
+	dec := strings.builder_to_bytes(&dec_b)
+	hex := transmute([]u8)string("0123456789abcdef")
+	out := strings.builder_make(arena)
+	for c in dec {
+		_ = strings.builder_append_byte(&out, hex[c >> 4])
+		_ = strings.builder_append_byte(&out, hex[c & 0x0F])
+	}
+	return strings.builder_to_string(&out)
+}

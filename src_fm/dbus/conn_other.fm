@@ -1,0 +1,73 @@
+#+build !linux !windows
+module dbus
+
+// Non-Linux freestanding stub for D-Bus connection API (wire codec in `dbus.fm` stays usable everywhere).
+
+import "formula:memory"
+
+Conn :: struct {
+	state: Conn_State,
+}
+
+connect_bus :: proc(arena: ^memory.Arena, bus: Bus_Kind, unix_fds: bool = false) -> ^Conn {
+	_ = arena; _ = bus; _ = unix_fds
+	return nil
+}
+
+connect_bus_address :: proc(arena: ^memory.Arena, addr: string, unix_fds: bool = false) -> ^Conn {
+	_ = arena; _ = addr; _ = unix_fds
+	return nil
+}
+
+conn_fd :: proc "contextless" (c: ^Conn) -> Socket_Fd { _ = c; return Socket_Fd(-1) }
+conn_name :: proc "contextless" (c: ^Conn) -> string { _ = c; return "" }
+conn_unix_fds :: proc "contextless" (c: ^Conn) -> bool { _ = c; return false }
+conn_alive :: proc "contextless" (c: ^Conn) -> bool { _ = c; return false }
+conn_close :: proc "contextless" (c: ^Conn) { _ = c }
+dispatch :: proc(c: ^Conn) { _ = c }
+
+call :: proc(
+	c:           ^Conn,
+	destination: string,
+	path:        string,
+	iface:       string,
+	member:      string,
+	signature:   string = "",
+	body:        []u8 = nil,
+	timeout_ms:  i32 = DEFAULT_CALL_TIMEOUT_MS,
+	interactive: bool = false,
+) -> (reply: Message, status: Call_Status) {
+	_ = c; _ = destination; _ = path; _ = iface; _ = member
+	_ = signature; _ = body; _ = timeout_ms; _ = interactive
+	return Message{}, .Unsupported
+}
+
+call_noreply :: proc(
+	c:           ^Conn,
+	destination: string,
+	path:        string,
+	iface:       string,
+	member:      string,
+	signature:   string = "",
+	body:        []u8 = nil,
+) -> Call_Status {
+	_ = c; _ = destination; _ = path; _ = iface; _ = member; _ = signature; _ = body
+	return .Unsupported
+}
+
+emit_signal :: proc(c: ^Conn, path: string, iface: string, member: string, signature: string = "", body: []u8 = nil) -> Call_Status {
+	_ = c; _ = path; _ = iface; _ = member; _ = signature; _ = body
+	return .Unsupported
+}
+
+subscribe :: proc(c: ^Conn, path: string, iface: string, member: string, handler: Signal_Handler, user: rawptr) -> Sub_Id {
+	_ = c; _ = path; _ = iface; _ = member; _ = handler; _ = user
+	return Sub_Id(0)
+}
+
+unsubscribe :: proc "contextless" (c: ^Conn, id: Sub_Id) { _ = c; _ = id }
+
+request_name :: proc(c: ^Conn, name: string, flags: Name_Flags = {}) -> Call_Status {
+	_ = c; _ = name; _ = flags
+	return .Unsupported
+}
