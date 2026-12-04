@@ -14,6 +14,7 @@ Container_Kind :: enum u8 {
 	Tick,
 	RW_Mutex,
 	Json_Object,
+	Json_Array,
 }
 
 Type_Info :: struct {
@@ -44,7 +45,7 @@ Package_Symtab :: struct {
 	structs:       map[string]Struct_Info,
 	type_aliases:  map[string]Type_Info,
 	globals:       map[string]Type_Info,
-	proc_returns:  map[string]Type_Info,
+	proc_returns:  map[string][]Type_Info,
 	defined_procs: map[string]bool,
 	top_names:     map[string]bool,
 }
@@ -63,7 +64,7 @@ symtab_init :: proc(pkg: ^Package_Symtab, allocator := context.allocator) {
 	pkg.structs = make(map[string]Struct_Info, 64, allocator)
 	pkg.type_aliases = make(map[string]Type_Info, 32, allocator)
 	pkg.globals = make(map[string]Type_Info, 64, allocator)
-	pkg.proc_returns = make(map[string]Type_Info, 64, allocator)
+	pkg.proc_returns = make(map[string][]Type_Info, 64, allocator)
 	pkg.defined_procs = make(map[string]bool, 64, allocator)
 	pkg.top_names = make(map[string]bool, 128, allocator)
 }
@@ -76,6 +77,9 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 	delete(pkg.structs)
 	delete(pkg.type_aliases)
 	delete(pkg.globals)
+	for _, rets in pkg.proc_returns {
+		delete(rets)
+	}
 	delete(pkg.proc_returns)
 	delete(pkg.defined_procs)
 	delete(pkg.top_names)
@@ -106,6 +110,21 @@ scope_pop :: proc(ss: ^Scope_Stack) {
 scope_set :: proc(ss: ^Scope_Stack, name: string, ti: Type_Info) {
 	if ss == nil || len(ss.frames) == 0 || len(name) == 0 || name == "_" do return
 	ss.frames[len(ss.frames) - 1].vars[name] = ti
+}
+
+scope_update_if_unknown :: proc(ss: ^Scope_Stack, name: string, ti: Type_Info) {
+	if ss == nil || len(name) == 0 || name == "_" || !type_info_is_known(ti) do return
+	for i := len(ss.frames) - 1; i >= 0; i -= 1 {
+		if existing, found := ss.frames[i].vars[name]; found {
+			if !type_info_is_known(existing) {
+				ss.frames[i].vars[name] = ti
+			}
+			return
+		}
+		if ss.frames[i].is_proc_boundary {
+			break
+		}
+	}
 }
 
 scope_set_type_alias :: proc(ss: ^Scope_Stack, name: string, ti: Type_Info) {
@@ -317,15 +336,22 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				return Type_Info{kind = .RW_Mutex, type_name = "RW_Mutex", raw_type = raw}
 			case "Object":
 				return Type_Info{kind = .Json_Object, type_name = "json.Object", raw_type = raw}
+			case "Array":
+				if pkg_id, is_pkg := e.expr.derived_expr.(^ast.Ident); is_pkg && strings.contains(pkg_id.name, "json") {
+					return Type_Info{kind = .Json_Array, type_name = "json.Array", raw_type = raw}
+				}
 			}
 		}
 		return Type_Info{raw_type = raw}
 
 	case ^ast.Call_Expr:
-		// Polymorphic type instantiation like `My_Struct(T)`.
+		// Polymorphic type instantiation like `My_Struct(T)` or `queue.Queue(T)`.
 		if id, ok := e.expr.derived_expr.(^ast.Ident); ok {
 			ti := Type_Info{type_name = id.name, raw_type = strings.trim_space(expr_src_slice(src, expr))}
 			return symtab_resolve_alias(pkg, ti, ss)
+		}
+		if _, ok := e.expr.derived_expr.(^ast.Selector_Expr); ok {
+			return Type_Info{raw_type = strings.trim_space(expr_src_slice(src, expr))}
 		}
 	}
 	return {}
@@ -473,7 +499,7 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				return symtab_elem_type(pkg, base_ti)
 			}
 			return {}
-		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object:
+		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object, .Json_Array:
 			return {}
 		}
 
@@ -552,8 +578,8 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				}
 			}
 			if pkg != nil {
-				if rti, rok := pkg.proc_returns[id.name]; rok {
-					return symtab_resolve_alias(pkg, rti, ss)
+				if rets, rok := pkg.proc_returns[id.name]; rok && len(rets) > 0 {
+					return symtab_resolve_alias(pkg, rets[0], ss)
 				}
 				if _, sok := pkg.structs[id.name]; sok {
 					return Type_Info{type_name = id.name, raw_type = id.name}
@@ -588,6 +614,10 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 				if pkg_id, is_pkg := se.expr.derived_expr.(^ast.Ident); is_pkg && strings.contains(pkg_id.name, "json") {
 					return Type_Info{kind = .Json_Object, type_name = "json.Object"}
 				}
+			case "array":
+				if pkg_id, is_pkg := se.expr.derived_expr.(^ast.Ident); is_pkg && strings.contains(pkg_id.name, "json") {
+					return Type_Info{kind = .Json_Array, type_name = "json.Array"}
+				}
 			}
 			if is_known_string_returning_call(se.expr, se.field.name) {
 				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
@@ -598,6 +628,58 @@ symtab_infer_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, e
 		}
 	}
 	return {}
+}
+
+// Infers all return-slot Type_Info values for a single RHS expression bound to multiple LHS targets
+// (e.g. `points, contours := device_polygons(c, p)` or `arr, ok := cur.(json.Array)`).
+symtab_infer_multi_rhs :: proc(
+	pkg: ^Package_Symtab,
+	ss: ^Scope_Stack,
+	src: string,
+	expr: ^ast.Expr,
+	file_globals: ^map[string]Type_Info = nil,
+	allocator := context.temp_allocator,
+) -> []Type_Info {
+	if expr == nil do return nil
+
+	cur := expr
+	for cur != nil {
+		#partial switch e in cur.derived_expr {
+		case ^ast.Paren_Expr:
+			cur = e.expr
+			continue
+		case ^ast.Or_Return_Expr:
+			cur = e.expr
+			continue
+		case ^ast.Or_Branch_Expr:
+			cur = e.expr
+			continue
+		case ^ast.Or_Else_Expr:
+			cur = e.x
+			continue
+		}
+		break
+	}
+
+	if cur != nil {
+		if call, is_call := cur.derived_expr.(^ast.Call_Expr); is_call && pkg != nil {
+			if id, is_id := call.expr.derived_expr.(^ast.Ident); is_id {
+				if rets, rok := pkg.proc_returns[id.name]; rok && len(rets) > 0 {
+					out := make([]Type_Info, len(rets), allocator)
+					for rti, i in rets {
+						out[i] = symtab_resolve_alias(pkg, rti, ss)
+					}
+					return out
+				}
+			}
+		}
+	}
+
+	single := symtab_infer_expr(pkg, ss, src, expr, file_globals)
+	if !type_info_is_known(single) do return nil
+	out := make([]Type_Info, 1, allocator)
+	out[0] = single
+	return out
 }
 
 symtab_is_allocator_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string, expr: ^ast.Expr) -> bool {
@@ -737,18 +819,42 @@ symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 }
 
 @(private = "file")
-first_proc_return_type :: proc(pkg: ^Package_Symtab, src: string, pt: ^ast.Proc_Type) -> Type_Info {
-	if pt == nil || pt.results == nil || len(pt.results.list) == 0 do return {}
-	first := pt.results.list[0]
-	if first == nil do return {}
-	if first.type != nil {
-		return symtab_type_from_expr(pkg, src, first.type)
+proc_return_types :: proc(pkg: ^Package_Symtab, src: string, pt: ^ast.Proc_Type, allocator := context.allocator) -> []Type_Info {
+	if pt == nil || pt.results == nil || len(pt.results.list) == 0 do return nil
+	slots := make([dynamic]Type_Info, 0, len(pt.results.list), allocator)
+	any_known := false
+	for field in pt.results.list {
+		if field == nil do continue
+		if field.type != nil {
+			ti := symtab_type_from_expr(pkg, src, field.type)
+			if type_info_is_known(ti) do any_known = true
+			count := max(1, len(field.names))
+			for _ in 0..<count {
+				append(&slots, ti)
+			}
+		} else {
+			// Unnamed results are stored in `field.names` by core:odin/parser.
+			for name_expr in field.names {
+				ti := symtab_type_from_expr(pkg, src, name_expr)
+				if type_info_is_known(ti) do any_known = true
+				append(&slots, ti)
+			}
+		}
 	}
-	// Unnamed result is stored in `first.names[0]` by core:odin/parser!
-	if len(first.names) > 0 {
-		return symtab_type_from_expr(pkg, src, first.names[0])
+	if !any_known || len(slots) == 0 {
+		delete(slots)
+		return nil
 	}
-	return {}
+	return slots[:]
+}
+
+@(private = "file")
+symtab_set_proc_returns :: proc(pkg: ^Package_Symtab, name: string, rets: []Type_Info) {
+	if len(rets) == 0 do return
+	if prev, has_prev := pkg.proc_returns[name]; has_prev {
+		delete(prev)
+	}
+	pkg.proc_returns[name] = rets
 }
 
 @(private = "file")
@@ -775,16 +881,25 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 		}
 
 	case ^ast.Value_Decl:
+		if s.type == nil && len(s.values) == 1 && len(s.names) > 1 {
+			rets := symtab_infer_multi_rhs(pkg, nil, src, s.values[0])
+			for name_expr, idx in s.names {
+				id, ok := name_expr.derived_expr.(^ast.Ident)
+				if !ok || idx >= len(rets) do continue
+				if type_info_is_known(rets[idx]) {
+					pkg.globals[id.name] = rets[idx]
+				}
+			}
+			return
+		}
 		for name_expr, idx in s.names {
 			id, ok := name_expr.derived_expr.(^ast.Ident)
 			if !ok do continue
 
 			if !s.is_mutable && idx < len(s.values) && s.values[idx] != nil {
 				if pl, is_pl := s.values[idx].derived_expr.(^ast.Proc_Lit); is_pl {
-					rti := first_proc_return_type(pkg, src, pl.type)
-					if type_info_is_known(rti) {
-						pkg.proc_returns[id.name] = rti
-					}
+					rets := proc_return_types(pkg, src, pl.type)
+					symtab_set_proc_returns(pkg, id.name, rets)
 					continue
 				}
 				if is_type_decl_rhs(s.values[idx]) {
@@ -794,10 +909,8 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 
 			if s.type != nil {
 				if pt, is_pt := s.type.derived_expr.(^ast.Proc_Type); is_pt && !s.is_mutable {
-					rti := first_proc_return_type(pkg, src, pt)
-					if type_info_is_known(rti) {
-						pkg.proc_returns[id.name] = rti
-					}
+					rets := proc_return_types(pkg, src, pt)
+					symtab_set_proc_returns(pkg, id.name, rets)
 					continue
 				}
 				ti := symtab_type_from_expr(pkg, src, s.type)
@@ -867,6 +980,17 @@ symtab_scan_file_globals :: proc(pkg: ^Package_Symtab, file: ^ast.File, out: ^ma
 				}
 			}
 		case ^ast.Value_Decl:
+			if s.type == nil && len(s.values) == 1 && len(s.names) > 1 {
+				rets := symtab_infer_multi_rhs(pkg, nil, src, s.values[0], out)
+				for name_expr, idx in s.names {
+					id, ok := name_expr.derived_expr.(^ast.Ident)
+					if !ok || idx >= len(rets) do continue
+					if type_info_is_known(rets[idx]) {
+						out^[id.name] = rets[idx]
+					}
+				}
+				return
+			}
 			for name_expr, idx in s.names {
 				id, ok := name_expr.derived_expr.(^ast.Ident)
 				if !ok do continue

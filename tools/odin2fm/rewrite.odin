@@ -220,6 +220,7 @@ Rewriter :: struct {
 	endian_aliases:       map[string]bool,
 	filepath_aliases:     map[string]bool,
 	json_aliases:         map[string]bool,
+	queue_aliases:        map[string]bool,
 	current_return_types: []Auto_Cast_Target,
 	map_iter_counter:     int,
 	ctx_assign_counter:   int,
@@ -260,6 +261,7 @@ rewriter_destroy :: proc(r: ^Rewriter) {
 	delete(r.endian_aliases)
 	delete(r.filepath_aliases)
 	delete(r.json_aliases)
+	delete(r.queue_aliases)
 	for s in r.scratch {
 		delete(s)
 	}
@@ -340,6 +342,9 @@ normalize_auto_cast_type :: proc(r: ^Rewriter, ti: Type_Info) -> (target: Auto_C
 	case "runtime.Logger_Level":
 		log_alias := use_auto_import(r, .Log)
 		norm = fmt.tprintf("%s.Level", log_alias)
+	case "runtime.Logger_Options":
+		log_alias := use_auto_import(r, .Log)
+		norm = fmt.tprintf("%s.Options", log_alias)
 	case "linux.Fd":
 		norm = "i32"
 	}
@@ -513,6 +518,7 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 	r.endian_aliases = make(map[string]bool, 4)
 	r.filepath_aliases = make(map[string]bool, 4)
 	r.json_aliases = make(map[string]bool, 4)
+	r.queue_aliases = make(map[string]bool, 4)
 
 	used_aliases := make(map[string]bool, len(file.imports) + 8, context.temp_allocator)
 	local_names := make(map[string]bool, 32, context.temp_allocator)
@@ -602,6 +608,8 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 			r.base64_aliases[alias] = true
 		case "core:io", "formula:io":
 			r.io_aliases[alias] = true
+		case "core:container/queue":
+			r.queue_aliases[alias] = true
 		}
 	}
 
@@ -1481,7 +1489,7 @@ bind_range_vars :: proc(r: ^Rewriter, vals: []^ast.Expr, container_ti: Type_Info
 				scope_set(&r.scopes, name1, {})
 			}
 		}
-	case .String, .Source_Place, .Tick, .RW_Mutex, .Other:
+	case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Array, .Other:
 		// Register names with empty Type_Info so shadowing of outer locals/globals is still tracked.
 		for v in vals {
 			name, _ := extract_ident_and_ref(v)
@@ -1984,6 +1992,15 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 			}
 			visit_expr(r, e, false, in_control_header, depth + 1)
 		}
+		if s.op.kind == .Eq && len(s.lhs) > 1 && len(s.rhs) == 1 {
+			rets := symtab_infer_multi_rhs(r.pkg, &r.scopes, r.src, s.rhs[0], &r.file_globals)
+			for lhs_expr, i in s.lhs {
+				if i >= len(rets) || !type_info_is_known(rets[i]) do continue
+				if id, ok := lhs_expr.derived_expr.(^ast.Ident); ok {
+					scope_update_if_unknown(&r.scopes, id.name, rets[i])
+				}
+			}
+		}
 
 	case ^ast.Block_Stmt:
 		if s.label != nil {
@@ -2079,7 +2096,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		scope_push(&r.scopes)
 		defer scope_pop(&r.scopes)
 		visit_stmt(r, s.init, false, depth + 1, true)
-		container_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, s.expr)
+		container_ti := infer_expr(r, s.expr)
 
 		if (container_ti.kind == .Map || container_ti.kind == .Json_Object) && s.expr != nil {
 			ent_var := fmt.tprintf("_me%d", r.map_iter_counter)
@@ -2171,6 +2188,13 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 			rep := rewriter_owned(r, fmt.aprintf("%s.array_alloc_slice(%s)", coll, ptr_txt))
 			edit_replace(&r.edits, s.expr.pos.offset, s.expr.end.offset, rep, depth)
 			inc_rule(r.stats, "for_in_dynamic_array")
+		} else if container_ti.kind == .Json_Array && s.expr != nil {
+			ptr_txt := ptr_arg_text(r, s.expr, container_ti)
+			json_alias := use_auto_import(r, .Json)
+			edit_discard_range(&r.edits, s.expr.pos.offset, s.expr.end.offset)
+			rep := rewriter_owned(r, fmt.aprintf("%s.array_slice(%s)", json_alias, ptr_txt))
+			edit_replace(&r.edits, s.expr.pos.offset, s.expr.end.offset, rep, depth)
+			inc_rule(r.stats, "for_in_json_array")
 		}
 		bind_range_vars(r, s.vals, container_ti)
 		visit_stmt(r, s.body, false, depth + 1, false, true)
@@ -2191,7 +2215,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		defer scope_pop(&r.scopes)
 		visit_expr(r, s.val0, false, false, depth + 1)
 		visit_expr(r, s.val1, false, false, depth + 1)
-		container_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, s.expr)
+		container_ti := infer_expr(r, s.expr)
 		visit_expr(r, s.expr, false, true, depth + 1)
 		if container_ti.kind == .Dynamic_Array && s.expr != nil {
 			ptr_txt := ptr_arg_text(r, s.expr, container_ti)
@@ -2200,6 +2224,13 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 			rep := rewriter_owned(r, fmt.aprintf("%s.array_alloc_slice(%s)", coll, ptr_txt))
 			edit_replace(&r.edits, s.expr.pos.offset, s.expr.end.offset, rep, depth)
 			inc_rule(r.stats, "for_in_dynamic_array")
+		} else if container_ti.kind == .Json_Array && s.expr != nil {
+			ptr_txt := ptr_arg_text(r, s.expr, container_ti)
+			json_alias := use_auto_import(r, .Json)
+			edit_discard_range(&r.edits, s.expr.pos.offset, s.expr.end.offset)
+			rep := rewriter_owned(r, fmt.aprintf("%s.array_slice(%s)", json_alias, ptr_txt))
+			edit_replace(&r.edits, s.expr.pos.offset, s.expr.end.offset, rep, depth)
+			inc_rule(r.stats, "for_in_json_array")
 		}
 		uvals := [2]^ast.Expr{s.val0, s.val1}
 		if s.val1 != nil {
@@ -2433,11 +2464,22 @@ visit_value_decl :: proc(r: ^Rewriter, vd: ^ast.Value_Decl, is_top_level: bool, 
 		}
 		if !is_top_level {
 			inferred_locals = make([]Type_Info, len(vd.names), context.temp_allocator)
-			for _, i in vd.names {
-				if vd.type != nil {
+			if vd.type != nil {
+				for _, i in vd.names {
 					inferred_locals[i] = decl_ti
-				} else if i < len(vd.values) {
-					inferred_locals[i] = infer_expr(r, vd.values[i])
+				}
+			} else if len(vd.values) == 1 && len(vd.names) > 1 {
+				rets := symtab_infer_multi_rhs(r.pkg, &r.scopes, r.src, vd.values[0], &r.file_globals)
+				for _, i in vd.names {
+					if i < len(rets) {
+						inferred_locals[i] = rets[i]
+					}
+				}
+			} else {
+				for _, i in vd.names {
+					if i < len(vd.values) {
+						inferred_locals[i] = infer_expr(r, vd.values[i])
+					}
 				}
 			}
 		}
@@ -2632,6 +2674,19 @@ emit_const_ternary_when :: proc(
 }
 
 @(private = "file")
+expr_is_or_contains_string_branch :: proc(r: ^Rewriter, expr: ^ast.Expr) -> bool {
+	cur := unwrap_parens(expr)
+	if cur == nil do return false
+	#partial switch e in cur.derived_expr {
+	case ^ast.Basic_Lit:
+		return e.tok.kind == .String
+	case ^ast.Ternary_When_Expr:
+		return expr_is_or_contains_string_branch(r, e.x) || expr_is_or_contains_string_branch(r, e.y)
+	}
+	return infer_expr(r, cur).kind == .String
+}
+
+@(private = "file")
 try_rewrite_top_level_const_ternary_when :: proc(r: ^Rewriter, vd: ^ast.Value_Decl, depth: int) {
 	val := unwrap_parens(vd.values[0])
 	if val == nil do return
@@ -2650,6 +2705,17 @@ try_rewrite_top_level_const_ternary_when :: proc(r: ^Rewriter, vd: ^ast.Value_De
 		}
 	}
 	if tw == nil do return
+
+	// Formula's `eval_const_int` natively evaluates ternary `when` expressions during Pass 1/2a
+	// (needed for `[VPP_RESERVED]u32` struct array lengths), whereas `eval_const_string` does not
+	// and top-level `when` blocks expand only in Pass 2b.5. Expand only string constants here.
+	is_string_const := false
+	if vd.type != nil && symtab_type_from_expr(r.pkg, r.src, vd.type, &r.scopes).kind == .String {
+		is_string_const = true
+	} else if expr_is_or_contains_string_branch(r, tw) {
+		is_string_const = true
+	}
+	if !is_string_const do return
 
 	decl_start := vd.names[0].pos.offset
 	attr_prefix := ""
@@ -2958,6 +3024,13 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 					inc_rule(r.stats, "runtime_logger_level_to_log")
 					return
 				}
+				if e.field.name == "Logger_Options" {
+					log_alias := use_auto_import(r, .Log)
+					rep := rewriter_owned(r, fmt.aprintf("%s.Options", log_alias))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "runtime_logger_options_to_log")
+					return
+				}
 				if mapped, ok := map_runtime_arena_name(e.field.name); ok {
 					os_alias := use_auto_import(r, .Os)
 					rep := rewriter_owned(r, fmt.aprintf("%s.%s", os_alias, mapped))
@@ -3064,16 +3137,20 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		}
 
 	case ^ast.Index_Expr:
-		base_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.expr)
+		base_ti := infer_expr(r, e.expr)
 		if base_ti.kind == .Json_Object && e.expr != nil && e.index != nil {
 			rewrite_json_object_index(r, e, base_ti, false, depth)
 			return
 		}
 		visit_expr(r, e.expr, false, false, depth + 1)
 		visit_expr(r, e.index, false, false, depth + 1)
-		if base_ti.kind == .Dynamic_Array && e.expr != nil {
+		if (base_ti.kind == .Dynamic_Array || base_ti.kind == .Json_Array) && e.expr != nil {
 			edit_close(&r.edits, e.expr.end.offset, ".data", depth)
-			inc_rule(r.stats, "dynamic_array_index")
+			if base_ti.kind == .Json_Array {
+				inc_rule(r.stats, "json_array_index")
+			} else {
+				inc_rule(r.stats, "dynamic_array_index")
+			}
 		} else if base_ti.kind == .Map && e.expr != nil && e.index != nil {
 			ptr_txt := ptr_arg_text(r, e.expr, base_ti)
 			key_txt := edits_apply_range(r.src, e.index.pos.offset, e.index.end.offset, &r.edits, context.temp_allocator)
@@ -3094,7 +3171,7 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		visit_expr(r, e.expr, false, false, depth + 1)
 
 	case ^ast.Slice_Expr:
-		base_ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.expr)
+		base_ti := infer_expr(r, e.expr)
 		visit_expr(r, e.expr, false, false, depth + 1)
 		visit_expr(r, e.low, false, false, depth + 1)
 		visit_expr(r, e.high, false, false, depth + 1)
@@ -3111,6 +3188,20 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				rep := rewriter_owned(r, fmt.aprintf("%s.array_alloc_slice(%s)", coll, ptr_txt))
 				edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, rep, depth)
 				inc_rule(r.stats, "dynamic_array_subslice")
+			}
+		} else if base_ti.kind == .Json_Array && e.expr != nil {
+			ptr_txt := ptr_arg_text(r, e.expr, base_ti)
+			json_alias := use_auto_import(r, .Json)
+			if e.low == nil && e.high == nil {
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("%s.array_slice(%s)", json_alias, ptr_txt))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "json_array_slice")
+			} else {
+				edit_discard_range(&r.edits, e.expr.pos.offset, e.expr.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("%s.array_slice(%s)", json_alias, ptr_txt))
+				edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, rep, depth)
+				inc_rule(r.stats, "json_array_subslice")
 			}
 		}
 
@@ -3985,8 +4076,8 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 
 	case "raw_data":
 		if len(e.args) != 1 do return false
-		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
-		if ti.kind == .Dynamic_Array {
+		ti := infer_expr(r, e.args[0])
+		if ti.kind == .Dynamic_Array || ti.kind == .Json_Array {
 			visit_expr(r, e.args[0], false, false, depth + 1)
 			base_txt := postfix_base_text(r, e.args[0])
 			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
@@ -4123,8 +4214,8 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 
 	case "len":
 		if len(e.args) != 1 do return false
-		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
-		if ti.kind == .Dynamic_Array || ti.kind == .Map || ti.kind == .Json_Object {
+		ti := infer_expr(r, e.args[0])
+		if ti.kind == .Dynamic_Array || ti.kind == .Map || ti.kind == .Json_Object || ti.kind == .Json_Array {
 			visit_expr(r, e.args[0], false, false, depth + 1)
 			base_txt := postfix_base_text(r, e.args[0])
 			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
@@ -4136,8 +4227,8 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 
 	case "cap":
 		if len(e.args) != 1 do return false
-		ti := symtab_infer_expr(r.pkg, &r.scopes, r.src, e.args[0])
-		if ti.kind == .Dynamic_Array {
+		ti := infer_expr(r, e.args[0])
+		if ti.kind == .Dynamic_Array || ti.kind == .Json_Array {
 			visit_expr(r, e.args[0], false, false, depth + 1)
 			base_txt := postfix_base_text(r, e.args[0])
 			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
@@ -4518,6 +4609,116 @@ rewrite_os_env_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: string, 
 }
 
 @(private = "file")
+rewrite_os_read_dir_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: string, depth: int) -> bool {
+	path_expr: ^ast.Expr
+	alloc_expr: ^ast.Expr
+	for arg in e.args {
+		if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+			if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+				switch fid.name {
+				case "allocator":           alloc_expr = fv.value
+				case "path", "dir", "name": path_expr = fv.value
+				}
+				continue
+			}
+		}
+		if path_expr == nil {
+			path_expr = arg
+		} else if alloc_expr == nil {
+			alloc_expr = arg
+		}
+	}
+	if path_expr == nil do return false
+
+	visit_expr(r, path_expr, false, false, depth + 1)
+	if alloc_expr != nil {
+		visit_expr(r, alloc_expr, false, false, depth + 1)
+	}
+
+	path_txt := edits_apply_range(r.src, path_expr.pos.offset, path_expr.end.offset, &r.edits, context.temp_allocator)
+	alloc_txt := "context.allocator"
+	if alloc_expr != nil {
+		alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+	}
+
+	edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+	rep := rewriter_owned(r, fmt.aprintf("%s.read_directory_entries(%s, %s)", pkg_alias, alloc_txt, path_txt))
+	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+	inc_rule(r.stats, "os_read_all_directory_by_path")
+	return true
+}
+
+@(private = "file")
+rewrite_queue_init_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: string, depth: int) -> bool {
+	if len(e.args) < 1 || len(e.args) > 3 do return false
+	pos_args := make([dynamic]^ast.Expr, 0, len(e.args), context.temp_allocator)
+	q_expr: ^ast.Expr
+	cap_expr: ^ast.Expr
+	alloc_expr: ^ast.Expr
+
+	for arg in e.args {
+		if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+			if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+				switch fid.name {
+				case "q", "queue":                        q_expr = fv.value
+				case "cap", "capacity", "initial_capacity": cap_expr = fv.value
+				case "allocator":                         alloc_expr = fv.value
+				}
+				continue
+			}
+		}
+		append(&pos_args, arg)
+	}
+
+	rest := pos_args[:]
+	if q_expr == nil && len(rest) >= 1 {
+		q_expr = rest[0]
+		rest = rest[1:]
+	}
+	if q_expr == nil do return false
+
+	switch len(rest) {
+	case 1:
+		if alloc_expr == nil && symtab_is_allocator_expr(r.pkg, &r.scopes, r.src, rest[0]) {
+			alloc_expr = rest[0]
+		} else if cap_expr == nil {
+			cap_expr = rest[0]
+		}
+	case:
+		if len(rest) >= 2 {
+			if cap_expr == nil do cap_expr = rest[0]
+			if alloc_expr == nil do alloc_expr = rest[1]
+		}
+	}
+
+	visit_expr(r, q_expr, false, false, depth + 1)
+	if cap_expr != nil {
+		visit_expr(r, cap_expr, false, false, depth + 1)
+	}
+	if alloc_expr != nil {
+		visit_expr(r, alloc_expr, false, false, depth + 1)
+	}
+
+	q_txt := edits_apply_range(r.src, q_expr.pos.offset, q_expr.end.offset, &r.edits, context.temp_allocator)
+	alloc_txt := "context.allocator"
+	if alloc_expr != nil {
+		alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+	}
+
+	edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+	rep: string
+	if cap_expr != nil {
+		cap_txt := edits_apply_range(r.src, cap_expr.pos.offset, cap_expr.end.offset, &r.edits, context.temp_allocator)
+		rep = rewriter_owned(r, fmt.aprintf("%s.queue_init(%s, %s, %s)", pkg_alias, q_txt, alloc_txt, cap_txt))
+	} else {
+		rep = rewriter_owned(r, fmt.aprintf("%s.queue_init(%s, %s)", pkg_alias, q_txt, alloc_txt))
+	}
+	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+	inc_rule(r.stats, "queue_init")
+	return true
+}
+
+@(private = "file")
 rewrite_json_parse_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: string, is_string: bool, depth: int) -> bool {
 	pos_args := make([dynamic]^ast.Expr, 0, len(e.args), context.temp_allocator)
 	input_expr: ^ast.Expr
@@ -4710,6 +4911,17 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 		case "get_env", "lookup_env":
 			if len(e.args) >= 1 && len(e.args) <= 2 {
 				return rewrite_os_env_call(r, e, pkg_id.name, field, depth)
+			}
+		case "exists":
+			if len(e.args) == 1 {
+				visit_expr(r, e.args[0], false, false, depth + 1)
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "path_exists", depth)
+				inc_rule(r.stats, "os_exists_to_path_exists")
+				return true
+			}
+		case "read_all_directory_by_path":
+			if len(e.args) >= 1 && len(e.args) <= 2 {
+				return rewrite_os_read_dir_call(r, e, pkg_id.name, depth)
 			}
 		}
 	}
@@ -4960,8 +5172,56 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 	}
 
 	if pkg_id.name in r.mem_aliases {
-		if field == "dynamic_arena_init" && len(e.args) >= 1 {
-			return rewrite_mem_dynamic_arena_init_call(r, e, depth)
+		switch field {
+		case "dynamic_arena_init":
+			if len(e.args) >= 1 {
+				return rewrite_mem_dynamic_arena_init_call(r, e, depth)
+			}
+		case "copy":
+			if len(e.args) == 3 {
+				for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "copy_mem", depth)
+				inc_rule(r.stats, "mem_copy_to_copy_mem")
+				return true
+			}
+		}
+	}
+
+	if pkg_id.name in r.queue_aliases {
+		switch field {
+		case "init":
+			return rewrite_queue_init_call(r, e, pkg_id.name, depth)
+		case "destroy":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "queue_destroy", depth)
+			inc_rule(r.stats, "queue_op")
+			return true
+		case "push_back":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "queue_push_back", depth)
+			inc_rule(r.stats, "queue_op")
+			return true
+		case "pop_front":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "queue_pop_front", depth)
+			inc_rule(r.stats, "queue_op")
+			return true
+		case "clear":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "queue_clear", depth)
+			inc_rule(r.stats, "queue_op")
+			return true
+		case "len":
+			if len(e.args) == 1 {
+				ti := infer_expr(r, e.args[0])
+				visit_expr(r, e.args[0], false, false, depth + 1)
+				ptr_txt := ptr_arg_text(r, e.args[0], ti)
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("%s.queue_len(%s)", pkg_id.name, ptr_txt))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "queue_op")
+				return true
+			}
 		}
 	}
 

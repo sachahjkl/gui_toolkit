@@ -2029,3 +2029,258 @@ use_arena :: proc(os: int, heap: mem.Allocator) {
 	testing.expect(t, strings.contains(out, "when SYSTEM_RASTERIZER {\n\tDEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, \"atlas\")\n} else {\n\tDEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, \"slug\")\n} // preserve comment"))
 	testing.expect(t, strings.contains(out, "when target.ARCH == .amd64 {\n\t@(private) ARCH_STR :: \"x86_64\"\n} else when target.ARCH == .arm64 {\n\t@(private) ARCH_STR :: \"aarch64\"\n} else {\n\t@(private) ARCH_STR :: \"\"\n}"))
 }
+
+@(test)
+test_wave8_multi_return_container_tracking :: proc(t: ^testing.T) {
+	src := `package wave8_multi_ret
+
+Contour :: struct {
+	start: int,
+}
+
+make_both :: proc() -> (points: [dynamic][2]f32, contours: [dynamic]Contour) {
+	points = make([dynamic][2]f32)
+	contours = make([dynamic]Contour)
+	return
+}
+
+make_pair :: proc() -> ([dynamic]u8, map[string]int, bool) {
+	return make([dynamic]u8), make(map[string]int), true
+}
+
+make_grouped :: proc() -> (a, b: [dynamic]int) {
+	return make([dynamic]int), make([dynamic]int)
+}
+
+use_all :: proc() -> (ok: bool) {
+	points, contours := make_both()
+	ps := points[:]
+	cs := contours[:]
+	p0 := points[0]
+	c0 := contours[0]
+	n := len(points) + len(contours)
+	for c in contours {
+		_ = c
+	}
+	delete(points)
+	delete(contours)
+
+	buf, tbl := make_pair() or_return
+	nb := len(buf)
+	tbl["k"] = 7
+	v, found := tbl["k"]
+	delete(buf)
+	delete(tbl)
+
+	x, y := make_grouped()
+	_ = x[0] + y[0]
+
+	_, _, _, _, _, _, _ = ps, cs, p0, c0, n, nb, v
+	_ = found
+	return true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	testing.expectf(t, strings.contains(out, "ps := collections.array_alloc_slice(&points)"), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, "cs := collections.array_alloc_slice(&contours)"))
+	testing.expect(t, strings.contains(out, "p0 := points.data[0]"))
+	testing.expect(t, strings.contains(out, "c0 := contours.data[0]"))
+	testing.expect(t, strings.contains(out, "n := points.count + contours.count"))
+	testing.expect(t, strings.contains(out, "for c in collections.array_alloc_slice(&contours)"))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_destroy(&points)"))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_destroy(&contours)"))
+	testing.expect(t, strings.contains(out, "nb := buf.count"))
+	testing.expect(t, strings.contains(out, `collections.map_alloc_set(&tbl, "k", 7)`))
+	testing.expect(t, strings.contains(out, `v, found := collections.map_alloc_get(&tbl, "k")`))
+	testing.expect(t, strings.contains(out, "collections.array_alloc_destroy(&buf)"))
+	testing.expect(t, strings.contains(out, "collections.map_alloc_destroy(&tbl)"))
+	testing.expect(t, strings.contains(out, "_ = x.data[0] + y.data[0]"))
+}
+
+@(test)
+test_wave8_json_array_tracking :: proc(t: ^testing.T) {
+	src := `package wave8_json_array
+
+import "core:encoding/json"
+
+Other_Array :: struct {
+	data: []int,
+}
+
+read_arr :: proc(v: json.Value, o: json.Object) {
+	arr, ok := v.(json.Array)
+	if ok {
+		first := arr[0]
+		all := arr[:]
+		sub := arr[1:3]
+		n := len(arr)
+		for m in arr {
+			_ = m
+		}
+		for m, i in arr {
+			_, _ = m, i
+		}
+		_, _, _, _ = first, all, sub, n
+	}
+
+	nodes, _ := o["nodes"].(json.Array)
+	for n, idx in nodes {
+		_, _ = n, idx
+	}
+	_ = nodes[0]
+	_ = len(nodes)
+
+	for group in ([2]json.Array{arr, nodes}) {
+		_ = len(group)
+		for elem in group {
+			_ = elem
+		}
+	}
+
+	switch cur in v {
+	case json.Array:
+		_ = cur[0]
+		_ = cur[:]
+		_ = len(cur)
+		for item, k in cur {
+			_, _ = item, k
+		}
+	}
+
+	switch &cur_ref in v {
+	case json.Array:
+		_ = cur_ref[0]
+		_ = cur_ref[:]
+		_ = len(cur_ref)
+		for item in cur_ref {
+			_ = item
+		}
+	}
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	testing.expectf(t, strings.contains(out, "first := arr.data[0]"), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, "all := json.array_slice(&arr)"))
+	testing.expect(t, strings.contains(out, "sub := json.array_slice(&arr)[1:3]"))
+	testing.expect(t, strings.contains(out, "n := arr.count"))
+	testing.expect(t, strings.contains(out, "for m in json.array_slice(&arr)"))
+	testing.expect(t, strings.contains(out, "for m, i in json.array_slice(&arr)"))
+	testing.expect(t, strings.contains(out, `nodes, _ := (json.object_get(&o, "nodes") or_else nil).(json.Array)`))
+	testing.expect(t, strings.contains(out, "for n, idx in json.array_slice(&nodes)"))
+	testing.expect(t, strings.contains(out, "_ = nodes.data[0]"))
+	testing.expect(t, strings.contains(out, "_ = nodes.count"))
+	testing.expect(t, strings.contains(out, "_ = group.count"))
+	testing.expect(t, strings.contains(out, "for elem in json.array_slice(&group)"))
+	testing.expect(t, strings.contains(out, "_ = cur.data[0]"))
+	testing.expect(t, strings.contains(out, "_ = json.array_slice(&cur)"))
+	testing.expect(t, strings.contains(out, "_ = cur.count"))
+	testing.expect(t, strings.contains(out, "for item, k in json.array_slice(&cur)"))
+	testing.expect(t, strings.contains(out, "_ = cur_ref.data[0]"))
+	testing.expect(t, strings.contains(out, "_ = json.array_slice(cur_ref)"))
+	testing.expect(t, strings.contains(out, "_ = cur_ref.count"))
+	testing.expect(t, strings.contains(out, "for item in json.array_slice(cur_ref)"))
+}
+
+@(test)
+test_wave8_os_queue_logger_mem_and_vpp_reserved :: proc(t: ^testing.T) {
+	src := `package log
+
+import "core:os"
+import "core:container/queue"
+import "core:mem"
+import "base:runtime"
+
+@(private) VPP_RESERVED :: 16 when size_of(rawptr) == 8 else 19
+@(private) STR_CONST :: "a" when size_of(rawptr) == 8 else "b"
+
+VA_Buf :: struct {
+	va_reserved: [VPP_RESERVED]u32,
+}
+
+Holder :: struct {
+	q: queue.Queue(int),
+}
+
+run_ops :: proc(dir: string, alloc: runtime.Allocator, opts: runtime.Logger_Options, dst, src: rawptr, n: int, h: ^Holder, qp: ^queue.Queue(int)) -> bool {
+	_ = opts
+	if !os.exists(dir) {
+		return false
+	}
+	e1, _ := os.read_all_directory_by_path(dir)
+	e2, _ := os.read_all_directory_by_path(dir, context.temp_allocator)
+	e3, _ := os.read_all_directory_by_path(dir, alloc)
+	e4, _ := os.read_all_directory_by_path(dir, allocator = alloc)
+	_, _, _, _ = e1, e2, e3, e4
+
+	q1: queue.Queue(int)
+	queue.init(&q1)
+	queue.init(&q1, 32)
+	queue.init(&q1, alloc)
+	queue.init(&h.q, 64, alloc)
+	queue.push_back(&h.q, 42)
+	v := queue.pop_front(&h.q)
+	n1 := queue.len(h.q)
+	n2 := queue.len(qp)
+	n3 := queue.len(&q1)
+	queue.clear(&q1)
+	queue.destroy(&h.q)
+	queue.destroy(&q1)
+
+	mem.copy(dst, src, n)
+	_, _, _, _ = v, n1, n2, n3
+	return true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+
+	// Collision-safe auto-import of formula:log because package is named `log`.
+	testing.expectf(t, strings.contains(out, `import fm_log "formula:log"`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, "opts: fm_log.Options"))
+
+	// Integer ternary when constant stays Pass-1 constant; string ternary when still expands.
+	testing.expect(t, strings.contains(out, "@(private) VPP_RESERVED :: 16 when size_of(rawptr) == 8 else 19"))
+	testing.expect(t, strings.contains(out, "va_reserved: [VPP_RESERVED]u32,"))
+	testing.expect(t, strings.contains(out, "when size_of(rawptr) == 8 {\n\t@(private) STR_CONST :: \"a\"\n} else {\n\t@(private) STR_CONST :: \"b\"\n}"))
+
+	// os.exists and os.read_all_directory_by_path.
+	testing.expect(t, strings.contains(out, "if !os.path_exists(dir)"))
+	testing.expect(t, strings.contains(out, "e1, _ := os.read_directory_entries(context.allocator, dir)"))
+	testing.expect(t, strings.contains(out, "e2, _ := os.read_directory_entries(context.allocator, dir)"))
+	testing.expect(t, strings.contains(out, "e3, _ := os.read_directory_entries(alloc, dir)"))
+	testing.expect(t, strings.contains(out, "e4, _ := os.read_directory_entries(alloc, dir)"))
+
+	// queue.* lowering.
+	testing.expect(t, strings.contains(out, `import queue "formula:collections"`))
+	testing.expect(t, strings.contains(out, "queue.queue_init(&q1, context.allocator)"))
+	testing.expect(t, strings.contains(out, "queue.queue_init(&q1, context.allocator, 32)"))
+	testing.expect(t, strings.contains(out, "queue.queue_init(&q1, alloc)"))
+	testing.expect(t, strings.contains(out, "queue.queue_init(&h.q, alloc, 64)"))
+	testing.expect(t, strings.contains(out, "queue.queue_push_back(&h.q, 42)"))
+	testing.expect(t, strings.contains(out, "v := queue.queue_pop_front(&h.q)"))
+	testing.expect(t, strings.contains(out, "n1 := queue.queue_len(&h.q)"))
+	testing.expect(t, strings.contains(out, "n2 := queue.queue_len(qp)"))
+	testing.expect(t, strings.contains(out, "n3 := queue.queue_len(&q1)"))
+	testing.expect(t, strings.contains(out, "queue.queue_clear(&q1)"))
+	testing.expect(t, strings.contains(out, "queue.queue_destroy(&h.q)"))
+	testing.expect(t, strings.contains(out, "queue.queue_destroy(&q1)"))
+
+	// mem.copy -> mem.copy_mem.
+	testing.expect(t, strings.contains(out, "mem.copy_mem(dst, src, n)"))
+}
