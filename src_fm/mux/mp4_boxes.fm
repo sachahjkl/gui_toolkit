@@ -1,0 +1,454 @@
+module mux
+
+// ISO-BMFF (MP4) box builders: ftyp, moov, mvhd, trak, tkhd, edts/elst, mdia,
+// mdhd, hdlr, minf, vmhd/smhd, dinf/dref/url, stbl, stsd (avc1/avcC, hvc1/hvcC,
+// vp08/vp09/vpcC, av01/av1C, mp4a/esds, Opus/dOps), stts, ctts, stsc, stsz,
+// stco/co64, stss, and mdat.
+// Layer 1 freestanding: zero OS imports, zero mutable package globals.
+
+import "formula:collections"
+
+@(private)
+put_u8 :: proc(b: ^collections.Dynamic_Array(u8), v: u64) {
+	_ = collections.array_append(b, u8(v & 0xFF))
+}
+
+@(private)
+put_u16 :: proc(b: ^collections.Dynamic_Array(u8), v: u64) {
+	_ = collections.array_append(b, u8((v >> 8) & 0xFF))
+	_ = collections.array_append(b, u8(v & 0xFF))
+}
+
+@(private)
+put_u24 :: proc(b: ^collections.Dynamic_Array(u8), v: u64) {
+	_ = collections.array_append(b, u8((v >> 16) & 0xFF))
+	_ = collections.array_append(b, u8((v >> 8) & 0xFF))
+	_ = collections.array_append(b, u8(v & 0xFF))
+}
+
+@(private)
+put_u32 :: proc(b: ^collections.Dynamic_Array(u8), v: u64) {
+	_ = collections.array_append(b, u8((v >> 24) & 0xFF))
+	_ = collections.array_append(b, u8((v >> 16) & 0xFF))
+	_ = collections.array_append(b, u8((v >> 8) & 0xFF))
+	_ = collections.array_append(b, u8(v & 0xFF))
+}
+
+@(private)
+put_u64 :: proc(b: ^collections.Dynamic_Array(u8), v: u64) {
+	put_u32(b, v >> 32)
+	put_u32(b, v)
+}
+
+@(private)
+put_bytes :: proc(b: ^collections.Dynamic_Array(u8), data: []u8) {
+	for x in data do _ = collections.array_append(b, x)
+}
+
+@(private)
+put_fourcc :: proc(b: ^collections.Dynamic_Array(u8), s: string) {
+	put_bytes(b, transmute([]u8)s)
+}
+
+@(private)
+put_zeros :: proc(b: ^collections.Dynamic_Array(u8), n: int) {
+	for _ in 0 ..< n do _ = collections.array_append(b, 0)
+}
+
+@(private)
+box_begin :: proc(b: ^collections.Dynamic_Array(u8), kind: string) -> int {
+	start := b.count
+	put_u32(b, 0)
+	put_fourcc(b, kind)
+	return start
+}
+
+@(private)
+full_box_begin :: proc(b: ^collections.Dynamic_Array(u8), kind: string, version: u8, flags: u64) -> int {
+	start := box_begin(b, kind)
+	put_u8(b, u64(version))
+	put_u24(b, flags)
+	return start
+}
+
+@(private)
+box_end :: proc "contextless" (b: ^collections.Dynamic_Array(u8), start: int) {
+	n := u64(b.count - start)
+	sl := da_slice(b)
+	sl[start + 0] = u8((n >> 24) & 0xFF)
+	sl[start + 1] = u8((n >> 16) & 0xFF)
+	sl[start + 2] = u8((n >> 8) & 0xFF)
+	sl[start + 3] = u8(n & 0xFF)
+}
+
+@(private)
+put_identity_matrix :: proc(b: ^collections.Dynamic_Array(u8)) {
+	put_u32(b, 0x00010000); put_u32(b, 0); put_u32(b, 0)
+	put_u32(b, 0); put_u32(b, 0x00010000); put_u32(b, 0)
+	put_u32(b, 0); put_u32(b, 0); put_u32(b, 0x40000000)
+}
+
+@(private) LANGUAGE_UNDETERMINED :: u64((21 << 10) | (14 << 5) | 4)
+
+@(private)
+mp4_ftyp :: proc(b: ^collections.Dynamic_Array(u8), holds_avc: bool) {
+	start := box_begin(b, "ftyp")
+	put_fourcc(b, "isom")
+	put_u32(b, 0x200)
+	put_fourcc(b, "isom")
+	if holds_avc do put_fourcc(b, "avc1")
+	put_fourcc(b, "mp41")
+	box_end(b, start)
+}
+
+@(private)
+mp4_moov :: proc(m: ^Muxer, b: ^collections.Dynamic_Array(u8)) {
+	start := box_begin(b, "moov")
+	mvhd(m, b)
+	tracks := collections.array_slice(&m.tracks)
+	for i in 0 ..< len(tracks) {
+		if tracks[i].configured do trak(m, tracks[i], b)
+	}
+	box_end(b, start)
+}
+
+@(private)
+movie_duration :: proc "contextless" (t: ^Track_State) -> i64 {
+	d := into_timescale(presentation_span(t), GLOBAL_TIMESCALE) + into_timescale(t.start_offset, GLOBAL_TIMESCALE)
+	return d if d > 0 else 0
+}
+
+@(private)
+mvhd :: proc(m: ^Muxer, b: ^collections.Dynamic_Array(u8)) {
+	duration := i64(0)
+	next_id := 0
+	tracks := collections.array_slice(&m.tracks)
+	for i in 0 ..< len(tracks) {
+		t := tracks[i]
+		if !t.configured do continue
+		d := movie_duration(t)
+		if d > duration do duration = d
+		if t.id > next_id do next_id = t.id
+	}
+	start := full_box_begin(b, "mvhd", 0, 0)
+	put_u32(b, u64(m.creation_time))
+	put_u32(b, u64(m.creation_time))
+	put_u32(b, u64(GLOBAL_TIMESCALE))
+	put_u32(b, u64(duration))
+	put_u32(b, 0x00010000)
+	put_u16(b, 0x0100)
+	put_zeros(b, 10)
+	put_identity_matrix(b)
+	put_zeros(b, 24)
+	put_u32(b, u64(next_id + 1))
+	box_end(b, start)
+}
+
+@(private)
+trak :: proc(m: ^Muxer, t: ^Track_State, b: ^collections.Dynamic_Array(u8)) {
+	start := box_begin(b, "trak")
+	tkhd(m, t, b)
+	if t.has_start_offset && t.start_offset != 0.0 do edts(t, b)
+	mdia(m, t, b)
+	box_end(b, start)
+}
+
+@(private)
+tkhd :: proc(m: ^Muxer, t: ^Track_State, b: ^collections.Dynamic_Array(u8)) {
+	duration := movie_duration(t)
+	start := full_box_begin(b, "tkhd", 0, 0x3)
+	put_u32(b, u64(m.creation_time))
+	put_u32(b, u64(m.creation_time))
+	put_u32(b, u64(t.id))
+	put_u32(b, 0)
+	put_u32(b, u64(duration))
+	put_zeros(b, 8)
+	put_u16(b, 0)
+	put_u16(b, 0 if t.is_video else 1)
+	put_u16(b, 0 if t.is_video else 0x0100)
+	put_u16(b, 0)
+	put_identity_matrix(b)
+	put_u32(b, u64(t.video.width) << 16 if t.is_video else 0)
+	put_u32(b, u64(t.video.height) << 16 if t.is_video else 0)
+	box_end(b, start)
+}
+
+@(private)
+edts :: proc(t: ^Track_State, b: ^collections.Dynamic_Array(u8)) {
+	offset := t.start_offset
+	start := box_begin(b, "edts")
+	elst := full_box_begin(b, "elst", 0, 0)
+	if offset > 0.0 {
+		so := into_timescale(offset, GLOBAL_TIMESCALE)
+		md := into_timescale(presentation_span(t), GLOBAL_TIMESCALE)
+		put_u32(b, 2)
+		put_u32(b, u64(so))
+		put_u32(b, 0xFFFFFFFF)
+		put_u32(b, 0x00010000)
+		put_u32(b, u64(md))
+		put_u32(b, 0)
+		put_u32(b, 0x00010000)
+	} else {
+		mt := into_timescale(-offset, t.timescale)
+		md := into_timescale(presentation_span(t), GLOBAL_TIMESCALE) + into_timescale(offset, GLOBAL_TIMESCALE)
+		if md < 0 do md = 0
+		put_u32(b, 1)
+		put_u32(b, u64(md))
+		put_u32(b, u64(mt))
+		put_u32(b, 0x00010000)
+	}
+	box_end(b, elst)
+	box_end(b, start)
+}
+
+@(private)
+mdia :: proc(m: ^Muxer, t: ^Track_State, b: ^collections.Dynamic_Array(u8)) {
+	start := box_begin(b, "mdia")
+	duration := into_timescale(presentation_span(t), t.timescale)
+	mdhd := full_box_begin(b, "mdhd", 0, 0)
+	put_u32(b, u64(m.creation_time))
+	put_u32(b, u64(m.creation_time))
+	put_u32(b, u64(t.timescale))
+	put_u32(b, u64(duration))
+	put_u16(b, LANGUAGE_UNDETERMINED)
+	put_u16(b, 0)
+	box_end(b, mdhd)
+
+	hdlr := full_box_begin(b, "hdlr", 0, 0)
+	put_fourcc(b, "mhlr")
+	put_fourcc(b, "vide" if t.is_video else "soun")
+	put_u32(b, 0)
+	put_u32(b, 0)
+	put_u32(b, 0)
+	put_fourcc(b, "VideoHandler" if t.is_video else "SoundHandler")
+	put_u8(b, 0)
+	box_end(b, hdlr)
+
+	minf(t, b)
+	box_end(b, start)
+}
+
+@(private)
+minf :: proc(t: ^Track_State, b: ^collections.Dynamic_Array(u8)) {
+	start := box_begin(b, "minf")
+	if t.is_video {
+		vmhd := full_box_begin(b, "vmhd", 0, 1)
+		put_u16(b, 0)
+		put_zeros(b, 6)
+		box_end(b, vmhd)
+	} else {
+		smhd := full_box_begin(b, "smhd", 0, 0)
+		put_u16(b, 0)
+		put_u16(b, 0)
+		box_end(b, smhd)
+	}
+	dinf := box_begin(b, "dinf")
+	dref := full_box_begin(b, "dref", 0, 0)
+	put_u32(b, 1)
+	url := full_box_begin(b, "url ", 0, 1)
+	box_end(b, url)
+	box_end(b, dref)
+	box_end(b, dinf)
+
+	stbl(t, b)
+	box_end(b, start)
+}
+
+@(private)
+stbl :: proc(t: ^Track_State, b: ^collections.Dynamic_Array(u8)) {
+	start := box_begin(b, "stbl")
+	stsd(t, b)
+
+	// stts (Time-to-Sample)
+	stts_entries := collections.array_slice(&t.time_to_sample)
+	stts := full_box_begin(b, "stts", 0, 0)
+	put_u32(b, u64(len(stts_entries)))
+	for e in stts_entries {
+		put_u32(b, u64(e.count))
+		put_u32(b, u64(e.delta))
+	}
+	box_end(b, stts)
+
+	// stsc (Sample-to-Chunk): 1 sample per chunk or grouped chunks
+	chunks := collections.array_slice(&t.chunks)
+	stsc := full_box_begin(b, "stsc", 0, 0)
+	if len(chunks) > 0 {
+		// Compact run-length encoding of samples_per_chunk
+		runs := 0
+		prev_spc := -1
+		for i in 0 ..< len(chunks) {
+			if chunks[i].sample_count != prev_spc {
+				runs += 1
+				prev_spc = chunks[i].sample_count
+			}
+		}
+		put_u32(b, u64(runs))
+		prev_spc = -1
+		for i in 0 ..< len(chunks) {
+			if chunks[i].sample_count != prev_spc {
+				put_u32(b, u64(i + 1))
+				put_u32(b, u64(chunks[i].sample_count))
+				put_u32(b, 1)
+				prev_spc = chunks[i].sample_count
+			}
+		}
+	} else {
+		put_u32(b, 0)
+	}
+	box_end(b, stsc)
+
+	// stsz (Sample Size)
+	samples := collections.array_slice(&t.samples)
+	stsz := full_box_begin(b, "stsz", 0, 0)
+	put_u32(b, 0)
+	put_u32(b, u64(len(samples)))
+	for s in samples do put_u32(b, u64(s.size))
+	box_end(b, stsz)
+
+	// stco / co64 (Chunk Offsets)
+	use_co64 := len(chunks) > 0 && chunks[len(chunks) - 1].offset >= (i64(1) << 32)
+	if use_co64 {
+		co64 := full_box_begin(b, "co64", 0, 0)
+		put_u32(b, u64(len(chunks)))
+		for c in chunks do put_u64(b, u64(c.offset))
+		box_end(b, co64)
+	} else {
+		stco := full_box_begin(b, "stco", 0, 0)
+		put_u32(b, u64(len(chunks)))
+		for c in chunks do put_u32(b, u64(c.offset))
+		box_end(b, stco)
+	}
+
+	// stss (Sync Sample / keyframes)
+	keys := 0
+	for s in samples {
+		if s.key do keys += 1
+	}
+	if keys < len(samples) {
+		stss := full_box_begin(b, "stss", 0, 0)
+		put_u32(b, u64(keys))
+		for i in 0 ..< len(samples) {
+			if samples[i].key do put_u32(b, u64(i + 1))
+		}
+		box_end(b, stss)
+	}
+
+	box_end(b, start)
+}
+
+@(private)
+stsd :: proc(t: ^Track_State, b: ^collections.Dynamic_Array(u8)) {
+	start := full_box_begin(b, "stsd", 0, 0)
+	put_u32(b, 1)
+	if t.is_video {
+		video_sample_entry(t, b)
+	} else {
+		audio_sample_entry(t, b)
+	}
+	box_end(b, start)
+}
+
+@(private)
+video_sample_entry :: proc(t: ^Track_State, b: ^collections.Dynamic_Array(u8)) {
+	v := &t.video
+	fourcc := "avc1"
+	switch v.codec {
+	case .AVC:  fourcc = "avc1"
+	case .HEVC: fourcc = "hvc1"
+	case .VP8:  fourcc = "vp08"
+	case .VP9:  fourcc = "vp09"
+	case .AV1:  fourcc = "av01"
+	}
+	start := box_begin(b, fourcc)
+	put_zeros(b, 6)
+	put_u16(b, 1)
+	put_u16(b, 0)
+	put_u16(b, 0)
+	put_zeros(b, 12)
+	put_u16(b, u64(v.width))
+	put_u16(b, u64(v.height))
+	put_u32(b, 0x00480000)
+	put_u32(b, 0x00480000)
+	put_u32(b, 0)
+	put_u16(b, 1)
+	app := MUXING_APP
+	put_u8(b, u64(len(app)))
+	put_fourcc(b, app)
+	put_zeros(b, 31 - len(app))
+	put_u16(b, 24)
+	put_u16(b, 0xFFFF)
+
+	switch v.codec {
+	case .AVC:
+		cfg := box_begin(b, "avcC")
+		put_bytes(b, t.description)
+		box_end(b, cfg)
+	case .HEVC:
+		cfg := box_begin(b, "hvcC")
+		put_bytes(b, t.description)
+		box_end(b, cfg)
+	case .VP8, .VP9:
+		cfg := full_box_begin(b, "vpcC", 1, 0)
+		put_u8(b, u64(v.vp9.profile))
+		put_u8(b, u64(v.vp9.level if v.vp9.level != 0 else 10))
+		depth := v.vp9.bit_depth if v.vp9.bit_depth != 0 else u8(8)
+		put_u8(b, (u64(depth) << 4) | (u64(v.vp9.chroma_subsampling) << 1))
+		put_u8(b, 1); put_u8(b, 1); put_u8(b, 1)
+		put_u16(b, 0)
+		box_end(b, cfg)
+	case .AV1:
+		cfg := box_begin(b, "av1C")
+		rec := av1_config_record(v.av1)
+		put_bytes(b, rec[:])
+		box_end(b, cfg)
+	}
+
+	if v.has_color {
+		colr := box_begin(b, "colr")
+		put_fourcc(b, "nclx")
+		put_u16(b, u64(v.color.primaries))
+		put_u16(b, u64(v.color.transfer))
+		put_u16(b, u64(v.color.coefficients))
+		put_u8(b, 0x80 if v.color.full_range else 0)
+		box_end(b, colr)
+	}
+	box_end(b, start)
+}
+
+@(private)
+audio_sample_entry :: proc(t: ^Track_State, b: ^collections.Dynamic_Array(u8)) {
+	a := &t.audio
+	fourcc := "mp4a" if a.codec == .AAC else "Opus"
+	start := box_begin(b, fourcc)
+	put_zeros(b, 6)
+	put_u16(b, 1)
+	put_zeros(b, 8)
+	put_u16(b, u64(a.channels))
+	put_u16(b, 16)
+	put_u16(b, 0)
+	put_u16(b, 0)
+	put_u32(b, u64(a.sample_rate) << 16)
+	if a.codec == .AAC {
+		esds := full_box_begin(b, "esds", 0, 0)
+		dec_len := len(t.description)
+		put_u8(b, 0x03); put_u8(b, u64(23 + dec_len))
+		put_u16(b, u64(t.id)); put_u8(b, 0)
+		put_u8(b, 0x04); put_u8(b, u64(15 + dec_len))
+		put_u8(b, 0x40); put_u8(b, 0x15); put_u24(b, 0)
+		put_u32(b, 0); put_u32(b, 0)
+		put_u8(b, 0x05); put_u8(b, u64(dec_len))
+		put_bytes(b, t.description)
+		put_u8(b, 0x06); put_u8(b, 1); put_u8(b, 2)
+		box_end(b, esds)
+	} else {
+		dops := box_begin(b, "dOps")
+		put_u8(b, 0) // version
+		put_u8(b, u64(a.channels))
+		put_u16(b, 312) // pre-skip
+		put_u32(b, u64(a.sample_rate))
+		put_u16(b, 0) // output gain
+		put_u8(b, 0)  // mapping family
+		box_end(b, dops)
+	}
+	box_end(b, start)
+}

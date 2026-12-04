@@ -1,0 +1,198 @@
+module test_h264_mux
+
+// Comprehensive unit tests for Layer 1 freestanding `gt:h264` + `gt:mux`:
+// - BT.709 RGB/BGRA -> I420/NV12 conversion
+// - 4x4 DCT/IDCT roundtrip
+// - Pure-Formula H.264 Constrained Baseline IDR (I_16x16 CAVLC), static P-frame
+//   (P_Skip), changed P-frame (P_L0_16x16), and lossless I_PCM encoding
+// - Annex B NAL parsing + avcC construction + SPS dimension decoding
+// - MP4 container muxing (`ftyp`, `moov`, `avcC`, `stts`, `stsz`, `stco`, `mdat`)
+//   in both In_Memory fast-start and streaming `Write_Proc` modes.
+
+import "formula:memory"
+import "formula:os"
+import "gt:h264"
+import "gt:mux"
+
+Stream_Buf :: struct {
+	buf: []u8,
+	len: int,
+}
+
+mp4_stream_write :: proc "contextless" (user: rawptr, data: []u8, position: i64) -> bool {
+	s := (^Stream_Buf)(user)
+	pos := int(position)
+	if pos < 0 || pos + len(data) > len(s.buf) do return false
+	_ = memory.bytes_copy(s.buf[pos : pos + len(data)], data)
+	if pos + len(data) > s.len do s.len = pos + len(data)
+	return true
+}
+
+@(private)
+has_fourcc :: proc "contextless" (data: []u8, tag: string) -> bool {
+	tb := transmute([]u8)tag
+	if len(tb) != 4 || len(data) < 4 do return false
+	for i := 0; i + 4 <= len(data); i += 1 {
+		if data[i] == tb[0] && data[i + 1] == tb[1] && data[i + 2] == tb[2] && data[i + 3] == tb[3] {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+u32_be :: proc "contextless" (b: []u8, o: int) -> u32 {
+	return (u32(b[o]) << 24) | (u32(b[o + 1]) << 16) | (u32(b[o + 2]) << 8) | u32(b[o + 3])
+}
+
+// run: test_h264_and_mux_end_to_end() == 1
+test_h264_and_mux_end_to_end :: proc() -> int {
+	backing, ok_mem := os.memory_allocate(8 * 1024 * 1024)
+	if !ok_mem do return 10
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	// 1. 4x4 DCT + IDCT mathematical identity check (within integer rounding)
+	blk := [16]i32{
+		10, 20, 30, 40,
+		15, 25, 35, 45,
+		20, 30, 40, 50,
+		25, 35, 45, 55,
+	}
+	orig := blk
+	h264.dct4x4(&blk)
+	// Scale by 16 for exact inverse before dequantization, or check quant->dequant roundtrip at QP 10
+	qblk := blk
+	h264.quant4x4(&qblk, 10, true)
+	h264.dequant4x4(&qblk, 10)
+	h264.idct4x4(&qblk)
+	for i in 0 ..< 16 {
+		diff := qblk[i] - orig[i]
+		if diff < -4 || diff > 4 do return 11
+	}
+
+	// 2. Encode 3 real H.264 frames (32x32, 30 fps): IDR -> identical P_Skip -> changed P_L0_16x16
+	W :: 32
+	H :: 32
+	f0: [W * H * 4]u8
+	f1: [W * H * 4]u8
+	for y in 0 ..< H {
+		for x in 0 ..< W {
+			o := (y * W + x) * 4
+			// BGRA gradient
+			f0[o + 0] = u8(40 + x * 4)
+			f0[o + 1] = u8(80 + y * 3)
+			f0[o + 2] = u8(160)
+			f0[o + 3] = 255
+			f1[o + 0] = f0[o + 0]
+			f1[o + 1] = f0[o + 1]
+			f1[o + 2] = f0[o + 2]
+			f1[o + 3] = 255
+		}
+	}
+	// Modify bottom-right macroblock in f1
+	for y in 16 ..< 32 {
+		for x in 16 ..< 32 {
+			o := (y * W + x) * 4
+			f1[o + 0] = 220
+			f1[o + 1] = 20
+			f1[o + 2] = 30
+			f1[o + 3] = 255
+		}
+	}
+
+	enc, eerr := h264.open(&arena, W, H, 30, h264.Encoder_Options{qp = 22})
+	if eerr != .None || enc == nil do return 12
+
+	p0, err0 := h264.encode(enc, h264.Frame{pixels = f0[:], width = W, height = H, stride = W * 4, format = .BGRA}, 0)
+	if err0 != .None || !p0.keyframe || len(p0.data) < 20 do return 13
+	if !h264.has_nal_type(p0.data, .Sps) || !h264.has_nal_type(p0.data, .Pps) || !h264.has_nal_type(p0.data, .Idr) do return 14
+	sps, pps := h264.parameter_sets(p0.data)
+	if len(sps) < 4 || len(pps) < 2 do return 15
+
+	// Copy p0 bytes before next encode overwrites reusable buffer
+	p0_copy, ok_c0 := memory.arena_allocate_bytes(&arena, len(p0.data), 1)
+	if !ok_c0 do return 16
+	_ = memory.bytes_copy(p0_copy, p0.data)
+
+	// Frame 1: identical pixels -> tiny P_Skip frame
+	p1, err1 := h264.encode(enc, h264.Frame{pixels = f0[:], width = W, height = H, stride = W * 4, format = .BGRA}, 33_333_333)
+	if err1 != .None || p1.keyframe || !h264.has_nal_type(p1.data, .Slice) do return 17
+	if len(p1.data) >= len(p0_copy) do return 18 // P_Skip must be smaller than IDR
+	p1_copy, ok_c1 := memory.arena_allocate_bytes(&arena, len(p1.data), 1)
+	if !ok_c1 do return 19
+	_ = memory.bytes_copy(p1_copy, p1.data)
+
+	// Frame 2: bottom-right MB changed -> P_L0_16x16 inter residual
+	p2, err2 := h264.encode(enc, h264.Frame{pixels = f1[:], width = W, height = H, stride = W * 4, format = .BGRA}, 66_666_666)
+	if err2 != .None || p2.keyframe || !h264.has_nal_type(p2.data, .Slice) do return 20
+	p2_copy, ok_c2 := memory.arena_allocate_bytes(&arena, len(p2.data), 1)
+	if !ok_c2 do return 21
+	_ = memory.bytes_copy(p2_copy, p2.data)
+
+	// 3. Verify mux SPS parsing + avcC generation
+	avcc, parsed_sps, ok_avcc := mux.avc_config_from_annex_b(&arena, p0_copy)
+	if !ok_avcc || len(avcc) < 10 do return 22
+	if parsed_sps.display_width != W || parsed_sps.display_height != H do return 23
+	if parsed_sps.profile_idc != u8(h264.Profile.Constrained_Baseline) do return 24
+
+	// 4. Mux all 3 H.264 packets into an In_Memory fast-start MP4 container
+	mx, merr := mux.mp4_open_memory(&arena, mux.Mp4_Options{fast_start = .In_Memory})
+	if merr != .None do return 25
+	vtrack, terr := mux.add_video_track(mx, mux.Video_Track{
+		codec      = .AVC,
+		width      = W,
+		height     = H,
+		frame_rate = 30.0,
+		has_color  = true,
+		color      = mux.Color_Space{primaries = 1, transfer = 1, coefficients = 1, full_range = false},
+	})
+	if terr != .None do return 26
+	if mux.add_packet(mx, vtrack, p0_copy, 0.0, 1.0 / 30.0, true) != .None do return 27
+	if mux.add_packet(mx, vtrack, p1_copy, 1.0 / 30.0, 1.0 / 30.0, false) != .None do return 28
+	if mux.add_packet(mx, vtrack, p2_copy, 2.0 / 30.0, 1.0 / 30.0, false) != .None do return 29
+	if mux.close_track(mx, vtrack) != .None do return 30
+	mp4_bytes, ferr := mux.finalize(mx)
+	if ferr != .None || len(mp4_bytes) < 200 do return 31
+
+	// Walk top-level ISO-BMFF boxes: ftyp -> moov -> mdat
+	if !has_fourcc(mp4_bytes, "ftyp") || !has_fourcc(mp4_bytes, "moov") || !has_fourcc(mp4_bytes, "mdat") do return 32
+	if !has_fourcc(mp4_bytes, "avc1") || !has_fourcc(mp4_bytes, "avcC") || !has_fourcc(mp4_bytes, "stts") do return 33
+	if !has_fourcc(mp4_bytes, "stsz") || !has_fourcc(mp4_bytes, "stco") || !has_fourcc(mp4_bytes, "stss") do return 34
+	// Check exact top-level box chain lengths sum to file length
+	off := 0
+	top_boxes := 0
+	for off + 8 <= len(mp4_bytes) {
+		sz := int(u32_be(mp4_bytes, off))
+		if sz < 8 || off + sz > len(mp4_bytes) do return 35
+		off += sz
+		top_boxes += 1
+	}
+	if off != len(mp4_bytes) || top_boxes != 3 do return 36
+
+	// 5. Streaming Write_Proc MP4 mode (Fast_Start.Off: ftyp -> mdat -> moov)
+	sbuf, ok_sb := memory.arena_allocate_bytes(&arena, 256 * 1024, 1)
+	if !ok_sb do return 37
+	sink := Stream_Buf{buf = sbuf, len = 0}
+	mx2, merr2 := mux.mp4_open_stream(&arena, mp4_stream_write, &sink, mux.Mp4_Options{fast_start = .Off})
+	if merr2 != .None do return 38
+	vt2, terr2 := mux.add_video_track(mx2, mux.Video_Track{codec = .AVC, width = W, height = H, frame_rate = 30.0})
+	if terr2 != .None do return 39
+	if mux.add_packet(mx2, vt2, p0_copy, 0.0, 1.0 / 30.0, true) != .None do return 40
+	if mux.add_packet(mx2, vt2, p2_copy, 1.0 / 30.0, 1.0 / 30.0, false) != .None do return 41
+	_, ferr2 := mux.finalize(mx2)
+	if ferr2 != .None || sink.len < 200 do return 42
+	if !has_fourcc(sink.buf[:sink.len], "ftyp") || !has_fourcc(sink.buf[:sink.len], "mdat") || !has_fourcc(sink.buf[:sink.len], "moov") do return 43
+
+	// 6. Lossless I_PCM encoding check
+	enc_ll, ll_err := h264.open(&arena, 16, 16, 30, h264.Encoder_Options{lossless = true})
+	if ll_err != .None do return 44
+	ll_px: [16 * 16 * 4]u8
+	for i in 0 ..< 16 * 16 {
+		ll_px[i * 4 + 0] = 100; ll_px[i * 4 + 1] = 150; ll_px[i * 4 + 2] = 200; ll_px[i * 4 + 3] = 255
+	}
+	pkt_ll, perr_ll := h264.encode(enc_ll, h264.Frame{pixels = ll_px[:], width = 16, height = 16, stride = 64, format = .BGRA}, 0)
+	if perr_ll != .None || !pkt_ll.keyframe || len(pkt_ll.data) < 384 do return 45
+
+	return 1
+}

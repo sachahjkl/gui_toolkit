@@ -1,0 +1,139 @@
+module pty
+
+// Native Windows ConPTY pseudo-terminal backend over `kernel32.dll`
+// (`CreatePseudoConsole`, `ResizePseudoConsole`, `ClosePseudoConsole`).
+
+import "formula:memory"
+import "formula:windows"
+
+Hpcon :: distinct rawptr
+
+Coord :: struct {
+	x: i16,
+	y: i16,
+}
+
+Sys :: struct {
+	console: Hpcon,
+	input:   windows.Handle,
+	output:  windows.Handle,
+	process: windows.Handle,
+}
+
+foreign import kernel32_conpty "system:kernel32.dll"
+
+foreign kernel32_conpty {
+	CreatePseudoConsole :: proc "win64" (size: Coord, input: windows.Handle, output: windows.Handle, flags: u32, console: ^Hpcon) -> i32 ---
+	ResizePseudoConsole :: proc "win64" (console: Hpcon, size: Coord) -> i32 ---
+	ClosePseudoConsole  :: proc "win64" (console: Hpcon) ---
+	TerminateProcess    :: proc "win64" (process: windows.Handle, exit_code: u32) -> i32 ---
+	GetExitCodeProcess  :: proc "win64" (process: windows.Handle, exit_code: ^u32) -> i32 ---
+}
+
+@(private)
+sys_start :: proc(arena: ^memory.Arena, o: Start_Options) -> (p: ^Pty, err: Error) {
+	in_r: windows.Handle
+	in_w: windows.Handle
+	out_r: windows.Handle
+	out_w: windows.Handle
+	if windows.CreatePipe(&in_r, &in_w, nil, 0) == 0 do return nil, .Open_Failed
+	if windows.CreatePipe(&out_r, &out_w, nil, 0) == 0 {
+		_ = windows.CloseHandle(in_r)
+		_ = windows.CloseHandle(in_w)
+		return nil, .Open_Failed
+	}
+	c, r := clamp_size(o.cols, o.rows, 32767)
+	console: Hpcon
+	hr := CreatePseudoConsole(Coord{x = i16(c), y = i16(r)}, in_r, out_w, 0, &console)
+	_ = windows.CloseHandle(in_r)
+	_ = windows.CloseHandle(out_w)
+	if hr < 0 {
+		_ = windows.CloseHandle(in_w)
+		_ = windows.CloseHandle(out_r)
+		return nil, .Open_Failed
+	}
+	inst, ok := memory.arena_allocate(arena, Pty)
+	if !ok {
+		ClosePseudoConsole(console)
+		_ = windows.CloseHandle(in_w)
+		_ = windows.CloseHandle(out_r)
+		return nil, .Spawn_Failed
+	}
+	inst^ = Pty{
+		kind = .Native,
+		cols = c,
+		rows = r,
+		sys  = Sys{
+			console = console,
+			input   = in_w,
+			output  = out_r,
+		},
+	}
+	return inst, .None
+}
+
+@(private)
+sys_read :: proc(p: ^Pty, buf: []u8) -> (n: int, err: Error) {
+	got := u32(0)
+	if windows.ReadFile(p.sys.output, raw_data(buf), u32(len(buf)), &got, nil) != 0 {
+		return int(got), .None
+	}
+	if windows.GetLastError() == windows.ERROR_BROKEN_PIPE do return 0, .None
+	return 0, .Io_Failed
+}
+
+@(private)
+sys_write :: proc(p: ^Pty, data: []u8) -> (n: int, err: Error) {
+	for n < len(data) {
+		put := u32(0)
+		if windows.WriteFile(p.sys.input, raw_data(data[n:]), u32(len(data) - n), &put, nil) == 0 {
+			return n, .Broken_Pipe
+		}
+		n += int(put)
+	}
+	return n, .None
+}
+
+@(private)
+sys_resize :: proc(p: ^Pty, cols: int, rows: int) -> Error {
+	if rawptr(p.sys.console) == nil do return .Broken_Pipe
+	c, r := clamp_size(cols, rows, 32767)
+	if ResizePseudoConsole(p.sys.console, Coord{x = i16(c), y = i16(r)}) < 0 do return .Io_Failed
+	return .None
+}
+
+@(private)
+sys_stop :: proc(p: ^Pty) {
+	if p.sys.process != nil do _ = TerminateProcess(p.sys.process, 1)
+	if rawptr(p.sys.console) != nil {
+		ClosePseudoConsole(p.sys.console)
+		p.sys.console = Hpcon(nil)
+	}
+}
+
+@(private)
+sys_wait :: proc(p: ^Pty, timeout_ms: int) -> Wait_Result {
+	if p.sys.process == nil do return Wait_Result{state = .Exited, code = 0}
+	ms := windows.INFINITE if timeout_ms < 0 else u32(timeout_ms)
+	if windows.WaitForSingleObject(p.sys.process, ms) != windows.WAIT_OBJECT_0 {
+		return Wait_Result{state = .Running, code = 0}
+	}
+	code := u32(0)
+	_ = GetExitCodeProcess(p.sys.process, &code)
+	p.exited = true
+	p.exit_state = .Exited
+	p.exit_code = i32(code)
+	return Wait_Result{state = .Exited, code = i32(code)}
+}
+
+@(private)
+sys_release :: proc(p: ^Pty) {
+	if rawptr(p.sys.console) != nil {
+		ClosePseudoConsole(p.sys.console)
+		p.sys.console = Hpcon(nil)
+	}
+	if p.sys.input != nil do _ = windows.CloseHandle(p.sys.input)
+	if p.sys.output != nil do _ = windows.CloseHandle(p.sys.output)
+	if p.sys.process != nil do _ = windows.CloseHandle(p.sys.process)
+	p.sys = Sys{}
+}

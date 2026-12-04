@@ -1,0 +1,1153 @@
+module marks
+
+// Document editing operations, arena-backed undo/redo snapshots, style
+// coalescing, and interaction state machine (`step`) for `gt:marks`.
+// Layer 1 freestanding: zero OS imports, zero mutable package globals.
+
+import "formula:collections"
+import "formula:math"
+import "formula:memory"
+import "formula:strings"
+import "gt:ink"
+
+@(private)
+shape_clone :: proc(arena: ^memory.Arena, s: Shape) -> Shape {
+	out := s
+	out.samples = collections.array_make(arena, ink.Sample)
+	for smp in collections.array_slice(&s.samples) {
+		_ = collections.array_append(&out.samples, smp)
+	}
+	out.text = clone_str(arena, s.text)
+	out.points = collections.array_make(arena, Vec)
+	for p in collections.array_slice(&s.points) {
+		_ = collections.array_append(&out.points, p)
+	}
+	out.curve = collections.array_make(arena, Vec)
+	if len(s.polygon) > 0 {
+		poly, ok := memory.arena_allocate_slice(arena, [2]f32, len(s.polygon))
+		if ok {
+			for i in 0 ..< len(s.polygon) do poly[i] = s.polygon[i]
+			out.polygon = poly
+		} else {
+			out.polygon = nil
+		}
+	} else {
+		out.polygon = nil
+	}
+	if len(s.triangles) > 0 {
+		tris, ok := memory.arena_allocate_slice(arena, [3][2]f32, len(s.triangles))
+		if ok {
+			for i in 0 ..< len(s.triangles) do tris[i] = s.triangles[i]
+			out.triangles = tris
+		} else {
+			out.triangles = nil
+		}
+	} else {
+		out.triangles = nil
+	}
+	return out
+}
+
+@(private)
+shapes_equal :: proc "contextless" (x: []Shape, y: []Shape) -> bool {
+	if len(x) != len(y) do return false
+	for i in 0 ..< len(x) {
+		p := &x[i]
+		q := &y[i]
+		if p.kind != q.kind || !v_eq(p.a, q.a) || !v_eq(p.b, q.b) || !v_eq(p.bend, q.bend) {
+			return false
+		}
+		if !style_equal(p.style, q.style) || p.text != q.text do return false
+		ps := da_slice(&p.samples)
+		qs := da_slice(&q.samples)
+		if len(ps) != len(qs) do return false
+		for k in 0 ..< len(ps) {
+			if ps[k].at[0] != qs[k].at[0] || ps[k].at[1] != qs[k].at[1] do return false
+		}
+		pp := da_slice(&p.points)
+		qp := da_slice(&q.points)
+		if len(pp) != len(qp) do return false
+		for k in 0 ..< len(pp) {
+			if !v_eq(pp[k], qp[k]) do return false
+		}
+	}
+	return true
+}
+
+pen_of :: proc "contextless" (doc: ^Doc, s: ^Shape) -> ink.Pen {
+	w := math.maximum(stroke_px(doc, s), f32(0.1))
+	if doc.pen.width > 0.0 do return ink.scaled(doc.pen, w / doc.pen.width)
+	return ink.Pen{nib = .Round, width = w}
+}
+
+@(private)
+pen_trace :: proc(doc: ^Doc, s: ^Shape) {
+	samples := collections.array_slice(&s.samples)
+	o := ink.outline(doc.arena, samples, pen_of(doc, s))
+	s.polygon = ink.polygon(doc.arena, o)
+	s.triangles = ink.triangles(doc.arena, o)
+	r := shape_box(doc, s)
+	s.a = r.min
+	s.b = r.max
+}
+
+@(private)
+shape_refresh :: proc(doc: ^Doc, s: ^Shape) {
+	if s.kind == .Text {
+		sz := text_size_of(doc, s)
+		s.b = v_add(s.a, sz)
+	} else if s.kind == .Pen {
+		pen_trace(doc, s)
+	} else if s.kind == .Arrow {
+		arrow_trace(s)
+	}
+}
+
+@(private)
+shape_translate :: proc "contextless" (s: ^Shape, d: Vec) {
+	s.a = v_add(s.a, d)
+	s.b = v_add(s.b, d)
+	samples := da_slice(&s.samples)
+	for i in 0 ..< len(samples) {
+		samples[i].at[0] += d.x
+		samples[i].at[1] += d.y
+	}
+	pts := da_slice(&s.points)
+	for i in 0 ..< len(pts) do pts[i] = v_add(pts[i], d)
+	crv := da_slice(&s.curve)
+	for i in 0 ..< len(crv) do crv[i] = v_add(crv[i], d)
+	for i in 0 ..< len(s.polygon) {
+		s.polygon[i][0] += d.x
+		s.polygon[i][1] += d.y
+	}
+	for i in 0 ..< len(s.triangles) {
+		for k in 0 ..< 3 {
+			s.triangles[i][k][0] += d.x
+			s.triangles[i][k][1] += d.y
+		}
+	}
+}
+
+@(private)
+shape_resize :: proc "contextless" (s: ^Shape, handle: Handle, a: Vec, b: Vec, d: Vec, shift: bool) {
+	if handle == .Bend {
+		s.bend = bend_of(s.a, s.b, v_add(a, d))
+		if shift do s.bend.x = 0.0
+		return
+	}
+	if handle == .Start || handle == .End {
+		s.a = a
+		s.b = b
+		if handle == .Start {
+			target := v_add(a, d)
+			s.a = snap_45(b, target) if shift else target
+		} else {
+			target := v_add(b, d)
+			s.b = snap_45(a, target) if shift else target
+		}
+		return
+	}
+	r := box_of(a, b)
+	switch handle {
+	case .Top_Left:     r.min = v_add(r.min, d)
+	case .Top:          r.min.y += d.y
+	case .Top_Right:    r.min.y += d.y; r.max.x += d.x
+	case .Right:        r.max.x += d.x
+	case .Bottom_Right: r.max = v_add(r.max, d)
+	case .Bottom:       r.max.y += d.y
+	case .Bottom_Left:  r.max.y += d.y; r.min.x += d.x
+	case .Left:         r.min.x += d.x
+	case .None, .Start, .End, .Scale, .Bend:
+	}
+	s.a = r.min
+	s.b = r.max
+}
+
+@(private)
+shape_scale :: proc(doc: ^Doc, s: ^Shape, was: ^Shape, d: Vec) {
+	box := shape_box(doc, was)
+	anchor := box.min if (was.kind == .Pen || was.kind == .Arrow) else was.a
+	diag := v_sub(box.max, anchor)
+	l2 := v_dot(diag, diag)
+	if l2 <= 0.0 do return
+	q := v_sub(v_add(box.max, d), anchor)
+	f := v_dot(q, diag) / l2
+	if s.kind == .Text {
+		s.style.text_size = clamp_f32(was.style.text_size * f, TEXT_SIZE_MIN, TEXT_SIZE_MAX)
+		shape_refresh(doc, s)
+	} else if s.kind == .Pen {
+		f = math.maximum(f, SCALE_MIN)
+		ws := collections.array_slice(&was.samples)
+		ss := collections.array_slice(&s.samples)
+		for i in 0 ..< len(ws) {
+			if i < len(ss) {
+				ss[i].at[0] = anchor.x + (ws[i].at[0] - anchor.x) * f
+				ss[i].at[1] = anchor.y + (ws[i].at[1] - anchor.y) * f
+			}
+		}
+		pen_trace(doc, s)
+	} else if s.kind == .Arrow {
+		f = math.maximum(f, SCALE_MIN)
+		wp := collections.array_slice(&was.points)
+		sp := collections.array_slice(&s.points)
+		for i in 0 ..< len(wp) {
+			if i < len(sp) do sp[i] = v_add(anchor, v_scale(v_sub(wp[i], anchor), f))
+		}
+		s.a = v_add(anchor, v_scale(v_sub(was.a, anchor), f))
+		s.b = v_add(anchor, v_scale(v_sub(was.b, anchor), f))
+		arrow_trace(s)
+	}
+}
+
+// ============================================================================
+// Selection
+// ============================================================================
+
+@(private)
+picks_update :: proc "contextless" (doc: ^Doc) {
+	doc.picked_count = 0
+	doc.picked_kinds = Kind_Set{}
+	last := -1
+	shapes := da_slice(&doc.shapes)
+	for i in 0 ..< len(shapes) {
+		if !shapes[i].picked do continue
+		doc.picked_count += 1
+		doc.picked_kinds += Kind_Set{shapes[i].kind}
+		last = i
+	}
+	if doc.selected < 0 || doc.selected >= len(shapes) || !shapes[doc.selected].picked {
+		doc.selected = last
+	}
+}
+
+@(private)
+select_only :: proc "contextless" (doc: ^Doc, idx: int) {
+	shapes := da_slice(&doc.shapes)
+	for i in 0 ..< len(shapes) do shapes[i].picked = false
+	doc.selected = -1
+	if idx >= 0 && idx < len(shapes) {
+		shapes[idx].picked = true
+		doc.selected = idx
+	}
+	picks_update(doc)
+}
+
+idle :: proc "contextless" (m: ^Model) -> bool {
+	return m.mode.kind == .Idle
+}
+
+select :: proc "contextless" (m: ^Model, idx: int) {
+	if !idle(m) do return
+	select_only(&m.doc, idx)
+	m.changes += 1
+}
+
+selection_count :: proc "contextless" (m: ^Model) -> int {
+	return m.doc.picked_count
+}
+
+has_selection :: proc "contextless" (m: ^Model) -> bool {
+	return m.doc.selected >= 0 && m.doc.selected < m.doc.shapes.count
+}
+
+selected_shape :: proc "contextless" (m: ^Model) -> ^Shape {
+	if !has_selection(m) do return nil
+	shapes := da_slice(&m.doc.shapes)
+	return &shapes[m.doc.selected]
+}
+
+deselect :: proc "contextless" (m: ^Model) -> bool {
+	if !idle(m) || m.doc.selected < 0 do return false
+	select_only(&m.doc, -1)
+	m.changes += 1
+	return true
+}
+
+select_all :: proc "contextless" (m: ^Model) -> bool {
+	if !idle(m) || m.doc.shapes.count == 0 do return false
+	shapes := da_slice(&m.doc.shapes)
+	for i in 0 ..< len(shapes) do shapes[i].picked = true
+	picks_update(&m.doc)
+	m.changes += 1
+	return true
+}
+
+// ============================================================================
+// Undo / Redo Snapshots
+// ============================================================================
+
+@(private)
+snapshot_take :: proc(doc: ^Doc) -> Snapshot {
+	shapes := collections.array_slice(&doc.shapes)
+	out := Snapshot{crop = doc.crop, has_crop = doc.has_crop}
+	if len(shapes) > 0 {
+		arr, ok := memory.arena_allocate_slice(doc.arena, Shape, len(shapes))
+		if ok {
+			for i in 0 ..< len(shapes) do arr[i] = shape_clone(doc.arena, shapes[i])
+			out.shapes = arr
+		}
+	}
+	return out
+}
+
+@(private)
+snapshot_restore :: proc(doc: ^Doc, snap: Snapshot) {
+	collections.array_clear(&doc.shapes)
+	for i in 0 ..< len(snap.shapes) {
+		cloned := shape_clone(doc.arena, snap.shapes[i])
+		if cloned.kind == .Arrow do arrow_trace(&cloned)
+		_ = collections.array_append(&doc.shapes, cloned)
+	}
+	doc.crop = snap.crop
+	doc.has_crop = snap.has_crop
+	select_only(doc, -1)
+}
+
+@(private)
+history_push :: proc "contextless" (doc: ^Doc, snap: Snapshot) {
+	if doc.undo_len >= MAX_HISTORY {
+		for i in 1 ..< MAX_HISTORY do doc.undo_stack[i - 1] = doc.undo_stack[i]
+		doc.undo_len = MAX_HISTORY - 1
+	}
+	doc.undo_stack[doc.undo_len] = snap
+	doc.undo_len += 1
+	doc.redo_len = 0
+}
+
+@(private)
+change_begin :: proc(doc: ^Doc) {
+	doc.pending = snapshot_take(doc)
+	doc.has_pending = true
+}
+
+@(private)
+change_end :: proc "contextless" (doc: ^Doc) {
+	picks_update(doc)
+	if !doc.has_pending do return
+	doc.has_pending = false
+	p := doc.pending
+	doc.pending = Snapshot{}
+	cur := da_slice(&doc.shapes)
+	if shapes_equal(p.shapes, cur) && box_eq(p.crop, doc.crop) && p.has_crop == doc.has_crop {
+		return
+	}
+	history_push(doc, p)
+	doc.edits += 1
+}
+
+changed :: proc "contextless" (m: ^Model) -> bool {
+	return m.doc.undo_len > 0
+}
+
+can_undo :: proc "contextless" (m: ^Model) -> bool {
+	return m.doc.undo_len > 0 && idle(m)
+}
+
+can_redo :: proc "contextless" (m: ^Model) -> bool {
+	return m.doc.redo_len > 0 && idle(m)
+}
+
+undo :: proc(m: ^Model) -> bool {
+	if !can_undo(m) do return false
+	cur := snapshot_take(&m.doc)
+	if m.doc.redo_len < MAX_HISTORY {
+		m.doc.redo_stack[m.doc.redo_len] = cur
+		m.doc.redo_len += 1
+	}
+	m.doc.undo_len -= 1
+	back := m.doc.undo_stack[m.doc.undo_len]
+	snapshot_restore(&m.doc, back)
+	m.doc.edits += 1
+	m.changes += 1
+	return true
+}
+
+redo :: proc(m: ^Model) -> bool {
+	if !can_redo(m) do return false
+	cur := snapshot_take(&m.doc)
+	if m.doc.undo_len < MAX_HISTORY {
+		m.doc.undo_stack[m.doc.undo_len] = cur
+		m.doc.undo_len += 1
+	}
+	m.doc.redo_len -= 1
+	again := m.doc.redo_stack[m.doc.redo_len]
+	snapshot_restore(&m.doc, again)
+	m.doc.edits += 1
+	m.changes += 1
+	return true
+}
+
+// ============================================================================
+// Document Operations
+// ============================================================================
+
+@(private)
+remove_shape_at :: proc "contextless" (doc: ^Doc, idx: int) {
+	shapes := da_slice(&doc.shapes)
+	if idx < 0 || idx >= len(shapes) do return
+	for j := idx + 1; j < len(shapes); j += 1 {
+		shapes[j - 1] = shapes[j]
+	}
+	doc.shapes.count -= 1
+}
+
+add :: proc(m: ^Model, s: Shape) -> int {
+	change_begin(&m.doc)
+	cloned := shape_clone(m.doc.arena, s)
+	_ = collections.array_append(&m.doc.shapes, cloned)
+	idx := m.doc.shapes.count - 1
+	shapes := collections.array_slice(&m.doc.shapes)
+	shape_refresh(&m.doc, &shapes[idx])
+	select_only(&m.doc, idx)
+	change_end(&m.doc)
+	m.changes += 1
+	return idx
+}
+
+delete_selection :: proc(m: ^Model) -> bool {
+	if !idle(m) || !has_selection(m) do return false
+	change_begin(&m.doc)
+	for i := m.doc.shapes.count - 1; i >= 0; i -= 1 {
+		shapes := collections.array_slice(&m.doc.shapes)
+		if !shapes[i].picked do continue
+		remove_shape_at(&m.doc, i)
+	}
+	m.doc.selected = -1
+	change_end(&m.doc)
+	m.changes += 1
+	return true
+}
+
+delete_all :: proc(m: ^Model) -> bool {
+	if !idle(m) || m.doc.shapes.count == 0 do return false
+	change_begin(&m.doc)
+	collections.array_clear(&m.doc.shapes)
+	m.doc.selected = -1
+	change_end(&m.doc)
+	m.changes += 1
+	return true
+}
+
+@(private)
+order_plan :: proc(m: ^Model, o: Order) -> (plan: []int, did_change: bool) {
+	if !idle(m) || !has_selection(m) do return nil, false
+	shapes := collections.array_slice(&m.doc.shapes)
+	n := len(shapes)
+	arr, ok := memory.arena_allocate_slice(m.doc.arena, int, n)
+	if !ok do return nil, false
+	switch o {
+	case .Front, .Back:
+		j := 0
+		for pass in 0 ..< 2 {
+			want := (pass == 0) == (o == .Back)
+			for i in 0 ..< n {
+				if shapes[i].picked == want {
+					arr[j] = i
+					j += 1
+				}
+			}
+		}
+	case .Forward:
+		for i in 0 ..< n do arr[i] = i
+		for i := n - 2; i >= 0; i -= 1 {
+			if shapes[arr[i]].picked && !shapes[arr[i + 1]].picked {
+				tmp := arr[i]
+				arr[i] = arr[i + 1]
+				arr[i + 1] = tmp
+			}
+		}
+	case .Backward:
+		for i in 0 ..< n do arr[i] = i
+		for i in 1 ..< n {
+			if shapes[arr[i]].picked && !shapes[arr[i - 1]].picked {
+				tmp := arr[i]
+				arr[i] = arr[i - 1]
+				arr[i - 1] = tmp
+			}
+		}
+	}
+	for i in 0 ..< n {
+		if arr[i] != i do did_change = true
+	}
+	return arr, did_change
+}
+
+can_order :: proc(m: ^Model, o: Order) -> bool {
+	_, ok := order_plan(m, o)
+	return ok
+}
+
+order :: proc(m: ^Model, o: Order) -> bool {
+	plan, ok := order_plan(m, o)
+	if !ok do return false
+	change_begin(&m.doc)
+	shapes := collections.array_slice(&m.doc.shapes)
+	n := len(shapes)
+	was, ok_w := memory.arena_allocate_slice(m.doc.arena, Shape, n)
+	if !ok_w do return false
+	for i in 0 ..< n do was[i] = shapes[i]
+	shown := m.doc.selected
+	for i in 0 ..< n {
+		v := plan[i]
+		shapes[i] = was[v]
+		if v == shown do m.doc.selected = i
+	}
+	change_end(&m.doc)
+	m.changes += 1
+	return true
+}
+
+duplicate :: proc(m: ^Model) -> bool {
+	if !idle(m) || !has_selection(m) do return false
+	doc := &m.doc
+	change_begin(doc)
+	n := doc.shapes.count
+	shown := -1
+	shift := Vec{x = DUPLICATE_PX * doc.scale, y = DUPLICATE_PX * doc.scale}
+	for i in 0 ..< n {
+		shapes := collections.array_slice(&doc.shapes)
+		if !shapes[i].picked do continue
+		c := shape_clone(doc.arena, shapes[i])
+		shape_translate(&c, shift)
+		if c.kind == .Arrow do arrow_trace(&c)
+		shapes[i].picked = false
+		if i == doc.selected do shown = doc.shapes.count
+		_ = collections.array_append(&doc.shapes, c)
+	}
+	doc.selected = shown
+	change_end(doc)
+	m.changes += 1
+	return true
+}
+
+nudge :: proc(m: ^Model, d: Vec) -> bool {
+	if !idle(m) || !has_selection(m) do return false
+	change_begin(&m.doc)
+	shapes := collections.array_slice(&m.doc.shapes)
+	for i in 0 ..< len(shapes) {
+		if shapes[i].picked do shape_translate(&shapes[i], d)
+	}
+	change_end(&m.doc)
+	m.changes += 1
+	return true
+}
+
+tool_set :: proc "contextless" (m: ^Model, t: Tool) {
+	m.tool = t
+	if t != .Select && idle(m) do select_only(&m.doc, -1)
+	m.changes += 1
+}
+
+tool_kind :: proc "contextless" (t: Tool) -> (k: Kind, ok: bool) {
+	switch t {
+	case .Select, .Crop: return .Rectangle, false
+	case .Rectangle:     return .Rectangle, true
+	case .Ellipse:       return .Ellipse, true
+	case .Arrow:         return .Arrow, true
+	case .Line:          return .Line, true
+	case .Pen:           return .Pen, true
+	case .Highlighter:   return .Highlighter, true
+	case .Text:          return .Text, true
+	case .Pixelate:      return .Pixelate, true
+	case .Blur:          return .Blur, true
+	}
+	return .Rectangle, false
+}
+
+kind_tool :: proc "contextless" (k: Kind) -> Tool {
+	switch k {
+	case .Rectangle:   return .Rectangle
+	case .Ellipse:     return .Ellipse
+	case .Arrow:       return .Arrow
+	case .Line:        return .Line
+	case .Pen:         return .Pen
+	case .Highlighter: return .Highlighter
+	case .Text:        return .Text
+	case .Pixelate:    return .Pixelate
+	case .Blur:        return .Blur
+	}
+	return .Select
+}
+
+style_shown :: proc "contextless" (m: ^Model) -> (style: Style, props: Props) {
+	if s := selected_shape(m); s != nil {
+		props = kind_props(s.kind)
+		if m.doc.picked_count > 1 {
+			for i in 0 ..< KIND_COUNT {
+				k := Kind(i)
+				if k in m.doc.picked_kinds {
+					props &= kind_props(k)
+				}
+			}
+		}
+		style = s.style
+		props -= Props{.Path}
+		if m.tool == .Arrow {
+			props += Props{.Path}
+			style.path = m.styles[int(Tool.Arrow)].path
+		}
+		return style, props
+	}
+	if k, ok := tool_kind(m.tool); ok {
+		return m.styles[int(m.tool)], kind_props(k)
+	}
+	return STYLE_DEFAULT, Props{}
+}
+
+@(private)
+style_merge :: proc "contextless" (to: Style, was: Style, now: Style) -> Style {
+	out := to
+	if was.color != now.color             do out.color = now.color
+	if was.fill_color != now.fill_color   do out.fill_color = now.fill_color
+	if was.width != now.width             do out.width = now.width
+	if was.text_size != now.text_size     do out.text_size = now.text_size
+	if was.text_look != now.text_look     do out.text_look = now.text_look
+	if was.bold != now.bold               do out.bold = now.bold
+	if was.dash != now.dash               do out.dash = now.dash
+	if was.radius != now.radius           do out.radius = now.radius
+	if was.heads != now.heads             do out.heads = now.heads
+	if was.pixel_size != now.pixel_size   do out.pixel_size = now.pixel_size
+	if was.blur_radius != now.blur_radius do out.blur_radius = now.blur_radius
+	return out
+}
+
+@(private)
+detect_run_field :: proc "contextless" (a: Style, b: Style) -> Run_Field {
+	x := a
+	field := Run_Field.None
+	if x.color != b.color {
+		field = .Color
+		x.color = b.color
+	}
+	if x.fill_color != b.fill_color {
+		if field != .None do return .None
+		field = .Fill_Color
+		x.fill_color = b.fill_color
+	}
+	if x.width != b.width {
+		if field != .None do return .None
+		field = .Width
+		x.width = b.width
+	}
+	if x.radius != b.radius {
+		if field != .None do return .None
+		field = .Radius
+		x.radius = b.radius
+	}
+	return field if style_equal(x, b) else .None
+}
+
+style_set :: proc(m: ^Model, style_in: Style) -> bool {
+	if !idle(m) do return false
+	if s := selected_shape(m); s != nil {
+		st := style_in
+		path_changed := m.tool == .Arrow && st.path != m.styles[int(Tool.Arrow)].path
+		if path_changed {
+			m.styles[int(Tool.Arrow)].path = st.path
+			m.changes += 1
+		}
+		st.path = s.style.path
+		if style_equal(s.style, st) do return path_changed
+		was := s.style
+		field := detect_run_field(was, st)
+		run := field != .None && m.run_field == field && m.run_shape == m.doc.selected + 1 &&
+			m.run_undo == m.doc.undo_len && m.doc.redo_len == 0
+		if !run do change_begin(&m.doc)
+		shapes := collections.array_slice(&m.doc.shapes)
+		for i in 0 ..< len(shapes) {
+			if !shapes[i].picked do continue
+			shapes[i].style = style_merge(shapes[i].style, was, st)
+			shape_refresh(&m.doc, &shapes[i])
+		}
+		if run {
+			m.doc.edits += 1
+		} else {
+			change_end(&m.doc)
+		}
+		m.run_field = field
+		m.run_shape = (m.doc.selected + 1) if field != .None else 0
+		m.run_undo = m.doc.undo_len
+		kt := int(kind_tool(shapes[m.doc.selected].kind))
+		m.styles[kt] = style_merge(m.styles[kt], was, st)
+		m.changes += 1
+		return true
+	}
+	if _, ok := tool_kind(m.tool); !ok do return false
+	if style_equal(m.styles[int(m.tool)], style_in) do return false
+	m.styles[int(m.tool)] = style_in
+	m.changes += 1
+	return true
+}
+
+crop_clear :: proc(m: ^Model) -> bool {
+	if !idle(m) || !m.doc.has_crop do return false
+	change_begin(&m.doc)
+	m.doc.has_crop = false
+	m.doc.crop = Box{}
+	change_end(&m.doc)
+	m.changes += 1
+	return true
+}
+
+crop_set :: proc(m: ^Model, box: Box) -> bool {
+	if !idle(m) do return false
+	r := Box{min = picture_clamp(&m.doc, box.min), max = picture_clamp(&m.doc, box.max)}
+	sz := box_size(r)
+	if sz.x < 1.0 || sz.y < 1.0 || (v_eq(r.min, Vec{}) && v_eq(r.max, m.doc.size)) do return false
+	if m.doc.has_crop && box_eq(m.doc.crop, r) do return false
+	change_begin(&m.doc)
+	m.doc.crop = r
+	m.doc.has_crop = true
+	change_end(&m.doc)
+	m.changes += 1
+	return true
+}
+
+selecting_shown :: proc "contextless" (m: ^Model) -> (box: Box, ok: bool) {
+	if m.mode.kind != .Selecting do return Box{}, false
+	return box_of(m.mode.start, m.mode.at), true
+}
+
+typing_index :: proc "contextless" (m: ^Model) -> (idx: int, ok: bool) {
+	if m.mode.kind != .Typing do return -1, false
+	return m.mode.index, true
+}
+
+// ============================================================================
+// Interaction State Machine
+// ============================================================================
+
+step :: proc(m: ^Model, e: Event) -> bool {
+	done := step_mode(m, e)
+	if done do m.changes += 1
+	return done
+}
+
+@(private)
+picked_translate :: proc "contextless" (doc: ^Doc, d: Vec) {
+	shapes := da_slice(&doc.shapes)
+	for i in 0 ..< len(shapes) {
+		if shapes[i].picked do shape_translate(&shapes[i], d)
+	}
+}
+
+@(private)
+zoom_pow :: proc "contextless" (base_v: f32, exp_v: f32) -> f32 {
+	if exp_v == 0.0 do return 1.0
+	neg := exp_v < 0.0
+	ae := -exp_v if neg else exp_v
+	whole := int(ae)
+	frac := ae - f32(whole)
+	res := f32(1.0)
+	for _ in 0 ..< whole do res *= base_v
+	if frac > 0.0 {
+		// Linear interpolation across one zoom step for fractional wheel notches
+		res *= 1.0 + (base_v - 1.0) * frac
+	}
+	return (1.0 / res) if neg else res
+}
+
+@(private)
+wheel :: proc "contextless" (m: ^Model, e: Event) -> bool {
+	if e.zoom {
+		if e.delta.y == 0.0 do return false
+		factor := zoom_pow(ZOOM_STEP, -e.delta.y)
+		view_zoom(m, factor, e.at)
+		return true
+	}
+	d := Vec{x = e.delta.y, y = e.delta.x} if e.sideways else e.delta
+	m.view.offset.x -= d.x * WHEEL_PAN_PX
+	m.view.offset.y -= d.y * WHEEL_PAN_PX
+	m.view.fit = false
+	return true
+}
+
+@(private)
+typing_start :: proc(m: ^Model, idx: int, fresh: bool) {
+	if !fresh do change_begin(&m.doc)
+	select_only(&m.doc, idx)
+	shapes := collections.array_slice(&m.doc.shapes)
+	m.mode = Mode{
+		kind   = .Typing,
+		index  = idx,
+		before = clone_str(m.doc.arena, shapes[idx].text),
+		fresh  = fresh,
+	}
+	m.typing += 1
+}
+
+@(private)
+is_all_whitespace :: proc "contextless" (s: string) -> bool {
+	b := transmute([]u8)s
+	for i in 0 ..< len(b) {
+		c := b[i]
+		if c != ' ' && c != '\t' && c != '\r' && c != '\n' do return false
+	}
+	return true
+}
+
+@(private)
+typing_end :: proc(m: ^Model, keep: bool) {
+	doc := &m.doc
+	idx := m.mode.index
+	shapes := collections.array_slice(&doc.shapes)
+	if idx >= 0 && idx < len(shapes) {
+		sh := &shapes[idx]
+		if !keep {
+			sh.text = clone_str(doc.arena, m.mode.before)
+			shape_refresh(doc, sh)
+		}
+		if is_all_whitespace(sh.text) {
+			remove_shape_at(doc, idx)
+			select_only(doc, -1)
+		} else {
+			select_only(doc, idx)
+		}
+	}
+	change_end(doc)
+	m.mode = Mode{kind = .Idle}
+}
+
+@(private)
+drawing_follow :: proc(m: ^Model, idx: int, p: Vec, shift: bool, time: f64, pressure: f32, tilt: [2]f32) {
+	shapes := collections.array_slice(&m.doc.shapes)
+	sh := &shapes[idx]
+	switch sh.kind {
+	case .Rectangle, .Ellipse, .Highlighter, .Pixelate, .Blur:
+		sh.b = square(sh.a, p) if shift else p
+	case .Arrow:
+		if sh.points.count > 0 {
+			pts := collections.array_slice(&sh.points)
+			if v_len(v_sub(p, pts[len(pts) - 1])) * m.view.zoom < 1.0 do return
+			_ = collections.array_append(&sh.points, p)
+			sh.b = p
+			if sh.points.count == 2 {
+				collections.array_clear(&sh.curve)
+				pts2 := collections.array_slice(&sh.points)
+				_ = collections.array_append(&sh.curve, pts2[0])
+			}
+			_ = collections.array_append(&sh.curve, p)
+			return
+		}
+		sh.b = snap_45(sh.a, p) if shift else p
+		arrow_trace(sh)
+	case .Line:
+		sh.b = snap_45(sh.a, p) if shift else p
+	case .Pen:
+		samples := collections.array_slice(&sh.samples)
+		last := Vec{x = samples[len(samples) - 1].at[0], y = samples[len(samples) - 1].at[1]}
+		if v_len(v_sub(p, last)) * m.view.zoom < 1.0 do return
+		_ = collections.array_append(&sh.samples, ink.Sample{
+			at       = [2]f32{p.x, p.y},
+			time     = time,
+			pressure = pressure,
+			tilt     = tilt,
+		})
+		pen_trace(&m.doc, sh)
+	case .Text:
+	}
+}
+
+@(private)
+resizing_follow :: proc(m: ^Model, p: Vec, shift: bool) {
+	doc := &m.doc
+	d := v_sub(p, m.mode.start)
+	if m.mode.index < 0 {
+		box: Shape
+		shape_resize(&box, m.mode.handle, m.mode.a, m.mode.b, d, false)
+		doc.crop = box_of(picture_clamp(doc, box.a), picture_clamp(doc, box.b))
+		doc.has_crop = true
+		return
+	}
+	shapes := collections.array_slice(&doc.shapes)
+	sh := &shapes[m.mode.index]
+	if m.mode.handle == .Scale {
+		if !doc.has_pending || m.mode.index >= len(doc.pending.shapes) do return
+		shape_scale(doc, sh, &doc.pending.shapes[m.mode.index], d)
+		return
+	}
+	shape_resize(sh, m.mode.handle, m.mode.a, m.mode.b, d, shift)
+	if sh.kind == .Arrow do arrow_trace(sh)
+}
+
+@(private)
+cropping_follow :: proc "contextless" (m: ^Model, start: Vec, p: Vec, shift: bool) {
+	q := picture_clamp(&m.doc, square(start, p) if shift else p)
+	m.doc.crop = box_of(start, q)
+	m.doc.has_crop = true
+}
+
+@(private)
+idle_press :: proc(m: ^Model, e: Event) -> bool {
+	doc := &m.doc
+	if e.button == .Middle || (e.button == .Left && e.pan) {
+		m.mode = Mode{kind = .Panning, last = e.at}
+		m.view.fit = false
+		return true
+	}
+	p := to_picture(m.view, e.at)
+	z := m.view.zoom if m.view.zoom > 0.0 else f32(1.0)
+	tolerance := HIT_PX / z
+	if e.button == .Right {
+		h := hit(doc, p, tolerance)
+		if h < 0 do return false
+		shapes := collections.array_slice(&doc.shapes)
+		if shapes[h].picked {
+			doc.selected = h
+		} else {
+			select_only(doc, h)
+		}
+		return true
+	}
+	if m.tool == .Crop {
+		if h := crop_handle_hit(doc, p, HANDLE_PX / z); h != .None {
+			change_begin(doc)
+			m.mode = Mode{
+				kind   = .Resizing,
+				index  = -1,
+				handle = h,
+				start  = p,
+				a      = doc.crop.min,
+				b      = doc.crop.max,
+			}
+			return true
+		}
+		change_begin(doc)
+		start := picture_clamp(doc, p)
+		m.mode = Mode{kind = .Cropping, start = start}
+		doc.crop = Box{min = start, max = start}
+		doc.has_crop = true
+		return true
+	}
+	if h := handle_hit(doc, p, HANDLE_PX / z); h != .None {
+		shapes := collections.array_slice(&doc.shapes)
+		sh := &shapes[doc.selected]
+		change_begin(doc)
+		if h == .Bend {
+			if e.double {
+				sh.bend = Vec{}
+				arrow_trace(sh)
+				change_end(doc)
+				return true
+			}
+			at, _ := handles(doc, sh)
+			m.mode = Mode{kind = .Resizing, index = doc.selected, handle = h, start = p, a = at[int(Handle.Bend)]}
+			return true
+		}
+		m.mode = Mode{kind = .Resizing, index = doc.selected, handle = h, start = p, a = sh.a, b = sh.b}
+		return true
+	}
+	h := hit(doc, p, tolerance)
+	shapes := collections.array_slice(&doc.shapes)
+	if h >= 0 && !e.shift && shapes[h].kind == .Text && (e.double || m.tool == .Text) {
+		typing_start(m, h, false)
+		return true
+	}
+	if m.tool == .Select && e.shift {
+		if h >= 0 {
+			shapes[h].picked = !shapes[h].picked
+			if shapes[h].picked do doc.selected = h
+			picks_update(doc)
+			return true
+		}
+		m.mode = Mode{kind = .Selecting, start = p, at = p, add = true}
+		return true
+	}
+	if h >= 0 && (m.tool == .Select || shapes[h].picked) {
+		if shapes[h].picked {
+			doc.selected = h
+		} else {
+			select_only(doc, h)
+		}
+		change_begin(doc)
+		m.mode = Mode{kind = .Moving, last = p}
+		return true
+	}
+	kind, draws := tool_kind(m.tool)
+	if !draws {
+		select_only(doc, -1)
+		m.mode = Mode{kind = .Selecting, start = p, at = p}
+		return true
+	}
+	change_begin(doc)
+	sh := Shape{
+		kind    = kind,
+		a       = p,
+		b       = p,
+		style   = m.styles[int(m.tool)],
+		points  = collections.array_make(doc.arena, Vec),
+		curve   = collections.array_make(doc.arena, Vec),
+		samples = collections.array_make(doc.arena, ink.Sample),
+	}
+	if kind == .Pen {
+		_ = collections.array_append(&sh.samples, ink.Sample{
+			at       = [2]f32{p.x, p.y},
+			time     = e.time,
+			pressure = e.pressure,
+			tilt     = e.tilt,
+		})
+	}
+	if kind == .Arrow && sh.style.path == .Freehand {
+		_ = collections.array_append(&sh.points, p)
+	}
+	_ = collections.array_append(&doc.shapes, sh)
+	idx := doc.shapes.count - 1
+	select_only(doc, idx)
+	shapes2 := collections.array_slice(&doc.shapes)
+	if kind == .Arrow do arrow_trace(&shapes2[idx])
+	if kind == .Text {
+		shape_refresh(doc, &shapes2[idx])
+		typing_start(m, idx, true)
+		return true
+	}
+	if kind == .Pen do pen_trace(doc, &shapes2[idx])
+	m.mode = Mode{kind = .Drawing, index = idx}
+	return true
+}
+
+@(private)
+step_mode :: proc(m: ^Model, e: Event) -> bool {
+	doc := &m.doc
+	switch m.mode.kind {
+	case .Idle:
+		if e.kind == .Press do return idle_press(m, e)
+		if e.kind == .Wheel do return wheel(m, e)
+	case .Drawing:
+		if e.kind == .Move {
+			drawing_follow(m, m.mode.index, to_picture(m.view, e.at), e.shift, e.time, e.pressure, e.tilt)
+			return true
+		}
+		if e.kind == .Release {
+			if e.button != .Left do return false
+			shapes := collections.array_slice(&doc.shapes)
+			sh := &shapes[m.mode.index]
+			if sh.kind != .Pen {
+				drawing_follow(m, m.mode.index, to_picture(m.view, e.at), e.shift, 0.0, 0.0, [2]f32{0.0, 0.0})
+			}
+			r := shape_box(doc, sh)
+			small := math.maximum(r.max.x - r.min.x, r.max.y - r.min.y) * m.view.zoom < SMALL_PX
+			if small && sh.kind != .Pen {
+				remove_shape_at(doc, m.mode.index)
+				select_only(doc, -1)
+				change_end(doc)
+				m.mode = Mode{kind = .Idle}
+				return true
+			}
+			if sh.kind == .Pen do pen_trace(doc, sh)
+			if freehand(sh) {
+				z := m.view.zoom if m.view.zoom > 0.0 else f32(1.0)
+				kept := simplify(doc.arena, collections.array_slice(&sh.points), SIMPLIFY_PX / z)
+				sh.points = kept
+				arrow_trace(sh)
+			}
+			change_end(doc)
+			m.mode = Mode{kind = .Idle}
+			return true
+		}
+	case .Moving:
+		if e.kind == .Move {
+			p := to_picture(m.view, e.at)
+			picked_translate(doc, v_sub(p, m.mode.last))
+			m.mode.last = p
+			return true
+		}
+		if e.kind == .Release {
+			if e.button != .Left do return false
+			p := to_picture(m.view, e.at)
+			picked_translate(doc, v_sub(p, m.mode.last))
+			change_end(doc)
+			m.mode = Mode{kind = .Idle}
+			return true
+		}
+	case .Resizing:
+		if e.kind == .Move {
+			resizing_follow(m, to_picture(m.view, e.at), e.shift)
+			return true
+		}
+		if e.kind == .Release {
+			if e.button != .Left do return false
+			resizing_follow(m, to_picture(m.view, e.at), e.shift)
+			if m.mode.index < 0 {
+				r := box_size(doc.crop)
+				if r.x < 1.0 || r.y < 1.0 {
+					doc.has_crop = false
+					doc.crop = Box{}
+				}
+			}
+			change_end(doc)
+			m.mode = Mode{kind = .Idle}
+			return true
+		}
+	case .Panning:
+		if e.kind == .Move {
+			m.view.offset = v_add(m.view.offset, v_sub(e.at, m.mode.last))
+			m.mode.last = e.at
+			return true
+		}
+		if e.kind == .Release {
+			m.view.offset = v_add(m.view.offset, v_sub(e.at, m.mode.last))
+			m.mode = Mode{kind = .Idle}
+			return true
+		}
+	case .Cropping:
+		if e.kind == .Move {
+			cropping_follow(m, m.mode.start, to_picture(m.view, e.at), e.shift)
+			return true
+		}
+		if e.kind == .Release {
+			if e.button != .Left do return false
+			cropping_follow(m, m.mode.start, to_picture(m.view, e.at), e.shift)
+			r := v_scale(box_size(doc.crop), m.view.zoom)
+			if r.x < SMALL_PX || r.y < SMALL_PX {
+				doc.has_crop = false
+				doc.crop = Box{}
+			}
+			change_end(doc)
+			m.mode = Mode{kind = .Idle}
+			return true
+		}
+	case .Selecting:
+		if e.kind == .Move {
+			m.mode.at = to_picture(m.view, e.at)
+			return true
+		}
+		if e.kind == .Release {
+			if e.button != .Left do return false
+			m.mode.at = to_picture(m.view, e.at)
+			box := box_of(m.mode.start, m.mode.at)
+			sz := v_scale(box_size(box), m.view.zoom)
+			if math.maximum(sz.x, sz.y) >= SMALL_PX {
+				shapes := collections.array_slice(&doc.shapes)
+				for i in 0 ..< len(shapes) {
+					if !box_touches(box, shape_box(doc, &shapes[i])) do continue
+					shapes[i].picked = true
+					doc.selected = i
+				}
+			}
+			picks_update(doc)
+			m.mode = Mode{kind = .Idle}
+			return true
+		}
+	case .Typing:
+		if e.kind == .Typed {
+			shapes := collections.array_slice(&doc.shapes)
+			sh := &shapes[m.mode.index]
+			if sh.text == e.text do return false
+			sh.text = clone_str(doc.arena, e.text)
+			shape_refresh(doc, sh)
+			return true
+		}
+		if e.kind == .Type_End {
+			typing_end(m, e.keep)
+			return true
+		}
+		if e.kind == .Press {
+			typing_end(m, true)
+			return true
+		}
+		if e.kind == .Wheel {
+			return wheel(m, e)
+		}
+	}
+	return false
+}

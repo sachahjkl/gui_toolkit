@@ -1,0 +1,538 @@
+module ocr
+
+// Portable OCR abstraction with reading-order layout reconstruction, locale ->
+// Tesseract language mapping, host Tesseract CLI TSV bridge, and a
+// deterministic offline test backend for headless CI.
+// Layer 2/3 module; zero mutable package globals.
+
+import "formula:collections"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+
+Block_Id :: distinct u32
+
+Engine :: enum u8 {
+	None          = 0,
+	Offline_Test  = 1,
+	Tesseract_Cli = 2,
+	Windows_Ocr   = 3,
+}
+
+Error :: enum u8 {
+	None        = 0,
+	No_Engine   = 1,
+	No_Language = 2,
+	Bad_Picture = 3,
+	Too_Large   = 4,
+	Failed      = 5,
+}
+
+Rect :: struct {
+	x:      int,
+	y:      int,
+	width:  int,
+	height: int,
+}
+
+Word :: struct {
+	text:       string,
+	rect:       Rect,
+	confidence: f32,
+}
+
+Line :: struct {
+	id:    Block_Id,
+	text:  string,
+	rect:  Rect,
+	words: []Word,
+}
+
+Result :: struct {
+	text:     string,
+	lines:    []Line,
+	engine:   Engine,
+	language: string,
+}
+
+// Optional deterministic recognizer callback for offline/test backends.
+Offline_Recognize_Proc :: #type proc(
+	arena:    ^memory.Arena,
+	prepared: Prepared,
+	user:     rawptr,
+) -> (lines: []Line, language: string, err: Error)
+
+Recognize_Options :: struct {
+	languages:        []string,
+	prefer_engine:    Engine,
+	max_side:         int,
+	offline_callback: Offline_Recognize_Proc,
+	offline_user:     rawptr,
+}
+
+error_text :: proc "contextless" (e: Error) -> string {
+	switch e {
+	case .None:        return "no error"
+	case .No_Engine:   return "no OCR engine available"
+	case .No_Language: return "no OCR language installed"
+	case .Bad_Picture: return "invalid image dimensions or stride"
+	case .Too_Large:   return "image exceeds maximum OCR dimension"
+	case .Failed:      return "text recognition failed"
+	}
+	return "unknown error"
+}
+
+@(private)
+clone_str :: proc(arena: ^memory.Arena, s: string) -> string {
+	if arena == nil || len(s) == 0 do return ""
+	buf, ok := memory.arena_allocate_bytes(arena, len(s), 1)
+	if !ok do return ""
+	_ = memory.bytes_copy(buf, transmute([]u8)s)
+	return transmute(string)buf
+}
+
+@(private)
+clamp_int :: proc "contextless" (v: int, lo: int, hi: int) -> int {
+	if v < lo do return lo
+	if v > hi do return hi
+	return v
+}
+
+unscale :: proc "contextless" (r: Rect, scale: int, width: int, height: int) -> Rect {
+	sc := scale if scale > 0 else 1
+	x0 := clamp_int(r.x / sc, 0, width)
+	y0 := clamp_int(r.y / sc, 0, height)
+	x1 := clamp_int((r.x + r.width + sc - 1) / sc, 0, width)
+	y1 := clamp_int((r.y + r.height + sc - 1) / sc, 0, height)
+	return Rect{x = x0, y = y0, width = x1 - x0, height = y1 - y0}
+}
+
+// ============================================================================
+// Reading Order Reconstruction
+// ============================================================================
+
+@(private)
+same_row :: proc "contextless" (top: int, bottom: int, r: Rect) -> bool {
+	b1 := r.y + r.height
+	hi := bottom if bottom < b1 else b1
+	lo := top if top > r.y else r.y
+	overlap := hi - lo
+	h0 := bottom - top
+	shorter := h0 if h0 < r.height else r.height
+	return overlap > 0 && 2 * overlap >= shorter
+}
+
+@(private)
+Ordered_Line :: struct {
+	line: Line,
+	row:  int,
+}
+
+// Sorts `lines` into visual reading order (rows top-to-bottom, cells left-to-right
+// separated by '\t', rows separated by '\n') and returns the joined text.
+reading_order :: proc(arena: ^memory.Arena, lines: []Line) -> string {
+	if len(lines) == 0 do return ""
+	// Stable insertion sort by top Y
+	for i in 1 ..< len(lines) {
+		key := lines[i]
+		j := i - 1
+		for j >= 0 && lines[j].rect.y > key.rect.y {
+			lines[j + 1] = lines[j]
+			j -= 1
+		}
+		lines[j + 1] = key
+	}
+
+	ordered, ok_o := memory.arena_allocate_slice(arena, Ordered_Line, len(lines))
+	if !ok_o do return ""
+	row := 0
+	top := lines[0].rect.y
+	bottom := lines[0].rect.y + lines[0].rect.height
+	ordered[0] = Ordered_Line{line = lines[0], row = 0}
+	for i in 1 ..< len(lines) {
+		l := lines[i]
+		if !same_row(top, bottom, l.rect) {
+			row += 1
+			top = l.rect.y
+			bottom = l.rect.y + l.rect.height
+		} else {
+			if l.rect.y < top do top = l.rect.y
+			if l.rect.y + l.rect.height > bottom do bottom = l.rect.y + l.rect.height
+		}
+		ordered[i] = Ordered_Line{line = l, row = row}
+	}
+
+	// Stable insertion sort by (row, rect.x)
+	for i in 1 ..< len(ordered) {
+		key := ordered[i]
+		j := i - 1
+		for j >= 0 && (ordered[j].row > key.row || (ordered[j].row == key.row && ordered[j].line.rect.x > key.line.rect.x)) {
+			ordered[j + 1] = ordered[j]
+			j -= 1
+		}
+		ordered[j + 1] = key
+	}
+
+	b := strings.builder_make(arena)
+	for i in 0 ..< len(ordered) {
+		lines[i] = ordered[i].line
+		if i > 0 {
+			sep := u8('\t') if ordered[i - 1].row == ordered[i].row else u8('\n')
+			_ = strings.builder_append_byte(&b, sep)
+		}
+		_ = strings.builder_append_string(&b, ordered[i].line.text)
+	}
+	return strings.builder_to_string(&b)
+}
+
+// ============================================================================
+// Locale -> Tesseract Language Mapping
+// ============================================================================
+
+@(private)
+ascii_contains_ci :: proc "contextless" (hay: string, needle: string) -> bool {
+	hb := transmute([]u8)hay
+	nb := transmute([]u8)needle
+	if len(nb) == 0 do return true
+	if len(nb) > len(hb) do return false
+	for i := 0; i <= len(hb) - len(nb); i += 1 {
+		ok := true
+		for j in 0 ..< len(nb) {
+			a := hb[i + j]
+			c := nb[j]
+			if a >= 'A' && a <= 'Z' do a += 32
+			if c >= 'A' && c <= 'Z' do c += 32
+			if a != c {
+				ok = false
+				break
+			}
+		}
+		if ok do return true
+	}
+	return false
+}
+
+tesseract_code :: proc "contextless" (locale: string) -> string {
+	b := transmute([]u8)locale
+	cut := len(b)
+	for i in 0 ..< len(b) {
+		if b[i] == '_' || b[i] == '.' || b[i] == '@' || b[i] == '-' {
+			cut = i
+			break
+		}
+	}
+	lang := transmute(string)b[:cut]
+	if lang == "zh" {
+		region := transmute(string)b[cut:]
+		if ascii_contains_ci(region, "tw") || ascii_contains_ci(region, "hk") || ascii_contains_ci(region, "hant") {
+			return "chi_tra"
+		}
+		return "chi_sim"
+	}
+	CODES := [36][2]string{
+		{"en", "eng"}, {"fr", "fra"}, {"de", "deu"}, {"es", "spa"}, {"it", "ita"}, {"pt", "por"},
+		{"nl", "nld"}, {"sv", "swe"}, {"da", "dan"}, {"nb", "nor"}, {"nn", "nor"}, {"no", "nor"},
+		{"fi", "fin"}, {"pl", "pol"}, {"cs", "ces"}, {"sk", "slk"}, {"hu", "hun"}, {"ro", "ron"},
+		{"ru", "rus"}, {"uk", "ukr"}, {"el", "ell"}, {"tr", "tur"}, {"ar", "ara"}, {"he", "heb"},
+		{"ja", "jpn"}, {"ko", "kor"}, {"hi", "hin"}, {"vi", "vie"}, {"th", "tha"}, {"id", "ind"},
+		{"ca", "cat"}, {"bg", "bul"}, {"hr", "hrv"}, {"sr", "srp"}, {"sl", "slv"}, {"lt", "lit"},
+	}
+	for i in 0 ..< 36 {
+		if CODES[i][0] == lang do return CODES[i][1]
+	}
+	if lang == "lv" do return "lav"
+	if lang == "et" do return "est"
+	return ""
+}
+
+default_languages :: proc(arena: ^memory.Arena, locale: string, installed: []string) -> []string {
+	out := collections.array_make(arena, string)
+	wanted := [2]string{tesseract_code(locale), "eng"}
+	for w in wanted {
+		if len(w) == 0 do continue
+		dup := false
+		for cur in collections.array_slice(&out) {
+			if cur == w do dup = true
+		}
+		if dup do continue
+		for inst in installed {
+			if inst == w {
+				_ = collections.array_append(&out, inst)
+				break
+			}
+		}
+	}
+	if out.count == 0 {
+		for inst in installed {
+			if inst != "osd" && inst != "equ" {
+				_ = collections.array_append(&out, inst)
+				break
+			}
+		}
+	}
+	return collections.array_slice(&out)
+}
+
+// ============================================================================
+// Tesseract TSV Parser & Host CLI Bridge + Deterministic Offline Backend
+// ============================================================================
+
+@(private)
+parse_int_ascii :: proc "contextless" (s: string) -> int {
+	b := transmute([]u8)s
+	if len(b) == 0 do return 0
+	neg := false
+	i := 0
+	if b[0] == '-' {
+		neg = true
+		i = 1
+	}
+	v := 0
+	for i < len(b) {
+		if b[i] < '0' || b[i] > '9' do break
+		v = v * 10 + int(b[i] - '0')
+		i += 1
+	}
+	return -v if neg else v
+}
+
+// Parses Tesseract `--tsv` output into structured `Line` and `Word` bounding boxes.
+parse_tesseract_tsv :: proc(arena: ^memory.Arena, tsv: string) -> []Line {
+	lines := collections.array_make(arena, Line)
+	words := collections.array_make(arena, Word)
+	cur_line_key := -1
+	cur_rect := Rect{}
+	cur_has_rect := false
+	line_id := u32(1)
+
+	flush_line :: proc(arena: ^memory.Arena, lines: ^collections.Dynamic_Array(Line), words: ^collections.Dynamic_Array(Word), r: Rect, lid: ^u32) {
+		ws := collections.array_slice(words)
+		if len(ws) == 0 do return
+		copied, ok := memory.arena_allocate_slice(arena, Word, len(ws))
+		if !ok do return
+		b := strings.builder_make(arena)
+		for i in 0 ..< len(ws) {
+			copied[i] = ws[i]
+			if i > 0 do _ = strings.builder_append_byte(&b, ' ')
+			_ = strings.builder_append_string(&b, ws[i].text)
+		}
+		_ = collections.array_append(lines, Line{
+			id    = Block_Id(lid^),
+			text  = strings.builder_to_string(&b),
+			rect  = r,
+			words = copied,
+		})
+		lid^ += 1
+		collections.array_clear(words)
+	}
+
+	bytes := transmute([]u8)tsv
+	pos := 0
+	first_row := true
+	for pos < len(bytes) {
+		end := pos
+		for end < len(bytes) && bytes[end] != '\n' do end += 1
+		row_end := end
+		if row_end > pos && bytes[row_end - 1] == '\r' do row_end -= 1
+		row := transmute(string)bytes[pos:row_end]
+		pos = end + 1
+		if first_row {
+			first_row = false
+			continue
+		}
+		// Split 12 tab-separated fields: level, page, block, par, line, word, left, top, w, h, conf, text
+		cols: [12]string
+		col_n := 0
+		c_start := 0
+		rb := transmute([]u8)row
+		for k in 0 ..= len(rb) {
+			if k == len(rb) || rb[k] == '\t' {
+				if col_n < 12 {
+					cols[col_n] = transmute(string)rb[c_start:k]
+					col_n += 1
+				}
+				c_start = k + 1
+			}
+		}
+		if col_n < 12 do continue
+		level := parse_int_ascii(cols[0])
+		if level != 5 do continue
+		txt := cols[11]
+		if len(txt) == 0 do continue
+		lkey := parse_int_ascii(cols[2]) * 10000 + parse_int_ascii(cols[3]) * 100 + parse_int_ascii(cols[4])
+		if cur_line_key != -1 && lkey != cur_line_key {
+			flush_line(arena, &lines, &words, cur_rect, &line_id)
+			cur_has_rect = false
+		}
+		cur_line_key = lkey
+		wr := Rect{
+			x      = parse_int_ascii(cols[6]),
+			y      = parse_int_ascii(cols[7]),
+			width  = parse_int_ascii(cols[8]),
+			height = parse_int_ascii(cols[9]),
+		}
+		if !cur_has_rect {
+			cur_rect = wr
+			cur_has_rect = true
+		} else {
+			x0 := cur_rect.x if cur_rect.x < wr.x else wr.x
+			y0 := cur_rect.y if cur_rect.y < wr.y else wr.y
+			x1 := (cur_rect.x + cur_rect.width) if (cur_rect.x + cur_rect.width) > (wr.x + wr.width) else (wr.x + wr.width)
+			y1 := (cur_rect.y + cur_rect.height) if (cur_rect.y + cur_rect.height) > (wr.y + wr.height) else (wr.y + wr.height)
+			cur_rect = Rect{x = x0, y = y0, width = x1 - x0, height = y1 - y0}
+		}
+		_ = collections.array_append(&words, Word{
+			text       = clone_str(arena, txt),
+			rect       = wr,
+			confidence = f32(parse_int_ascii(cols[10])),
+		})
+	}
+	flush_line(arena, &lines, &words, cur_rect, &line_id)
+	return collections.array_slice(&lines)
+}
+
+// Probes whether the host `tesseract` CLI tool is installed.
+available :: proc(arena: ^memory.Arena) -> Engine {
+	if arena == nil do return .Offline_Test
+	args := [1]string{"--version"}
+	res, ok := os.run_process_capture(arena, "tesseract", args[:])
+	if ok && res.exit_code == 0 do return .Tesseract_Cli
+	return .Offline_Test
+}
+
+// Deterministic offline ink-band recognizer used when `prefer_engine == .Offline_Test`
+// or when no system OCR tool is present. Detects contiguous dark-ink horizontal
+// bands and emits deterministic bounding boxes.
+@(private)
+offline_detect_bands :: proc(arena: ^memory.Arena, p: Prepared) -> []Line {
+	lines := collections.array_make(arena, Line)
+	if p.width <= 0 || p.height <= 0 || len(p.gray) < p.width * p.height do return nil
+	in_band := false
+	y_start := 0
+	x_min := p.width
+	x_max := 0
+	lid := u32(1)
+	for y in 0 ..= p.height {
+		row_has_ink := false
+		if y < p.height {
+			off := y * p.width
+			for x in 0 ..< p.width {
+				if p.gray[off + x] < INK {
+					row_has_ink = true
+					if x < x_min do x_min = x
+					if x + 1 > x_max do x_max = x + 1
+				}
+			}
+		}
+		if row_has_ink {
+			if !in_band {
+				in_band = true
+				y_start = y
+			}
+		} else if in_band {
+			h := y - y_start
+			if h >= MIN_LINE && x_max > x_min {
+				r := Rect{x = x_min, y = y_start, width = x_max - x_min, height = h}
+				w_arr, ok_w := memory.arena_allocate_slice(arena, Word, 1)
+				if ok_w {
+					w_arr[0] = Word{text = "LINE", rect = r, confidence = 100.0}
+					_ = collections.array_append(&lines, Line{
+						id    = Block_Id(lid),
+						text  = "LINE",
+						rect  = r,
+						words = w_arr,
+					})
+					lid += 1
+				}
+			}
+			in_band = false
+			x_min = p.width
+			x_max = 0
+		}
+	}
+	return collections.array_slice(&lines)
+}
+
+// Recognizes text in RGBA/BGRA `pixels`. Uses the offline callback or offline
+// detector when `prefer_engine == .Offline_Test`, or probes the host `tesseract` CLI.
+recognize :: proc(
+	arena:  ^memory.Arena,
+	pixels: []u8,
+	width:  int,
+	height: int,
+	stride: int,
+	format: Format,
+	o:      Recognize_Options = Recognize_Options{},
+) -> (r: Result, err: Error) {
+	if arena == nil || width <= 0 || height <= 0 || stride < width * 4 || len(pixels) < stride * (height - 1) + width * 4 {
+		return Result{}, .Bad_Picture
+	}
+	longest := width if width > height else height
+	if o.max_side > 0 && longest > o.max_side do return Result{}, .Too_Large
+
+	p := prepare(arena, pixels, width, height, stride, format, o.max_side)
+	if len(p.gray) == 0 do return Result{}, .Failed
+
+	engine := o.prefer_engine
+	if engine == .None {
+		engine = .Offline_Test if o.offline_callback != nil else available(arena)
+	}
+
+	raw_lines: []Line
+	lang := "eng"
+	if len(o.languages) > 0 {
+		lb := strings.builder_make(arena)
+		for i in 0 ..< len(o.languages) {
+			if i > 0 do _ = strings.builder_append_byte(&lb, '+')
+			_ = strings.builder_append_string(&lb, o.languages[i])
+		}
+		lang = strings.builder_to_string(&lb)
+	}
+
+	if engine == .Offline_Test {
+		if o.offline_callback != nil {
+			cb_lines, cb_lang, cb_err := o.offline_callback(arena, p, o.offline_user)
+			if cb_err != .None do return Result{}, cb_err
+			raw_lines = cb_lines
+			if len(cb_lang) > 0 do lang = cb_lang
+		} else {
+			raw_lines = offline_detect_bands(arena, p)
+		}
+	} else if engine == .Tesseract_Cli {
+		// Write PGM (P5) to a temp path and invoke `tesseract <file> stdout -l <lang> tsv`.
+		pgm := strings.builder_make(arena)
+		_ = strings.builder_append_string(&pgm, "P5\n")
+		_ = strings.builder_append_int(&pgm, i64(p.width))
+		_ = strings.builder_append_byte(&pgm, ' ')
+		_ = strings.builder_append_int(&pgm, i64(p.height))
+		_ = strings.builder_append_string(&pgm, "\n255\n")
+		_ = strings.builder_append_bytes(&pgm, p.gray)
+		tmp_path := "/tmp/gt_ocr_input.pgm"
+		if !os.write_entire_file(tmp_path, strings.builder_to_bytes(&pgm)) {
+			return Result{}, .Failed
+		}
+		args := [5]string{tmp_path, "stdout", "-l", lang, "tsv"}
+		proc_out, ok_p := os.run_process_capture(arena, "tesseract", args[:])
+		if !ok_p || proc_out.exit_code != 0 {
+			return Result{}, .Failed
+		}
+		raw_lines = parse_tesseract_tsv(arena, transmute(string)proc_out.stdout_bytes)
+	} else {
+		return Result{}, .No_Engine
+	}
+
+	for i in 0 ..< len(raw_lines) {
+		raw_lines[i].rect = unscale(raw_lines[i].rect, p.scale, width, height)
+		for w in 0 ..< len(raw_lines[i].words) {
+			raw_lines[i].words[w].rect = unscale(raw_lines[i].words[w].rect, p.scale, width, height)
+		}
+	}
+
+	text := reading_order(arena, raw_lines)
+	return Result{
+		text     = text,
+		lines    = raw_lines,
+		engine   = engine,
+		language = lang,
+	}, .None
+}

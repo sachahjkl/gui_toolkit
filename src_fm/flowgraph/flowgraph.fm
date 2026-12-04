@@ -1,0 +1,712 @@
+module flowgraph
+
+// Freestanding typed node/port/edge graph model with catalog validation,
+// cycle-free linking, parameter clamping, node layout, port/wire hit-testing,
+// Bezier wire routing, and `gt:render` drawing helpers.
+// Layer 1 freestanding: zero OS imports, zero mutable package globals.
+
+import "formula:collections"
+import "formula:math"
+import "formula:memory"
+import "formula:strings"
+import "gt:base"
+import "gt:render"
+
+Port_Kind :: distinct u8
+Node_Kind :: distinct int
+Node_Id   :: distinct u64
+Port_Id   :: distinct u32
+
+ACTION         :: Port_Kind(0)
+NODE_KIND_NONE :: Node_Kind(-1)
+NODE_ID_NONE   :: Node_Id(0)
+
+Outcome :: enum u8 {
+	Done      = 0,
+	Failed    = 1,
+	Cancelled = 2,
+}
+
+Kind_Def :: struct {
+	name:      string,
+	accepts:   []Port_Kind,
+	any:       bool,
+	transient: bool,
+}
+
+Port_Def :: struct {
+	name:     string,
+	kind:     Port_Kind,
+	multiple: bool,
+	on:       Outcome,
+}
+
+Param_Type :: enum u8 {
+	Int    = 0,
+	Float  = 1,
+	Bool   = 2,
+	Color  = 3,
+	Choice = 4,
+	Text   = 5,
+	Folder = 6,
+	List   = 7,
+	Hotkey = 8,
+}
+
+Param_Def :: struct {
+	name:           string,
+	title:          string,
+	type:           Param_Type,
+	lo:             f64,
+	hi:             f64,
+	step:           f64,
+	unit:           string,
+	choices:        []string,
+	default_number: f64,
+	default_text:   string,
+	default_color:  [4]u8,
+	placeholder:    string,
+}
+
+Node_Def :: struct {
+	name:      string,
+	title:     string,
+	group:     string,
+	icon:      string,
+	tags:      []string,
+	inputs:    []Port_Def,
+	outputs:   []Port_Def,
+	params:    []Param_Def,
+	place:     u8,
+	effect:    bool,
+	max_count: int,
+	min_count: int,
+}
+
+Catalog :: struct {
+	kinds: []Kind_Def,
+	nodes: []Node_Def,
+}
+
+PARAMS_MAX :: 8
+PORTS_MAX  :: 8
+
+Param :: struct {
+	number: f64,
+	text:   string,
+	color:  [4]u8,
+}
+
+Node :: struct {
+	id:     Node_Id,
+	kind:   Node_Kind,
+	pos:    base.Vec2,
+	params: [PARAMS_MAX]Param,
+}
+
+Link :: struct {
+	from_node: Node_Id,
+	from_port: Port_Id,
+	to_node:   Node_Id,
+	to_port:   Port_Id,
+}
+
+Graph :: struct {
+	arena:   ^memory.Arena,
+	nodes:   collections.Dynamic_Array(Node),
+	links:   collections.Dynamic_Array(Link),
+	next_id: Node_Id,
+}
+
+Side :: enum u8 {
+	In  = 0,
+	Out = 1,
+}
+
+Port_Ref :: struct {
+	node: Node_Id,
+	port: Port_Id,
+	side: Side,
+}
+
+// ============================================================================
+// Catalog Helpers
+// ============================================================================
+
+@(private)
+da_slice :: proc "contextless" (a: ^collections.Dynamic_Array($T)) -> []T {
+	if a == nil || a.count <= 0 do return nil
+	return a.data[:a.count]
+}
+
+@(private)
+clone_str :: proc(arena: ^memory.Arena, s: string) -> string {
+	if arena == nil || len(s) == 0 do return ""
+	buf, ok := memory.arena_allocate_bytes(arena, len(s), 1)
+	if !ok do return ""
+	_ = memory.bytes_copy(buf, transmute([]u8)s)
+	return transmute(string)buf
+}
+
+@(private)
+link_eq :: proc "contextless" (a: Link, b: Link) -> bool {
+	return a.from_node == b.from_node && a.from_port == b.from_port &&
+		a.to_node == b.to_node && a.to_port == b.to_port
+}
+
+node_def :: proc "contextless" (cat: ^Catalog, n: ^Node) -> ^Node_Def {
+	if cat == nil || n == nil do return nil
+	k := int(n.kind)
+	if k < 0 || k >= len(cat.nodes) do return nil
+	return &cat.nodes[k]
+}
+
+kind_named :: proc "contextless" (cat: ^Catalog, name: string) -> Node_Kind {
+	if cat == nil do return NODE_KIND_NONE
+	for i in 0 ..< len(cat.nodes) {
+		if cat.nodes[i].name == name do return Node_Kind(i)
+	}
+	return NODE_KIND_NONE
+}
+
+port_accepts :: proc "contextless" (cat: ^Catalog, from: Port_Kind, to: Port_Kind) -> bool {
+	if from == to do return true
+	if cat == nil || from == ACTION || to == ACTION || int(to) >= len(cat.kinds) do return false
+	k := cat.kinds[to]
+	if k.any do return true
+	for a in k.accepts {
+		if a == from do return true
+	}
+	return false
+}
+
+// ============================================================================
+// Whole Graphs
+// ============================================================================
+
+graph_init :: proc(g: ^Graph, arena: ^memory.Arena) {
+	if g == nil do return
+	g^ = Graph{
+		arena   = arena,
+		nodes   = collections.array_make(arena, Node),
+		links   = collections.array_make(arena, Link),
+		next_id = NODE_ID_NONE,
+	}
+}
+
+node_clone :: proc(arena: ^memory.Arena, n: Node) -> Node {
+	out := n
+	for i in 0 ..< PARAMS_MAX {
+		if len(out.params[i].text) > 0 {
+			out.params[i].text = clone_str(arena, out.params[i].text)
+		}
+	}
+	return out
+}
+
+graph_clone :: proc(arena: ^memory.Arena, g: ^Graph) -> Graph {
+	out := Graph{
+		arena   = arena,
+		nodes   = collections.array_make(arena, Node),
+		links   = collections.array_make(arena, Link),
+		next_id = g.next_id,
+	}
+	nodes := collections.array_slice(&g.nodes)
+	for i in 0 ..< len(nodes) {
+		_ = collections.array_append(&out.nodes, node_clone(arena, nodes[i]))
+	}
+	links := collections.array_slice(&g.links)
+	for i in 0 ..< len(links) {
+		_ = collections.array_append(&out.links, links[i])
+	}
+	return out
+}
+
+graph_node :: proc "contextless" (g: ^Graph, id: Node_Id) -> ^Node {
+	if g == nil do return nil
+	nodes := da_slice(&g.nodes)
+	for i in 0 ..< len(nodes) {
+		if nodes[i].id == id do return &nodes[i]
+	}
+	return nil
+}
+
+graph_node_index :: proc "contextless" (g: ^Graph, id: Node_Id) -> int {
+	if g == nil do return -1
+	nodes := da_slice(&g.nodes)
+	for i in 0 ..< len(nodes) {
+		if nodes[i].id == id do return i
+	}
+	return -1
+}
+
+graph_count :: proc "contextless" (g: ^Graph, kind: Node_Kind) -> int {
+	if g == nil do return 0
+	count := 0
+	nodes := da_slice(&g.nodes)
+	for i in 0 ..< len(nodes) {
+		if nodes[i].kind == kind do count += 1
+	}
+	return count
+}
+
+// ============================================================================
+// Graph Edits & Validation
+// ============================================================================
+
+can_add :: proc "contextless" (g: ^Graph, cat: ^Catalog, kind: Node_Kind) -> bool {
+	k := int(kind)
+	if g == nil || cat == nil || k < 0 || k >= len(cat.nodes) do return false
+	m := cat.nodes[k].max_count
+	return m <= 0 || graph_count(g, kind) < m
+}
+
+node_params_default :: proc(arena: ^memory.Arena, cat: ^Catalog, n: ^Node) {
+	if n == nil do return
+	for i in 0 ..< PARAMS_MAX do n.params[i] = Param{}
+	def := node_def(cat, n)
+	if def == nil do return
+	for i in 0 ..< len(def.params) {
+		if i >= PARAMS_MAX do break
+		d := def.params[i]
+		n.params[i] = Param{
+			number = d.default_number,
+			color  = d.default_color,
+			text   = clone_str(arena, d.default_text) if len(d.default_text) > 0 else "",
+		}
+	}
+}
+
+node_add :: proc(g: ^Graph, cat: ^Catalog, kind: Node_Kind, pos: base.Vec2) -> Node_Id {
+	if !can_add(g, cat, kind) do return NODE_ID_NONE
+	g.next_id = Node_Id(u64(g.next_id) + 1)
+	n := Node{id = g.next_id, kind = kind, pos = pos}
+	node_params_default(g.arena, cat, &n)
+	if !collections.array_append(&g.nodes, n) do return NODE_ID_NONE
+	return n.id
+}
+
+fit_port :: proc "contextless" (g: ^Graph, cat: ^Catalog, at: Port_Ref, kind: Node_Kind) -> int {
+	n := graph_node(g, at.node)
+	k := int(kind)
+	if n == nil || cat == nil || k < 0 || k >= len(cat.nodes) do return -1
+	have := node_def(cat, n)
+	if have == nil do return -1
+	other := &cat.nodes[k]
+	if at.side == .Out {
+		if int(u32(at.port)) >= len(have.outputs) do return -1
+		for i in 0 ..< len(other.inputs) {
+			if port_accepts(cat, have.outputs[int(u32(at.port))].kind, other.inputs[i].kind) do return i
+		}
+	} else {
+		if int(u32(at.port)) >= len(have.inputs) do return -1
+		for i in 0 ..< len(other.outputs) {
+			if port_accepts(cat, other.outputs[i].kind, have.inputs[int(u32(at.port))].kind) do return i
+		}
+	}
+	return -1
+}
+
+node_add_linked :: proc(g: ^Graph, cat: ^Catalog, kind: Node_Kind, pos: base.Vec2, at: Port_Ref) -> Node_Id {
+	fit := fit_port(g, cat, at, kind)
+	id := node_add(g, cat, kind, pos)
+	if id == NODE_ID_NONE || fit < 0 do return id
+	if at.side == .Out {
+		_, _, _ = link(g, cat, Link{from_node = at.node, from_port = at.port, to_node = id, to_port = Port_Id(fit)})
+	} else {
+		_, _, _ = link(g, cat, Link{from_node = id, from_port = Port_Id(fit), to_node = at.node, to_port = at.port})
+	}
+	return id
+}
+
+node_copy :: proc(g: ^Graph, cat: ^Catalog, id: Node_Id, offset: base.Vec2) -> Node_Id {
+	n := graph_node(g, id)
+	if n == nil || !can_add(g, cat, n.kind) do return NODE_ID_NONE
+	out := node_clone(g.arena, n^)
+	g.next_id = Node_Id(u64(g.next_id) + 1)
+	out.id = g.next_id
+	out.pos = base.Vec2{x = n.pos.x + offset.x, y = n.pos.y + offset.y}
+	if !collections.array_append(&g.nodes, out) do return NODE_ID_NONE
+	return out.id
+}
+
+// Returns true when `to` is reachable from `from` along directed links.
+reaches :: proc "contextless" (g: ^Graph, from: Node_Id, to: Node_Id) -> bool {
+	if from == to do return true
+	if g == nil do return false
+	nodes := da_slice(&g.nodes)
+	links := da_slice(&g.links)
+	// Bounded iterative DFS without heap allocation (works up to 512 nodes; falls back safely).
+	MAX_DFS :: 512
+	visited: [MAX_DFS]Node_Id
+	vis_n := 0
+	stack: [MAX_DFS]Node_Id
+	sp := 0
+	stack[0] = from
+	sp = 1
+	for sp > 0 {
+		sp -= 1
+		id := stack[sp]
+		if id == to do return true
+		seen := false
+		for k in 0 ..< vis_n {
+			if visited[k] == id {
+				seen = true
+				break
+			}
+		}
+		if seen do continue
+		if vis_n < MAX_DFS {
+			visited[vis_n] = id
+			vis_n += 1
+		}
+		for i in 0 ..< len(links) {
+			if links[i].from_node == id && sp < MAX_DFS {
+				stack[sp] = links[i].to_node
+				sp += 1
+			}
+		}
+	}
+	_ = nodes
+	return false
+}
+
+can_link :: proc "contextless" (g: ^Graph, cat: ^Catalog, l: Link) -> bool {
+	from := graph_node(g, l.from_node)
+	to := graph_node(g, l.to_node)
+	if from == nil || to == nil || from == to do return false
+	fd := node_def(cat, from)
+	td := node_def(cat, to)
+	if fd == nil || td == nil do return false
+	if int(u32(l.from_port)) >= len(fd.outputs) || int(u32(l.to_port)) >= len(td.inputs) do return false
+	if !port_accepts(cat, fd.outputs[int(u32(l.from_port))].kind, td.inputs[int(u32(l.to_port))].kind) do return false
+	return !reaches(g, l.to_node, l.from_node)
+}
+
+@(private)
+remove_link_at :: proc "contextless" (g: ^Graph, idx: int) {
+	links := da_slice(&g.links)
+	if idx < 0 || idx >= len(links) do return
+	for j := idx + 1; j < len(links); j += 1 do links[j - 1] = links[j]
+	g.links.count -= 1
+}
+
+@(private)
+remove_node_at :: proc "contextless" (g: ^Graph, idx: int) {
+	nodes := da_slice(&g.nodes)
+	if idx < 0 || idx >= len(nodes) do return
+	for j := idx + 1; j < len(nodes); j += 1 do nodes[j - 1] = nodes[j]
+	g.nodes.count -= 1
+}
+
+link :: proc(g: ^Graph, cat: ^Catalog, l: Link) -> (replaced: Link, has_replaced: bool, ok: bool) {
+	if !can_link(g, cat, l) do return Link{}, false, false
+	links := collections.array_slice(&g.links)
+	for i in 0 ..< len(links) {
+		if link_eq(links[i], l) do return Link{}, false, false
+	}
+	to := graph_node(g, l.to_node)
+	td := node_def(cat, to)
+	if !td.inputs[int(u32(l.to_port))].multiple {
+		for i in 0 ..< len(links) {
+			if links[i].to_node == l.to_node && links[i].to_port == l.to_port {
+				replaced = links[i]
+				has_replaced = true
+				remove_link_at(g, i)
+				break
+			}
+		}
+	}
+	if !collections.array_append(&g.links, l) do return Link{}, false, false
+	return replaced, has_replaced, true
+}
+
+unlink :: proc "contextless" (g: ^Graph, l: Link) -> bool {
+	if g == nil do return false
+	links := da_slice(&g.links)
+	for i in 0 ..< len(links) {
+		if link_eq(links[i], l) {
+			remove_link_at(g, i)
+			return true
+		}
+	}
+	return false
+}
+
+nodes_delete :: proc "contextless" (g: ^Graph, cat: ^Catalog, ids: []Node_Id) -> int {
+	if g == nil || cat == nil do return 0
+	deleted := 0
+	for id in ids {
+		idx := graph_node_index(g, id)
+		if idx < 0 do continue
+		nodes := da_slice(&g.nodes)
+		kind := nodes[idx].kind
+		k := int(kind)
+		if k >= 0 && k < len(cat.nodes) && graph_count(g, kind) <= cat.nodes[k].min_count {
+			continue
+		}
+		remove_node_at(g, idx)
+		deleted += 1
+		for j := g.links.count - 1; j >= 0; j -= 1 {
+			links := da_slice(&g.links)
+			if links[j].from_node == id || links[j].to_node == id {
+				remove_link_at(g, j)
+			}
+		}
+	}
+	return deleted
+}
+
+nodes_move :: proc "contextless" (g: ^Graph, ids: []Node_Id, delta: base.Vec2) {
+	if g == nil do return
+	for id in ids {
+		if n := graph_node(g, id); n != nil {
+			n.pos.x += delta.x
+			n.pos.y += delta.y
+		}
+	}
+}
+
+// ============================================================================
+// Parameters
+// ============================================================================
+
+param_def :: proc "contextless" (cat: ^Catalog, n: ^Node, name: string) -> (def: Param_Def, index: int) {
+	nd := node_def(cat, n)
+	if nd == nil do return Param_Def{}, -1
+	for i in 0 ..< len(nd.params) {
+		if i >= PARAMS_MAX do break
+		if nd.params[i].name == name do return nd.params[i], i
+	}
+	return Param_Def{}, -1
+}
+
+param :: proc "contextless" (cat: ^Catalog, n: ^Node, name: string) -> ^Param {
+	_, idx := param_def(cat, n, name)
+	if idx < 0 do return nil
+	return &n.params[idx]
+}
+
+param_set :: proc(arena: ^memory.Arena, n: ^Node, index: int, value: Param) {
+	if n == nil || index < 0 || index >= PARAMS_MAX do return
+	p := &n.params[index]
+	if p.text != value.text {
+		p.text = clone_str(arena, value.text) if len(value.text) > 0 else ""
+	}
+	p.number = value.number
+	p.color = value.color
+}
+
+param_float :: proc "contextless" (cat: ^Catalog, n: ^Node, name: string) -> f64 {
+	d, i := param_def(cat, n, name)
+	if i < 0 do return 0.0
+	v := n.params[i].number
+	switch d.type {
+	case .Int, .Float:
+		if d.hi > d.lo {
+			if v < d.lo do v = d.lo
+			if v > d.hi do v = d.hi
+		}
+	case .Choice:
+		hi := f64(len(d.choices) - 1) if len(d.choices) > 0 else f64(0.0)
+		if v < 0.0 do v = 0.0
+		if v > hi do v = hi
+	case .Bool:
+		v = 1.0 if v != 0.0 else 0.0
+	case .Color, .Text, .Folder, .List, .Hotkey:
+	}
+	return v
+}
+
+param_int :: proc "contextless" (cat: ^Catalog, n: ^Node, name: string) -> int {
+	return int(param_float(cat, n, name))
+}
+
+param_bool :: proc "contextless" (cat: ^Catalog, n: ^Node, name: string) -> bool {
+	p := param(cat, n, name)
+	return p != nil && p.number != 0.0
+}
+
+param_text :: proc "contextless" (cat: ^Catalog, n: ^Node, name: string) -> string {
+	p := param(cat, n, name)
+	return p.text if p != nil else ""
+}
+
+param_color :: proc "contextless" (cat: ^Catalog, n: ^Node, name: string) -> [4]u8 {
+	p := param(cat, n, name)
+	return p.color if p != nil else [4]u8{0, 0, 0, 0}
+}
+
+param_choice_text :: proc "contextless" (cat: ^Catalog, n: ^Node, name: string) -> string {
+	d, i := param_def(cat, n, name)
+	if i < 0 || d.type != .Choice || len(d.choices) == 0 do return ""
+	idx := param_int(cat, n, name)
+	if idx < 0 || idx >= len(d.choices) do return ""
+	return d.choices[idx]
+}
+
+// ============================================================================
+// Graph Layout, Hit-Testing, Wire Routing, and `gt:render` Drawing
+// ============================================================================
+
+Layout_Metrics :: struct {
+	node_width:  f32,
+	header_h:    f32,
+	port_row_h:  f32,
+	port_radius: f32,
+	pad_y:       f32,
+}
+
+LAYOUT_DEFAULT :: Layout_Metrics{
+	node_width  = 180.0,
+	header_h    = 28.0,
+	port_row_h  = 22.0,
+	port_radius = 6.0,
+	pad_y       = 8.0,
+}
+
+node_rect :: proc "contextless" (cat: ^Catalog, n: ^Node, m: Layout_Metrics = LAYOUT_DEFAULT) -> base.Rect {
+	def := node_def(cat, n)
+	rows := 1
+	if def != nil {
+		if len(def.inputs) > rows do rows = len(def.inputs)
+		if len(def.outputs) > rows do rows = len(def.outputs)
+	}
+	h := m.header_h + f32(rows) * m.port_row_h + m.pad_y
+	return base.Rect{x = n.pos.x, y = n.pos.y, width = m.node_width, height = h}
+}
+
+port_position :: proc "contextless" (cat: ^Catalog, n: ^Node, side: Side, port: Port_Id, m: Layout_Metrics = LAYOUT_DEFAULT) -> base.Vec2 {
+	r := node_rect(cat, n, m)
+	px := r.x if side == .In else (r.x + r.width)
+	py := r.y + m.header_h + (f32(u32(port)) + 0.5) * m.port_row_h
+	return base.Vec2{x = px, y = py}
+}
+
+// Evaluates a cubic horizontal S-curve wire from `a` to `b` at parameter `t` in [0, 1].
+wire_point :: proc "contextless" (a: base.Vec2, b: base.Vec2, t: f32) -> base.Vec2 {
+	dx := b.x - a.x
+	if dx < 0.0 do dx = -dx
+	ctrl := math.maximum(dx * 0.5, f32(48.0))
+	p1 := base.Vec2{x = a.x + ctrl, y = a.y}
+	p2 := base.Vec2{x = b.x - ctrl, y = b.y}
+	u := 1.0 - t
+	u2 := u * u
+	t2 := t * t
+	return base.Vec2{
+		x = a.x * (u2 * u) + p1.x * (3.0 * u2 * t) + p2.x * (3.0 * u * t2) + b.x * (t2 * t),
+		y = a.y * (u2 * u) + p1.y * (3.0 * u2 * t) + p2.y * (3.0 * u * t2) + b.y * (t2 * t),
+	}
+}
+
+hit_port :: proc "contextless" (g: ^Graph, cat: ^Catalog, p: base.Vec2, m: Layout_Metrics = LAYOUT_DEFAULT) -> (ref: Port_Ref, ok: bool) {
+	if g == nil || cat == nil do return Port_Ref{}, false
+	rad2 := (m.port_radius + 4.0) * (m.port_radius + 4.0)
+	nodes := da_slice(&g.nodes)
+	for i := len(nodes) - 1; i >= 0; i -= 1 {
+		n := &nodes[i]
+		def := node_def(cat, n)
+		if def == nil do continue
+		for port in 0 ..< len(def.inputs) {
+			pos := port_position(cat, n, .In, Port_Id(port), m)
+			dx := p.x - pos.x
+			dy := p.y - pos.y
+			if dx * dx + dy * dy <= rad2 {
+				return Port_Ref{node = n.id, port = Port_Id(port), side = .In}, true
+			}
+		}
+		for port in 0 ..< len(def.outputs) {
+			pos := port_position(cat, n, .Out, Port_Id(port), m)
+			dx := p.x - pos.x
+			dy := p.y - pos.y
+			if dx * dx + dy * dy <= rad2 {
+				return Port_Ref{node = n.id, port = Port_Id(port), side = .Out}, true
+			}
+		}
+	}
+	return Port_Ref{}, false
+}
+
+hit_node :: proc "contextless" (g: ^Graph, cat: ^Catalog, p: base.Vec2, m: Layout_Metrics = LAYOUT_DEFAULT) -> Node_Id {
+	if g == nil || cat == nil do return NODE_ID_NONE
+	nodes := da_slice(&g.nodes)
+	for i := len(nodes) - 1; i >= 0; i -= 1 {
+		if base.rect_contains(node_rect(cat, &nodes[i], m), p) do return nodes[i].id
+	}
+	return NODE_ID_NONE
+}
+
+// Draws all nodes, ports, and routed Bezier wires into `list` with camera `pan` and `zoom`.
+draw_graph :: proc "contextless" (
+	list:     ^render.Draw_List,
+	g:        ^Graph,
+	cat:      ^Catalog,
+	pan:      base.Vec2,
+	zoom:     f32 = 1.0,
+	selected: Node_Id = NODE_ID_NONE,
+	m:        Layout_Metrics = LAYOUT_DEFAULT,
+) {
+	if list == nil || g == nil || cat == nil do return
+	z := zoom if zoom > 0.0 else f32(1.0)
+	wire_col := base.color_rgb(130, 177, 255)
+	bg_col := base.color_rgb(38, 42, 52)
+	hdr_col := base.color_rgb(52, 58, 72)
+	border_col := base.color_rgb(88, 96, 114)
+	sel_col := base.color_rgb(66, 165, 245)
+	text_col := base.color_rgb(236, 240, 244)
+	port_col := base.color_rgb(255, 193, 7)
+
+	// 1. Wires first (behind nodes)
+	links := da_slice(&g.links)
+	for i in 0 ..< len(links) {
+		l := links[i]
+		fn := graph_node(g, l.from_node)
+		tn := graph_node(g, l.to_node)
+		if fn == nil || tn == nil do continue
+		a := port_position(cat, fn, .Out, l.from_port, m)
+		b := port_position(cat, tn, .In, l.to_port, m)
+		STEPS :: 12
+		prev := base.Vec2{x = a.x * z + pan.x, y = a.y * z + pan.y}
+		for s in 1 ..= STEPS {
+			pt := wire_point(a, b, f32(s) / f32(STEPS))
+			cur := base.Vec2{x = pt.x * z + pan.x, y = pt.y * z + pan.y}
+			render.draw_line(list, prev, cur, math.maximum(2.0 * z, f32(1.0)), wire_col)
+			prev = cur
+		}
+	}
+
+	// 2. Nodes and ports
+	nodes := da_slice(&g.nodes)
+	for i in 0 ..< len(nodes) {
+		n := &nodes[i]
+		def := node_def(cat, n)
+		nr := node_rect(cat, n, m)
+		sr := base.Rect{
+			x      = nr.x * z + pan.x,
+			y      = nr.y * z + pan.y,
+			width  = nr.width * z,
+			height = nr.height * z,
+		}
+		hr := base.Rect{x = sr.x, y = sr.y, width = sr.width, height = m.header_h * z}
+		render.draw_rounded_rect(list, sr, 6.0 * z, bg_col)
+		render.draw_rounded_rect(list, hr, 6.0 * z, hdr_col)
+		bc := sel_col if n.id == selected else border_col
+		render.draw_border_rect(list, sr, 6.0 * z, 1.5, bc)
+		if def != nil {
+			title := def.title if len(def.title) > 0 else def.name
+			render.draw_text(list, sr.x + 8.0 * z, sr.y + 6.0 * z, title, math.maximum(13.0 * z, f32(8.0)), text_col)
+			for p in 0 ..< len(def.inputs) {
+				pos := port_position(cat, n, .In, Port_Id(p), m)
+				sp := base.Vec2{x = pos.x * z + pan.x, y = pos.y * z + pan.y}
+				pr := m.port_radius * z
+				render.draw_rounded_rect(list, base.Rect{x = sp.x - pr, y = sp.y - pr, width = pr * 2.0, height = pr * 2.0}, pr, port_col)
+			}
+			for p in 0 ..< len(def.outputs) {
+				pos := port_position(cat, n, .Out, Port_Id(p), m)
+				sp := base.Vec2{x = pos.x * z + pan.x, y = pos.y * z + pan.y}
+				pr := m.port_radius * z
+				render.draw_rounded_rect(list, base.Rect{x = sp.x - pr, y = sp.y - pr, width = pr * 2.0, height = pr * 2.0}, pr, port_col)
+			}
+		}
+	}
+}

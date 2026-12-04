@@ -1,0 +1,167 @@
+module film
+
+// High-level scripted walkthrough actions (`hold`, `move_to`, `click`,
+// `drag_to`, `wheel`, `key`, `type_text`, `resize`) and easing curves driving
+// a headless `platform.Window` deterministically frame by frame.
+
+import "formula:collections"
+import "formula:math"
+import "gt:base"
+import "gt:platform"
+
+hold :: proc(r: ^Recorder, seconds: f64) {
+	n := frames_of(r, seconds)
+	for _ in 0 ..< n do frame(r)
+}
+
+pointer_show :: proc "contextless" (r: ^Recorder, shown: bool, has_pos: bool = false, at: base.Vec2 = base.Vec2{}) {
+	if r == nil do return
+	if has_pos do r.pointer.at = at
+	r.pointer.shown = shown
+}
+
+event :: proc "contextless" (r: ^Recorder, e: base.Input_Event) {
+	if r == nil || r.app.win == nil do return
+	_ = platform.window_inject_event(r.app.win, e)
+}
+
+move_to :: proc(r: ^Recorder, to: base.Vec2, seconds: f64 = 0.6) {
+	if r == nil do return
+	from := r.pointer.at
+	r.pointer.shown = true
+	n := frames_of(r, seconds)
+	if n < 1 do n = 1
+	for i in 1 ..= n {
+		t := ease_in_out(f32(i) / f32(n))
+		at := base.Vec2{
+			x = from.x + (to.x - from.x) * t,
+			y = from.y + (to.y - from.y) * t,
+		}
+		r.pointer.at = at
+		event(r, base.Input_Event{kind = .Mouse_Move, position = at})
+		frame(r)
+	}
+}
+
+press :: proc(r: ^Recorder, button: base.Mouse_Button = .Left) {
+	if r == nil do return
+	r.pointer.down = true
+	_ = collections.array_append(&r.pointer.rings, Ring{at = r.pointer.at, start_ms = r.clock_ms})
+	event(r, base.Input_Event{kind = .Mouse_Down, button = button, position = r.pointer.at})
+	frame(r)
+}
+
+release :: proc(r: ^Recorder, button: base.Mouse_Button = .Left) {
+	if r == nil do return
+	r.pointer.down = false
+	event(r, base.Input_Event{kind = .Mouse_Up, button = button, position = r.pointer.at})
+	frame(r)
+}
+
+click :: proc(r: ^Recorder, button: base.Mouse_Button = .Left, count: int = 1) {
+	for i in 0 ..< count {
+		press(r, button)
+		hold(r, 0.08)
+		release(r, button)
+		if i + 1 < count do hold(r, 0.06)
+	}
+}
+
+drag_to :: proc(r: ^Recorder, to: base.Vec2, seconds: f64 = 0.8, button: base.Mouse_Button = .Left) {
+	if r == nil do return
+	press(r, button)
+	from := r.pointer.at
+	n := frames_of(r, seconds)
+	if n < 1 do n = 1
+	for i in 1 ..= n {
+		t := ease_in_out(f32(i) / f32(n))
+		at := base.Vec2{
+			x = from.x + (to.x - from.x) * t,
+			y = from.y + (to.y - from.y) * t,
+		}
+		r.pointer.at = at
+		event(r, base.Input_Event{kind = .Mouse_Move, position = at, button = button})
+		frame(r)
+	}
+	release(r, button)
+}
+
+wheel :: proc(r: ^Recorder, notches: base.Vec2, seconds: f64 = 0.5, mods: base.Modifiers = base.Modifiers{}) {
+	if r == nil do return
+	n := frames_of(r, seconds)
+	if n < 1 do n = 1
+	step := base.Vec2{x = notches.x / f32(n), y = notches.y / f32(n)}
+	for _ in 0 ..< n {
+		event(r, base.Input_Event{kind = .Mouse_Wheel, position = r.pointer.at, wheel = step, modifiers = mods})
+		frame(r)
+	}
+}
+
+key :: proc(r: ^Recorder, k: base.Key, mods: base.Modifiers = base.Modifiers{}, after: f64 = 0.15) {
+	event(r, base.Input_Event{kind = .Key_Down, key = k, modifiers = mods})
+	event(r, base.Input_Event{kind = .Key_Up, key = k, modifiers = mods})
+	frame(r)
+	hold(r, after)
+}
+
+type_text :: proc(r: ^Recorder, text: string, per_second: f64 = 14.0) {
+	if r == nil || per_second <= 0.0 do return
+	gap := 1.0 / per_second
+	frame_dt := 1.0 / f64(r.o.fps)
+	bytes := transmute([]u8)text
+	for i in 0 ..< len(bytes) {
+		ch := bytes[i]
+		if ch == '\n' {
+			key(r, .Enter, base.Modifiers{}, gap)
+		} else if ch == '\t' {
+			key(r, .Tab, base.Modifiers{}, gap)
+		} else {
+			event(r, base.Input_Event{kind = .Text_Input, codepoint = u32(ch)})
+			frame(r)
+			if gap > frame_dt do hold(r, gap - frame_dt)
+		}
+	}
+}
+
+resize :: proc "contextless" (r: ^Recorder, width: int, height: int) {
+	if r == nil || r.app.win == nil do return
+	w := width if width < r.o.width else r.o.width
+	h := height if height < r.o.height else r.o.height
+	event(r, base.Input_Event{kind = .Resize, width = w, height = h})
+}
+
+center :: proc "contextless" (rect: base.Rect, at: base.Vec2 = base.Vec2{x = 0.5, y = 0.5}) -> base.Vec2 {
+	return base.Vec2{
+		x = f32(int(rect.x + rect.width * at.x + 0.5)),
+		y = f32(int(rect.y + rect.height * at.y + 0.5)),
+	}
+}
+
+ease_in_out :: proc "contextless" (t: f32) -> f32 {
+	u := clamp_f32(t, 0.0, 1.0)
+	if u < 0.5 do return 4.0 * u * u * u
+	v := -2.0 * u + 2.0
+	return 1.0 - (v * v * v) * 0.5
+}
+
+smooth :: proc "contextless" (t: f32) -> f32 {
+	u := clamp_f32(t, 0.0, 1.0)
+	return u * u * (3.0 - 2.0 * u)
+}
+
+ease_out_back :: proc "contextless" (t: f32, over: f32 = 1.7) -> f32 {
+	u := clamp_f32(t, 0.0, 1.0)
+	c3 := over + 1.0
+	d := u - 1.0
+	return 1.0 + c3 * d * d * d + over * d * d
+}
+
+tween :: proc "contextless" (a: f32, b: f32, t: f64, t0: f64, seconds: f64) -> f32 {
+	k := f32((t - t0) / seconds) if seconds > 0.0 else f32(1.0)
+	return a + (b - a) * ease_in_out(k)
+}
+
+now :: proc "contextless" (r: ^Recorder) -> f64 {
+	if r == nil || r.o.fps <= 0 do return 0.0
+	return f64(int(r.frames)) / f64(r.o.fps)
+}

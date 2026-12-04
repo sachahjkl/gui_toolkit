@@ -1,0 +1,409 @@
+module film
+
+// Deterministic headless walkthrough recorder/player supporting native
+// pure-Formula MP4 (`gt:h264` + `gt:mux`), animated GIF (`gt:gif`), and raw
+// frame capture, with rounded shadowed staging, pointer overlay, and cross-fade
+// transitions. Zero globals and zero external ffmpeg dependency.
+
+import "formula:math"
+import "formula:memory"
+import "gt:base"
+import "gt:gif"
+import "gt:h264"
+import "gt:mux"
+import "gt:platform"
+
+Frame_Index :: distinct int
+
+Output_Format :: enum u8 {
+	MP4 = 0,
+	GIF = 1,
+	Raw = 2,
+}
+
+Error :: enum u8 {
+	None             = 0,
+	Invalid_Argument = 1,
+	Window_Too_Large = 2,
+	Encode_Failed    = 3,
+	Mux_Failed       = 4,
+	No_Pixels        = 5,
+}
+
+// Callback rendered on each deterministic film step, writing BGRA8 pixels into
+// `framebuffer` (size `width * height * 4`).
+Frame_Proc :: #type proc(user: rawptr, win: ^platform.Window, clock_ms: f64) -> (bgra: []u8, width: int, height: int)
+
+Each_Proc :: #type proc(r: ^Recorder, user: rawptr)
+
+// Optional callback receiving each composited BGRA8 frame in `.Raw` mode.
+Sink_Proc :: #type proc(user: rawptr, frame_index: Frame_Index, bgra: []u8, width: int, height: int) -> bool
+
+App :: struct {
+	win:       ^platform.Window,
+	frame:     Frame_Proc,
+	user:      rawptr,
+	dpi_scale: f32,
+}
+
+Stage :: struct {
+	top:    [3]u8,
+	bottom: [3]u8,
+	radius: f32,
+	shadow: f32,
+}
+
+STAGE_TOP    :: [3]u8{23, 31, 56}
+STAGE_BOTTOM :: [3]u8{6, 7, 12}
+
+Options :: struct {
+	format:   Output_Format,
+	fps:      int,
+	width:    int,
+	height:   int,
+	qp:       int,
+	lossless: bool,
+	stage:    Stage,
+	sink:     Sink_Proc,
+	sink_usr: rawptr,
+}
+
+Recorder :: struct {
+	arena:       ^memory.Arena,
+	app:         App,
+	o:           Options,
+	clock_ms:    f64,
+	frames:      Frame_Index,
+	each:        Each_Proc,
+	each_user:   rawptr,
+	pointer:     Pointer,
+	err:         Error,
+	// Stage buffers
+	ground:      []u8,
+	ground_w:    int,
+	ground_h:    int,
+	window_x:    int,
+	window_y:    int,
+	canvas:      []u8,
+	last:        []u8,
+	fade_from:   []u8,
+	fade_left:   int,
+	fade_total:  int,
+	// Built-in pure-Formula encoders
+	h264_enc:    ^h264.Encoder,
+	mp4_mux:     ^mux.Muxer,
+	mp4_track:   mux.Track,
+	gif_enc:     gif.Encoder,
+	output_data: []u8,
+}
+
+// Fast exp(-x) for x >= 0 via range reduction and 4th-order Taylor polynomial.
+@(private)
+exp_neg_f32 :: proc "contextless" (x: f32) -> f32 {
+	if x <= 0.0 do return 1.0
+	if x > 80.0 do return 0.0
+	// exp(-x) = (exp(-x / 16))^16
+	y := x * 0.0625
+	// 1 / (1 + y + y^2/2 + y^3/6 + y^4/24)
+	d := 1.0 + y * (1.0 + y * (0.5 + y * (0.16666667 + y * 0.04166667)))
+	r := 1.0 / d
+	r = r * r
+	r = r * r
+	r = r * r
+	r = r * r
+	return r
+}
+
+// Fast Abramowitz & Stegun erf approximation (max error < 1.5e-7) for stage drop shadows.
+@(private)
+approx_erf :: proc "contextless" (x: f32) -> f32 {
+	neg := x < 0.0
+	ax := -x if neg else x
+	t := f32(1.0) / (1.0 + 0.3275911 * ax)
+	poly := (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t
+	e := exp_neg_f32(ax * ax)
+	y := 1.0 - poly * e
+	return -y if neg else y
+}
+
+@(private)
+stage_ground :: proc(arena: ^memory.Arena, st: Stage, film_w: int, film_h: int, win_w: int, win_h: int) -> []u8 {
+	out, ok := memory.arena_allocate_bytes(arena, film_w * film_h * 4, 4)
+	if !ok do return nil
+	ax := (film_w - win_w) / 2
+	ay := (film_h - win_h) / 2
+	sigma := st.shadow * 0.5
+	if sigma < 1.0 do sigma = 1.0
+	drop := st.shadow * 0.3
+	lox := f32(ax)
+	loy := f32(ay) + drop
+	hix := f32(ax + win_w)
+	hiy := f32(ay + win_h) + drop
+	k := f32(1.0) / (1.41421356 * sigma)
+
+	mark := memory.arena_mark(arena)
+	across, ok_a := memory.arena_allocate_slice(arena, f32, film_w)
+	if !ok_a do return out
+	for x in 0 ..< film_w {
+		px := f32(x) + 0.5
+		across[x] = 0.5 * (approx_erf((px - lox) * k) - approx_erf((px - hix) * k))
+	}
+	denom := f32(film_h - 1) if film_h > 1 else f32(1.0)
+	for y in 0 ..< film_h {
+		t := f32(y) / denom
+		gr := f32(st.top[0]) * (1.0 - t) + f32(st.bottom[0]) * t
+		gg := f32(st.top[1]) * (1.0 - t) + f32(st.bottom[1]) * t
+		gb := f32(st.top[2]) * (1.0 - t) + f32(st.bottom[2]) * t
+		py := f32(y) + 0.5
+		sy := 0.5 * (approx_erf((py - loy) * k) - approx_erf((py - hiy) * k))
+		for x in 0 ..< film_w {
+			shade := 1.0 - 0.6 * across[x] * sy
+			o := (y * film_w + x) * 4
+			out[o + 0] = u8(clamp_f32(gb * shade + 0.5, 0.0, 255.0))
+			out[o + 1] = u8(clamp_f32(gg * shade + 0.5, 0.0, 255.0))
+			out[o + 2] = u8(clamp_f32(gr * shade + 0.5, 0.0, 255.0))
+			out[o + 3] = 255
+		}
+	}
+	memory.arena_reset(arena, mark)
+	return out
+}
+
+@(private)
+staged :: proc(r: ^Recorder, win_px: []u8, win_w: int, win_h: int) -> []u8 {
+	fw := r.o.width
+	fh := r.o.height
+	if len(r.ground) == 0 || r.ground_w != win_w || r.ground_h != win_h {
+		r.ground = stage_ground(r.arena, r.o.stage, fw, fh, win_w, win_h)
+		r.ground_w = win_w
+		r.ground_h = win_h
+	}
+	r.window_x = (fw - win_w) / 2
+	r.window_y = (fh - win_h) / 2
+	if len(r.canvas) != fw * fh * 4 {
+		c, ok := memory.arena_allocate_bytes(r.arena, fw * fh * 4, 4)
+		if !ok do return win_px
+		r.canvas = c
+	}
+	_ = memory.bytes_copy(r.canvas, r.ground)
+	radius := r.o.stage.radius
+	for y in 0 ..< win_h {
+		dst_off := ((r.window_y + y) * fw + r.window_x) * 4
+		src_off := y * win_w * 4
+		cy := math.minimum(f32(y) + 0.5, f32(win_h - y) - 0.5)
+		if cy >= radius {
+			_ = memory.bytes_copy(r.canvas[dst_off : dst_off + win_w * 4], win_px[src_off : src_off + win_w * 4])
+			continue
+		}
+		for x in 0 ..< win_w {
+			cx := math.minimum(f32(x) + 0.5, f32(win_w - x) - 0.5)
+			a := f32(1.0)
+			if cx < radius {
+				dx := radius - cx
+				dy := radius - cy
+				d := math.square_root_f32(dx * dx + dy * dy)
+				a = clamp_f32(radius - d + 0.5, 0.0, 1.0)
+			}
+			so := src_off + x * 4
+			do_off := dst_off + x * 4
+			for ch in 0 ..< 3 {
+				v := f32(win_px[so + ch]) * a + f32(r.canvas[do_off + ch]) * (1.0 - a) + 0.5
+				r.canvas[do_off + ch] = u8(clamp_f32(v, 0.0, 255.0))
+			}
+		}
+	}
+	return r.canvas
+}
+
+@(private)
+blend_bytes :: proc "contextless" (px: []u8, from: []u8, k: f32) {
+	if len(px) != len(from) do return
+	w := u32(clamp_f32(k, 0.0, 1.0) * 256.0)
+	inv := 256 - w
+	for i in 0 ..< len(px) {
+		px[i] = u8((u32(px[i]) * inv + u32(from[i]) * w) >> 8)
+	}
+}
+
+start :: proc(r: ^Recorder, arena: ^memory.Arena, app: App, o_in: Options) -> Error {
+	if r == nil || arena == nil || app.frame == nil do return .Invalid_Argument
+	o := o_in
+	if o.fps <= 0 do o.fps = 30
+	if o.qp < 0 do o.qp = 0
+	if o.qp == 0 && !o.lossless do o.qp = 22
+	if o.width <= 0 && app.win != nil do o.width = app.win.width
+	if o.height <= 0 && app.win != nil do o.height = app.win.height
+	if o.width <= 0 || o.height <= 0 do return .Invalid_Argument
+	if app.win != nil && (app.win.width > o.width || app.win.height > o.height) {
+		return .Window_Too_Large
+	}
+	if o.stage.top[0] == 0 && o.stage.top[1] == 0 && o.stage.top[2] == 0 &&
+		o.stage.bottom[0] == 0 && o.stage.bottom[1] == 0 && o.stage.bottom[2] == 0 {
+		o.stage.top = STAGE_TOP
+		o.stage.bottom = STAGE_BOTTOM
+	}
+	if o.stage.radius <= 0.0 do o.stage.radius = 12.0
+	if o.stage.shadow <= 0.0 do o.stage.shadow = 48.0
+
+	r^ = Recorder{
+		arena = arena,
+		app   = app,
+		o     = o,
+	}
+	canvas_buf, ok_c := memory.arena_allocate_bytes(arena, o.width * o.height * 4, 4)
+	last_buf, ok_l := memory.arena_allocate_bytes(arena, o.width * o.height * 4, 4)
+	if !ok_c || !ok_l do return .Encode_Failed
+	r.canvas = canvas_buf
+	r.last = last_buf
+
+	pointer_init(&r.pointer, arena, app.dpi_scale if app.dpi_scale > 0.0 else 1.0)
+
+	switch o.format {
+	case .MP4:
+		enc, herr := h264.open(arena, o.width, o.height, o.fps, h264.Encoder_Options{
+			qp       = o.qp,
+			lossless = o.lossless,
+		})
+		if herr != .None do return .Encode_Failed
+		mx, merr := mux.mp4_open_memory(arena, mux.Mp4_Options{fast_start = .In_Memory})
+		if merr != .None do return .Mux_Failed
+		tr, terr := mux.add_video_track(mx, mux.Video_Track{
+			codec      = .AVC,
+			width      = o.width,
+			height     = o.height,
+			frame_rate = f64(o.fps),
+		})
+		if terr != .None do return .Mux_Failed
+		r.h264_enc = enc
+		r.mp4_mux = mx
+		r.mp4_track = tr
+	case .GIF:
+		if !gif.begin(&r.gif_enc, arena, o.width, o.height, 0) do return .Encode_Failed
+	case .Raw:
+	}
+	return .None
+}
+
+frame :: proc(r: ^Recorder) {
+	if r == nil || r.err != .None do return
+	if r.each != nil do r.each(r, r.each_user)
+	dt_ms := 1000.0 / f64(r.o.fps)
+	r.clock_ms += dt_ms
+	if r.app.win != nil {
+		platform.window_advance_clock(r.app.win, i64(dt_ms * 1_000_000.0))
+	}
+	raw, w, h := r.app.frame(r.app.user, r.app.win, r.clock_ms)
+	if len(raw) < w * h * 4 || w <= 0 || h <= 0 {
+		r.err = .No_Pixels
+		return
+	}
+	if w > r.o.width || h > r.o.height {
+		r.err = .Window_Too_Large
+		return
+	}
+
+	px: []u8
+	r.window_x = 0
+	r.window_y = 0
+	if w != r.o.width || h != r.o.height {
+		px = staged(r, raw, w, h)
+	} else {
+		_ = memory.bytes_copy(r.canvas, raw[:r.o.width * r.o.height * 4])
+		px = r.canvas
+	}
+
+	pointer_draw(&r.pointer, px, r.o.width, r.o.height, r.window_x, r.window_y, r.clock_ms)
+
+	if r.fade_left > 0 && len(r.fade_from) == len(px) {
+		k := smooth(f32(r.fade_left) / f32(r.fade_total))
+		blend_bytes(px, r.fade_from, k)
+		r.fade_left -= 1
+	}
+
+	_ = memory.bytes_copy(r.last, px)
+
+	switch r.o.format {
+	case .MP4:
+		ts_ns := i64(int(r.frames)) * (1_000_000_000 / i64(r.o.fps))
+		pkt, herr := h264.encode(r.h264_enc, h264.Frame{
+			pixels = px,
+			width  = r.o.width,
+			height = r.o.height,
+			stride = r.o.width * 4,
+			format = .BGRA,
+		}, ts_ns)
+		if herr != .None {
+			r.err = .Encode_Failed
+			return
+		}
+		ts_s := f64(int(r.frames)) / f64(r.o.fps)
+		dur_s := 1.0 / f64(r.o.fps)
+		if merr := mux.add_packet(r.mp4_mux, r.mp4_track, pkt.data, ts_s, dur_s, pkt.keyframe); merr != .None {
+			r.err = .Mux_Failed
+			return
+		}
+	case .GIF:
+		delay_cs := (100 + r.o.fps / 2) / r.o.fps
+		if delay_cs < 2 do delay_cs = 2
+		if !gif.add_frame(&r.gif_enc, px, 0, delay_cs) {
+			r.err = .Encode_Failed
+			return
+		}
+	case .Raw:
+		if r.o.sink != nil {
+			if !r.o.sink(r.o.sink_usr, r.frames, px, r.o.width, r.o.height) {
+				r.err = .Encode_Failed
+				return
+			}
+		}
+	}
+	r.frames = Frame_Index(int(r.frames) + 1)
+}
+
+finish :: proc(r: ^Recorder) -> (data: []u8, err: Error) {
+	if r == nil do return nil, .Invalid_Argument
+	if r.err != .None do return nil, r.err
+	switch r.o.format {
+	case .MP4:
+		out, merr := mux.finalize(r.mp4_mux)
+		if merr != .None {
+			r.err = .Mux_Failed
+			return nil, .Mux_Failed
+		}
+		r.output_data = out
+	case .GIF:
+		out, ok := gif.end(&r.gif_enc)
+		if !ok {
+			r.err = .Encode_Failed
+			return nil, .Encode_Failed
+		}
+		r.output_data = out
+	case .Raw:
+		r.output_data = r.last
+	}
+	return r.output_data, .None
+}
+
+switch_to :: proc "contextless" (r: ^Recorder, app: App) {
+	if r == nil do return
+	r.app = app
+}
+
+frames_of :: proc "contextless" (r: ^Recorder, seconds: f64) -> int {
+	if r == nil || seconds <= 0.0 do return 0
+	n := int(seconds * f64(r.o.fps) + 0.5)
+	return n if n > 0 else 0
+}
+
+fade :: proc(r: ^Recorder, seconds: f64) {
+	if r == nil || len(r.last) == 0 do return
+	if len(r.fade_from) != len(r.last) {
+		buf, ok := memory.arena_allocate_bytes(r.arena, len(r.last), 4)
+		if !ok do return
+		r.fade_from = buf
+	}
+	_ = memory.bytes_copy(r.fade_from, r.last)
+	n := frames_of(r, seconds)
+	r.fade_total = n if n >= 1 else 1
+	r.fade_left = r.fade_total
+}

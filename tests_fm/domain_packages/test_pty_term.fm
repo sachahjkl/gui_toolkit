@@ -1,0 +1,114 @@
+module test_pty_term
+
+// Unit tests for Layer 2 `gt:pty` and `gt:term`:
+// - Native Linux `/dev/ptmx` child execution, output capture, resize, and wait
+// - Mock PTY + `gt:term` async reader thread roundtrip, xterm/SGR mouse input
+//   encoding, bracketed paste, selection extraction, scrollback, and `gt:render`
+//   drawing.
+
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:threads"
+import "gt:base"
+import "gt:pty"
+import "gt:render"
+import "gt:term"
+import "gt:vt"
+
+// run: test_pty_and_term_roundtrip() == 1
+test_pty_and_term_roundtrip :: proc() -> int {
+	backing, ok_mem := os.memory_allocate(8 * 1024 * 1024)
+	if !ok_mem do return 10
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	// 1. Native Linux /dev/ptmx roundtrip spawning `/bin/sh`
+	cmd := [3]string{"/bin/sh", "-c", "printf 'PTY_OK_42\\n'"}
+	child, perr := pty.start(&arena, pty.Start_Options{
+		command = cmd[:],
+		cols    = 80,
+		rows    = 24,
+	})
+	if perr != .None || child == nil do return 11
+	if pty.resize(child, 100, 30) != .None do return 12
+
+	acc := strings.builder_make(&arena)
+	buf: [512]u8
+	for _ in 0 ..< 64 {
+		n, rerr := pty.read(child, buf[:])
+		if rerr != .None do return 13
+		if n == 0 do break
+		_ = strings.builder_append_bytes(&acc, buf[:n])
+		if strings.contains(strings.builder_to_string(&acc), "PTY_OK_42") do break
+	}
+	wres := pty.wait(child, 2000)
+	pty.destroy(child)
+	out_text := strings.builder_to_string(&acc)
+	if !strings.contains(out_text, "PTY_OK_42") do return 14
+	if wres.state != .Exited || wres.code != 0 do return 15
+
+	// 2. Mock PTY + `gt:term` async reader thread + VT grid roundtrip
+	mock, merr := pty.start_mock(&arena, 80, 24, true)
+	if merr != .None || mock == nil do return 16
+
+	t: term.Terminal
+	if !term.terminal_init(&t, &arena, term.Session_Id(1), 80, 24, 128) do return 17
+	term.terminal_attach_pty(&t, mock)
+	if !term.terminal_start_reader(&t) do return 18
+
+	// Type characters through `terminal_event` -> echoed by mock PTY -> async reader -> VT grid
+	for ch in transmute([]u8)string("HELLO") {
+		if term.terminal_event(&t, base.Input_Event{kind = .Text_Input, codepoint = u32(ch)}) != .Taken do return 19
+	}
+
+	// Wait boundedly for async reader thread to deliver echoed text into `t.grid`
+	row_buf: [256]u8
+	got_hello := false
+	for _ in 0 ..< 200 {
+		_ = term.terminal_poll_output(&t)
+		row0 := vt.screen_row_text(&t.grid, 0, row_buf[:])
+		if strings.contains(row0, "HELLO") {
+			got_hello = true
+			break
+		}
+		threads.sleep_milliseconds(2)
+	}
+	term.terminal_stop(&t)
+	if !got_hello do return 20
+
+	// 3. Keyboard (xterm CSI/SS3), SGR mouse, and bracketed paste encoding
+	kbuf: [64]u8
+	up_norm := term.xterm_key(term.Key_Input{key = .Up}, false, kbuf[:])
+	if up_norm != "\x1b[A" do return 21
+	up_app := term.xterm_key(term.Key_Input{key = .Up}, true, kbuf[:])
+	if up_app != "\x1bOA" do return 22
+	ctrl_c := term.xterm_key(term.Key_Input{key = .C, mods = base.Modifiers{ctrl = true}}, false, kbuf[:])
+	if len(ctrl_c) != 1 || ctrl_c[0] != 3 do return 23
+
+	mbuf: [64]u8
+	ms := term.sgr_mouse(term.Mouse_Input{action = .Press, button = .Left, col = 4, row = 2}, mbuf[:])
+	if ms != "\x1b[<0;5;3M" do return 24
+
+	t.modes += term.Modes{.Bracketed_Paste}
+	pbuf: [64]u8
+	bp := term.paste_text(&t, "abc", pbuf[:])
+	if bp != "\x1b[200~abc\x1b[201~" do return 25
+
+	// 4. Selection extraction and `gt:render` draw commands
+	term.select_all(&t)
+	if !term.has_selection(&t) do return 26
+	sel_buf: [512]u8
+	sel := term.selection_text(&t, sel_buf[:])
+	if !strings.contains(sel, "HELLO") do return 27
+
+	cmds: [1024]render.Draw_Command
+	txt_store: [4096]u8
+	dl: render.Draw_List
+	render.draw_list_init(&dl, cmds[:], txt_store[:])
+	t.focused = true
+	term.terminal_draw(&t, &dl, base.Rect{x = 0.0, y = 0.0, width = 640.0, height = 384.0})
+	if dl.count < 3 do return 28
+
+	return 1
+}

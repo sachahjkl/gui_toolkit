@@ -1,0 +1,104 @@
+module h264
+
+// BT.709 limited-range RGB/BGRA to YUV 4:2:0 (I420 and NV12) fixed-point
+// conversion matching the SPS VUI colour parameters.
+// Layer 1 freestanding: zero OS imports, zero mutable package globals.
+
+Pixel_Format :: enum u8 {
+	BGRA = 0,
+	RGBA = 1,
+}
+
+Frame :: struct {
+	pixels: []u8,
+	width:  int,
+	height: int,
+	stride: int,
+	format: Pixel_Format,
+}
+
+// 16-bit fixed-point BT.709 coefficients scaled to 219/255 (Y) and 224/255 (Cb/Cr).
+@(private) Y_R  :: i32(11966)
+@(private) Y_G  :: i32(40254)
+@(private) Y_B  :: i32(4064)
+@(private) CB_R :: i32(-6596)
+@(private) CB_G :: i32(-22189)
+@(private) CB_B :: i32(28785)
+@(private) CR_R :: i32(28785)
+@(private) CR_G :: i32(-26145)
+@(private) CR_B :: i32(-2640)
+
+even_size :: proc "contextless" (width: int, height: int) -> (w: int, h: int) {
+	return (width + 1) & ~int(1), (height + 1) & ~int(1)
+}
+
+frame_fits :: proc "contextless" (frame: Frame, width: int, height: int) -> bool {
+	if frame.width != width || frame.height != height do return false
+	if frame.stride < width * 4 do return false
+	return len(frame.pixels) >= frame.stride * (height - 1) + width * 4
+}
+
+@(private)
+luma_of :: proc "contextless" (r: i32, g: i32, b: i32) -> u8 {
+	v := 16 + ((Y_R * r + Y_G * g + Y_B * b + (1 << 15)) >> 16)
+	if v < 16 do return 16
+	if v > 235 do return 235
+	return u8(v)
+}
+
+@(private)
+chroma_of :: proc "contextless" (r4: i32, g4: i32, b4: i32) -> (cb: u8, cr: u8) {
+	u := 128 + ((CB_R * r4 + CB_G * g4 + CB_B * b4 + (1 << 17)) >> 18)
+	v := 128 + ((CR_R * r4 + CR_G * g4 + CR_B * b4 + (1 << 17)) >> 18)
+	if u < 16 do u = 16
+	if u > 240 do u = 240
+	if v < 16 do v = 16
+	if v > 240 do v = 240
+	return u8(u), u8(v)
+}
+
+@(private)
+convert_planes :: proc "contextless" (frame: Frame, luma: []u8, luma_stride: int, cb: []u8, cr: []u8, chroma_stride: int, step: int) {
+	if frame.width <= 0 || frame.height <= 0 do return
+	r_at := 0 if frame.format == .RGBA else 2
+	b_at := 2 if frame.format == .RGBA else 0
+	width, height := even_size(frame.width, frame.height)
+	last_x := frame.width - 1
+	last_y := frame.height - 1
+	for y := 0; y < height; y += 2 {
+		sy0 := y if y < last_y else last_y
+		sy1 := (y + 1) if (y + 1) < last_y else last_y
+		row0 := sy0 * frame.stride
+		row1 := sy1 * frame.stride
+		out0 := y * luma_stride
+		out1 := (y + 1) * luma_stride
+		chroma_row := (y / 2) * chroma_stride
+		for x := 0; x < width; x += 2 {
+			sx0 := x if x < last_x else last_x
+			sx1 := (x + 1) if (x + 1) < last_x else last_x
+			p0 := sx0 * 4
+			p1 := sx1 * 4
+			r00 := i32(frame.pixels[row0 + p0 + r_at]); g00 := i32(frame.pixels[row0 + p0 + 1]); b00 := i32(frame.pixels[row0 + p0 + b_at])
+			r01 := i32(frame.pixels[row0 + p1 + r_at]); g01 := i32(frame.pixels[row0 + p1 + 1]); b01 := i32(frame.pixels[row0 + p1 + b_at])
+			r10 := i32(frame.pixels[row1 + p0 + r_at]); g10 := i32(frame.pixels[row1 + p0 + 1]); b10 := i32(frame.pixels[row1 + p0 + b_at])
+			r11 := i32(frame.pixels[row1 + p1 + r_at]); g11 := i32(frame.pixels[row1 + p1 + 1]); b11 := i32(frame.pixels[row1 + p1 + b_at])
+			luma[out0 + x] = luma_of(r00, g00, b00)
+			luma[out0 + x + 1] = luma_of(r01, g01, b01)
+			luma[out1 + x] = luma_of(r10, g10, b10)
+			luma[out1 + x + 1] = luma_of(r11, g11, b11)
+			u, v := chroma_of(r00 + r01 + r10 + r11, g00 + g01 + g10 + g11, b00 + b01 + b10 + b11)
+			at := chroma_row + (x / 2) * step
+			cb[at] = u
+			cr[at] = v
+		}
+	}
+}
+
+to_i420 :: proc "contextless" (frame: Frame, luma: []u8, luma_stride: int, cb: []u8, cr: []u8, chroma_stride: int) {
+	convert_planes(frame, luma, luma_stride, cb, cr, chroma_stride, 1)
+}
+
+to_nv12 :: proc "contextless" (frame: Frame, luma: []u8, luma_stride: int, chroma: []u8, chroma_stride: int) {
+	if len(chroma) < 2 do return
+	convert_planes(frame, luma, luma_stride, chroma, chroma[1:], chroma_stride, 2)
+}

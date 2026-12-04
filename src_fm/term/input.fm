@@ -1,0 +1,349 @@
+module term
+
+// Keyboard (xterm CSI/SS3), SGR mouse (CSI < b ; x ; y M/m), bracketed paste,
+// and pointer selection input handling for `gt:term`.
+
+import "formula:memory"
+import "formula:utf8"
+import "gt:base"
+
+@(private)
+append_bytes :: proc "contextless" (dst: []u8, pos: ^int, s: string) {
+	b := transmute([]u8)s
+	for i in 0 ..< len(b) {
+		if pos^ >= len(dst) do return
+		dst[pos^] = b[i]
+		pos^ += 1
+	}
+}
+
+@(private)
+append_uint :: proc "contextless" (dst: []u8, pos: ^int, val: int) {
+	if val <= 0 {
+		append_bytes(dst, pos, "0")
+		return
+	}
+	digits: [16]u8
+	n := 0
+	v := val
+	for v > 0 && n < 16 {
+		digits[n] = u8('0' + (v % 10))
+		v /= 10
+		n += 1
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		if pos^ >= len(dst) do return
+		dst[pos^] = digits[i]
+		pos^ += 1
+	}
+}
+
+@(private)
+append_byte :: proc "contextless" (dst: []u8, pos: ^int, b: u8) {
+	if pos^ >= len(dst) do return
+	dst[pos^] = b
+	pos^ += 1
+}
+
+// Encodes `k` into xterm escape bytes inside `buf`.
+xterm_key :: proc "contextless" (k: Key_Input, app_cursor: bool, buf: []u8) -> string {
+	pos := 0
+	m := 1
+	if k.mods.shift do m += 1
+	if k.mods.alt do m += 2
+	if k.mods.ctrl do m += 4
+
+	emit_letter :: proc "contextless" (dst: []u8, pos: ^int, final: u8, m: int, app_cursor: bool) {
+		if m > 1 {
+			append_bytes(dst, pos, "\x1b[1;")
+			append_uint(dst, pos, m)
+			append_byte(dst, pos, final)
+			return
+		}
+		append_bytes(dst, pos, "\x1bO" if app_cursor else "\x1b[")
+		append_byte(dst, pos, final)
+	}
+
+	emit_tilde :: proc "contextless" (dst: []u8, pos: ^int, num: int, m: int) {
+		append_bytes(dst, pos, "\x1b[")
+		append_uint(dst, pos, num)
+		if m > 1 {
+			append_byte(dst, pos, ';')
+			append_uint(dst, pos, m)
+		}
+		append_byte(dst, pos, '~')
+	}
+
+	switch k.key {
+	case .Enter:
+		if k.mods.alt do append_byte(buf, &pos, 0x1B)
+		append_byte(buf, &pos, '\r')
+	case .Backspace:
+		if k.mods.alt do append_byte(buf, &pos, 0x1B)
+		append_byte(buf, &pos, 0x08 if k.mods.ctrl else 0x7F)
+	case .Tab:
+		if k.mods.shift {
+			append_bytes(buf, &pos, "\x1b[Z")
+		} else {
+			if k.mods.alt do append_byte(buf, &pos, 0x1B)
+			append_byte(buf, &pos, '\t')
+		}
+	case .Escape:
+		if k.mods.alt do append_byte(buf, &pos, 0x1B)
+		append_byte(buf, &pos, 0x1B)
+	case .Up:        emit_letter(buf, &pos, 'A', m, app_cursor)
+	case .Down:      emit_letter(buf, &pos, 'B', m, app_cursor)
+	case .Right:     emit_letter(buf, &pos, 'C', m, app_cursor)
+	case .Left:      emit_letter(buf, &pos, 'D', m, app_cursor)
+	case .Home:      emit_letter(buf, &pos, 'H', m, app_cursor)
+	case .End:       emit_letter(buf, &pos, 'F', m, app_cursor)
+	case .Insert:    emit_tilde(buf, &pos, 2, m)
+	case .Delete:    emit_tilde(buf, &pos, 3, m)
+	case .Page_Up:   emit_tilde(buf, &pos, 5, m)
+	case .Page_Down: emit_tilde(buf, &pos, 6, m)
+	case .F1, .F2, .F3, .F4:
+		final := u8('P' + (int(k.key) - int(base.Key.F1)))
+		if m > 1 {
+			append_bytes(buf, &pos, "\x1b[1;")
+			append_uint(buf, &pos, m)
+			append_byte(buf, &pos, final)
+		} else {
+			append_bytes(buf, &pos, "\x1bO")
+			append_byte(buf, &pos, final)
+		}
+	case .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12:
+		F_NUMS := [8]int{15, 17, 18, 19, 20, 21, 23, 24}
+		emit_tilde(buf, &pos, F_NUMS[int(k.key) - int(base.Key.F5)], m)
+	case .Space:
+		if k.mods.alt do append_byte(buf, &pos, 0x1B)
+		append_byte(buf, &pos, 0x00 if k.mods.ctrl else ' ')
+	case .A ..= .Z:
+		if k.mods.alt do append_byte(buf, &pos, 0x1B)
+		ch := u8('a' + (int(k.key) - int(base.Key.A)))
+		if k.mods.ctrl {
+			append_byte(buf, &pos, ch - 'a' + 1)
+		} else if k.mods.shift {
+			append_byte(buf, &pos, ch - ('a' - 'A'))
+		} else {
+			append_byte(buf, &pos, ch)
+		}
+	case .Digit_0 ..= .Digit_9:
+		if !k.mods.ctrl {
+			if k.mods.alt do append_byte(buf, &pos, 0x1B)
+			append_byte(buf, &pos, u8('0' + (int(k.key) - int(base.Key.Digit_0))))
+		}
+	case .None, .Comma, .Minus, .Period, .Slash, .Semicolon, .Equal,
+	     .Bracket_Left, .Backslash, .Bracket_Right, .Grave:
+	}
+	return transmute(string)buf[:pos]
+}
+
+// Encodes an SGR (1006) mouse sequence `ESC [ < cb ; cx ; cy M/m`.
+sgr_mouse :: proc "contextless" (m: Mouse_Input, buf: []u8) -> string {
+	pos := 0
+	cb := 0
+	switch m.button {
+	case .Left:       cb = 0
+	case .Middle:     cb = 1
+	case .Right:      cb = 2
+	case .None:       cb = 3
+	case .Wheel_Up:   cb = 64
+	case .Wheel_Down: cb = 65
+	}
+	if m.action == .Motion do cb += 32
+	if m.mods.shift do cb += 4
+	if m.mods.alt do cb += 8
+	if m.mods.ctrl do cb += 16
+	cx := m.col + 1; if cx < 1 do cx = 1
+	cy := m.row + 1; if cy < 1 do cy = 1
+	append_bytes(buf, &pos, "\x1b[<")
+	append_uint(buf, &pos, cb)
+	append_byte(buf, &pos, ';')
+	append_uint(buf, &pos, cx)
+	append_byte(buf, &pos, ';')
+	append_uint(buf, &pos, cy)
+	append_byte(buf, &pos, 'm' if m.action == .Release else 'M')
+	return transmute(string)buf[:pos]
+}
+
+// Formats clipboard text for terminal paste (bracketed paste or CR-normalized).
+paste_text :: proc "contextless" (t: ^Terminal, s: string, dst: []u8) -> string {
+	pos := 0
+	if t != nil && (.Bracketed_Paste in t.modes) {
+		append_bytes(dst, &pos, "\x1b[200~")
+		append_bytes(dst, &pos, s)
+		append_bytes(dst, &pos, "\x1b[201~")
+		return transmute(string)dst[:pos]
+	}
+	bytes := transmute([]u8)s
+	i := 0
+	for i < len(bytes) {
+		if bytes[i] == '\r' && i + 1 < len(bytes) && bytes[i + 1] == '\n' {
+			append_byte(dst, &pos, '\r')
+			i += 2
+		} else if bytes[i] == '\n' {
+			append_byte(dst, &pos, '\r')
+			i += 1
+		} else {
+			append_byte(dst, &pos, bytes[i])
+			i += 1
+		}
+	}
+	return transmute(string)dst[:pos]
+}
+
+paste :: proc(t: ^Terminal, s: string) {
+	if t == nil || t.read_only || len(s) == 0 do return
+	buf: [8192]u8
+	out := paste_text(t, s, buf[:])
+	_ = terminal_write(t, out)
+	scroll_bottom(t)
+	selection_drop(t)
+}
+
+@(private)
+key_printable :: proc "contextless" (k: base.Key) -> bool {
+	if k >= .A && k <= .Z do return true
+	if k >= .Digit_0 && k <= .Digit_9 do return true
+	return k == .Space || k == .Comma || k == .Period || k == .Slash ||
+		k == .Grave || k == .Minus || k == .Equal || k == .Semicolon ||
+		k == .Bracket_Left || k == .Backslash || k == .Bracket_Right
+}
+
+cell_at :: proc "contextless" (t: ^Terminal, p: base.Vec2) -> (col: int, row: int) {
+	cw := t.metrics.cell_w if t.metrics.cell_w > 1.0 else f32(8.0)
+	ch := t.metrics.cell_h if t.metrics.cell_h > 1.0 else f32(16.0)
+	col = int((p.x - t.origin.x) / cw)
+	row = int((p.y - t.origin.y) / ch)
+	if col < 0 do col = 0
+	if col >= t.grid.cols do col = t.grid.cols - 1
+	if row < 0 do row = 0
+	if row >= t.grid.rows do row = t.grid.rows - 1
+	return col, row
+}
+
+@(private)
+mouse_btn_of :: proc "contextless" (b: base.Mouse_Button) -> Mouse_Button {
+	switch b {
+	case .Left:   return .Left
+	case .Right:  return .Right
+	case .Middle: return .Middle
+	case .None:   return .None
+	}
+	return .None
+}
+
+// Processes one `base.Input_Event` against `t`, writing encoded bytes to the
+// attached PTY and updating selection/scrollback.
+terminal_event :: proc(t: ^Terminal, e: base.Input_Event) -> Outcome {
+	if t == nil do return .Ignored
+	switch e.kind {
+	case .Key_Down:
+		is_copy := (e.key == .C && e.modifiers.ctrl && (e.modifiers.shift || t.read_only)) ||
+			(e.key == .Insert && e.modifiers.ctrl)
+		if is_copy {
+			return .Copy if has_selection(t) else .Taken
+		}
+		is_paste := ((e.key == .V && e.modifiers.ctrl && e.modifiers.shift) ||
+			(e.key == .Insert && e.modifiers.shift)) && !t.read_only
+		if is_paste do return .Paste
+		if e.key == .Page_Up && e.modifiers.shift {
+			scroll(t, -t.grid.rows)
+			return .Taken
+		}
+		if e.key == .Page_Down && e.modifiers.shift {
+			scroll(t, t.grid.rows)
+			return .Taken
+		}
+		if t.read_only do return .Ignored
+		// Printable keys without Ctrl/Alt are delivered via `.Text_Input`.
+		if key_printable(e.key) && !e.modifiers.ctrl && !e.modifiers.alt do return .Taken
+		buf: [KEY_BYTES]u8
+		seq := xterm_key(Key_Input{key = e.key, mods = e.modifiers}, .App_Cursor in t.modes, buf[:])
+		if len(seq) > 0 {
+			_ = terminal_write(t, seq)
+			scroll_bottom(t)
+			selection_drop(t)
+		}
+		return .Taken
+	case .Key_Up:
+		return .Ignored if t.read_only else .Taken
+	case .Text_Input:
+		if t.read_only do return .Ignored
+		if e.codepoint >= 32 && e.codepoint != 127 {
+			enc, n := utf8.encode_rune(e.codepoint)
+			if n > 0 {
+				_ = terminal_write(t, transmute(string)enc[:n])
+				scroll_bottom(t)
+				selection_drop(t)
+			}
+		}
+		return .Taken
+	case .Mouse_Wheel:
+		if e.modifiers.ctrl do return .Ignored
+		if !t.read_only && (.Mouse_Tracking in t.modes) {
+			col, row := cell_at(t, e.position)
+			btn := Mouse_Button.Wheel_Down if e.wheel.y > 0.0 else Mouse_Button.Wheel_Up
+			buf: [KEY_BYTES]u8
+			_ = terminal_write(t, sgr_mouse(Mouse_Input{action = .Press, button = btn, mods = e.modifiers, col = col, row = row}, buf[:]))
+			return .Taken
+		}
+		lines := int(e.wheel.y * 3.0)
+		if lines == 0 do lines = 1 if e.wheel.y > 0.0 else -1
+		scroll(t, lines)
+		return .Taken
+	case .Mouse_Down:
+		if e.button == .Right && (!(.Mouse_Tracking in t.modes) || e.modifiers.shift) {
+			return .Menu
+		}
+		col, row := cell_at(t, e.position)
+		if !t.read_only && (.Mouse_Tracking in t.modes) && !e.modifiers.shift {
+			t.press = .Program
+			t.press_button = e.button
+			buf: [KEY_BYTES]u8
+			_ = terminal_write(t, sgr_mouse(Mouse_Input{action = .Press, button = mouse_btn_of(e.button), mods = e.modifiers, held = true, col = col, row = row}, buf[:]))
+			return .Taken
+		}
+		if e.button == .Left {
+			sb := scrollbar(t)
+			log_row := sb.offset + row
+			t.press = .Select
+			t.press_button = .Left
+			t.press_cell_col = col
+			t.press_cell_row = log_row
+			t.sel = Selection{active = false, start_row = log_row, start_col = col, end_row = log_row, end_col = col}
+			return .Taken
+		}
+	case .Mouse_Move:
+		col, row := cell_at(t, e.position)
+		if t.press == .Select {
+			sb := scrollbar(t)
+			log_row := sb.offset + row
+			if col != t.press_cell_col || log_row != t.press_cell_row || t.sel.active {
+				t.sel.active = true
+				t.sel.end_row = log_row
+				t.sel.end_col = col
+			}
+			return .Taken
+		}
+		if t.press == .Program {
+			buf: [KEY_BYTES]u8
+			_ = terminal_write(t, sgr_mouse(Mouse_Input{action = .Motion, button = mouse_btn_of(t.press_button), mods = e.modifiers, held = true, col = col, row = row}, buf[:]))
+			return .Taken
+		}
+	case .Mouse_Up:
+		if t.press == .Program && e.button == t.press_button {
+			col, row := cell_at(t, e.position)
+			buf: [KEY_BYTES]u8
+			_ = terminal_write(t, sgr_mouse(Mouse_Input{action = .Release, button = mouse_btn_of(e.button), mods = e.modifiers, col = col, row = row}, buf[:]))
+			t.press = .None
+			return .Taken
+		}
+		if t.press == .Select && e.button == .Left {
+			t.press = .None
+			return .Taken
+		}
+	case .None, .Resize, .Close:
+	}
+	return .Ignored
+}

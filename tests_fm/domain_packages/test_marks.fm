@@ -1,0 +1,154 @@
+module test_marks
+
+// Comprehensive unit tests for Layer 1 freestanding `gt:marks`:
+// shape creation, interaction state machine (`step`), hit testing, handles,
+// arrow curves & RDP simplification, undo/redo, z-ordering, crop, RGBA
+// flattening (mosaic/blur/vector), `gt:render` drawing, and range-anchored
+// `Code_Mark` updates.
+
+import "formula:collections"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:marks"
+import "gt:render"
+
+// run: test_marks_all() == 1
+test_marks_all :: proc() -> int {
+	backing, ok_mem := os.memory_allocate(8 * 1024 * 1024)
+	if !ok_mem do return 10
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	// 1. Model init, view fit, and drawing a rectangle via `step`
+	m: marks.Model
+	marks.init(&m, &arena, 200, 120)
+	marks.view_place(&m, marks.Box{min = base.Vec2{x = 0.0, y = 0.0}, max = base.Vec2{x = 400.0, y = 240.0}})
+	if !marks.idle(&m) do return 11
+	if m.view.zoom <= 0.0 do return 12
+
+	marks.tool_set(&m, .Rectangle)
+	p0 := marks.to_window(m.view, base.Vec2{x = 20.0, y = 20.0})
+	p1 := marks.to_window(m.view, base.Vec2{x = 80.0, y = 60.0})
+	if !marks.step(&m, marks.Event{kind = .Press, at = p0, button = .Left}) do return 13
+	if m.mode.kind != .Drawing do return 14
+	if !marks.step(&m, marks.Event{kind = .Move, at = p1}) do return 15
+	if !marks.step(&m, marks.Event{kind = .Release, at = p1, button = .Left}) do return 16
+	if !marks.idle(&m) || m.doc.shapes.count != 1 do return 17
+	if !marks.can_undo(&m) do return 18
+
+	// 2. Hit testing & handle hit testing
+	if marks.hit(&m.doc, base.Vec2{x = 20.0, y = 40.0}, 4.0) != 0 do return 19
+	if marks.handle_hit(&m.doc, base.Vec2{x = 80.0, y = 60.0}, 4.0) != .Bottom_Right do return 20
+
+	// 3. Arrow with bend & freehand RDP simplification
+	marks.tool_set(&m, .Arrow)
+	a0 := marks.to_window(m.view, base.Vec2{x = 10.0, y = 90.0})
+	a1 := marks.to_window(m.view, base.Vec2{x = 110.0, y = 90.0})
+	_ = marks.step(&m, marks.Event{kind = .Press, at = a0, button = .Left})
+	_ = marks.step(&m, marks.Event{kind = .Move, at = a1})
+	_ = marks.step(&m, marks.Event{kind = .Release, at = a1, button = .Left})
+	if m.doc.shapes.count != 2 do return 21
+
+	shapes := collections.array_slice(&m.doc.shapes)
+	shapes[1].bend = base.Vec2{x = 0.0, y = 0.25}
+	marks.arrow_trace(&shapes[1])
+	if shapes[1].curve.count < 4 do return 22
+
+	raw_pts := [5]marks.Vec{
+		marks.Vec{x = 0.0, y = 0.0},
+		marks.Vec{x = 25.0, y = 0.2},
+		marks.Vec{x = 50.0, y = 0.1},
+		marks.Vec{x = 75.0, y = 0.0},
+		marks.Vec{x = 100.0, y = 0.0},
+	}
+	simp := marks.simplify(&arena, raw_pts[:], 1.0)
+	if simp.count != 2 do return 23
+
+	// 4. Pen stroke via gt:ink + Highlighter + Pixelate + Blur + Crop
+	marks.tool_set(&m, .Pen)
+	k0 := marks.to_window(m.view, base.Vec2{x = 120.0, y = 20.0})
+	k1 := marks.to_window(m.view, base.Vec2{x = 140.0, y = 40.0})
+	k2 := marks.to_window(m.view, base.Vec2{x = 160.0, y = 30.0})
+	_ = marks.step(&m, marks.Event{kind = .Press, at = k0, button = .Left, time = 0.0, pressure = 0.5})
+	_ = marks.step(&m, marks.Event{kind = .Move, at = k1, time = 10.0, pressure = 0.7})
+	_ = marks.step(&m, marks.Event{kind = .Move, at = k2, time = 20.0, pressure = 0.6})
+	_ = marks.step(&m, marks.Event{kind = .Release, at = k2, button = .Left})
+	if m.doc.shapes.count != 3 do return 24
+	shapes = collections.array_slice(&m.doc.shapes)
+	if len(shapes[2].polygon) < 3 do return 25
+
+	// 5. Undo / Redo + Duplicate + Nudge + Z-Order
+	if !marks.undo(&m) || m.doc.shapes.count != 2 do return 26
+	if !marks.redo(&m) || m.doc.shapes.count != 3 do return 27
+	marks.select(&m, 0)
+	if !marks.can_order(&m, .Front) do return 28
+	if !marks.order(&m, .Front) do return 29
+	if !marks.duplicate(&m) || m.doc.shapes.count != 4 do return 30
+	if !marks.nudge(&m, base.Vec2{x = 5.0, y = -3.0}) do return 31
+
+	// 6. Add Pixelate + Blur + Crop and flatten onto an RGBA picture
+	_ = marks.add(&m, marks.Shape{
+		kind  = .Pixelate,
+		a     = base.Vec2{x = 0.0, y = 0.0},
+		b     = base.Vec2{x = 40.0, y = 40.0},
+		style = marks.STYLE_DEFAULT,
+	})
+	_ = marks.add(&m, marks.Shape{
+		kind  = .Blur,
+		a     = base.Vec2{x = 40.0, y = 0.0},
+		b     = base.Vec2{x = 80.0, y = 40.0},
+		style = marks.STYLE_DEFAULT,
+	})
+	if !marks.crop_set(&m, marks.Box{min = base.Vec2{x = 10.0, y = 10.0}, max = base.Vec2{x = 110.0, y = 90.0}}) do return 32
+
+	img, ok_img := memory.arena_allocate_bytes(&arena, 200 * 120 * 4, 4)
+	if !ok_img do return 33
+	for y in 0 ..< 120 {
+		for x in 0 ..< 200 {
+			o := (y * 200 + x) * 4
+			img[o + 0] = u8((x * 2) & 255)
+			img[o + 1] = u8((y * 2) & 255)
+			img[o + 2] = 180
+			img[o + 3] = 255
+		}
+	}
+	flat, fw, fh, ok_fl := marks.flatten(&arena, &m, img, 200, 120)
+	if !ok_fl || fw != 100 || fh != 80 || len(flat) != 100 * 80 * 4 do return 34
+
+	// 7. Immediate-mode `gt:render` draw helper
+	cmds: [1024]render.Draw_Command
+	dl: render.Draw_List
+	render.draw_list_init(&dl, cmds[:])
+	marks.draw_model(&arena, &dl, &m)
+	if dl.count == 0 do return 35
+
+	// 8. Range-anchored `Code_Mark` store and edit shifting
+	cm_store: marks.Code_Mark_Store
+	marks.code_mark_store_init(&cm_store, &arena)
+	mid1 := marks.code_mark_add(&cm_store, marks.Code_Mark{
+		kind       = .Bookmark,
+		path       = "src/main.fm",
+		start_byte = 100,
+		end_byte   = 120,
+		line       = 10,
+		col        = 4,
+		label      = "entry",
+	})
+	if u64(mid1) == 0 do return 36
+	// Insert 15 bytes and 2 lines at byte 50 (before mark)
+	marks.code_mark_adjust_edit(&cm_store, "src/main.fm", 50, 50, 15, 4, 2)
+	found := marks.code_mark_find_at(&cm_store, "src/main.fm", 120)
+	if found == nil || found.start_byte != 115 || found.end_byte != 135 || found.line != 12 do return 37
+	if found.label != "entry" do return 38
+	if !marks.code_mark_remove(&cm_store, mid1) || cm_store.items.count != 0 do return 39
+
+	// 9. Verify bit_set props work cleanly
+	_, props := marks.style_shown(&m)
+	_ = props
+	if !(.Color in marks.kind_props(.Rectangle)) do return 40
+	if !(.Blur_Radius in marks.kind_props(.Blur)) do return 41
+
+	return 1
+}

@@ -1,0 +1,364 @@
+module shell_thumbnail
+
+// Portable shell thumbnail integration:
+// - Freedesktop.org Thumbnail Managing Standard (XDG cache paths, canonical
+//   RFC 3986 `file://` URI percent-encoding, RFC 1321 MD5 hash, read/write
+//   helpers for `normal`/`large`/`x-large`/`xx-large` caches).
+// - Windows Explorer COM thumbnail provider helpers (`GUID`, `guid_parse`,
+//   `bgra_on_white`, zero-global `Provider` instance).
+// Layer 2 module; zero mutable package globals.
+
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+
+DOCUMENT_MAX :: 256 * 1024 * 1024
+
+Hresult :: distinct i32
+
+S_OK                      :: Hresult(0)
+S_FALSE                   :: Hresult(1)
+E_NOINTERFACE             :: Hresult(-2147467262)
+E_POINTER                 :: Hresult(-2147467261)
+E_FAIL                    :: Hresult(-2147467259)
+E_OUTOFMEMORY             :: Hresult(-2147024882)
+E_UNEXPECTED              :: Hresult(-2147418113)
+CLASS_E_NOAGGREGATION     :: Hresult(-2147221232)
+CLASS_E_CLASSNOTAVAILABLE :: Hresult(-2147221231)
+ALREADY_INITIALIZED       :: Hresult(-2147023649)
+
+Thumbnail_Size :: enum u8 {
+	Normal   = 0, // 128x128
+	Large    = 1, // 256x256
+	X_Large  = 2, // 512x512
+	XX_Large = 3, // 1024x1024
+}
+
+Cache_Error :: enum u8 {
+	None         = 0,
+	Invalid_Path = 1,
+	Not_Found    = 2,
+	Io_Failed    = 3,
+	Unsupported  = 4,
+}
+
+GUID :: struct {
+	data1: u32,
+	data2: u16,
+	data3: u16,
+	data4: [8]u8,
+}
+
+Render_Proc :: #type proc(arena: ^memory.Arena, user: rawptr, data: []u8, size: int) -> (rgba: []u8, width: int, height: int, ok: bool)
+
+// Zero-global thumbnail provider state (replaces Odin's global `provider_config`).
+Provider :: struct {
+	clsid:  GUID,
+	render: Render_Proc,
+	user:   rawptr,
+	ready:  bool,
+	locks:  i32,
+}
+
+thumbnail_pixels :: proc "contextless" (sz: Thumbnail_Size) -> int {
+	switch sz {
+	case .Normal:   return 128
+	case .Large:    return 256
+	case .X_Large:  return 512
+	case .XX_Large: return 1024
+	}
+	return 256
+}
+
+thumbnail_subdir :: proc "contextless" (sz: Thumbnail_Size) -> string {
+	switch sz {
+	case .Normal:   return "normal"
+	case .Large:    return "large"
+	case .X_Large:  return "x-large"
+	case .XX_Large: return "xx-large"
+	}
+	return "large"
+}
+
+provider_init :: proc "contextless" (p: ^Provider, clsid: string, render: Render_Proc, user: rawptr = nil) -> bool {
+	if p == nil do return false
+	g, ok := guid_parse(clsid)
+	p^ = Provider{
+		clsid  = g,
+		render = render,
+		user   = user,
+		ready  = ok && render != nil,
+		locks  = 0,
+	}
+	return p.ready
+}
+
+provider_render :: proc(p: ^Provider, arena: ^memory.Arena, data: []u8, size: int) -> (bgra: []u8, width: int, height: int, err: Cache_Error) {
+	if p == nil || !p.ready || p.render == nil || arena == nil do return nil, 0, 0, .Unsupported
+	if len(data) == 0 || len(data) > DOCUMENT_MAX || size <= 0 do return nil, 0, 0, .Invalid_Path
+	rgba, w, h, ok := p.render(arena, p.user, data, size)
+	if !ok || w <= 0 || h <= 0 || len(rgba) < w * h * 4 do return nil, 0, 0, .Io_Failed
+	out, ok_b := memory.arena_allocate_bytes(arena, w * h * 4, 4)
+	if !ok_b do return nil, 0, 0, .Io_Failed
+	bgra_on_white(rgba[:w * h * 4], out)
+	return out, w, h, .None
+}
+
+// ============================================================================
+// COM GUID Parsing & BGRA Compositing
+// ============================================================================
+
+@(private)
+parse_hex_u64 :: proc "contextless" (s: string) -> (v: u64, ok: bool) {
+	b := transmute([]u8)s
+	for i in 0 ..< len(b) {
+		c := b[i]
+		d: u8
+		if c >= '0' && c <= '9' {
+			d = c - '0'
+		} else if c >= 'a' && c <= 'f' {
+			d = c - 'a' + 10
+		} else if c >= 'A' && c <= 'F' {
+			d = c - 'A' + 10
+		} else {
+			return 0, false
+		}
+		v = (v << 4) | u64(d)
+	}
+	return v, true
+}
+
+guid_parse :: proc "contextless" (s: string) -> (g: GUID, ok: bool) {
+	b := transmute([]u8)s
+	if len(b) != 38 || b[0] != '{' || b[37] != '}' do return GUID{}, false
+	if b[9] != '-' || b[14] != '-' || b[19] != '-' || b[24] != '-' do return GUID{}, false
+	a, ok1 := parse_hex_u64(transmute(string)b[1:9])
+	c2, ok2 := parse_hex_u64(transmute(string)b[10:14])
+	c3, ok3 := parse_hex_u64(transmute(string)b[15:19])
+	d, ok4 := parse_hex_u64(transmute(string)b[20:24])
+	e, ok5 := parse_hex_u64(transmute(string)b[25:37])
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 do return GUID{}, false
+	g.data1 = u32(a)
+	g.data2 = u16(c2)
+	g.data3 = u16(c3)
+	g.data4[0] = u8(d >> 8)
+	g.data4[1] = u8(d & 0xFF)
+	for i in 0 ..< 6 {
+		g.data4[2 + i] = u8((e >> u32(8 * (5 - i))) & 0xFF)
+	}
+	return g, true
+}
+
+guid_equals :: proc "contextless" (a: GUID, b: GUID) -> bool {
+	if a.data1 != b.data1 || a.data2 != b.data2 || a.data3 != b.data3 do return false
+	for i in 0 ..< 8 {
+		if a.data4[i] != b.data4[i] do return false
+	}
+	return true
+}
+
+// Composites straight RGBA8 pixels over opaque white into BGRA8 (for Windows Explorer HBITMAPs).
+bgra_on_white :: proc "contextless" (rgba: []u8, bgra: []u8) {
+	n := len(rgba) if len(rgba) < len(bgra) else len(bgra)
+	n /= 4
+	for i in 0 ..< n {
+		o := i * 4
+		a := u32(rgba[o + 3])
+		inv := 255 - a
+		bgra[o + 0] = u8((u32(rgba[o + 2]) * a + 255 * inv + 127) / 255)
+		bgra[o + 1] = u8((u32(rgba[o + 1]) * a + 255 * inv + 127) / 255)
+		bgra[o + 2] = u8((u32(rgba[o + 0]) * a + 255 * inv + 127) / 255)
+		bgra[o + 3] = 255
+	}
+}
+
+// ============================================================================
+// Pure-Formula RFC 1321 MD5 (for Freedesktop.org XDG Thumbnail Cache Filenames)
+// ============================================================================
+
+@(private)
+rotl32 :: proc "contextless" (x: u32, n: u32) -> u32 {
+	return (x << n) | (x >> (32 - n))
+}
+
+// Computes the 16-byte RFC 1321 MD5 digest of `data`.
+md5 :: proc "contextless" (data: []u8) -> [16]u8 {
+	S :: [64]u32{
+		7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+		5, 9,  14, 20, 5, 9,  14, 20, 5, 9,  14, 20, 5, 9,  14, 20,
+		4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+		6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+	}
+	K :: [64]u32{
+		0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+		0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+		0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+		0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+		0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+		0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+		0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+		0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+	}
+
+	a0 := u32(0x67452301)
+	b0 := u32(0xefcdab89)
+	c0 := u32(0x98badcfe)
+	d0 := u32(0x10325476)
+
+	bit_len := u64(len(data)) * 8
+	rem := len(data) % 64
+	pad_len := (56 - rem) if rem < 56 else (120 - rem)
+	total := len(data) + pad_len + 8
+
+	block: [64]u8
+	for off := 0; off < total; off += 64 {
+		for i in 0 ..< 64 {
+			idx := off + i
+			if idx < len(data) {
+				block[i] = data[idx]
+			} else if idx == len(data) {
+				block[i] = 0x80
+			} else if idx >= total - 8 {
+				shift := u32((idx - (total - 8)) * 8)
+				block[i] = u8((bit_len >> shift) & 0xFF)
+			} else {
+				block[i] = 0
+			}
+		}
+		M: [16]u32
+		for i in 0 ..< 16 {
+			o := i * 4
+			M[i] = u32(block[o]) | (u32(block[o + 1]) << 8) | (u32(block[o + 2]) << 16) | (u32(block[o + 3]) << 24)
+		}
+		A := a0; B := b0; C := c0; D := d0
+		for i in 0 ..< 64 {
+			F: u32
+			g: int
+			if i < 16 {
+				F = (B & C) | ((~B) & D)
+				g = i
+			} else if i < 32 {
+				F = (D & B) | ((~D) & C)
+				g = (5 * i + 1) % 16
+			} else if i < 48 {
+				F = B ~ C ~ D
+				g = (3 * i + 5) % 16
+			} else {
+				F = C ~ (B | (~D))
+				g = (7 * i) % 16
+			}
+			F = F + A + K[i] + M[g]
+			A = D
+			D = C
+			C = B
+			B = B + rotl32(F, S[i])
+		}
+		a0 += A; b0 += B; c0 += C; d0 += D
+	}
+
+	out: [16]u8
+	words := [4]u32{a0, b0, c0, d0}
+	for i in 0 ..< 4 {
+		out[i * 4 + 0] = u8(words[i] & 0xFF)
+		out[i * 4 + 1] = u8((words[i] >> 8) & 0xFF)
+		out[i * 4 + 2] = u8((words[i] >> 16) & 0xFF)
+		out[i * 4 + 3] = u8((words[i] >> 24) & 0xFF)
+	}
+	return out
+}
+
+md5_hex :: proc(arena: ^memory.Arena, data: []u8) -> string {
+	digest := md5(data)
+	hex := transmute([]u8)string("0123456789abcdef")
+	out, ok := memory.arena_allocate_bytes(arena, 32, 1)
+	if !ok do return ""
+	for i in 0 ..< 16 {
+		out[i * 2] = hex[(digest[i] >> 4) & 0xF]
+		out[i * 2 + 1] = hex[digest[i] & 0xF]
+	}
+	return transmute(string)out
+}
+
+// ============================================================================
+// Freedesktop.org XDG Thumbnail Cache Helpers
+// ============================================================================
+
+@(private)
+is_uri_unreserved :: proc "contextless" (c: u8) -> bool {
+	if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') do return true
+	return c == '/' || c == '-' || c == '.' || c == '_' || c == '~' || c == ':'
+}
+
+// Builds a canonical `file://` URI per the Freedesktop Thumbnail Managing Standard.
+file_uri :: proc(arena: ^memory.Arena, absolute_path: string) -> (uri: string, err: Cache_Error) {
+	if arena == nil || len(absolute_path) == 0 do return "", .Invalid_Path
+	pb := transmute([]u8)absolute_path
+	if pb[0] != '/' do return "", .Invalid_Path
+	hex := transmute([]u8)string("0123456789ABCDEF")
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "file://")
+	for i in 0 ..< len(pb) {
+		c := pb[i]
+		if is_uri_unreserved(c) {
+			_ = strings.builder_append_byte(&b, c)
+		} else {
+			_ = strings.builder_append_byte(&b, '%')
+			_ = strings.builder_append_byte(&b, hex[(c >> 4) & 0xF])
+			_ = strings.builder_append_byte(&b, hex[c & 0xF])
+		}
+	}
+	return strings.builder_to_string(&b), .None
+}
+
+// Resolves `$XDG_CACHE_HOME/thumbnails/<size>` or `$HOME/.cache/thumbnails/<size>`.
+xdg_cache_dir :: proc(arena: ^memory.Arena, sz: Thumbnail_Size, cache_root_override: string = "") -> (dir: string, err: Cache_Error) {
+	if arena == nil do return "", .Invalid_Path
+	b := strings.builder_make(arena)
+	if len(cache_root_override) > 0 {
+		_ = strings.builder_append_string(&b, cache_root_override)
+	} else if xdg, ok_x := os.environment_get(arena, "XDG_CACHE_HOME"); ok_x && len(xdg) > 0 {
+		_ = strings.builder_append_string(&b, xdg)
+	} else if home, ok_h := os.environment_get(arena, "HOME"); ok_h && len(home) > 0 {
+		_ = strings.builder_append_string(&b, home)
+		_ = strings.builder_append_string(&b, "/.cache")
+	} else {
+		return "", .Not_Found
+	}
+	_ = strings.builder_append_string(&b, "/thumbnails/")
+	_ = strings.builder_append_string(&b, thumbnail_subdir(sz))
+	return strings.builder_to_string(&b), .None
+}
+
+// Computes the full XDG cache PNG path for `absolute_path`.
+xdg_thumbnail_path :: proc(arena: ^memory.Arena, absolute_path: string, sz: Thumbnail_Size, cache_root_override: string = "") -> (path: string, err: Cache_Error) {
+	uri, uerr := file_uri(arena, absolute_path)
+	if uerr != .None do return "", uerr
+	dir, derr := xdg_cache_dir(arena, sz, cache_root_override)
+	if derr != .None do return "", derr
+	hash_str := md5_hex(arena, transmute([]u8)uri)
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, dir)
+	_ = strings.builder_append_byte(&b, '/')
+	_ = strings.builder_append_string(&b, hash_str)
+	_ = strings.builder_append_string(&b, ".png")
+	return strings.builder_to_string(&b), .None
+}
+
+xdg_read_thumbnail :: proc(arena: ^memory.Arena, absolute_path: string, sz: Thumbnail_Size, cache_root_override: string = "") -> (png_bytes: []u8, err: Cache_Error) {
+	path, perr := xdg_thumbnail_path(arena, absolute_path, sz, cache_root_override)
+	if perr != .None do return nil, perr
+	data, ok := os.read_entire_file(arena, path)
+	if !ok do return nil, .Not_Found
+	return data, .None
+}
+
+xdg_write_thumbnail :: proc(arena: ^memory.Arena, absolute_path: string, sz: Thumbnail_Size, png_bytes: []u8, cache_root_override: string = "") -> Cache_Error {
+	if len(png_bytes) == 0 do return .Invalid_Path
+	dir, derr := xdg_cache_dir(arena, sz, cache_root_override)
+	if derr != .None do return derr
+	_ = os.make_directory_all(dir)
+	path, perr := xdg_thumbnail_path(arena, absolute_path, sz, cache_root_override)
+	if perr != .None do return perr
+	if !os.write_entire_file(path, png_bytes) do return .Io_Failed
+	return .None
+}

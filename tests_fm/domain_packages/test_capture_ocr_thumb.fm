@@ -1,0 +1,155 @@
+module test_capture_ocr_thumb
+
+// Unit tests for Layer 2 `gt:capture` (headless), `gt:ocr` (prepare, reading
+// order, TSV parser, offline backend), and `gt:shell_thumbnail` (GUID, BGRA on
+// white, RFC 1321 MD5, Freedesktop XDG thumbnail cache roundtrip).
+
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:capture"
+import "gt:ocr"
+import "gt:shell_thumbnail"
+
+mock_thumb_render :: proc(arena: ^memory.Arena, user: rawptr, data: []u8, size: int) -> (rgba: []u8, width: int, height: int, ok: bool) {
+	_ = user; _ = data; _ = size
+	buf, ok_b := memory.arena_allocate_bytes(arena, 4 * 4 * 4, 4)
+	if !ok_b do return nil, 0, 0, false
+	for i in 0 ..< 16 {
+		buf[i * 4 + 0] = 0
+		buf[i * 4 + 1] = 0
+		buf[i * 4 + 2] = 255
+		buf[i * 4 + 3] = 128 // semi-transparent blue -> composites over white
+	}
+	return buf, 4, 4, true
+}
+
+// run: test_capture_ocr_and_shell_thumbnail() == 1
+test_capture_ocr_and_shell_thumbnail :: proc() -> int {
+	backing, ok_mem := os.memory_allocate(8 * 1024 * 1024)
+	if !ok_mem do return 10
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+
+	// =========================================================================
+	// 1. gt:capture (headless multi-output composition, window hit, crop, order)
+	// =========================================================================
+	sess, cerr := capture.open_headless(&arena)
+	if cerr != .None || sess == nil do return 11
+	defer capture.close(sess)
+
+	// Output 1: 32x24 at (0,0) scale 1 (red BGRA)
+	p1: [32 * 24 * 4]u8
+	for i in 0 ..< 32 * 24 {
+		p1[i * 4 + 0] = 0; p1[i * 4 + 1] = 0; p1[i * 4 + 2] = 255; p1[i * 4 + 3] = 255
+	}
+	// Output 2: 32x24 logical at (32,0) scale 2 -> 64x48 physical (green BGRA)
+	p2: [64 * 48 * 4]u8
+	for i in 0 ..< 64 * 48 {
+		p2[i * 4 + 0] = 0; p2[i * 4 + 1] = 255; p2[i * 4 + 2] = 0; p2[i * 4 + 3] = 255
+	}
+	out1_id := capture.Output_Id(101)
+	out2_id := capture.Output_Id(102)
+	if !capture.headless_add_output(sess, capture.Output{id = out1_id, name = "DP-1", rect = capture.Rect{x = 0, y = 0, w = 32, h = 24}, scale = 1.0}, p1[:]) do return 12
+	if !capture.headless_add_output(sess, capture.Output{id = out2_id, name = "DP-2", rect = capture.Rect{x = 32, y = 0, w = 32, h = 24}, scale = 2.0}, p2[:]) do return 13
+
+	win_px: [20 * 10 * 4]u8
+	win_id := capture.Window_Id(501)
+	if !capture.headless_add_window(sess, capture.Window{id = win_id, title = "Editor", app_id = "cliche", rect = capture.Rect{x = 10, y = 5, w = 20, h = 10}, has_rect = true}, win_px[:]) do return 14
+
+	capture.set_pixel_order(sess, .RGBA)
+	desk, derr := capture.desktop(sess, &arena)
+	if derr != .None || desk.width != 128 || desk.height != 48 || desk.scale != 2.0 do return 15
+	// Left pixel (output 1, converted to RGBA) should be red (255, 0, 0, 255)
+	if desk.pixels[0] != 255 || desk.pixels[1] != 0 || desk.pixels[2] != 0 do return 16
+	// Right pixel (x=70, output 2, RGBA) should be green (0, 255, 0, 255)
+	ro := 70 * 4
+	if desk.pixels[ro] != 0 || desk.pixels[ro + 1] != 255 || desk.pixels[ro + 2] != 0 do return 17
+
+	cropped, ok_cr := capture.crop(&arena, desk, capture.Rect{x = 0, y = 0, w = 16, h = 12})
+	if !ok_cr || cropped.width != 32 || cropped.height != 24 do return 18
+
+	w_hit := capture.window_at(capture.windows(sess), 15, 8)
+	if w_hit == nil || w_hit.id != win_id do return 19
+
+	// =========================================================================
+	// 2. gt:ocr (prepare, reading_order, tesseract_code, TSV parser, offline)
+	// =========================================================================
+	if ocr.tesseract_code("fr_FR.UTF-8") != "fra" do return 20
+	if ocr.tesseract_code("zh_TW") != "chi_tra" do return 21
+	if ocr.tesseract_code("zh_CN") != "chi_sim" do return 22
+
+	// Create a dark-theme 80x40 image with two bright horizontal text bands
+	ow :: 80
+	oh :: 40
+	ocr_img: [ow * oh * 4]u8
+	for i in 0 ..< ow * oh {
+		ocr_img[i * 4 + 0] = 20; ocr_img[i * 4 + 1] = 20; ocr_img[i * 4 + 2] = 25; ocr_img[i * 4 + 3] = 255
+	}
+	for y in 6 ..< 14 {
+		for x in 10 ..< 60 {
+			o := (y * ow + x) * 4
+			ocr_img[o + 0] = 240; ocr_img[o + 1] = 240; ocr_img[o + 2] = 240
+		}
+	}
+	for y in 22 ..< 30 {
+		for x in 10 ..< 50 {
+			o := (y * ow + x) * 4
+			ocr_img[o + 0] = 240; ocr_img[o + 1] = 240; ocr_img[o + 2] = 240
+		}
+	}
+	prep := ocr.prepare(&arena, ocr_img[:], ow, oh, ow * 4, .RGBA)
+	if !prep.inverted || prep.scale < 2 do return 23
+
+	ores, oerr := ocr.recognize(&arena, ocr_img[:], ow, oh, ow * 4, .RGBA, ocr.Recognize_Options{prefer_engine = .Offline_Test})
+	if oerr != .None || ores.engine != .Offline_Test || len(ores.lines) != 2 do return 24
+
+	// Reading order: two columns on row 0 + one on row 1
+	test_lines := [3]ocr.Line{
+		ocr.Line{id = ocr.Block_Id(1), text = "Bottom", rect = ocr.Rect{x = 10, y = 40, width = 50, height = 14}},
+		ocr.Line{id = ocr.Block_Id(2), text = "Right", rect = ocr.Rect{x = 100, y = 11, width = 40, height = 14}},
+		ocr.Line{id = ocr.Block_Id(3), text = "Left", rect = ocr.Rect{x = 10, y = 10, width = 40, height = 14}},
+	}
+	ro_text := ocr.reading_order(&arena, test_lines[:])
+	if ro_text != "Left\tRight\nBottom" do return 25
+
+	// TSV parser check
+	sample_tsv := "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n" +
+		"5\t1\t1\t1\t1\t1\t10\t20\t30\t12\t95\tHello\n" +
+		"5\t1\t1\t1\t1\t2\t45\t20\t35\t12\t92\tWorld\n"
+	tsv_lines := ocr.parse_tesseract_tsv(&arena, sample_tsv)
+	if len(tsv_lines) != 1 || tsv_lines[0].text != "Hello World" do return 26
+
+	// =========================================================================
+	// 3. gt:shell_thumbnail (GUID, BGRA compositing, MD5, XDG cache roundtrip)
+	// =========================================================================
+	g, ok_g := shell_thumbnail.guid_parse("{12345678-9abc-def0-1234-56789abcdef0}")
+	if !ok_g || g.data1 != 0x12345678 || g.data2 != 0x9abc || g.data3 != 0xdef0 do return 27
+	if _, bad_g := shell_thumbnail.guid_parse("not-a-guid"); bad_g do return 28
+
+	// RFC 1321 MD5 test vectors
+	if shell_thumbnail.md5_hex(&arena, transmute([]u8)string("")) != "d41d8cd98f00b204e9800998ecf8427e" do return 29
+	if shell_thumbnail.md5_hex(&arena, transmute([]u8)string("abc")) != "900150983cd24fb0d6963f7d28e17f72" do return 30
+
+	// Provider zero-global render + BGRA-on-white compositing
+	prov: shell_thumbnail.Provider
+	if !shell_thumbnail.provider_init(&prov, "{12345678-9abc-def0-1234-56789abcdef0}", mock_thumb_render) do return 31
+	dummy := [4]u8{1, 2, 3, 4}
+	bgra, bw, bh, perr := shell_thumbnail.provider_render(&prov, &arena, dummy[:], 128)
+	if perr != .None || bw != 4 || bh != 4 || len(bgra) != 64 do return 32
+	// Semi-transparent blue (R=0,G=0,B=255,A=128) over white -> B=255, G=127, R=127, A=255
+	if bgra[0] != 255 || bgra[1] < 126 || bgra[1] > 128 || bgra[2] < 126 || bgra[2] > 128 || bgra[3] != 255 do return 33
+
+	// XDG file URI + cache write/read roundtrip in /tmp
+	uri, uerr := shell_thumbnail.file_uri(&arena, "/home/user/my file.pdf")
+	if uerr != .None || uri != "file:///home/user/my%20file.pdf" do return 34
+
+	cache_root := "/tmp/gt_shell_thumb_test_cache"
+	fake_png := [8]u8{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+	if shell_thumbnail.xdg_write_thumbnail(&arena, "/home/user/my file.pdf", .Large, fake_png[:], cache_root) != .None do return 35
+	read_back, rerr := shell_thumbnail.xdg_read_thumbnail(&arena, "/home/user/my file.pdf", .Large, cache_root)
+	if rerr != .None || len(read_back) != 8 || read_back[1] != 'P' do return 36
+	_ = os.remove_tree(cache_root)
+
+	return 1
+}
