@@ -63,9 +63,9 @@ jobs:
             # 1. Full pure-Formula tk ci (package checks, unit tests, Modus Layer 1, changelog, docs, examples)
             tk ci -skip-native
 
-            # 2. Run all 14 interactive examples headless
+            # 2. Run all 15 interactive examples headless
             mkdir -p build/examples
-            for ex in hello todo docking panes markdown effects transforms cursors smoke stream debug_panel whatsnew showcase bench_ui; do
+            for ex in hello todo docking panes markdown effects transforms cursors smoke stream debug_panel whatsnew showcase bench_ui designer; do
               formula --collection gt=src --out build/examples build "examples/$ex/build.fm"
               if [ "$ex" = "hello" ]; then
                 GT_HEADLESS=1 "build/examples/$ex"
@@ -123,7 +123,7 @@ jobs:
             formula --release --collection gt=src --target windows --out build/win build tools/tk/build.fm
             test -s build/win/tk.exe
 
-            for ex in hello todo docking panes markdown effects transforms cursors smoke stream debug_panel whatsnew showcase bench_ui; do
+            for ex in hello todo docking panes markdown effects transforms cursors smoke stream debug_panel whatsnew showcase bench_ui designer; do
               formula --collection gt=src --target windows --out build/win build "examples/$ex/build.fm"
               test -s "build/win/$ex.exe"
             done

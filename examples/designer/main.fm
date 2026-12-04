@@ -1,0 +1,953 @@
+module designer
+
+// Interactive Live GUI Designer showcasing Formula v0.5.1 + gui_toolkit:
+//   - Typed `@(...)` notes on `Card_Design` driving `#run` + `#insert` codegen
+//   - Auto-generated scrollable Inspector (zero per-field widget boilerplate)
+//   - Live interactive Preview Canvas (Desktop / 360px Mobile + Wireframe overlay)
+//   - Live syntax-highlighted Formula Code Editor with bidirectional `formula:lexer` sync
+//   - Unified `gt:undo` snapshot history, `platform` clipboard copy, async `gt:tasks` + `gt:fsx` save
+//   - Hygienic `#expand` + `Scope` macros (`with_framed_panel`, `scoped_cmd_metric`)
+//
+// Pass `--headless-test` or `GT_HEADLESS=1` to run deterministic verification headlessly.
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:font"
+import "gt:fsx"
+import "gt:host"
+import "gt:platform"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+import "gt:undo"
+
+CODE_CAP          :: 8192
+UNDO_SLAB_CAP     :: 65536
+PARSE_ARENA_CAP   :: 65536
+FMT_ARENA_CAP     :: 16384
+SCRATCH_ARENA_CAP :: 16384
+ARG_ARENA_CAP     :: 65536
+
+UNDO_KIND_DESIGN  :: undo.Action_Kind(1)
+SAVE_CHANNEL      :: tasks.Channel(1)
+
+Run_Mode :: enum u8 {
+	Interactive   = 0,
+	Headless_Test = 1,
+}
+
+Viewport_Mode :: enum u8 {
+	Desktop = 0,
+	Mobile  = 1,
+}
+
+Designer_App :: struct {
+	shared:             host.Shared,
+	main:               host.Host,
+
+	design:             Card_Design,
+	inspector:          Inspector_State,
+	active_preset:      int,
+	theme_preset:       ui.Theme_Preset,
+	viewport_mode:      Viewport_Mode,
+	wireframe:          bool,
+	preview_clicks:     int,
+	last_preview_cmds:  int,
+
+	code_buf:           [CODE_CAP]u8,
+	code_area:          ui.Text_Area,
+	committed_buf:      [CODE_CAP]u8,
+	committed_len:      int,
+	parse_ok:           bool,
+	parse_error_line:   int,
+	parse_error_msg:    string,
+
+	undo_slab:          [UNDO_SLAB_CAP]u8,
+	design_undo:        undo.Stack,
+
+	save_buf:           [CODE_CAP]u8,
+	save_len:           int,
+	save_in_flight:     bool,
+
+	toasts:             ui.Toast_Host,
+
+	// Heap-owned working arenas so stack frames stay tiny on Windows PE32+.
+	parse_arena_buf:    [PARSE_ARENA_CAP]u8,
+	fmt_arena_buf:      [FMT_ARENA_CAP]u8,
+	scratch_arena_buf:  [SCRATCH_ARENA_CAP]u8,
+	arg_buf:            [ARG_ARENA_CAP]u8,
+}
+
+// ============================================================================
+// State Synchronization, Undo/Redo, and Async Save
+// ============================================================================
+
+designer_committed_code :: proc "contextless" (app: ^Designer_App) -> string {
+	if app == nil || app.committed_len <= 0 do return ""
+	return transmute(string)(app.committed_buf[:app.committed_len])
+}
+
+designer_store_committed :: proc "contextless" (app: ^Designer_App, code: string) {
+	if app == nil do return
+	n := len(code)
+	if n > CODE_CAP do n = CODE_CAP
+	if n > 0 {
+		_ = memory.bytes_copy(app.committed_buf[:n], (transmute([]u8)code)[:n])
+	}
+	app.committed_len = n
+}
+
+designer_set_code_area_preserving_scroll :: proc "contextless" (app: ^Designer_App, code: string) {
+	if app == nil do return
+	prev_scroll := app.code_area.scroll_y
+	ui.text_area_set(&app.code_area, code)
+	app.code_area.scroll_y = prev_scroll
+}
+
+// Formats current `app.design` into `app.fmt_arena_buf`, records an undo delta,
+// and updates the live Formula code editor.
+designer_commit_from_design :: proc(
+	app:         ^Designer_App,
+	merge_key:   undo.Merge_Key,
+	now_ms:      i64,
+	record_undo: bool,
+	sync_editor: bool,
+) {
+	if app == nil do return
+	fa := memory.arena_make(app.fmt_arena_buf[:])
+	new_code := format_card_design_code(&fa, app.design)
+	if record_undo {
+		before_code := designer_committed_code(app)
+		if before_code != new_code {
+			_ = undo.stack_push_string(&app.design_undo, UNDO_KIND_DESIGN, before_code, new_code, 0, 0, merge_key, now_ms)
+		}
+	}
+	designer_store_committed(app, new_code)
+	if sync_editor {
+		designer_set_code_area_preserving_scroll(app, new_code)
+	}
+	app.parse_ok = true
+	app.parse_error_line = 0
+	app.parse_error_msg = ""
+}
+
+designer_apply_preset :: proc(app: ^Designer_App, idx: int, now_ms: i64, record_undo: bool) {
+	if app == nil do return
+	clamped := idx
+	if clamped < 0 || clamped >= PRESET_COUNT do clamped = 0
+	app.active_preset = clamped
+	app.design = preset_by_index(clamped)
+	sync_inspector_texts(&app.design, &app.inspector)
+	designer_commit_from_design(app, undo.Merge_Key(0), now_ms, record_undo, true)
+}
+
+// Lexes and parses the Formula code editor text with `formula:lexer`.
+// On success, updates `app.design`, syncs the left inspector, and records undo.
+// On failure, preserves `app.design` untouched and reports the exact error line.
+designer_parse_editor_text :: proc(
+	app:            ^Designer_App,
+	now_ms:         i64,
+	merge_key:      undo.Merge_Key,
+	reformat_on_ok: bool,
+) -> Parse_Result {
+	if app == nil do return Parse_Result{ok = false, error_line = 1, error_msg = "nil app"}
+	pa := memory.arena_make(app.parse_arena_buf[:])
+	src := ui.text_area_string(&app.code_area)
+	candidate := app.design
+	res := parse_design_code(&pa, src, &candidate)
+	if !res.ok {
+		app.parse_ok = false
+		app.parse_error_line = res.error_line
+		app.parse_error_msg = res.error_msg
+		return res
+	}
+	app.design = candidate
+	sync_inspector_texts(&app.design, &app.inspector)
+	designer_commit_from_design(app, merge_key, now_ms, true, reformat_on_ok)
+	return res
+}
+
+designer_restore_snapshot :: proc(app: ^Designer_App, snapshot_bytes: []u8) -> bool {
+	if app == nil || len(snapshot_bytes) == 0 do return false
+	pa := memory.arena_make(app.parse_arena_buf[:])
+	snap_str := transmute(string)snapshot_bytes
+	candidate := app.design
+	res := parse_design_code(&pa, snap_str, &candidate)
+	if !res.ok do return false
+	app.design = candidate
+	sync_inspector_texts(&app.design, &app.inspector)
+	designer_store_committed(app, snap_str)
+	designer_set_code_area_preserving_scroll(app, snap_str)
+	app.parse_ok = true
+	app.parse_error_line = 0
+	app.parse_error_msg = ""
+	return true
+}
+
+designer_undo :: proc(app: ^Designer_App) -> bool {
+	if app == nil || !undo.stack_can_undo(&app.design_undo) do return false
+	step := undo.stack_undo_step(&app.design_undo)
+	if !step.ok do return false
+	return designer_restore_snapshot(app, step.before)
+}
+
+designer_redo :: proc(app: ^Designer_App) -> bool {
+	if app == nil || !undo.stack_can_redo(&app.design_undo) do return false
+	step := undo.stack_redo_step(&app.design_undo)
+	if !step.ok do return false
+	return designer_restore_snapshot(app, step.after)
+}
+
+save_design_task_proc :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		app := (^Designer_App)(user_data)
+		ok := app != nil && app.save_len > 0 && fsx.write_file_atomic("design_preset.fm", app.save_buf[:app.save_len])
+		res.status = .Ok if ok else .Failed
+		res.value_int = i64(app.save_len) if ok else 0
+	}
+}
+
+designer_trigger_async_save :: proc(app: ^Designer_App, pool: ^tasks.Task_Pool) {
+	if app == nil || app.save_in_flight do return
+	code := designer_committed_code(app)
+	n := len(code)
+	if n <= 0 do return
+	if n > CODE_CAP do n = CODE_CAP
+	_ = memory.bytes_copy(app.save_buf[:n], (transmute([]u8)code)[:n])
+	app.save_len = n
+
+	if pool != nil && app.shared.pool_started {
+		ticket := tasks.pool_submit(pool, SAVE_CHANNEL, save_design_task_proc, rawptr(app))
+		if tasks.ticket_ok(ticket) {
+			app.save_in_flight = true
+			ui.toast_push(&app.toasts, "Saving design_preset.fm...", .Info, 1.5)
+			return
+		}
+	}
+	ui.toast_push(&app.toasts, "Worker pool unavailable for save", .Warn, 2.5)
+}
+
+designer_init :: proc(app: ^Designer_App) {
+	app.theme_preset = .Dark
+	app.viewport_mode = .Desktop
+	app.wireframe = false
+	app.preview_clicks = 0
+	undo.stack_init(&app.design_undo, app.undo_slab[:], undo.MAX_ENTRIES, 650)
+	ui.text_area_init(&app.code_area, app.code_buf[:], .Formula, nil, true)
+	designer_apply_preset(app, 0, 0, false)
+	ui.toast_push(&app.toasts, "Formula GUI Designer ready", .Success, 3.0)
+}
+
+// ============================================================================
+// Center Pane: Live Interactive Card Preview + Optional Wireframe Overlay
+// ============================================================================
+
+draw_pill :: proc(s: ^ui.State, text: string, bg: base.Color, border: base.Color, ink: base.Color) {
+	if s == nil || len(text) == 0 do return
+	fs := ui.font_size(s) - 1.5
+	tw, th := font.font_measure_text(s.font_sys, text, fs)
+	r := ui.layout_alloc(s, tw + 16.0, th + 8.0)
+	if s.draw_list != nil {
+		render.draw_rounded_rect(s.draw_list, r, r.height * 0.5, bg)
+		render.draw_border_rect(s.draw_list, r, r.height * 0.5, 1.0, border)
+		ty := r.y + (r.height - font.font_line_height(s.font_sys, fs)) * 0.5
+		render.draw_text(s.draw_list, r.x + 8.0, ty, text, fs, ink)
+	}
+}
+
+// Splits `text` into up to 4 wrapped lines fitting within `max_w`.
+measure_wrapped_lines :: proc(
+	fsys:   ^font.Font_System,
+	text:   string,
+	px:     f32,
+	max_w:  f32,
+	out:    []string,
+) -> int {
+	if len(text) == 0 || len(out) == 0 do return 0
+	bytes := transmute([]u8)text
+	n := len(bytes)
+	count := 0
+	start := 0
+	for start < n && count < len(out) {
+		for start < n && bytes[start] == ' ' do start += 1
+		if start >= n do break
+		if count == len(out) - 1 {
+			out[count] = text[start:]
+			count += 1
+			break
+		}
+		best_end := start
+		last_space := -1
+		i := start
+		for i < n {
+			if bytes[i] == ' ' do last_space = i
+			w, _ := font.font_measure_text(fsys, text[start : i + 1], px)
+			if w > max_w && i > start {
+				if last_space > start {
+					best_end = last_space
+				} else {
+					best_end = i
+				}
+				break
+			}
+			best_end = i + 1
+			i += 1
+		}
+		out[count] = text[start:best_end]
+		count += 1
+		start = best_end
+	}
+	return count
+}
+
+draw_wireframe_box :: proc(dl: ^render.Draw_List, fsys: ^font.Font_System, clip_top: f32, r: base.Rect, col: base.Color, caption: string) {
+	if dl == nil || base.rect_is_empty(r) do return
+	render.draw_border_rect(dl, r, 0.0, 1.5, col)
+	if len(caption) > 0 {
+		tw, th := font.font_measure_text(fsys, caption, 11.0)
+		tag := base.Rect{x = r.x, y = r.y - th - 4.0, width = tw + 8.0, height = th + 4.0}
+		if tag.y < clip_top do tag.y = r.y + 2.0
+		render.draw_fill_rect(dl, tag, base.color_with_alpha(col, 225))
+		ink := base.color_selection_ink(col, base.color_rgb(12, 16, 22), base.color_rgb(248, 250, 252))
+		render.draw_text(dl, tag.x + 4.0, tag.y + 2.0, caption, 11.0, ink)
+	}
+}
+
+draw_preview_canvas :: proc(app: ^Designer_App, s: ^ui.State, canvas: base.Rect) {
+	if app == nil || s == nil || s.draw_list == nil || base.rect_is_empty(canvas) do return
+	dl := s.draw_list
+	fsys := s.font_sys
+	d := &app.design
+
+	render.draw_clip_push(dl, canvas)
+	defer render.draw_clip_pop(dl)
+
+	// Subtle grid canvas background.
+	render.draw_fill_rect(dl, canvas, s.theme.well)
+	grid_col := base.color_with_alpha(s.theme.border, 55)
+	step := f32(28.0)
+	for gx := canvas.x + step; gx < canvas.x + canvas.width; gx += step {
+		render.draw_line(dl, base.vec2(gx, canvas.y), base.vec2(gx, canvas.y + canvas.height), 1.0, grid_col)
+	}
+	for gy := canvas.y + step; gy < canvas.y + canvas.height; gy += step {
+		render.draw_line(dl, base.vec2(canvas.x, gy), base.vec2(canvas.x + canvas.width, gy), 1.0, grid_col)
+	}
+
+	// Viewport frame: Desktop (full canvas) or Mobile (360px phone frame).
+	vp_rect := base.rect_inset(canvas, 14.0, 14.0)
+	if app.viewport_mode == .Mobile {
+		mob_w := f32(360.0)
+		if mob_w > canvas.width - 24.0 do mob_w = canvas.width - 24.0
+		mob_h := canvas.height - 28.0
+		if mob_h > 620.0 do mob_h = 620.0
+		vp_rect = base.Rect{
+			x      = canvas.x + (canvas.width - mob_w) * 0.5,
+			y      = canvas.y + (canvas.height - mob_h) * 0.5,
+			width  = mob_w,
+			height = mob_h,
+		}
+		render.draw_rounded_rect(dl, vp_rect, 24.0, base.color_with_alpha(s.theme.surface, 175))
+		render.draw_border_rect(dl, vp_rect, 24.0, 2.0, s.theme.border)
+		// Subtle mobile notch bar + caption.
+		notch := base.Rect{x = vp_rect.x + (vp_rect.width - 84.0) * 0.5, y = vp_rect.y + 8.0, width = 84.0, height = 5.0}
+		render.draw_rounded_rect(dl, notch, 2.5, s.theme.border)
+		render.draw_text(dl, vp_rect.x + 18.0, vp_rect.y + 18.0, "Mobile 360px", 11.0, s.theme.text_faint)
+	} else {
+		render.draw_text(dl, canvas.x + 12.0, canvas.y + 8.0, "Desktop Canvas", 11.0, s.theme.text_faint)
+	}
+
+	// Compute live card dimensions from `Card_Design`.
+	max_card_w := vp_rect.width - 24.0
+	if max_card_w < 160.0 do max_card_w = 160.0
+	card_w := d.card_width
+	if card_w > max_card_w do card_w = max_card_w
+	if card_w < 160.0 do card_w = 160.0
+
+	pad := base.clamp_f32(d.padding, 6.0, 48.0)
+	gap := base.clamp_f32(d.spacing, 2.0, 32.0)
+	inner_w := card_w - pad * 2.0
+	if inner_w < 80.0 do inner_w = 80.0
+
+	title_fs := f32(20.0)
+	sub_fs := f32(13.5)
+	badge_fs := f32(11.5)
+	btn_fs := f32(13.5)
+
+	title_lh := font.font_line_height(fsys, title_fs)
+	sub_lh := font.font_line_height(fsys, sub_fs) + 3.0
+	badge_h := font.font_line_height(fsys, badge_fs) + 8.0
+	prog_h := f32(28.0)
+	btn_h := font.font_line_height(fsys, btn_fs) + 16.0
+
+	sub_lines: [4]string
+	sub_count := measure_wrapped_lines(fsys, d.subtitle, sub_fs, inner_w, sub_lines[:])
+
+	// Measure total card height cleanly so the card stays centered vertically.
+	content_h := f32(0.0)
+	has_badge := d.show_badge && len(d.badge) > 0
+	if has_badge do content_h += badge_h + gap
+	content_h += title_lh
+	if sub_count > 0 do content_h += gap * 0.65 + f32(sub_count) * sub_lh
+	if d.show_progress do content_h += gap + prog_h
+	content_h += gap * 1.2 + btn_h
+
+	card_h := content_h + pad * 2.0
+	card_r := base.Rect{
+		x      = vp_rect.x + (vp_rect.width - card_w) * 0.5,
+		y      = vp_rect.y + (vp_rect.height - card_h) * 0.5,
+		width  = card_w,
+		height = card_h,
+	}
+
+	accent_col := base.color_hex_rgb(d.accent_hex)
+	surface_col := base.color_hex_rgb(d.surface_hex)
+	dark_ref := base.color_rgb(16, 18, 22)
+	light_ref := base.color_rgb(248, 250, 252)
+
+	card_bg := base.color_with_alpha(accent_col, 24) if d.outline_mode else surface_col
+	ref_ground := s.theme.well if d.outline_mode else surface_col
+	ink_primary := base.color_selection_ink(ref_ground, dark_ref, light_ref)
+	ink_secondary := base.color_lerp(ink_primary, ref_ground, 0.34)
+	accent_ink := base.color_selection_ink(accent_col, dark_ref, light_ref)
+
+	// Soft elevation shadow (omitted in outline mode).
+	if !d.outline_mode {
+		shadow := base.Rect{x = card_r.x, y = card_r.y + 8.0, width = card_r.width, height = card_r.height}
+		render.draw_rounded_rect(dl, shadow, d.radius + 2.0, base.color_rgba(0, 0, 0, 72))
+	}
+
+	// Card body and border.
+	render.draw_rounded_rect(dl, card_r, d.radius, card_bg)
+	border_col := accent_col if d.outline_mode else base.color_lerp(surface_col, ink_primary, 0.22)
+	if d.border_width > 0.0 {
+		render.draw_border_rect(dl, card_r, d.radius, d.border_width, border_col)
+	}
+
+	// Render internal card elements top-to-bottom.
+	ix := card_r.x + pad
+	iy := card_r.y + pad
+
+	badge_r := base.Rect{}
+	if has_badge {
+		bw, _ := font.font_measure_text(fsys, d.badge, badge_fs)
+		badge_r = base.Rect{x = ix, y = iy, width = bw + 16.0, height = badge_h}
+		render.draw_rounded_rect(dl, badge_r, badge_h * 0.5, base.color_with_alpha(accent_col, 38))
+		render.draw_border_rect(dl, badge_r, badge_h * 0.5, 1.0, base.color_with_alpha(accent_col, 160))
+		badge_ink := base.color_readable(accent_col, ref_ground, 4.5)
+		by := badge_r.y + (badge_r.height - font.font_line_height(fsys, badge_fs)) * 0.5
+		render.draw_text(dl, badge_r.x + 8.0, by, d.badge, badge_fs, badge_ink)
+		iy += badge_h + gap
+	}
+
+	title_r := base.Rect{x = ix, y = iy, width = inner_w, height = title_lh}
+	if len(d.title) > 0 {
+		render.draw_text(dl, title_r.x, title_r.y, d.title, title_fs, ink_primary)
+	}
+	iy += title_lh
+
+	sub_r := base.Rect{}
+	if sub_count > 0 {
+		iy += gap * 0.65
+		sub_r = base.Rect{x = ix, y = iy, width = inner_w, height = f32(sub_count) * sub_lh}
+		for li in 0 ..< sub_count {
+			render.draw_text(dl, ix, iy + f32(li) * sub_lh, sub_lines[li], sub_fs, ink_secondary)
+		}
+		iy += f32(sub_count) * sub_lh
+	}
+
+	prog_r := base.Rect{}
+	if d.show_progress {
+		iy += gap
+		prog_r = base.Rect{x = ix, y = iy, width = inner_w, height = prog_h}
+		render.draw_text(dl, ix, iy, "Completion", 11.5, ink_secondary)
+		pct_buf: [128]u8
+		pa := memory.arena_make(pct_buf[:])
+		pargs := [1]format.Value{format.value(i64(d.progress + 0.5))}
+		if pstr, ok := format.format_arena(&pa, "{0}%", pargs[:]); ok {
+			pw, _ := font.font_measure_text(fsys, pstr, 11.5)
+			render.draw_text(dl, ix + inner_w - pw, iy, pstr, 11.5, ink_primary)
+		}
+		track_r := base.Rect{x = ix, y = iy + 18.0, width = inner_w, height = 8.0}
+		track_bg := base.color_lerp(ref_ground, ink_primary, 0.16)
+		render.draw_rounded_rect(dl, track_r, 4.0, track_bg)
+		frac := base.clamp_f32(d.progress / 100.0, 0.0, 1.0)
+		if frac > 0.0 {
+			fill_r := base.Rect{x = track_r.x, y = track_r.y, width = track_r.width * frac, height = track_r.height}
+			render.draw_rounded_rect(dl, fill_r, 4.0, accent_col)
+		}
+		iy += prog_h
+	}
+
+	// Interactive CTA + optional Secondary button row.
+	iy += gap * 1.2
+	btn_rad := d.radius * 0.55
+	if btn_rad > 12.0 do btn_rad = 12.0
+	cta_txt := d.cta_label if len(d.cta_label) > 0 else "Action"
+	cta_tw, _ := font.font_measure_text(fsys, cta_txt, btn_fs)
+	cta_w := cta_tw + 28.0
+	if cta_w > inner_w do cta_w = inner_w
+	cta_r := base.Rect{x = ix, y = iy, width = cta_w, height = btn_h}
+
+	cta_id := base.id_hash_str(&s.ids, "preview_cta")
+	cta_hov := base.rect_contains(cta_r, s.mouse_pos)
+	if cta_hov {
+		s.hot_id = cta_id
+		if s.mouse_pressed && s.mouse_button == .Left {
+			s.active_id = cta_id
+		}
+	}
+	cta_pressed := s.active_id == cta_id && s.mouse_down
+	if s.active_id == cta_id && s.mouse_released && cta_hov {
+		app.preview_clicks += 1
+	}
+
+	if d.outline_mode {
+		bg_c := base.color_with_alpha(accent_col, 64) if cta_pressed else (base.color_with_alpha(accent_col, 36) if cta_hov else base.color_rgba(0, 0, 0, 0))
+		if bg_c.a > 0 do render.draw_rounded_rect(dl, cta_r, btn_rad, bg_c)
+		render.draw_border_rect(dl, cta_r, btn_rad, 1.5, accent_col)
+		txt_c := base.color_readable(accent_col, ref_ground, 4.5)
+		ty := cta_r.y + (cta_r.height - font.font_line_height(fsys, btn_fs)) * 0.5
+		render.draw_text(dl, cta_r.x + (cta_r.width - cta_tw) * 0.5, ty, cta_txt, btn_fs, txt_c)
+	} else {
+		bg_c := base.color_lerp(accent_col, dark_ref, 0.16) if cta_pressed else (base.color_lerp(accent_col, light_ref, 0.14) if cta_hov else accent_col)
+		render.draw_rounded_rect(dl, cta_r, btn_rad, bg_c)
+		ty := cta_r.y + (cta_r.height - font.font_line_height(fsys, btn_fs)) * 0.5
+		render.draw_text(dl, cta_r.x + (cta_r.width - cta_tw) * 0.5, ty, cta_txt, btn_fs, accent_ink)
+	}
+
+	sec_box := base.Rect{}
+	if d.show_secondary {
+		sec_buf: [128]u8
+		sa := memory.arena_make(sec_buf[:])
+		sargs := [1]format.Value{format.value(app.preview_clicks)}
+		sec_txt := "Clicks: 0"
+		if st, ok := format.format_arena(&sa, "Clicks: {0}", sargs[:]); ok do sec_txt = st
+		sec_tw, _ := font.font_measure_text(fsys, sec_txt, btn_fs)
+		sec_x := cta_r.x + cta_r.width + 10.0
+		sec_w := sec_tw + 22.0
+		if sec_x + sec_w <= ix + inner_w {
+			sec_r := base.Rect{x = sec_x, y = iy, width = sec_w, height = btn_h}
+			sec_box = sec_r
+			sec_id := base.id_hash_str(&s.ids, "preview_sec")
+			sec_hov := base.rect_contains(sec_r, s.mouse_pos)
+			if sec_hov {
+				s.hot_id = sec_id
+				if s.mouse_pressed && s.mouse_button == .Left do s.active_id = sec_id
+			}
+			if s.active_id == sec_id && s.mouse_released && sec_hov {
+				app.preview_clicks = 0
+			}
+			sec_bg := base.color_lerp(ref_ground, ink_primary, 0.12) if sec_hov else base.color_lerp(ref_ground, ink_primary, 0.06)
+			render.draw_rounded_rect(dl, sec_r, btn_rad, sec_bg)
+			render.draw_border_rect(dl, sec_r, btn_rad, 1.0, base.color_lerp(ref_ground, ink_primary, 0.25))
+			ty := sec_r.y + (sec_r.height - font.font_line_height(fsys, btn_fs)) * 0.5
+			render.draw_text(dl, sec_r.x + (sec_r.width - sec_tw) * 0.5, ty, sec_txt, btn_fs, ink_primary)
+		}
+	}
+
+	// Optional crisp Wireframe bounding-box + measurement overlay.
+	if app.wireframe {
+		cyan := base.color_hex_rgb(0x38BDF8)
+		amber := base.color_hex_rgb(0xF59E0B)
+		magenta := base.color_hex_rgb(0xE879F9)
+		clip_top := canvas.y + 4.0
+
+		dim_buf: [128]u8
+		da := memory.arena_make(dim_buf[:])
+		dargs := [2]format.Value{format.value(i64(card_r.width + 0.5)), format.value(i64(card_r.height + 0.5))}
+		dim_txt := ""
+		if dt, ok := format.format_arena(&da, "{0} x {1} px", dargs[:]); ok do dim_txt = dt
+		draw_wireframe_box(dl, fsys, clip_top, card_r, cyan, dim_txt)
+
+		pad_r := base.rect_inset(card_r, pad, pad)
+		pad_buf: [128]u8
+		pa2 := memory.arena_make(pad_buf[:])
+		pargs2 := [3]format.Value{format.value(i64(pad + 0.5)), format.value(i64(gap + 0.5)), format.value(i64(d.radius + 0.5))}
+		pad_txt := ""
+		if pt, ok := format.format_arena(&pa2, "pad={0} gap={1} r={2}", pargs2[:]); ok do pad_txt = pt
+		draw_wireframe_box(dl, fsys, clip_top, pad_r, amber, pad_txt)
+
+		if has_badge do draw_wireframe_box(dl, fsys, clip_top, badge_r, magenta, "")
+		draw_wireframe_box(dl, fsys, clip_top, title_r, magenta, "")
+		if sub_count > 0 do draw_wireframe_box(dl, fsys, clip_top, sub_r, magenta, "")
+		if d.show_progress do draw_wireframe_box(dl, fsys, clip_top, prog_r, magenta, "")
+		draw_wireframe_box(dl, fsys, clip_top, cta_r, magenta, "")
+		if !base.rect_is_empty(sec_box) do draw_wireframe_box(dl, fsys, clip_top, sec_box, magenta, "")
+	}
+}
+
+// ============================================================================
+// Main Immediate-Mode UI Frame
+// ============================================================================
+
+designer_build :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^Designer_App)(h.user)
+	s := h.state
+	now_ms := platform.window_time_ns(&h.win) / 1_000_000
+
+	// Poll async worker pool non-blockingly for completed `Save .fm` results.
+	if h.shared != nil && h.shared.pool != nil {
+		for {
+			res, has := tasks.pool_poll(h.shared.pool)
+			if !has do break
+			if res.channel == SAVE_CHANNEL {
+				app.save_in_flight = false
+				if tasks.result_ok(res) {
+					ui.toast_push(&app.toasts, "Saved design_preset.fm", .Success, 2.5)
+				} else {
+					ui.toast_push(&app.toasts, "Failed to save design_preset.fm", .Danger, 3.0)
+				}
+			}
+		}
+	}
+
+	if ui.column_begin(s, 6.0, 10.0) {
+		// ---- Top Bar Row 1: Title, Note Badge, History & Export Actions ----
+		if ui.row_begin(s, 8.0) {
+			_ = ui.label(s, "Formula GUI Designer")
+
+			badge_buf: [128]u8
+			ba := memory.arena_make(badge_buf[:])
+			bargs := [1]format.Value{format.value(CARD_DESIGN_FIELD_COUNT)}
+			badge_txt := "16 @(...) notes -> live code"
+			if bt, ok := format.format_arena(&ba, "{0} @(...) notes -> live code", bargs[:]); ok do badge_txt = bt
+			draw_pill(s, badge_txt, base.color_with_alpha(s.theme.accent, 34), base.color_with_alpha(s.theme.accent, 140), s.theme.text)
+
+			ui.spacer(s, ui.px(12.0))
+
+			undo_intent := ui.Button_Intent.Secondary if undo.stack_can_undo(&app.design_undo) else ui.Button_Intent.Ghost
+			if ui.button(s, "btn_undo", "Undo", undo_intent).clicked {
+				if designer_undo(app) {
+					ui.toast_push(&app.toasts, "Undid design change", .Info, 1.8)
+				}
+			}
+			redo_intent := ui.Button_Intent.Secondary if undo.stack_can_redo(&app.design_undo) else ui.Button_Intent.Ghost
+			if ui.button(s, "btn_redo", "Redo", redo_intent).clicked {
+				if designer_redo(app) {
+					ui.toast_push(&app.toasts, "Redid design change", .Info, 1.8)
+				}
+			}
+			if ui.button(s, "btn_copy", "Copy .fm", .Secondary).clicked {
+				code := designer_committed_code(app)
+				if platform.clipboard_set_text(&h.win, code) {
+					ui.toast_push(&app.toasts, "Copied Formula code to clipboard", .Success, 2.2)
+				}
+			}
+			if ui.button(s, "btn_save", "Save .fm", .Primary).clicked {
+				designer_trigger_async_save(app, h.shared.pool)
+			}
+			ui.row_end(s)
+		}
+
+		// ---- Top Bar Row 2: Presets, Theme Switcher, Viewport & Wireframe ----
+		if ui.row_begin(s, 6.0) {
+			_ = ui.label(s, "Preset:", true)
+			for pi in 0 ..< PRESET_COUNT {
+				intent := ui.Button_Intent.Primary if app.active_preset == pi else ui.Button_Intent.Secondary
+				id_buf: [128]u8
+				ia := memory.arena_make(id_buf[:])
+				iargs := [1]format.Value{format.value(pi)}
+				pid := "p0"
+				if tmp, ok := format.format_arena(&ia, "preset_{0}", iargs[:]); ok do pid = tmp
+				if ui.button(s, pid, preset_name(pi), intent).clicked {
+					designer_apply_preset(app, pi, now_ms, true)
+				}
+			}
+
+			ui.spacer(s, ui.px(10.0))
+			_ = ui.label(s, "Theme:", true)
+			theme_names := [4]string{"Dark", "Light", "Ember", "Paper"}
+			theme_vals := [4]ui.Theme_Preset{.Dark, .Light, .Ember, .Paper}
+			for ti in 0 ..< 4 {
+				intent := ui.Button_Intent.Primary if app.theme_preset == theme_vals[ti] else ui.Button_Intent.Ghost
+				tid_buf: [128]u8
+				ta := memory.arena_make(tid_buf[:])
+				targs := [1]format.Value{format.value(ti)}
+				tid := "t0"
+				if tmp, ok := format.format_arena(&ta, "thm_{0}", targs[:]); ok do tid = tmp
+				if ui.button(s, tid, theme_names[ti], intent).clicked {
+					app.theme_preset = theme_vals[ti]
+					s.theme = ui.theme_preset(app.theme_preset)
+					h.background = s.theme.background
+					platform.window_set_dark_title(&h.win, s.theme.dark)
+				}
+			}
+
+			ui.spacer(s, ui.px(10.0))
+			if ui.button(s, "vp_desk", "Desktop", .Primary if app.viewport_mode == .Desktop else .Ghost).clicked {
+				app.viewport_mode = .Desktop
+			}
+			if ui.button(s, "vp_mob", "Mobile", .Primary if app.viewport_mode == .Mobile else .Ghost).clicked {
+				app.viewport_mode = .Mobile
+			}
+			if ui.button(s, "btn_wire", "Wireframe", .Primary if app.wireframe else .Secondary).clicked {
+				app.wireframe = !app.wireframe
+			}
+			ui.row_end(s)
+		}
+
+		// ---- Main 3-Pane Workspace (Left Inspector | Center Preview | Right Code) ----
+		body_h := size.y - 122.0
+		if body_h < 300.0 do body_h = 300.0
+
+		avail_w := size.x - 20.0
+		left_w := f32(300.0)
+		right_w := f32(420.0)
+		if avail_w < 1020.0 {
+			left_w = avail_w * 0.26
+			right_w = avail_w * 0.34
+		}
+		center_w := avail_w - left_w - right_w - 16.0
+		if center_w < 220.0 do center_w = 220.0
+
+		if ui.row_begin(s, 8.0) {
+			// ---- Left Pane: Auto-Generated Inspector ----
+			{
+				panel_rect := base.Rect{}
+				ui.next(s, ui.Layout_Hint{width = ui.px(left_w), height = ui.px(body_h)})
+				with_framed_panel("Inspector (#run from @(...) notes)", s.theme.surface, s.theme.border, s.theme.radius_md, 8.0, 4.0)
+				_ = panel_rect
+				scroll_h := body_h - 42.0
+				if scroll_h < 180.0 do scroll_h = 180.0
+				if _, sok := ui.scroll_area_begin(s, "insp_scroll", scroll_h, 960.0); sok {
+					scratch := memory.arena_make(app.scratch_arena_buf[:])
+					insp_changed, merge_key := render_card_inspector(s, &app.design, &app.inspector, &scratch)
+					if insp_changed {
+						designer_commit_from_design(app, merge_key, now_ms, true, true)
+					}
+					ui.scroll_area_end(s)
+				}
+			}
+
+			// ---- Center Pane: Interactive Preview Canvas ----
+			{
+				panel_rect := base.Rect{}
+				panel_cmds := 0
+				ui.next(s, ui.Layout_Hint{width = ui.px(center_w), height = ui.px(body_h)})
+				with_framed_panel("", s.theme.surface, s.theme.border, s.theme.radius_md, 6.0, 4.0)
+				{
+					scoped_cmd_metric()
+					canvas_r := base.rect_inset(panel_rect, 6.0, 6.0)
+					draw_preview_canvas(app, s, canvas_r)
+				}
+				app.last_preview_cmds = panel_cmds
+			}
+
+			// ---- Right Pane: Live Bidirectional Formula Code Editor ----
+			{
+				panel_rect := base.Rect{}
+				ui.next(s, ui.Layout_Hint{width = ui.px(right_w), height = ui.px(body_h)})
+				with_framed_panel("", s.theme.surface, s.theme.border, s.theme.radius_md, 8.0, 6.0)
+				_ = panel_rect
+
+				if ui.row_begin(s, 6.0) {
+					if app.parse_ok {
+						draw_pill(s, "Live Sync OK", base.color_with_alpha(s.theme.good, 38), s.theme.good, s.theme.text)
+					} else {
+						err_buf: [256]u8
+						ea := memory.arena_make(err_buf[:])
+						eargs := [2]format.Value{format.value(app.parse_error_line), format.value(app.parse_error_msg)}
+						err_txt := "Syntax Error"
+						if et, ok := format.format_arena(&ea, "Line {0}: {1}", eargs[:]); ok do err_txt = et
+						draw_pill(s, err_txt, base.color_with_alpha(s.theme.warn, 44), s.theme.warn, s.theme.text)
+					}
+
+					if ui.button(s, "btn_apply", "Apply", .Secondary).clicked {
+						res := designer_parse_editor_text(app, now_ms, undo.Merge_Key(0), true)
+						if res.ok {
+							ui.toast_push(&app.toasts, "Applied and formatted code", .Success, 2.0)
+						} else {
+							ui.toast_push(&app.toasts, res.error_msg, .Warn, 2.5)
+						}
+					}
+					if ui.button(s, "btn_reset", "Reset", .Ghost).clicked {
+						designer_apply_preset(app, app.active_preset, now_ms, true)
+						ui.toast_push(&app.toasts, "Reset to active preset", .Info, 2.0)
+					}
+					ui.row_end(s)
+				}
+
+				ed_h := body_h - 52.0
+				if ed_h < 180.0 do ed_h = 180.0
+				er := ui.text_area(s, "formula_code_ed", &app.code_area, ed_h)
+				if er.changed {
+					_ = designer_parse_editor_text(app, now_ms, undo.Merge_Key(900), false)
+				}
+			}
+
+			ui.row_end(s)
+		}
+
+		// ---- Footer Status Line (Compile-Time Source Span + Live Metrics) ----
+		if ui.row_begin(s, 12.0) {
+			_ = ui.label(s, CARD_DESIGN_SPAN_TEXT, true)
+			foot_buf: [512]u8
+			fa := memory.arena_make(foot_buf[:])
+			fargs := [5]format.Value{
+				format.value(preset_name(app.active_preset)),
+				format.value(app.last_preview_cmds),
+				format.value(app.design_undo.cursor),
+				format.value(app.design_undo.count),
+				format.value(app.preview_clicks),
+			}
+			if ft, ok := format.format_arena(&fa, "Preset: {0}  |  Preview cmds: {1}  |  History: {2}/{3}  |  CTA clicks: {4}", fargs[:]); ok {
+				_ = ui.label(s, ft, true)
+			}
+			ui.row_end(s)
+		}
+
+		_ = ui.toast_host_draw(s, &app.toasts)
+		ui.column_end(s)
+	}
+}
+
+// ============================================================================
+// Entry Point & Deterministic `--headless-test` Verification
+// ============================================================================
+
+parse_run_mode :: proc(arena: ^memory.Arena) -> Run_Mode {
+	if env_val, found := os.environment_get(arena, "GT_HEADLESS"); found && env_val == "1" {
+		return .Headless_Test
+	}
+	args, _ := os.command_line_arguments(arena)
+	if len(args) > 1 {
+		for a in args[1:] {
+			if a == "--headless-test" do return .Headless_Test
+		}
+	}
+	return .Interactive
+}
+
+step_headless_frame :: proc(app: ^Designer_App) -> bool {
+	platform.window_advance_clock(&app.main.win, 16_666_667)
+	return host.host_frame(&app.main)
+}
+
+run_headless_test :: proc(app: ^Designer_App) -> int {
+	// Frame 0-1: Render initial Ocean preset and capture deterministic checksum.
+	if !step_headless_frame(app) do return 10
+	if !step_headless_frame(app) do return 11
+	checksum_ocean := host.host_checksum(&app.main)
+	if app.main.draw_list.count <= 0 || app.last_preview_cmds <= 0 do return 12
+
+	// Frame 2: Switch to Ember preset and verify generated Formula code + visual change.
+	designer_apply_preset(app, 2, 1000, true)
+	ember_code := ui.text_area_string(&app.code_area)
+	if !strings.contains(ember_code, "\"Vulkan Pipeline\"") do return 20
+	if !strings.contains(ember_code, "0xEA580C") do return 21
+	if !strings.contains(ember_code, "440.0") do return 22
+	if !step_headless_frame(app) do return 23
+	checksum_ember := host.host_checksum(&app.main)
+	if checksum_ember == checksum_ocean do return 24
+
+	// Frame 3: Directly mutate Formula code editor text and verify live `formula:lexer` sync.
+	edited_code :: "// User-edited Formula design\nDEFAULT_DESIGN :: Card_Design{\n\ttitle = \"Live Edited!\",\n\tcard_width = 480.0,\n\tradius = 22.0,\n\taccent_hex = 0x22C55E,\n\tshow_badge = false,\n}\n"
+	ui.text_area_set(&app.code_area, edited_code)
+	pres := designer_parse_editor_text(app, 2000, undo.Merge_Key(0), false)
+	if !pres.ok || pres.fields_applied != 5 do return 30
+	if app.design.card_width != 480.0 do return 31
+	if app.design.radius != 22.0 do return 32
+	if app.design.show_badge do return 33
+	if app.design.title != "Live Edited!" do return 34
+	if app.design.accent_hex != 0x22C55E do return 35
+	if ui.line_edit_string(&app.inspector.edits[0]) != "Live Edited!" do return 36
+	if !step_headless_frame(app) do return 37
+	checksum_edited := host.host_checksum(&app.main)
+	if checksum_edited == checksum_ember do return 38
+
+	// Frame 4: Test invalid Formula syntax in editor -> must report error line & preserve `design`.
+	bad_code :: "DEFAULT_DESIGN :: Card_Design{\n\ttitle = \"Should Not Apply\",\n\tcard_width = ???,\n}\n"
+	ui.text_area_set(&app.code_area, bad_code)
+	bad_res := designer_parse_editor_text(app, 3000, undo.Merge_Key(0), false)
+	if bad_res.ok || bad_res.error_line != 3 do return 40
+	if app.parse_ok || app.parse_error_line != 3 do return 41
+	if app.design.card_width != 480.0 || app.design.title != "Live Edited!" do return 42
+	app.wireframe = true
+	app.viewport_mode = .Mobile
+	if !step_headless_frame(app) do return 43
+	app.wireframe = false
+	app.viewport_mode = .Desktop
+
+	// Verify compile-time source span banner and clipboard copy round-trip.
+	if !strings.contains(CARD_DESIGN_SPAN_TEXT, "design.fm") do return 44
+	committed := designer_committed_code(app)
+	if !platform.clipboard_set_text(&app.main.win, committed) do return 45
+	clip_txt, clip_ok := platform.clipboard_get_text(&app.main.win, app.scratch_arena_buf[:])
+	if !clip_ok || clip_txt != committed do return 46
+
+	// Frame 5: Undo / Redo round-trip (Edited -> Ember -> Ocean -> Ember -> Edited).
+	if !designer_undo(app) do return 50
+	if app.design.card_width != 440.0 || app.design.title != "Vulkan Pipeline" do return 51
+	if !designer_undo(app) do return 52
+	if app.design.card_width != 420.0 || app.design.title != "Formula v0.5.1" do return 53
+	if !designer_redo(app) do return 54
+	if app.design.card_width != 440.0 || app.design.title != "Vulkan Pipeline" do return 55
+	if !designer_redo(app) do return 56
+	if app.design.card_width != 480.0 || app.design.title != "Live Edited!" || app.design.accent_hex != 0x22C55E do return 57
+	if !step_headless_frame(app) do return 58
+	checksum_final := host.host_checksum(&app.main)
+
+	out_buf: [1024]u8
+	oa := memory.arena_make(out_buf[:])
+	fargs := [6]format.Value{
+		format.value(CARD_DESIGN_FIELD_COUNT),
+		format.value(CARD_DESIGN_NOTE_COUNT),
+		format.value(app.last_preview_cmds),
+		format.value(checksum_ocean),
+		format.value(checksum_edited),
+		format.value(checksum_final),
+	}
+	if line, ok := format.format_arena(
+		&oa,
+		"designer: PASS ({0} fields, {1} notes, {2} preview cmds) ocean=0x{3:016x} edited=0x{4:016x} final=0x{5:016x}\n",
+		fargs[:],
+	); ok {
+		_ = os.write_standard_output(line)
+	}
+	return 0
+}
+
+main :: proc() -> int {
+	app_bytes, alloc_ok := os.memory_allocate(size_of(Designer_App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^Designer_App)(raw_data(app_bytes))
+	designer_init(app)
+
+	arg_arena := memory.arena_make(app.arg_buf[:])
+	mode := parse_run_mode(&arg_arena)
+	is_headless := mode != .Interactive
+
+	opts := host.Window_Options{
+		title    = "Formula GUI Designer",
+		size     = base.vec2(1280.0, 800.0),
+		headless = is_headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, designer_build, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	app.main.background = app.main.state.theme.background
+	platform.window_set_dark_title(&app.main.win, true)
+
+	if is_headless {
+		return run_headless_test(app)
+	}
+
+	if tasks.pool_start(app.shared.pool, 2) {
+		app.shared.pool_started = true
+	}
+
+	platform.window_show(&app.main.win)
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		if !host.host_frame(&app.main) do break
+		host.hosts_wait(hosts[:], 16)
+	}
+	return 0
+}

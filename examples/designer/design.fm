@@ -1,0 +1,1040 @@
+module designer
+
+// Single source of truth for the Live GUI Designer:
+//   - Typed compile-time `@(...)` note structs (zero string-tag parsing)
+//   - `Card_Design` annotated with 16 fields across Content / Geometry / Appearance
+//   - `#run` + `#insert` code generators via `base:compiler` introspection:
+//       1. `render_card_inspector` + `sync_inspector_texts`
+//       2. `format_card_design_code`
+//       3. `apply_parsed_field` wired to `formula:lexer` (`parse_design_code`)
+//   - Hygienic `#expand` + `Scope` macros (`with_framed_panel`, `scoped_cmd_metric`)
+
+import "base:compiler"
+import "formula:format"
+import "formula:lexer"
+import "formula:memory"
+import "formula:strings"
+import "gt:base"
+import "gt:font"
+import "gt:render"
+import "gt:ui"
+import "gt:undo"
+
+// ============================================================================
+// Typed Compile-Time Note Structs
+// ============================================================================
+
+Section :: struct {
+	title: string,
+}
+
+Slider :: struct {
+	label: string,
+	min:   f32,
+	max:   f32,
+	step:  f32,
+	unit:  string,
+}
+
+Toggle :: struct {
+	label: string,
+}
+
+Color_Pick :: struct {
+	label: string,
+}
+
+Text_Input :: struct {
+	label:       string,
+	placeholder: string,
+}
+
+Preset_Note :: struct {
+	name: string,
+}
+
+// ============================================================================
+// Design Data Model (16 Annotated Fields -> Inspector, Formatter, Parser)
+// ============================================================================
+
+Card_Design :: struct {
+	@(Section{title = "Content"})
+	@(Text_Input{label = "Title", placeholder = "Card title..."})
+	title: string,
+
+	@(Text_Input{label = "Subtitle", placeholder = "Card description..."})
+	subtitle: string,
+
+	@(Text_Input{label = "Badge", placeholder = "Status pill..."})
+	badge: string,
+
+	@(Text_Input{label = "CTA Label", placeholder = "Primary button..."})
+	cta_label: string,
+
+	@(Section{title = "Geometry"})
+	@(Slider{label = "Card Width", min = 260.0, max = 540.0, step = 4.0, unit = "px"})
+	card_width: f32,
+
+	@(Slider{label = "Padding", min = 8.0, max = 40.0, step = 2.0, unit = "px"})
+	padding: f32,
+
+	@(Slider{label = "Spacing", min = 4.0, max = 28.0, step = 1.0, unit = "px"})
+	spacing: f32,
+
+	@(Slider{label = "Corner Radius", min = 0.0, max = 32.0, step = 1.0, unit = "px"})
+	radius: f32,
+
+	@(Slider{label = "Border Width", min = 0.0, max = 6.0, step = 0.5, unit = "px"})
+	border_width: f32,
+
+	@(Slider{label = "Progress", min = 0.0, max = 100.0, step = 1.0, unit = "%"})
+	progress: f32,
+
+	@(Section{title = "Appearance"})
+	@(Color_Pick{label = "Accent Color"})
+	accent_hex: u32,
+
+	@(Color_Pick{label = "Surface Color"})
+	surface_hex: u32,
+
+	@(Toggle{label = "Show Badge"})
+	show_badge: bool,
+
+	@(Toggle{label = "Show Progress"})
+	show_progress: bool,
+
+	@(Toggle{label = "Show Secondary"})
+	show_secondary: bool,
+
+	@(Toggle{label = "Outline Mode"})
+	outline_mode: bool,
+}
+
+// ============================================================================
+// Visual Presets
+// ============================================================================
+
+@(Preset_Note{name = "Ocean"})
+PRESET_OCEAN :: Card_Design{
+	title          = "Formula v0.5.1",
+	subtitle       = "Typed notes, #run codegen, and live lexer sync.",
+	badge          = "LIVE SYNC",
+	cta_label      = "Build Native",
+	card_width     = 420.0,
+	padding        = 24.0,
+	spacing        = 12.0,
+	radius         = 16.0,
+	border_width   = 1.5,
+	progress       = 72.0,
+	accent_hex     = 0x3B82F6,
+	surface_hex    = 0x1E2534,
+	show_badge     = true,
+	show_progress  = true,
+	show_secondary = true,
+	outline_mode   = false,
+}
+
+@(Preset_Note{name = "Paper"})
+PRESET_PAPER :: Card_Design{
+	title          = "Editorial Card",
+	subtitle       = "Warm tactile paper surface with crisp ink typography.",
+	badge          = "PRINT",
+	cta_label      = "Read Issue",
+	card_width     = 400.0,
+	padding        = 28.0,
+	spacing        = 14.0,
+	radius         = 8.0,
+	border_width   = 1.0,
+	progress       = 45.0,
+	accent_hex     = 0x8C3D19,
+	surface_hex    = 0xFBF8F1,
+	show_badge     = true,
+	show_progress  = false,
+	show_secondary = true,
+	outline_mode   = false,
+}
+
+@(Preset_Note{name = "Ember"})
+PRESET_EMBER :: Card_Design{
+	title          = "Vulkan Pipeline",
+	subtitle       = "Zero-allocation immediate UI compiled to native x86-64.",
+	badge          = "RELEASE",
+	cta_label      = "Deploy Now",
+	card_width     = 440.0,
+	padding        = 22.0,
+	spacing        = 10.0,
+	radius         = 12.0,
+	border_width   = 2.0,
+	progress       = 88.0,
+	accent_hex     = 0xEA580C,
+	surface_hex    = 0x261B17,
+	show_badge     = true,
+	show_progress  = true,
+	show_secondary = true,
+	outline_mode   = false,
+}
+
+@(Preset_Note{name = "Retro"})
+PRESET_RETRO :: Card_Design{
+	title          = "TERMINAL 84",
+	subtitle       = "Sharp geometry with high-contrast emerald wireframe lines.",
+	badge          = "CRT",
+	cta_label      = "EXECUTE",
+	card_width     = 380.0,
+	padding        = 18.0,
+	spacing        = 10.0,
+	radius         = 2.0,
+	border_width   = 2.5,
+	progress       = 64.0,
+	accent_hex     = 0x22C55E,
+	surface_hex    = 0x0F1714,
+	show_badge     = true,
+	show_progress  = true,
+	show_secondary = false,
+	outline_mode   = true,
+}
+
+PRESET_COUNT :: 4
+
+preset_by_index :: proc "contextless" (idx: int) -> Card_Design {
+	switch idx {
+	case 0: return PRESET_OCEAN
+	case 1: return PRESET_PAPER
+	case 2: return PRESET_EMBER
+	case 3: return PRESET_RETRO
+	}
+	return PRESET_OCEAN
+}
+
+preset_name :: proc "contextless" (idx: int) -> string {
+	switch idx {
+	case 0: return "Ocean"
+	case 1: return "Paper"
+	case 2: return "Ember"
+	case 3: return "Retro"
+	}
+	return "Ocean"
+}
+
+// ============================================================================
+// Inspector Widget State & Helpers (Shared by Generated Inspector Code)
+// ============================================================================
+
+MAX_TEXT_FIELDS :: 8
+
+Inspector_State :: struct {
+	edits: [MAX_TEXT_FIELDS]ui.Line_Edit,
+}
+
+COLOR_SWATCHES :: [8]u32{
+	0x3B82F6, // Ocean Blue
+	0x22C55E, // Emerald
+	0xEA580C, // Ember
+	0x8B5CF6, // Violet
+	0xF43F5E, // Rose
+	0x1E2534, // Dark Slate
+	0xFBF8F1, // Warm Paper
+	0x0F1714, // CRT Deep
+}
+
+// Formats a 24-bit RGB color as `0xRRGGBB` or `#RRGGBB` into a caller buffer.
+format_hex24 :: proc "contextless" (prefix: string, rgb: u32, dst: []u8) -> string {
+	HEX :: "0123456789ABCDEF"
+	need := len(prefix) + 6
+	if len(dst) < need do return ""
+	for i in 0 ..< len(prefix) {
+		dst[i] = prefix[i]
+	}
+	v := rgb & 0xFFFFFF
+	off := len(prefix)
+	dst[off + 0] = HEX[(v >> 20) & 0xF]
+	dst[off + 1] = HEX[(v >> 16) & 0xF]
+	dst[off + 2] = HEX[(v >> 12) & 0xF]
+	dst[off + 3] = HEX[(v >> 8) & 0xF]
+	dst[off + 4] = HEX[(v >> 4) & 0xF]
+	dst[off + 5] = HEX[v & 0xF]
+	return transmute(string)(dst[:need])
+}
+
+// Appends a Formula-escaped double-quoted string literal into builder `b`.
+append_formula_string :: proc(b: ^strings.String_Builder, s: string) {
+	_ = strings.builder_append_byte(b, '"')
+	bytes := transmute([]u8)s
+	for ch in bytes {
+		if ch == '\\' {
+			_ = strings.builder_append_string(b, "\\\\")
+		} else if ch == '"' {
+			_ = strings.builder_append_string(b, "\\\"")
+		} else if ch == '\n' {
+			_ = strings.builder_append_string(b, "\\n")
+		} else if ch == '\t' {
+			_ = strings.builder_append_string(b, "\\t")
+		} else if ch == '\r' {
+			_ = strings.builder_append_string(b, "\\r")
+		} else {
+			_ = strings.builder_append_byte(b, ch)
+		}
+	}
+	_ = strings.builder_append_byte(b, '"')
+}
+
+// Appends a clean floating-point literal with 1 decimal digit (e.g. `420.0`, `1.5`).
+append_formula_f32 :: proc(b: ^strings.String_Builder, val: f32) {
+	v := val
+	if v < 0.0 {
+		_ = strings.builder_append_byte(b, '-')
+		v = -v
+	}
+	scaled := i64(f64(v) * 10.0 + 0.5)
+	whole := scaled / 10
+	frac := scaled % 10
+	_ = strings.builder_append_int(b, whole)
+	_ = strings.builder_append_byte(b, '.')
+	_ = strings.builder_append_byte(b, u8('0' + frac))
+}
+
+// Appends a 6-digit uppercase hex literal `0xRRGGBB` into builder `b`.
+append_formula_hex24 :: proc(b: ^strings.String_Builder, rgb: u32) {
+	buf: [10]u8
+	_ = strings.builder_append_string(b, format_hex24("0x", rgb, buf[:]))
+}
+
+inspector_section_header :: proc(s: ^ui.State, title: string) {
+	if s == nil do return
+	ui.spacer(s, ui.px(4.0))
+	fs := ui.font_size(s)
+	parent_w := s.containers[s.container_len - 1].content_rect.width if s.container_len > 0 else f32(260.0)
+	r := ui.layout_alloc(s, parent_w - 8.0, 22.0)
+	if s.draw_list != nil {
+		render.draw_fill_rect(s.draw_list, base.Rect{x = r.x, y = r.y + r.height - 1.0, width = r.width, height = 1.0}, s.theme.border)
+		render.draw_text(s.draw_list, r.x, r.y + 3.0, title, fs - 1.0, s.theme.accent)
+	}
+}
+
+inspector_text_field :: proc(
+	s:           ^ui.State,
+	id_key:      string,
+	label_text:  string,
+	placeholder: string,
+	ed:          ^ui.Line_Edit,
+	dst:         ^string,
+) -> bool {
+	if s == nil || ed == nil || dst == nil do return false
+	_ = ui.label(s, label_text, true)
+	parent_w := s.containers[s.container_len - 1].content_rect.width if s.container_len > 0 else f32(260.0)
+	ui.next(s, ui.Layout_Hint{width = ui.px(parent_w - 10.0)})
+	res := ui.line_edit(s, id_key, ed, placeholder)
+	if res.changed {
+		dst^ = ui.line_edit_string(ed)
+		return true
+	}
+	return false
+}
+
+inspector_slider_field :: proc(
+	s:          ^ui.State,
+	scratch:    ^memory.Arena,
+	id_key:     string,
+	label_text: string,
+	unit:       string,
+	val:        ^f32,
+	min_val:    f32,
+	max_val:    f32,
+	step:       f32,
+) -> bool {
+	if s == nil || val == nil do return false
+	parent_w := s.containers[s.container_len - 1].content_rect.width if s.container_len > 0 else f32(260.0)
+	row_w := parent_w - 10.0
+	fs := ui.font_size(s)
+
+	// Header line: label on left, formatted numeric value + unit on right.
+	hdr_r := ui.layout_alloc(s, row_w, 18.0)
+	if s.draw_list != nil {
+		render.draw_text(s.draw_list, hdr_r.x, hdr_r.y + 1.0, label_text, fs - 1.0, s.theme.text_weak)
+		val_buf: [128]u8
+		va := memory.arena_make(val_buf[:])
+		vstr := ""
+		if step >= 1.0 {
+			rounded := i64(f64(val^) + 0.5) if val^ >= 0.0 else -i64(f64(-val^) + 0.5)
+			fargs := [2]format.Value{format.value(rounded), format.value(unit)}
+			if tmp, ok := format.format_arena(&va, "{0}{1}", fargs[:]); ok do vstr = tmp
+		} else {
+			fargs := [2]format.Value{format.value(f64(val^)), format.value(unit)}
+			if tmp, ok := format.format_arena(&va, "{0:.1f}{1}", fargs[:]); ok do vstr = tmp
+		}
+		if len(vstr) > 0 {
+			vw, _ := font.font_measure_text(s.font_sys, vstr, fs - 1.0)
+			render.draw_text(s.draw_list, hdr_r.x + hdr_r.width - vw, hdr_r.y + 1.0, vstr, fs - 1.0, s.theme.text)
+		}
+	}
+	_ = scratch
+
+	ui.next(s, ui.Layout_Hint{width = ui.px(row_w)})
+	before := val^
+	if ui.slider(s, id_key, val, min_val, max_val) {
+		if step > 0.0 {
+			delta := val^ - min_val
+			if delta < 0.0 do delta = 0.0
+			steps := i64(f64(delta / step) + 0.5)
+			snapped := base.clamp_f32(min_val + f32(steps) * step, min_val, max_val)
+			val^ = snapped
+		}
+		return val^ != before
+	}
+	return false
+}
+
+inspector_color_field :: proc(
+	s:          ^ui.State,
+	scratch:    ^memory.Arena,
+	id_key:     string,
+	label_text: string,
+	rgb:        ^u32,
+) -> bool {
+	if s == nil || rgb == nil do return false
+	_ = scratch
+	parent_w := s.containers[s.container_len - 1].content_rect.width if s.container_len > 0 else f32(260.0)
+	row_w := parent_w - 10.0
+	fs := ui.font_size(s)
+	changed := false
+
+	// Header: label + swatch preview + #RRGGBB readout.
+	hdr := ui.layout_alloc(s, row_w, 22.0)
+	cur_col := base.color_hex_rgb(rgb^)
+	hex_buf: [12]u8
+	hex_txt := format_hex24("#", rgb^, hex_buf[:])
+	if s.draw_list != nil {
+		render.draw_text(s.draw_list, hdr.x, hdr.y + 3.0, label_text, fs - 1.0, s.theme.text_weak)
+		hw, _ := font.font_measure_text(s.font_sys, hex_txt, fs - 1.0)
+		render.draw_text(s.draw_list, hdr.x + hdr.width - hw, hdr.y + 3.0, hex_txt, fs - 1.0, s.theme.text)
+		sw_r := base.Rect{x = hdr.x + hdr.width - hw - 26.0, y = hdr.y + 2.0, width = 20.0, height = 16.0}
+		render.draw_rounded_rect(s.draw_list, sw_r, 4.0, cur_col)
+		render.draw_border_rect(s.draw_list, sw_r, 4.0, 1.0, s.theme.border)
+	}
+
+	// Curated swatch row (8 clickable color chips).
+	sw_row := ui.layout_alloc(s, row_w, 22.0)
+	swatches := COLOR_SWATCHES
+	chip_gap := f32(5.0)
+	chip_w := (sw_row.width - chip_gap * f32(len(swatches) - 1)) / f32(len(swatches))
+	if chip_w < 14.0 do chip_w = 14.0
+	_ = base.id_push_str(&s.ids, id_key)
+	for i in 0 ..< len(swatches) {
+		cr := base.Rect{x = sw_row.x + f32(i) * (chip_w + chip_gap), y = sw_row.y + 1.0, width = chip_w, height = 18.0}
+		cid := base.id_hash_int(&s.ids, i)
+		hov := base.rect_contains(cr, s.mouse_pos)
+		if hov {
+			s.hot_id = cid
+			if s.mouse_pressed && s.mouse_button == .Left {
+				s.active_id = cid
+			}
+		}
+		if s.active_id == cid && s.mouse_released && hov {
+			if rgb^ != swatches[i] {
+				rgb^ = swatches[i]
+				changed = true
+			}
+		}
+		if s.draw_list != nil {
+			render.draw_rounded_rect(s.draw_list, cr, 4.0, base.color_hex_rgb(swatches[i]))
+			is_cur := (rgb^ & 0xFFFFFF) == swatches[i]
+			bcol := s.theme.focus_ring if is_cur else (s.theme.text if hov else s.theme.border)
+			bw := f32(2.0) if is_cur else f32(1.0)
+			render.draw_border_rect(s.draw_list, cr, 4.0, bw, bcol)
+		}
+	}
+
+	// Compact R / G / B channel sliders.
+	r_val := f32((rgb^ >> 16) & 0xFF)
+	g_val := f32((rgb^ >> 8) & 0xFF)
+	b_val := f32(rgb^ & 0xFF)
+	ui.next(s, ui.Layout_Hint{width = ui.px(row_w)})
+	r_chg := ui.slider(s, "r", &r_val, 0.0, 255.0)
+	ui.next(s, ui.Layout_Hint{width = ui.px(row_w)})
+	g_chg := ui.slider(s, "g", &g_val, 0.0, 255.0)
+	ui.next(s, ui.Layout_Hint{width = ui.px(row_w)})
+	b_chg := ui.slider(s, "b", &b_val, 0.0, 255.0)
+	base.id_pop(&s.ids)
+
+	if r_chg || g_chg || b_chg {
+		nr := u32(base.clamp_f32(r_val + 0.5, 0.0, 255.0))
+		ng := u32(base.clamp_f32(g_val + 0.5, 0.0, 255.0))
+		nb := u32(base.clamp_f32(b_val + 0.5, 0.0, 255.0))
+		next_rgb := (nr << 16) | (ng << 8) | nb
+		if next_rgb != (rgb^ & 0xFFFFFF) {
+			rgb^ = next_rgb
+			changed = true
+		}
+	}
+	return changed
+}
+
+// ============================================================================
+// Compile-Time Introspection & `#run` + `#insert` Code Generators
+// ============================================================================
+
+Parsed_Val_Kind :: enum u8 {
+	String = 0,
+	Float  = 1,
+	Int    = 2,
+	Bool   = 3,
+}
+
+Parse_Result :: struct {
+	ok:             bool,
+	fields_applied: int,
+	error_line:     int,
+	error_msg:      string,
+}
+
+// Counts total typed `@(...)` field notes on `$T` at compile time.
+count_type_field_notes :: proc($T: typeid) -> int {
+	total := 0
+	n := compiler.type_field_count(T)
+	for i in 0 ..< n {
+		total += compiler.type_field_note_count(T, i)
+	}
+	return total
+}
+
+// Formats `compiler.type_source_span(T)` into a concise compile-time constant banner.
+format_type_span_banner :: proc($T: typeid) -> string {
+	backing: [2048]u8
+	arena := memory.arena_make(backing[:])
+	b := strings.builder_make(&arena)
+	file, start_off, end_off := compiler.type_source_span(T)
+	// Extract trailing filename component for compact display.
+	short_file := file
+	bytes := transmute([]u8)file
+	for i := len(bytes) - 1; i >= 0; i -= 1 {
+		if bytes[i] == '/' || bytes[i] == '\\' {
+			short_file = file[i + 1:]
+			break
+		}
+	}
+	_ = strings.builder_append_string(&b, compiler.type_name(T))
+	_ = strings.builder_append_string(&b, " @ ")
+	_ = strings.builder_append_string(&b, short_file)
+	_ = strings.builder_append_string(&b, " [bytes ")
+	_ = strings.builder_append_int(&b, i64(start_off))
+	_ = strings.builder_append_string(&b, "..")
+	_ = strings.builder_append_int(&b, i64(end_off))
+	_ = strings.builder_append_string(&b, "]")
+	return strings.builder_to_string(&b)
+}
+
+CARD_DESIGN_FIELD_COUNT :: #run compiler.type_field_count(Card_Design)
+CARD_DESIGN_NOTE_COUNT  :: #run count_type_field_notes(Card_Design)
+CARD_DESIGN_SPAN_TEXT   :: #run format_type_span_banner(Card_Design)
+
+#assert(CARD_DESIGN_FIELD_COUNT == 16)
+#assert(CARD_DESIGN_NOTE_COUNT == 19)
+
+// Generator 1: Emits `render_card_inspector` and `sync_inspector_texts` purely
+// from `@(Section)`, `@(Text_Input)`, `@(Slider)`, `@(Color_Pick)`, and `@(Toggle)` notes.
+gen_inspector_proc :: proc($T: typeid) -> string {
+	backing: [32768]u8
+	arena := memory.arena_make(backing[:])
+	b := strings.builder_make(&arena)
+	tname := compiler.type_name(T)
+	fcount := compiler.type_field_count(T)
+
+	// 1a. Emit `sync_inspector_texts` to copy `d`'s string fields into `insp.edits`
+	//     and rebind `d`'s strings to the persistent `Line_Edit` storage.
+	_ = strings.builder_append_string(&b, "sync_inspector_texts :: proc(d: ^")
+	_ = strings.builder_append_string(&b, tname)
+	_ = strings.builder_append_string(&b, ", insp: ^Inspector_State) {\n")
+	_ = strings.builder_append_string(&b, "\tif d == nil || insp == nil do return\n")
+	text_slot := 0
+	for i in 0 ..< fcount {
+		if compiler.type_field_has_note(T, i, Text_Input) {
+			fname := compiler.type_field_name(T, i)
+			_ = strings.builder_append_string(&b, "\tui.line_edit_set(&insp.edits[")
+			_ = strings.builder_append_int(&b, i64(text_slot))
+			_ = strings.builder_append_string(&b, "], d.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, ")\n")
+			_ = strings.builder_append_string(&b, "\td.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, " = ui.line_edit_string(&insp.edits[")
+			_ = strings.builder_append_int(&b, i64(text_slot))
+			_ = strings.builder_append_string(&b, "])\n")
+			text_slot += 1
+		}
+	}
+	_ = strings.builder_append_string(&b, "}\n\n")
+
+	// 1b. Emit `render_card_inspector` covering every annotated field.
+	_ = strings.builder_append_string(&b, "render_card_inspector :: proc(s: ^ui.State, d: ^")
+	_ = strings.builder_append_string(&b, tname)
+	_ = strings.builder_append_string(&b, ", insp: ^Inspector_State, scratch: ^memory.Arena) -> (changed: bool, merge_key: undo.Merge_Key) {\n")
+	_ = strings.builder_append_string(&b, "\tif s == nil || d == nil || insp == nil do return false, undo.Merge_Key(0)\n")
+
+	edit_idx := 0
+	for i in 0 ..< fcount {
+		fname := compiler.type_field_name(T, i)
+
+		if sec, has_sec := compiler.type_field_note(T, i, Section); has_sec {
+			_ = strings.builder_append_string(&b, "\tinspector_section_header(s, ")
+			append_formula_string(&b, sec.title)
+			_ = strings.builder_append_string(&b, ")\n")
+		}
+
+		if tin, has_tin := compiler.type_field_note(T, i, Text_Input); has_tin {
+			_ = strings.builder_append_string(&b, "\tif inspector_text_field(s, \"insp_")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, "\", ")
+			append_formula_string(&b, tin.label)
+			_ = strings.builder_append_string(&b, ", ")
+			append_formula_string(&b, tin.placeholder)
+			_ = strings.builder_append_string(&b, ", &insp.edits[")
+			_ = strings.builder_append_int(&b, i64(edit_idx))
+			_ = strings.builder_append_string(&b, "], &d.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, ") {\n\t\tchanged = true\n\t\tmerge_key = undo.Merge_Key(")
+			_ = strings.builder_append_int(&b, i64(100 + i))
+			_ = strings.builder_append_string(&b, ")\n\t}\n")
+			edit_idx += 1
+		} else if sl, has_sl := compiler.type_field_note(T, i, Slider); has_sl {
+			_ = strings.builder_append_string(&b, "\tif inspector_slider_field(s, scratch, \"insp_")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, "\", ")
+			append_formula_string(&b, sl.label)
+			_ = strings.builder_append_string(&b, ", ")
+			append_formula_string(&b, sl.unit)
+			_ = strings.builder_append_string(&b, ", &d.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, ", f32(")
+			append_formula_f32(&b, sl.min)
+			_ = strings.builder_append_string(&b, "), f32(")
+			append_formula_f32(&b, sl.max)
+			_ = strings.builder_append_string(&b, "), f32(")
+			append_formula_f32(&b, sl.step)
+			_ = strings.builder_append_string(&b, ")) {\n\t\tchanged = true\n\t\tmerge_key = undo.Merge_Key(")
+			_ = strings.builder_append_int(&b, i64(200 + i))
+			_ = strings.builder_append_string(&b, ")\n\t}\n")
+		} else if cp, has_cp := compiler.type_field_note(T, i, Color_Pick); has_cp {
+			_ = strings.builder_append_string(&b, "\tif inspector_color_field(s, scratch, \"insp_")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, "\", ")
+			append_formula_string(&b, cp.label)
+			_ = strings.builder_append_string(&b, ", &d.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, ") {\n\t\tchanged = true\n\t\tmerge_key = undo.Merge_Key(")
+			_ = strings.builder_append_int(&b, i64(300 + i))
+			_ = strings.builder_append_string(&b, ")\n\t}\n")
+		} else if tg, has_tg := compiler.type_field_note(T, i, Toggle); has_tg {
+			_ = strings.builder_append_string(&b, "\tif ui.toggle(s, \"insp_")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, "\", ")
+			append_formula_string(&b, tg.label)
+			_ = strings.builder_append_string(&b, ", &d.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, ") {\n\t\tchanged = true\n\t\tmerge_key = undo.Merge_Key(0)\n\t}\n")
+		}
+	}
+
+	_ = strings.builder_append_string(&b, "\treturn changed, merge_key\n")
+	_ = strings.builder_append_string(&b, "}\n")
+	return strings.builder_to_string(&b)
+}
+
+// Generator 2: Emits `format_card_design_code(arena, d) -> string` generating
+// idiomatic, aligned, runnable Formula source from `Card_Design`'s fields & sections.
+gen_code_formatter_proc :: proc($T: typeid) -> string {
+	backing: [32768]u8
+	arena := memory.arena_make(backing[:])
+	b := strings.builder_make(&arena)
+	tname := compiler.type_name(T)
+	fcount := compiler.type_field_count(T)
+
+	max_name_len := 0
+	for i in 0 ..< fcount {
+		fn := compiler.type_field_name(T, i)
+		if len(fn) > max_name_len do max_name_len = len(fn)
+	}
+
+	_ = strings.builder_append_string(&b, "format_card_design_code :: proc(arena: ^memory.Arena, d: ")
+	_ = strings.builder_append_string(&b, tname)
+	_ = strings.builder_append_string(&b, ") -> string {\n")
+	_ = strings.builder_append_string(&b, "\tout := strings.builder_make(arena)\n")
+	_ = strings.builder_append_string(&b, "\t_ = strings.builder_append_string(&out, \"// Live-generated by Formula GUI Designer\\n\")\n")
+	_ = strings.builder_append_string(&b, "\t_ = strings.builder_append_string(&out, \"DEFAULT_DESIGN :: ")
+	_ = strings.builder_append_string(&b, tname)
+	_ = strings.builder_append_string(&b, "{\\n\")\n")
+
+	for i in 0 ..< fcount {
+		fname := compiler.type_field_name(T, i)
+		ftname := compiler.type_field_type_name(T, i)
+
+		if sec, has_sec := compiler.type_field_note(T, i, Section); has_sec {
+			if i > 0 {
+				_ = strings.builder_append_string(&b, "\t_ = strings.builder_append_byte(&out, '\\n')\n")
+			}
+			_ = strings.builder_append_string(&b, "\t_ = strings.builder_append_string(&out, \"\\t// ")
+			_ = strings.builder_append_string(&b, sec.title)
+			_ = strings.builder_append_string(&b, "\\n\")\n")
+		}
+
+		_ = strings.builder_append_string(&b, "\t_ = strings.builder_append_string(&out, \"\\t")
+		_ = strings.builder_append_string(&b, fname)
+		pad_spaces := max_name_len - len(fname) + 1
+		for _ in 0 ..< pad_spaces {
+			_ = strings.builder_append_byte(&b, ' ')
+		}
+		_ = strings.builder_append_string(&b, "= \")\n")
+
+		if ftname == "string" {
+			_ = strings.builder_append_string(&b, "\tappend_formula_string(&out, d.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, ")\n")
+		} else if ftname == "f32" {
+			_ = strings.builder_append_string(&b, "\tappend_formula_f32(&out, d.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, ")\n")
+		} else if ftname == "u32" {
+			_ = strings.builder_append_string(&b, "\tappend_formula_hex24(&out, d.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, ")\n")
+		} else if ftname == "bool" {
+			_ = strings.builder_append_string(&b, "\t_ = strings.builder_append_string(&out, \"true\" if d.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, " else \"false\")\n")
+		}
+
+		_ = strings.builder_append_string(&b, "\t_ = strings.builder_append_string(&out, \",\\n\")\n")
+	}
+
+	_ = strings.builder_append_string(&b, "\t_ = strings.builder_append_string(&out, \"}\\n\")\n")
+	_ = strings.builder_append_string(&b, "\treturn strings.builder_to_string(&out)\n")
+	_ = strings.builder_append_string(&b, "}\n")
+	return strings.builder_to_string(&b)
+}
+
+// Generator 3: Emits `apply_parsed_field` mapping every field name and type
+// (with slider range clamping) for the live `formula:lexer` parser.
+gen_code_parser_proc :: proc($T: typeid) -> string {
+	backing: [32768]u8
+	arena := memory.arena_make(backing[:])
+	b := strings.builder_make(&arena)
+	tname := compiler.type_name(T)
+	fcount := compiler.type_field_count(T)
+
+	_ = strings.builder_append_string(&b, "apply_parsed_field :: proc(d: ^")
+	_ = strings.builder_append_string(&b, tname)
+	_ = strings.builder_append_string(&b, ", field_name: string, kind: Parsed_Val_Kind, str_val: string, f_val: f32, u_val: u32, b_val: bool) -> bool {\n")
+	_ = strings.builder_append_string(&b, "\tif d == nil do return false\n")
+
+	for i in 0 ..< fcount {
+		fname := compiler.type_field_name(T, i)
+		ftname := compiler.type_field_type_name(T, i)
+
+		_ = strings.builder_append_string(&b, "\tif field_name == \"")
+		_ = strings.builder_append_string(&b, fname)
+		_ = strings.builder_append_string(&b, "\" {\n")
+
+		if ftname == "string" {
+			_ = strings.builder_append_string(&b, "\t\tif kind != .String do return false\n")
+			_ = strings.builder_append_string(&b, "\t\td.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, " = str_val\n")
+			_ = strings.builder_append_string(&b, "\t\treturn true\n")
+		} else if ftname == "f32" {
+			_ = strings.builder_append_string(&b, "\t\tif kind != .Float && kind != .Int do return false\n")
+			if sl, has_sl := compiler.type_field_note(T, i, Slider); has_sl {
+				_ = strings.builder_append_string(&b, "\t\td.")
+				_ = strings.builder_append_string(&b, fname)
+				_ = strings.builder_append_string(&b, " = base.clamp_f32(f_val, f32(")
+				append_formula_f32(&b, sl.min)
+				_ = strings.builder_append_string(&b, "), f32(")
+				append_formula_f32(&b, sl.max)
+				_ = strings.builder_append_string(&b, "))\n")
+			} else {
+				_ = strings.builder_append_string(&b, "\t\td.")
+				_ = strings.builder_append_string(&b, fname)
+				_ = strings.builder_append_string(&b, " = f_val\n")
+			}
+			_ = strings.builder_append_string(&b, "\t\treturn true\n")
+		} else if ftname == "u32" {
+			_ = strings.builder_append_string(&b, "\t\tif kind != .Int do return false\n")
+			_ = strings.builder_append_string(&b, "\t\td.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, " = u_val & 0xFFFFFF\n")
+			_ = strings.builder_append_string(&b, "\t\treturn true\n")
+		} else if ftname == "bool" {
+			_ = strings.builder_append_string(&b, "\t\tif kind != .Bool do return false\n")
+			_ = strings.builder_append_string(&b, "\t\td.")
+			_ = strings.builder_append_string(&b, fname)
+			_ = strings.builder_append_string(&b, " = b_val\n")
+			_ = strings.builder_append_string(&b, "\t\treturn true\n")
+		} else {
+			_ = strings.builder_append_string(&b, "\t\treturn false\n")
+		}
+		_ = strings.builder_append_string(&b, "\t}\n")
+	}
+
+	_ = strings.builder_append_string(&b, "\treturn false\n")
+	_ = strings.builder_append_string(&b, "}\n")
+	return strings.builder_to_string(&b)
+}
+
+#insert #run gen_inspector_proc(Card_Design)
+#insert #run gen_code_formatter_proc(Card_Design)
+#insert #run gen_code_parser_proc(Card_Design)
+
+// ============================================================================
+// Live Formula Code Parser Powered by `formula:lexer`
+// ============================================================================
+
+@(private)
+find_lex_error_line :: proc(source: string) -> int {
+	bytes := transmute([]u8)source
+	line := 1
+	in_str := false
+	str_line := 1
+	i := 0
+	for i < len(bytes) {
+		ch := bytes[i]
+		if ch == '\n' {
+			if in_str do return str_line
+			line += 1
+			i += 1
+			continue
+		}
+		if in_str {
+			if ch == '\\' && i + 1 < len(bytes) {
+				i += 2
+				continue
+			}
+			if ch == '"' do in_str = false
+			i += 1
+			continue
+		}
+		if ch == '/' && i + 1 < len(bytes) && bytes[i + 1] == '/' {
+			for i < len(bytes) && bytes[i] != '\n' do i += 1
+			continue
+		}
+		if ch == '"' {
+			in_str = true
+			str_line = line
+			i += 1
+			continue
+		}
+		i += 1
+	}
+	if in_str do return str_line
+	return line
+}
+
+// Tokenizes `code` with `formula:lexer` and parses `Card_Design` field literals
+// into a candidate copy; only commits to `d` when the entire edit is valid.
+parse_design_code :: proc(arena: ^memory.Arena, code: string, d: ^Card_Design) -> Parse_Result {
+	if arena == nil || d == nil {
+		return Parse_Result{ok = false, error_line = 1, error_msg = "invalid parser state"}
+	}
+	list, tok_ok := lexer.tokenize(arena, code)
+	if !tok_ok {
+		return Parse_Result{ok = false, error_line = find_lex_error_line(code), error_msg = "lexer error (unclosed literal or invalid token)"}
+	}
+
+	toks := list.tokens
+	n := list.count
+	idx := 0
+
+	// Optional header: `NAME :: Card_Design {` or `Card_Design {` or `{`.
+	has_brace := false
+	if idx < n && toks[idx].kind == .Identifier {
+		if idx + 1 < n && toks[idx + 1].kind == .Colon_Colon {
+			idx += 2
+			if idx >= n || toks[idx].kind != .Identifier {
+				loc := lexer.location_of(code, int(toks[idx - 1].start))
+				return Parse_Result{ok = false, error_line = loc.line, error_msg = "expected struct type after '::'"}
+			}
+			idx += 1
+			if idx >= n || toks[idx].kind != .Left_Brace {
+				loc := lexer.location_of(code, int(toks[idx - 1].start))
+				return Parse_Result{ok = false, error_line = loc.line, error_msg = "expected '{' after type name"}
+			}
+			has_brace = true
+			idx += 1
+		} else if idx + 1 < n && toks[idx + 1].kind == .Left_Brace {
+			has_brace = true
+			idx += 2
+		}
+	} else if idx < n && toks[idx].kind == .Left_Brace {
+		has_brace = true
+		idx += 1
+	}
+
+	candidate := d^
+	applied := 0
+
+	for idx < n {
+		tok := toks[idx]
+		if tok.kind == .End_Of_File do break
+		if tok.kind == .Right_Brace {
+			if !has_brace {
+				loc := lexer.location_of(code, int(tok.start))
+				return Parse_Result{ok = false, error_line = loc.line, error_msg = "unexpected '}'"}
+			}
+			idx += 1
+			has_brace = false
+			break
+		}
+
+		if tok.kind != .Identifier {
+			loc := lexer.location_of(code, int(tok.start))
+			return Parse_Result{ok = false, error_line = loc.line, error_msg = "expected field identifier"}
+		}
+		field_name := lexer.token_text(code, tok)
+		field_loc := lexer.location_of(code, int(tok.start))
+		idx += 1
+
+		if idx >= n || toks[idx].kind != .Assign {
+			err_off := int(toks[idx].start) if idx < n else int(tok.start)
+			loc := lexer.location_of(code, err_off)
+			return Parse_Result{ok = false, error_line = loc.line, error_msg = "expected '=' after field"}
+		}
+		idx += 1
+
+		if idx >= n || toks[idx].kind == .End_Of_File {
+			return Parse_Result{ok = false, error_line = field_loc.line, error_msg = "expected value after '='"}
+		}
+
+		val_tok := toks[idx]
+		val_loc := lexer.location_of(code, int(val_tok.start))
+		kind := Parsed_Val_Kind.Int
+		str_val := ""
+		f_val := f32(0.0)
+		u_val := u32(0)
+		b_val := false
+
+		if val_tok.kind == .String_Literal {
+			raw := lexer.token_text(code, val_tok)
+			unesc, uok := lexer.unescape_string(arena, raw)
+			if !uok {
+				return Parse_Result{ok = false, error_line = val_loc.line, error_msg = "invalid string escape"}
+			}
+			kind = .String
+			str_val = unesc
+			idx += 1
+		} else if val_tok.kind == .Float {
+			fv, fok := lexer.parse_float_literal(lexer.token_text(code, val_tok))
+			if !fok {
+				return Parse_Result{ok = false, error_line = val_loc.line, error_msg = "invalid float literal"}
+			}
+			kind = .Float
+			f_val = f32(fv)
+			idx += 1
+		} else if val_tok.kind == .Integer {
+			iv, iok := lexer.parse_integer_literal(lexer.token_text(code, val_tok))
+			if !iok {
+				return Parse_Result{ok = false, error_line = val_loc.line, error_msg = "invalid integer literal"}
+			}
+			kind = .Int
+			u_val = u32(iv)
+			f_val = f32(iv)
+			idx += 1
+		} else if val_tok.kind == .Minus && idx + 1 < n && (toks[idx + 1].kind == .Float || toks[idx + 1].kind == .Integer) {
+			num_tok := toks[idx + 1]
+			if num_tok.kind == .Float {
+				fv, fok := lexer.parse_float_literal(lexer.token_text(code, num_tok))
+				if !fok {
+					return Parse_Result{ok = false, error_line = val_loc.line, error_msg = "invalid negative float"}
+				}
+				kind = .Float
+				f_val = -f32(fv)
+			} else {
+				iv, iok := lexer.parse_integer_literal(lexer.token_text(code, num_tok))
+				if !iok {
+					return Parse_Result{ok = false, error_line = val_loc.line, error_msg = "invalid negative number"}
+				}
+				kind = .Float
+				f_val = -f32(iv)
+			}
+			idx += 2
+		} else if val_tok.kind == .Keyword_True {
+			kind = .Bool
+			b_val = true
+			idx += 1
+		} else if val_tok.kind == .Keyword_False {
+			kind = .Bool
+			b_val = false
+			idx += 1
+		} else {
+			return Parse_Result{ok = false, error_line = val_loc.line, error_msg = "expected literal value"}
+		}
+
+		if !apply_parsed_field(&candidate, field_name, kind, str_val, f_val, u_val, b_val) {
+			return Parse_Result{ok = false, error_line = field_loc.line, error_msg = "unknown field or wrong value type"}
+		}
+		applied += 1
+
+		if idx < n && toks[idx].kind == .Comma {
+			idx += 1
+		}
+	}
+
+	if has_brace {
+		last_off := int(toks[n - 1].start) if n > 0 else len(code)
+		loc := lexer.location_of(code, last_off)
+		return Parse_Result{ok = false, error_line = loc.line, error_msg = "missing closing '}'"}
+	}
+	if idx < n && toks[idx].kind != .End_Of_File {
+		loc := lexer.location_of(code, int(toks[idx].start))
+		return Parse_Result{ok = false, error_line = loc.line, error_msg = "unexpected trailing token"}
+	}
+	if applied == 0 {
+		return Parse_Result{ok = false, error_line = 1, error_msg = "no design fields found"}
+	}
+
+	d^ = candidate
+	return Parse_Result{ok = true, fields_applied = applied}
+}
+
+// ============================================================================
+// Hygienic `#expand` + `Scope` Macros
+// ============================================================================
+
+// Opens a framed column panel using the caller's `s: ^ui.State`, stores the
+// panel's rect into the caller's `panel_rect`, and closes `ui.column_end`
+// automatically on caller block exit via scoped `defer`.
+with_framed_panel :: proc(
+	title:  string,
+	bg:     base.Color,
+	border: base.Color,
+	radius: f32,
+	pad:    f32,
+	gap:    f32,
+	c := #scope_caller,
+) #expand {
+	_p_state := c.s
+	_p_open := ui.column_begin(_p_state, gap, pad)
+	if _p_open {
+		_p_rect := _p_state.containers[_p_state.container_len - 1].rect
+		c.panel_rect = _p_rect
+		if _p_state.draw_list != nil {
+			render.draw_rounded_rect(_p_state.draw_list, _p_rect, radius, bg)
+			render.draw_border_rect(_p_state.draw_list, _p_rect, radius, 1.0, border)
+		}
+		if len(title) > 0 {
+			_ = ui.label(_p_state, title, true)
+		}
+	}
+	defer {
+		if _p_open {
+			ui.column_end(_p_state)
+		}
+	}
+}
+
+// Measures draw commands emitted inside the caller's block into `c.panel_cmds`
+// via scoped `defer`, leaving all macro locals hygienic.
+scoped_cmd_metric :: proc(c := #scope_caller) #expand {
+	_m_state := c.s
+	_m_start := _m_state.draw_list.count if (_m_state != nil && _m_state.draw_list != nil) else 0
+	defer {
+		_m_end := _m_state.draw_list.count if (_m_state != nil && _m_state.draw_list != nil) else 0
+		c.panel_cmds = _m_end - _m_start
+	}
+}
