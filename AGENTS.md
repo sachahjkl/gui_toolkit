@@ -59,7 +59,8 @@ Apply these to every task, before you write code:
 ## Rules
 
 - What more than one program needs goes here, generic and configurable; a program keeps its own words and layout.
-- Packages import each other by relative paths. Platform code goes in files with a system suffix (`*_windows.odin`, `*_linux.odin`).
+- Packages import each other by relative paths. Platform code goes in files with a system suffix (`*_windows.odin`, `*_linux.odin`, `*_windows.fm`, `*_linux.fm`, `*_modus.fm`).
+- Use strong domain types in Formula APIs: give every ID, handle, channel, serial, and opaque token a `distinct` type (`Channel :: distinct u32`, `Serial :: distinct u64`, `Node_Id :: distinct u64`); use typed `enum`s for status, error, and kind fields (never pair a raw status integer with a redundant `ok: bool`); use `bit_set` for flag masks instead of raw integers. Only raw C/OS wire structs use primitive ABI fields.
 - Every new function has its documentation (`docs/`), its test and a changelog fragment (see Changelog).
 - A new global needs a class in `tools/globals_allowed.txt`. Names and protocols fold by ASCII (`ascii.lower`); a Unicode fold
   is listed in `tools/unicode_case_allowed.txt`. The tests `tests/globals` and `tests/unicode_case` check both.
