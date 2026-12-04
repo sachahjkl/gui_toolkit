@@ -18,7 +18,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     formula = {
-      url = "github:sachahjkl/formula/9e2b879e8ab3e23394fad126daced39303299e96";
+      url = "github:sachahjkl/formula/v0.4.1";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -316,7 +316,7 @@
       # (libwebp: cwebp, which tk screenshots and tk site_build make the site's pictures light with)
       # (patchelf: tk file_picker_package gives the Linux release's binary the system's interpreter)
       # (unzip: tk fetch_shokado and tk fetch_d3d12 unpack pinned zip archives)
-      packages = [odin shokado] ++ (with pkgs; [cargo rustc dbus curl libwebp patchelf unzip]) ++ desktops ++ preCommitCheck.enabledPackages;
+      packages = [odin shokado formulaPkg tkFm] ++ (with pkgs; [cargo rustc dbus curl libwebp patchelf unzip]) ++ desktops ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       # (nix develop clears LD_LIBRARY_PATH when it is an attribute)
       shellHook =
