@@ -1,0 +1,233 @@
+module markdown_example
+
+// Live Markdown editor and CommonMark preview powered by `gt:markdown`,
+// `gt:syntax`, `gt:ui`, and `gt:host`.
+//   markdown                  opens native window
+//   markdown --headless-test  steps 4 headless frames, verifies parse + draw, exits 0
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:markdown"
+import "gt:platform"
+import "gt:syntax"
+import "gt:ui"
+
+DOC_CAP      :: 8192
+MD_ARENA_CAP :: 65536
+
+Run_Mode :: enum u8 {
+	Interactive   = 0,
+	Headless_Test = 1,
+	Headless_Run  = 2,
+}
+
+View_Mode :: enum u8 {
+	Split   = 0,
+	Source  = 1,
+	Preview = 2,
+}
+
+Doc_Version :: distinct u64
+
+SAMPLE_MARKDOWN :: "# Rich Markdown in gui_toolkit\n\nA **CommonMark document** mixes *italic emphasis*, `inline code`, and [clickable links](https://srcmd.org) rendered live from a pure-Formula parser.\n\n> Never block the main interface thread: parse into a preallocated arena.\n\n## Lists & Tables\n\n- Zero C/Rust/Zig dependencies\n- Incremental syntax highlighting via `gt:syntax`\n- Interactive split pane resizing via `gt:ui`\n\n| Feature | Package | Status |\n| --- | --- | --- |\n| Parser & renderer | gt:markdown | Ready |\n| Syntax tokens | gt:syntax | Ready |\n| Split editor | gt:ui | Ready |\n\n```formula\n// Syntax-highlighted code block\nrender_markdown :: proc(s: ^ui.State, doc: ^markdown.Document) {\n    _ = markdown.render_view(s, \"preview\", doc, 400.0)\n}\n```\n"
+
+App :: struct {
+	shared:      host.Shared,
+	main:        host.Host,
+	view_mode:   View_Mode,
+	split:       ui.Dock_Split,
+	doc_buf:     [DOC_CAP]u8,
+	editor:      ui.Text_Area,
+	md_arena:    [MD_ARENA_CAP]u8,
+	doc:         markdown.Document,
+	version:     Doc_Version,
+	token_count: int,
+	dirty:       bool,
+	toasts:      ui.Toast_Host,
+	arg_buf:     [131072]u8,
+}
+
+count_syntax_tokens :: proc(src: string) -> int {
+	state := syntax.Line_State{}
+	toks: [64]syntax.Span
+	total := 0
+	bytes := transmute([]u8)src
+	start := 0
+	for i := 0; i <= len(bytes); i += 1 {
+		if i == len(bytes) || bytes[i] == '\n' {
+			line := src[start:i]
+			n := syntax.tokenize_line(.Markdown, line, &state, toks[:])
+			total += n
+			start = i + 1
+		}
+	}
+	return total
+}
+
+reparse :: proc(app: ^App) {
+	arena := memory.arena_make(app.md_arena[:])
+	src := ui.text_area_string(&app.editor)
+	app.doc = markdown.parse(&arena, src)
+	app.token_count = count_syntax_tokens(src)
+	app.version = Doc_Version(u64(app.version) + 1)
+	app.dirty = false
+}
+
+app_init :: proc(app: ^App) {
+	app.view_mode = .Split
+	app.split = ui.dock_split_make(true, 0.48)
+	ui.text_area_init(&app.editor, app.doc_buf[:], .Markdown, nil, true)
+	ui.text_area_set(&app.editor, SAMPLE_MARKDOWN)
+	app.dirty = true
+	reparse(app)
+}
+
+build_ui :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^App)(h.user)
+	s := h.state
+
+	if ui.column_begin(s, 8.0, 12.0) {
+		if ui.row_begin(s, 8.0) {
+			_ = ui.label(s, "Markdown Live Preview###hdr")
+			if ui.button(s, "m_split", "Split", .Primary if app.view_mode == .Split else .Secondary).clicked {
+				app.view_mode = .Split
+			}
+			if ui.button(s, "m_src", "Source", .Primary if app.view_mode == .Source else .Secondary).clicked {
+				app.view_mode = .Source
+			}
+			if ui.button(s, "m_prev", "Preview", .Primary if app.view_mode == .Preview else .Secondary).clicked {
+				app.view_mode = .Preview
+			}
+			if ui.button(s, "m_reset", "Reset Sample", .Ghost).clicked {
+				ui.text_area_set(&app.editor, SAMPLE_MARKDOWN)
+				app.dirty = true
+			}
+			stat_buf: [96]u8
+			sa := memory.arena_make(stat_buf[:])
+			sargs := [3]format.Value{
+				format.value(len(app.doc.blocks)),
+				format.value(app.token_count),
+				format.value(u64(app.version)),
+			}
+			if st, ok := format.format_arena(&sa, "{0} blocks | {1} tokens | rev {2}", sargs[:]); ok {
+				_ = ui.label(s, st, true)
+			}
+			ui.row_end(s)
+		}
+
+		body_h := size.y - 76.0
+		if body_h < 220.0 do body_h = 220.0
+
+		switch app.view_mode {
+		case .Split:
+			if ui.dock_split_begin(s, "md_split", &app.split, body_h) {
+				er := ui.text_area(s, "md_ed", &app.editor, body_h - 10.0)
+				if er.changed do app.dirty = true
+				if app.dirty do reparse(app)
+
+				ui.dock_split_second(s)
+				rr := markdown.render_view(s, "md_preview", &app.doc, body_h - 10.0)
+				if len(rr.clicked_link) > 0 {
+					ui.toast_push(&app.toasts, rr.clicked_link, .Info, 2.5)
+				}
+				ui.dock_split_end(s)
+			}
+		case .Source:
+			er := ui.text_area(s, "md_ed_full", &app.editor, body_h)
+			if er.changed do app.dirty = true
+			if app.dirty do reparse(app)
+		case .Preview:
+			rr := markdown.render_view(s, "md_preview_full", &app.doc, body_h)
+			if len(rr.clicked_link) > 0 {
+				ui.toast_push(&app.toasts, rr.clicked_link, .Info, 2.5)
+			}
+		}
+
+		_ = ui.toast_host_draw(s, &app.toasts)
+		ui.column_end(s)
+	}
+}
+
+parse_run_mode :: proc(arena: ^memory.Arena) -> (mode: Run_Mode, frames: int) {
+	mode = .Interactive
+	frames = 0
+	if env_val, found := os.environment_get(arena, "GT_HEADLESS"); found && env_val == "1" {
+		mode = .Headless_Test
+		frames = 4
+	}
+	args, _ := os.command_line_arguments(arena)
+	if len(args) > 1 {
+		for a in args[1:] {
+			if a == "--headless-test" {
+				mode = .Headless_Test
+				frames = 4
+			} else if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					mode = .Headless_Run
+					frames = int(parsed)
+				}
+			}
+		}
+	}
+	return mode, frames
+}
+
+main :: proc() -> int {
+	app_bytes, alloc_ok := os.memory_allocate(size_of(App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^App)(raw_data(app_bytes))
+	app_init(app)
+
+	arg_arena := memory.arena_make(app.arg_buf[:])
+	mode, frames := parse_run_mode(&arg_arena)
+	headless := mode != .Interactive
+
+	opts := host.Window_Options{
+		title    = "gui_toolkit Markdown",
+		size     = base.vec2(980.0, 640.0),
+		headless = headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, build_ui, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	app.main.background = ui.theme_lookup(&app.shared.theme, "background")
+	platform.window_set_dark_title(&app.main.win, true)
+
+	if headless {
+		for f in 0 ..< frames {
+			app.view_mode = View_Mode(f % 3)
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+		if len(app.doc.blocks) <= 0 || app.token_count <= 0 || app.main.draw_list.count <= 0 do return 1
+
+		out_buf: [256]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [5]format.Value{
+			format.value(frames),
+			format.value(len(app.doc.blocks)),
+			format.value(app.token_count),
+			format.value(app.main.draw_list.count),
+			format.value(host.host_checksum(&app.main)),
+		}
+		if line, ok := format.format_arena(&out_arena, "markdown: {0} frames, {1} blocks, {2} tokens, {3} cmds, checksum=0x{4:016x}\n", fmt_args[:]); ok {
+			_ = os.write_standard_output(line)
+		}
+		return 0
+	}
+
+	platform.window_show(&app.main.win)
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		host.hosts_wait(hosts[:], 16)
+		_ = host.host_frame(&app.main)
+	}
+	return 0
+}

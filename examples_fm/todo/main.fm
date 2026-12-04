@@ -1,0 +1,455 @@
+module todo
+
+// Pure-Formula Todo application: add, toggle, filter, search, delete, and
+// snapshot-based undo/redo using `gt:host`, `gt:ui`, and `gt:undo`.
+//   todo                  opens native window
+//   todo --headless-test  steps headless frames, exercises undo/redo, exits 0
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:ui"
+import "gt:undo"
+
+MAX_TASKS      :: 64
+TITLE_CAPACITY :: 128
+UNDO_SLAB_CAP  :: 65536
+SNAP_CAP       :: 4096
+
+Task_Id :: distinct u32
+
+Filter_Mode :: enum u8 {
+	All    = 0,
+	Active = 1,
+	Done   = 2,
+}
+
+Run_Mode :: enum u8 {
+	Interactive   = 0,
+	Headless_Test = 1,
+	Headless_Run  = 2,
+}
+
+UNDO_ACTION_TASKS :: undo.Action_Kind(1)
+
+Task :: struct {
+	id:        Task_Id,
+	done:      bool,
+	title_buf: [TITLE_CAPACITY]u8,
+	title_len: int,
+}
+
+App :: struct {
+	shared:      host.Shared,
+	main:        host.Host,
+	tasks:       [MAX_TASKS]Task,
+	task_count:  int,
+	next_id:     Task_Id,
+	input:       ui.Line_Edit,
+	search:      ui.Line_Edit,
+	filter:      Filter_Mode,
+	dark:        bool,
+	undo_slab:   [UNDO_SLAB_CAP]u8,
+	undo_stack:  undo.Stack,
+	snap_before: [SNAP_CAP]u8,
+	snap_after:  [SNAP_CAP]u8,
+	toasts:      ui.Toast_Host,
+	arg_buf:     [131072]u8,
+}
+
+task_title :: proc "contextless" (t: ^Task) -> string {
+	if t == nil || t.title_len <= 0 do return ""
+	return transmute(string)(t.title_buf[:t.title_len])
+}
+
+task_set_title :: proc "contextless" (t: ^Task, s: string) {
+	if t == nil do return
+	src := transmute([]u8)s
+	n := len(src)
+	if n > TITLE_CAPACITY do n = TITLE_CAPACITY
+	if n > 0 {
+		_ = memory.bytes_copy(t.title_buf[:n], src[:n])
+	}
+	t.title_len = n
+}
+
+// Encodes the current task list as a compact line-oriented UTF-8 snapshot:
+// `<0|1>\t<title>\n` per task so `gt:undo` can restore any add/toggle/delete.
+serialize_tasks :: proc(app: ^App, dst: []u8) -> int {
+	pos := 0
+	for i in 0 ..< app.task_count {
+		t := &app.tasks[i]
+		need := 2 + t.title_len + 1
+		if pos + need > len(dst) do break
+		dst[pos] = '1' if t.done else '0'
+		dst[pos + 1] = '\t'
+		pos += 2
+		if t.title_len > 0 {
+			_ = memory.bytes_copy(dst[pos : pos + t.title_len], t.title_buf[:t.title_len])
+			pos += t.title_len
+		}
+		dst[pos] = '\n'
+		pos += 1
+	}
+	return pos
+}
+
+restore_tasks :: proc(app: ^App, data: []u8) {
+	app.task_count = 0
+	i := 0
+	for i < len(data) && app.task_count < MAX_TASKS {
+		start := i
+		for i < len(data) && data[i] != '\n' {
+			i += 1
+		}
+		line := data[start:i]
+		if i < len(data) && data[i] == '\n' do i += 1
+		if len(line) < 2 || line[1] != '\t' do continue
+		t := &app.tasks[app.task_count]
+		app.next_id = Task_Id(u32(app.next_id) + 1)
+		t.id = app.next_id
+		t.done = line[0] == '1'
+		task_set_title(t, transmute(string)(line[2:]))
+		app.task_count += 1
+	}
+}
+
+record_undo :: proc(app: ^App, before_len: int) {
+	after_len := serialize_tasks(app, app.snap_after[:])
+	_ = undo.stack_push(
+		&app.undo_stack,
+		UNDO_ACTION_TASKS,
+		app.snap_before[:before_len],
+		app.snap_after[:after_len],
+	)
+}
+
+add_task :: proc(app: ^App, title: string, done: bool, track_undo: bool) -> bool {
+	trimmed := strings.trim_space(title)
+	if len(trimmed) == 0 || app.task_count >= MAX_TASKS do return false
+	before_len := serialize_tasks(app, app.snap_before[:]) if track_undo else 0
+	t := &app.tasks[app.task_count]
+	app.next_id = Task_Id(u32(app.next_id) + 1)
+	t.id = app.next_id
+	t.done = done
+	task_set_title(t, trimmed)
+	app.task_count += 1
+	if track_undo do record_undo(app, before_len)
+	return true
+}
+
+delete_task_at :: proc(app: ^App, index: int) {
+	if index < 0 || index >= app.task_count do return
+	before_len := serialize_tasks(app, app.snap_before[:])
+	for i := index; i + 1 < app.task_count; i += 1 {
+		app.tasks[i] = app.tasks[i + 1]
+	}
+	app.task_count -= 1
+	record_undo(app, before_len)
+}
+
+clear_completed :: proc(app: ^App) {
+	before_len := serialize_tasks(app, app.snap_before[:])
+	write_idx := 0
+	for i in 0 ..< app.task_count {
+		if !app.tasks[i].done {
+			if write_idx != i do app.tasks[write_idx] = app.tasks[i]
+			write_idx += 1
+		}
+	}
+	if write_idx != app.task_count {
+		app.task_count = write_idx
+		record_undo(app, before_len)
+	}
+}
+
+do_undo :: proc(app: ^App) -> bool {
+	step := undo.stack_undo_step(&app.undo_stack)
+	if !step.ok do return false
+	restore_tasks(app, step.before)
+	return true
+}
+
+do_redo :: proc(app: ^App) -> bool {
+	step := undo.stack_redo_step(&app.undo_stack)
+	if !step.ok do return false
+	restore_tasks(app, step.after)
+	return true
+}
+
+ascii_contains_fold :: proc "contextless" (haystack: string, needle: string) -> bool {
+	if len(needle) == 0 do return true
+	if len(needle) > len(haystack) do return false
+	hb := transmute([]u8)haystack
+	nb := transmute([]u8)needle
+	limit := len(hb) - len(nb) + 1
+	for i in 0 ..< limit {
+		matched := true
+		for j in 0 ..< len(nb) {
+			a := hb[i + j]
+			b := nb[j]
+			if a >= 'A' && a <= 'Z' do a += 32
+			if b >= 'A' && b <= 'Z' do b += 32
+			if a != b {
+				matched = false
+				break
+			}
+		}
+		if matched do return true
+	}
+	return false
+}
+
+matches_filter :: proc "contextless" (t: ^Task, filter: Filter_Mode, query: string) -> bool {
+	switch filter {
+	case .All:
+	case .Active:
+		if t.done do return false
+	case .Done:
+		if !t.done do return false
+	}
+	return ascii_contains_fold(task_title(t), query)
+}
+
+app_init :: proc(app: ^App) {
+	app.dark = true
+	app.filter = .All
+	undo.stack_init(&app.undo_stack, app.undo_slab[:])
+	_ = add_task(app, "Read the gui_toolkit intent files", true, false)
+	_ = add_task(app, "Port interactive examples to pure Formula", false, false)
+	_ = add_task(app, "Verify headless tests and Windows PE32+ cross-builds", false, false)
+	undo.stack_mark_saved(&app.undo_stack)
+}
+
+build_ui :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^App)(h.user)
+	s := h.state
+	em := ui.font_size(s)
+
+	done_count := 0
+	for i in 0 ..< app.task_count {
+		if app.tasks[i].done do done_count += 1
+	}
+
+	if ui.column_begin(s, 8.0, 16.0) {
+		// Header row: title, undo/redo, theme switch.
+		if ui.row_begin(s, 8.0) {
+			_ = ui.label(s, "Tasks###title")
+			ui.spacer(s, ui.px(em))
+			if ui.button(s, "undo_btn", "Undo", .Secondary).clicked {
+				if do_undo(app) {
+					ui.toast_push(&app.toasts, "Undid last task change", .Info, 2.0)
+				}
+			}
+			if ui.button(s, "redo_btn", "Redo", .Secondary).clicked {
+				if do_redo(app) {
+					ui.toast_push(&app.toasts, "Redid task change", .Info, 2.0)
+				}
+			}
+			theme_label := "Light Theme" if app.dark else "Dark Theme"
+			if ui.button(s, "theme_btn", theme_label, .Ghost).clicked {
+				app.dark = !app.dark
+				s.theme = ui.theme_preset(.Dark if app.dark else .Light)
+				h.background = s.theme.background
+				platform.window_set_dark_title(&h.win, app.dark)
+			}
+			ui.row_end(s)
+		}
+
+		// Progress summary + bar.
+		summary_buf: [96]u8
+		sum_arena := memory.arena_make(summary_buf[:])
+		s_args := [2]format.Value{format.value(done_count), format.value(app.task_count)}
+		if sum_txt, ok := format.format_arena(&sum_arena, "{0} of {1} completed###summary", s_args[:]); ok {
+			_ = ui.label(s, sum_txt, true)
+		}
+		frac := f32(done_count) / f32(app.task_count) if app.task_count > 0 else f32(0.0)
+		_ = ui.progress_bar(s, frac)
+
+		// Add task input row.
+		if ui.row_begin(s, 8.0) {
+			ui.next(s, ui.Layout_Hint{width = ui.px(size.x - 140.0)})
+			ed_res := ui.line_edit(s, "###new_task", &app.input, "What needs doing?")
+			submit := ed_res.submitted
+			if ui.button(s, "add_btn", "Add", .Primary).clicked {
+				submit = true
+			}
+			if submit && app.input.length > 0 {
+				if add_task(app, ui.line_edit_string(&app.input), false, true) {
+					ui.line_edit_clear(&app.input)
+				}
+			}
+			ui.row_end(s)
+		}
+
+		// Filter buttons + search field.
+		if ui.row_begin(s, 6.0) {
+			f_buf: [64]u8
+			f_arena := memory.arena_make(f_buf[:])
+			all_a := [1]format.Value{format.value(app.task_count)}
+			act_a := [1]format.Value{format.value(app.task_count - done_count)}
+			don_a := [1]format.Value{format.value(done_count)}
+			all_lbl, _ := format.format_arena(&f_arena, "All ({0})", all_a[:])
+			act_lbl, _ := format.format_arena(&f_arena, "Active ({0})", act_a[:])
+			don_lbl, _ := format.format_arena(&f_arena, "Done ({0})", don_a[:])
+
+			if ui.button(s, "flt_all", all_lbl, .Primary if app.filter == .All else .Secondary).clicked {
+				app.filter = .All
+			}
+			if ui.button(s, "flt_act", act_lbl, .Primary if app.filter == .Active else .Secondary).clicked {
+				app.filter = .Active
+			}
+			if ui.button(s, "flt_done", don_lbl, .Primary if app.filter == .Done else .Secondary).clicked {
+				app.filter = .Done
+			}
+			ui.spacer(s, ui.px(em * 0.5))
+			ui.next(s, ui.Layout_Hint{width = ui.px(180.0)})
+			_ = ui.line_edit(s, "###search", &app.search, "Search tasks...")
+			ui.row_end(s)
+		}
+
+		// Scrollable task list.
+		list_h := size.y - 250.0
+		if list_h < 160.0 do list_h = 160.0
+		content_h := f32(app.task_count) * 38.0 + 16.0
+		if _, ok := ui.scroll_area_begin(s, "task_list", list_h, content_h); ok {
+			query := ui.line_edit_string(&app.search)
+			shown := 0
+			remove_idx := -1
+			for i in 0 ..< app.task_count {
+				t := &app.tasks[i]
+				if !matches_filter(t, app.filter, query) do continue
+				shown += 1
+				_ = base.id_push_int(&s.ids, int(t.id))
+				if ui.row_begin(s, 8.0) {
+					before_len := serialize_tasks(app, app.snap_before[:])
+					if ui.checkbox(s, "chk", task_title(t), &t.done) {
+						record_undo(app, before_len)
+					}
+					if ui.button(s, "del", "Delete", .Danger).clicked {
+						remove_idx = i
+					}
+					ui.row_end(s)
+				}
+				base.id_pop(&s.ids)
+			}
+			if shown == 0 {
+				empty_msg := "Nothing here yet. Add a task above." if app.task_count == 0 else "No task matches the filter."
+				_ = ui.label(s, empty_msg, true)
+			}
+			if remove_idx >= 0 {
+				delete_task_at(app, remove_idx)
+			}
+			ui.scroll_area_end(s)
+		}
+
+		// Footer: remaining count + Clear completed.
+		if ui.row_begin(s, 8.0) {
+			ft_buf: [64]u8
+			ft_arena := memory.arena_make(ft_buf[:])
+			rem_a := [1]format.Value{format.value(app.task_count - done_count)}
+			if rem_txt, ok := format.format_arena(&ft_arena, "{0} remaining###rem", rem_a[:]); ok {
+				_ = ui.label(s, rem_txt, true)
+			}
+			if done_count > 0 {
+				if ui.button(s, "clear_done", "Clear completed", .Ghost).clicked {
+					clear_completed(app)
+				}
+			}
+			ui.row_end(s)
+		}
+
+		_ = ui.toast_host_draw(s, &app.toasts)
+		ui.column_end(s)
+	}
+}
+
+parse_run_mode :: proc(arena: ^memory.Arena) -> (mode: Run_Mode, frames: int) {
+	mode = .Interactive
+	frames = 0
+	if env_val, found := os.environment_get(arena, "GT_HEADLESS"); found && env_val == "1" {
+		mode = .Headless_Test
+		frames = 4
+	}
+	args, _ := os.command_line_arguments(arena)
+	if len(args) > 1 {
+		for a in args[1:] {
+			if a == "--headless-test" {
+				mode = .Headless_Test
+				frames = 4
+			} else if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					mode = .Headless_Run
+					frames = int(parsed)
+				}
+			}
+		}
+	}
+	return mode, frames
+}
+
+main :: proc() -> int {
+	app_bytes, alloc_ok := os.memory_allocate(size_of(App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^App)(raw_data(app_bytes))
+	app_init(app)
+
+	arg_arena := memory.arena_make(app.arg_buf[:])
+	mode, frames := parse_run_mode(&arg_arena)
+	headless := mode != .Interactive
+
+	opts := host.Window_Options{
+		title    = "gui_toolkit Todo",
+		size     = base.vec2(680.0, 560.0),
+		headless = headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, build_ui, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	app.main.background = ui.theme_lookup(&app.shared.theme, "background")
+	platform.window_set_dark_title(&app.main.win, true)
+
+	if headless {
+		// Exercise add + undo + redo + filters across headless frames.
+		initial_count := app.task_count
+		if !add_task(app, "Headless verification task", false, true) do return 1
+		if app.task_count != initial_count + 1 do return 1
+		if !do_undo(app) || app.task_count != initial_count do return 1
+		if !do_redo(app) || app.task_count != initial_count + 1 do return 1
+
+		for f in 0 ..< frames {
+			app.filter = Filter_Mode(f % 3)
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+		if app.main.draw_list.count <= 0 || app.main.state.boxes_built <= 0 do return 1
+
+		out_buf: [256]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [4]format.Value{
+			format.value(frames),
+			format.value(app.task_count),
+			format.value(app.main.draw_list.count),
+			format.value(host.host_checksum(&app.main)),
+		}
+		if line, ok := format.format_arena(&out_arena, "todo: {0} frames, {1} tasks, {2} cmds, checksum=0x{3:016x}\n", fmt_args[:]); ok {
+			_ = os.write_standard_output(line)
+		}
+		return 0
+	}
+
+	platform.window_show(&app.main.win)
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		host.hosts_wait(hosts[:], 16)
+		_ = host.host_frame(&app.main)
+	}
+	return 0
+}

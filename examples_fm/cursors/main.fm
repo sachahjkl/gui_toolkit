@@ -1,0 +1,354 @@
+module cursors
+
+// Cursor shape gallery: vector-rasterized cursor previews on light and dark
+// tiles, CSS cursor names, hotspot inspection, and click-to-copy via
+// `gt:platform.clipboard_set_text`, `gt:paint`, `gt:ui`, and `gt:host`.
+//   cursors                  opens native window
+//   cursors --headless-test  steps 4 headless frames, verifies draw output, exits 0
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:paint"
+import "gt:platform"
+import "gt:render"
+import "gt:ui"
+
+CURSOR_COUNT    :: 12
+ICON_SIDE       :: 32
+PAINT_ARENA_CAP :: 512 * 1024
+
+Run_Mode :: enum u8 {
+	Interactive   = 0,
+	Headless_Test = 1,
+	Headless_Run  = 2,
+}
+
+Cursor_Kind :: enum u8 {
+	Default       = 0,
+	Pointer       = 1,
+	Text          = 2,
+	Crosshair     = 3,
+	Move          = 4,
+	Grab          = 5,
+	Not_Allowed   = 6,
+	Wait          = 7,
+	EW_Resize     = 8,
+	NS_Resize     = 9,
+	Zoom_In       = 10,
+	Custom_Target = 11,
+}
+
+Cursor_Spec :: struct {
+	kind:      Cursor_Kind,
+	css_name:  string,
+	hotspot_x: int,
+	hotspot_y: int,
+}
+
+App :: struct {
+	shared:        host.Shared,
+	main:          host.Host,
+	paint_backing: [PAINT_ARENA_CAP]u8,
+	previews:      [CURSOR_COUNT][]u8,
+	hovered:       Cursor_Kind,
+	selected:      Cursor_Kind,
+	has_selected:  bool,
+	toasts:        ui.Toast_Host,
+	arg_buf:       [131072]u8,
+}
+
+cursor_spec :: proc "contextless" (k: Cursor_Kind) -> Cursor_Spec {
+	switch k {
+	case .Default:       return Cursor_Spec{kind = k, css_name = "default", hotspot_x = 4, hotspot_y = 3}
+	case .Pointer:       return Cursor_Spec{kind = k, css_name = "pointer", hotspot_x = 12, hotspot_y = 4}
+	case .Text:          return Cursor_Spec{kind = k, css_name = "text", hotspot_x = 16, hotspot_y = 16}
+	case .Crosshair:     return Cursor_Spec{kind = k, css_name = "crosshair", hotspot_x = 16, hotspot_y = 16}
+	case .Move:          return Cursor_Spec{kind = k, css_name = "move", hotspot_x = 16, hotspot_y = 16}
+	case .Grab:          return Cursor_Spec{kind = k, css_name = "grab", hotspot_x = 16, hotspot_y = 16}
+	case .Not_Allowed:   return Cursor_Spec{kind = k, css_name = "not-allowed", hotspot_x = 16, hotspot_y = 16}
+	case .Wait:          return Cursor_Spec{kind = k, css_name = "wait", hotspot_x = 16, hotspot_y = 16}
+	case .EW_Resize:     return Cursor_Spec{kind = k, css_name = "ew-resize", hotspot_x = 16, hotspot_y = 16}
+	case .NS_Resize:     return Cursor_Spec{kind = k, css_name = "ns-resize", hotspot_x = 16, hotspot_y = 16}
+	case .Zoom_In:       return Cursor_Spec{kind = k, css_name = "zoom-in", hotspot_x = 13, hotspot_y = 13}
+	case .Custom_Target: return Cursor_Spec{kind = k, css_name = "url(target) 16 16", hotspot_x = 16, hotspot_y = 16}
+	}
+	return Cursor_Spec{}
+}
+
+rasterize_cursor :: proc(arena: ^memory.Arena, scratch: ^memory.Arena, kind: Cursor_Kind) -> (rgba: []u8, ok: bool) {
+	mark := memory.arena_mark(scratch)
+	defer memory.arena_reset(scratch, mark)
+
+	c, err := paint.canvas_make(scratch, ICON_SIDE, ICON_SIDE, paint.Surface_Id(u64(kind) + 1))
+	if err != .None do return nil, false
+	paint.clear(&c, paint.TRANSPARENT)
+
+	white := paint.solid(paint.hex(0xFFFFFF))
+	dark := paint.solid(paint.hex(0x111827))
+	accent := paint.solid(paint.hex(0xEF4444))
+	pen_outline := paint.Pen{width = 3.0, join = .Round, cap = .Round}
+	pen_fg := paint.Pen{width = 1.8, join = .Round, cap = .Round}
+
+	p := paint.path_make(scratch)
+	switch kind {
+	case .Default:
+		paint.move_to(&p, 6.0, 4.0)
+		paint.line_to(&p, 6.0, 25.0)
+		paint.line_to(&p, 12.0, 20.0)
+		paint.line_to(&p, 16.0, 28.0)
+		paint.line_to(&p, 20.0, 26.0)
+		paint.line_to(&p, 16.0, 18.0)
+		paint.line_to(&p, 23.0, 18.0)
+		paint.close(&p)
+		paint.fill(&c, scratch, p, dark)
+		paint.stroke(&c, scratch, p, pen_fg, white)
+	case .Pointer:
+		paint.round_rect(&p, 11.0, 4.0, 5.0, 15.0, 2.5)
+		paint.round_rect(&p, 8.0, 14.0, 15.0, 13.0, 5.0)
+		paint.fill(&c, scratch, p, white)
+		paint.stroke(&c, scratch, p, pen_fg, dark)
+	case .Text:
+		paint.move_to(&p, 11.0, 5.0); paint.line_to(&p, 21.0, 5.0)
+		paint.move_to(&p, 16.0, 5.0); paint.line_to(&p, 16.0, 27.0)
+		paint.move_to(&p, 11.0, 27.0); paint.line_to(&p, 21.0, 27.0)
+		paint.stroke(&c, scratch, p, pen_outline, white)
+		paint.stroke(&c, scratch, p, pen_fg, dark)
+	case .Crosshair:
+		paint.move_to(&p, 16.0, 4.0); paint.line_to(&p, 16.0, 28.0)
+		paint.move_to(&p, 4.0, 16.0); paint.line_to(&p, 28.0, 16.0)
+		paint.stroke(&c, scratch, p, pen_outline, white)
+		paint.stroke(&c, scratch, p, pen_fg, dark)
+	case .Move:
+		paint.move_to(&p, 16.0, 4.0); paint.line_to(&p, 16.0, 28.0)
+		paint.move_to(&p, 4.0, 16.0); paint.line_to(&p, 28.0, 16.0)
+		paint.move_to(&p, 12.0, 8.0); paint.line_to(&p, 16.0, 4.0); paint.line_to(&p, 20.0, 8.0)
+		paint.move_to(&p, 12.0, 24.0); paint.line_to(&p, 16.0, 28.0); paint.line_to(&p, 20.0, 24.0)
+		paint.stroke(&c, scratch, p, pen_outline, white)
+		paint.stroke(&c, scratch, p, pen_fg, dark)
+	case .Grab:
+		paint.round_rect(&p, 8.0, 10.0, 16.0, 16.0, 6.0)
+		paint.fill(&c, scratch, p, white)
+		paint.stroke(&c, scratch, p, pen_fg, dark)
+	case .Not_Allowed:
+		paint.ellipse(&p, 6.0, 6.0, 20.0, 20.0)
+		paint.move_to(&p, 9.0, 9.0); paint.line_to(&p, 23.0, 23.0)
+		paint.stroke(&c, scratch, p, pen_outline, white)
+		paint.stroke(&c, scratch, p, pen_fg, accent)
+	case .Wait:
+		paint.ellipse(&p, 6.0, 6.0, 20.0, 20.0)
+		paint.stroke(&c, scratch, p, pen_outline, white)
+		paint.stroke(&c, scratch, p, pen_fg, paint.solid(paint.hex(0x38BDF8)))
+	case .EW_Resize:
+		paint.move_to(&p, 5.0, 16.0); paint.line_to(&p, 27.0, 16.0)
+		paint.move_to(&p, 10.0, 11.0); paint.line_to(&p, 5.0, 16.0); paint.line_to(&p, 10.0, 21.0)
+		paint.move_to(&p, 22.0, 11.0); paint.line_to(&p, 27.0, 16.0); paint.line_to(&p, 22.0, 21.0)
+		paint.stroke(&c, scratch, p, pen_outline, white)
+		paint.stroke(&c, scratch, p, pen_fg, dark)
+	case .NS_Resize:
+		paint.move_to(&p, 16.0, 5.0); paint.line_to(&p, 16.0, 27.0)
+		paint.move_to(&p, 11.0, 10.0); paint.line_to(&p, 16.0, 5.0); paint.line_to(&p, 21.0, 10.0)
+		paint.move_to(&p, 11.0, 22.0); paint.line_to(&p, 16.0, 27.0); paint.line_to(&p, 21.0, 22.0)
+		paint.stroke(&c, scratch, p, pen_outline, white)
+		paint.stroke(&c, scratch, p, pen_fg, dark)
+	case .Zoom_In:
+		paint.ellipse(&p, 5.0, 5.0, 16.0, 16.0)
+		paint.move_to(&p, 19.0, 19.0); paint.line_to(&p, 27.0, 27.0)
+		paint.move_to(&p, 10.0, 13.0); paint.line_to(&p, 16.0, 13.0)
+		paint.move_to(&p, 13.0, 10.0); paint.line_to(&p, 13.0, 16.0)
+		paint.stroke(&c, scratch, p, pen_outline, white)
+		paint.stroke(&c, scratch, p, pen_fg, dark)
+	case .Custom_Target:
+		paint.ellipse(&p, 4.0, 4.0, 24.0, 24.0)
+		paint.ellipse(&p, 10.0, 10.0, 12.0, 12.0)
+		paint.stroke(&c, scratch, p, pen_outline, white)
+		paint.stroke(&c, scratch, p, pen_fg, accent)
+		dot := paint.path_make(scratch)
+		paint.ellipse(&dot, 13.5, 13.5, 5.0, 5.0)
+		paint.fill(&c, scratch, dot, accent)
+	}
+
+	out, rerr := paint.to_rgba8(arena, c)
+	if rerr != .None do return nil, false
+	return out, true
+}
+
+build_previews :: proc(app: ^App) -> bool {
+	arena := memory.arena_make(app.paint_backing[:])
+	scratch_bytes, ok_s := memory.arena_allocate_bytes(&arena, 256 * 1024, 16)
+	if !ok_s do return false
+	scratch := memory.arena_make(scratch_bytes)
+
+	for i in 0 ..< CURSOR_COUNT {
+		rgba, ok := rasterize_cursor(&arena, &scratch, Cursor_Kind(i))
+		if !ok do return false
+		app.previews[i] = rgba
+	}
+	return true
+}
+
+build_ui :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^App)(h.user)
+	s := h.state
+
+	if ui.column_begin(s, 8.0, 14.0) {
+		// Header bar with active cursor readout.
+		if ui.row_begin(s, 10.0) {
+			_ = ui.label(s, "Cursor Gallery###hdr")
+			active_spec := cursor_spec(app.selected if app.has_selected else app.hovered)
+			buf: [128]u8
+			a := memory.arena_make(buf[:])
+			args := [3]format.Value{
+				format.value(active_spec.css_name),
+				format.value(active_spec.hotspot_x),
+				format.value(active_spec.hotspot_y),
+			}
+			if txt, ok := format.format_arena(&a, "Active: {0}  hotspot=({1}, {2})  (click card to copy CSS name)", args[:]); ok {
+				_ = ui.label(s, txt, true)
+			}
+			ui.row_end(s)
+		}
+
+		// 4-column grid of cursor cards.
+		cols := 4
+		row_h := f32(118.0)
+		if ui.grid_begin(s, cols, row_h, 10.0) {
+			for i in 0 ..< CURSOR_COUNT {
+				kind := Cursor_Kind(i)
+				spec := cursor_spec(kind)
+				_ = base.id_push_int(&s.ids, i)
+
+				card_r := ui.layout_alloc(s, 200.0, row_h)
+				hovered := base.rect_contains(card_r, s.mouse_pos)
+				if hovered {
+					app.hovered = kind
+				}
+				selected := app.has_selected && app.selected == kind
+				if hovered && s.mouse_pressed {
+					app.selected = kind
+					app.has_selected = true
+					_ = platform.clipboard_set_text(&h.win, spec.css_name)
+					ui.toast_push(&app.toasts, spec.css_name, .Info, 2.0)
+				}
+
+				bg := s.theme.surface_raised if hovered else s.theme.surface
+				border := s.theme.accent if selected else s.theme.border
+				render.draw_rounded_rect(s.draw_list, card_r, 8.0, bg)
+				render.draw_border_rect(s.draw_list, card_r, 8.0, 1.5 if selected else 1.0, border)
+
+				// Light tile + dark tile cursor preview.
+				tile_sz := f32(44.0)
+				light_r := base.rect(card_r.x + 12.0, card_r.y + 12.0, tile_sz, tile_sz)
+				dark_r := base.rect(card_r.x + 12.0 + tile_sz + 8.0, card_r.y + 12.0, tile_sz, tile_sz)
+				render.draw_rounded_rect(s.draw_list, light_r, 4.0, base.color_hex_rgb(0xEFEFF4))
+				render.draw_rounded_rect(s.draw_list, dark_r, 4.0, base.color_hex_rgb(0x1E2230))
+				if len(app.previews[i]) > 0 {
+					render.draw_image_blit_rgba8(s.draw_list, base.rect_inset(light_r, 6.0, 6.0), app.previews[i], ICON_SIDE, ICON_SIDE)
+					render.draw_image_blit_rgba8(s.draw_list, base.rect_inset(dark_r, 6.0, 6.0), app.previews[i], ICON_SIDE, ICON_SIDE)
+				}
+
+				// CSS name & hotspot metadata.
+				render.draw_text(s.draw_list, card_r.x + 12.0, card_r.y + 66.0, spec.css_name, 13.0, s.theme.text)
+				hbuf: [48]u8
+				ha := memory.arena_make(hbuf[:])
+				hargs := [2]format.Value{format.value(spec.hotspot_x), format.value(spec.hotspot_y)}
+				if htxt, ok := format.format_arena(&ha, "hotspot ({0}, {1})", hargs[:]); ok {
+					render.draw_text(s.draw_list, card_r.x + 12.0, card_r.y + 88.0, htxt, 11.0, s.theme.text_weak)
+				}
+
+				base.id_pop(&s.ids)
+			}
+			ui.grid_end(s)
+		}
+
+		_ = size
+		_ = ui.toast_host_draw(s, &app.toasts)
+		ui.column_end(s)
+	}
+}
+
+parse_run_mode :: proc(arena: ^memory.Arena) -> (mode: Run_Mode, frames: int) {
+	mode = .Interactive
+	frames = 0
+	if env_val, found := os.environment_get(arena, "GT_HEADLESS"); found && env_val == "1" {
+		mode = .Headless_Test
+		frames = 4
+	}
+	args, _ := os.command_line_arguments(arena)
+	if len(args) > 1 {
+		for a in args[1:] {
+			if a == "--headless-test" {
+				mode = .Headless_Test
+				frames = 4
+			} else if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					mode = .Headless_Run
+					frames = int(parsed)
+				}
+			}
+		}
+	}
+	return mode, frames
+}
+
+main :: proc() -> int {
+	app_bytes, alloc_ok := os.memory_allocate(size_of(App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^App)(raw_data(app_bytes))
+	if !build_previews(app) do return 1
+
+	arg_arena := memory.arena_make(app.arg_buf[:])
+	mode, frames := parse_run_mode(&arg_arena)
+	headless := mode != .Interactive
+
+	opts := host.Window_Options{
+		title    = "gui_toolkit Cursors",
+		size     = base.vec2(960.0, 520.0),
+		headless = headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, build_ui, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	app.main.background = ui.theme_lookup(&app.shared.theme, "background")
+	platform.window_set_dark_title(&app.main.win, true)
+
+	if headless {
+		for f in 0 ..< frames {
+			// Sweep synthetic pointer over cursor cards.
+			_ = platform.window_inject_event(&app.main.win, base.Input_Event{
+				kind     = .Mouse_Move,
+				position = base.vec2(100.0 + f32(f) * 200.0, 120.0),
+			})
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+		if app.main.draw_list.count <= 0 do return 1
+
+		out_buf: [256]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [4]format.Value{
+			format.value(frames),
+			format.value(CURSOR_COUNT),
+			format.value(app.main.draw_list.count),
+			format.value(host.host_checksum(&app.main)),
+		}
+		if line, ok := format.format_arena(&out_arena, "cursors: {0} frames, {1} shapes, {2} cmds, checksum=0x{3:016x}\n", fmt_args[:]); ok {
+			_ = os.write_standard_output(line)
+		}
+		return 0
+	}
+
+	platform.window_show(&app.main.win)
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		host.hosts_wait(hosts[:], 16)
+		_ = host.host_frame(&app.main)
+	}
+	return 0
+}

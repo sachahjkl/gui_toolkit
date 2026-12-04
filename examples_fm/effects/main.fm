@@ -1,0 +1,392 @@
+module effects
+
+// 2D draw effects gallery: color-matrix filters, multi-space CSS gradients,
+// soft drop shadows, frosted glass layers, and CPU-rasterized `gt:paint`
+// vector art compiled into `gt:render.Draw_List` via `gt:draw` and `gt:ui`.
+//   effects                  opens native window
+//   effects --headless-test  steps 4 headless frames, verifies draw output, exits 0
+
+import "formula:format"
+import "formula:math"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:draw"
+import "gt:host"
+import "gt:paint"
+import "gt:platform"
+import "gt:ui"
+
+PAINT_ARENA_CAP :: 512 * 1024
+DRAW_ARENA_CAP  :: 512 * 1024
+BADGE_SIDE      :: 96
+
+Run_Mode :: enum u8 {
+	Interactive   = 0,
+	Headless_Test = 1,
+	Headless_Run  = 2,
+}
+
+App :: struct {
+	shared:       host.Shared,
+	main:         host.Host,
+	dc:           draw.Context,
+	draw_arena:   memory.Arena,
+	draw_backing: [DRAW_ARENA_CAP]u8,
+
+	paint_backing: [PAINT_ARENA_CAP]u8,
+	badge_rgba:    []u8,
+	badge_w:       int,
+	badge_h:       int,
+
+	time_sec:     f32,
+	blur_sigma:   f32,
+	hue_shift:    f32,
+	grad_space:   int,
+	paused:       bool,
+	arg_buf:      [131072]u8,
+}
+
+build_vector_badge :: proc(app: ^App) -> bool {
+	arena := memory.arena_make(app.paint_backing[:])
+	scratch_mark := memory.arena_mark(&arena)
+	_ = scratch_mark
+
+	canvas, cerr := paint.canvas_make(&arena, BADGE_SIDE, BADGE_SIDE, paint.Surface_Id(1))
+	if cerr != .None do return false
+
+	// Allocate a separate sub-arena for temporary rasterization buffers.
+	scratch_bytes, ok_s := memory.arena_allocate_bytes(&arena, 256 * 1024, 16)
+	if !ok_s do return false
+	scratch := memory.arena_make(scratch_bytes)
+
+	paint.clear(&canvas, paint.TRANSPARENT)
+
+	// Rounded gradient emblem background.
+	bg_path := paint.path_make(&scratch)
+	paint.round_rect(&bg_path, 6.0, 6.0, f32(BADGE_SIDE - 12), f32(BADGE_SIDE - 12), 20.0)
+	bg_paint := paint.linear(
+		base.vec2(6.0, 6.0),
+		base.vec2(f32(BADGE_SIDE - 6), f32(BADGE_SIDE - 6)),
+		paint.hex(0x4F46E5),
+		paint.hex(0x06B6D4),
+	)
+	paint.fill(&canvas, &scratch, bg_path, bg_paint, .Non_Zero)
+
+	// Inner radial highlight orb.
+	orb_path := paint.path_make(&scratch)
+	paint.ellipse(&orb_path, 20.0, 18.0, 56.0, 56.0)
+	orb_paint := paint.radial(
+		base.vec2(42.0, 38.0),
+		32.0,
+		paint.hex(0xFFFBEB, 235),
+		paint.hex(0xF59E0B, 40),
+	)
+	paint.fill(&canvas, &scratch, orb_path, orb_paint, .Non_Zero)
+
+	// Crisp stroked star emblem.
+	star := paint.path_make(&scratch)
+	cx := f32(BADGE_SIDE) * 0.5
+	cy := f32(BADGE_SIDE) * 0.5
+	for i in 0 ..< 5 {
+		t := -0.25 + f32(i) * 0.4
+		s64, c64 := math.sine_cosine(math.Turns(f64(t)))
+		px := cx + f32(c64) * 26.0
+		py := cy + f32(s64) * 26.0
+		if i == 0 {
+			paint.move_to(&star, px, py)
+		} else {
+			paint.line_to(&star, px, py)
+		}
+	}
+	paint.close(&star)
+	paint.stroke(&canvas, &scratch, star, paint.Pen{width = 3.0, join = .Round, cap = .Round}, paint.solid(paint.hex(0xFFFFFF)))
+
+	rgba, rerr := paint.to_rgba8(&arena, canvas)
+	if rerr != .None do return false
+	app.badge_rgba = rgba
+	app.badge_w = BADGE_SIDE
+	app.badge_h = BADGE_SIDE
+	return true
+}
+
+draw_panel :: proc(dc: ^draw.Context, r: draw.Rect, title: string) -> draw.Rect {
+	draw.rect(dc, r, draw.hex(0x161B2EFF), 12.0)
+	draw.rect_outline(dc, r, 1.0, draw.hex(0x2D3656FF), 12.0)
+	draw.text(dc, base.vec2(r.min.x + 12.0, r.min.y + 10.0), title, 13.0, draw.hex(0xA6B4D8FF))
+	return draw.Rect{
+		min = base.vec2(r.min.x + 10.0, r.min.y + 32.0),
+		max = base.vec2(r.max.x - 10.0, r.max.y - 10.0),
+	}
+}
+
+draw_effects_scene :: proc(app: ^App, s: ^ui.State, area: base.Rect) {
+	app.draw_arena = memory.arena_make(app.draw_backing[:])
+	if draw.context_init(&app.dc, &app.draw_arena, s.font_sys) != .None do return
+	dc := &app.dc
+	draw.begin_frame(dc, base.vec2(area.x + area.width, area.y + area.height))
+
+	// Scene backdrop.
+	scene_r := draw.rect_from_base(area)
+	draw.rect(dc, scene_r, draw.hex(0x0E1220FF), 10.0)
+
+	cols := 2
+	rows := 2
+	gap := f32(14.0)
+	cw := (area.width - gap * f32(cols + 1)) / f32(cols)
+	ch := (area.height - gap * f32(rows + 1)) / f32(rows)
+
+	// Panel 0: Color-matrix filters (8 live swatches).
+	{
+		p := base.vec2(area.x + gap, area.y + gap)
+		r := draw_panel(dc, draw.Rect{min = p, max = base.vec2(p.x + cw, p.y + ch)}, "Color-Matrix Filters (push_effects)")
+		names := [8]string{"blur", "gray", "sepia", "hue", "invert", "sat", "cntrst", "bright"}
+		filters := [8]draw.Filter{
+			draw.filter_blur(app.blur_sigma),
+			draw.filter_grayscale(1.0),
+			draw.filter_sepia(1.0),
+			draw.filter_hue_rotate(app.hue_shift + app.time_sec * 0.12),
+			draw.filter_invert(1.0),
+			draw.filter_saturate(2.6),
+			draw.filter_contrast(1.8),
+			draw.filter_brightness(1.35),
+		}
+		sz := draw.rect_size(r)
+		tw := (sz.x - 24.0) / 4.0
+		th := (sz.y - 44.0) / 2.0
+		for i in 0 ..< 8 {
+			cx := r.min.x + f32(i % 4) * (tw + 8.0)
+			cy := r.min.y + f32(i / 4) * (th + 22.0)
+			box := draw.Rect{min = base.vec2(cx, cy), max = base.vec2(cx + tw, cy + th)}
+			one := [1]draw.Filter{filters[i]}
+			if draw.push_effects(dc, box, draw.Layer_Effects{alpha = 1.0, filters = one[:]}) {
+				draw.rect(dc, box, draw.hex(0xF97316FF), 8.0)
+				inner := draw.rect_pad(box, -6.0)
+				draw.rect(dc, inner, draw.hex(0x38BDF8FF), 6.0)
+				draw.circle(dc, draw.rect_center(box), math.minimum(tw, th) * 0.24, draw.hex(0xF43F5EFF))
+			}
+			draw.pop_layer(dc)
+			draw.text(dc, base.vec2(cx + 2.0, box.max.y + 4.0), names[i], 11.0, draw.hex(0x9AA5C7FF))
+		}
+	}
+
+	// Panel 1: Multi-space CSS Gradients (Linear, Radial, Conic).
+	{
+		p := base.vec2(area.x + gap * 2.0 + cw, area.y + gap)
+		r := draw_panel(dc, draw.Rect{min = p, max = base.vec2(p.x + cw, p.y + ch)}, "Gradients (sRGB / Linear / Oklab / Oklch)")
+		spaces := [4]draw.Gradient_Space{.Srgb, .Linear, .Oklab, .Oklch}
+		space := spaces[app.grad_space & 3]
+		sz := draw.rect_size(r)
+		bh := (sz.y - 20.0) / 3.0
+
+		stops := [3]draw.Gradient_Stop{
+			{color = draw.hex(0xEC4899FF), pos = 0.0},
+			{color = draw.hex(0x8B5CF6FF), pos = 0.5},
+			{color = draw.hex(0x06B6D4FF), pos = 1.0},
+		}
+		// Linear gradient bar
+		r0 := draw.Rect{min = r.min, max = base.vec2(r.max.x, r.min.y + bh)}
+		draw.gradient(dc, r0, draw.Gradient{
+			kind  = .Linear,
+			space = space,
+			start = base.vec2(0.0, 0.0),
+			end   = base.vec2(sz.x, 0.0),
+			stops = stops[:],
+		})
+		draw.text(dc, base.vec2(r0.min.x + 8.0, r0.min.y + 8.0), "Linear", 12.0, draw.WHITE)
+
+		// Radial gradient bar
+		r1 := draw.Rect{min = base.vec2(r.min.x, r0.max.y + 10.0), max = base.vec2(r.max.x, r0.max.y + 10.0 + bh)}
+		draw.gradient(dc, r1, draw.Gradient{
+			kind   = .Radial,
+			space  = space,
+			center = base.vec2(sz.x * 0.5, bh * 0.5),
+			radii  = base.vec2(sz.x * 0.5, bh * 0.6),
+			stops  = stops[:],
+		})
+		draw.text(dc, base.vec2(r1.min.x + 8.0, r1.min.y + 8.0), "Radial", 12.0, draw.WHITE)
+
+		// Conic gradient bar
+		r2 := draw.Rect{min = base.vec2(r.min.x, r1.max.y + 10.0), max = base.vec2(r.max.x, r1.max.y + 10.0 + bh)}
+		draw.gradient(dc, r2, draw.Gradient{
+			kind   = .Conic,
+			space  = space,
+			center = base.vec2(sz.x * 0.5, bh * 0.5),
+			angle  = app.time_sec * 0.1,
+			stops  = stops[:],
+		})
+		draw.text(dc, base.vec2(r2.min.x + 8.0, r2.min.y + 8.0), "Conic", 12.0, draw.WHITE)
+	}
+
+	// Panel 2: Drop shadows, layered glow, and frosted glass backdrop.
+	{
+		p := base.vec2(area.x + gap, area.y + gap * 2.0 + ch)
+		r := draw_panel(dc, draw.Rect{min = p, max = base.vec2(p.x + cw, p.y + ch)}, "Drop Shadow, Glow & Frosted Glass")
+		draw.push_clip(dc, r)
+		c := draw.rect_center(r)
+		sz := draw.rect_size(r)
+
+		// Animated drifting orbs behind glass.
+		for i in 0 ..< 5 {
+			ang := f64(app.time_sec * 0.08 + f32(i) * 0.2)
+			s64, c64 := math.sine_cosine(math.Turns(ang))
+			oc := base.vec2(c.x + f32(c64) * sz.x * 0.30, c.y + f32(s64) * sz.y * 0.26)
+			draw.circle(dc, oc, 22.0 + f32(i % 3) * 8.0, draw.hsv(f32(i) / 5.0, 0.78, 0.95, 0.85))
+		}
+
+		// Shadow + frosted glass card.
+		glass := draw.Rect{
+			min = base.vec2(c.x - sz.x * 0.34, c.y - sz.y * 0.30),
+			max = base.vec2(c.x + sz.x * 0.34, c.y + sz.y * 0.30),
+		}
+		sh_filter := [1]draw.Filter{draw.filter_drop_shadow(base.vec2(6.0, 8.0), app.blur_sigma, draw.srgb(0.0, 0.0, 0.05, 0.65))}
+		if draw.push_effects(dc, glass, draw.Layer_Effects{alpha = 0.95, filters = sh_filter[:]}) {
+			// Soft shadow stand-in + frosted translucent glass panel
+			draw.rect(dc, draw.rect_shift(glass, base.vec2(5.0, 7.0)), draw.srgb(0.0, 0.0, 0.05, 0.45), 14.0)
+			draw.rect(dc, glass, draw.Color{r = 0.85, g = 0.92, b = 1.0, a = 0.22}, 14.0)
+			draw.rect_outline(dc, glass, 1.5, draw.Color{r = 1.0, g = 1.0, b = 1.0, a = 0.55}, 14.0)
+			draw.text(dc, base.vec2(glass.min.x + 16.0, c.y - 8.0), "Frosted Glass", 16.0, draw.WHITE)
+		}
+		draw.pop_layer(dc)
+		draw.pop_clip(dc)
+	}
+
+	// Panel 3: `gt:paint` CPU-rasterized vector art blitted via `draw.image`.
+	{
+		p := base.vec2(area.x + gap * 2.0 + cw, area.y + gap * 2.0 + ch)
+		r := draw_panel(dc, draw.Rect{min = p, max = base.vec2(p.x + cw, p.y + ch)}, "gt:paint Vector Surface + Layer Alpha")
+		c := draw.rect_center(r)
+		if len(app.badge_rgba) > 0 {
+			half := f32(48.0)
+			dst := draw.Rect{
+				min = base.vec2(c.x - half - 46.0, c.y - half),
+				max = base.vec2(c.x + half - 46.0, c.y + half),
+			}
+			draw.image(dc, dst, app.badge_rgba, app.badge_w, app.badge_h)
+
+			// Second copy with animated layer opacity.
+			if draw.push_layer(dc, r, 0.55 + 0.35 * f32(math.sine(math.Turns(f64(app.time_sec * 0.2))))) {
+				dst2 := draw.rect_shift(dst, base.vec2(104.0, 0.0))
+				draw.image(dc, dst2, app.badge_rgba, app.badge_w, app.badge_h)
+			}
+			draw.pop_layer(dc)
+		}
+		draw.text(dc, base.vec2(r.min.x + 10.0, r.max.y - 16.0), "16x analytic AA path + gradient rasterizer", 11.0, draw.hex(0x9AA5C7FF))
+	}
+
+	draw.end_frame(dc)
+	draw.compile_to_render(dc, s.draw_list)
+}
+
+build_ui :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^App)(h.user)
+	s := h.state
+	if !app.paused {
+		app.time_sec += s.dt_sec
+	}
+
+	if ui.column_begin(s, 8.0, 12.0) {
+		if ui.row_begin(s, 8.0) {
+			_ = ui.label(s, "2D Effects Gallery###hdr")
+			if ui.button(s, "pause", "Resume" if app.paused else "Pause", .Secondary).clicked {
+				app.paused = !app.paused
+			}
+			space_names := [4]string{"Space: sRGB", "Space: Linear", "Space: Oklab", "Space: Oklch"}
+			if ui.button(s, "space", space_names[app.grad_space & 3], .Primary).clicked {
+				app.grad_space = (app.grad_space + 1) & 3
+			}
+			_ = ui.label(s, "Blur", true)
+			_ = ui.slider(s, "blur_sld", &app.blur_sigma, 0.0, 16.0)
+			_ = ui.label(s, "Hue", true)
+			_ = ui.slider(s, "hue_sld", &app.hue_shift, 0.0, 1.0)
+			ui.row_end(s)
+		}
+
+		canvas_h := size.y - 72.0
+		if canvas_h < 280.0 do canvas_h = 280.0
+		area := ui.layout_alloc(s, size.x - 24.0, canvas_h)
+		draw_effects_scene(app, s, area)
+		ui.column_end(s)
+	}
+}
+
+parse_run_mode :: proc(arena: ^memory.Arena) -> (mode: Run_Mode, frames: int) {
+	mode = .Interactive
+	frames = 0
+	if env_val, found := os.environment_get(arena, "GT_HEADLESS"); found && env_val == "1" {
+		mode = .Headless_Test
+		frames = 4
+	}
+	args, _ := os.command_line_arguments(arena)
+	if len(args) > 1 {
+		for a in args[1:] {
+			if a == "--headless-test" {
+				mode = .Headless_Test
+				frames = 4
+			} else if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					mode = .Headless_Run
+					frames = int(parsed)
+				}
+			}
+		}
+	}
+	return mode, frames
+}
+
+main :: proc() -> int {
+	app_bytes, alloc_ok := os.memory_allocate(size_of(App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^App)(raw_data(app_bytes))
+	app.blur_sigma = 6.0
+	if !build_vector_badge(app) do return 1
+
+	arg_arena := memory.arena_make(app.arg_buf[:])
+	mode, frames := parse_run_mode(&arg_arena)
+	headless := mode != .Interactive
+
+	opts := host.Window_Options{
+		title    = "gui_toolkit Effects",
+		size     = base.vec2(1024.0, 680.0),
+		headless = headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, build_ui, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	app.main.background = ui.theme_lookup(&app.shared.theme, "background")
+	platform.window_set_dark_title(&app.main.win, true)
+
+	if headless {
+		for f in 0 ..< frames {
+			app.grad_space = f & 3
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+		if app.main.draw_list.count <= 0 || app.dc.commands.count <= 0 do return 1
+
+		out_buf: [256]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [4]format.Value{
+			format.value(frames),
+			format.value(app.dc.commands.count),
+			format.value(app.main.draw_list.count),
+			format.value(host.host_checksum(&app.main)),
+		}
+		if line, ok := format.format_arena(&out_arena, "effects: {0} frames, {1} scene cmds, {2} render cmds, checksum=0x{3:016x}\n", fmt_args[:]); ok {
+			_ = os.write_standard_output(line)
+		}
+		return 0
+	}
+
+	platform.window_show(&app.main.win)
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		host.hosts_wait(hosts[:], 16)
+		_ = host.host_frame(&app.main)
+	}
+	return 0
+}

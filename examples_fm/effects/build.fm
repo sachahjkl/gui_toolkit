@@ -1,0 +1,33 @@
+module build
+
+// Builds the standalone `effects` executable (Linux ELF64 or Windows PE32+).
+//   formula --collection gt=src_fm --out /tmp/ex_out build examples_fm/effects/build.fm
+//   formula --collection gt=src_fm --define TARGET_OS=Windows --out /tmp/ex_out build examples_fm/effects/build.fm
+
+import "base:compiler"
+import "base:target"
+import "formula:elf"
+import "formula:pe"
+import "formula:windows"
+
+TARGET_OS :: #config(TARGET_OS, "Linux")
+
+#run build()
+
+build :: proc() {
+	w := compiler.workspace_create()
+	assert(compiler.workspace_compile(w, "main.fm"))
+	when target.OS == .Windows || TARGET_OS == "Windows" || compiler.HOST_OS == .Windows {
+		k32 := windows.KERNEL32_PROCEDURES
+		u32 := windows.USER32_PROCEDURES
+		g32 := windows.GDI32_PROCEDURES
+		imports := [3]pe.Import_Library{
+			{library_name = "kernel32.dll", procedures = k32[:]},
+			{library_name = "user32.dll", procedures = u32[:]},
+			{library_name = "gdi32.dll", procedures = g32[:]},
+		}
+		assert(pe.write_windows(w, "main", pe.SUBSYSTEM_WINDOWS_CUI, imports[:], nil, "effects.exe"))
+	} else {
+		assert(elf.write(w, "main", "effects"))
+	}
+}

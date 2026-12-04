@@ -1,0 +1,372 @@
+module debug_panel
+
+// Interactive `gt:debug` profiler, layout inspector, curve editor, and live
+// drone parameter surface combined with `gt:draw`, `gt:turn`, `gt:ui`, and `gt:host`.
+//   debug_panel                  opens native window with debug panel open
+//   debug_panel --headless-test  steps 4 headless frames, exercises JSON API, exits 0
+
+import "formula:format"
+import "formula:math"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:debug"
+import "gt:draw"
+import "gt:host"
+import "gt:platform"
+import "gt:turn"
+import "gt:ui"
+
+DRAW_ARENA_CAP  :: 512 * 1024
+DEBUG_ARENA_CAP :: 256 * 1024
+
+Run_Mode :: enum u8 {
+	Interactive   = 0,
+	Headless_Test = 1,
+	Headless_Run  = 2,
+}
+
+Drone :: struct {
+	model:     i32,
+	yaw_deg:   f32,
+	scale:     f32,
+	rotor_rpm: f32,
+	lights_on: bool,
+	hover:     debug.Curve,
+}
+
+World :: struct {
+	time_rate: f32,
+	wind_x:    f32,
+	grid:      bool,
+	paused:    bool,
+}
+
+App :: struct {
+	shared:        host.Shared,
+	main:          host.Host,
+	dc:            draw.Context,
+	draw_arena:    memory.Arena,
+	draw_backing:  [DRAW_ARENA_CAP]u8,
+
+	dbg:           debug.Surface,
+	dbg_arena:     memory.Arena,
+	dbg_backing:   [DEBUG_ARENA_CAP]u8,
+	curve_ed:      debug.Curve_Editor,
+	play:          debug.Playback,
+
+	drone:         Drone,
+	world:         World,
+	height_hist:   debug.Value_History,
+	time_sec:      f32,
+	split:         ui.Dock_Split,
+	arg_buf:       [131072]u8,
+}
+
+drone_reset :: proc(d: ^Drone) {
+	d.model = 1
+	d.yaw_deg = 12.0
+	d.scale = 1.0
+	d.rotor_rpm = 380.0
+	d.lights_on = true
+	d.hover = debug.Curve{}
+	_ = debug.curve_insert(&d.hover, debug.Curve_Key{time = 0.0, value = 0.0, out_handle = base.vec2(0.25, 10.0)})
+	_ = debug.curve_insert(&d.hover, debug.Curve_Key{time = 0.7, value = 22.0, in_handle = base.vec2(-0.2, 0.0), out_handle = base.vec2(0.2, 0.0)})
+	_ = debug.curve_insert(&d.hover, debug.Curve_Key{time = 1.4, value = -8.0, in_handle = base.vec2(-0.2, 0.0), out_handle = base.vec2(0.2, 0.0)})
+	_ = debug.curve_insert(&d.hover, debug.Curve_Key{time = 2.0, value = 0.0, in_handle = base.vec2(-0.25, -6.0)})
+}
+
+world_reset :: proc(w: ^World) {
+	w.time_rate = 1.0
+	w.wind_x = 1.5
+	w.grid = true
+	w.paused = false
+}
+
+drone_panel_build :: proc(pass: ^debug.Pass, user: rawptr) {
+	app := (^App)(user)
+	if app == nil do return
+	d := &app.drone
+
+	_ = debug.number_i32(pass, "model", &d.model, 0, 3)
+	_ = debug.number_f32(pass, "yaw deg", &d.yaw_deg, -180.0, 180.0, 0.5)
+	_ = debug.number_f32(pass, "scale", &d.scale, 0.4, 2.0, 0.05)
+	_ = debug.number_f32(pass, "rotor rpm", &d.rotor_rpm, 0.0, 1500.0, 10.0)
+	_ = debug.toggle(pass, "lights", &d.lights_on)
+	debug.plot(pass, "height", &app.height_hist)
+	debug.watch_f32(pass, "play time", app.play.time)
+	if debug.act(pass, "Reset Drone") {
+		drone_reset(d)
+	}
+}
+
+world_panel_build :: proc(pass: ^debug.Pass, user: rawptr) {
+	app := (^App)(user)
+	if app == nil do return
+	w := &app.world
+
+	_ = debug.number_f32(pass, "time rate", &w.time_rate, 0.0, 3.0, 0.1)
+	_ = debug.number_f32(pass, "wind x", &w.wind_x, -10.0, 10.0, 0.5)
+	_ = debug.toggle(pass, "grid", &w.grid)
+	_ = debug.toggle(pass, "paused", &w.paused)
+	if debug.act(pass, "Reset World") {
+		world_reset(w)
+	}
+}
+
+draw_drone_scene :: proc(app: ^App, s: ^ui.State, area: base.Rect) {
+	app.draw_arena = memory.arena_make(app.draw_backing[:])
+	if draw.context_init(&app.dc, &app.draw_arena, s.font_sys) != .None do return
+	dc := &app.dc
+	draw.begin_frame(dc, base.vec2(area.x + area.width, area.y + area.height))
+
+	r := draw.rect_from_base(area)
+	draw.rect(dc, r, draw.hex(0x0E121EFF), 10.0)
+	draw.push_clip(dc, r)
+
+	// Background grid
+	if app.world.grid {
+		step := f32(44.0)
+		for x := area.x + step; x < area.x + area.width; x += step {
+			draw.line(dc, base.vec2(x, area.y), base.vec2(x, area.y + area.height), 1.0, draw.hex(0x1E263BFF))
+		}
+		for y := area.y + step; y < area.y + area.height; y += step {
+			draw.line(dc, base.vec2(area.x, y), base.vec2(area.x + area.width, y), 1.0, draw.hex(0x1E263BFF))
+		}
+	}
+
+	// Drone pose from `debug.Curve` + `gt:turn`.
+	hover_y := debug.curve_eval(app.drone.hover, app.play.time)
+	debug.history_push(&app.height_hist, hover_y)
+
+	sway_x := app.world.wind_x * turn.sin(app.time_sec * 0.14) * 6.0
+	cx := area.x + area.width * 0.5 + sway_x
+	cy := area.y + area.height * 0.38 - hover_y
+	sc := app.drone.scale
+	hx := 66.0 * sc
+	hy := 22.0 * sc
+
+	// Ground shadow
+	ground_y := area.y + area.height * 0.62
+	draw.rect(dc, draw.Rect{
+		min = base.vec2(cx - hx * 0.9, ground_y - 5.0),
+		max = base.vec2(cx + hx * 0.9, ground_y + 5.0),
+	}, draw.srgb(0.0, 0.0, 0.0, 0.42), 5.0)
+
+	// Rotated drone body + rotors
+	draw.push_xform(dc, draw.affine_around(draw.affine_rotate(turn.from_degrees(app.drone.yaw_deg)), base.vec2(cx, cy)))
+	spin := turn.wrap(app.time_sec * app.drone.rotor_rpm / 60.0)
+	sides := [2]f32{-1.0, 1.0}
+	for side in sides {
+		tip := base.vec2(cx + side * (hx + 28.0 * sc), cy - hy * 0.5)
+		draw.line(dc, base.vec2(cx + side * hx * 0.5, cy), tip, 5.0 * sc, draw.hex(0x334155FF))
+		bw := (26.0 * math.absolute(turn.cos(spin + (0.15 if side > 0.0 else 0.0))) + 6.0) * sc
+		draw.rect(dc, draw.Rect{
+			min = base.vec2(tip.x - bw, tip.y - 3.0 * sc),
+			max = base.vec2(tip.x + bw, tip.y + 3.0 * sc),
+		}, draw.hex(0xCBD5E1DD), 3.0)
+		draw.circle(dc, tip, 4.5 * sc, draw.hex(0x0F172AFF))
+	}
+
+	rad := [4]f32{hy, hy * 0.5, 6.0, hy * 0.9}[int(app.drone.model) & 3]
+	body := draw.Rect{min = base.vec2(cx - hx, cy - hy), max = base.vec2(cx + hx, cy + hy)}
+	draw.rect(dc, body, draw.hex(0xEA580CFF), rad)
+	draw.rect_outline(dc, body, 1.5, draw.hex(0xFDBA74AA), rad)
+
+	// Sensor eye + blinking navigation lights
+	draw.rect(dc, draw.Rect{
+		min = base.vec2(cx + hx * 0.30, cy - 7.0 * sc),
+		max = base.vec2(cx + hx * 0.72, cy + 7.0 * sc),
+	}, draw.hex(0x0F172AFF), 6.0)
+	if app.drone.lights_on {
+		draw.circle(dc, base.vec2(cx + hx * 0.52, cy), 4.0 * sc, draw.hex(0x38BDF8FF))
+		draw.circle(dc, base.vec2(cx - hx, cy), 4.0 * sc, draw.hex(0x38BDF8CC))
+	}
+	draw.pop_xform(dc)
+
+	// Live hover curve editor at bottom of scene.
+	curve_bounds := draw.Rect{
+		min = base.vec2(area.x + 14.0, area.y + area.height - 146.0),
+		max = base.vec2(area.x + area.width - 14.0, area.y + area.height - 14.0),
+	}
+	draw.rect(dc, curve_bounds, draw.hex(0x131929EE), 8.0)
+	draw.rect_outline(dc, curve_bounds, 1.0, draw.hex(0x334155FF), 8.0)
+	debug.curve_editor_draw(dc, &app.curve_ed, app.drone.hover, draw.rect_pad(curve_bounds, -10.0), &app.play)
+	draw.text(dc, base.vec2(curve_bounds.min.x + 10.0, curve_bounds.min.y + 6.0), "Hover Curve (debug.curve_editor_draw)", 11.0, draw.hex(0x94A3B8FF))
+
+	draw.pop_clip(dc)
+	draw.end_frame(dc)
+	draw.compile_to_render(dc, s.draw_list)
+}
+
+app_init :: proc(app: ^App) {
+	app.split = ui.dock_split_make(true, 0.66)
+	drone_reset(&app.drone)
+	world_reset(&app.world)
+	debug.curve_editor_init(&app.curve_ed, debug.Curve_Id(1))
+
+	app.dbg_arena = memory.arena_make(app.dbg_backing[:])
+	_ = debug.surface_init(&app.dbg, &app.dbg_arena, nil, nil)
+	_ = debug.panel_register(&app.dbg, "Drone", drone_panel_build, rawptr(app))
+	_ = debug.panel_register(&app.dbg, "World", world_panel_build, rawptr(app))
+	debug.surface_open(&app.dbg)
+	app.dbg.overlays += {.Profiler, .Layout_Boxes}
+	app.dbg.inspector.enabled = true
+	_ = debug.show_panel(&app.dbg, "Drone")
+}
+
+build_ui :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^App)(h.user)
+	s := h.state
+	app.dbg.state = s
+
+	now_ns := platform.window_time_ns(&h.win)
+	debug.profiler_begin_frame(&app.dbg.profiler, now_ns)
+	debug.inspector_begin_frame(&app.dbg.inspector)
+
+	dt := s.dt_sec * app.world.time_rate if !app.world.paused else f32(0.0)
+	app.time_sec += dt
+	span := debug.curve_span(app.drone.hover)
+	_ = debug.playback_step(&app.play, dt, span)
+
+	if ui.column_begin(s, 6.0, 10.0) {
+		if ui.row_begin(s, 8.0) {
+			_ = ui.label(s, "gt:debug Profiler & Inspector###hdr")
+			if ui.button(s, "tab_drone", "Drone Panel", .Primary if app.dbg.tab == 1 else .Secondary).clicked {
+				_ = debug.show_panel(&app.dbg, "Drone")
+			}
+			if ui.button(s, "tab_world", "World Panel", .Primary if app.dbg.tab == 2 else .Secondary).clicked {
+				_ = debug.show_panel(&app.dbg, "World")
+			}
+			if ui.button(s, "tab_view", "View Panel", .Primary if app.dbg.tab == 0 else .Secondary).clicked {
+				_ = debug.show_panel(&app.dbg, debug.VIEW_PANEL)
+			}
+			prof_on := .Profiler in app.dbg.overlays
+			if ui.button(s, "tog_prof", "Profiler HUD", .Primary if prof_on else .Ghost).clicked {
+				if prof_on do app.dbg.overlays -= {.Profiler}
+				else do app.dbg.overlays += {.Profiler}
+			}
+			box_on := .Layout_Boxes in app.dbg.overlays
+			if ui.button(s, "tog_ins", "Inspector Boxes", .Primary if box_on else .Ghost).clicked {
+				if box_on {
+					app.dbg.overlays -= {.Layout_Boxes}
+					app.dbg.inspector.enabled = false
+				} else {
+					app.dbg.overlays += {.Layout_Boxes}
+					app.dbg.inspector.enabled = true
+				}
+			}
+			ui.row_end(s)
+		}
+
+		body_h := size.y - 68.0
+		if body_h < 280.0 do body_h = 280.0
+
+		if ui.dock_split_begin(s, "dbg_split", &app.split, body_h) {
+			debug.profiler_begin_scope(&app.dbg.profiler, debug.Probe_Id(1), "scene", platform.window_time_ns(&h.win))
+			scene_area := ui.layout_alloc(s, size.x * app.split.ratio - 24.0, body_h - 12.0)
+			debug.inspector_record(&app.dbg.inspector, s, base.Id(101), "drone_scene", scene_area, 0)
+			draw_drone_scene(app, s, scene_area)
+			debug.profiler_end_scope(&app.dbg.profiler, platform.window_time_ns(&h.win) + 120_000)
+
+			ui.dock_split_second(s)
+			debug.profiler_begin_scope(&app.dbg.profiler, debug.Probe_Id(2), "debug_panel", platform.window_time_ns(&h.win) + 120_000)
+			debug.surface_build_ui(&app.dbg, s)
+			debug.profiler_end_scope(&app.dbg.profiler, platform.window_time_ns(&h.win) + 220_000)
+			ui.dock_split_end(s)
+		}
+
+		debug.overlay_draw(&app.dbg, s.draw_list, base.rect(12.0, 56.0, size.x - 24.0, body_h), s.font_sys)
+		ui.column_end(s)
+	}
+
+	_ = debug.profiler_end_frame(&app.dbg.profiler, now_ns + 450_000)
+}
+
+parse_run_mode :: proc(arena: ^memory.Arena) -> (mode: Run_Mode, frames: int) {
+	mode = .Interactive
+	frames = 0
+	if env_val, found := os.environment_get(arena, "GT_HEADLESS"); found && env_val == "1" {
+		mode = .Headless_Test
+		frames = 4
+	}
+	args, _ := os.command_line_arguments(arena)
+	if len(args) > 1 {
+		for a in args[1:] {
+			if a == "--headless-test" {
+				mode = .Headless_Test
+				frames = 4
+			} else if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					mode = .Headless_Run
+					frames = int(parsed)
+				}
+			}
+		}
+	}
+	return mode, frames
+}
+
+main :: proc() -> int {
+	app_bytes, alloc_ok := os.memory_allocate(size_of(App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^App)(raw_data(app_bytes))
+	app_init(app)
+
+	arg_arena := memory.arena_make(app.arg_buf[:])
+	mode, frames := parse_run_mode(&arg_arena)
+	headless := mode != .Interactive
+
+	opts := host.Window_Options{
+		title    = "gui_toolkit Debug Panel",
+		size     = base.vec2(1140.0, 700.0),
+		headless = headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, build_ui, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	app.main.background = ui.theme_lookup(&app.shared.theme, "background")
+	platform.window_set_dark_title(&app.main.win, true)
+
+	if headless {
+		// Verify remote JSON introspection and `set_value` on the Drone panel.
+		if debug.set_value(&app.dbg, "Drone/rotor rpm", "600") != .Ok do return 1
+		if app.drone.rotor_rpm != 600.0 do return 1
+		json_buf: [2048]u8
+		ja := memory.arena_make(json_buf[:])
+		listing := debug.list_json(&app.dbg, &ja)
+		if !strings.contains(listing, "\"Drone\"") do return 1
+
+		for f in 0 ..< frames {
+			app.dbg.tab = f % app.dbg.panels.count
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+		if app.main.draw_list.count <= 0 || app.dc.commands.count <= 0 do return 1
+
+		out_buf: [256]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [4]format.Value{
+			format.value(frames),
+			format.value(app.dbg.panels.count),
+			format.value(app.main.draw_list.count),
+			format.value(host.host_checksum(&app.main)),
+		}
+		if line, ok := format.format_arena(&out_arena, "debug_panel: {0} frames, {1} panels, {2} cmds, checksum=0x{3:016x}\n", fmt_args[:]); ok {
+			_ = os.write_standard_output(line)
+		}
+		return 0
+	}
+
+	platform.window_show(&app.main.win)
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		host.hosts_wait(hosts[:], 16)
+		_ = host.host_frame(&app.main)
+	}
+	return 0
+}

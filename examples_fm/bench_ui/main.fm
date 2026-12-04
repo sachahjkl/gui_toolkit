@@ -1,0 +1,236 @@
+module bench_ui
+
+// Dense headless UI benchmark: 1,000 widgets + 100,000-row virtualized list +
+// sticky-parent tree view + live fuzzy/Frecency command palette over N frames.
+// Strictly headless (zero windows opened) and reports exact us/frame split by
+// layout+draw vs software rasterization.
+//   bench_ui                  runs 100 benchmark frames
+//   bench_ui --headless-test  runs 5 fast verification frames, exits 0
+//   bench_ui --frames=N       runs N benchmark frames
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:render"
+import "gt:ui"
+
+VIRTUAL_ROW_COUNT :: 100_000
+DENSE_WIDGETS     :: 1000
+TREE_ROW_COUNT    :: 256
+
+Bench_App :: struct {
+	shared:        host.Shared,
+	main:          host.Host,
+	tab_sel:       int,
+	checked:       bool,
+	toggled:       bool,
+	slider_v:      f32,
+	dd_sel:        int,
+	edit:          ui.Line_Edit,
+	palette:       ui.Command_Palette,
+	commands:      [16]ui.Command_Item,
+	tree_rows:     [TREE_ROW_COUNT]ui.Tree_Row,
+	tree_parents:  [TREE_ROW_COUNT]int,
+	tree_ends:     [TREE_ROW_COUNT]int,
+	tree_idx:      ui.Tree_Index,
+	tree_selected: int,
+	arg_buf:       [131072]u8,
+}
+
+bench_init_data :: proc(app: ^Bench_App) {
+	app.slider_v = 0.62
+	ui.line_edit_set(&app.edit, "pure-formula gui_toolkit")
+	app.palette.open = true
+	ui.line_edit_set(&app.palette.query, "sw")
+
+	app.commands = [16]ui.Command_Item{
+		{id = "file.open", label = "Open File", shortcut = "Ctrl+O"},
+		{id = "file.save", label = "Save Workspace", shortcut = "Ctrl+S"},
+		{id = "view.theme", label = "Switch Theme", shortcut = "Ctrl+T"},
+		{id = "view.split", label = "Split Window Right", shortcut = "Ctrl+\\"},
+		{id = "edit.find", label = "Search Workspace", shortcut = "Ctrl+F"},
+		{id = "edit.swap", label = "Swap Lines Up", shortcut = "Alt+Up"},
+		{id = "git.status", label = "Show Status Panel", shortcut = "Ctrl+G"},
+		{id = "run.bench", label = "Start Benchmark", shortcut = "F5"},
+		{id = "nav.back", label = "Step Backwards", shortcut = "Alt+Left"},
+		{id = "nav.fwd", label = "Step Forward", shortcut = "Alt+Right"},
+		{id = "win.close", label = "Close Active Window", shortcut = "Ctrl+W"},
+		{id = "win.new", label = "New Window", shortcut = "Ctrl+N"},
+		{id = "pal.cmds", label = "Show All Commands", shortcut = "Ctrl+P"},
+		{id = "help.keys", label = "Show Shortcuts Sheet", shortcut = "F1"},
+		{id = "dev.perf", label = "Show Performance Overlay", shortcut = "F12"},
+		{id = "app.quit", label = "Quit Application", shortcut = "Ctrl+Q"},
+	}
+	used := [2]string{"view.theme", "file.save"}
+	ui.frecency_note_use(&app.palette.frecency, used[:])
+
+	for i in 0 ..< TREE_ROW_COUNT {
+		is_dir := (i % 16) == 0
+		app.tree_rows[i] = ui.Tree_Row{
+			id           = ui.Tree_Row_Id(i + 1),
+			label        = "module_folder" if is_dir else "widget_item.fm",
+			depth        = 0 if is_dir else 1,
+			has_children = is_dir,
+			expanded     = is_dir,
+		}
+	}
+	app.tree_idx = ui.tree_index_build(app.tree_rows[:], app.tree_parents[:], app.tree_ends[:])
+}
+
+bench_build :: proc(h: ^host.Host, size: host.Vec2) {
+	_ = size
+	app := (^Bench_App)(h.user)
+	s := h.state
+	tab_names := [4]string{"Overview", "Virtual 100k", "Sticky Tree", "Bench 1000"}
+	dd_names := [4]string{"Dark", "Light", "Ember", "Paper"}
+
+	if ui.column_begin(s, 6.0, 10.0) {
+		_ = ui.tabs(s, "top_tabs", tab_names[:], &app.tab_sel)
+
+		if ui.row_begin(s, 8.0) {
+			_ = ui.button(s, "run", "Run", .Primary)
+			_ = ui.button(s, "reset", "Reset", .Secondary)
+			_ = ui.checkbox(s, "chk", "Sync", &app.checked)
+			_ = ui.toggle(s, "tog", "Live", &app.toggled)
+			_ = ui.slider(s, "sld", &app.slider_v, 0.0, 1.0)
+			_ = ui.dropdown(s, "thm", dd_names[:], &app.dd_sel)
+			ui.row_end(s)
+		}
+
+		ratio := f32(0.55)
+		if ui.split_pane_begin(s, "main_split", true, &ratio, 180.0) {
+			vl := ui.virtual_list_begin(s, "vlist_100k", VIRTUAL_ROW_COUNT, 22.0, 170.0)
+			fs := ui.font_size(s)
+			for i in vl.first ..< vl.last {
+				rr := ui.virtual_list_row_rect(vl, i)
+				bg := s.theme.selection_bg if i == vl.first else (s.theme.surface if (i & 1) == 0 else s.theme.well)
+				ink := s.theme.selection_ink if i == vl.first else s.theme.text
+				render.draw_fill_rect(s.draw_list, rr, bg)
+				render.draw_text(s.draw_list, rr.x + 8.0, rr.y + 3.0, "Virtual row item #100k", fs, ink)
+			}
+			ui.virtual_list_end(s, vl, VIRTUAL_ROW_COUNT)
+
+			ui.split_pane_second(s)
+			_ = ui.tree_view(s, "tree_256", app.tree_rows[:], app.tree_idx, &app.tree_selected, 22.0, 170.0)
+			ui.split_pane_end(s)
+		}
+
+		if ui.grid_begin(s, 10, 18.0, 2.0) {
+			for i in 0 ..< DENSE_WIDGETS {
+				_ = base.id_push_int(&s.ids, i)
+				if (i & 3) == 0 {
+					_ = ui.progress_bar(s, f32(i % 100) / 100.0)
+				} else {
+					_ = ui.label(s, "Cell")
+				}
+				base.id_pop(&s.ids)
+			}
+			ui.grid_end(s)
+		}
+
+		_, _ = ui.command_palette(s, "pal", &app.palette, app.commands[:])
+		ui.column_end(s)
+	}
+}
+
+parse_frames :: proc(arena: ^memory.Arena) -> int {
+	frames := 100
+	if env_val, found := os.environment_get(arena, "GT_HEADLESS"); found && env_val == "1" {
+		frames = 5
+	}
+	args, _ := os.command_line_arguments(arena)
+	if len(args) > 1 {
+		for a in args[1:] {
+			if a == "--headless-test" {
+				frames = 5
+			} else if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					frames = int(parsed)
+				}
+			}
+		}
+	}
+	return frames
+}
+
+main :: proc() -> int {
+	app_bytes, alloc_ok := os.memory_allocate(size_of(Bench_App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^Bench_App)(raw_data(app_bytes))
+	bench_init_data(app)
+
+	arg_arena := memory.arena_make(app.arg_buf[:])
+	frames := parse_frames(&arg_arena)
+
+	opts := host.Window_Options{
+		title    = "gui_toolkit Benchmark",
+		size     = base.vec2(960.0, 600.0),
+		headless = true,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, bench_build, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	ui.virtual_list_set_scroll(app.main.state, "vlist_100k", 50_000.0 * 22.0)
+	ui.virtual_list_set_scroll(app.main.state, "tree_256", 5.0 * 22.0)
+
+	for _ in 0 ..< 2 {
+		platform.window_advance_clock(&app.main.win, 16_666_667)
+		if !host.host_frame(&app.main) do return 1
+	}
+
+	total_layout_ns := i64(0)
+	total_raster_ns := i64(0)
+	vp := base.rect(0.0, 0.0, 960.0, 600.0)
+
+	for f in 0 ..< frames {
+		ui.virtual_list_set_scroll(app.main.state, "vlist_100k", f32(50_000 + f) * 22.0)
+		platform.window_advance_clock(&app.main.win, 16_666_667)
+
+		t0 := os.monotonic_nanoseconds()
+		render.draw_list_clear(&app.main.draw_list)
+		ui.begin_frame(app.main.state, vp, &app.main.win.events, 1.0 / 60.0, app.shared.font_sys, &app.main.draw_list)
+		bench_build(&app.main, base.vec2(960.0, 600.0))
+		ui.end_frame(app.main.state)
+		t1 := os.monotonic_nanoseconds()
+
+		render.framebuffer_clear(&app.main.fb, app.main.background)
+		render.rasterize(&app.main.fb, &app.main.draw_list, app.shared.font_sys)
+		t2 := os.monotonic_nanoseconds()
+
+		total_layout_ns += (t1 - t0)
+		total_raster_ns += (t2 - t1)
+	}
+
+	if app.main.draw_list.count <= 0 || app.main.state.boxes_built <= 0 do return 1
+	checksum := render.framebuffer_checksum(&app.main.fb)
+	layout_us := f64(total_layout_ns) / (f64(frames) * 1000.0)
+	raster_us := f64(total_raster_ns) / (f64(frames) * 1000.0)
+	total_us := layout_us + raster_us
+
+	out_buf: [384]u8
+	out_arena := memory.arena_make(out_buf[:])
+	fmt_args := [7]format.Value{
+		format.value(frames),
+		format.value(app.main.state.boxes_built),
+		format.value(app.main.draw_list.count),
+		format.value(layout_us),
+		format.value(raster_us),
+		format.value(total_us),
+		format.value(checksum),
+	}
+	if line, ok := format.format_arena(
+		&out_arena,
+		"bench_ui: {0} frames, boxes={1}, cmds={2}, layout={3:.1f} us, raster={4:.1f} us, total={5:.1f} us, checksum=0x{6:016x}\n",
+		fmt_args[:],
+	); ok {
+		_ = os.write_standard_output(line)
+	}
+	return 0
+}

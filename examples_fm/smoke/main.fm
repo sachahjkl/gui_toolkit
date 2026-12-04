@@ -1,0 +1,272 @@
+module smoke
+
+// Frame, event, input, layout, and 2D draw smoke driver using `gt:host`,
+// `gt:platform`, `gt:ui`, and `gt:draw`.
+//   smoke                  opens native window
+//   smoke --headless-test  injects synthetic input/resize events over 5 headless
+//                          frames, verifies state transitions & draw commands, exits 0
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:draw"
+import "gt:host"
+import "gt:platform"
+import "gt:ui"
+
+DRAW_ARENA_CAP :: 256 * 1024
+
+Run_Mode :: enum u8 {
+	Interactive   = 0,
+	Headless_Test = 1,
+	Headless_Run  = 2,
+}
+
+Smoke_Flag :: enum u8 {
+	Clicked  = 0,
+	Typed    = 1,
+	Resized  = 2,
+	Checked  = 3,
+}
+
+Smoke_Flags :: bit_set[Smoke_Flag; u8]
+
+App :: struct {
+	shared:       host.Shared,
+	main:         host.Host,
+	dc:           draw.Context,
+	draw_arena:   memory.Arena,
+	draw_backing: [DRAW_ARENA_CAP]u8,
+
+	clicks:       int,
+	checked:      bool,
+	toggled:      bool,
+	slider_v:     f32,
+	input:        ui.Line_Edit,
+	btn_rect:     base.Rect,
+	edit_rect:    base.Rect,
+	flags:        Smoke_Flags,
+	arg_buf:      [131072]u8,
+}
+
+draw_smoke_canvas :: proc(app: ^App, s: ^ui.State, area: base.Rect) {
+	app.draw_arena = memory.arena_make(app.draw_backing[:])
+	if draw.context_init(&app.dc, &app.draw_arena, s.font_sys) != .None do return
+	dc := &app.dc
+	draw.begin_frame(dc, base.vec2(area.x + area.width, area.y + area.height))
+
+	r := draw.rect_from_base(area)
+	draw.rect(dc, r, draw.hex(0x0F1220FF), 10.0)
+
+	// Shadow + rounded card
+	card := draw.Rect{
+		min = base.vec2(area.x + 24.0, area.y + 24.0),
+		max = base.vec2(area.x + 360.0, area.y + 180.0),
+	}
+	draw.rect(dc, draw.rect_shift(card, base.vec2(4.0, 5.0)), draw.srgb(0.0, 0.0, 0.0, 0.5), 12.0)
+	draw.rect(dc, card, draw.hex(0x171B2FFF), 12.0)
+	draw.rect_outline(dc, card, 1.5, draw.hex(0x2B3150FF), 12.0)
+	draw.text(dc, base.vec2(card.min.x + 16.0, card.min.y + 20.0), "gui_toolkit Pure-Formula Smoke", 18.0, draw.hex(0xE6E9F5FF))
+
+	// Gradient badge inside card
+	stops := [2]draw.Gradient_Stop{
+		{color = draw.hex(0x7C8CFFFF), pos = 0.0},
+		{color = draw.hex(0x5A6AF0FF), pos = 1.0},
+	}
+	grad_r := draw.Rect{
+		min = base.vec2(card.min.x + 16.0, card.min.y + 64.0),
+		max = base.vec2(card.min.x + 176.0, card.min.y + 104.0),
+	}
+	draw.gradient(dc, grad_r, draw.Gradient{
+		kind  = .Linear,
+		space = .Linear,
+		start = base.vec2(0.0, 0.0),
+		end   = base.vec2(0.0, 40.0),
+		stops = stops[:],
+	})
+	draw.text(dc, base.vec2(grad_r.min.x + 14.0, grad_r.min.y + 12.0), "Hello, Formula", 14.0, draw.hex(0x0B0E1CFF))
+
+	// Clipped text region
+	clip_r := draw.Rect{
+		min = base.vec2(card.min.x + 190.0, card.min.y + 64.0),
+		max = base.vec2(card.max.x - 16.0, card.min.y + 104.0),
+	}
+	draw.push_clip(dc, clip_r)
+	draw.rect(dc, clip_r, draw.hex(0x1E2540FF), 6.0)
+	draw.text(dc, base.vec2(clip_r.min.x + 8.0, clip_r.min.y + 12.0), "clipped text that exceeds box width", 13.0, draw.hex(0xE6E9F5FF))
+	draw.pop_clip(dc)
+
+	// Scaled accent shape + circle + line
+	draw.push_xform(dc, draw.affine_around(draw.affine_scale(base.vec2(0.92, 0.92)), base.vec2(area.x + 460.0, area.y + 102.0)))
+	draw.rect(dc, draw.Rect{
+		min = base.vec2(area.x + 400.0, area.y + 64.0),
+		max = base.vec2(area.x + 520.0, area.y + 140.0),
+	}, draw.hex(0x4ADE80FF), 10.0)
+	draw.pop_xform(dc)
+
+	draw.circle(dc, base.vec2(area.x + 580.0, area.y + 102.0), 28.0, draw.hex(0x38BDF8FF))
+	draw.line(dc, base.vec2(area.x + 400.0, area.y + 168.0), base.vec2(area.x + 610.0, area.y + 168.0), 2.5, draw.hex(0xF59E0BFF))
+
+	draw.end_frame(dc)
+	draw.compile_to_render(dc, s.draw_list)
+}
+
+build_ui :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^App)(h.user)
+	s := h.state
+
+	if ui.column_begin(s, 8.0, 14.0) {
+		_ = ui.label(s, "Smoke Test: Layout + Input + Draw###hdr")
+
+		if ui.row_begin(s, 10.0) {
+			btn_buf: [64]u8
+			ba := memory.arena_make(btn_buf[:])
+			bargs := [1]format.Value{format.value(app.clicks)}
+			blbl, _ := format.format_arena(&ba, "Trigger ({0})", bargs[:])
+			bres := ui.button(s, "smoke_btn", blbl, .Primary)
+			app.btn_rect = bres.rect
+			if bres.clicked {
+				app.clicks += 1
+				app.flags += {.Clicked}
+			}
+
+			if ui.checkbox(s, "smoke_chk", "Checked", &app.checked) {
+				app.flags += {.Checked}
+			}
+			_ = ui.toggle(s, "smoke_tog", "Active", &app.toggled)
+			_ = ui.slider(s, "smoke_sld", &app.slider_v, 0.0, 1.0)
+			ui.row_end(s)
+		}
+
+		if ui.row_begin(s, 10.0) {
+			ui.next(s, ui.Layout_Hint{width = ui.px(260.0)})
+			eres := ui.line_edit(s, "###smoke_ed", &app.input, "Type smoke text")
+			app.edit_rect = eres.rect
+			if eres.changed {
+				app.flags += {.Typed}
+			}
+			_ = ui.progress_bar(s, app.slider_v)
+			ui.row_end(s)
+		}
+
+		canvas_h := size.y - 160.0
+		if canvas_h < 220.0 do canvas_h = 220.0
+		area := ui.layout_alloc(s, size.x - 28.0, canvas_h)
+		draw_smoke_canvas(app, s, area)
+		ui.column_end(s)
+	}
+}
+
+parse_run_mode :: proc(arena: ^memory.Arena) -> (mode: Run_Mode, frames: int) {
+	mode = .Interactive
+	frames = 0
+	if env_val, found := os.environment_get(arena, "GT_HEADLESS"); found && env_val == "1" {
+		mode = .Headless_Test
+		frames = 5
+	}
+	args, _ := os.command_line_arguments(arena)
+	if len(args) > 1 {
+		for a in args[1:] {
+			if a == "--headless-test" {
+				mode = .Headless_Test
+				frames = 5
+			} else if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					mode = .Headless_Run
+					frames = int(parsed)
+				}
+			}
+		}
+	}
+	return mode, frames
+}
+
+main :: proc() -> int {
+	app_bytes, alloc_ok := os.memory_allocate(size_of(App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^App)(raw_data(app_bytes))
+	app.slider_v = 0.65
+
+	arg_arena := memory.arena_make(app.arg_buf[:])
+	mode, frames := parse_run_mode(&arg_arena)
+	headless := mode != .Interactive
+
+	opts := host.Window_Options{
+		title    = "gui_toolkit Smoke",
+		size     = base.vec2(860.0, 520.0),
+		headless = headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, build_ui, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	app.main.background = ui.theme_lookup(&app.shared.theme, "background")
+	platform.window_set_dark_title(&app.main.win, true)
+
+	if headless {
+		// Frame 0: initial layout so widget rects are known.
+		platform.window_advance_clock(&app.main.win, 16_666_667)
+		if !host.host_frame(&app.main) do return 1
+
+		// Frame 1: click the Trigger button via synthetic pointer events.
+		bx := app.btn_rect.x + app.btn_rect.width * 0.5
+		by := app.btn_rect.y + app.btn_rect.height * 0.5
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Move, position = base.vec2(bx, by)})
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(bx, by), button = .Left})
+		platform.window_advance_clock(&app.main.win, 16_666_667)
+		if !host.host_frame(&app.main) do return 1
+
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = base.vec2(bx, by), button = .Left})
+		platform.window_advance_clock(&app.main.win, 16_666_667)
+		if !host.host_frame(&app.main) do return 1
+
+		// Frame 3: focus line edit and inject text input + resize.
+		ex := app.edit_rect.x + 12.0
+		ey := app.edit_rect.y + app.edit_rect.height * 0.5
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Move, position = base.vec2(ex, ey)})
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(ex, ey), button = .Left})
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = base.vec2(ex, ey), button = .Left})
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = 'O'})
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = 'K'})
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Resize, width = 900, height = 560})
+		app.flags += {.Resized}
+
+		extra := frames - 3
+		if extra < 2 do extra = 2
+		for _ in 0 ..< extra {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+
+		if app.clicks != 1 || app.main.draw_list.count <= 0 || app.main.state.boxes_built <= 0 {
+			return 1
+		}
+		if app.main.win.width != 900 || app.main.win.height != 560 do return 1
+
+		out_buf: [256]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [5]format.Value{
+			format.value(3 + extra),
+			format.value(app.clicks),
+			format.value(app.main.state.boxes_built),
+			format.value(app.main.draw_list.count),
+			format.value(host.host_checksum(&app.main)),
+		}
+		if line, ok := format.format_arena(&out_arena, "smoke: {0} frames, clicks={1}, boxes={2}, cmds={3}, checksum=0x{4:016x}\n", fmt_args[:]); ok {
+			_ = os.write_standard_output(line)
+		}
+		return 0
+	}
+
+	platform.window_show(&app.main.win)
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		host.hosts_wait(hosts[:], 16)
+		_ = host.host_frame(&app.main)
+	}
+	return 0
+}
