@@ -6309,3 +6309,79 @@ f :: proc(p: rawptr, alloc_proc: mem.Allocator_Proc, found: bit_set[Mode]) {
 	testing.expectf(t, strings.contains(out, `proc(_v: int) -> Maybe(int)`), "Maybe cast mismatch:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_odin2fm_lc_0_LINES`), "hoisted local const comp lit mismatch:\n%s", out)
 }
+
+@(test)
+test_linux_integration_lowerings :: proc(t: ^testing.T) {
+	src := `package sample
+
+import "core:mem"
+import vmem "core:mem/virtual"
+import "core:strings"
+import "core:testing"
+import core_image "core:image"
+import "core:image/bmp"
+
+READ_BYTES :: 64 * mem.Kilobyte
+MAX_BYTES :: 16 * mem.Megabyte
+
+block_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+	if mode == .Free || mode == .Free_All { return nil, nil }
+	return vmem.arena_allocator_proc(data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+check_arena :: proc() -> (int, bool) {
+	block: vmem.Arena
+	_ = vmem.arena_init_static(&block, 4096)
+	tracker: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&tracker, mem.Allocator{block_proc, &block})
+	tracker.clear_on_free_all = false
+	ok := context.allocator.procedure == mem.tracking_allocator_proc
+	used := block.total_used
+	return used, ok
+}
+
+make_writer :: proc() {
+	b := strings.builder_make(context.temp_allocator)
+	w := strings.to_writer(&b)
+	_ = w
+}
+
+make_bmp :: proc(w, h: int, pixels: []u8) {
+	rgb := core_image.Image{width = w, height = h, channels = 3, depth = 8}
+	rgb.pixels = make([dynamic]u8, w * h * 3, context.temp_allocator)
+	file := make([dynamic]u8, context.temp_allocator)
+	if err := bmp.save_to_buffer(&file, &rgb, {}, context.temp_allocator); err != nil {
+		return
+	}
+}
+
+@(test)
+needs_assert :: proc(t: ^testing.T) {
+	testing.expect_assert_message(t, "must fail")
+	assert(false, "must fail")
+}
+`
+	imap, ok := import_map_build("")
+	testing.expect(t, ok)
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+	out, translated := translate_source(src, "sample.odin", &opts, &stats)
+	defer delete(out)
+	testing.expect(t, translated)
+	testing.expectf(t, strings.contains(out, `READ_BYTES :: 64 * 1024`), "mem.Kilobyte mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `MAX_BYTES :: 16 * (1024 * 1024)`), "mem.Megabyte mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `vmem.growing_arena_allocator((^vmem.Growing_Arena)(_d))`), "arena_allocator_proc mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `vmem.growing_arena_init(&block, 4096)`), "arena_init_static mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `clear_on_free_all:      bool`), "Tracking_Allocator clear_on_free_all mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `transmute(rawptr)_odin2fm_tracking_allocator_proc`), "tracking_allocator_proc mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `rawptr((block).current)`), "arena.total_used mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `io.Writer{procedure = proc`), "strings.to_writer mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `core_image.Image{width = w, height = h}`), "core_image.Image strip mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `rgb.pixels = mem.allocator_make_slice(context.temp_allocator, u8, w * h * 3)`), "image pixels make_slice mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `bmp.bmp_encode(&_arena, _src, _bpp)`), "bmp.save_to_buffer mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `err != .None`), "bmp.save_to_buffer err nil mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_odin2fm_pid := i64(intrinsics.syscall(uintptr(57)))`), "expect_assert_message mismatch:\n%s", out)
+}

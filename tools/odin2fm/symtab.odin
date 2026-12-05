@@ -1478,6 +1478,10 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				   target_dir == BUILTIN_IMAGE_BMP_PKG || target_dir == BUILTIN_IMAGE_JPEG_PKG {
 					return Type_Info{pkg_dir = BUILTIN_IMAGE_PKG, type_name = "Image", raw_type = raw}
 				}
+			case "Arena":
+				if target_dir == BUILTIN_VIRTUAL_PKG {
+					return Type_Info{pkg_dir = BUILTIN_VIRTUAL_PKG, type_name = "Arena", raw_type = raw}
+				}
 			case "Image_Error":
 				if target_dir == BUILTIN_IMAGE_PKG || target_dir == BUILTIN_IMAGE_PNG_PKG ||
 				   target_dir == BUILTIN_IMAGE_BMP_PKG || target_dir == BUILTIN_IMAGE_JPEG_PKG {
@@ -2188,6 +2192,11 @@ symtab_infer_expr :: proc(
 					case "arena_init_growing", "arena_init_static", "arena_init_buffer":
 						return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 					}
+				}
+				if (target_dir == BUILTIN_IMAGE_PKG || target_dir == BUILTIN_IMAGE_PNG_PKG ||
+				    target_dir == BUILTIN_IMAGE_BMP_PKG || target_dir == BUILTIN_IMAGE_JPEG_PKG) &&
+				   se.field.name == "save_to_buffer" {
+					return Type_Info{kind = .Enum, type_name = "image.Image_Error", raw_type = "image.Image_Error"}
 				}
 				if target_dir == BUILTIN_REFLECT_PKG {
 					switch se.field.name {
