@@ -5,6 +5,15 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.382.2] - 2026-12-05 22:42
+
+### Changed
+- **Trame branding in crash reports, diagnostics, About modal, and repository URLs.** Crash reports now use `trame-crash-report`, Settings Diagnostics and About display `Trame` and `Formula`, window/cache/DevTools/accessibility identifiers use `trame`, and GitHub links target `sachahjkl/trame`.
+
+### Fixed
+- **Toolbox Windows thumbnailer DLL builds.** `toolbox.build_thumbnailer` now builds Windows thumbnailer DLLs with Formula (`formula build --emit-obj --target windows` + `lld-link /DLL /EXPORT:DllGetClassObject /EXPORT:DllCanUnloadNow`) instead of invoking `odin`.
+- **Toolbox Windows resources and Debug builds.** `toolbox.program_build` now compiles the generated Windows `.rc` script into a `.res` file (via `rc` or `llvm-rc`) and links it into the executable, and passes `DEBUG=true` in Debug mode so DevTools and debug checks activate automatically.
+
 ## [0.382.1] - 2026-12-05 20:59
 
 ### Added
@@ -5678,6 +5687,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.382.2]: https://github.com/sachahjkl/trame/releases/tag/v0.382.2
 [0.382.1]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.382.1
 [0.382.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.382.0
 [0.381.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.381.0

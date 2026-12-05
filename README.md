@@ -4,7 +4,7 @@
 
 <p align="center"><b>A fast, native, immediate-mode GUI toolkit.</b></p>
 
-<p align="center"><a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.382.1-1d57ba" alt="version 0.382.1"></a>
+<p align="center"><a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.382.2-1d57ba" alt="version 0.382.2"></a>
 <a href="https://trame.froment.software/"><img src="https://img.shields.io/badge/site-trame.froment.software-56b6c2" alt="site"></a></p>
 
 A native GUI toolkit in [Formula](https://github.com/sachahjkl/formula). You describe the interface in code on every frame; it keeps the state between
