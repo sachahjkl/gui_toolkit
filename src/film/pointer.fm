@@ -1,9 +1,9 @@
 #module film
 
-#import "formula:math"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The pointer a film draws over each frame (the program draws none: a headless window has no system pointer): an arrow,
 // white with a dark outline and a soft shadow, a little smaller while a button is down, and a ring that spreads from

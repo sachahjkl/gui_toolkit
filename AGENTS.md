@@ -3,7 +3,7 @@
 A native, immediate-mode GUI toolkit in Formula: Win32 and Direct3D 12 on Windows, X11 or Wayland and Vulkan on
 Linux. The library's modules are in `src/` (a program passes `--collection trame=<toolkit>/src --collection vendor=<toolkit>/vendor`); the
 examples, tests, tools and docs are beside it. The examples and the tests import the modules as a program does
-(`#import "trame:ui"`, never `"../../src/ui"`); `run_tests` and `tk ci` pass them the collections. Twelve programs use it as their
+(`#import "trame:ui"`, never `"../../src/ui"`); `run_tests` and `trame ci` pass them the collections. Twelve programs use it as their
 `ext/gui_toolkit` submodule: papier, classeur, inspecteur, cliche, atelier, feuille, socle, plume, galerie, ardoise, Tower and Wren.
 
 Read first: [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) (a change, publishing a version),
@@ -17,19 +17,19 @@ of design changes its intent file in the same commit. Documentation for a progra
 
 ## Build and test
 
-Every step is a command of `tools/tk` (the head of `tools/tk/main.fm` lists them), on Windows and Linux. Build `tools/tk` once:
-`formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o && cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk && rm -f build/tk.o`
+Every step is a command of `tools/trame` (the head of `tools/trame/main.fm` lists them), on Windows and Linux. Build `tools/trame` once:
+`formula build --emit-obj --collection trame=src --collection vendor=vendor tools/trame -o build/trame.o && cc -no-pie build/trame.o -lm -ldl -lpthread -o build/trame && rm -f build/trame.o`
 (on Windows, pass `--target windows` and link with `lld-link`, or run `build.bat`).
 
-- `./build/tk build <example> [-debug]` builds an example. `build.bat` and `./build.sh` are its shortcuts.
-- `./build/tk ci` runs what the CI checks on this system: `formula check` of every module and every tool, the examples, and the tests.
-- Build `tools/run_tests` and run `./build/run_tests <name>` to run one test package. `./build/tk desktop_tests` runs the Linux backends on a
+- `./build/trame build <example> [-debug]` builds an example. `build.bat` and `./build.sh` are its shortcuts.
+- `./build/trame ci` runs what the CI checks on this system: `formula check` of every module and every tool, the examples, and the tests.
+- Build `tools/run_tests` and run `./build/run_tests <name>` to run one test package. `./build/trame desktop_tests` runs the Linux backends on a
   virtual desktop.
 - Linux: run `nix develop` first (`flake.nix`: the pinned Formula compiler, `clang`, `lld`, Rust, Mesa's lavapipe and the validation layer, the servers of the virtual desktops).
 
 ## Changelog
 
-- `CHANGELOG.md` follows Keep a Changelog and semantic versioning. Never edit it, nor `src/ui/version.fm`: `tk release`
+- `CHANGELOG.md` follows Keep a Changelog and semantic versioning. Never edit it, nor `src/ui/version.fm`: `trame release`
   writes them.
 - A change a user of the toolkit can see is one fragment in `changelog.d/` (its README says the format), in the same
   commit as the change. `./build/changelog -check` checks the fragments and the file.
@@ -66,10 +66,10 @@ Apply these to every task, before you write code:
 - A new global needs a class in `tools/globals_allowed.txt`. Names and protocols fold by ASCII (`ascii.lower`); a Unicode fold
   is listed in `tools/unicode_case_allowed.txt`. The tests `tests/globals` and `tests/unicode_case` check both.
 - A program's website shows, it does not explain: name, install line, screenshots, one-line cards ([docs/site.md](docs/site.md#less-text)).
-- Automation is a command of `tools/tk`, never a shell, batch, PowerShell, Python or Node script.
+- Automation is a command of `tools/trame`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.
 - Commits: author and committer `sachahjkl <sacha@sacha.house>`, no attribution trailer, no session link.
 - Work goes straight to `master`: commit, rebase on `origin/master`, push. The push's CI and Pages are the check. No
   branch for a change, no merge commit, no dispatched CI run. A newer push makes the older push's run useless: cancel
   it. Changes that come together go out in one push and one release.
-- `tk release` follows a push whose CI and Pages are green. Never release over a red run.
+- `trame release` follows a push whose CI and Pages are green. Never release over a red run.

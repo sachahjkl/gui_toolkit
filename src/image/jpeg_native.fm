@@ -1,11 +1,11 @@
-#module tk_image
+#module image
 
-#import "formula:memory"
+#import "std:memory"
 #import "base:target"
 
-// JPEG decoded by the toolkit's native library (native/jpeg, a part of gt_native): zune-jpeg for a picture at its size,
+// JPEG decoded by the toolkit's native library (native/jpeg, a part of trame_native): zune-jpeg for a picture at its size,
 // jpeg-decoder's scaled IDCT for 1/2, 1/4 or 1/8 of it. A program with -define:IMAGE_JPEG=true links
-// build/native/gt_native.lib (libgt_native.a elsewhere), built with the part jpeg (tools/tk build_native; a program's
+// build/native/trame_native.lib (libtrame_native.a elsewhere), built with the part jpeg (tools/trame build_native; a program's
 // toolbox.Feature.Jpeg does both). Without the define, nothing is linked and decode reads JPEG with the Odin core's
 // decoder, whole. src/md/features/image-decode.md, "Fast JPEG", has the measures.
 
@@ -14,15 +14,15 @@ IMAGE_JPEG :: #config(IMAGE_JPEG, false)
 // with IMAGE_WEBP_NATIVE_LINK.
 IMAGE_JPEG_NATIVE_LINK :: #config(IMAGE_JPEG_NATIVE_LINK, true)
 // The Rust library's path on Windows (webp.odin too). With Feature.Vt the toolbox names the program's copy without libghostty-vt's builtins
-// (toolbox.vt_dedup_flags: -define:GT_NATIVE_LIB=gt_vt_dedup:gt_native.lib); the original is never stripped in place.
-GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
+// (toolbox.vt_dedup_flags: -define:TRAME_NATIVE_LIB=trame_vt_dedup:trame_native.lib); the original is never stripped in place.
+TRAME_NATIVE_LIB :: #config(TRAME_NATIVE_LIB, "../../build/native/trame_native.lib")
 
 #if IMAGE_JPEG {
 	#if !IMAGE_JPEG_NATIVE_LINK {
 		#if target.OS == .Windows { gt_jpeg :: #foreign "system:kernel32.lib" } else { gt_jpeg :: #foreign "system:c" }
 	} else #if target.OS == .Windows {
 		gt_jpeg :: #foreign {
-			GT_NATIVE_LIB,
+			TRAME_NATIVE_LIB,
 			"system:ntdll.lib",
 			"system:userenv.lib",
 			"system:ws2_32.lib",
@@ -40,7 +40,7 @@ GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
 		}
 	} else {
 		gt_jpeg :: #foreign {
-			"../../build/native/libgt_native.a",
+			"../../build/native/libtrame_native.a",
 			"system:dl",
 			"system:pthread",
 			"system:m",

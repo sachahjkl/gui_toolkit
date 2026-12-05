@@ -1,7 +1,7 @@
 #module ui
 
-#import "formula:strings"
-#import "formula:os"
+#import "std:strings"
+#import "std:os"
 
 // The `index`-th box of the last build, laid out with some width, named `name` (its id's hash part; "": any) whose words
 // contain `text` (any case; "": any), from `within` down (nil: the root), in the tree's order. nil: none. What acts on an

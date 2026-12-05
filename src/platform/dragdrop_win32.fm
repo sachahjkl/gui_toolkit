@@ -11,11 +11,11 @@
 // app's own MIME types ("gui_toolkit drag entries", drag_custom_encode).
 
 #import "base:runtime"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private) POINTL :: struct { x, y: i32 }
 

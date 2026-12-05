@@ -1,7 +1,7 @@
 #module platform
 
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Invisible input shield for interactive toolkit overlays drawn above native child windows
 // (src/md/features/popup-over-native.md).

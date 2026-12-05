@@ -1,15 +1,15 @@
 // What is drawn in pixels of its own follows the scale: at 200 % as thick as twice 100 %.
 #module keyboard_test
 
-#import "formula:sync"
-#import "formula:testing"
+#import "std:sync"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file") SIZE :: [2]int{400, 200}
 @(private = "file") lock: sync.Mutex

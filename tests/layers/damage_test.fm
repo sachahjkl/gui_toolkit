@@ -2,12 +2,12 @@
 // shows there is what a whole frame would show. Both backends (Linux: Vulkan).
 #module layers_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file") WHITE :: [4]f32{1, 1, 1, 1}
 @(private = "file") RED :: draw.Color{1, 0, 0, 1}

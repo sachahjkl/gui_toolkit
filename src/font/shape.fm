@@ -1,12 +1,12 @@
 #module font
 
 #import "base:runtime"
-#import "formula:slice"
-#import "formula:sync"
-#import "formula:unicode"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:slice"
+#import "std:sync"
+#import "std:text/unicode"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Shaping: UTF-8 text to positioned glyphs.
 //

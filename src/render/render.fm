@@ -9,16 +9,16 @@
 // `when HAS_D3D12` / in the Windows-only files and is never built elsewhere.
 #module render
 
-#import "formula:math"
-#import "formula:slice"
+#import "std:math"
+#import "std:slice"
 #import "base:runtime"
-#import "formula:sync"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
+#import "std:sync"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
 #import "vendor:directx/dxgi"
 #import "../platform"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // LOW_LATENCY (default on): at most one frame in flight + a waitable swap chain. The app waits for the GPU *before*
 // reading input, so what is drawn is based on the freshest mouse position. With DXGI's default (3 frames queued) a

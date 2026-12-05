@@ -6,15 +6,15 @@
 //   odin test tests/h264 -collection:trame=src -o:speed -define:H264_BENCH=true -define:ODIN_TEST_NAMES=convert_bench
 #module h264_test
 
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 h264 :: #import "trame:h264"
 testkit :: #import "trame:testkit"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") H264_BENCH :: #config(H264_BENCH, false)
 

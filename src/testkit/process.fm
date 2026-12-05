@@ -1,4 +1,4 @@
-#module tk_testkit
+#module testkit
 
 // What the system says of the running process's memory and handles (process_<os>.odin), for endurance and leak tests that
 // watch what a tracker cannot see (native libraries, arenas, GPU). Zero for a field the system cannot report.

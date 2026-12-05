@@ -21,11 +21,11 @@
 // protocol lets a client move the pointer of the seat: only the RemoteDesktop portal (libei), which asks the person each
 // session. Elsewhere: false. 0 notches sends nothing: the answer says whether the wheel can be turned there.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:utf8"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../ascii"
-#import "formula:os"
+#import "std:os"
 
 // A combination: a key and its modifiers. `super` is the logo key (Windows: the Windows key).
 Hotkey :: struct {

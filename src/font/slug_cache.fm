@@ -1,11 +1,11 @@
 #module font
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:sync"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The Slug glyph store: per (face, glyph) the curve and band texels of slug_build, kept in pages that mirror the two GPU
 // textures (curves RGBA16F, bands RG16UI, both SLUG_TEXTURE_WIDTH wide; page k is row k of each). A glyph's data lies

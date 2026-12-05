@@ -1,6 +1,6 @@
 # pty: a child on a pseudo-terminal
 
-`import pty "trame:pty"` (or the relative path of the submodule). The package is named `tk_pty`. Linux and Windows;
+`#import "trame:pty"` (or the relative path of the submodule). Linux and Windows;
 elsewhere `start` answers `io.Error.Unsupported`. The design is in
 [src/md/features/local-terminal.md](../src/md/features/local-terminal.md).
 
@@ -9,7 +9,7 @@ knows the terminal's size. A pipe gives none of this: a compiler and a shell the
 process tree (`process.tree_start_terminal`, [process.md](process.md)): it ends with `stop`, with its own end (what it
 left running is killed), and with the program however the program ends.
 
-```odin
+```formula
 p, err := pty.start({command = {"bash", "-l"}, dir = folder, env = env, cols = 100, rows = 30})   // on a worker
 // the reader's own thread:
 buf: [4096]u8

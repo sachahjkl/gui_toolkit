@@ -1,20 +1,20 @@
-#module tk_update
+#module update
 
-fmt :: #import "formula:format"
-#import "formula:net"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "../fsx"
 signing :: #import "../signing"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
-#import "formula:socket"
-#import "formula:linux"
+#import "std:net/socket"
+#import "std:sys/linux"
 
 // A release served on the loopback: its files by name, 404 for the others. Stopped by a last connection of its own.
 @(private = "file")

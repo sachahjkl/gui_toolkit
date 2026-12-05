@@ -1,10 +1,10 @@
-#module tk_setup
+#module setup
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 cli :: #import "../cli"
 #import "base:target"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 // What the facts of an install make of it.
 @(test)

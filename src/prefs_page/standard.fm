@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // The preferences every program of the toolkit has, declared once here: what changes the look, the text, the scrolling,
 // the hand's feel, the timings, the rendering, the updates and the program on the desktop. Each is a setting of the
@@ -16,13 +16,13 @@
 //	ui.theme_show(&theme, themes, prefs_page.appearance_choice(a), &shown, space)
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:log"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:math"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
 config :: #import "../config"
 #import "../font"
 i18n :: #import "../i18n"
@@ -30,9 +30,9 @@ i18n :: #import "../i18n"
 #import "../render"
 shortcuts :: #import "../shortcuts"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Standard_Set :: enum u8 {
 	Appearance,   // appearance.*: theme, mode, finish, glow, text size, zoom, density, rounding, corners, animations; window.*

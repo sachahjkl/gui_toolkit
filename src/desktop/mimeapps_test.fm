@@ -1,6 +1,6 @@
-#module tk_desktop
+#module desktop
 
-#import "formula:testing"
+#import "std:testing"
 
 // The default of one type in a mimeapps.list: put first, the former ones kept after it, taken out again to give the
 // former default back; every other line kept.

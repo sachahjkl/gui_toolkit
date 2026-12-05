@@ -20,7 +20,7 @@
 // shadows blurred and offset, none of it rings of the face. A relief of rings (a theme's bevel) is drawn by its data in
 // each primitive instead (relief_ringed).
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 
 // How far the machined drawing of a box reaches outside it, in logical pixels.

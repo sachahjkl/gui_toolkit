@@ -5,18 +5,18 @@
 // entry's Update signal on it, and an offscreen window (no display) that asked for its taskbar calls to go out as that
 // signal (taskbar_offscreen_entry).
 
-libc :: #import "formula:posix"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:posix"
-#import "formula:testing"
-time :: #import "formula:temporal"
+libc :: #import "std:sys/posix"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sys/posix"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:dbus"
 #import "trame:platform"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file") WAIT :: 3 * time.Second
 @(private = "file") APP_ID :: "gt-taskbar-test"

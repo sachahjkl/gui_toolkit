@@ -1,13 +1,13 @@
 name: Release
 
-# The programs and native library of a release: when `tk release` publishes a GitHub release, the examples meant to be shown
-# (tools/tk/demos.fm) are built for Windows x64 from its tag and attached to it, one zip each (tk demos), with
-# gt-skills.zip, the agent skills with that tag's references (tools/tk/skills.fm);
-# gt-file-picker for Windows and Linux (tk file_picker_package: gt-file-picker-windows-x64.zip,
-# gt-file-picker-linux-x64.tar.gz); and prebuilt gt_native static libraries with their canonical source STAMP and SHA-256
-# (gt-native-windows-x64.zip, gt-native-linux-x64.tar.gz compiled in debian:bookworm for glibc 2.36 compatibility), and
-# libghostty-vt beside them with its VT_STAMP (tk vt_package: gt-vt-windows-x64.zip, gt-vt-linux-x64.tar.gz; Zig and
-# Ghostty pinned in tools/tk/native_vt.fm, Zig's own glibc headers on Linux).
+# The programs and native library of a release: when `trame release` publishes a GitHub release, the examples meant to be shown
+# (tools/trame/demos.fm) are built for Windows x64 from its tag and attached to it, one zip each (trame demos), with
+# trame-skills.zip, the agent skills with that tag's references (tools/trame/skills.fm);
+# trame-file-picker for Windows and Linux (trame file_picker_package: trame-file-picker-windows-x64.zip,
+# trame-file-picker-linux-x64.tar.gz); and prebuilt trame_native static libraries with their canonical source STAMP and SHA-256
+# (trame-native-windows-x64.zip, trame-native-linux-x64.tar.gz compiled in debian:bookworm for glibc 2.36 compatibility), and
+# libghostty-vt beside them with its VT_STAMP (trame vt_package: trame-vt-windows-x64.zip, trame-vt-linux-x64.tar.gz; Zig and
+# Ghostty pinned in tools/trame/native_vt.fm, Zig's own glibc headers on Linux).
 # A manual run with a tag attaches them to a release that is already out (one published before this workflow, or a failed run).
 on:
   release:
@@ -35,24 +35,24 @@ jobs:
       - uses: ./.github/actions/setup-formula
 
       # (the demos need no native library nor shader step on Windows: DirectWrite and Direct3D 12, the DXIL is in the sources;
-      # tk fetches the Agility SDK the programs embed)
-      - name: The demos (tk demos)
+      # trame fetches the Agility SDK the programs embed)
+      - name: The demos (trame demos)
         shell: pwsh
         timeout-minutes: 12
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/tk -o build/tk.obj
+          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/trame -o build/trame.obj
           if ($LASTEXITCODE) { exit 1 }
-          lld-link build/tk.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/tk.exe
+          lld-link build/trame.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/trame.exe
           if ($LASTEXITCODE) { exit 1 }
-          Remove-Item -Force -ErrorAction SilentlyContinue build/tk.obj
-          ./build/tk.exe demos -out:build/demos
+          Remove-Item -Force -ErrorAction SilentlyContinue build/trame.obj
+          ./build/trame.exe demos -out:build/demos
           if ($LASTEXITCODE) { exit 1 }
 
-      - name: gt-file-picker (tk file_picker_package)
+      - name: trame-file-picker (trame file_picker_package)
         shell: pwsh
         timeout-minutes: 5
-        run: ./build/tk.exe file_picker_package -out:build/demos
+        run: ./build/trame.exe file_picker_package -out:build/demos
 
       - name: Attach them to the release
         shell: pwsh
@@ -63,7 +63,7 @@ jobs:
         run: gh release upload $env:TAG (Get-ChildItem build/demos/*.zip).FullName --clobber
 
   native-windows:
-    name: gt_native (Windows x64)
+    name: trame_native (Windows x64)
     runs-on: windows-2025
     timeout-minutes: 50
     steps:
@@ -73,26 +73,26 @@ jobs:
 
       - uses: ./.github/actions/setup-formula
 
-      - name: Build and package gt-native-windows-x64.zip (full release profile)
+      - name: Build and package trame-native-windows-x64.zip (full release profile)
         shell: pwsh
         timeout-minutes: 30
         env:
-          GT_NATIVE_BUILD_LOCAL: "1"
+          TRAME_NATIVE_BUILD_LOCAL: "1"
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/tk -o build/tk.obj
+          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/trame -o build/trame.obj
           if ($LASTEXITCODE) { exit 1 }
-          lld-link build/tk.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/tk.exe
+          lld-link build/trame.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/trame.exe
           if ($LASTEXITCODE) { exit 1 }
-          Remove-Item -Force -ErrorAction SilentlyContinue build/tk.obj
-          ./build/tk.exe native_package -out:build/release
+          Remove-Item -Force -ErrorAction SilentlyContinue build/trame.obj
+          ./build/trame.exe native_package -out:build/release
           if ($LASTEXITCODE) { exit 1 }
 
-      - name: Build and package gt-vt-windows-x64.zip (libghostty-vt, Zig)
+      - name: Build and package trame-vt-windows-x64.zip (libghostty-vt, Zig)
         shell: pwsh
         timeout-minutes: 15
         run: |
-          ./build/tk.exe vt_package -out:build/release
+          ./build/trame.exe vt_package -out:build/release
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Attach to release
@@ -101,10 +101,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload $env:TAG build/release/gt-native-windows-x64.zip build/release/gt-native-windows-x64.zip.sha256 build/release/gt-vt-windows-x64.zip build/release/gt-vt-windows-x64.zip.sha256 --clobber
+        run: gh release upload $env:TAG build/release/trame-native-windows-x64.zip build/release/trame-native-windows-x64.zip.sha256 build/release/trame-vt-windows-x64.zip build/release/trame-vt-windows-x64.zip.sha256 --clobber
 
   native-linux:
-    name: gt_native (Linux x64, glibc 2.36)
+    name: trame_native (Linux x64, glibc 2.36)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -118,35 +118,35 @@ jobs:
           server-url: https://cache.froment.software
 
       # Build inside debian:bookworm (glibc 2.36) so the static archive links on Ubuntu 22.04+, Debian 12+, NixOS, Arch, and Fedora.
-      - name: Build libgt_native.a in debian:bookworm (glibc 2.36, full release profile)
+      - name: Build libtrame_native.a in debian:bookworm (glibc 2.36, full release profile)
         timeout-minutes: 20
         run: |
           mkdir -p build/native
-          docker run --rm -v "$PWD:/work" -w /work -e GT_NATIVE_BUILD_LOCAL=1 debian:bookworm bash -euo pipefail -c '
+          docker run --rm -v "$PWD:/work" -w /work -e TRAME_NATIVE_BUILD_LOCAL=1 debian:bookworm bash -euo pipefail -c '
             apt-get update -qq
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates build-essential
             curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
             export PATH="$HOME/.cargo/bin:$PATH"
             cargo build --release --locked --lib \
-              --manifest-path native/gt/Cargo.toml \
+              --manifest-path native/trame/Cargo.toml \
               --target-dir build/native/target \
               --no-default-features \
               --features text,mermaid,webp,pdf,filesearch,jpeg
-            cp build/native/target/release/libgt_native.a build/native/libgt_native.a
+            cp build/native/target/release/libtrame_native.a build/native/libtrame_native.a
           '
 
       # (libghostty-vt: Zig targets x86_64-linux-gnu with its own glibc headers, so it is built here, not in debian:bookworm)
-      - name: Package gt-native-linux-x64.tar.gz, build and package gt-vt-linux-x64.tar.gz, and their .sha256
+      - name: Package trame-native-linux-x64.tar.gz, build and package trame-vt-linux-x64.tar.gz, and their .sha256
         timeout-minutes: 15
         run: |
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o
-            cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
-            rm -f build/tk.o
-            ./build/tk native_package -pack-only -out:build/release
-            ./build/tk vt_package -out:build/release
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/trame -o build/trame.o
+            cc -no-pie build/trame.o -lm -ldl -lpthread -o build/trame
+            rm -f build/trame.o
+            ./build/trame native_package -pack-only -out:build/release
+            ./build/trame vt_package -out:build/release
           '
 
       - name: Attach to release
@@ -154,10 +154,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" build/release/gt-native-linux-x64.tar.gz build/release/gt-native-linux-x64.tar.gz.sha256 build/release/gt-vt-linux-x64.tar.gz build/release/gt-vt-linux-x64.tar.gz.sha256 --clobber
+        run: gh release upload "$TAG" build/release/trame-native-linux-x64.tar.gz build/release/trame-native-linux-x64.tar.gz.sha256 build/release/trame-vt-linux-x64.tar.gz build/release/trame-vt-linux-x64.tar.gz.sha256 --clobber
 
   file-picker-linux:
-    name: gt-file-picker (Linux x64)
+    name: trame-file-picker (Linux x64)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -171,16 +171,16 @@ jobs:
           server-url: https://cache.froment.software
 
       # (in the flake's shell, as the CI's Linux job: the pinned Formula compiler, prebuilt native library from cache.froment.software, patchelf)
-      - name: gt-file-picker (tk file_picker_package)
+      - name: trame-file-picker (trame file_picker_package)
         run: |
-          export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
+          export TRAME_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o
-            cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
-            rm -f build/tk.o
-            ./build/tk file_picker_package -out:build/release
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/trame -o build/trame.o
+            cc -no-pie build/trame.o -lm -ldl -lpthread -o build/trame
+            rm -f build/trame.o
+            ./build/trame file_picker_package -out:build/release
           '
 
       - name: Attach it to the release
@@ -188,4 +188,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" build/release/gt-file-picker-linux-x64.tar.gz --clobber
+        run: gh release upload "$TAG" build/release/trame-file-picker-linux-x64.tar.gz --clobber

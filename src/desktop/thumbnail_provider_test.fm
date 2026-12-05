@@ -1,9 +1,9 @@
-#module tk_desktop
+#module desktop
 
 // The Thumbnails part's rules that touch no disk, on every system.
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 #import "base:target"
 
 @(private = "file") PDF_TYPE := [2]Document_Type{{".pdf", "application/pdf", "PDF Document"}, {".fdf", "application/vnd.fdf", ""}}

@@ -1,6 +1,6 @@
 # The toolkit's Mermaid diagrams (src/mermaid): merman turns a diagram's text into SVG (Mermaid's parser, layouts and SVG in
 # Rust, no browser, no JavaScript), which the svg package draws with the toolkit's paths and fonts. Linked statically into applications
-# that draw diagrams (tools/tk build_mermaid -> build/mermaid/gt_mermaid.lib), or built into an application's own Rust library
+# that draw diagrams (tools/trame build_mermaid -> build/mermaid/gt_mermaid.lib), or built into an application's own Rust library
 # (MERMAID_NATIVE_LINK=false, as for gt_text). Versions are pinned exactly here and by Cargo.lock (SHA-256 of every crate); the
 # build runs with --locked.
 [package]

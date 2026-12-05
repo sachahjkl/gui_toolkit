@@ -1,7 +1,7 @@
 #module ui
 
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // What a part of an interface keeps when it moves to another place, in its State or in another one (a view that goes
 // from a dialog to a window of its own): the scroll of its boxes and the focus. The two places wrap it differently, so

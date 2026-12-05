@@ -6,7 +6,7 @@ program's logo raised. It tilts towards the pointer and turns over. It is the sa
 Licence page shows it for a registered licence ([prefs_page.md](prefs_page.md#the-licence)). The design and its decisions
 are in [src/md/features/licence-card.md](../src/md/features/licence-card.md).
 
-```odin
+```formula
 ui.licence_card("licence", {
 	product = "Inspecteur", edition = "Personal licence", name = lic.name, email = lic.email,
 	date = lic.date, order = lic.order, logo = LOGO_PNG, back_line = "INSPECTEUR · FROMENT SOFTWARE",
@@ -66,13 +66,13 @@ tilt moves with the pointer's own events.
   is the theme's.
 
 The shader runs from its blobs `src/ui/shaders/licence_card.spv` (Vulkan) and `licence_card.dxil` (Direct3D 12) and their
-hash `licence_card.sha256`, which `odin run tools/shaders -- app licence_card src/ui/licence_card.bento src/ui/shaders` writes
+hash `licence_card.sha256`, which `./build/shaders_tool app licence_card src/ui/licence_card.bento src/ui/shaders` writes
 after the Bento changes (or `rect.bento` does): see [shaders.md](shaders.md). A stale blob is refused, and the card is drawn
 flat.
 
 ## For a test or a tool
 
-```odin
+```formula
 ui.licence_card_look(state, "licence")   // found, settled, shaded, plain_text, turned, back, rx, ry, sweeping, moving
 ui.set_licence_card_flat(state, true)     // every card of the State drawn flat
 ui.licence_card_seal_module(x, y)         // whether module (x, y) of the back's code is dark (LICENCE_CARD_SEAL_MODULES a side)

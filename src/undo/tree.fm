@@ -1,12 +1,12 @@
 // Branching undo tree: every edit commits a child node without discarding prior redo futures.
 // Normal Undo/Redo follows each node's `active_child` so linear history feels identical to `Stack($T)`,
 // while every alternate branch stays reachable by `tree_jump` and inspectable via `tree_place`.
-#module tk_undo
+#module undo
 
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
 
 NO_NODE :: i32(-1)
 

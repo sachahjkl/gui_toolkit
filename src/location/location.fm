@@ -20,12 +20,12 @@
 // classeur's own places (trash:///) are its: it reads them before it asks this package.
 #module location
 
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:text/strconv"
+#import "std:strings"
 ascii :: #import "../ascii"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Location_Kind :: enum u8 {
 	Path,      // a path of the file system, or a file's URI

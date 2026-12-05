@@ -20,19 +20,19 @@
 // (html_format_wrap / html_format_fragment, dragdrop.odin).
 
 #import "base:runtime"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
-#import "formula:image"
-bmp :: #import "formula:image"
-jpeg :: #import "formula:image"
-utf16 :: #import "formula:unicode"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:media/image"
+bmp :: #import "std:media/image"
+jpeg :: #import "std:media/image"
+utf16 :: #import "std:text/unicode"
 #import "../ascii"
 png :: #import "../png"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") DIB_CORE_HEADER_BYTES :: 12     // BITMAPCOREHEADER
 @(private = "file") DIB_INFO_HEADER_BYTES :: 40     // BITMAPINFOHEADER
@@ -512,7 +512,7 @@ clipboard_formats_from_mimes :: proc(mimes: []string) -> (out: Clipboard_Formats
 }
 
 // The image types another program's offer is read in, best first: PNG keeps alpha; some tools offer JPEG or BMP alone.
-// (image/webp is not read: Odin's core:image has no WebP decoder.)
+// (image/webp is not read: Formula's std:media/image has no WebP decoder.)
 @(private) CLIPBOARD_IMAGE_MIMES :: [4]string{"image/png", "image/jpeg", "image/bmp", "image/x-bmp"}
 // The file-list types, best first: the standard list, then GNOME Files' (a "copy" or "cut" line, then the URIs). KDE's
 // application/x-kde-cutselection is only a flag beside a text/uri-list.

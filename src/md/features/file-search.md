@@ -20,8 +20,8 @@ Written ourselves, the same would be months for less: the rule is an established
 
 - **A crate in the toolkit's native library, not fff's C library.** `native/filesearch` depends on the `fff-search` crate
   and gives the C ABI the Odin package calls, as `native/pdf` does for hayro; it is the `filesearch` feature of
-  `gt_native`. fff's own `libfff_c` would be a second static library with a second copy of Rust's standard library
-  (the reason `gt_native` is one library). fff's `zlob` feature (it needs Zig) is left off: a toolchain more for a few
+  `trame_native`. fff's own `libfff_c` would be a second static library with a second copy of Rust's standard library
+  (the reason `trame_native` is one library). fff's `zlob` feature (it needs Zig) is left off: a toolchain more for a few
   percent.
 - **One API, a backend per system** (the toolkit's rule: no common ground that is slow on every system):
   - **Linux**: fff, its watcher on inotify. The trees are the home folder and the folders a program opens, not `/`:
@@ -82,7 +82,7 @@ Conclusion: Linux's inotify bound has 3.6× headroom even on unfiltered `$HOME` 
 
 - **An index of our own** (a walk, a trie, a watcher): what fff does, done again worse.
 - **The lowest common ground** (a plain recursive walk on every system, searched each time): slow everywhere.
-- **`libfff_c` as it ships**: a second copy of Rust's standard library beside `gt_native`.
+- **`libfff_c` as it ships**: a second copy of Rust's standard library beside `trame_native`.
 - **A whole-disk index on Linux**: no master file table to read; a scan of `/` and a watch on every folder do not
   hold on a desktop.
 - **A frecency per program**: the launcher would not know what classeur opened.

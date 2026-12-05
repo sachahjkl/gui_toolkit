@@ -4,12 +4,12 @@
 // the chosen one is in the middle; the wheel moves the row and it stays there; another chosen cell brings the view back
 // to it; a count that shrinks clamps the view.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") ROW_WIDTH :: 600
 @(private = "file") ROW_CELL :: 50

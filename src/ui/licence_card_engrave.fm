@@ -1,11 +1,11 @@
 #module ui
 
 #import "base:runtime"
-#import "formula:math"
+#import "std:math"
 #import "../font"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The text of the licence card, RAISED: instead of plain text over the foil, the product, the edition, the name, the e-mail, the
 // date and the order stand out of the metal like the embossed lettering of a bank card. Their glyphs' outlines are taken on the

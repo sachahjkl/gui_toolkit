@@ -9,15 +9,15 @@
 // the open folders of before.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
 #import "../fsx"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // A search stops after this many entries looked at, or this many found: a disk's root is not walked whole.
 FILE_TREE_FIND_MAX_VISITS :: 200_000

@@ -1,4 +1,4 @@
-#module tk_image
+#module image
 
 // The part of `img` in the rectangle (cut to the picture). Empty when nothing of it is inside.
 crop :: proc(img: Image, x, y, w, h: int, allocator: Allocator = context.allocator) -> Image #no_bounds_check {

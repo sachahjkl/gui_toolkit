@@ -16,9 +16,9 @@
 // timestamps (Stream_Pacer), the two buffers frames are made in (Frame_Ring), the cut of a region (crop_into).
 
 #import "base:runtime"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
 
 // A whole output.
 Stream_Output :: struct { id: u64 }

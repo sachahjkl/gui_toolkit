@@ -1,11 +1,11 @@
 #module ui
 
 #import "base:runtime"
-#import "formula:math"
+#import "std:math"
 #import "../font"
 turn :: #import "../turn"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // The certification seal of the licence card, in relief: a medal of 88 units that the shader (licence_card.bento, seal_shade)
 // lights with the card's own lights. Both of its textures are LICENCE_SEAL_TEX x LICENCE_SEAL_TEX texels (4 to a unit):

@@ -4,11 +4,11 @@
 //   odin test tests/capture -collection:trame=src -vet
 #module capture_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:capture"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 overlap :: proc(a, b: capture.Rect) -> bool {

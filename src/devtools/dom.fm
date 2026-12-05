@@ -1,17 +1,17 @@
 #module devtools
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
 tk_json :: #import "../json"
 #import "../platform"
 #import "../render"
 #import "../ui"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The box tree as a DOM, for Chrome's DevTools: the Elements panel shows the boxes (a tag from what the box does, its name as
 // its id, its text as a text node), Layout and Computed their rects and what they are drawn with, the Accessibility tab what

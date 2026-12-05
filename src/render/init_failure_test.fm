@@ -1,9 +1,9 @@
 #module render
 
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:testing"
+#import "std:memory"
+#import "std:os"
 
 // Why an init failed, as data: no device, no window (no-graphics.md). tests/no_graphics runs the real failure.
 

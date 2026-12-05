@@ -1,10 +1,10 @@
 #+build linux
 #module gt_file_picker
 
-#import "formula:strings"
+#import "std:strings"
 req :: #import "trame:file_request"
 #import "trame:process"
-#import "formula:os"
+#import "std:os"
 
 // The XDG portal's FileChooser backend: each call is answered by this same program, run again with --json.
 portal_serve :: proc() -> int {
@@ -12,7 +12,7 @@ portal_serve :: proc() -> int {
 	// (/proc/self/exe: this executable, wherever it was started from)
 	child := []string{"/proc/self/exe", "--json"}
 	if why := req.portal_open(&s, child); why != "" {
-		process.console_error((strings.concatenate(context.temp_allocator, []string{"gt-file-picker: ", why, "\n"}) or_else ""))
+		process.console_error((strings.concatenate(context.temp_allocator, []string{"trame-file-picker: ", why, "\n"}) or_else ""))
 		return req.EXIT_ERROR
 	}
 	defer req.portal_close(&s)

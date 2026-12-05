@@ -2,15 +2,15 @@
 #module render
 
 @(require) #import "base:runtime"
-@(require) hash :: #import "formula:crypto"
-@(require) hex :: #import "formula:encoding"
-@(require) #import "formula:os"
-@(require) filepath :: #import "formula:path"
-#import "formula:testing"
+@(require) hash :: #import "std:crypto"
+@(require) hex :: #import "std:encoding/base"
+@(require) #import "std:os"
+@(require) filepath :: #import "std:path"
+#import "std:testing"
 @(require) flate :: #import "../flate"
-#import "formula:memory"
-#import "formula:strings"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:strings"
+fmt :: #import "std:format"
 
 // The device of a test comes from the Agility SDK the test program embeds compressed, through its device factory on the user's
 // cache folder (the program has no D3D12Core.dll beside it), and runs shader model 6.9 (WARP 1.0.22 beside the test programs).

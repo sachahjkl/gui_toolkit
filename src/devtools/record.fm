@@ -1,15 +1,15 @@
 #module devtools
 
 #import "base:runtime"
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:strings"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:strings"
 tk_json :: #import "../json"
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The recorder: what a person does in the window, as a script of tk cdp to run again (Toolkit.startRecording,
 // Toolkit.stopRecording). A click is written by what it clicked (its name, its text), not by where it was, so the script

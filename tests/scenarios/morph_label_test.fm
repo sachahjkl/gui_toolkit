@@ -3,12 +3,12 @@
 // A label whose text changes (ui.morph_label): its width is the new text's at once, what stays the same stays still,
 // the rest flips and settles on the new text within MORPH_MS; with the animations off, the new text at once.
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file")
 Morph_Run :: struct { text: string }

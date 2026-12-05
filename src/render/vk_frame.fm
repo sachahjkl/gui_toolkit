@@ -1,13 +1,13 @@
 #module render
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+time :: #import "std:temporal"
 vk :: #import "vendor:vulkan"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Vulkan backend: frames. See vk_core.odin for the overview.
 

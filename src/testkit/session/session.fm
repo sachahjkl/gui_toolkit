@@ -25,18 +25,18 @@
 // An action that fails ends the test there, with where it was called from and what it left (build/session/<test>/failure.png
 // and the tree of boxes): a test checks no return. Checks are testing.expect*.
 //
-// One test at a time in a process (-define:ODIN_TEST_THREADS=1): the ui package's current state is the process's. Several sessions in a
+// One test at a time in a process (-define:#config(TEST, false)_THREADS=1): the ui package's current state is the process's. Several sessions in a
 // test are several windows on one virtual screen.
-#module tk_session
+#module session
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "../../draw"
 #import "../../font"
 #import "../../platform"
@@ -44,8 +44,8 @@ time :: #import "formula:temporal"
 #import "../../ui"
 base :: #import "../../base"
 crashsite :: #import "../crashsite"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // What a test may take in all before the runner stops it (a barrier's bound comes first).
 TEST_LIMIT :: 5 * time.Minute
@@ -147,7 +147,7 @@ Own :: struct {
 
 // The session a frame runs for (the clipboard callbacks of Build_Params take no argument). A test's only: one test at a time.
 @(private) current: ^Session
-// The thread of the test running, while one runs: a second thread at once means the runner was not told -define:ODIN_TEST_THREADS=1.
+// The thread of the test running, while one runs: a second thread at once means the runner was not told -define:#config(TEST, false)_THREADS=1.
 @(private) owner_thread: int    // (atomic)
 @(private) live_sessions: int   // (atomic)
 
@@ -213,7 +213,7 @@ attach :: proc(t: ^testing.T, app: Application, loc := #caller_location) -> ^Ses
 session_new :: proc(t: ^testing.T, loc: Source_Place) -> ^Session {
 	testing.set_fail_timeout(t, TEST_LIMIT, loc)
 	me := sync.current_thread_id()
-	if sync.atomic_add(&live_sessions, 1) > 0 && sync.atomic_load(&owner_thread) != me { stop_test(t, "two tests at once: run this package with -define:ODIN_TEST_THREADS=1", loc) }
+	if sync.atomic_add(&live_sessions, 1) > 0 && sync.atomic_load(&owner_thread) != me { stop_test(t, "two tests at once: run this package with -define:#config(TEST, false)_THREADS=1", loc) }
 	sync.atomic_store(&owner_thread, me)
 	s := memory.allocator_new(context.allocator, Session)
 	s.t = t

@@ -3,12 +3,12 @@
 // Contrast (ui.contrast, ui.readable): WCAG's ratio, and a colour moved along its OKLCH lightness only as far as it must to read on a
 // ground: lighter on a dark one, darker on a light one, its hue kept; at the end, black or white.
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:ui"
 #import "trame:testkit/unwatched"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 contrast_is_wcags :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {

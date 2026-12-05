@@ -3,12 +3,12 @@
 // The verbs of a scroll box's view (ui/scroll_anim.odin): how far it goes, what comes into view, a jump, content moving
 // under the view.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") VIEW_H :: 200
 @(private = "file") ROW_H :: 30

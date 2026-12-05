@@ -1,11 +1,11 @@
 #+build linux, windows
-#module tk_instance
+#module instance
 
-fmt :: #import "formula:format"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:os"
 
 @(private = "file")
 Got :: struct {

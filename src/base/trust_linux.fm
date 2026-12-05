@@ -1,7 +1,7 @@
 #+build linux
 #module gt_base
 
-#import "formula:linux"
+#import "std:sys/linux"
 
 // Root (its effective id): the one account whose rights the user's files must never get. (A process that cannot say
 // is not one: geteuid cannot fail.)

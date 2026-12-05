@@ -3,15 +3,15 @@
 // Tests for the SIMD vector fast path of ui.fuzzy_score (200k deterministic fuzz test against the scalar reference)
 // and ui.Frecency (src/md/features/fuzzy-frecency.md).
 
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:testing"
-#import "formula:unicode"
-#import "formula:utf8"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:testing"
+#import "std:text/unicode"
+#import "std:text/utf8"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Independent scalar reference oracle for ui.fuzzy_score (exact same weights and algorithm).
 @(private = "file")

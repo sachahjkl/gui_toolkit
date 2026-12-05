@@ -1,9 +1,9 @@
-#module tk_config
+#module config
 
 // The value kinds: what each reads, refuses and shows (value_kind.odin).
 
-#import "formula:testing"
-fmt :: #import "formula:format"
+#import "std:testing"
+fmt :: #import "std:format"
 
 @(private = "file")
 VALUE_DEFS := [13]Def{

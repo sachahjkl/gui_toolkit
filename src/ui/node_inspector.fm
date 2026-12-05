@@ -15,15 +15,15 @@
 //		flowgraph.param_set(node, res.changed, res.value)
 //	}
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 flowgraph :: #import "../flowgraph"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // What the inspector keeps between frames. Its fields are made for one node: another node (or `node` set to 0, after the
 // program changed the parameters itself: an undo) makes them again.

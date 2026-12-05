@@ -1,13 +1,13 @@
 #module font
 
-#import "formula:utf8"
-#import "formula:memory"
-#import "formula:os"
+#import "std:text/utf8"
+#import "std:memory"
+#import "std:os"
 
 // Grapheme clusters (extended grapheme clusters of UAX #29): what a reader calls one character. An emoji family
 // (man ZWJ woman ZWJ girl), a flag (two regional indicators), a letter with its combining marks, a Hangul syllable or an
 // Indic conjunct is one cluster of several code points. A caret, the arrow keys, Backspace and Delete, and a click work
-// on these, never inside one. The rules (and their data) are `core:unicode/utf8`'s; these procedures give them the shape
+// on these, never inside one. The rules (and their data) are `std:unicode/utf8`'s; these procedures give them the shape
 // an editor needs: a boundary after or before any byte index, without segmenting the whole text first.
 //
 // Every index is a byte index into `s`, and an index that is inside a code point or a cluster is allowed (the answer is

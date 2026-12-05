@@ -1,9 +1,9 @@
 #+build windows
 #module file_browser_test
 
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:os"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:os"
 
 // The priorities of this process's threads named `name` (their description), and true: a thread can starve at a low
 // priority on this system.

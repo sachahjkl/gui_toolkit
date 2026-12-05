@@ -1,7 +1,7 @@
-#module tk_setup
+#module setup
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 
 // What a start does with an earlier install, for each scope and system (src/md/features/identity-change.md): a person's
 // install moves with its choices, an install for everyone is an administrator's, a Nix package is Nix's, and what an

@@ -17,15 +17,15 @@
 //   odin build tools/uia_probe -vet -out:build/uia_probe.exe
 #module uia_probe
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
 #import "../uia"
-#import "formula:memory"
-#import "formula:threads"
+#import "std:memory"
+#import "std:threads"
 
 Args :: struct {
 	cmd, name, type, value, class: string,

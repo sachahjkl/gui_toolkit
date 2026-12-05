@@ -1,4 +1,4 @@
-#module tk_toolbox
+#module toolbox
 
 // Windows, Feature.Vt: the builtins that Rust's compiler_builtins and Zig's compiler_rt (in libghostty-vt) both define
 // are weak externals in COFF, which radlink (Error 024) and link.exe (LNK1227) refuse twice, /FORCE:MULTIPLE or not. The
@@ -8,25 +8,25 @@
 // src/md/infrastructure/native-library.md ("Windows: the program links a copy...").
 
 #import "base:runtime"
-endian :: #import "formula:encoding"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
+endian :: #import "std:encoding/base"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
 ascii :: #import "../ascii"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 fm_target :: #import "base:target"
 
 // libghostty-vt on Windows, in the toolkit's build/native (tk build_native -features:vt).
 VT_WINDOWS_LIB :: "build/native/ghostty-vt-static.lib"
 // The toolkit's Rust library on Windows, in its build/native.
-GT_NATIVE_WINDOWS_LIB :: "build/native/gt_native.lib"
+TRAME_NATIVE_WINDOWS_LIB :: "build/native/trame_native.lib"
 // The folder of the program's copies of its Rust libraries, from its root, and the collection that names it on the odin line.
 VT_DEDUP_DIR :: BUILD_DIR + "/vt_dedup"
-VT_DEDUP_COLLECTION :: "gt_vt_dedup"
+VT_DEDUP_COLLECTION :: "trame_vt_dedup"
 // In every copy's stamp: raise it when the strip rule or the archive written changes, so each copy is written again.
 VT_DEDUP_VERSION :: 2
 
@@ -350,7 +350,7 @@ coff_dedup_file :: proc(rust_lib, vt_lib, copy: string) -> (removed: int, writte
 	return len(remove), true, ""
 }
 
-// The stamp beside a copy: build/vt_dedup/gt_native.lib -> build/vt_dedup/gt_native.stamp.
+// The stamp beside a copy: build/vt_dedup/trame_native.lib -> build/vt_dedup/trame_native.stamp.
 vt_dedup_stamp_path :: proc(copy: string) -> string {
 	return fmt.printf_alloc(context.temp_allocator, "%s/%s.stamp", fmt.value(filepath.parent(copy)), fmt.value(filepath.stem(copy)))
 }
@@ -358,14 +358,14 @@ vt_dedup_stamp_path :: proc(copy: string) -> string {
 // The copy the program links of the Rust library `lib`: VT_DEDUP_DIR/<its file name> (`dir`: another folder, a test's).
 vt_dedup_copy :: proc(lib: string, dir := VT_DEDUP_DIR) -> string { return fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(dir), fmt.value(filepath.base_name(lib))) }
 
-// The define a foreign import of the Rust library `lib` reads its path from: <STEM>_LIB ("gt_native.lib": GT_NATIVE_LIB,
+// The define a foreign import of the Rust library `lib` reads its path from: <STEM>_LIB ("trame_native.lib": TRAME_NATIVE_LIB,
 // "tower_native.lib": TOWER_NATIVE_LIB). Its default in the import is the original's relative path.
 vt_dedup_define :: proc(lib: string) -> string {
 	return fmt.printf_alloc(context.temp_allocator, "%s_LIB", fmt.value(ascii.upper(filepath.stem(lib))))
 }
 
 // What an odin command of the program built for `target` gets to link the copies vt_dedup made in place of the
-// originals: -collection:gt_vt_dedup=<absolute VT_DEDUP_DIR> and -define:<STEM>_LIB=gt_vt_dedup:<file> for each. A
+// originals: -collection:trame_vt_dedup=<absolute VT_DEDUP_DIR> and -define:<STEM>_LIB=trame_vt_dedup:<file> for each. A
 // foreign import refuses an absolute path, and a collection path resolves the same from every package. A copy not made
 // yet is not given (a check from another system): the original links. Part of windows_flags. `dir`: as vt_dedup_copy.
 vt_dedup_flags :: proc(p: Project, target: fm_target.Os, dir := VT_DEDUP_DIR) -> []string {
@@ -383,7 +383,7 @@ vt_dedup_flags :: proc(p: Project, target: fm_target.Os, dir := VT_DEDUP_DIR) ->
 }
 
 // The Rust libraries vt_dedup strips for a build for `target`: none off Windows or without Feature.Vt; the program's
-// own (Link.rust_libs) when it carries the toolkit's crates; else the toolkit's gt_native.lib when it links a Rust part.
+// own (Link.rust_libs) when it carries the toolkit's crates; else the toolkit's trame_native.lib when it links a Rust part.
 vt_dedup_libs :: proc(p: Project, target: fm_target.Os) -> []string {
 	out := collections.array_alloc_make(context.temp_allocator, string, 0)
 	if target != .Windows || .Vt not_in p.features { return collections.array_alloc_slice(&out) }
@@ -393,7 +393,7 @@ vt_dedup_libs :: proc(p: Project, target: fm_target.Os) -> []string {
 	}
 	for part in native_parts(p, target) {
 		if part == "vt" { continue }
-		collections.array_alloc_append(&out, fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(toolkit_dir(p)), fmt.value(GT_NATIVE_WINDOWS_LIB)))
+		collections.array_alloc_append(&out, fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(toolkit_dir(p)), fmt.value(TRAME_NATIVE_WINDOWS_LIB)))
 		break
 	}
 	return collections.array_alloc_slice(&out)

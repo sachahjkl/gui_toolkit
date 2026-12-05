@@ -1,18 +1,18 @@
 // The toolkit's PNG codec: straight RGBA8 rows to a PNG file and back. Encoding uses the toolkit's flate; decoding uses
-// core:image/png (every colour type, bit depth, palette and transparency). Pure Odin, any target. See docs/png.md.
-#module tk_png
+// std:media/image (every colour type, bit depth, palette and transparency). Pure Formula, any target. See docs/png.md.
+#module png
 
 #import "base:intrinsics"
 #import "base:runtime"
-endian :: #import "formula:encoding"
-#import "formula:hash"
-#import "formula:image"
-core_png :: #import "formula:image"
-#import "formula:simd"
+endian :: #import "std:encoding/base"
+#import "std:hash"
+#import "std:media/image"
+core_png :: #import "std:media/image"
+#import "std:simd"
 #import "../flate"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // How encode spends its time.
 Compression :: enum u8 {
@@ -70,7 +70,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator) -> (rgba: [
 	return rgba8_of(&decoded, allocator)
 }
 
-// Any picture formula:image decoded (straight RGBA8) copied into `allocator`.
+// Any picture std:media/image decoded (straight RGBA8) copied into `allocator`.
 rgba8_of :: proc(img: ^image.Image, allocator: Allocator = context.allocator) -> (rgba: []u8, width, height: int, ok: bool) #no_bounds_check {
 	if img == nil || img.width <= 0 || img.height <= 0 { return }
 	n := img.width * img.height * RGBA

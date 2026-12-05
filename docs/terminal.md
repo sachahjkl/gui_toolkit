@@ -1,11 +1,11 @@
 # terminal: a local terminal
 
-`import terminal "trame:terminal"`. The package is named `tk_terminal`. A shell or a command on this machine, in a
+`#import "trame:terminal"`. A shell or a command on this machine, in a
 pseudo-terminal ([pty.md](pty.md)), emulated by Ghostty ([vt.md](vt.md)), shown in the grid ([term.md](term.md)): one
 call to start it, one per build to show it, one per event. The design:
 [src/md/features/local-terminal.md](../src/md/features/local-terminal.md).
 
-```odin
+```formula
 t := terminal.start(&app.ui, {
 	command = {"make", "test"},    // nil: the user's shell
 	dir     = project,
@@ -65,7 +65,7 @@ release of a press to the grid that took it, wherever the pointer goes. A grid n
 (its view closed, under another tab) has neither. Copy and paste are done by the group; a right click's menu goes to
 `on_menu`.
 
-```odin
+```formula
 group: terminal.Group                       // the program's, with on_menu and user if it has a menu
 terminal.group_add(&group, t)               // after start; destroy takes it out
 
@@ -99,7 +99,7 @@ grid's box does until the next build.
 
 ## Tests
 
-`tests/terminal` (Linux, `odin run tools/run_tests -collection:trame=src -- terminal`, after `tk build_native
+`tests/terminal` (Linux, `./build/run_tests terminal`, after `trame build_native
 -features:text,vt`): a command's output and its code, a shell typed into, `stty size` that answers the grid's size, a
 drag of thirty sizes that tells the child one, destroy while `yes` writes and before the start answered (its threads end,
 its process is gone), the child's `TERM`, a command that does not exist.

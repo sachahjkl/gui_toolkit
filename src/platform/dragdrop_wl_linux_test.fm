@@ -2,18 +2,18 @@
 #module platform
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-mem :: #import "formula:memory"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:posix"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:os"
-#import "formula:linux"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:os"
+#import "std:sys/linux"
 
 @(test)
 toplevel_drag_offset_scales_by_dpi :: proc(t: ^testing.T) {

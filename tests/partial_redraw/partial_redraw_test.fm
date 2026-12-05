@@ -6,15 +6,15 @@
 //   odin test tests/partial_redraw -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module partial_redraw_test
 
-fmt :: #import "formula:format"
-#import "formula:log"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:platform"
 #import "trame:render"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") WINDOW :: [2]int{640, 480}
 @(private = "file") ROWS :: 40

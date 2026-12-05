@@ -1,18 +1,18 @@
 #module examples_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:log"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 #import "../../examples/todo"
 #import "trame:draw"
 #import "trame:render"
 #import "trame:testkit"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
+#import "std:collections"
 
 // examples/todo as a user meets it: a task added, its box ticked, the filters, a tooltip, the context menu, the theme, a deletion, each read back from the
 // application and from the file it saves.

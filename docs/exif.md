@@ -1,11 +1,11 @@
 # exif: a camera's metadata
 
-`import exif "trame:exif"`. The metadata a camera writes in a picture (EXIF: a TIFF structure of tagged values), read
-from a JPEG's APP1 segment, a PNG's `eXIf` chunk or a WebP's `EXIF` chunk. Pure Odin, any target, no allocation but
+`#import "trame:exif"`. The metadata a camera writes in a picture (EXIF: a TIFF structure of tagged values), read
+from a JPEG's APP1 segment, a PNG's `eXIf` chunk or a WebP's `EXIF` chunk. Pure Formula, any target, no allocation but
 the strings of `read`. A damaged or crafted block reads as none: every read is bounded by the block's bytes. The
 intent: [src/md/features/exif.md](../src/md/features/exif.md).
 
-```odin
+```formula
 info := exif.read(file)                    // the file's bytes; Info's strings in the allocator
 defer exif.destroy(&info)
 if info.found { show(info.make, info.model, exif.exposure_words(info.exposure)) }

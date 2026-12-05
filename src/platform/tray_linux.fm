@@ -17,13 +17,13 @@
 //     Notify_* events of the icon.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:sync"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
 #import "../dbus"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private) SNI_WATCHER :: "org.kde.StatusNotifierWatcher"
 @(private) SNI_WATCHER_PATH :: "/StatusNotifierWatcher"

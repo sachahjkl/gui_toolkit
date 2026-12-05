@@ -1,4 +1,4 @@
-#module tk_process
+#module process
 
 // Children: one started (start), one run to its end with its output (run), a pipe for a child (pipe). Starting a
 // process is not safe from two threads at once. Linux's fork copies the memory while another thread can hold a lock the
@@ -8,16 +8,16 @@
 // src/md/features/child-processes.md.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:io"
-#import "formula:os"
-#import "formula:sync"
-thread :: #import "formula:threads"
+fmt :: #import "std:format"
+#import "std:io"
+#import "std:os"
+#import "std:sync"
+thread :: #import "std:threads"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
-#import "formula:temporal"
+#import "std:temporal"
 
 @(private) start_lock: sync.Mutex
 

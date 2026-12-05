@@ -1,9 +1,9 @@
-#module tk_site
+#module site
 
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:strings"
+#import "std:testing"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 shop_sample :: proc() -> Shop {

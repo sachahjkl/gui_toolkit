@@ -4,7 +4,7 @@
 #module gif
 
 #import "base:runtime"
-mem :: #import "formula:memory"
+mem :: #import "std:memory"
 
 // A pixel of the changed rectangle that equals the last frame's: the transparent index. (A colour is 0x00RRGGBB.)
 @(private) UNCHANGED :: u32(0xFF000000)

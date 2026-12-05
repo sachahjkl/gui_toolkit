@@ -3,15 +3,15 @@
 #module i18n_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 prefs_page :: #import "trame:prefs_page"
-#import "formula:os"
+#import "std:os"
 
 @(test)
 english_is_the_text_itself :: proc(t: ^testing.T) {

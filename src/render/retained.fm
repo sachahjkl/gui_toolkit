@@ -1,9 +1,9 @@
 #module render
 
-@(require) fmt :: #import "formula:format"
-@(require) mem :: #import "formula:memory"
-win :: #import "formula:windows"
-#import "formula:collections"
+@(require) fmt :: #import "std:format"
+@(require) mem :: #import "std:memory"
+win :: #import "std:sys/windows"
+#import "std:collections"
 
 // Retained data: the instances and tables of pictures (draw.Picture) live in five GPU heaps that persist from frame
 // to frame. A picture owns a range of each; it is written once when recorded (or again when re-recorded), its

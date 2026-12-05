@@ -5,16 +5,16 @@
 // IFileSaveDialog, FOS_PICKFOLDERS for folders) and ShellExecuteExW.
 
 #import "base:runtime"
-#import "formula:hash"
-#import "formula:os"
-#import "formula:sync"
-#import "formula:strings"
-thread :: #import "formula:threads"
-win :: #import "formula:windows"
+#import "std:hash"
+#import "std:os"
+#import "std:sync"
+#import "std:strings"
+thread :: #import "std:threads"
+win :: #import "std:sys/windows"
 base :: #import "../base"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 open_file_dialog :: proc(d: File_Dialog, allocator: Allocator = context.allocator, loc := #caller_location) -> Dialog_Result {
 	base.blocking("platform.open_file_dialog", loc)

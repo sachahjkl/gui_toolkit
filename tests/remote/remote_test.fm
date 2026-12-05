@@ -2,7 +2,7 @@
 //   odin test tests/remote -collection:trame=src -vet
 #module remote_test
 
-#import "formula:testing"
+#import "std:testing"
 remote :: #import "trame:remote"
 
 @(test)

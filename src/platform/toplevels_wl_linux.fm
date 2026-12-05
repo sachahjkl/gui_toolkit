@@ -5,9 +5,9 @@
 // (a handle: its title, its app_id, its state, done after each change, closed when it goes) and lets it act on one
 // (activate, with the seat). What toplevels.odin gives.
 
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
 
 // A toplevel as the compositor tells it (the connection's: Wl_Conn.toplevels).
 @(private)

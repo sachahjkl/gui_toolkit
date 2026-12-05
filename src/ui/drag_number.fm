@@ -11,13 +11,13 @@
 //   ui.drag_vector("###position", &app.position, step = 0.01)
 
 #import "base:intrinsics"
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
 #import "../font"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // How a dragged number moves, beside its bounds and its step.
 Drag_Options :: struct {

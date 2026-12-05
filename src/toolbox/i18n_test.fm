@@ -1,12 +1,12 @@
-#module tk_toolbox
+#module toolbox
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 #import "../fsx"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // The catalogue from the code: the translations kept, a new text added to translate, a text the code lost dropped, the
 // three forms of tr; -check fails until every text is translated.

@@ -1,10 +1,10 @@
 #+build !linux
-#module tk_toolbox
+#module toolbox
 
 // The sway session of sway.odin is Linux's: elsewhere it does not start.
 
-#import "formula:os"
-time :: #import "formula:temporal"
+#import "std:os"
+time :: #import "std:temporal"
 
 sway_start :: proc(s: ^Sway, dir: string, o: Sway_Options = Sway_Options{}) -> (why: string) { return "a sway session runs on Linux only" }
 

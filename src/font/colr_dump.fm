@@ -1,7 +1,7 @@
 #module font
 
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 
 // What a listing shows at most: paints, depth, bytes of a paint, stops of a color line.
 @(private = "file") DUMP_PAINTS_MAX :: 400

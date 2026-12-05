@@ -10,9 +10,9 @@
 // (bounded by OCCLUSION_WALK_MAX) and evaluates exact union coverage via occlusion_rect_covered.
 
 #import "base:runtime"
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:os"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:os"
 
 user32_occlusion :: #foreign "system:User32.lib"
 

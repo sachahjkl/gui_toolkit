@@ -8,14 +8,14 @@
 // the system drag's icon (Wayland without it). The program gives the payload and decides what each end means
 // (Tab_Out_Program.ended).
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../i18n"
 #import "../platform"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 TAB_OUT_DETACH_EM :: f32(2.5)    // how far from its own bar (across it) the pointer goes before the tab leaves it
 TAB_OUT_ICON_WIDTH_PX :: 320     // the content's thumbnail in the drag icon, at most this wide ...

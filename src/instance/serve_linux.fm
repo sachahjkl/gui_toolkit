@@ -1,7 +1,7 @@
 #+build linux
-#module tk_instance
+#module instance
 
-#import "formula:linux"
+#import "std:sys/linux"
 
 // An eventfd: serve_stop writes it, the thread's poll wakes.
 @(private)

@@ -1,11 +1,11 @@
 #module ui
 
-#import "formula:math"
-#import "formula:strconv"
+#import "std:math"
+#import "std:text/strconv"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Numbers in a text stepped from the keyboard and the wheel, as the style editors of browsers' developer tools step them: Up /
 // Down add or take 1 to the number at the caret (Page Up / Page Down Feel.step_page), Ctrl multiplies it by Feel.step_ctrl (100),

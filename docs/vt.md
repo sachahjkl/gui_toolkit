@@ -1,11 +1,11 @@
 # vt: a terminal's emulation
 
-`import vt "trame:vt"`. libghostty-vt, Ghostty's terminal emulation, as the source of [`trame:term`](term.md)'s grid. The bytes of
+`#import "trame:vt"`. libghostty-vt, Ghostty's terminal emulation, as the source of [`trame:term`](term.md)'s grid. The bytes of
 a child go in, a grid of cells, a scrollback, modes and a selection come out, and Ghostty's encoders turn the keys and the
 mouse into bytes. The program owns the child (a pseudo-terminal, a socket): what the emulation sends back goes to its
 callback. Why one emulator, and why this one: [src/md/features/local-terminal.md](../src/md/features/local-terminal.md).
 
-```odin
+```formula
 heard := vt.Callbacks{
 	user    = &shell,
 	send    = proc(user: rawptr, bytes: string) { child_write((^Shell)(user), bytes) },   // typed, pasted, the mouse, the answers
@@ -27,8 +27,8 @@ vt.feed(t, bytes_read)   // on the interface's thread: what a reader thread post
 A program declares `toolbox.Feature.Vt` in its `Project` ([toolbox.md](toolbox.md#features)):
 
 - the define `-define:GT_VT=true`;
-- the native part `vt`: `tk build_native -features:vt` puts `libghostty-vt.a` (Windows: `ghostty-vt-static.lib`) in the
-  toolkit's `build/native`, beside `libgt_native.a`;
+- the native part `vt`: `trame build_native -features:vt` puts `libghostty-vt.a` (Windows: `ghostty-vt-static.lib`) in the
+  toolkit's `build/native`, beside `libtrame_native.a`;
 - on Windows, `toolbox.vt_dedup`: Zig's `compiler_rt` in libghostty-vt and Rust's `compiler_builtins` in the native library
   define the same builtins, weak in COFF, which the linkers refuse twice; the program links a copy of the Rust library
   without the members that define them, `build/vt_dedup/<name>.lib`, and the original is not written (Linux allows
@@ -77,8 +77,8 @@ when the grid is wrapped again. `term.selection_text(&v)` reads it through Ghost
 
 ## The binding
 
-`src/vt/vt_gen.fm` holds the numbers and the calls of libghostty-vt's C API that `trame:vt` uses. `tk gen_vt` writes it
-from the headers of the built library (`build/vt/ghostty/include/ghostty/vt`). `tk gen_vt -check` fails when it differs.
+`src/vt/vt_gen.fm` holds the numbers and the calls of libghostty-vt's C API that `trame:vt` uses. `trame gen_vt` writes it
+from the headers of the built library (`build/vt/ghostty/include/ghostty/vt`). `trame gen_vt -check` fails when it differs.
 A name that went from the headers, or a type the generator does not know, stops it. The layouts of the structures passed
 by value are in `src/vt/vt.fm`, written by hand: `tests/vt` checks their sizes on the real library. A program may call
 the binding itself (`vt.ghostty_terminal_get`, ...) for what `Terminal` does not give.
@@ -86,21 +86,21 @@ the binding itself (`vt.ghostty_terminal_get`, ...) for what `Terminal` does not
 ## The build
 
 libghostty-vt is a static library of its own, made by Zig, not cargo
-([src/md/infrastructure/native-library.md](../src/md/infrastructure/native-library.md)). `tk build_native -features:vt`
+([src/md/infrastructure/native-library.md](../src/md/infrastructure/native-library.md)). `trame build_native -features:vt`
 takes the first that works:
 
-1. `GT_NATIVE_PREBUILT` (the Nix package `.#native` holds `lib/libghostty-vt.a` and `lib/VT_STAMP`);
+1. `TRAME_NATIVE_PREBUILT` (the Nix package `.#native` holds `lib/libghostty-vt.a` and `lib/VT_STAMP`);
 2. `build/native`, when its `VT_STAMP` is the pin;
-3. the release archive `gt-vt-<os>-x64` of the checkout's version, checked by its `.sha256` and its `VT_STAMP` (not with
-   `GT_NATIVE_BUILD_LOCAL=1` or `-force`);
+3. the release archive `trame-vt-<os>-x64` of the checkout's version, checked by its `.sha256` and its `VT_STAMP` (not with
+   `TRAME_NATIVE_BUILD_LOCAL=1` or `-force`);
 4. Zig 0.17.0 (pinned by SHA-256) fetched into `build/vt`, Ghostty's source at the commit of its tag `vt-1.0.0` fetched
    into `build/vt/ghostty`, then `zig build -Demit-lib-vt=true -Doptimize=ReleaseFast`. About four minutes.
 
-`VT_STAMP` is the pin itself: `ghostty <commit> zig <version> <target> ReleaseFast`. `tk vt_package` packs the archive a
+`VT_STAMP` is the pin itself: `ghostty <commit> zig <version> <target> ReleaseFast`. `trame vt_package` packs the archive a
 release publishes.
 
 ## Tests
 
-`tests/vt` (`odin run tools/run_tests -- vt`, after `tk build_native -features:text,vt`): the sizes of the structures, the
+`tests/vt` (`./build/run_tests vt`, after `trame build_native -features:text,vt`): the sizes of the structures, the
 rows and a cell's look through the source, a resize that wraps the rows again, keys in normal and application cursor
 mode, the selection's text, the answer to `ESC [6n` and the title through the callbacks.

@@ -3,17 +3,17 @@
 // A theme's look beside its colours (src/md/features/theme-design.md): each value a theme gives reaches what is drawn,
 // and a theme that gives none looks as before.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
-#import "formula:threads"
+#import "std:os"
+#import "std:threads"
 
 @(private = "file") EM :: f32(session.BASE_FONT_SIZE)
 

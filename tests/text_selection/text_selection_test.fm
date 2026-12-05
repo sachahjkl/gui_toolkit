@@ -6,17 +6,17 @@
 #module text_selection_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
 tk_diff :: #import "trame:diff"
 #import "trame:font"
 #import "trame:markdown"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") WINDOW :: ui.Vec2{600, 400}
 

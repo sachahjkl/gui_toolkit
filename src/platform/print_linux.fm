@@ -7,12 +7,12 @@
 // their own on the calling thread, which waits for the person as the file dialogs do. A document (print_document)
 // takes the same two steps with its own PDF, or one of its rendered pages.
 
-#import "formula:io"
-#import "formula:strings"
-#import "formula:linux"
+#import "std:io"
+#import "std:strings"
+#import "std:sys/linux"
 #import "../dbus"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file") PRINT_IFACE :: "org.freedesktop.portal.Print"
 @(private = "file") PRINT_CALL_MS :: 8000   // a request's own answer, not the time the person takes

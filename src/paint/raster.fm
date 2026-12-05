@@ -1,10 +1,10 @@
-#module tk_paint
+#module paint
 
-#import "formula:math"
-#import "formula:slice"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:slice"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Fill_Rule :: enum u8 {
 	Non_Zero,   // inside where the figures wind around a point a number of times other than 0

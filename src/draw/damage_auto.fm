@@ -1,11 +1,11 @@
 #module draw
 
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 #import "../font"
 #import "../render"
-#import "formula:collections"
-fm_memory :: #import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+fm_memory :: #import "std:memory"
+#import "std:os"
 
 // Automatic damage: the region of a frame worked out from what it draws, with nothing marked by hand.
 //

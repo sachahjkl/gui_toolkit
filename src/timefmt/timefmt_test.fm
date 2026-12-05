@@ -1,10 +1,10 @@
 #module timefmt
 
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:os"
+fmt :: #import "std:format"
 
 DAY_MS :: f64(SECS_PER_DAY * MS_PER_S)
 

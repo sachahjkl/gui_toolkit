@@ -7,10 +7,10 @@ go straight into its queue (`platform.inject_event`), as the system's would.
 
 ## In an application
 
-```odin
-import "trame:devtools"
+```formula
+#import "trame:devtools"
 
-srv := devtools.start_from_env(win, "My app")   // TOOLKIT_DEVTOOLS=9222 in the environment, else nil
+srv := devtools.start_from_env(win, "My app")   // TRAME_DEVTOOLS=9222 in the environment, else nil
 defer devtools.stop(srv)
 
 // each frame, before poll_events and begin_build:
@@ -20,14 +20,14 @@ devtools.service(srv, &ui_state, &renderer)
 `start(win, port, title)` starts it on a port of your choosing. With nil (the variable unset) `service` and `stop` do
 nothing, so the calls stay in a release build.
 
-The endpoint is in a build when `TOOLKIT_DEVTOOLS` (the define, `#config(TOOLKIT_DEVTOOLS, ODIN_DEBUG || ODIN_TEST)`) is
+The endpoint is in a build when `TRAME_DEVTOOLS` (the define, `#config(TRAME_DEVTOOLS, #config(DEBUG, false) || #config(TEST, false))`) is
 true: a `-debug` build and a test have it; a release build does not, unless it is built with
-`-define:TOOLKIT_DEVTOOLS=true`. Without it `start_from_env` returns nil whatever the environment says, and `service` and
+`-define:TRAME_DEVTOOLS=true`. Without it `start_from_env` returns nil whatever the environment says, and `service` and
 `stop` do nothing: none of the server is linked (350 KB less, Linux, `-o:speed`; [builds.md](builds.md)). A tool that
-drives a release build over CDP builds it with the define: `tk build` does for the examples (`tk cdp`, `tk screenshots`),
+drives a release build over CDP builds it with the define: `trame build` does for the examples (`trame cdp`, `trame screenshots`),
 a program's tool with `toolbox.Feature.Devtools` in its `Project.features` ([toolbox.md](toolbox.md)). `start` and
 `start_local` are not gated: a program that calls them has the server. The debug window ([debug.md](debug.md)) is not
-the endpoint's: it has its own define, `TOOLKIT_DEBUG_WINDOW`, true in every build, a release too. A release has the
+the endpoint's: it has its own define, `TRAME_DEBUG_WINDOW`, true in every build, a release too. A release has the
 window and its key without the endpoint. A program that goes on after the server ends says so with `stop(srv, &ui_state)`:
 the clients' edits, highlight and accessibility tree end with it. What a client held down goes up when it goes, or at `stop`.
 
@@ -98,7 +98,7 @@ The `Toolkit` domain reads the box tree (rects in CSS pixels):
 | `Toolkit.debugPanels`, `Toolkit.debugSet` `{path, value}`, `Toolkit.debugPress` `{path}` | the program's debug panels: their values listed, one set, an act pressed, by the paths of the debug window ([debug.md](debug.md)). |
 | `Toolkit.demoStates` | `names`: the program's demo states, in the order it registered them (see "Demo states"). |
 | `Toolkit.demoState` `{name}` | enters a demo state: its procedure runs on the interface thread before this frame's build, then `{}`. An unknown name is an error that lists the names. |
-| `Toolkit.startRecording` `{injected?}`, `Toolkit.stopRecording` | what a person does in the window, as lines of a script for `tk cdp play`. Clicks by what they hit (a name, a text), drags and what names nothing by coordinates; typed text as is; the wheel both ways (`wheel x y notches across`). `injected`: the protocol's events too, and `Toolkit.axAction` as `press`. `Toolkit.pollRecording` gives the lines since the last time with when they happened (`t`, as `Toolkit.frames`). A recording is its asker's: another client's commands on it are refused, and when the asker goes it ends and what it held is dropped. A right drag is `down` and `up` with `--button right`; a drag cut by `stopRecording` gets its `up`. |
+| `Toolkit.startRecording` `{injected?}`, `Toolkit.stopRecording` | what a person does in the window, as lines of a script for `trame cdp play`. Clicks by what they hit (a name, a text), drags and what names nothing by coordinates; typed text as is; the wheel both ways (`wheel x y notches across`). `injected`: the protocol's events too, and `Toolkit.axAction` as `press`. `Toolkit.pollRecording` gives the lines since the last time with when they happened (`t`, as `Toolkit.frames`). A recording is its asker's: another client's commands on it are refused, and when the asker goes it ends and what it held is dropped. A right drag is `down` and `up` with `--button right`; a drag cut by `stopRecording` gets its `up`. |
 
 ## Demo states
 
@@ -106,7 +106,7 @@ Some screens exist only after an account action: a vault unlocked, a PIN asked, 
 tool cannot reach them with clicks, so the program names them, and a tool enters one before its picture. No code
 changes for the time of a capture.
 
-```odin
+```formula
 srv := devtools.start_from_env(win, "My app")
 devtools.demo_state(srv, "vault.unlocked", proc(user: rawptr) {
 	app := (^App)(user)
@@ -129,31 +129,31 @@ devtools.demo_state(srv, "pin.asked", proc(user: rawptr) { (^App)(user).asking_p
 Then a capture:
 
 ```
-odin run tools/tk -- cdp demos                                   # the names
-odin run tools/tk -- cdp demo vault.unlocked , wait-for --name vault_list , idle , shot vault.png
+./build/trame cdp demos                                   # the names
+./build/trame cdp demo vault.unlocked , wait-for --name vault_list , idle , shot vault.png
 ```
 
 In a tool of your own: `cdp.demo_state(&c, "vault.unlocked")`, then `cdp.wait_name` or `cdp.wait_idle`, then the
 picture ([cdp.md](cdp.md)). In a script or a timeline the step is `demo vault.unlocked`.
 
-## tk cdp
+## trame cdp
 
 The client for the command line is a command of the toolkit's tool, on the client of `src/cdp` ([cdp.md](cdp.md)):
 
 ```
-$env:TOOLKIT_DEVTOOLS=9222; build\whatsnew.exe   # PowerShell; in bash: TOOLKIT_DEVTOOLS=9222 build/whatsnew
-odin run tools/tk -- cdp tree
-odin run tools/tk -- cdp click "Lazy column" , idle , wheel 700 400 30 , idle , shot out.png
-odin run tools/tk -- cdp key ctrl+f , type odin , key Enter , wait-for "matches"
-odin run tools/tk -- cdp press "Send" --role button
-odin run tools/tk -- cdp audit
-odin run tools/tk -- cdp metrics --reset , click "Lazy column" , idle , metrics
-odin run tools/tk -- cdp record steps.txt      # until Enter; then: tk cdp play steps.txt
-odin run tools/tk -- cdp cast frames/          # the window's frames as PNGs, until Enter
+$env:TRAME_DEVTOOLS=9222; build\whatsnew.exe   # PowerShell; in bash: TRAME_DEVTOOLS=9222 build/whatsnew
+./build/trame cdp tree
+./build/trame cdp click "Lazy column" , idle , wheel 700 400 30 , idle , shot out.png
+./build/trame cdp key ctrl+f , type trame , key Enter , wait-for "matches"
+./build/trame cdp press "Send" --role button
+./build/trame cdp audit
+./build/trame cdp metrics --reset , click "Lazy column" , idle , metrics
+./build/trame cdp record steps.txt      # until Enter; then: trame cdp play steps.txt
+./build/trame cdp cast frames/          # the window's frames as PNGs, until Enter
 ```
 
-`--port <n>` comes first when the port is not 9222. The head of `tools/tk/cdp.fm` lists every command. For a tool of your own,
-the same client is the `cdp` package (`src/cdp`, [cdp.md](cdp.md)); `tools/tk/timeline_check.fm` is an example of one. In the
+`--port <n>` comes first when the port is not 9222. The head of `tools/trame/cdp.fm` lists every command. For a tool of your own,
+the same client is the `cdp` package (`src/cdp`, [cdp.md](cdp.md)); `tools/trame/timeline_check.fm` is an example of one. In the
 program's own process, with no socket: `devtools.start_local` and `devtools.Local_Client` (`tests/examples/whatsnew_test.fm`).
 
 ## Timelines
@@ -162,10 +162,10 @@ A timeline is a run kept whole: each action with when it happened, a picture of 
 frame in between.
 
 ```
-odin run tools/tk -- cdp record --timeline run1                                  # what a person does, until Enter
-odin run tools/tk -- cdp play run1/timeline.json --timeline run2                 # again; each picture compared with run1's
-odin run tools/tk -- cdp play run1/timeline.json --timeline run2 --realtime      # with the recorded pauses
-odin run tools/tk -- cdp play steps.txt --timeline run3 --against run1           # a script against a run
+./build/trame cdp record --timeline run1                                  # what a person does, until Enter
+./build/trame cdp play run1/timeline.json --timeline run2                 # again; each picture compared with run1's
+./build/trame cdp play run1/timeline.json --timeline run2 --realtime      # with the recorded pauses
+./build/trame cdp play steps.txt --timeline run3 --against run1           # a script against a run
 ```
 
 A folder per run:
@@ -181,7 +181,7 @@ A folder per run:
 which lets numbers shown live pass. Each step waits for the window to rest (1.5 s at most; the page says when it was
 still moving), and a picture is taken per action, not per frame. The window's encoder is built for rate, on a thread of its own, so the window
 does not freeze for it; pictures stay in memory during the run, and are compressed, compared and written when it ends.
-`cdp.record_timeline` and `cdp.play_timeline` are the same for a tool of your own; `tk timeline_test` tests them against
+`cdp.record_timeline` and `cdp.play_timeline` are the same for a tool of your own; `trame timeline_test` tests them against
 `examples/whatsnew` over a real socket.
 
 **What was on screen and what was typed are in the folder as they were**: a run on real data is not to be shared as it
@@ -189,7 +189,7 @@ stands, and typed passwords are recorded like any other text.
 
 ## Chrome's DevTools
 
-`tk cdp inspect` prints the address to paste in Chrome or Edge. The box tree stands for the DOM:
+`trame cdp inspect` prints the address to paste in Chrome or Edge. The box tree stands for the DOM:
 
 - **Elements**: the boxes worth showing, followed as the window changes. The tag says what a box does (`button`, `input`,
   `scroll`, `text`, `box`), its name is its `id`, its flags its `class`, `role` and `aria-label` what a reader gets. Search

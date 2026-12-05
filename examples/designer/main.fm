@@ -4,7 +4,7 @@
 // Drag handles directly on the live preview card or tweak values in the dense inspector to see the live
 // identity-anchored `.fm` AST diff update instantaneously and patch `DEFAULT_CARD` off the UI thread.
 //
-//   ./build/tk build designer
+//   ./build/trame build designer
 //   ./build/designer                                   interactive window
 //   ./build/designer --demo-morphed                    live edits + AST diff preview (no disk write)
 //   ./build/designer --demo-branches                   branching undo tree demo (no disk write)
@@ -12,12 +12,12 @@
 //   ./build/designer --theme=Glacier --light           pick a theme of ui.THEMES, light mode
 #module designer_example
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
 #import "trame:designer"
 #import "trame:devtools"
 #import "trame:draw"

@@ -1,10 +1,10 @@
 #module render
 
-fmt :: #import "formula:format"
-#import "formula:math"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:math"
+time :: #import "std:temporal"
 #import "../platform"
-#import "formula:os"
+#import "std:os"
 
 // Vulkan backend: what a present says of when its picture is shown. No frame latency object: the present mode (a mailbox
 // paced by the compositor's word on Wayland, FIFO elsewhere) paces the frames, and wait_frame_slot returns at once. The frame

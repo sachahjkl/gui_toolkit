@@ -1,20 +1,20 @@
 #+build windows
 #module platform
 
-// The Windows adapter: AccessKit's UI Automation provider (native/a11y, in build/native/gt_native.lib), compiled in with
+// The Windows adapter: AccessKit's UI Automation provider (native/a11y, in build/native/trame_native.lib), compiled in with
 // -define:A11Y_ACCESSKIT=true. A program that has a Rust library of its own builds gt_a11y into it (as a dependency:
 // its gt_a11y_* functions stay exported) and builds with -define:A11Y_NATIVE_LINK=false (as for the text backend).
 
-fmt :: #import "formula:format"
-#import "formula:sync"
-win :: #import "formula:windows"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:sync"
+win :: #import "std:sys/windows"
+#import "std:os"
 
 A11Y_ACCESSKIT :: #config(A11Y_ACCESSKIT, false)
 A11Y_NATIVE_LINK :: #config(A11Y_NATIVE_LINK, true)
 // The Rust library's path on Windows. With Feature.Vt the toolbox names the program's copy without libghostty-vt's builtins
-// (toolbox.vt_dedup_flags: -define:GT_NATIVE_LIB=gt_vt_dedup:gt_native.lib); the original is never stripped in place.
-GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
+// (toolbox.vt_dedup_flags: -define:TRAME_NATIVE_LIB=trame_vt_dedup:trame_native.lib); the original is never stripped in place.
+TRAME_NATIVE_LIB :: #config(TRAME_NATIVE_LIB, "../../build/native/trame_native.lib")
 
 // The window message the adapter's wake posts (from any thread): the window procedure queues an .Accessibility event.
 @(private) A11Y_MESSAGE :: win.WM_APP + 0x3A2
@@ -25,7 +25,7 @@ GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
 	gt_a11y :: #foreign "system:kernel32.lib"   // the symbols come from the program's own Rust library
 } else {
 	gt_a11y :: #foreign {
-		GT_NATIVE_LIB,
+		TRAME_NATIVE_LIB,
 		"system:ntdll.lib",
 		"system:userenv.lib",
 		"system:ws2_32.lib",

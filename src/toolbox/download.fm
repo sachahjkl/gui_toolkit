@@ -1,13 +1,13 @@
-#module tk_toolbox
+#module toolbox
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-time :: #import "formula:temporal"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "../fsx"
-#import "formula:collections"
+#import "std:collections"
 
 // How often and how far apart curl tries a failed download again (--retry, --retry-delay in seconds): GitHub's release downloads
 // answer 503 and 504 at times, and the SHA-256 says whether what came is the file.

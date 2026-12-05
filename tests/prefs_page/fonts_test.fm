@@ -5,18 +5,18 @@
 // restart: its face, loaded on a chore, is the interface's at the chore's answer; Default puts the program's back.
 
 #import "base:runtime"
-mem :: #import "formula:memory"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 config :: #import "trame:config"
 #import "trame:font"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file") BOUND :: 20 * time.Second
 

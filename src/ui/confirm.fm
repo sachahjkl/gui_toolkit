@@ -1,11 +1,11 @@
 #module ui
 
-fmt :: #import "formula:format"
-mem :: #import "formula:memory"
-#import "formula:strings"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
-#import "formula:os"
+#import "std:os"
 
 // The question before an act that is not taken back (a file deleted for good, a process killed, a service stopped): a
 // view, home Dialog (views.odin). A title, a note in the weak text (what comes of it), what it acts on a line each, then

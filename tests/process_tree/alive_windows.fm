@@ -1,8 +1,8 @@
 #+build windows
 #module process_tree_test
 
-win :: #import "formula:windows"
-time :: #import "formula:temporal"
+win :: #import "std:sys/windows"
+time :: #import "std:temporal"
 
 @(private)
 alive :: proc(pid: int) -> bool {

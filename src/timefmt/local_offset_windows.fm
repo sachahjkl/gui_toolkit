@@ -1,11 +1,11 @@
 #+build windows
 #module timefmt
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 kernel32 :: #foreign "system:Kernel32.lib"
 
-// (core:sys/windows declares the struct, not the call)
+// (std:sys/windows declares the struct, not the call)
 @(default_calling_convention = "system", private = "file")
 #foreign kernel32 {
 	GetTimeZoneInformation :: proc(tzi: ^win.TIME_ZONE_INFORMATION) -> u32 ---

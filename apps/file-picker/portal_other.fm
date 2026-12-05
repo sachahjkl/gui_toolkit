@@ -6,6 +6,6 @@ req :: #import "trame:file_request"
 
 // The XDG desktop portal is Linux's: elsewhere --portal says so.
 portal_serve :: proc() -> int {
-	process.console_error("gt-file-picker: --portal serves the XDG desktop portal, which only Linux has\n")
+	process.console_error("trame-file-picker: --portal serves the XDG desktop portal, which only Linux has\n")
 	return req.EXIT_ERROR
 }

@@ -1,4 +1,4 @@
-#module tk_archive
+#module archive
 
 // A zip written file by file. The writer may start after bytes that are already in the file (a program's executable):
 // the offsets it records are the file's own, so the whole file opens as a zip (open_as(path, .Zip)) and the program
@@ -12,12 +12,12 @@
 // Each file is deflated unless that makes it larger (then stored). Sizes and offsets stay under 4 GiB (no ZIP64 is
 // written): past that, Too_Large.
 
-#import "formula:hash"
-#import "formula:os"
-time :: #import "formula:temporal"
+#import "std:hash"
+#import "std:os"
+time :: #import "std:temporal"
 flate :: #import "../flate"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 Zip_Writer :: struct {
 	f:       ^os.File,

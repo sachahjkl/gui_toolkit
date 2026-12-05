@@ -2,15 +2,15 @@
 //   odin test tests/text -collection:trame=src -vet
 #module text_test
 
-fmt :: #import "formula:format"
-#import "formula:sync"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:sync"
+#import "std:testing"
 #import "trame:testkit/unwatched"
-thread :: #import "formula:threads"
+thread :: #import "std:threads"
 #import "trame:font"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 setup :: proc(t: ^testing.T, settings := font.DEFAULT_SETTINGS) -> ^font.State {
 	s := memory.allocator_new(context.allocator, font.State)

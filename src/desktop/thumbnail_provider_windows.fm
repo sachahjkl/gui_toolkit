@@ -1,5 +1,5 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // The Thumbnails part on Windows (src/md/features/shell-thumbnails.md): the program's thumbnail provider, a COM DLL,
 // written beside the executable and registered in the user's keys (under registry_root):
@@ -16,10 +16,10 @@
 // nor deleted: it is renamed to `.old` (write_in_use), and the uninstall's file list gets it (files_remove).
 
 #import "base:runtime"
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 ascii :: #import "../ascii"
-#import "formula:collections"
+#import "std:collections"
 
 // The shell's slot for a type's thumbnail provider: IID_IThumbnailProvider.
 @(private = "file") THUMBNAIL_HANDLER :: "{e357fccd-a995-4576-b01f-234630154e96}"

@@ -9,7 +9,7 @@ and texts (a line each, with its pen, anchor, size and weight). `svg.draw_doc(dc
 its top-left corner at `at`, `scale` screen pixels per unit of its viewBox; `svg.size(&doc, scale)` is its size there.
 `svg.destroy(&doc)` frees it.
 
-```odin
+```formula
 doc, ok := svg.parse(text)
 defer svg.destroy(&doc)
 bold := font.styled_face(dc.fonts, regular, true, false)
@@ -27,7 +27,7 @@ every zoom. `Draw_Options.recolor` turns the drawing's colours into the program'
 drawn: a `paint.Canvas` to copy (`paint.to_rgba8`) or to save (`paint.png_encode`). Its texts are filled from the outlines
 of the options' faces; a glyph without an outline (a colour emoji) is left out.
 
-```odin
+```formula
 c := svg.raster(&doc, 2, &fonts, {regular = regular, bold = bold}, background = {1, 1, 1, 1})
 defer paint.canvas_destroy(&c)
 platform.clipboard_set_image(win, {rgba = paint.to_rgba8(c, context.temp_allocator), size = {c.width, c.height}})
@@ -39,8 +39,8 @@ platform.clipboard_set_image(win, {rgba = paint.to_rgba8(c, context.temp_allocat
 gantt, pie, mindmap, timeline, git graph, and more) and gives the drawing `svg.draw_doc` draws; `why` says what is wrong
 with a text that is no diagram. `mermaid.to_svg` gives the SVG itself.
 
-The layout is [merman](https://github.com/Latias94/merman)'s (Mermaid's parser, layouts and SVG in Rust, MIT or Apache-2.0; native/mermaid), built by `tools/tk build_native` (its part `mermaid`) into
-`build/native/gt_native.lib` (`libgt_native.a` on Linux), which the package links. A program that has a Rust library of
+The layout is [merman](https://github.com/Latias94/merman)'s (Mermaid's parser, layouts and SVG in Rust, MIT or Apache-2.0; native/mermaid), built by `tools/trame build_native` (its part `mermaid`) into
+`build/native/trame_native.lib` (`libtrame_native.a` on Linux), which the package links. A program that has a Rust library of
 its own builds `gt_mermaid` into it (`gt_mermaid = { path = "…/native/mermaid" }`, its `gt_mermaid_*` functions stay
 exported) and builds with `-define:MERMAID_NATIVE_LINK=false`, as for the text backend.
 

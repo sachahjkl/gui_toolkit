@@ -1,13 +1,13 @@
-#module tk_desktop
+#module desktop
 
 // The text of a freedesktop.org Desktop Entry (https://specifications.freedesktop.org/desktop-entry-spec/latest/): made
 // and read here, whatever the platform, so the Linux backend's output is checked by the tests on any machine. Nothing in
 // this file touches the disk.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:collections"
+#import "std:os"
 
 // The file's marker line is `Identity.entry_marker`: the Linux backend writes it and trusts only files that carry it (or
 // that run the executable) when it removes or repairs one. Keys that begin with X- are for applications' own use.

@@ -6,15 +6,15 @@
 // and Windows paths. A call the list does not name fails, and so does an entry that matches no line (the list follows the code).
 #module unicode_case_test
 
-fmt :: #import "formula:format"
-vmem :: #import "formula:os"
-#import "formula:lexer"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:collections"
+fmt :: #import "std:format"
+vmem :: #import "std:os"
+#import "std:lang/lexer"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
+#import "std:collections"
 
 LIST :: "tools/unicode_case_allowed.txt"
 // Not the toolkit's sources: build outputs, vendor bindings, and staging scratch directories.

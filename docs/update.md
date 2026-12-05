@@ -1,17 +1,15 @@
 # update: signed updates of a program
 
-`import update "trame:update"` (or the relative path of the submodule). Pure Odin (`core:` and the toolkit's nothing else), any
+`#import "trame:update"` (or the relative path of the submodule). Pure Formula (`std:` and the toolkit's nothing else), any
 target; the placement of a new program is written for Windows and Linux.
 
-The package is named `tk_update` (the directory is `update`): a program may have an `update` package of its own, and Odin
-package names are unique within a build.
 
 It checks what a release publishes and puts the new program in place of the running one. The `Updater` does all of it on a
 thread of its own (below); a program with an HTTP client of its own can call the pieces instead.
 
 ## The Updater
 
-```odin
+```formula
 u := update.updater_start({
     product = PRODUCT,
     folder  = "https://github.com/me/app/releases/latest/download/",   // the manifest, its .sig and the program are there
@@ -32,7 +30,7 @@ update.updater_stop(u)          // at the end: no news after it; a download unde
 
 A product whose releases come on channels (stable, beta...) gives each channel's folder, and the channel followed:
 
-```odin
+```formula
 CHANNELS := []update.Channel{
     {"stable", "https://github.com/me/app/releases/latest/download/"},
     {"beta",   "https://github.com/me/app/releases/download/channel-beta/"},
@@ -97,20 +95,20 @@ and the answer to `check_now` ("Up to date.", "The last check failed: …", a pa
 on offer, its download, a version in place and a check made by itself: the badge shows the first three, and a check
 that failed is made again. `bad`: a failure.
 
-```odin
+```formula
 if st.serial != app.update_serial {
     app.update_serial = st.serial
     if words, bad := update.notice(st); words != "" { say(app, bad, words) }
 }
 ```
-Downloads go through `tk_http` (`docs/http.md`): WinHTTP on Windows, libcurl on Linux.
+Downloads go through `http` (`docs/http.md`): WinHTTP on Windows, libcurl on Linux.
 
 The release publishes the files with `toolbox.update_command` (`docs/toolbox.md`): a manifest and its `.sig` for each
 platform, and the program alone under `expected_file_name`.
 
 ## A product
 
-```odin
+```formula
 PRODUCT :: update.Product{
     name         = "app",                  // the manifest's "product", the stem of the release's file names
     sign_context = "app-update-v1\n",      // what a signature covers before the manifest
@@ -167,7 +165,7 @@ manifest of it. Every version that ever shipped follows it, then the new program
 ([setup.md](setup.md#an-earlier-name)). The reasons, and why no "moved" field, are in
 [src/md/features/identity-change.md](../src/md/features/identity-change.md).
 
-```odin
+```formula
 EARLIER_PRODUCT :: update.Product{name = "opencode-native", sign_context = "opencode-native-update-v1\n", public_key = KEY}
 // the release step, per platform and channel, into the folder of the earlier feed
 // "1.9.3": the last version released under the earlier name; 2.0.0 must be above it

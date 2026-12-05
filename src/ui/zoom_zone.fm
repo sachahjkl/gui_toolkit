@@ -1,11 +1,11 @@
 #module ui
 
-#import "formula:math"
-#import "formula:strings"
+#import "std:math"
+#import "std:strings"
 #import "../platform"
 store :: #import "../store"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // Zoom zones: an area with a zoom of its own, which the program applies to what it draws there; its zoom remembered by
 // the thing the area shows (src/md/features/zoom-zones.md).

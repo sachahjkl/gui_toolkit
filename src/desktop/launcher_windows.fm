@@ -1,8 +1,8 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
-#import "formula:strings"
-#import "formula:os"
+#import "std:strings"
+#import "std:os"
 
 // `<dir>\<stem>.com` for the executable `<dir>\<stem>.exe`; "" when `exe` has no extension. (cmd and PowerShell run the
 // .com before the .exe of the same name: the launcher that waits for the program.)

@@ -1,5 +1,5 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // Windows: one thread waits on the change notifications of every place an integration lives, and on the watcher's stop
 // event: the registry subtree HKCU\<registry_root> (the keys of the integration live under Software: Classes, Clients,
@@ -14,17 +14,17 @@
 // (a change). A place that goes is followed through its ancestor again. Nothing runs on a timer; changes elsewhere in an
 // ancestor wake nobody. The watcher never ends because one place did.
 
-#import "formula:os"
-#import "formula:strings"
-win :: #import "formula:windows"
-thread :: #import "formula:threads"
-#import "formula:memory"
+#import "std:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
+thread :: #import "std:threads"
+#import "std:memory"
 
 kernel32_watch :: #foreign "system:Kernel32.lib"
 
 @(default_calling_convention = "system", private = "file")
 #foreign kernel32_watch {
-	// not in core:sys/windows
+	// not in std:sys/windows
 	RegNotifyChangeKeyValue :: proc(hKey: win.HKEY, bWatchSubtree: win.BOOL, dwNotifyFilter: u32, hEvent: win.HANDLE, fAsynchronous: win.BOOL) -> win.LSTATUS ---
 }
 

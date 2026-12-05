@@ -3,14 +3,14 @@
 // A prompt (ui.prompt_open, a view): its field has the keyboard as it opens, Enter answers with what was typed, Escape
 // and Cancel give up. line_edit_wipe leaves no byte of a secret in the field's buffer nor in its undo and redo history.
 
-#import "formula:bytes"
-mem :: #import "formula:memory"
-#import "formula:testing"
+#import "std:bytes"
+mem :: #import "std:memory"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:strings"
+#import "std:collections"
+#import "std:strings"
 
 @(private = "file") WINDOW :: [2]int{700, 500}
 @(private = "file") SECRET :: "hunter2-secret"

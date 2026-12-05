@@ -3,9 +3,9 @@
 #import "base:runtime"
 img :: #import "../image"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The licence card's textures and its shader, kept with the renderer (licence_card.odin). Every texture is made on a chore
 // (ui.task: the relief is tens of milliseconds), uploaded at the next draw, and kept: a card shown again, another card of the

@@ -1,8 +1,8 @@
 #+build linux
 #module platform
 
-#import "formula:strings"
-#import "formula:collections"
+#import "std:strings"
+#import "std:collections"
 
 // Every IPv4 and IPv6 address of every interface, IPv4 first, in the C library's order otherwise. nil when the system
 // says nothing. Free with interface_addresses_destroy.
@@ -55,7 +55,7 @@ Ifaddrs :: struct {
 	data:    rawptr,
 }
 
-// (core:net has no list of the interfaces on Linux)
+// (std:net has no list of the interfaces on Linux)
 libc_ifaddrs :: #foreign "system:c"
 
 @(default_calling_convention = "c", private = "file")

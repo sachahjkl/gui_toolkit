@@ -37,7 +37,7 @@ These stay mutexes: taken rarely or held for work far longer than the lock.
 
 ## Measures
 
-`odin run tools/text_bench -o:speed -- -threads` (a few seconds) times the font package's hot paths, warmed, with 1 to 8
+Build `tools/text_bench` with `--release` and run `./build/text_bench -threads` (a few seconds) to time the font package's hot paths, warmed, with 1 to 8
 threads doing the same work at once, as the threads that lay out and paint a page do; nanoseconds per operation as each
 thread sees it (flat across a row: no contention). 16 logical cores, Windows 11, DirectWrite, Segoe UI 16 px; medians of
 three runs. Before: one mutex per shard, one mutex per glyph.

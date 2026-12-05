@@ -1,9 +1,9 @@
-#module tk_image
+#module image
 
-#import "formula:math"
-linalg :: #import "formula:math"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+linalg :: #import "std:math"
+#import "std:memory"
+#import "std:os"
 
 // A gaussian blur as three box blurs across, then three down: each box is a running sum, so a pass costs the same for any
 // radius. The values are 16-bit, premultiplied by alpha (a transparent pixel lends no colour to its neighbours).

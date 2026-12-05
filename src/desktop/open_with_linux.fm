@@ -1,5 +1,5 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // "Open with" on Linux, from the XDG specifications:
 //   - the type of a file: shared-mime-info's globs2 (`weight:type:glob`) under each data directory's mime/, and its
@@ -18,20 +18,20 @@
 // read has changed; checking that is a stat of each.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-virtual :: #import "formula:os"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:linux"
+fmt :: #import "std:format"
+virtual :: #import "std:os"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/linux"
 #import "../ascii"
 #import "../fsx"
 i18n :: #import "../i18n"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // Where the specifications are read: the data directories and the configuration ones, most important first, and the
 // names of the current desktop (Linux: the XDG Base Directory specification).

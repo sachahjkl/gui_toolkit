@@ -1,10 +1,10 @@
-# winrt: Windows Runtime APIs from Odin
+# winrt: Windows Runtime APIs from Formula
 
-`import winrt "trame:winrt"` (the package is named `tk_winrt`). It calls Windows Runtime APIs with no projection: a program
+`#import "trame:winrt"`. It calls Windows Runtime APIs with no projection: a program
 declares the vtables of the interfaces it uses (in the order of the SDK's headers, or of `windows-rs`), and this package
 gives the rest.
 
-```odin
+```formula
 winrt.init()                                             // once per thread: the multithreaded apartment
 statics, hr := winrt.factory("Windows.Storage.PathIO", IID_IPathIOStatics)
 defer winrt.release(statics)
@@ -36,7 +36,7 @@ UUID version 5, SHA-1). `piid_of(signature)` does the same; `sig_class`, `sig_in
 write the signatures (`SIG_INSPECTABLE` for `Object`), and `async_iids(result)`, `event_handler_iid(args)` and
 `typed_event_handler_iid(sender, args)` give the IDs a program needs most:
 
-```odin
+```formula
 result := winrt.sig_class("Windows.ApplicationModel.DataTransfer.ClipboardHistoryItemsResult", IID_IClipboardHistoryItemsResult)
 _, handler := winrt.async_iids(result)
 ```

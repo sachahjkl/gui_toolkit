@@ -1,15 +1,15 @@
-#module tk_png
+#module png
 
 // The tEXt chunks of a PNG file (PNG specification, 11.3.4.3): a keyword and a text, both Latin-1 with no NUL, read and
 // written without touching the pixels. The thumbnails of the freedesktop.org cache carry their file's URI and date there.
 
-#import "formula:bytes"
-endian :: #import "formula:encoding"
-#import "formula:hash"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:bytes"
+endian :: #import "std:encoding/base"
+#import "std:hash"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // One tEXt chunk.
 Text :: struct {

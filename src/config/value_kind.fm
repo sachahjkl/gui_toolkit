@@ -1,14 +1,14 @@
-#module tk_config
+#module config
 
 // A value's nature apart from its storage (Def.value_kind), and a number's unit from one table (Def.unit).
 // src/md/features/everything-palette.md, "A value's nature, apart from its storage".
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "../ascii"
 i18n :: #import "../i18n"
-#import "formula:os"
+#import "std:os"
 
 // What a value is. `Plain`: nothing more than its storage says.
 Value_Kind :: enum u8 { Plain, Font_Family, Theme, Color, Path, Address, Keys, Size, Duration, Fraction, Length, Factor, Rate }

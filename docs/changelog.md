@@ -1,9 +1,9 @@
 # changelog: a CHANGELOG made of fragments
 
-`import changelog "trame:changelog"` (the package is named `tk_changelog`; a tool imports it by a relative path). A project's
+`#import "trame:changelog"`. A project's
 `CHANGELOG.md` is made of fragments: one file per change in `changelog.d/`, beside `CHANGELOG.md`. A branch adds its
 fragment and never edits `CHANGELOG.md` nor the version, so two branches never conflict on them. When a version is
-published, `assemble` writes the fragments into that version's section and deletes them. Pure Odin with `core:os`.
+published, `assemble` writes the fragments into that version's section and deletes them. Pure Formula with `std:os`.
 
 A fragment is `changelog.d/<yyyyMMdd-HHmmss>-<subject>.md` (subject: lowercase letters, digits and `-`):
 
@@ -22,7 +22,7 @@ type: Added
 `CHANGELOG.md` follows Keep a Changelog: `## [x.y.z] - yyyy-mm-dd` sections, newest first, and the versions' links at its
 end. It has no `## [Unreleased]` section: the fragments are what is not released.
 
-```odin
+```formula
 o := changelog.Project_Options{
 	root = ".",                                                     // CHANGELOG.md and changelog.d/ ("": the current folder)
 	link = "https://github.com/owner/repo/releases/tag/v%s",        // a version's link ("": none)

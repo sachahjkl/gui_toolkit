@@ -1,17 +1,17 @@
 #+build linux
-#module tk_h264
+#module h264
 
 // openh264 (Cisco's libopenh264, by dlopen): the software encoder when there is no GPU's. Its frames are I420
 // (to_i420 on the CPU); it writes its own SPS and PPS before each IDR picture. The structures are those of
 // codec_api.h / codec_app_def.h of openh264 2.4 ..= 2.6 (soname 7), the versions whose layout this file was written
 // from: another major version is not loaded.
 
-#import "formula:sync"
-#import "formula:posix"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:sync"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 Encoder_Vtable :: struct {

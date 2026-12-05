@@ -1,8 +1,8 @@
 #module render
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:os"
 #import "base:target"
 
 // Why init, init_window or init_offscreen returned false, in words a person can act on. A machine with no graphics

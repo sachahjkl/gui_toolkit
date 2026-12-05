@@ -1,4 +1,4 @@
-// Package tk_http: HTTP and HTTPS requests with what the system has (Windows: WinHTTP; Linux: libcurl, loaded at run
+// Package http: HTTP and HTTPS requests with what the system has (Windows: WinHTTP; Linux: libcurl, loaded at run
 // time). A request blocks: a program calls it on a thread of its own. Redirects are followed; the body is bounded. (Named
 // tk_http: a program may have an `http` package of its own.)
 //
@@ -9,16 +9,16 @@
 //
 // A body received in chunks (receive.odin), a server's event stream (stream.odin) and WebSockets (socket.odin) block
 // the same way, on a worker.
-#module tk_http
+#module http
 
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "../ascii"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // One header of a request or of an answer.
 Header :: struct {

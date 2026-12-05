@@ -1,14 +1,14 @@
 // MP4 (ISOBMFF) and WebM (Matroska) muxers: encoded video and audio packets in, a playable file out, in memory, in a
 // file or through a writer procedure. The muxers are a port of Mediabunny's (MPL-2.0: the ported files say so at their
 // top); this file, the API and the output, is the toolkit's. Every procedure blocks on the output: call them on a
-// worker, not on an interface thread. Pure Odin, any target. See docs/mux.md.
-#module tk_mux
+// worker, not on an interface thread. Pure Formula, any target. See docs/mux.md.
+#module mux
 
 #import "base:runtime"
-#import "formula:os"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
 
 Error :: enum u8 {
 	None,

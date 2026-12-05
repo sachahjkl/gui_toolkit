@@ -1,6 +1,6 @@
-#module tk_http
+#module http
 
-#import "formula:collections"
+#import "std:collections"
 
 // RFC 6455's frames: the one codec of the toolkit. Linux's WebSocket speaks them over libcurl's raw connection
 // (socket_linux.odin): distributions build libcurl without its WebSocket API. Windows' WinHTTP has its own.

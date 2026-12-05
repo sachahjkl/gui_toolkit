@@ -1,4 +1,4 @@
-#module tk_desktop
+#module desktop
 
 base :: #import "../base"
 

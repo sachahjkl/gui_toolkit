@@ -7,13 +7,13 @@
 // the environment the desktop sets and the GTK settings file — and leaves the live portal read to dialogs_linux.odin's
 // D-Bus client when it is wired for a session bus. These heuristics match what most toolkits fall back to.
 
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:posix"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
 #import "../ascii"
 base :: #import "../base"
-#import "formula:collections"
+#import "std:collections"
 
 // Whether the user asked to reduce animations (GNOME "Reduce Animation", KDE "animation speed: instant"). Read from the
 // GTK settings file's gtk-enable-animations, else false (animations on). os_animations_enabled negates this.

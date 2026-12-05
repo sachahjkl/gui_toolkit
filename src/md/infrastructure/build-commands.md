@@ -54,7 +54,7 @@ papier, classeur, inspecteur and cliche build as they did.
   system, because a define changes what compiles. `linux_defines` stays for the defines of one system.
 - **`Project.link`**: what the linker gets. Odin keeps only the last `-extra-linker-flags`, so `linker_flag(p, target,
   verb, release)` makes the one flag of a command from every source: Linux's `--allow-multiple-definition` and
-  `--gc-sections` (always, stripping unused crates from the all-features prebuilt `libgt_native.a` to match MSVC `/OPT:REF`),
+  `--gc-sections` (always, stripping unused crates from the all-features prebuilt `libtrame_native.a` to match MSVC `/OPT:REF`),
   Linux's `-s` in a release with `strip` (the symbol table is a quarter of the file, and a panic says its place from
   `#caller_location`), Windows' static C runtime with `static_vcruntime` (no `vcruntime140.dll` to ship). A flag that
   each source appended would lose all but one in silence. `check` links nothing and gets none.
@@ -81,9 +81,9 @@ papier, classeur, inspecteur and cliche build as they did.
 ## The systems and the native library of a program
 
 opencode native's check could not use these commands: it checked macOS, for which it has no code, and `build_native`
-built the toolkit's Rust library (`native/gt`) that it does not link. Its own Rust library (`ocn_native`) carries the
+built the toolkit's Rust library (`native/trame`) that it does not link. Its own Rust library (`ocn_native`) carries the
 toolkit's crates (text on Linux, Mermaid, WebP), so the toolkit's library was two uncached minutes in its CI for
-nothing, and failed in the Nix sandbox: `native/gt`'s `Cargo.lock` wants crates that the program's vendored set lacks.
+nothing, and failed in the Nix sandbox: `native/trame`'s `Cargo.lock` wants crates that the program's vendored set lacks.
 
 - **`Project.systems`**: the systems the program is built for, a `Systems` (`bit_set` of `runtime.Odin_OS_Type`).
   Empty is `SYSTEMS_DEFAULT` (Windows, Linux, macOS): the programs that do not set it check what they checked.

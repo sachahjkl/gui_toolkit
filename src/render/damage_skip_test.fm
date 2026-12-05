@@ -1,6 +1,6 @@
 #module render
 
-#import "formula:testing"
+#import "std:testing"
 #import "../platform"
 
 // A partial frame of nothing is not presented, unless a capture waits for it (its copy needs the frame's texture).

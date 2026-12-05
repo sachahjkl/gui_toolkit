@@ -5,13 +5,13 @@
 // loops and a bounded one stops at its ends; a value the program sets turns the drum without a change. A duration field
 // takes keys and digits part by part, keeps its least, and opens its drums on a click.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{500, 400}
 

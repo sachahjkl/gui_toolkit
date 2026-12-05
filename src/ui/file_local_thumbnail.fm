@@ -7,16 +7,16 @@
 // public: a program with workers of its own makes its thumbnails by the same rules.
 
 #import "base:runtime"
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 desktop :: #import "../desktop"
 exif :: #import "../exif"
 fsx :: #import "../fsx"
 img :: #import "../image"
 paint :: #import "../paint"
 svg :: #import "../svg"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // A larger picture is not decoded here: the system's thumbnail, if it has one.
 FILE_THUMB_DECODE_BYTES :: 64 << 20

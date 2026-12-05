@@ -6,17 +6,17 @@
 // allow fails too: the list follows the code.
 #module angles_test
 
-fmt :: #import "formula:format"
-vmem :: #import "formula:os"
-#import "formula:lexer"
-#import "formula:memory"
-#import "formula:parser"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+vmem :: #import "std:os"
+#import "std:lang/lexer"
+#import "std:memory"
+#import "std:lang/parser"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
 ascii :: #import "trame:ascii"
-#import "formula:collections"
+#import "std:collections"
 
 // The package that holds the radians: the only place they are not a boundary.
 TURN_DIR :: "turn"

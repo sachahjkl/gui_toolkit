@@ -1,6 +1,6 @@
-#module tk_testkit
+#module testkit
 
-#import "formula:sync"
+#import "std:sync"
 
 // Reusable thread barrier that releases all waiting threads once `thread_count` arrive.
 Barrier :: struct {

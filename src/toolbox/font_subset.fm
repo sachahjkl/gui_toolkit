@@ -1,13 +1,13 @@
-#module tk_toolbox
+#module toolbox
 
 // A TrueType font cut down to the glyphs of some characters: what a program embeds of an icon font is then what it
 // draws (Lucide: about 90 of its 1900 icons, 30 KB of its 900 KB).
 
-fmt :: #import "formula:format"
-#import "formula:slice"
+fmt :: #import "std:format"
+#import "std:slice"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The tables a subset keeps; every other one (GSUB's ligatures by name, kerning, hinting) goes.
 @(private = "file")

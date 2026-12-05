@@ -1,9 +1,9 @@
 # prefs_page: a settings page from the preferences
 
-`import prefs_page "trame:prefs_page"` (the package is named `tk_prefs_page`). It builds a program's settings from its
+`#import "trame:prefs_page"`. It builds a program's settings from its
 preference registry ([config.md](config.md)), with no code per preference, in the look of Tower's settings.
 
-```odin
+```formula
 page: prefs_page.Page                         // kept between frames; prefs_page.destroy(&page) at the end
 
 ui.next({width = ui.fill(), height = ui.fill()})
@@ -50,7 +50,7 @@ test, a headless run). A test that keeps one file sets that field afterwards, in
 (`changelog_register`), the file `files.prefs` ("": none), then `--pref` in `args`. It gives the arguments that are
 not preferences and the problems (the file's first). It reads a file: call it at the start, before the loop.
 
-```odin
+```formula
 app.files = prefs_page.program_files(APP_FOLDER, memory = headless)
 rest, problems := prefs_page.prefs_open(&app.prefs, app.files, prefs_page.STANDARD_ALL, standard_defaults(), {PREF_DEFS[:]}, os.args[1:])
 for p in problems { log.warn(p) }
@@ -66,7 +66,7 @@ every program inherits them. `standard_register` registers the sets asked, with 
 bounds, search tags and the titles of their groups; the page then draws them with no code of the program's.
 [settings.md](settings.md) lists every one with its default.
 
-```odin
+```formula
 d := prefs_page.STANDARD_DEFAULTS   // system, machined, 14 px, glow 1, in the menu, updates on
 d.theme, d.app_name = "cliche", "cliche"
 prefs_page.standard_register(&prefs, prefs_page.STANDARD_ALL, d)
@@ -249,7 +249,7 @@ A program with global shortcuts ([shortcuts.md](shortcuts.md)) gives its service
 `Page_Options.shortcut_prefs`, each preference that holds a shortcut's keys (a `Keys` Def) with the shortcut's id in the
 service:
 
-```odin
+```formula
 SHORTCUTS := [?]prefs_page.Shortcut_Pref{{pref = "shortcut.region", id = "region"}, {pref = "shortcut.screen", id = "screen"}}
 opts.shortcuts, opts.shortcut_prefs = app.shortcuts, SHORTCUTS[:]
 ```
@@ -294,7 +294,7 @@ reads a file of the program's own format (a task reads it, `config.load_text` se
 carried from another machine. `Page_Options.changed` hears of each value that changed; the loop's writer saves them. JSON,
 TOML and INI are written only.
 
-```odin
+```formula
 prefs_page.export_to(&page, path, prefs_page.export_format_of(path))   // what the dialog's answer does
 prefs_page.import_from(&page, path)
 text := config.export(&prefs, .Toml)
@@ -313,7 +313,7 @@ themes' cards: a line that says themes can be made, then the file's path as a li
 commented example; nothing changes until a line is written) and opens it in the system's editor, on a task. It is read
 again when it changes.
 
-```odin
+```formula
 prefs_page.themes_file_init(&app.themes_file, themes_path, app_themes[:])   // the program's themes: first, and what `from` names
 defer prefs_page.themes_file_destroy(&app.themes_file)
 
@@ -344,7 +344,7 @@ card too narrow for all its dots shows fewer. It returns the index of the one cl
 
 A program with one window shows its settings in place of its main view (papier: in place of the history):
 
-```odin
+```formula
 // the state: settings_open: bool, page: prefs_page.Page
 open_settings :: proc(app: ^App) {   // the gear button, Ctrl+,
 	app.settings_open = true
@@ -396,9 +396,9 @@ every program, after the program's pages. The program gives its product and wher
 (`licence.Store_Options`), its name as people read it, its site's pricing page, and for the licence card its logo (the
 bytes of its PNG) and its vendor's name:
 
-```odin
+```formula
 prefs_page.licence_init(&app.licence, &app.main.state, {
-	store = {product = PRODUCT, program = APP_NAME, accept_dev = ODIN_DEBUG},
+	store = {product = PRODUCT, program = APP_NAME, accept_dev = #config(DEBUG, false)},
 	name = "Inspecteur", pricing_url = "https://inspecteur.froment.software/pricing/", owner = app.main.win,
 	logo = identity.ICONS[6].png, vendor = "Froment Software",
 })                                                         // at the start: the store, its first read (a task)
@@ -430,7 +430,7 @@ the install at a start, keeps the user's answer in the settings, and shows the *
 sidebar. The program declares what it is, as data: a `setup.Setup_Options` (its `desktop.Identity`, its version, its install
 folder, its icons, its own options and `prepare` for its parts: the PATH, the start with the session).
 
-```odin
+```formula
 prefs_page.install_init(&app.install, &app.prefs, setup_options())   // its settings loaded (registers install.choice)
 prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)   // the "By" line's mark
 prefs_page.install_offer(&app.install, &app.main.state, offer = !app.demo)   // its window open: read on a task
@@ -490,7 +490,7 @@ the installation: what a person on a slow machine copies and sends. A program on
 `prefs_page.diagnostics_of(&app.main)`; a program with a loop of its own fills the source itself: its renderer, its
 window, a `host.Frame_Ring` it feeds with `host.frame_add`, and whether partial redraw is on. No renderer: no page.
 `diagnostics_rows(source, version, system)` gives the lines the page shows. One line each: the program (`Page_Options.version`), the
-toolkit (`ui.VERSION`), the system (`core:sys/info`, read once on a task), the graphics adapter and API
+toolkit (`ui.VERSION`), the system (read once on a task), the graphics adapter and API
 (`render.adapter_info`, with a warning above the lines when it is a software rasterizer), the window's size in pixels and
 its scale, the last frames' total, build and draw times (median and 95th percentile: `host.frame_stats`, kept in every
 build), and partial redraw with the share of the pixels it drew. The lines are made again once a second while the page is
@@ -535,7 +535,7 @@ The source reads the preferences again when one is registered, and when the lang
 the program's of that moment: one add at the start is enough, and a second add does nothing. When the pages a program
 shows change, it bumps `palette_settings.source.version`. `Palette_Settings` stays where it is while the palette has it.
 
-```odin
+```formula
 prefs_page.palette_settings_add(&app.palette, &app.palette_settings, &app.prefs, &app.page,
     proc(user: rawptr) -> prefs_page.Page_Options { return settings_options((^App)(user)) },
     proc(user: rawptr) { (^App)(user).settings_open = true }, app)
@@ -545,7 +545,7 @@ prefs_page.palette_settings_add(&app.palette, &app.palette_settings, &app.prefs,
 
 `Updates` is a program's Updater ([update.md](update.md)) with what every program wrote around it:
 
-```odin
+```formula
 prefs_page.updates_start(&app.updates, {
     product = PRODUCT, repository = "owner/app", version = APP_VERSION,
     prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,

@@ -33,7 +33,7 @@ The times are read on the program's clock: `Scroll_Marks_Options.now_ms` (now, m
 The program keeps a `ui.Scroll_Marks` between builds. It gives the marks when its items change, with a version of its own,
 and it gives each mark's place at each build, where it already goes over its items:
 
-```odin
+```formula
 marks: ui.Scroll_Marks                                     // the program's; ui.scroll_marks_destroy frees it
 
 if ui.scroll_marks_stale(&marks, version) {                // the items changed

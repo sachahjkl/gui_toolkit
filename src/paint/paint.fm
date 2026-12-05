@@ -1,16 +1,16 @@
 // paint: a vector rasterizer on the CPU for pictures made ahead of time (logos, icons): an RGBA canvas, paths of lines,
 // Béziers and arcs, filled and stroked with antialiasing, solid colours and gradients, a clip, one canvas drawn into another
-// at another size, PNG and .ico files. Pure Odin, no platform code, deterministic: the same calls make the same bytes on
+// at another size, PNG and .ico files. Pure Formula, no platform code, deterministic: the same calls make the same bytes on
 // every system. See docs/paint.md.
 //
 // A canvas holds premultiplied colours as f32, so that layers and resampling add no rounding of their own; 8 bits come
 // only when a file is written.
-#module tk_paint
+#module paint
 
 #import "base:runtime"
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:memory"
+#import "std:memory"
 
 // A colour, not premultiplied: red, green, blue and alpha, from 0 to 1.
 Color :: [4]f32

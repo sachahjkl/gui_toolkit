@@ -1,7 +1,7 @@
 #+private
-#module tk_rpc
+#module rpc
 
-#import "formula:memory"
+#import "std:memory"
 
 // The last bytes of the child's standard error: a ring that keeps `cap` bytes and drops the oldest. The errors thread
 // writes it; any thread copies it out (under the peer's lock).

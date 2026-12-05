@@ -6,15 +6,15 @@
 //   steps := []ui.Stepper_Step{{label = "Unpack", state = .Done}, {label = "Install", state = .Active}, {label = "Check"}}
 //   ui.stepper("###install_steps", steps)
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "../draw"
 #import "../font"
 #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Stepper_State :: enum u8 {
 	Pending,   // not started: a hollow ring (its number with `numbers`)

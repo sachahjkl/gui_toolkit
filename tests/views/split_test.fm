@@ -4,12 +4,12 @@
 // new stack beside it (each lone, no tab strip, a handle between), on its middle a tab of it; a space without content
 // has a centre zone; the space's line keeps the zones' axes and the stacks' shares.
 
-#import "formula:testing"
+#import "std:testing"
 store :: #import "trame:store"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-fmt :: #import "formula:format"
+#import "std:collections"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{1000, 700}
 @(private = "file") FRAMES_MAX :: 60

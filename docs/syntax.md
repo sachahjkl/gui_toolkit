@@ -1,11 +1,11 @@
 # syntax: the colours of source code
 
-`import syntax "trame:syntax"` (the package is named `tk_syntax`). A lexer, not a parser: it puts runs of characters in
+`#import "trame:syntax"`. A lexer, not a parser: it puts runs of characters in
 classes, and the program colours each class: the site's code blocks (`site.write_code_block`, spans of the style sheet),
-a file manager's preview of a text (runs of rich text). Pure Odin, any target.
+a file manager's preview of a text (runs of rich text). Pure Formula, any target.
 
-```odin
-l, ok := syntax.language_of_file("main.odin")    // by its name or extension; or syntax.language("odin", project)
+```formula
+l, ok := syntax.language_of_file("main.fm")    // by its name or extension; or syntax.language("odin", project)
 l, ok = syntax.guess(clipboard_text)             // a text with no name: by what it holds
 spans: [dynamic]syntax.Span
 syntax.spans(text, l, &spans)                    // {start, end, class}: in order, none overlapping, the plain left out
@@ -96,7 +96,7 @@ and `code_type`), and `code_highlight(language)` gives `text_edit` its `highligh
 several lines is coloured on its first line only). The theme's colours are its hues: purple, green, the weak text, blue
 and cyan (`Palette.blue`, `purple`, `cyan`, `rose`; the accent when a palette has none).
 
-```odin
+```formula
 l, ok := syntax.guess(text)
 if ok {
     runs := make([dynamic]ui.Rich_Run, context.temp_allocator)

@@ -3,12 +3,12 @@
 // A ```mermaid block in Markdown with the real layout (mermaid.layout, the native library): its text at the first frame,
 // then its diagram, drawn, once the chore answers.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:markdown"
 mermaid :: #import "trame:mermaid"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 Md_App :: struct {

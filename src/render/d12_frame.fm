@@ -2,13 +2,13 @@
 #module render
 
 @(require) #import "base:runtime"
-@(require) fmt :: #import "formula:format"
-@(require) win :: #import "formula:windows"
+@(require) fmt :: #import "std:format"
+@(require) win :: #import "std:sys/windows"
 @(require) d3d12 :: #import "vendor:directx/d3d12"
 @(require) #import "vendor:directx/dxgi"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Direct3D 12 backend: frames. See d12_core.odin for the overview.
 #if HAS_D3D12 {

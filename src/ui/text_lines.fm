@@ -1,9 +1,9 @@
 #module ui
 
-#import "formula:utf8"
+#import "std:text/utf8"
 #import "../font"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Visual lines of edited text: each paragraph ("\n"-separated) is one line, or, with a width, as many as it takes to
 // fit: lines break at the font backend's line break opportunities (UAX #14 on the whole paragraph: spaces, hyphens,

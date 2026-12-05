@@ -1,12 +1,12 @@
 #+build windows
-#module tk_process
+#module process
 
 // Other processes on Windows: a start time (the process's creation time) and an end (TerminateProcess). Windows has no
 // signals: Terminate and Kill both end the process at once, the others are not here. A priority and an affinity are not
 // here yet. The process is opened, then its creation time must be the one given: a handle names one process for as long
 // as it is open, so the check and the act are on the same process.
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 // The exit code of a process ended by signal_process: what Windows' own Task Manager gives.
 @(private = "file") TERMINATED_EXIT_CODE :: 1

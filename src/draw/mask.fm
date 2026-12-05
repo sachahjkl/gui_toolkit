@@ -1,7 +1,7 @@
 #module draw
 
 #import "../render"
-#import "formula:collections"
+#import "std:collections"
 
 // Masks (CSS Masking 1 §7): content drawn into a layer is multiplied by the coverage of mask layers drawn after it,
 // each one an image, a gradient, text... whose coverage is its alpha or its luminance, composited with the layers

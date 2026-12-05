@@ -1,4 +1,4 @@
-#module tk_setup
+#module setup
 
 // The Setup dialog: the program, its version, the state of its install in a sentence, where its files are, and what can
 // be done: Install (or Repair, Upgrade, Update the shortcuts), Uninstall, Open the installed copy, Do not install; the
@@ -25,12 +25,12 @@
 // The events tell the program what to keep (Choice_*) and when to end (Launched: the installed copy runs).
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
 base :: #import "../base"
 desktop :: #import "../desktop"
 i18n :: #import "../i18n"
@@ -40,9 +40,9 @@ lucide :: #import "../lucide"
 #import "../render"
 svg :: #import "../svg"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Dialog :: struct {
 	open:      bool,

@@ -1,14 +1,14 @@
 #+build !linux
 #+build !windows
-#module tk_process
+#module process
 
 // Elsewhere (macOS, the BSDs): os.process_start's own search and spawn.
 
-#import "formula:os"
-#import "formula:memory"
+#import "std:os"
+#import "std:memory"
 #import "base:target"
-#import "formula:strings"
-#import "formula:linux"
+#import "std:strings"
+#import "std:sys/linux"
 
 @(private)
 resolve :: proc(name: string, env: []string) -> (path: string, ok: bool) { return name, name != "" }

@@ -1,14 +1,14 @@
 #+build linux
-#module tk_process
+#module process
 
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
-#import "formula:collections"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:collections"
 #import "base:target"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 // The nice value the test's child is given (a user may lower a priority: 0 -> 7).
 @(private = "file") TEST_NICE :: 7

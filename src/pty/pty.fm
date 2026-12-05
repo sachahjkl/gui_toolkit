@@ -14,14 +14,14 @@
 // Every call blocks (base.blocking), even resize: the interface's thread never calls them. read runs on a thread of its
 // own; write may wait for the child to read, so it runs on a thread too (the reader's, or another). read, write and
 // resize may run beside each other and beside stop and wait; destroy runs alone, after the reader returned.
-#module tk_pty
+#module pty
 
-#import "formula:os"
-#import "formula:sync"
-time :: #import "formula:temporal"
+#import "std:os"
+#import "std:sync"
+time :: #import "std:temporal"
 base :: #import "../base"
 process :: #import "../process"
-#import "formula:memory"
+#import "std:memory"
 
 // What start gives the child.
 Start_Options :: struct {

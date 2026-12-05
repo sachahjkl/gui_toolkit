@@ -2,9 +2,9 @@
 
 #import "../font"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Pictures: retained drawing. What is drawn between picture_begin and picture_end is recorded into a Picture instead
 // of the frame: its instances, clips, gradients and transforms, in the picture's own space. The first replay uploads

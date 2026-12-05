@@ -11,20 +11,18 @@
 // A Writer is the same worker for a file a program formats itself (JSON...): `writer_put` hands it the whole content.
 //
 // A zero Store is one in memory only (no path: as in tests); every procedure takes it.
-//
-// The package is named `tk_store` (the directory is `store`, imported as `trame:store`), as the toolkit's others.
-#module tk_store
+#module store
 
 #import "base:runtime"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "../fsx"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The rest the changes wait for before the file is written, and the longest a change waits while others go on.
 WAIT_MS :: 1000

@@ -3,16 +3,16 @@
 //   odin run tools/textcompare -- -out <dir> [-dpr 1.75] [-space srgb|linear] [-software] [-frames 300] [-scene name]
 #module main
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
-#import "formula:strconv"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "std:text/strconv"
+time :: #import "std:temporal"
 png :: #import "../../src/png"
 #import "../../src/draw"
 #import "../../src/font"
 #import "../../src/render"
-#import "formula:memory"
+#import "std:memory"
 
 Scene :: struct {
 	name: string,

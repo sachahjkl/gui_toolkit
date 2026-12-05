@@ -11,10 +11,10 @@
 //
 // ui.chord_text gives a ui.Chord's with the same words.
 
-#import "formula:strings"
+#import "std:strings"
 #import "../ascii"
 i18n :: #import "../i18n"
-#import "formula:os"
+#import "std:os"
 
 key_text :: proc{key_text_key, key_text_hotkey, key_text_written}
 

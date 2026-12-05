@@ -5,12 +5,12 @@
 //   odin test tests/image -collection:trame=src -vet
 #module image_test
 
-#import "formula:testing"
+#import "std:testing"
 font :: #import "trame:font"
 image :: #import "trame:image"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 RED :: image.Color{255, 0, 0, 255}

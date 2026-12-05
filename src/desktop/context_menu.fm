@@ -1,4 +1,4 @@
-#module tk_desktop
+#module desktop
 
 // Asynchronous system shell context menu (src/md/features/context-menu.md): queries and invokes third-party shell
 // actions for selected files, folders, or a folder background without blocking the interface thread.
@@ -11,15 +11,15 @@
 //   * Other systems (context_menu_other.odin): returns an empty list.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
 #import "../ascii"
 base :: #import "../base"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Maximum nesting depth walked when converting native submenus (guards against corrupt or cyclic shell menus).
 CONTEXT_MENU_MAX_DEPTH :: 8

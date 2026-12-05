@@ -1,6 +1,6 @@
 #module gt_base
 
-#import "formula:testing"
+#import "std:testing"
 #import "base:target"
 
 // The start clock counts from the process's start as the system knows it, not from main: on Linux and Windows the

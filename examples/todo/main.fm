@@ -1,20 +1,20 @@
 // gui_toolkit example: a todo app (the Odin counterpart of apps/todo in gui_fidget).
 #module todo
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
 #import "trame:devtools"
 #import "trame:draw"
 #import "trame:font"
 host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 Filter :: enum { All, Active, Done }
 
@@ -25,7 +25,7 @@ Task :: struct {
 }
 
 App :: struct {
-	devtools: ^devtools.Server,   // TOOLKIT_DEVTOOLS=<port>: driven with the Chrome DevTools Protocol
+	devtools: ^devtools.Server,   // TRAME_DEVTOOLS=<port>: driven with the Chrome DevTools Protocol
 	shared:   host.Shared,        // the device, the fonts (shared.font: the interface's), the theme
 	main:     host.Host,          // the window, its interface (main.state), its frames
 	icons:    font.Font_Id,

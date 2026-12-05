@@ -1,11 +1,11 @@
 #module render
 
-@(require) fmt :: #import "formula:format"
-@(require) #import "formula:sync"
-@(require) time :: #import "formula:temporal"
+@(require) fmt :: #import "std:format"
+@(require) #import "std:sync"
+@(require) time :: #import "std:temporal"
 @(require) base :: #import "../base"
 @(require) #import "../platform"
-#import "formula:os"
+#import "std:os"
 
 // The device at rest (src/md/infrastructure/device-rest.md): a renderer whose windows are all hidden lets its device go,
 // and keeps everything a program holds of it. It is then in the CPU stage (cpu_stage.odin) again, `resting`: its texture

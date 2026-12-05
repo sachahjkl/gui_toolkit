@@ -5,12 +5,12 @@
 // alone for a thumbnail, a frame that asks for 65535 by 65535 refused, a frame past the screen clipped, and a fuzz test
 // with a fixed seed: never a read outside the file, never a frame list past its budget.
 
-rand :: #import "formula:random"
-#import "formula:testing"
+rand :: #import "std:random"
+#import "std:testing"
 #import "trame:gif"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A GIF written by hand: a screen of `w` by `h`, four colours (black, red, green, blue), its frames with their
 // disposal and delay. The codes are written with a clear before each: every pixel one code, the table never grows.

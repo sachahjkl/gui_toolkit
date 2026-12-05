@@ -3,15 +3,15 @@
 // The debug window (debug-panel.md, "One surface"): a view of the window's Views, its tabs (View, then a tab per
 // panel), a filter, the panel shown in a dense body that scrolls; a panel pinned is a view of its own.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:reflect"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:reflect"
 
 // The window's first width and height, and a pinned panel's, in the program's text sizes.
 @(private) WINDOW_EM :: 24

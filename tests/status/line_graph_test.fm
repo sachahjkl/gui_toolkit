@@ -3,11 +3,11 @@
 // Value_History (a ring of the last N values), graph_top (a round top, at least a floor), line_graph_top, and a
 // line graph and a meter bar built without a window.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:font"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(test)
 a_value_history_keeps_the_last_values :: proc(t: ^testing.T) {

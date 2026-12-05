@@ -3,12 +3,12 @@
 // The tool bars scene: one editor's tool bar, declared once, shown twice at the same narrow width: folding what does not
 // fit into its "…" menu (open from the start, so a picture shows its sections), then wrapping onto more lines.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "trame:draw"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 BAR_TOOLS :: [8]string{lucide.MOUSE_POINTER, lucide.PENCIL, lucide.HIGHLIGHTER, lucide.MOVE_UP_RIGHT, lucide.SQUARE, lucide.CIRCLE, lucide.TYPE, lucide.CROP}
 BAR_TOOL_NAMES :: [8]string{"Select", "Pen", "Highlighter", "Arrow", "Rectangle", "Ellipse", "Text", "Crop"}

@@ -21,5 +21,5 @@ toolkit keeps its own the same way, and `release.ship` assembles them.
 
 `./build/changelog -new -type:Added -subject:thing "-text:**...**: ..."` writes one;
 `-check` (CI) verifies that all fragments are well formed and none was already released; `-assemble` prints what the next
-version brings. `./build/tk release <patch|minor|major|x.y.z>` assembles them into a `## [<version>]` section, writes the version and
+version brings. `./build/trame release <patch|minor|major|x.y.z>` assembles them into a `## [<version>]` section, writes the version and
 deletes them.

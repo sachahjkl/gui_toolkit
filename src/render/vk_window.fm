@@ -1,12 +1,12 @@
 #module render
 
-fmt :: #import "formula:format"
-#import "formula:slice"
+fmt :: #import "std:format"
+#import "std:slice"
 vk :: #import "vendor:vulkan"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Vulkan windows (step 2 of src/md/infrastructure/gpu-backends.md): a surface from the window's neutral handles
 // (vk_surface_from_handles, Wayland or XCB), a swap chain on it, and a frame image of the window's own.

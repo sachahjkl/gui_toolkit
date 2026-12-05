@@ -1,4 +1,4 @@
-#module tk_toolbox
+#module toolbox
 
 cli :: #import "../cli"
 
@@ -17,15 +17,15 @@ cli :: #import "../cli"
 // same on every system. A crate only one system links (windows on Windows) is listed for both: a licence given that a
 // binary does not need costs a line, one missing breaks the licence.
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
 #import "../ascii"
 tk_json :: #import "../json"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 NOTICES_FILE :: "THIRD-PARTY-NOTICES"
 // The targets whose crates the notices give: those the programs ship.

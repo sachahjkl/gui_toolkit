@@ -1,7 +1,7 @@
 #module ui
 
-#import "formula:slice"
-#import "formula:collections"
+#import "std:slice"
+#import "std:collections"
 
 // A Fenwick tree (binary indexed tree) over n values: a value changed, the sum of the first i values, and the place
 // where those sums pass a bound, each in O(log n). The find bar counts its matches with one (find.odin) and a virtual

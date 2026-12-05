@@ -3,25 +3,25 @@
 
 // The XDG portal's FileChooser backend (src/md/features/file-picker.md): a D-Bus adapter. It owns PORTAL_BUS_NAME,
 // serves OpenFile, SaveFile and SaveFiles at PORTAL_OBJECT, and answers each call with a process of its own: `child`
-// (gt-file-picker --json) gets the request as JSON on its stdin and prints the answer as JSON. The bus is driven by one
+// (trame-file-picker --json) gets the request as JSON on its stdin and prints the answer as JSON. The bus is driven by one
 // thread (the one in portal_run); each call's process is fed and read by a thread of its own, which wakes the bus's
 // thread through a pipe when its answer is there. Close on a call's Request object ends its process.
 
 #import "base:runtime"
-virtual :: #import "formula:os"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:linux"
-#import "formula:posix"
-thread :: #import "formula:threads"
+virtual :: #import "std:os"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/linux"
+#import "std:sys/posix"
+thread :: #import "std:threads"
 #import "../dbus"
 #import "../platform"
 tk_process :: #import "../process"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
-#import "formula:temporal"
+#import "std:temporal"
 
 // RequestName's flag: fail when another process owns the name, rather than wait in its queue.
 @(private = "file") NAME_DO_NOT_QUEUE :: 4

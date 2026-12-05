@@ -6,17 +6,17 @@
 // magnifier opens the sidebar with the search focused; its "…" menu holds the version, the file, Export and Import; a
 // pull of its edge opens it; the fold button is at the same pixel in both states.
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 config :: #import "trame:config"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 Rail_App :: struct {

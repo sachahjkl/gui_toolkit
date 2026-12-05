@@ -15,18 +15,18 @@
 //   ui.choice_memory_close(&app.choices)                 // the program's end: the file is written when it returns
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
 #import "../fsx"
 store :: #import "../store"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A choice's weight halves every this many days without being made again; the memory keeps at most this many choices
 // (the lightest go first).

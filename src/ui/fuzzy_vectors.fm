@@ -6,11 +6,11 @@
 // needle longer than FUZZY_VEC_QUERY_MAX or haystack longer than FUZZY_VEC_NAME_MAX falls back to fuzzy_score_scalar.
 
 #import "base:intrinsics"
-#import "formula:unicode"
-#import "formula:utf8"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:text/unicode"
+#import "std:text/utf8"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") FUZZY_VEC_BLOCK :: 16
 @(private = "file") FUZZY_VEC_NAME_MAX :: 128

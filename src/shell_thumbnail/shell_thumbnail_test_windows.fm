@@ -4,9 +4,9 @@
 // The whole COM path as the shell takes it, in this process: DllGetClassObject, the factory, the provider's two
 // interfaces, a memory stream for the document, the bitmap. One test: `set` is the process's (the DLL's @(init)).
 
-#import "formula:testing"
-win :: #import "formula:windows"
-#import "formula:memory"
+#import "std:testing"
+win :: #import "std:sys/windows"
+#import "std:memory"
 
 shlwapi_ :: #foreign "system:Shlwapi.lib"
 

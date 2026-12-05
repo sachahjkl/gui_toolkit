@@ -4,7 +4,7 @@ An icon in the notification area (the "system tray") with a tooltip, a menu and 
 toolkit's (`src/platform/tray.fm`); Windows implements it with `Shell_NotifyIconW` version 4 (`tray_win32.fm`), Linux with StatusNotifierItem and
 `org.freedesktop.Notifications` over D-Bus (`tray_linux.fm`); other systems answer "not supported" (`tray_stub.fm`: `tray_create` returns nil, the other calls do nothing).
 
-```odin
+```formula
 tray := platform.tray_create(app.win, #load("chat.png"), "Chat")
 platform.tray_set_menu(tray, {
 	{id = 1, text = "Open", default = true, shortcut = "Ctrl+Shift+O"},

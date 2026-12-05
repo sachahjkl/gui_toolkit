@@ -4,13 +4,13 @@
 // and their values, Toolkit.debugSet {path, value} sets one, Toolkit.debugPress {path} presses an act. On the interface
 // thread before this frame's build: the program's code under the call runs there, and the build shows it.
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:strings"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:strings"
 debug :: #import "../debug"
 #import "../ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // "": answered in `sb`; else why not.
 @(private)

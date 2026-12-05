@@ -1,10 +1,10 @@
 #+build windows
 #module gt_base
 
-#import "formula:strings"
-win :: #import "formula:windows"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
+#import "std:memory"
+#import "std:os"
 
 // (winnt.h)
 @(private = "file") SECURITY_MANDATORY_HIGH_RID :: 0x3000

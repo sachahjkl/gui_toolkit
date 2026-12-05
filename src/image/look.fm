@@ -1,9 +1,9 @@
-#module tk_image
+#module image
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // `img` with a frame of `color`, `width` pixels thick: around it (the picture grows), or over its outer pixels when
 // `inside` (the size stays).

@@ -1,12 +1,12 @@
-#module tk_http
+#module http
 
 // Request bodies of HTML forms, built in memory: multipart/form-data (text fields and files) and
 // application/x-www-form-urlencoded, and a query string added to a URL. Pure: no system call.
 
-#import "formula:bytes"
-rand :: #import "formula:random"
-#import "formula:strings"
-#import "formula:os"
+#import "std:bytes"
+rand :: #import "std:random"
+#import "std:strings"
+#import "std:os"
 
 // A field of a multipart form: a text, or a file when file_name is set.
 Form_Field :: struct {

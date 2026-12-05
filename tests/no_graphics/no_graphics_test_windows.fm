@@ -8,20 +8,20 @@
 #module no_graphics_test
 
 @(require) #import "base:runtime"
-@(require) fmt :: #import "formula:format"
-@(require) #import "formula:os"
-@(require) #import "formula:strings"
-@(require) win :: #import "formula:windows"
-@(require) #import "formula:testing"
-@(require) time :: #import "formula:temporal"
+@(require) fmt :: #import "std:format"
+@(require) #import "std:os"
+@(require) #import "std:strings"
+@(require) win :: #import "std:sys/windows"
+@(require) #import "std:testing"
+@(require) time :: #import "std:temporal"
 @(require) host :: #import "trame:host"
 @(require) #import "trame:platform"
 @(require) #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
-#import "formula:threads"
-#import "formula:linux"
+#import "std:threads"
+#import "std:sys/linux"
 
 #if render.RENDER_FAULTS && render.HAS_D3D12 {
 

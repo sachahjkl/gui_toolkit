@@ -4,11 +4,11 @@
 // them: its icon as far from its end as from its top and bottom, its words' end given back what the round takes, and
 // button_width as wide as the button laid out.
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 the_formulas_of_rounded_ends :: proc(t: ^testing.T) {

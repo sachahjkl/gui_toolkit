@@ -1,7 +1,7 @@
 // libghostty-vt, the terminal emulation of Ghostty: the types of its C API that the terminal uses. Its numbers and its
 // calls are in vt_gen.odin, made from its headers by tk gen_vt. The layouts here are written by hand: tests/vt reads
 // through them on the real library.
-#module tk_vt
+#module vt
 
 Vt_Terminal :: distinct rawptr
 Vt_State    :: distinct rawptr

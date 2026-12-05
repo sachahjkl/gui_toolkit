@@ -4,7 +4,7 @@ One palette for every program: the same look, the same keys, the same prefixes. 
 palette asks them, ranks their items together on a chore, shows them, and returns the choice. The design and its
 reasons are in [src/md/features/palette.md](../src/md/features/palette.md).
 
-```odin
+```formula
 App :: struct {
 	palette:  ui.Command_Palette,
 	settings: prefs_page.Palette_Settings,
@@ -202,7 +202,7 @@ the settings page's table (`prefs_page.control_of`):
   translated once when the step opens, not at each build. A program whose list changed shows it when the step opens
   again.
 
-```odin
+```formula
 // The model button: the form of "Set the model", the model in use marked
 if ui.button("###model", model_name).clicked { ui.palette_open_form(&app.palette, "model.set") }
 ui.palette_commands(&app.palette, COMMANDS[:], disabled[:], {user = app, choices = model_choices, initial = proc(user: rawptr, index: int, argument: string, allocator: runtime.Allocator) -> (string, bool) {

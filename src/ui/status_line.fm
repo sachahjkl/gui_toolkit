@@ -9,8 +9,8 @@
 //	if msg := ui.status_text(&app.status); msg != "" { ui.label(msg) } else { ... the bar's usual words }
 //	ui.status_destroy(&app.status)                                 // at the end
 
-fmt :: #import "formula:format"
-#import "formula:memory"
+fmt :: #import "std:format"
+#import "std:memory"
 
 // How long a message shows by default, in ms.
 STATUS_SHOWN_MS :: 3000

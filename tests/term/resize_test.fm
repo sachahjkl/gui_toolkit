@@ -3,14 +3,14 @@
 // A grid whose box is dragged fast (a window or a panel resized): it stays anchored at its top left corner, its cells keep
 // their size, its columns and rows keep their number until the box rests, and the program behind it is told one new size.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:term"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+fmt :: #import "std:format"
 
 @(private = "file")
 Dragged :: struct {

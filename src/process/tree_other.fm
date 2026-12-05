@@ -1,12 +1,12 @@
 #+build !linux
 #+build !windows
-#module tk_process
+#module process
 
 // Elsewhere the tree is the child alone (process-trees.md, "Elsewhere"): no group, no keeper, no job.
 
-#import "formula:io"
-#import "formula:os"
-time :: #import "formula:temporal"
+#import "std:io"
+#import "std:os"
+time :: #import "std:temporal"
 #import "base:target"
 
 tree_start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (t: Tree, err: os.Error) {

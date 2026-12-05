@@ -1,15 +1,15 @@
 #module ui
 
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:unicode"
-#import "formula:utf8"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
+#import "std:text/unicode"
+#import "std:text/utf8"
 #import "../draw"
 #import "../font"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Find in a view (src/md/features/find-in-view.md): one find per window, over one view, with its bar (find_bar.odin).
 // The model is rows: a view that builds only part of its content gives them (`Text_Rows`, the selection's: a lazy column's

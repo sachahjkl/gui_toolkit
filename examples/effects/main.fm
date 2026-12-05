@@ -1,7 +1,7 @@
 // Effects demo (draw layer only, no UI): filter chains on layers (blur, color matrices, drop shadows), blend modes,
 // backdrops (frosted glass), ellipse and polygon clips, glowing text.
 //
-//   odin run tools/tk -- build effects
+//   odin run tools/trame -- build effects
 //   effects.exe [--time=SECONDS]     freeze the animation at that time (screenshots)
 //               [--stress=N]         N blurred, shadowed cards over a frosted backdrop each, instead of the demo
 //               [--bench=FRAMES]     print instance / layer / pass counts, CPU and GPU times (the GPU time of each
@@ -11,23 +11,23 @@
 //               [--half]             filter results in fp16 (render.set_filter_precision), not 8 bits
 #module effects
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "trame:devtools"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 App :: struct {
-	devtools: ^devtools.Server,   // TOOLKIT_DEVTOOLS=<port>: driven with the Chrome DevTools Protocol
+	devtools: ^devtools.Server,   // TRAME_DEVTOOLS=<port>: driven with the Chrome DevTools Protocol
 	win:     ^platform.Window,
 	r:       render.Renderer,
 	fonts:   font.State,

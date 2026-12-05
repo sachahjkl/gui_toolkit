@@ -1,5 +1,5 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // Thumbnails on Linux, the freedesktop.org Thumbnail Managing Standard (0.9):
 //   - the cache: $XDG_CACHE_HOME/thumbnails (default ~/.cache/thumbnails), a folder per size: normal (128 pixels on the
@@ -17,20 +17,20 @@
 // The thumbnailers read are kept while no file or folder read has changed (thumbnailer_cache, locked: any worker asks).
 
 #import "base:runtime"
-md5 :: #import "formula:crypto"
-fmt :: #import "formula:format"
-virtual :: #import "formula:os"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
+md5 :: #import "std:crypto"
+fmt :: #import "std:format"
+virtual :: #import "std:os"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
 #import "../platform"
 #import "../png"
 #import "../process"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 
 // What the thumbnails written here say made them (Software), and the name of their folder of failures.

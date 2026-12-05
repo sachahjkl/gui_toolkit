@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // Markdown to HTML: a CommonMark subset tuned to the documents projects ship. ATX headings (GitHub's ids, each with its "#"
 // anchor), paragraphs, fenced code (``` or ~~~, coloured by highlight.odin), GFM tables (aligned, in a frame that scrolls),
@@ -7,12 +7,12 @@
 // hard breaks (two trailing spaces), backslash escapes and entities. It is a renderer, not a validator: malformed input gives
 // plausible HTML, never a failure, so an author sees the mistake in the page.
 
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A rendered document: its HTML, its headings (for a table of contents) and its plain text (for a search index).
 Markdown :: struct {

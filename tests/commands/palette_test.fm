@@ -4,20 +4,20 @@
 // within SETTLE_BOUND.
 #module commands_test
 
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:font"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:threads"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
 
 @(private = "file")
 open :: proc(f: ^Fx) -> bool {

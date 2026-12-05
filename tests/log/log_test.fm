@@ -2,16 +2,16 @@
 //   odin test tests/log -collection:trame=src -vet
 #module log_test
 
-fmt :: #import "formula:format"
-#import "formula:log"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:testing"
-thread :: #import "formula:threads"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:testing"
+thread :: #import "std:threads"
 tk_log :: #import "trame:log"
 #import "trame:testkit"
-#import "formula:collections"
+#import "std:collections"
 #import "base:target"
 
 LINE_TEXT_AT :: len("2026-11-13T17:03:00.123Z INFO  ")

@@ -7,7 +7,7 @@ drops its Rust `image` crate for it (ROADMAP, "One image decoder").
 ## Decisions
 
 - **The decoders.** PNG is `trame:png`; JPEG and BMP are the Odin core's; WebP is libwebp, built into the program; GIF is
-  `trame:gif` (`gif.decode`), pure Odin. GIF is the toolkit's own because the core has no GIF decoder and `trame:gif`
+  `trame:gif` (`gif.decode`), pure Formula. GIF is the toolkit's own because the core has no GIF decoder and `trame:gif`
   already holds its LZW and its block format (the encoder); a native library for it was refused: one more library to
   ship on Windows, for 200 lines.
 - **`decode` gives a GIF's first frame; `gif.Decoder` gives them all.** Most programs show a picture as a still
@@ -38,7 +38,7 @@ drops its Rust `image` crate for it (ROADMAP, "One image decoder").
   with no allocation), after a scaled decode so the turn moves the smaller picture. It is an option, not the default:
   an editor that writes the file back (cliche, galerie's lossless turn) needs the pixels as stored. The thumbnails and
   the picture cache ask for it, as browsers show a photo.
-- **The core's cap stays a define.** `core:image`'s PNG, JPEG and BMP decoders refuse more than `MAX_DIMENSIONS` (8192
+- **The core's cap stays a define.** `std:media/image`'s PNG, JPEG and BMP decoders refuse more than `MAX_DIMENSIONS` (8192
   x 8192) whatever the caller says; it is a `#config`, so a program raises it with `-define:MAX_DIMENSIONS=n` in
   `toolbox.Project.defines` (every odin command of the program gets them). `DECODE_MAX_PIXELS` is that value, so the
   toolkit's default and the core's never disagree. Refused: a copy of the core's decoders without the cap.
@@ -51,7 +51,7 @@ drops its Rust `image` crate for it (ROADMAP, "One image decoder").
   giant. One decode past the whole budget is admitted alone when nothing is held, so it is slow, never stuck. Refused:
   a count of decodes (a thumbnail and a giant are not the same weight); refusing what does not fit now (the caller
   would retry in a loop). Not fair: a large decode can wait behind a stream of medium ones; no program has shown it.
-- **Fast JPEG: zune-jpeg, and jpeg-decoder for scaled decodes.** `core:image/jpeg` takes 356 ms for 24 MP at
+- **Fast JPEG: zune-jpeg, and jpeg-decoder for scaled decodes.** `std:media/image` takes 356 ms for 24 MP at
   `-o:speed`; a viewer's next photo must come sooner. In the native library (`native/jpeg`, `IMAGE_JPEG`): zune-jpeg
   0.5.15 (MIT, Apache-2.0 or Zlib; pure Rust with SIMD) decodes the whole picture in 138 ms. zune-jpeg has no scaled
   decode (its issue 103 is open), so jpeg-decoder 0.3.2 (MIT or Apache-2.0, image-rs's), whose scaled IDCT makes a
@@ -70,7 +70,7 @@ drops its Rust `image` crate for it (ROADMAP, "One image decoder").
   finds it with no allocation, so a viewer shows it before the picture decodes. It is not used for a thumbnail of the
   file manager: its ratio is often 4:3 with black bands for a 16:9 photo.
 - **What a caller does after.** Scaling to the size shown is `image.resize` (opencode native: `.Bilinear`, the crate's
-  `Triangle`); base64 and data URLs are `core:encoding/base64` in the program. `decode` stays one job: bytes in, RGBA8
+  `Triangle`); base64 and data URLs are `std:encoding/base` in the program. `decode` stays one job: bytes in, RGBA8
   out.
 
 ## Subtle points
@@ -83,12 +83,12 @@ drops its Rust `image` crate for it (ROADMAP, "One image decoder").
   A file cut after its last pixel's code reads.
 - WebP is libwebp, built into the program on every system: a program is standalone, with no DLL beside it and no
   system library to find. `native/webp` builds libwebp's and sharpyuv's C sources with the target's compiler
-  (libwebp-sys, pinned by Cargo.lock), as the part `webp` of the one static native library `gt_native`. A program asks
+  (libwebp-sys, pinned by Cargo.lock), as the part `webp` of the one static native library `trame_native`. A program asks
   for it with `toolbox.Feature.Webp`: the part in `tk build_native` and `-define:IMAGE_WEBP=true`. Without the define,
   `trame:image` links nothing and `webp_available` is false: a program that does not write WebP does not pay for libwebp.
   Its calls are `gt_webp_*`, never libwebp's names: another libwebp linked into the same program never clashes with
   them. Refused: Google's prebuilt archive (its static `libwebp.lib` calls `SharpYuv*`, and `libsharpyuv.lib` is not in
   it); loading at run time (a DLL beside the program on Windows, the system's libwebp on Linux: one more file to ship,
-  and a program that says WebP is not available on a system without it); and a pure Odin WebP codec (libwebp's lossy
+  and a program that says WebP is not available on a system without it); and a pure Formula WebP codec (libwebp's lossy
   encoder is the work of years). The DLL existed because programs on Windows did not build the toolkit's Rust
-  libraries; since every program links `gt_native`, that reason is gone.
+  libraries; since every program links `trame_native`, that reason is gone.

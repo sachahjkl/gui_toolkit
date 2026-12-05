@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // The scroll bar of the toolkit's windows on every page of a site (src/md/features/scroll-bar.md): the thin bar, 9 px, a
 // trough with its gradient across the bar, a thumb with its border, its four stops and its inner line, an arrow button

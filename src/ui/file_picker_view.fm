@@ -5,17 +5,17 @@
 // built in this build stay those of the folder they were made of, and a picker that answers is not built further.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "../fsx"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
 remote :: #import "../remote"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The places' column, in ems.
 FILE_PLACES_EM :: 12

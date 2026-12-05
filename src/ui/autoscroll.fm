@@ -18,7 +18,7 @@
 //             scrolling as the pointer moves, until the next click anywhere.
 // The host tells the two apart by watching the button and the elapsed time (autoscroll_begin / autoscroll_release).
 
-#import "formula:math"
+#import "std:math"
 #import "../platform"
 
 // How the speed grows with the distance of the pointer from the anchor. All distances are in the host's pointer units

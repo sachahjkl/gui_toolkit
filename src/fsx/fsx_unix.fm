@@ -3,15 +3,15 @@
 
 #import "base:intrinsics"
 #import "base:runtime"
-libc :: #import "formula:posix"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:posix"
-time :: #import "formula:temporal"
+libc :: #import "std:sys/posix"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sys/posix"
+time :: #import "std:temporal"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file") NS_PER_SECOND :: 1_000_000_000
 

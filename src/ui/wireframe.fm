@@ -1,9 +1,9 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
-#import "formula:os"
+#import "std:os"
 
 // The wireframe (src/md/features/spacing.md, "The wireframe"): every box of the window drawn as its outline, over the
 // page; each gap (a spacer) filled with the colour of its step of the spacing scale, a gap off the scale in red; the

@@ -3,20 +3,20 @@
 //   tk render_bench [-only:name,name] [-scale:1|2|both] [-frames:N] [-gpu]
 #module render_bench
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "../../examples/showcase"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 LOGICAL_SIZE :: [2]int{1280, 720}
 DPI_1X :: 96

@@ -1,17 +1,17 @@
 #+build windows
-#module tk_http
+#module http
 
 // A stream and a socket on WinHTTP's asynchronous mode: a wait that runs out, or a stop, leaves the operation in flight
 // instead of ending the connection (its synchronous calls cannot be left). A Job holds the handles, the buffer an
 // operation writes to and the events its callback sets. src/md/features/streams.md says why.
 
 #import "base:intrinsics"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
+#import "std:memory"
+#import "std:os"
 
 winhttp_async :: #foreign "system:Winhttp.lib"
 

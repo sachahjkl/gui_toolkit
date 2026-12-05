@@ -7,10 +7,10 @@
 // Ported to Odin from Mediabunny (https://github.com/Vanilagy/mediabunny, commit 173f6b7): src/isobmff/isobmff-boxes.ts.
 // The boxes are written straight into a byte buffer (a box's size is patched at its end) instead of a tree of boxes;
 // a box is measured by writing it. Left out: QuickTime, CMAF, subtitles, PCM, metadata tags, rotation.
-#module tk_mux
+#module mux
 
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 ////////////////////////////////
 // Bytes (big-endian)

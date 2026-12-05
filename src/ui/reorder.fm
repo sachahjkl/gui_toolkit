@@ -14,7 +14,7 @@
 // reorder_cancel ends it on Escape; reorder_released gives a list that moves only at the release (a row of tabs known by
 // index: src/md/features/tab-reorder.md) where the item was let go.
 
-#import "formula:math"
+#import "std:math"
 
 // What the press of an item keeps while it drags it.
 @(private = "file")

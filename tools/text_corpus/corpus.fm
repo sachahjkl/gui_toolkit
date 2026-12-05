@@ -3,10 +3,10 @@
 // it (glyphs, clusters, widths, bidi levels, line breaks, metrics) as text lines that two runs can diff.
 #module text_corpus
 
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 #import "../../src/font"
-#import "formula:os"
+#import "std:os"
 
 Sample :: struct {
 	name:   string,

@@ -1,9 +1,9 @@
 #module pacing_test
 
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:platform"
-#import "formula:os"
+#import "std:os"
 
 // What the last poll handed out has been read: it is no reason not to wait for more.
 @(test)

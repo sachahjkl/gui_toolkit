@@ -10,8 +10,8 @@
 // (windows.graphics.capture.h, windows.graphics.directx.direct3d11.interop.h).
 
 #import "base:runtime"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
 d3d11 :: #import "vendor:directx/d3d11"
 dxgi :: #import "vendor:directx/dxgi"
 winrt :: #import "../winrt"

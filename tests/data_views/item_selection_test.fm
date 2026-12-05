@@ -2,9 +2,9 @@
 //   odin test tests/data_views -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module data_views_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:ui"
-#import "formula:collections"
+#import "std:collections"
 
 // Rows 0 to 5 by identity 10 to 15; row 3 a header (it cannot be selected).
 @(private = "file") IDS := [6]u64{10, 11, 12, 13, 14, 15}

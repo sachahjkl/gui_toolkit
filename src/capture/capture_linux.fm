@@ -7,12 +7,12 @@
 // compositor's IPC (capture/wm), and from the X server on X11.
 
 #import "base:runtime"
-#import "formula:os"
-#import "formula:posix"
-time :: #import "formula:temporal"
+#import "std:os"
+#import "std:sys/posix"
+time :: #import "std:temporal"
 #import "wm"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file")
 Linux_Impl :: struct {

@@ -13,11 +13,11 @@
 // finds no editor (its job's editor is nil).
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-virtual :: #import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
+fmt :: #import "std:format"
+#import "std:math"
+virtual :: #import "std:os"
+#import "std:strings"
+#import "std:sync"
 #import "../draw"
 #import "../font"
 i18n :: #import "../i18n"
@@ -27,9 +27,9 @@ marks :: #import "../marks"
 paint :: #import "../paint"
 #import "../platform"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // What a program chooses. A zero field takes the toolkit's choice.
 Mark_Editor_Options :: struct {

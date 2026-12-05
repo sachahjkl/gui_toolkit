@@ -1,13 +1,13 @@
-#module tk_marks
+#module marks
 
 // An arrow's path: straight from a to b, bent through its middle handle (a quadratic Bézier), or freehand (the pointer's
 // points, simplified, through a centripetal Catmull–Rom spline). arrow_trace keeps it flattened in Shape.curve, which
 // the figures, the box and the hit test read. The design: src/md/features/mark-editor.md.
 
-#import "formula:math"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // How far an arrow's flattened curve strays from the curve, picture pixels: a third of a window pixel at ZOOM_MAX, so
 // one polyline serves every zoom and the file.

@@ -6,7 +6,7 @@
 // slots so the order stays exact. Interfaces implemented here (font file loader and stream, text analysis source and
 // sink) are in com.odin.
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 dwrite_lib :: #foreign "system:dwrite.lib"
 

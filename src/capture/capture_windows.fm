@@ -15,15 +15,15 @@
 // (physical_to_logical); a frame of an output starts at that output's logical origin, at its scale.
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:strings"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
+#import "std:math"
+#import "std:strings"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
 d3d11 :: #import "vendor:directx/d3d11"
 dxgi :: #import "vendor:directx/dxgi"
-#import "formula:collections"
-fm_memory :: #import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+fm_memory :: #import "std:memory"
+#import "std:os"
 
 kernel32_capture :: #foreign "system:Kernel32.lib"
 user32_capture :: #foreign "system:User32.lib"

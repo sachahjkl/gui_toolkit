@@ -1,13 +1,13 @@
-#module tk_marks
+#module marks
 
 // The geometry of each shape as figures: polylines to stroke and polygons to fill, in the picture's pixels. The screen
 // (ui.Mark_Editor, with trame:draw) and the flattening (flatten.odin, with trame:paint) both draw them: the file looks as the
 // canvas did. A text's letters and the boxes of Pixelate and Blur are not figures: each painter draws them its way.
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 Figure_Kind :: enum u8 {
 	Stroke,   // the polyline, width across, with round ends and joins

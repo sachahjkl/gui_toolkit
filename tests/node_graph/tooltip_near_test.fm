@@ -3,11 +3,11 @@
 // ui.tooltip_near: a tooltip about a rectangle, on the side that covers the least of it, inside the window, at each of
 // the window's edges.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{600, 400}
 

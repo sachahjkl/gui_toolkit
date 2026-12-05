@@ -1,15 +1,15 @@
 #module host_test
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
 #import "trame:debug"
 host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 press_debug_key :: proc(h: ^host.Host) {

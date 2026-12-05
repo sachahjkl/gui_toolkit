@@ -1,5 +1,5 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // The Documents part on Windows (src/md/features/document-handler.md): the program in "Open with" of its document
 // types, all in the user's keys (under registry_root):
@@ -16,11 +16,11 @@
 // default_documents, install opens Settings at the program's page when a type's choice is another program's.
 
 #import "base:runtime"
-#import "formula:strings"
-win :: #import "formula:windows"
+#import "std:strings"
+win :: #import "std:sys/windows"
 ascii :: #import "../ascii"
 base :: #import "../base"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file")
 Documents_Layout :: struct {

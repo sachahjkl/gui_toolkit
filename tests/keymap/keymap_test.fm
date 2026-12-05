@@ -2,23 +2,23 @@
 // one, sequences, conflicts, the stored texts, aliases and the recorder in the palette, entries of ids no table has.
 // Synthetic input events and builds, without a window; the ui state of a build and the language in use are global: one
 // test thread.
-//   odin run tools/run_tests -- keymap   (on Linux it needs the native text backend: tools/tk build_native)
+//   odin run tools/run_tests -- keymap   (on Linux it needs the native text backend: tools/trame build_native)
 #module keymap_test
 
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 config :: #import "trame:config"
 #import "trame:font"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:threads"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
 
 WINDOW :: ui.Vec2{800, 600}
 // How long a test waits at most for the palette's ranking, on the chores.

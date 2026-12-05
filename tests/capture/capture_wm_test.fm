@@ -1,7 +1,7 @@
 // The compositor IPC parsers of capture/wm, fed fixed replies: no compositor needed.
 #module capture_test
 
-#import "formula:testing"
+#import "std:testing"
 wm :: #import "trame:capture/wm"
 
 HYPR_MONITORS :: `[

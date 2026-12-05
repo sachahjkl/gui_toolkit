@@ -1,6 +1,6 @@
 #module gt_base
 
-#import "formula:testing"
+#import "std:testing"
 
 // A read inside the slice gives its value; one that ends past the slice, or starts before it, gives no value and no panic.
 @(test)

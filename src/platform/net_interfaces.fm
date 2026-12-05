@@ -1,9 +1,9 @@
 #module platform
 
-#import "formula:memory"
+#import "std:memory"
 
 // The machine's network interfaces and their addresses (Linux: getifaddrs; elsewhere none yet). The address is in network
-// order: core:net's IP4_Address is `addr[:4]`, its IP6_Address `transmute([8]u16be)addr`.
+// order: std:net's IP4_Address is `addr[:4]`, its IP6_Address `transmute([8]u16be)addr`.
 
 Address_Family :: enum u8 { IP4, IP6 }
 

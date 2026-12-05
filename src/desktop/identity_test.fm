@@ -1,10 +1,10 @@
-#module tk_desktop
+#module desktop
 
 // The identity of the tests: a program of its own, which no installed program shares, and its checks.
 
-#import "formula:testing"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:testing"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file") TEST_SCHEMES := [2]string{"sample-http", "sample-https"}
 @(private = "file") TEST_LIBRARIES := [2]string{"glibc", "stdenv.cc.cc"}

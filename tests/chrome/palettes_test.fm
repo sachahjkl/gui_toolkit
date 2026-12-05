@@ -1,9 +1,9 @@
 #module chrome_test
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 luminance :: proc(c: u32) -> f64 {

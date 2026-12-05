@@ -4,16 +4,16 @@
 // visible rows become boxes, plus a file tree. The virtualization is plain toolkit usage: a top spacer, the visible
 // rows, a bottom spacer.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
 #import "trame:draw"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 first_names := [20]string{"Ada", "Alan", "Grace", "Linus", "Margaret", "Dennis", "Ken", "Barbara", "Edsger", "Donald", "Radia", "Tim", "Katherine", "Claude", "Hedy", "Niklaus", "Frances", "Bjarne", "Guido", "Yukihiro"}
 last_names := [20]string{"Lovelace", "Turing", "Hopper", "Torvalds", "Hamilton", "Ritchie", "Thompson", "Liskov", "Dijkstra", "Knuth", "Perlman", "Lee", "Johnson", "Shannon", "Lamarr", "Wirth", "Allen", "Stroustrup", "Rossum", "Matsumoto"}

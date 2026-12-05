@@ -8,13 +8,13 @@
 //   odin test tests/mux -collection:trame=src -vet
 #module mux_test
 
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:testing"
+time :: #import "std:temporal"
 mux :: #import "trame:mux"
-#import "formula:collections"
-fm_memory :: #import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+fm_memory :: #import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 CREATION :: time.Time{_nsec = 1_700_000_000 * 1_000_000_000}
 

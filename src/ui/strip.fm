@@ -13,12 +13,12 @@
 // (strip_least, from the choices' sizes of that layout). One code path for both axes: every value along an axis is
 // indexed by the axis.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../i18n"
 #import "../lucide"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // What a click on an arrow moves: the next hidden choice fully in view (Item), or the clear part of the view (Page: a
 // long strip of small choices).

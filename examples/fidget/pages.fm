@@ -3,15 +3,15 @@
 // The four gallery pages. Everything is built from `ui` widgets; the only custom draw procs here are the
 // physics arena, the spinner and the data-page column resizer.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "trame:draw"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 seg_labels := [3]string{"Day", "Week", "Month"}
 chip_labels := [4]string{"Alpha", "Beta", "Gamma", "Delta"}

@@ -3,15 +3,15 @@
 // reacts on its mark's geometry, its row drawing nothing.
 #module states_test
 
-#import "formula:math"
-#import "formula:sync"
-#import "formula:testing"
+#import "std:math"
+#import "std:sync"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 face_lock: sync.Mutex

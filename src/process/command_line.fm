@@ -1,4 +1,4 @@
-#module tk_process
+#module process
 
 // Command lines and command names, as pure procedures that every system compiles and tests (process-trees.md):
 //
@@ -7,10 +7,10 @@
 //	                      Rust's BatBadBut rules (CVE-2024-24576) for a script
 //	is_script             whether a path names a .bat or .cmd script
 
-#import "formula:strings"
-#import "formula:utf8"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../ascii"
-#import "formula:memory"
+#import "std:memory"
 
 // PATHEXT when the environment has none.
 PATHEXT_DEFAULT :: ".COM;.EXE;.BAT;.CMD"

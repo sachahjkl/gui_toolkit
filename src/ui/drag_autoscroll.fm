@@ -1,6 +1,6 @@
 #module ui
 
-#import "formula:collections"
+#import "std:collections"
 
 // A selecting drag held near or past an edge of a scroll view scrolls that view toward the pointer, faster the farther
 // the pointer is (src/md/features/drag-autoscroll.md). A widget marks its drag in each build while the drag is held.

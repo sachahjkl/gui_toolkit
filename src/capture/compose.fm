@@ -5,9 +5,9 @@
 // made-up frames.
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:math"
+#import "std:collections"
+#import "std:memory"
 
 // The frames composed into one, placed by their `origin` (logical) on the bounding rectangle of their logical rects, at
 // the highest scale of them. A frame at a lower scale is enlarged by the nearest pixel; at the same scale it is copied as

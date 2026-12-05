@@ -35,7 +35,7 @@ answers take no `Views`: they use `ui.views()`, the window being built.
 
 ## A view
 
-```odin
+```formula
 App :: struct { state: ui.State, conflict: Conflict_View, ... }
 
 vs := ui.state_views(&app.state)                   // its window's (or the program's: set_views)
@@ -230,7 +230,7 @@ A view opens as an internal window when the memory says so (the user chose it), 
 A view in a window of the system of its own, with its own `ui.State` on the program's `Views`. `ui` opens no window
 itself: a backend does.
 
-```odin
+```formula
 ui.views_set_windows(&app.views, host.view_windows(&app.shared))   // a host.Host program, once at start-up, for every window
 ui.views_set_windows(&app.views, session.view_windows(s))        // a test (docs/testing.md)
 ```
@@ -298,7 +298,7 @@ ui.views_set_windows(&app.views, session.view_windows(s))        // a test (docs
   only in that window's build. The program builds them at the end of its main window's build; for the views'
   windows it sets one hook, once:
 
-  ```odin
+  ```formula
   ui.views_set_window_end(&app.views, proc(user: rawptr, v: ^ui.View) { overlays((^App)(user)) }, app)
   ```
 
@@ -337,7 +337,7 @@ over the content of window `s`. The page steps aside, or is clipped to what they
 A panel is docked at an edge of a **dock space**. The window's frame is one: the program puts its content in
 `views_frame`, and the panels go around it.
 
-```odin
+```formula
 build :: proc(app: ^App) {
 	if ui.views_frame(&app.views) {
 		// the program's content: its title bar, its body, its status bar
@@ -368,7 +368,7 @@ ui.view_register(&app.views, "files", files_view, {title = "Files", home = .Pane
   |---|---|
   | ![A board of tiles in place of the picture, the sidebar and the terminals around it](screenshots/views_main.webp) | ![The terminals take the space but the sidebar, which stays](screenshots/views_kept.webp) |
 
-  ```odin
+  ```formula
   if ui.button("swarm", "Swarm").clicked { ui.view_show_main(&app.views, "swarm", app) }   // the conversation goes under it
   ```
 
@@ -528,7 +528,7 @@ own, and the toolkit runs the one chosen. A program needs nothing for them.
 
 A menu of the views (the `docking` and `panes` examples) reads the same list:
 
-```odin
+```formula
 // each frame: made again only when the views changed (views_version) or the language did
 ui.views_commands_update(&app.view_cmds, &app.views)
 for c, i in app.view_cmds.commands {
@@ -620,7 +620,7 @@ quit; the sizes stay its id's. At the quit, each instance open writes its line a
 the memory holds the instances to reopen, not every one ever opened. An instance's name holds no tab and no line
 break. At start-up:
 
-```odin
+```formula
 for name in ui.view_restored_instances(&app.views, JOURNAL_VIEW, context.temp_allocator) {
 	if j := journal_open(app, name); j != nil { ui.view_open(&app.views, JOURNAL_VIEW, j, name) }
 }
@@ -665,7 +665,7 @@ act only with `enter_confirms`. The button Enter presses says so: "Cancel (Enter
 opens: the strings and the lines can be temporary. Its words other than the caller's are the toolkit's, in the
 language in use (`confirm_default_labels`); `Confirm_Options.labels` gives a program's own.
 
-```odin
+```formula
 ui.confirm_open("delete", {title = title, note = note, lines = names, act = i18n.tr("Delete")})
 if ui.confirm_answer("delete") == .Confirmed { job_add(app, .Delete, app.confirm.paths[:]) }
 ```
@@ -676,7 +676,7 @@ program's and must stay valid until the answer: a secret stays in its memory onl
 (`reveal`: the caller's bool for the eye). Once the answer is used or given up, `ui.line_edit_wipe(&field)` leaves
 nothing of it in memory.
 
-```odin
+```formula
 ui.prompt_open("unlock", &app.pin, {title = "Unlock", note = "Type the PIN of the key.", secret = true})
 switch ui.prompt_answer("unlock") {
 case .Confirmed: unlock(app, ui.line_edit_string(&app.pin)); ui.line_edit_wipe(&app.pin)

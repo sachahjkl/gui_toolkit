@@ -1,10 +1,10 @@
 #+build windows
-#module tk_console_launcher
+#module console_launcher
 
-win :: #import "formula:windows"
-#import "formula:testing"
-#import "formula:os"
-fmt :: #import "formula:format"
+win :: #import "std:sys/windows"
+#import "std:testing"
+#import "std:os"
+fmt :: #import "std:format"
 
 shell32 :: #foreign "system:Shell32.lib"
 

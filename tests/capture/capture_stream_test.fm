@@ -3,11 +3,11 @@
 //   odin test tests/capture -collection:trame=src -vet
 #module capture_test
 
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:capture"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // The first frame is at 0; the next capture waits an interval after the last frame; timestamps count from the first.
 @(test)

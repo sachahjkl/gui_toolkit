@@ -3,16 +3,16 @@
 // asked once per drain, and ui.post run by begin_build.
 #module post_test
 
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 PRODUCERS :: 4
 PER_PRODUCER :: 20000

@@ -1,13 +1,13 @@
-#module tk_changelog
+#module changelog
 
 cli :: #import "../cli"
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
 #import "../testkit"
 toolbox :: #import "../toolbox"
-#import "formula:memory"
+#import "std:memory"
 
 // A fragment written with no root goes to the current folder's changelog.d, not the disk's.
 @(test)

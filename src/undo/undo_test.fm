@@ -1,9 +1,9 @@
-#module tk_undo
+#module undo
 
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:testing"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 free_text :: proc(s: ^string) {

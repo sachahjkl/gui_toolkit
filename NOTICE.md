@@ -64,7 +64,7 @@ monospace face of a program that gives none:
 ## Emoji (optional, `font.set_emoji_source`)
 
 - Noto Color Emoji (COLR v1), copyright Google, SIL Open Font License 1.1 (`src/font/data/NotoColorEmoji-OFL.txt`), is not part of
-  this repository: `tools/tk fetch_emoji` fetches it (Google Fonts' build, pinned by commit and SHA-256) for programs that
+  this repository: `tools/trame fetch_emoji` fetches it (Google Fonts' build, pinned by commit and SHA-256) for programs that
   ship it. The COLR interpreter itself reads any COLR font.
 - `src/font/emoji_data.odin` is generated from Unicode's `emoji-data.txt` (Unicode 18.0.0, Unicode License v3,
   <https://www.unicode.org/license.txt>).
@@ -72,7 +72,7 @@ monospace face of a program that gives none:
 
 ## Native text backend (optional, `-define:FONT_BACKEND=native`)
 
-`native/text` (in `gt_native.lib`, linked statically; `src/font/backend_native.odin`) is the portable text backend used on
+`native/text` (in `trame_native.lib`, linked statically; `src/font/backend_native.odin`) is the portable text backend used on
 every platform in place of DirectWrite. It is built on, under their own licenses:
 
 - [HarfRust](https://github.com/harfbuzz/harfrust) (`harfrust` 0.15.0), MIT, the shaper (a Rust port of HarfBuzz):
@@ -89,7 +89,7 @@ Exact versions and SHA-256 are in `native/text/Cargo.lock` (the build runs `--lo
 
 ## Accessibility adapter (optional, `-define:A11Y_ACCESSKIT=true`)
 
-`native/a11y` (in `gt_native.lib`, linked statically) is built on [AccessKit](https://github.com/AccessKit/accesskit)
+`native/a11y` (in `trame_native.lib`, linked statically) is built on [AccessKit](https://github.com/AccessKit/accesskit)
 (`accesskit` 0.25.2, `accesskit_consumer` 0.39.2, `accesskit_windows` 0.35.2), MIT or Apache-2.0, and its dependencies:
 the [windows](https://github.com/microsoft/windows-rs) crates 0.62 (MIT or Apache-2.0), `hashbrown` and `uuid` (MIT or
 Apache-2.0), `foldhash` (Zlib), and the build-time crates `syn`, `quote`, `proc-macro2`, `static_assertions` (MIT or
@@ -100,7 +100,7 @@ Apache-2.0) and `unicode-ident` ((MIT or Apache-2.0) and Unicode-3.0). Exact ver
 
 The renderer and application SPIR-V and DXIL blobs (`src/render/shaders/`, `src/ui/shaders/`, `tests/appshaders/shaders/`)
 are compiled from Bento sources by Shokado 0.1.0-alpha (<https://shokado.org>), built from its source release by the flake or
-fetched by `tools/tk fetch_shokado`. The compiler tools run at build time only, while each compiled shader blob links code from
+fetched by `tools/trame fetch_shokado`. The compiler tools run at build time only, while each compiled shader blob links code from
 Shokado's MIT-licensed standard library (`std.sbc`), which is embedded in executables with those blobs. Shokado is MIT licensed:
 
     Copyright © 2026 Dale Weiler
@@ -124,7 +124,7 @@ COPYRIGHT file gives them.
 
 ## The Direct3D 12 runtime (embedded in every Windows program)
 
-`tools/tk fetch_d3d12` fetches the Agility SDK's `D3D12Core.dll` (NuGet `Microsoft.Direct3D.D3D12` 1.620.2) and WARP's
+`tools/trame fetch_d3d12` fetches the Agility SDK's `D3D12Core.dll` (NuGet `Microsoft.Direct3D.D3D12` 1.620.2) and WARP's
 `d3d10warp.dll` (NuGet `Microsoft.Direct3D.WARP` 1.0.22) into the toolkit's build folder, with each package's licence
 (`D3D12/LICENSE-Agility-SDK.txt`, `LICENSE-WARP.txt`), and writes the zlib-compressed `D3D12/D3D12Core.dll.zlib` that every
 Windows program embeds (`src/render/d12_agility.odin`) and extracts to the user's cache on first start. Passing `-debug` also

@@ -6,10 +6,10 @@
 //   odin test tests/data_views -collection:trame=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
 #module data_views_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 exif :: #import "trame:exif"
 image :: #import "trame:image"
 #import "trame:png"
@@ -17,8 +17,8 @@ image :: #import "trame:image"
 #import "trame:testkit"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file")
 Asked :: struct { path: string, ticket: u64, side: int }

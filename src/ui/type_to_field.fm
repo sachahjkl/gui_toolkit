@@ -1,6 +1,6 @@
 #module ui
 
-#import "formula:collections"
+#import "std:collections"
 
 // "Just start typing to search": a printable character typed while no text field has the keyboard gives the keyboard to
 // one field (a filter, a search box), which takes the character in the same build. A list that has the keyboard does not

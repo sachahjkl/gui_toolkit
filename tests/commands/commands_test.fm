@@ -1,22 +1,22 @@
 // The commands of a program (ui/commands.odin): their keys' texts, their keys, the palette and the sheet of the keys.
 // Synthetic input events and builds, without a window; the ui state of a build is global: one test thread.
-//   odin run tools/run_tests -- commands   (on Linux it needs the native text backend: tools/tk build_native)
+//   odin run tools/run_tests -- commands   (on Linux it needs the native text backend: tools/trame build_native)
 #module commands_test
 
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:strings"
-mem :: #import "formula:memory"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:strings"
+mem :: #import "std:memory"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:font"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 #import "trame:platform"
 testkit :: #import "trame:testkit"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 WINDOW :: ui.Vec2{800, 600}
 // How long a test waits at most for the palette's ranking, on the chores.

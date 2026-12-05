@@ -5,14 +5,14 @@
 //   odin test tests/h264 -collection:trame=src -vet
 #module h264_test
 
-#import "formula:log"
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:log"
+#import "std:testing"
+time :: #import "std:temporal"
 h264 :: #import "trame:h264"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // The bytes of a string of '0' and '1' (spaces ignored), the last byte padded with zeros, and the count of bits.
 @(private = "file")

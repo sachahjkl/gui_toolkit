@@ -1,16 +1,16 @@
 #+build linux
-#module tk_pty
+#module pty
 
 // Linux: /dev/ptmx's primary end stays here; its secondary end, opened by TIOCGPTPEER (no path to look up between the
 // open and the unlock, so no other process takes it), becomes the child's three ends and controlling terminal through
 // process.tree_start_terminal, then closes here. A read waits on the primary end and on a wake pipe that stop writes:
 // close alone does not wake a thread blocked in read.
 
-#import "formula:os"
-#import "formula:linux"
+#import "std:os"
+#import "std:sys/linux"
 base :: #import "../base"
 process :: #import "../process"
-#import "formula:memory"
+#import "std:memory"
 
 @(private = "file") TIOCSWINSZ :: 0x5414
 @(private = "file") TIOCSPTLCK :: 0x40045431
@@ -121,7 +121,7 @@ set_size :: proc(fd: i32, cols, rows: int) -> linux.Errno {
 	return ioctl(fd, TIOCSWINSZ, uintptr(&ws))
 }
 
-// (core:sys/linux's ioctl returns the raw result: a negative errno on an error)
+// (std:sys/linux's ioctl returns the raw result: a negative errno on an error)
 @(private = "file")
 ioctl :: proc(fd: i32, request: u32, arg: uintptr) -> linux.Errno {
 	r := int(linux.ioctl(fd, request, arg))

@@ -5,17 +5,17 @@
 // through ui.number, the user's themes file is made from its template and read back, Export writes JSON and Import reads
 // our own format back; docs/settings.md lists every standard preference.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 config :: #import "trame:config"
 #import "trame:fsx"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file")
 SETTINGS_DOC :: #load("../../docs/settings.md", string)

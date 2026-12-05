@@ -1,0 +1,434 @@
+// The Rust parts, built with cargo: the static library of native/ (the text backend, the AccessKit adapter, Mermaid, libwebp).
+// Every crate is pinned by exact version in its Cargo.toml and by SHA-256 in its Cargo.lock (--locked); the stable
+// toolchain of rustup (x86_64-pc-windows-msvc). See src/md/infrastructure/native-library.md.
+#module trame
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+ascii :: #import "../../src/ascii"
+toolbox :: #import "../../src/toolbox"
+@(require) time :: #import "std:temporal"   // (the build's timing is Windows')
+#import "std:collections"
+fm_target :: #import "base:target"
+
+// The toolkit's native library, native/trame: the parts asked (its cargo features: text, mermaid, a11y, webp) in one static library
+// with one copy of Rust's standard library. An application may link other Rust static libraries (Wren: its image decoders,
+// Wasmtime); each carries its own standard library and all define the unmangled rust_eh_personality, so ours is renamed in
+// every object that defines it and they link together.
+NATIVE_NAME :: "trame_native"
+NATIVE_CRATE :: "native/trame"
+NATIVE_OUT :: "build/native"
+NATIVE_SYMBOL :: "trame_native_rust_eh_personality"
+// The crates it is made of: a change in any builds it again.
+@(rodata) NATIVE_CRATES := [8]string{"native/trame", "native/text", "native/mermaid", "native/a11y", "native/webp", "native/pdf", "native/filesearch", "native/jpeg"}
+// Its parts, each a cargo feature; a11y is AccessKit's Windows adapter; webp is libwebp, built from its C sources; pdf
+// is the PDF engine (hayro); jpeg is the fast JPEG decoder (zune-jpeg, jpeg-decoder's scaled IDCT).
+@(rodata) NATIVE_FEATURES := [7]string{"text", "mermaid", "a11y", "webp", "pdf", "filesearch", "jpeg"}
+// What `build_native` builds when no feature is named: every part this system has.
+#if fm_target.OS == .Windows {
+	NATIVE_DEFAULT :: "text,mermaid,a11y,webp,pdf,filesearch,jpeg"
+} else {
+	NATIVE_DEFAULT :: "text,mermaid,webp,pdf,filesearch,jpeg"
+}
+
+RUST_TARGET :: "x86_64-pc-windows-msvc"
+// The hash of what a library is built from, beside it.
+RUST_STAMP :: "STAMP"
+// Optional cargo profile override ("ci" disables fat LTO and uses 16 codegen units; default "release").
+NATIVE_PROFILE_ENV :: "TRAME_NATIVE_PROFILE"
+// Optional prebuilt native library directory (e.g. Nix package .#native: <dir>/lib/libtrame_native.a + <dir>/lib/STAMP).
+NATIVE_PREBUILT_ENV :: "TRAME_NATIVE_PREBUILT"
+// When non-empty, skips remote GitHub Release auto-fetch and builds locally with cargo.
+NATIVE_BUILD_LOCAL_ENV :: "TRAME_NATIVE_BUILD_LOCAL"
+// Optional override for GitHub Release download base URL (default NATIVE_RELEASE_URL_DEFAULT).
+NATIVE_RELEASE_URL_ENV :: "TRAME_NATIVE_RELEASE_URL"
+NATIVE_RELEASE_URL_DEFAULT :: "https://github.com/sachahjkl/gui_toolkit/releases/download"
+#if fm_target.OS == .Windows {
+	NATIVE_ARCHIVE_NAME :: "trame-native-windows-x64.zip"
+} else {
+	NATIVE_ARCHIVE_NAME :: "trame-native-linux-x64.tar.gz"
+}
+#if fm_target.OS == .Windows {
+	NATIVE_LIB_FILE :: "trame_native.lib"
+} else {
+	NATIVE_LIB_FILE :: "libtrame_native.a"
+}
+NATIVE_PACKAGE_OUT_DEFAULT :: "build/release"
+// What the build steps are (a change to them builds the libraries again).
+BUILD_STEPS_SOURCE :: #file
+BYTES_PER_MB :: 1024 * 1024
+
+// The stamp of crates: the SHA-256 of their sources, Cargo.toml and Cargo.lock, of `steps` (when non-empty, the file of
+// the build steps) and of `extra` (the features asked), one after the other in the order of their paths. ok = false: one
+// cannot be read.
+rust_stamp :: proc(crates: []string, steps: string, extra: string = "") -> (stamp: string, ok: bool) {
+	files := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for crate in crates {
+		w := os.walker_create_path(join({crate, "src"}))
+		for fi in os.walker_walk(&w) { if fi.type != .Directory { collections.array_alloc_append(&files, strings.clone_or_empty(context.temp_allocator, fi.fullpath)) } }
+		os.walker_destroy(&w)
+		collections.array_alloc_append_slice(&files, []string{join({crate, "Cargo.toml"}), join({crate, "Cargo.lock"})})
+	}
+	if steps != "" { collections.array_alloc_append(&files, steps) }
+	slice.sort(collections.array_alloc_slice(&files))
+	all := collections.array_alloc_make(context.temp_allocator, byte, 0)
+	for f in collections.array_alloc_slice(&files) {
+		data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, f)
+		if err != .None { return "", false }
+		collections.array_alloc_append_slice(&all, data)
+	}
+	collections.array_alloc_append_slice(&all, transmute([]byte)extra)
+	return toolbox.sha256_hex(collections.array_alloc_slice(&all)), true
+}
+
+// Canonical source-only stamp for all default features of this OS (matches flake.nix .#native and release archives).
+native_source_stamp :: proc(root: string) -> (stamp: string, ok: bool) {
+	crates := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for c in NATIVE_CRATES { collections.array_alloc_append(&crates, join({root, c})) }
+	return rust_stamp(collections.array_alloc_slice(&crates), "", NATIVE_DEFAULT)
+}
+
+// Resolves the cargo profile for build_native: explicit flag, else TRAME_NATIVE_PROFILE, else fallback, else "release".
+native_profile :: proc(profile: string, fallback: string = "") -> string {
+	if profile != "" { return profile }
+	if env := strings.trim_space(os.get_env(context.temp_allocator, NATIVE_PROFILE_ENV)); env != "" { return env }
+	if fallback != "" { return fallback }
+	return "release"
+}
+
+// Parses a `.sha256` checksum file (`<64-hex>  <filename>` or bare `<64-hex>`) and returns lowercase hex.
+parse_sha256_line :: proc(text: string) -> (sha: string, ok: bool) {
+	fields := strings.fields_alloc(context.temp_allocator, strings.trim_space(text))
+	if len(fields) == 0 || len(fields[0]) != 64 { return "", false }
+	out := ascii.lower(fields[0], context.temp_allocator)
+	for b in transmute([]u8)out {
+		is_hex := (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
+		if !is_hex { return "", false }
+	}
+	return out, true
+}
+
+// Parses `llvm-nm --defined-only -A <archive>` output and returns unique archive members that define `symbol`.
+// Works with Windows drive-letter paths (e.g. `D:\path\trame_native.lib:member.rcgu.o:00000000 T rust_eh_personality`).
+archive_symbol_members :: proc(nm_output, symbol: string, allocator: Allocator = context.temp_allocator) -> []string {
+	out := collections.array_alloc_make(allocator, string, 0)
+	rest := nm_output
+	for raw in strings.split_lines_iterator(&rest) {
+		line := strings.trim_space(raw)
+		if line == "" { continue }
+		last_colon := strings.last_index_byte(line, ':')
+		if last_colon <= 0 { continue }
+		sym_fields := strings.fields_alloc(context.temp_allocator, line[last_colon + 1:])
+		if len(sym_fields) == 0 || sym_fields[len(sym_fields) - 1] != symbol { continue }
+		left := line[:last_colon]
+		prev_colon := strings.last_index_byte(left, ':')
+		if prev_colon < 0 || prev_colon + 1 >= len(left) { continue }
+		member := strings.trim_space(left[prev_colon + 1:])
+		if member == "" || slice.contains(collections.array_alloc_slice(&out), member) { continue }
+		collections.array_alloc_append(&out, strings.clone_or_empty(allocator, member))
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+// The features of a `-features:` value ("text,mermaid,vt"), each one of NATIVE_FEATURES or VT_PART, in their order
+// (vt last); why not.
+native_features :: proc(text: string) -> (features: []string, why: string) {
+	out := collections.array_alloc_make(context.temp_allocator, string, 0)
+	asked := strings.split_alloc(context.temp_allocator, text, ",")
+	for a in asked {
+		f := strings.trim_space(a)
+		if f == "" || f == VT_PART { continue }
+		if !slice.contains(NATIVE_FEATURES[:], f) { return nil, fmt.printf_alloc(context.temp_allocator, "no part %q of the native library (%s, %s)", fmt.value(f), fmt.value((strings.join(context.temp_allocator, NATIVE_FEATURES[:], ", ") or_else "")), fmt.value(VT_PART)) }
+	}
+	for f in NATIVE_FEATURES { for a in asked { if strings.trim_space(a) == f { collections.array_alloc_append(&out, f); break } } }
+	for a in asked { if strings.trim_space(a) == VT_PART { collections.array_alloc_append(&out, VT_PART); break } }
+	if out.count == 0 { return nil, "no part of the native library asked" }
+	return collections.array_alloc_slice(&out), ""
+}
+
+// Whether every feature in `features` is included in this OS's default archive (`NATIVE_DEFAULT`).
+@(private = "file")
+features_in_default :: proc(features: []string) -> bool {
+	defaults := strings.split_alloc(context.temp_allocator, NATIVE_DEFAULT, ",")
+	for f in features {
+		if !slice.contains(defaults, f) { return false }
+	}
+	return true
+}
+
+// Installs a verified prebuilt library from `src_lib` into `dst_file` and writes `stamp_value` to `stamp_file`.
+@(private = "file")
+install_prebuilt_lib :: proc(src_lib, dst_out, dst_file, stamp_file, stamp_value: string) -> string {
+	_ = os.make_directory_all_err(dst_out)
+	_ = os.remove(dst_file)
+	if os.copy_file(dst_file, src_lib) != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be copied from %s", fmt.value(dst_file), fmt.value(src_lib)) }
+	if !toolbox.write_stamp(stamp_file, stamp_value) { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(stamp_file)) }
+	return ""
+}
+
+// Checks a prebuilt directory (either `<dir>/lib/<lib>` + `<dir>/lib/<stamp_name>` or `<dir>/<lib>` + `<dir>/<stamp_name>`)
+// against `expected_src_stamp`. Returns the matching library path and true if valid.
+prebuilt_dir_match :: proc(dir, lib_name, expected_src_stamp: string, stamp_name := RUST_STAMP) -> (lib_path: string, ok: bool) {
+	candidates := [2][2]string{
+		{join({dir, "lib", lib_name}), join({dir, "lib", stamp_name})},
+		{join({dir, lib_name}), join({dir, stamp_name})},
+	}
+	for c in candidates {
+		if toolbox.stamp_holds(c[0], c[1], expected_src_stamp) {
+			return c[0], true
+		}
+	}
+	return "", false
+}
+
+// Verifies an already-downloaded prebuilt archive at `archive_path` against `expected_sha` and `expected_src_stamp`,
+// extracts it into a temporary directory, and installs `<lib_name>` into `dst_out`/`dst_file`.
+// Returns "" on success, else why it was rejected.
+install_verified_native_archive :: proc(archive_path, expected_sha, expected_src_stamp, lib_name, dst_out, dst_file, stamp_file, stamp_value: string, stamp_name := RUST_STAMP) -> string {
+	got_sha, sha_ok := toolbox.sha256_file(archive_path)
+	if !sha_ok || got_sha != expected_sha {
+		return fmt.printf_alloc(context.temp_allocator, "SHA-256 mismatch (%s, expected %s)", fmt.value(got_sha), fmt.value(expected_sha))
+	}
+	unpack, uerr := unique_temp_dir("gt-native-unpack")
+	if uerr != .None { return fmt.printf_alloc(context.temp_allocator, "cannot create temp dir: %v", fmt.value(int(uerr))) }
+	defer _ = os.remove_tree(unpack)
+	extracted := false
+	if strings.has_suffix(archive_path, ".zip") {
+		extracted = unzip(archive_path, unpack)
+	} else {
+		extracted = toolbox.run({toolbox.system_program("tar"), "-xzf", archive_path, "-C", unpack})
+	}
+	if !extracted { return "archive extraction failed" }
+	pre_lib, matched := prebuilt_dir_match(unpack, lib_name, expected_src_stamp, stamp_name)
+	if !matched { return fmt.printf_alloc(context.temp_allocator, "%s mismatch with what this checkout builds", fmt.value(stamp_name)) }
+	return install_prebuilt_lib(pre_lib, dst_out, dst_file, stamp_file, stamp_value)
+}
+
+// Best-effort download helper without --retry-all-errors so HTTP 404 on an unreleased version fails immediately.
+fetch_optional_file :: proc(url, dst: string) -> bool {
+	curl := toolbox.system_program("curl")
+	if toolbox.run({curl, "-fsSL", "--connect-timeout", "10", "--max-time", "120", "-o", dst, url}) {
+		return true
+	}
+	return toolbox.download_through_api(url, dst, quiet = true)
+}
+
+// Attempts to download, verify (SHA-256 + STAMP), and install the prebuilt trame_native archive for the current
+// toolkit release version (`src/ui/version.odin`). Returns true if installed, else false and a short reason.
+@(private = "file")
+try_fetch_release_native :: proc(root, out, file, stamp_file, asked, full_stamp, src_stamp: string) -> (ok: bool, reason: string) {
+	return fetch_release_archive(root, NATIVE_ARCHIVE_NAME, NATIVE_LIB_FILE, RUST_STAMP, src_stamp, out, file, stamp_file, full_stamp, fmt.printf_alloc(context.temp_allocator, "%s (%s)", fmt.value(NATIVE_NAME), fmt.value(asked)))
+}
+
+// Downloads `archive_name` of the release tagged with the checkout's version, checks its .sha256 and the stamp
+// `stamp_name` it holds against `src_stamp`, and installs `lib_name` from it as `file` with `stamp_value` in `stamp_file`.
+// `what`: the library, as the log names it.
+fetch_release_archive :: proc(root, archive_name, lib_name, stamp_name, src_stamp, out, file, stamp_file, stamp_value, what: string) -> (ok: bool, reason: string) {
+	version, vwhy := toolkit_version(root)
+	if vwhy != "" || version == "" { return false, "toolkit version unreadable" }
+	base := strings.trim_space(os.get_env(context.temp_allocator, NATIVE_RELEASE_URL_ENV))
+	if base == "" { base = NATIVE_RELEASE_URL_DEFAULT }
+	base = strings.trim_right(base, "/")
+	archive_url := fmt.printf_alloc(context.temp_allocator, "%s/v%s/%s", fmt.value(base), fmt.value(version), fmt.value(archive_name))
+	sha_url := fmt.printf_alloc(context.temp_allocator, "%s.sha256", fmt.value(archive_url))
+
+	work, werr := unique_temp_dir("gt-native-dl")
+	if werr != .None { return false, "temp dir failed" }
+	defer _ = os.remove_tree(work)
+
+	sha_path := join({work, fmt.printf_alloc(context.temp_allocator, "%s.sha256", fmt.value(archive_name))})
+	if !fetch_optional_file(sha_url, sha_path) {
+		return false, fmt.printf_alloc(context.temp_allocator, "v%s %s.sha256 not found", fmt.value(version), fmt.value(archive_name))
+	}
+	sha_bytes, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, sha_path)
+	if rerr != .None { return false, "cannot read checksum file" }
+	expected_sha, sha_valid := parse_sha256_line(string(sha_bytes))
+	if !sha_valid { return false, "invalid checksum file" }
+
+	archive_path := join({work, archive_name})
+	if !fetch_optional_file(archive_url, archive_path) {
+		return false, fmt.printf_alloc(context.temp_allocator, "v%s %s download failed", fmt.value(version), fmt.value(archive_name))
+	}
+	if why := install_verified_native_archive(archive_path, expected_sha, src_stamp, lib_name, out, file, stamp_file, stamp_value, stamp_name); why != "" {
+		return false, why
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%s fetched from release v%s\n", fmt.value(what), fmt.value(version)))
+	return true, ""
+}
+
+// The native library with every part of this system (NATIVE_DEFAULT): what the toolkit's examples, tests and CI link.
+build_native_default :: proc(root: string) -> string {
+	features, why := native_features(NATIVE_DEFAULT)
+	if why != "" { return why }
+	return build_native_lib(root, features, false)
+}
+
+// Builds or fetches native/trame with `features` into build/native/trame_native.lib (Windows) or build/native/libtrame_native.a
+// (elsewhere). Resolution order:
+//   1. TRAME_NATIVE_PREBUILT directory (Nix .#native), verified against current native/ source STAMP.
+//   2. Existing local build/native library whose STAMP matches.
+//   3. Prebuilt GitHub Release archive (verified by .sha256 and extracted STAMP), unless force, TRAME_NATIVE_BUILD_LOCAL=1,
+//      or an explicit non-release `-profile:` is given.
+//   4. Local cargo build (`profile`, else TRAME_NATIVE_PROFILE, else `fallback_profile`, else "release").
+build_native_lib :: proc(root: string, features: []string, force: bool, profile: string = "", fallback_profile: string = "", allow_fetch: bool = true) -> string {
+	crates := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for c in NATIVE_CRATES { collections.array_alloc_append(&crates, join({root, c})) }
+	crate, out := join({root, NATIVE_CRATE}), join({root, NATIVE_OUT})
+	asked := (strings.join(context.temp_allocator, features, ",") or_else "")
+	explicit_prof := native_profile(profile)
+	build_prof := native_profile(profile, fallback_profile)
+	stamp_extra := explicit_prof == "release" ? asked : fmt.printf_alloc(context.temp_allocator, "%s|%s", fmt.value(asked), fmt.value(explicit_prof))
+	full_stamp, ok := rust_stamp(collections.array_alloc_slice(&crates), BUILD_STEPS_SOURCE, stamp_extra)
+	if !ok { return fmt.printf_alloc(context.temp_allocator, "the sources of %s cannot be read", fmt.value(crate)) }
+	build_stamp_extra := build_prof == "release" ? asked : fmt.printf_alloc(context.temp_allocator, "%s|%s", fmt.value(asked), fmt.value(build_prof))
+	build_stamp, _ := rust_stamp(collections.array_alloc_slice(&crates), BUILD_STEPS_SOURCE, build_stamp_extra)
+	src_stamp, src_ok := rust_stamp(collections.array_alloc_slice(&crates), "", NATIVE_DEFAULT)
+	src_prof_extra := build_prof == "release" ? NATIVE_DEFAULT : fmt.printf_alloc(context.temp_allocator, "%s|%s", fmt.value(NATIVE_DEFAULT), fmt.value(build_prof))
+	src_prof_stamp, src_prof_ok := rust_stamp(collections.array_alloc_slice(&crates), "", src_prof_extra)
+	can_use_default_prebuilt := src_ok && features_in_default(features)
+
+	stamp_file := join({out, RUST_STAMP})
+	file := join({out, NATIVE_LIB_FILE})
+
+	// 1. Prebuilt directory (Nix store .#native via TRAME_NATIVE_PREBUILT).
+	if !force && can_use_default_prebuilt && explicit_prof == "release" {
+		if prebuilt := strings.trim_space(os.get_env(context.temp_allocator, NATIVE_PREBUILT_ENV)); prebuilt != "" {
+			if pre_lib, matched := prebuilt_dir_match(prebuilt, NATIVE_LIB_FILE, src_stamp); matched {
+				if why := install_prebuilt_lib(pre_lib, out, file, stamp_file, full_stamp); why != "" { return why }
+				_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%s (%s) reused from %s\n", fmt.value(NATIVE_NAME), fmt.value(asked), fmt.value(prebuilt)))
+				return ""
+			}
+		}
+	}
+
+	// 2. Existing local build/native library with matching STAMP.
+	if !force {
+		if toolbox.stamp_holds(file, stamp_file, full_stamp) ||
+			toolbox.stamp_holds(file, stamp_file, build_stamp) ||
+			(src_prof_ok && can_use_default_prebuilt && toolbox.stamp_holds(file, stamp_file, src_prof_stamp)) ||
+			(explicit_prof == "release" && can_use_default_prebuilt && toolbox.stamp_holds(file, stamp_file, src_stamp)) {
+			_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%s (%s) up to date in %s\n", fmt.value(NATIVE_NAME), fmt.value(asked), fmt.value(out)))
+			return ""
+		}
+	}
+
+	// 3. GitHub Release prebuilt archive (verified by SHA-256 and extracted STAMP).
+	build_local := strings.trim_space(os.get_env(context.temp_allocator, NATIVE_BUILD_LOCAL_ENV)) != ""
+	if !force && allow_fetch && !build_local && explicit_prof == "release" && can_use_default_prebuilt {
+		if fetched, reason := try_fetch_release_native(root, out, file, stamp_file, asked, full_stamp, src_stamp); fetched {
+			return ""
+		} else {
+			_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%s: prebuilt release unavailable (%s); building locally with cargo (%s)\n", fmt.value(NATIVE_NAME), fmt.value(reason), fmt.value(build_prof)))
+		}
+	}
+
+	// 4. Local cargo build.
+	cargo := collections.array_alloc_make(context.temp_allocator, string, 0)
+	collections.array_alloc_append_slice(&cargo, []string{"cargo", "build"})
+	if build_prof == "release" {
+		collections.array_alloc_append(&cargo, "--release")
+	} else {
+		collections.array_alloc_append_slice(&cargo, []string{"--profile", build_prof})
+	}
+	collections.array_alloc_append_slice(&cargo, []string{"--locked", "--lib", "--manifest-path", join({crate, "Cargo.toml"}), "--target-dir", join({out, "target"}), "--no-default-features", "--features", asked})
+
+	#if fm_target.OS != .Windows {
+		if !toolbox.run(collections.array_alloc_slice(&cargo)) { return "cargo build failed" }
+		_ = os.make_directory_all_err(out)
+		_ = os.remove(file)
+		if os.copy_file(file, join({out, "target", build_prof, NATIVE_LIB_FILE})) != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(file)) }
+		if !toolbox.write_stamp(stamp_file, src_prof_ok && can_use_default_prebuilt ? src_prof_stamp : build_stamp) { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(stamp_file)) }
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "built %s (%s, profile %s)\n", fmt.value(file), fmt.value(asked), fmt.value(build_prof)))
+		return ""
+	} else {
+		if _, code := toolbox.capture({"cargo", "--version"}); code != 0 { return "cargo not found: install Rust with rustup (stable, x86_64-pc-windows-msvc)" }
+
+		target := join({out, "target"})
+		began := os.tick_now()
+		// (the static C runtime, as Odin's programs link it: libwebp's C, compiled by the cc crate, otherwise asks for
+		// the DLL's __imp_malloc and the like, which no Odin program links)
+		static_crt := collections.array_alloc_make(context.temp_allocator, string, 0)
+		collections.array_alloc_append_slice(&static_crt, collections.array_alloc_slice(&cargo))
+		collections.array_alloc_append_slice(&static_crt, []string{"--config", fmt.printf_alloc(context.temp_allocator, "target.%s.rustflags=['-C','target-feature=+crt-static']", fmt.value(RUST_TARGET))})
+		if !toolbox.run(collections.array_alloc_slice(&static_crt)) { return "cargo build failed" }
+		_ = os.make_directory_all_err(out)
+		if os.copy_file(file, join({target, build_prof, NATIVE_LIB_FILE})) != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(file)) }
+
+		sysroot, rustc_code := toolbox.capture({"rustc", "--print", "sysroot"})
+		if rustc_code != 0 { return "rustc --print sysroot failed" }
+		bin := join({strings.trim_space(sysroot), "lib", "rustlib", RUST_TARGET, "bin"})
+		if !os.path_exists(join({bin, "llvm-objcopy.exe"})) && !toolbox.run({"rustup", "component", "add", "llvm-tools"}) { return "rustup component add llvm-tools failed" }
+		ar, nm, objcopy := join({bin, "llvm-ar.exe"}), join({bin, "llvm-nm.exe"}), join({bin, "llvm-objcopy.exe"})
+		work := join({out, "rename"})
+		_ = os.remove_tree(work)
+		_ = os.make_directory_all_err(work)
+		nm_out, nm_code := toolbox.capture({nm, "--defined-only", "-A", file})
+		if nm_code != 0 { return "llvm-nm failed" }
+		members := archive_symbol_members(nm_out, "rust_eh_personality")
+		if len(members) == 0 { return fmt.printf_alloc(context.temp_allocator, "%s.lib: no object defining rust_eh_personality was found", fmt.value(NATIVE_NAME)) }
+		for member in members {
+			if !toolbox.run({ar, "x", file, member}, {dir = work}) { return "llvm-ar x failed" }
+			if !toolbox.run({objcopy, fmt.printf_alloc(context.temp_allocator, "--redefine-sym=rust_eh_personality=%s", fmt.value(NATIVE_SYMBOL)), member}, {dir = work}) { return "llvm-objcopy failed" }
+			if !toolbox.run({ar, "r", file, member}, {dir = work}) { return "llvm-ar failed" }
+		}
+		_ = os.remove_tree(work)
+		if !toolbox.write_stamp(stamp_file, src_prof_ok && can_use_default_prebuilt ? src_prof_stamp : build_stamp) { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(stamp_file)) }
+		size: i64
+		if fi, err := os.stat(file, context.temp_allocator); err == .None { size = fi.size }
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "built %s (%.1f MB, profile %s) in %.1f s\n", fmt.value(file), fmt.value(f64(size) / BYTES_PER_MB), fmt.value(build_prof), fmt.value(time.duration_seconds(os.tick_since(began)))))
+		return ""
+	}
+}
+
+// native_package [-out:dir] [-pack-only]: builds trame_native with full release profile (unless -pack-only, which packages
+// an already-built build/native/<lib> such as one compiled in debian:bookworm) and packs <out>/trame-native-<os>-x64.<ext>
+// (containing the static library and canonical source STAMP) plus <archive>.sha256.
+run_native_package :: proc(args: []string) -> string {
+	root := toolkit_root()
+	out := toolbox.flag_value(args, "out", join({root, NATIVE_PACKAGE_OUT_DEFAULT}))
+	pack_only := toolbox.has_flag(args, "pack-only")
+	if !pack_only {
+		features, fwhy := native_features(NATIVE_DEFAULT)
+		if fwhy != "" { return fwhy }
+		if why := build_native_lib(root, features, force = false, profile = "release", allow_fetch = false); why != "" { return why }
+	}
+	lib_path := join({root, NATIVE_OUT, NATIVE_LIB_FILE})
+	if !os.path_exists(lib_path) { return fmt.printf_alloc(context.temp_allocator, "%s is missing", fmt.value(lib_path)) }
+	src_stamp, ok := native_source_stamp(root)
+	if !ok { return "native source stamp cannot be computed" }
+	return pack_archive(out, NATIVE_ARCHIVE_NAME, lib_path, NATIVE_LIB_FILE, RUST_STAMP, src_stamp)
+}
+
+// Packs the library at `lib_path` (as `lib_name`) and a file `stamp_name` that holds `stamp` into <out>/<archive_name>
+// (a zip on Windows, a .tar.gz elsewhere), and its SHA-256 into <archive>.sha256 beside it.
+pack_archive :: proc(out, archive_name, lib_path, lib_name, stamp_name, stamp: string) -> string {
+	_ = os.make_directory_all_err(out)
+	stage, serr := unique_temp_dir("gt-native-stage")
+	if serr != .None { return fmt.printf_alloc(context.temp_allocator, "cannot create staging dir: %v", fmt.value(int(serr))) }
+	defer _ = os.remove_tree(stage)
+
+	if os.copy_file(join({stage, lib_name}), lib_path) != .None { return fmt.printf_alloc(context.temp_allocator, "cannot stage %s", fmt.value(lib_name)) }
+	if !toolbox.write_if_changed(join({stage, stamp_name}), fmt.printf_alloc(context.temp_allocator, "%s\n", fmt.value(stamp))) { return fmt.printf_alloc(context.temp_allocator, "cannot stage %s", fmt.value(stamp_name)) }
+
+	archive_path := join({out, archive_name})
+	_ = os.remove(archive_path)
+	#if fm_target.OS == .Windows {
+		if !toolbox.run({toolbox.system_program("tar"), "-a", "-cf", archive_path, "-C", stage, lib_name, stamp_name}) {
+			return fmt.printf_alloc(context.temp_allocator, "cannot pack %s", fmt.value(archive_path))
+		}
+	} else {
+		if !toolbox.run({toolbox.system_program("tar"), "-czf", archive_path, "-C", stage, lib_name, stamp_name}) {
+			return fmt.printf_alloc(context.temp_allocator, "cannot pack %s", fmt.value(archive_path))
+		}
+	}
+	sha, sha_ok := toolbox.sha256_file(archive_path)
+	if !sha_ok { return fmt.printf_alloc(context.temp_allocator, "cannot hash %s", fmt.value(archive_path)) }
+	sha_path := fmt.printf_alloc(context.temp_allocator, "%s.sha256", fmt.value(archive_path))
+	if !toolbox.write_if_changed(sha_path, fmt.printf_alloc(context.temp_allocator, "%s  %s\n", fmt.value(sha), fmt.value(archive_name))) {
+		return fmt.printf_alloc(context.temp_allocator, "cannot write %s", fmt.value(sha_path))
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "packed %s (%s)\n", fmt.value(archive_path), fmt.value(sha)))
+	return ""
+}

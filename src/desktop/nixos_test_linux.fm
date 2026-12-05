@@ -1,15 +1,15 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // NixOS: the installed copy runs by itself (nixos_linux.odin). The last test builds the runtime with Nix and runs a
 // patched copy: it runs on NixOS only.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:collections"
-#import "formula:memory"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "std:collections"
+#import "std:memory"
 
 @(test)
 os_release_names_nixos :: proc(t: ^testing.T) {

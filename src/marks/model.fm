@@ -1,15 +1,15 @@
-#module tk_marks
+#module marks
 
 // The document's changes: the undo steps, the operations on the selection, the styles, and the interaction (step).
 
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strings"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
 ink :: #import "../ink"
 tk_undo :: #import "../undo"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 ////////////////////////////////
 // Shapes

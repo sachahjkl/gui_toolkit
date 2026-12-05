@@ -3,16 +3,16 @@
 // The frame every scene stands in: a bar along the top (the brand, the search of the commands, the light and dark switch,
 // the settings), a sidebar of the scenes, the scene, a status bar; the overlays last, over all of it.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 config :: #import "trame:config"
 host :: #import "trame:host"
 #import "trame:platform"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The scenes the sidebar lists (the overlays' scenes stand on one of them), their titles and icons.
 NAV := [14]Scene{.Intents, .Controls, .Values, .Wheels, .Steppers, .Fonts, .Colours, .Menus, .Toolbar, .Views, .Editor, .Graph, .Themes, .Settings}

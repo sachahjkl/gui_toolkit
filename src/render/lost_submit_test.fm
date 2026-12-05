@@ -1,7 +1,7 @@
 #module render
 
-#import "formula:testing"
-#import "formula:memory"
+#import "std:testing"
+#import "std:memory"
 
 @(private = "file") LOST_TEST_SIZE :: [2]int{32, 16}
 @(private = "file") BYTE_MAX :: 255

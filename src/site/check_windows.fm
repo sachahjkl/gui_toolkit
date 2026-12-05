@@ -1,8 +1,8 @@
 #+build windows
-#module tk_site
+#module site
 
-fmt :: #import "formula:format"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:os"
 
 // A process ended by its number (os.process_open does not ask for the right to end what it opens).
 @(private)

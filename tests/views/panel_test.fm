@@ -5,19 +5,19 @@
 // panel home, a home in a space not built waits, the extents remembered, the palette's commands, the keys of a panel,
 // F6.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:testing"
 #import "trame:draw"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
 store :: #import "trame:store"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:strings"
+#import "std:collections"
+#import "std:strings"
 
 @(private = "file") WINDOW :: [2]int{1000, 700}
 @(private = "file") SIDE_EM :: 12

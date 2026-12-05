@@ -6,10 +6,10 @@
 // with no redirection bitmap (the renderer's composition swap chain blends its alpha). The input region is a window
 // region (SetWindowRgn): the pointer reaches the window only inside it, and the system draws only inside it too.
 
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 overlay_user32 :: #foreign "system:User32.lib"
 overlay_gdi32 :: #foreign "system:Gdi32.lib"

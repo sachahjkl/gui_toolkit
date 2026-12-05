@@ -1,7 +1,7 @@
 #+build linux
 #module timefmt
 
-#import "formula:c"
+#import "std:sys/c"
 
 libc :: #foreign "system:c"
 
@@ -14,7 +14,7 @@ Tm :: struct {   // glibc's struct tm
 
 @(default_calling_convention = "c", private = "file")
 #foreign libc {
-	// (named apart: the package imports core:time as `time`)
+	// (named apart: the package imports std:temporal as `time`)
 	@(link_name = "time") libc_time :: proc(t: ^c.long) -> c.long ---
 	localtime_r :: proc(t: ^c.long, out: ^Tm) -> ^Tm ---
 }

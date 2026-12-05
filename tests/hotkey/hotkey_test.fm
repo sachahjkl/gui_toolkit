@@ -3,10 +3,10 @@
 //   odin test tests/hotkey -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module hotkey_test
 
-#import "formula:testing"
+#import "std:testing"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 a_hotkey_reads_from_its_text :: proc(t: ^testing.T) {

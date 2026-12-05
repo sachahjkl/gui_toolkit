@@ -5,14 +5,14 @@
 // click only, so a test reads no disk unless it clicks, and then platform.dialog_test_hook answers in its place.
 // The path bar walks a fixed tree of a project's folders: a program's own folders, which the bar knows nothing of.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The project's folders the path bar walks. A folder is its index here: the card keeps no string of its own.
 FILES_TREE := [18]string{

@@ -1,7 +1,7 @@
 #+build windows
 #module platform
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 // A picture drawn on the CPU, shown before the renderer has a device (render/cpu_stage.odin,
 // src/md/infrastructure/cpu-first-frames.md): a layered popup the window owns, over its client area, filled by

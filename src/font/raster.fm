@@ -1,12 +1,12 @@
 #module font
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:sync"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:slice"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Glyph bitmaps. Coverage (grayscale antialiasing, raw coverage: the renderer applies its text correction, see
 // render.Text_Rendering) and color glyphs (every color format, drawn by Direct2D: color.odin) are packed into

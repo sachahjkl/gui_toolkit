@@ -1,8 +1,8 @@
 #+build windows
 #module font
 
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // Where the native backend reads a face that DirectWrite opened: its bytes in memory (web fonts, fonts compiled into
 // the exe) or its file on disk (system fonts, font files), its index in a collection and its variation axis values.

@@ -1,14 +1,14 @@
-#module tk_ocr
+#module ocr
 
 // What an engine reads: one byte a pixel, dark text on a light ground, its contrast stretched, scaled up when its text is
 // small. Engines are trained on print: black on white, letters 20 to 30 pixels tall. A screen gives text of 10 to 16
 // pixels, often light on a dark theme. Pure: tests/ocr checks each step.
 
-#import "formula:math"
-#import "formula:slice"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:slice"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Prepared :: struct {
 	gray:          []u8,   // width * height, row-major, no padding

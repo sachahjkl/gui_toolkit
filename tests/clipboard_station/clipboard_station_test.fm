@@ -4,10 +4,10 @@
 //   odin test tests/clipboard_station -collection:trame=src -vet
 #module clipboard_station_test
 
-#import "formula:testing"
-win :: #import "formula:windows"
+#import "std:testing"
+win :: #import "std:sys/windows"
 #import "trame:platform"
-#import "formula:os"
+#import "std:os"
 
 user32 :: #foreign "system:User32.lib"
 @(default_calling_convention = "system")

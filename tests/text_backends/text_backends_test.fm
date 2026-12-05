@@ -1,19 +1,19 @@
 // The text backends against each other (no times: tools/text_bench measures them).
 //   odin test tests/text_backends -collection:trame=src -vet                              the dwrite backend alone (what any build has)
 //   odin test tests/text_backends -collection:trame=src -vet -define:FONT_BACKEND=native   native against DirectWrite on the corpus
-// (the native library first: odin run tools/tk -- build_native)
+// (the native library first: odin run tools/trame -- build_native)
 #module text_backends_test
 
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:testkit/unwatched"
 base :: #import "trame:base"
 #import "../../src/font"
 corpus :: #import "../../tools/text_corpus"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 _ :: corpus   // used by the native tests only
 _ :: strings

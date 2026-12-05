@@ -3,7 +3,7 @@
 //   odin test tests/overlay -collection:trame=src -vet
 #module overlay_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 
 // Two outputs side by side, the second one at 1.5: as trame:capture gives them.

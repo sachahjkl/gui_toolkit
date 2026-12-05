@@ -1,7 +1,7 @@
 #+build linux
 #module gt_base
 
-#import "formula:testing"
+#import "std:testing"
 
 // Only root's folders: the Nix store and the system's, by a full path that does not climb.
 @(test)

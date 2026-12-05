@@ -3,13 +3,13 @@
 // A toast is as tall as its words: a long text goes on to the next lines inside it, a title stays on its line, and the toasts
 // of a stack do not cover one another.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file")
 LONG_BODY :: "Permission: bash git push origin release/0.44.0 --force-with-lease, then the tag and the release notes"

@@ -2,14 +2,14 @@
 
 // The pages of the scenes. Each one is laid out for a window of 1280 × 800: what it shows fits without a scroll.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 config :: #import "trame:config"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 INTENT_GLYPHS := [ui.Intent]string{
 	.Neutral = lucide.SQUARE, .Primary = lucide.SEND, .Info = lucide.INFO, .Success = lucide.CHECK,

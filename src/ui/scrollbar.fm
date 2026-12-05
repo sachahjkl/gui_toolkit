@@ -8,9 +8,9 @@
 // then wider, its marks are drawn on its track under a thumb that lets them show, and a press on a mark goes there.
 // And corner rounding control.
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
-#import "formula:collections"
+#import "std:collections"
 
 // Corner rounding factor for every rounded shape the toolkit draws: 0 = square corners, 1 = default, up to 2. A square
 // relief (Relief.square: the edged finish, a bevel) has square corners whatever it is set to (rounding returns 0

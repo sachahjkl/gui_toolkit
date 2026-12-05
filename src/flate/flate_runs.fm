@@ -1,7 +1,7 @@
 #module flate
 
-#import "formula:hash"
-#import "formula:memory"
+#import "std:hash"
+#import "std:memory"
 
 // Compression for pictures being taken while a program runs, where the rate matters and the size less: several hundred
 // MB/s where deflate makes about ten (a picture of 2310x1505 pixels takes 1.3 s there). No search: at each position, what

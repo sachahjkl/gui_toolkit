@@ -3,16 +3,16 @@
 // What a tool bar's tools look like: a picture of fidget's bar and of a composer's bar (toolbar_faces.png in the test's
 // folder, src/md/features/toolbar.md).
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:testing"
 #import "trame:draw"
 lucide :: #import "trame:lucide"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file")
 Faces_Run :: struct { tool: int, width: f32 }

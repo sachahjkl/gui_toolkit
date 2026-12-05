@@ -1,9 +1,9 @@
 #module ui
 
-mem :: #import "formula:memory"
-#import "formula:strings"
+mem :: #import "std:memory"
+#import "std:strings"
 undo_stack :: #import "../undo"
-#import "formula:collections"
+#import "std:collections"
 
 // The undo and redo steps of a text being edited (Line_Edit, Text_Edit), on the toolkit's one undo stack (trame:undo).
 // When an edit merges with the step before it is the owner's rule (line_edit_checkpoint, begin_edit).

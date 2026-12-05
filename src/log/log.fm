@@ -1,5 +1,5 @@
-// Package log: a program's log, a file of lines written off the thread that logs, with levels (core:log's: debug, info, warning,
-// error, fatal). install gives a runtime.Logger: the program sets it as context.logger once, and core:log's procedures write there.
+// Package log: a program's log, a file of lines written off the thread that logs, with levels (std:log's: debug, info, warning,
+// error, fatal). install gives a runtime.Logger: the program sets it as context.logger once, and std:log's procedures write there.
 //
 //	install  the log of a program: its file platform.user_dir(.State, program)/logs/<program>.log, rotated past a size
 //	flush    what was logged is in the file when it returns
@@ -15,24 +15,22 @@
 // The last lines are also kept in a ring in memory, read with no lock by tail: a crash report shows them, the ones the writer had
 // not written yet included. The crash package does not import this one, nor this one the crash package: the program joins them with
 // a Source (the direction keeps each usable alone).
-//
-// (Named tk_log: core:log is `log`. Import it as `import tk_log "trame:log"`.)
-#module tk_log
+#module log
 
 #import "base:intrinsics"
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
 #import "../platform"
 #import "../tasks"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 fm_target :: #import "base:target"
-#import "formula:log"
+#import "std:log"
 
 // The file is rotated past this size; this many older files are kept.
 MAX_BYTES_DEFAULT :: 1 << 20
@@ -77,7 +75,7 @@ Log :: struct {
 	ring_end:  u64,             // (atomic) bytes ever put in the ring
 }
 
-// The log of a program, its writer started. Set what it returns as context.logger (core:log's procedures then write there).
+// The log of a program, its writer started. Set what it returns as context.logger (std:log's procedures then write there).
 install :: proc(o: Install_Options, allocator: Allocator = context.allocator) -> Logger {
 	l := memory.allocator_new(allocator, Log)
 	l.o = o

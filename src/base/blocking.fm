@@ -7,10 +7,10 @@
 // it is said on the standard error once per call site, and counted (a test reads blocking_count).
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:sync"
-#import "formula:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:sync"
+#import "std:collections"
 
 BLOCKING_CHECK :: bool(#config(TOOLKIT_BLOCKING_CHECK, #config(DEBUG, false)))
 

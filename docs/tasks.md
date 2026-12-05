@@ -6,7 +6,7 @@ it. Such work runs on another thread, and its result comes back to the interface
 
 ## ui.task: the work there, the result here
 
-```odin
+```formula
 Save :: struct { path: string, text: string, ok: bool }
 
 save_work :: proc(d: rawptr) {                         // on a thread of the chores
@@ -58,13 +58,13 @@ In a debug build (`TOOLKIT_BLOCKING_CHECK`, on with `-debug`), every procedure o
 standard error, once per call site of the program:
 
 ```
-toolkit: fsx.write_atomic on the interface's thread (<program>/prefs.odin:88): it can freeze the window; make it a task (ui.task)
+toolkit: fsx.write_atomic on the interface's thread (<program>/prefs.fm:88): it can freeze the window; make it a task (ui.task)
 ```
 
 `base.blocking_count()` counts them for the process, `base.blocking_count_here()` for this thread. `ui.begin_build` marks
 its thread; a call before the first build (the start-up's reads) is not said.
 
-A program's tests run with the check (`toolbox.odin_command` gives `-define:TOOLKIT_BLOCKING_CHECK=true` to `odin test`),
+A program's tests run with the check (`toolbox.odin_command` gives `--define TOOLKIT_BLOCKING_CHECK=true` to test builds),
 and a `testkit/session` counts the calls made in its frames (`Session.blocking`): the test fails at its end when there
 are any, so the CI finds a disk, process or D-Bus call in a build. What the test does between frames (its fixtures) is
 not counted. A test of a step meant to wait (an install, a dialog of the system) says so with `session.allow_blocking(s)`.
@@ -75,7 +75,7 @@ dark (`platform.dark_mode_preferred`, read by `host_open`, then told by the port
 
 ## trame:tasks: pools and jobs
 
-`import tasks "trame:tasks"`. A `tasks.Pool` is a few threads; `ui.chores()` is one. A program makes its own for work of its
+`#import "trame:tasks"`. A `tasks.Pool` is a few threads; `ui.chores()` is one. A program makes its own for work of its
 own order (a pool per connection; the pictures last asked for first).
 
 | Procedure | |

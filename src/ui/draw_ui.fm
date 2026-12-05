@@ -1,10 +1,10 @@
 #module ui
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 #import "../font"
 #import "../platform"
-#import "formula:collections"
+#import "std:collections"
 
 // Paints the box tree built by the last build. Parents first, then children (later siblings on top);
 // borders, focus rings and the disabled overlay are drawn after the children so they land above them.

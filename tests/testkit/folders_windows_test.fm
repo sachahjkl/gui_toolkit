@@ -1,13 +1,13 @@
 #+build windows
 #module testkit_test
 
-#import "formula:strings"
-win :: #import "formula:windows"
-#import "formula:testing"
+#import "std:strings"
+win :: #import "std:sys/windows"
+#import "std:testing"
 tk :: #import "trame:testkit"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // A test's folder is in the system's form, as a program has a path from the system (a file dialog, a drop): backslashes
 // alone, and long names. The CI's TEMP is `C:\Users\RUNNER~1\AppData\Local\Temp`, and the folder was

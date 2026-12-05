@@ -2,19 +2,19 @@
 // alignment), its geometry (hit test, carets, ranges, links), the cache, links by pointer and keyboard, and drawing.
 #module keyboard_test
 
-#import "formula:math"
-mem :: #import "formula:memory"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
+#import "std:math"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:render"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 Rx :: struct {

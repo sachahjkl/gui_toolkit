@@ -1,6 +1,6 @@
-#module tk_desktop
+#module desktop
 
-#import "formula:testing"
+#import "std:testing"
 #import "base:target"
 
 // The part is the machine's where it exists (Windows): an install for everyone has it, a user install never. Linux has

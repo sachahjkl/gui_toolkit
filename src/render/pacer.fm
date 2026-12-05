@@ -1,8 +1,8 @@
 #module render
 
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 #import "../platform"
-#import "formula:os"
+#import "std:os"
 
 // The frame pacing of a window, ready-made: the cadence model (platform/pacing.odin) fed from the window and the swap
 // chain, as every application wrote it by hand. Each frame:

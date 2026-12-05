@@ -1,18 +1,18 @@
-#module tk_cdp
+#module cdp
 
 // A script: a command per line, as `tk cdp play` runs it and as the window's recorder (Toolkit.startRecording) writes it.
 // The words of a line, its options (--name value, or --name alone), the actions on the window.
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
 tk_json :: #import "../json"
-#import "formula:collections"
-#import "formula:os"
-#import "formula:threads"
+#import "std:collections"
+#import "std:os"
+#import "std:threads"
 
 Command_Options :: struct {
 	rest:  collections.Array(string),       // the words that are no option

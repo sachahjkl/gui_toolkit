@@ -1,7 +1,7 @@
-#module tk_testkit
+#module testkit
 
-#import "formula:collections"
-mem :: #import "formula:memory"
+#import "std:collections"
+mem :: #import "std:memory"
 
 // Wraps a backing allocator to record live allocations, totals, peak usage, and bad frees.
 Tracking_Allocator :: struct {

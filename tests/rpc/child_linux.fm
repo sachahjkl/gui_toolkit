@@ -1,7 +1,7 @@
 #+build linux
 #module rpc_test
 
-#import "formula:linux"
+#import "std:sys/linux"
 
 // (a child that a gentle stop does not end)
 @(private)

@@ -18,14 +18,14 @@
 // Right (open, then to the first child), Left (close, then to the parent), Enter and Space (a branch opens or closes, a
 // leaf is chosen), F2 (rename_asked), Shift+F10 and the Menu key (menu).
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "../draw"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A row's parts, in the text's ems: the inset before depth 0's chevron, a level's indent, the chevron's cell, the icon's
 // cell, a row's height in the person's density (a dense scope: dense_row_height).

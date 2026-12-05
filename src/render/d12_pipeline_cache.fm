@@ -2,18 +2,18 @@
 #module render
 
 @(require) #import "base:runtime"
-@(require) hash :: #import "formula:crypto"
-@(require) hex :: #import "formula:encoding"
-@(require) fmt :: #import "formula:format"
-@(require) #import "formula:os"
-@(require) filepath :: #import "formula:path"
-@(require) thread :: #import "formula:threads"
-@(require) win :: #import "formula:windows"
+@(require) hash :: #import "std:crypto"
+@(require) hex :: #import "std:encoding/base"
+@(require) fmt :: #import "std:format"
+@(require) #import "std:os"
+@(require) filepath :: #import "std:path"
+@(require) thread :: #import "std:threads"
+@(require) win :: #import "std:sys/windows"
 @(require) d3d12 :: #import "vendor:directx/d3d12"
 @(require) #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
 
 // The pipeline cache of the Direct3D 12 backend (gpu-backends.md, step 4), as vk_pipeline_cache.odin's: one
 // ID3D12PipelineLibrary per device, opened when the device is made (on the thread that makes it: the device made early's at a

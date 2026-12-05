@@ -1,19 +1,19 @@
-#module tk_http
+#module http
 
-fmt :: #import "formula:format"
-#import "formula:net"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "../ascii"
 #import "../flate"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
-#import "formula:socket"
+#import "std:net/socket"
 
 // A server of this process on a port of the loopback: /file, /moved (a redirect to /file), /big, /echo (the method, the
 // X-Test header and the body, sent back; the answer has an X-Echo header); anything else is 404. It answers `count`

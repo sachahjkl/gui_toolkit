@@ -1,4 +1,4 @@
-// Package tk_shortcuts: a program's global shortcuts, keys that reach it wherever the keyboard is (a screenshot tool's,
+// Package shortcuts: a program's global shortcuts, keys that reach it wherever the keyboard is (a screenshot tool's,
 // a launcher's). The program says which actions it has and the keys it would like for each; the system says which keys
 // each one got, and when one is pressed.
 //
@@ -12,15 +12,15 @@
 // with its own bus connection: the system may ask the user to confirm, and may give other keys than the ones asked
 // (Status.trigger says which). Windows: RegisterHotKey on `window`, from the thread that owns it. Elsewhere: none
 // (Unavailable). See docs/shortcuts.md.
-#module tk_shortcuts
+#module shortcuts
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:sync"
+#import "std:strings"
+#import "std:sync"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // An action that takes a shortcut.
 Shortcut :: struct {

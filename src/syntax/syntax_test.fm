@@ -1,10 +1,10 @@
-#module tk_syntax
+#module syntax
 
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:strings"
+#import "std:testing"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 // The classes of a few runs of Odin, and the languages found by a file's name.
 @(test)

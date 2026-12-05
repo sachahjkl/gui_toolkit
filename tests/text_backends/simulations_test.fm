@@ -1,10 +1,10 @@
 #module text_backends_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/unwatched"
 #import "../../src/font"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 _ :: testing   // the test needs the native backend
 _ :: unwatched

@@ -1,20 +1,20 @@
 # log: a program's log
 
-`import tk_log "trame:log"` (the package is `tk_log`: `core:log` is `log`). Pure Odin, any target.
+`tlog :: #import "trame:log"`. Pure Formula, any target.
 
 A program's log is a file of lines, written by a thread of its own: the thread that logs never waits on the disk. The log is a
-`runtime.Logger`: the program sets it as `context.logger` once, and `core:log`'s procedures (`log.info`, `log.warnf`...) write
+`runtime.Logger`: the program sets it as `context.logger` once, and `std:log`'s procedures (`log.info`, `log.warnf`...) write
 there.
 
-```odin
-import "core:log"
-import tk_log "trame:log"
+```formula
+#import "std:log"
+tlog :: #import "trame:log"
 
-logger := tk_log.install({program = "myapp", echo = ODIN_DEBUG})
+logger := tlog.install({program = "myapp", echo = #config(DEBUG, false)})
 context.logger = logger
 log.infof("opened %s", path)
 ...
-tk_log.close(logger)    // at the end: writes what waits
+tlog.close(logger)    // at the end: writes what waits
 ```
 
 ## Install
@@ -56,8 +56,8 @@ The log also keeps its last lines in a ring of `TAIL_BYTES` (32 KiB) in memory. 
 allocates nothing: it is a `crash.Source_Proc` ([crash.md](crash.md)), and a crash report shows the lines the writer had not
 written yet too.
 
-```odin
-crash.install({program = "myapp", version = VERSION, log_tail = {tk_log.tail, logger.data}})
+```formula
+crash.install({program = "myapp", version = VERSION, log_tail = {tlog.tail, logger.data}})
 ```
 
 The `crash` package does not import `log`, and `log` does not import `crash`: each works alone, and the program joins them.

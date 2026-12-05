@@ -1,9 +1,9 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
 
 // $TERMINAL first; else the first terminal of the list found on the PATH; else none.
 @(test)

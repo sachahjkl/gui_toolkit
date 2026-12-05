@@ -6,12 +6,12 @@
 SYSTEM_RASTERIZER :: true
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
+#import "std:math"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
 #import "../ascii"
-fm_memory :: #import "formula:memory"
+fm_memory :: #import "std:memory"
 
 // The platform part of the package on Windows: DirectWrite opens every face (system collection, files, memory) and
 // Direct2D draws color glyphs. The text backend (backend.odin) then works on the faces it opened.

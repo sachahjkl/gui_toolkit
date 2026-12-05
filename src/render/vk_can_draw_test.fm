@@ -1,6 +1,6 @@
 #module render
 
-#import "formula:testing"
+#import "std:testing"
 
 // The question a program's start asks before it picks a backend: on Vulkan-only test machines lavapipe is there (the CI's
 // Linux job, nix develop, and explicit -define:TOOLKIT_RENDER=vulkan Windows runs), so Vulkan can draw. On Windows dual-backend

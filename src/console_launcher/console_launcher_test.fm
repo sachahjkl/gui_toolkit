@@ -1,7 +1,7 @@
-#module tk_console_launcher
+#module console_launcher
 
-#import "formula:testing"
-fmt :: #import "formula:format"
+#import "std:testing"
+fmt :: #import "std:format"
 
 @(private = "file")
 expect_plan :: proc(t: ^testing.T, rules: Rules, args: []string, mode: Mode, forwarded: []string) {

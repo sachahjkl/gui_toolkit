@@ -26,13 +26,13 @@
 //
 // A change goes through config.set_from_string at the User layer, so every observer of the registry runs; then
 // Page_Options.changed, where the program applies what changed (its loop writes the file: config.user_writer_save).
-#module tk_prefs_page
+#module prefs_page
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
 #import "../ascii"
 config :: #import "../config"
 #import "../draw"
@@ -42,8 +42,8 @@ lucide :: #import "../lucide"
 shortcuts :: #import "../shortcuts"
 #import "../ui"
 update :: #import "../update"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 
 // A page: a category of the registry, its title (English, shown translated: i18n.later) and its icon (a glyph of

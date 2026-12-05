@@ -4,11 +4,11 @@
 // its whole text in a bubble that stays; the rest of the row still acts; Escape closes the bubble and only the bubble;
 // Copy and Ctrl+C copy the whole text.
 
-#import "formula:testing"
+#import "std:testing"
 #import "../../src/testkit/session"
 #import "../../src/testkit/unwatched"
 #import "../../src/ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") REVEAL_TEXT :: "/home/someone/Projects/kernel-devlog/2026-11-15_drawing_module/compare_all.png"
 

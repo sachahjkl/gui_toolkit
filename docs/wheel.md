@@ -10,7 +10,7 @@ and [src/md/features/swipe.md](../src/md/features/swipe.md).
 `ui.wheel_consumed()` says whether a box took the wheel of this build. `ui.wheel_free()` gives the wheel that no box
 took, in notches as `platform.Event.delta` (`+y` scrolls the content down), and the modifiers held with it:
 
-```odin
+```formula
 if d, mods := ui.wheel_free(); .Shift in mods && d.y != 0 {
 	viewer_go(app, d.y > 0 ? 1 : -1)   // Shift+wheel: the next or the previous picture
 }
@@ -31,7 +31,7 @@ Two flags leave part of the wheel to what is around a box that scrolls itself (`
 the content to the right (the next), -1 to the left, else 0. Call it once per build; the program keeps the
 `ui.Swipe`.
 
-```odin
+```formula
 app.swipe: ui.Swipe
 view := ui.build_box({}, "###view")
 if step := ui.swipe_step(&app.swipe, view.rect); step != 0 { viewer_go(app, step) }

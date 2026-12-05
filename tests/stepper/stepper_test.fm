@@ -3,13 +3,13 @@
 //   odin run tools/run_tests -- stepper
 #module stepper_test
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:font"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 WINDOW :: [2]f32{400, 300}
 WIDTH :: 400        // the stepper's

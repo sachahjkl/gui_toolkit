@@ -3,12 +3,12 @@
 // A pill (ui.pill): as wide as its icon and its words, rounded at its ends, a wash and a line of its colour, its words
 // lighter; a screen reader reads its words once.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:lucide"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 a_pill_is_as_wide_as_its_words :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {

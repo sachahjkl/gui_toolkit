@@ -1,6 +1,6 @@
 #+build !windows
 #+build !linux
-#module tk_testkit
+#module testkit
 
 // Other platforms: no reader yet (the Windows and Linux ones show how; macOS would use task_info / proc_pidinfo).
 @(private)

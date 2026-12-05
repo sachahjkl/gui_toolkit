@@ -4,15 +4,15 @@
 // field takes only text; an image's pixels are decoded on the chores. The clipboard is the process's store (an offscreen
 // window's): the machine's is not touched.
 
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file") EDITOR_SIZE :: [2]f32{300, 120}
 // The key of a view that pastes pictures, not a box: a program may ask with any key it builds with.

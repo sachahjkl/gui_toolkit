@@ -3,8 +3,8 @@
 // The toolkit's Licence page (prefs_page.Licence): unregistered, it says so in the one wording, with Buy a licence; a key
 // that does not check out is refused with its reason, read and written on a task, never the interface's thread.
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 config :: #import "trame:config"
 licence :: #import "trame:licence"
 prefs_page :: #import "trame:prefs_page"

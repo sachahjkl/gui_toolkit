@@ -12,8 +12,8 @@
 
 #import "base:runtime"
 #import "../dbus"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private) DBUS_QUICK_CALL_MS :: 3000   // a query the interface waits for: a missing service must not hold it long
 @(private) DBUS_ALIGN_STRUCT :: 8       // the elements of an array of structs or dict entries

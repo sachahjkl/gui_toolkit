@@ -13,12 +13,12 @@
 // The result of a work goes back to the interface's thread by ui.post (ui.task does both: docs/tasks.md).
 #module tasks
 
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Work :: proc(data: rawptr)
 

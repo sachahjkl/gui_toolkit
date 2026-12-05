@@ -3,15 +3,15 @@
 // 255 * (1 - coverage)).   odin test tests/shadows -collection:trame=src -vet
 #module shadows_test
 
-#import "formula:log"
-#import "formula:math"
-#import "formula:testing"
+#import "std:log"
+#import "std:math"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 N :: 96
 SIZE :: [2]int{N, N}

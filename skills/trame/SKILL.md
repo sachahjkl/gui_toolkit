@@ -14,7 +14,7 @@ documentation: read the reference before you write code in its subject.
 
 ## Read first
 
-- `references/getting-started.md`: a new program, the `-define:` choices, where state lives, the pitfalls.
+- `references/getting-started.md`: a new program, the `--define` choices, where state lives, the pitfalls.
 - `references/tasks.md` and `references/post.md`: work off the interface's thread.
 - `references/testing.md`: the tests of an interface.
 
@@ -32,7 +32,7 @@ A program has the toolkit as its submodule `ext/gui_toolkit`. It imports the pac
 
 ```formula
 #import "trame:ui"
-host :: #import "trame:host"
+#import "trame:host"
 #import "trame:platform"
 ```
 
@@ -41,10 +41,10 @@ formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection ven
 ```
 
 - Never import the toolkit by a relative path (`"../ext/gui_toolkit/src/ui"`). The collection is the one form.
-- Some packages have another name than their folder (`trame:host` is `tk_host`, `trame:base` is `gt_base`). Import them
-  with a name: `host :: #import "trame:host"`.
-- The output folder must exist before `odin build`: the compiler does not make it.
-- A program builds with its own tool (`odin run tools/<tool> -- build`), made of `toolbox` commands. See
+- Every module's `#module` name matches its directory leaf name (`host`, `base`, `log`, `json`). When a file imports
+  both a `std:` module and a `trame:` module with the same leaf name, alias one locally (`tlog :: #import "trame:log"`).
+- The output folder must exist before `formula build`: the compiler does not make it.
+- A program builds with its own tool (`./build/<tool> build`), made of `toolbox` commands. See
   `references/toolbox.md`, "A project's tool".
 
 ## Where state lives
@@ -105,7 +105,8 @@ Each row names the reference to read. The list follows the toolkit's documentati
 | Splitters and panes, docking | `references/panes.md`, `references/docking.md` |
 | Strips of tabs or choices | `references/strip.md` |
 | The scroll bar and its marks | `references/scroll-bar.md`, `references/scroll-marks.md` |
-| Undo and redo | `references/undo.md` |
+| Undo and redo (linear stack and branching tree) | `references/undo.md` |
+| Live `@(...)` GUI designer | `references/designer.md` |
 | Markdown in a window | `references/markdown.md` |
 | Drag and drop | `references/dragdrop.md` |
 | Accessibility and screen readers | `references/accessibility.md` |

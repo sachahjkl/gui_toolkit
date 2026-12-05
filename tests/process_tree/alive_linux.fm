@@ -1,8 +1,8 @@
 #+build linux
 #module process_tree_test
 
-#import "formula:linux"
-time :: #import "formula:temporal"
+#import "std:sys/linux"
+time :: #import "std:temporal"
 
 // Whether the process `pid` runs (a zombie has ended).
 @(private)

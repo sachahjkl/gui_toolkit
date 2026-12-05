@@ -6,12 +6,12 @@
 #module capture_wm
 
 #import "base:runtime"
-#import "formula:json"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:encoding/json"
+#import "std:slice"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Provider :: enum u8 {
 	None,

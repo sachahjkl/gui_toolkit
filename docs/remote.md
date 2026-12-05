@@ -1,7 +1,7 @@
 # remote: a value read from a server
 
-`import remote "trame:remote"` (the package is named `tk_remote`). How the reading of a value stands, one machine for every reading
-a program makes, and the ticket that drops the answer of a reading given up. Pure Odin, no thread of its own: the thread that
+`#import "trame:remote"`. How the reading of a value stands, one machine for every reading
+a program makes, and the ticket that drops the answer of a reading given up. Pure Formula, no thread of its own: the thread that
 owns a `Remote` begins and settles it.
 
 ```
@@ -10,7 +10,7 @@ Idle ──begin──▶ Loading ──answer──▶ Ready | Refused | Failed
   └────reset───────┘
 ```
 
-```odin
+```formula
 x: remote.Remote                          // where it does not move: a request keeps its address
 ticket := remote.begin(&x)                // then the request, with the ticket
 ...

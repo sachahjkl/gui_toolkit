@@ -5,7 +5,7 @@
 // picture, and GDI's copy of the screen has none. The system draws it here as it draws it on the screen (DrawIconEx:
 // a colour cursor with its alpha, a monochrome one that inverts what is under it), over a copy of the pixels under it.
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 user32_cursor :: #foreign "system:User32.lib"
 gdi32_cursor :: #foreign "system:Gdi32.lib"

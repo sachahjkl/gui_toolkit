@@ -6,7 +6,7 @@
 // program, named by its desktop file. The attention also goes to the window: X11's two hints, Wayland's activation token
 // with no serial (the compositor that refuses it marks the window).
 
-#import "formula:posix"
+#import "std:sys/posix"
 #import "../dbus"
 
 // Sends what changed: the launcher entry for every part, the window's hints for the attention.

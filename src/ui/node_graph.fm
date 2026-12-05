@@ -17,14 +17,14 @@
 // moves it (a touchpad's two fingers too), Ctrl with the wheel (a touchpad's pinch) zooms around the pointer. Details:
 // docs/node_graph.md.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
 #import "../flowgraph"
 #import "../font"
 #import "../platform"
 #import "../render"
-#import "formula:os"
+#import "std:os"
 
 GRAPH_ZOOM_MIN  :: 0.2
 GRAPH_ZOOM_MAX  :: 3.0

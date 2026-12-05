@@ -3,8 +3,8 @@
 // What's new (changelog.odin): the program's changelog on a page of its own; after an update, once, a message that stays
 // until a click, which opens the page; the first start and the same version say nothing.
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit/session"

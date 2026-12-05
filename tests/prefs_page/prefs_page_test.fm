@@ -4,19 +4,19 @@
 //   odin test tests/prefs_page -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module prefs_page_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-time :: #import "formula:temporal"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit/session"
 #import "trame:ui"
 update :: #import "trame:update"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:threads"
+#import "std:collections"
+#import "std:memory"
+#import "std:threads"
 
 @(private = "file")
 DEFS := [9]config.Def{

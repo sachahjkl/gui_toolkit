@@ -1,13 +1,13 @@
 # image: transformations of pictures
 
-`import image "trame:image"` (or the relative path of the submodule). Pure Odin, no platform code, no GPU, any target. The
+`#import "trame:image"` (or the relative path of the submodule). Pure Formula, no platform code, no GPU, any target. The
 same calls make the same bytes on every system.
 
 The package changes a picture on the CPU before a program saves or sends it: a screenshot cut, scaled, framed, put on a
 background, adjusted, blurred or marked. Every procedure blocks for one or a few passes over the pixels. A program calls
 them on a worker, not on its interface's thread.
 
-```odin
+```formula
 shot := image.Image{pixels = rgba, width = w, height = h}       // RGBA8, straight alpha (png.decode, capture)
 small := image.resize(shot, w / 2, h / 2)                        // Lanczos3 by default
 defer image.destroy(&small)
@@ -121,7 +121,7 @@ written into the file here: what the person sees is what the file gets.
 - `combine(images, vertical, gap, background)`: a new picture with the pictures side by side, left to right (top to
   bottom when `vertical`), `gap` pixels apart on `background`. Each is centred across. An empty picture takes no room.
 
-```odin
+```formula
 fonts: font.State
 font.init(&fonts)
 face, _ := font.load_embedded(&fonts, font.FALLBACK_UI_DATA)
@@ -141,7 +141,7 @@ match the last rows of the middle before: equal row hashes, then the bytes, the 
 
 A capture loop adds each frame as it comes and stops when a frame adds nothing:
 
-```odin
+```formula
 s := image.stitch_begin({min_overlap = 16, max_height = 20000})   // a zero field takes its default
 for {
 	frame := capture_the_window()                                  // the program's own capture
@@ -190,10 +190,10 @@ Rules a caller can count on:
 
 | Procedure | What it makes |
 | --- | --- |
-| `jpeg_encode(img, quality = 90)` | a baseline JPEG, written here in Odin: the colours not subsampled (4:4:4), so a screenshot's text keeps its edges; alpha laid over white |
+| `jpeg_encode(img, quality = 90)` | a baseline JPEG, written here in Formula: the colours not subsampled (4:4:4), so a screenshot's text keeps its edges; alpha laid over white |
 | `webp_encode(img, quality = 85, lossless = false)` | a WebP file by libwebp; `lossless` keeps every pixel. nil in a program built without WebP |
 | `webp_decode(data) -> (img, ok)` | the picture of a WebP file (lossy or lossless, alpha kept) by libwebp, in the allocator; ok is false in a program built without WebP or when the bytes are not WebP |
-| `webp_available()` | whether the program has WebP: `IMAGE_WEBP`. With `-define:IMAGE_WEBP=true`, `trame:image` links the native library (`build/native/gt_native.lib`, `libgt_native.a` elsewhere) built with the part `webp` (`tk build_native -features:...,webp`): libwebp is inside the program on every system, no DLL beside it and no system libwebp. `toolbox.Feature.Webp` does both. A program with a Rust library of its own builds the crate `native/webp` into it and passes `-define:IMAGE_WEBP_NATIVE_LINK=false`: its `gt_webp_*` functions come from there, as with `FONT_NATIVE_LINK` and `MERMAID_NATIVE_LINK` |
+| `webp_available()` | whether the program has WebP: `IMAGE_WEBP`. With `-define:IMAGE_WEBP=true`, `trame:image` links the native library (`build/native/trame_native.lib`, `libtrame_native.a` elsewhere) built with the part `webp` (`trame build_native -features:...,webp`): libwebp is inside the program on every system, no DLL beside it and no system libwebp. `toolbox.Feature.Webp` does both. A program with a Rust library of its own builds the crate `native/webp` into it and passes `-define:IMAGE_WEBP_NATIVE_LINK=false`: its `gt_webp_*` functions come from there, as with `FONT_NATIVE_LINK` and `MERMAID_NATIVE_LINK` |
 | `decode(data, allocator, options) -> (img, format, ok)` | the picture of a PNG, JPEG (baseline or progressive), WebP, BMP or GIF file, as RGBA8 in the allocator; a GIF's first frame; the format is read from the first bytes, not from a name. ok is false for another format, a damaged file, a picture past the options' limits, or a WebP in a program built without WebP |
 | `file_format(data)` | `Png`, `Jpeg`, `Webp`, `Bmp`, `Gif` or `Unknown`, from the signature alone (nothing decoded) |
 | `file_dimensions(data) -> (size, ok)` | the size the header says, as stored (before an orientation), nothing decoded: PNG's IHDR, a JPEG's frame header, WebP's VP8, VP8L or VP8X header, BMP's header, a GIF's canvas (its screen grown to its first frame: `gif.canvas_size`) |
@@ -201,10 +201,10 @@ Rules a caller can count on:
 | `decode_bytes(data, scale = 1, turned = false)` | the bytes a decode of that file holds at its peak, from its header (0: no header read): the RGBA, the decoder's own planes, a progressive JPEG's coefficients of the whole picture (2 bytes a sample, whatever the scale), the copies of a turn. What the gate admits and `max_bytes` bounds |
 | `jpeg_native_available()` | whether JPEG is decoded by the native library (`IMAGE_JPEG`) |
 
-A PNG is `trame:png`'s `png.encode`. `decode` reads a PNG with `png.decode`, a BMP with the Odin core's `core:image/bmp`
-(the same decoder as the clipboard's), a WebP with libwebp, a GIF with `trame:gif`'s `gif.decode` (pure Odin: its first
+A PNG is `trame:png`'s `png.encode`. `decode` reads a PNG with `png.decode`, a BMP with Formula's `std:media/image`
+(the same decoder as the clipboard's), a WebP with libwebp, a GIF with `trame:gif`'s `gif.decode` (pure Formula: its first
 frame on its logical screen, the rest transparent; [gif.md](gif.md) has every frame). A JPEG is the native library's
-(below) when the program has it, else the Odin core's `core:image/jpeg`. To show a picture smaller, `resize` it after
+(below) when the program has it, else Formula's `std:media/image`. To show a picture smaller, `resize` it after
 (`.Bilinear` for a thumbnail).
 
 ### Decode_Options
@@ -219,7 +219,7 @@ The zero value is the picture as stored, whole, within `DECODE_MAX_PIXELS`, admi
 | `max_bytes` | more bytes held by the decode (`decode_bytes`) is refused before any allocation; 0: no bound |
 | `gate` | where a large decode waits for its bytes (nil: `decode_gate()`, the process's) |
 
-```odin
+```formula
 // a viewer's first view of a photo: upright, at the screen's size, the camera's own small JPEG shown meanwhile
 if small := exif.thumbnail(file); small != nil { show_soon(image.decode(small, o = {orient = true})) }
 pic, _, ok := image.decode(file, o = {orient = true, need_side = screen_side})
@@ -227,12 +227,12 @@ pic, _, ok := image.decode(file, o = {orient = true, need_side = screen_side})
 
 ### Large pictures
 
-`DECODE_MAX_PIXELS` is the Odin core's `MAX_DIMENSIONS` (8192 x 8192, 256 MiB of RGBA): its PNG, JPEG and BMP decoders
+`DECODE_MAX_PIXELS` is Formula's standard library `MAX_DIMENSIONS` (8192 x 8192, 256 MiB of RGBA): its PNG, JPEG and BMP decoders
 refuse a larger picture whatever the caller asks. A program that shows larger pictures raises both with a define,
 then passes `max_pixels` where it wants more than the default:
 
-```odin
-// the program's tool (toolbox.Project): every odin command of the program gets it, build, test and check
+```formula
+// the program's tool (toolbox.Project): every build, test and check command of the program gets it
 project.defines = {"-define:MAX_DIMENSIONS=268435456"}   // 16384 x 16384
 ```
 
@@ -255,12 +255,12 @@ than the whole budget is admitted alone, when nothing else is held (`max_bytes` 
 
 ### Fast JPEG
 
-With `-define:IMAGE_JPEG=true` (`toolbox.Feature.Jpeg`: the define and the part `jpeg` of `tk build_native`), a JPEG
+With `-define:IMAGE_JPEG=true` (`toolbox.Feature.Jpeg`: the define and the part `jpeg` of `trame build_native`), a JPEG
 is decoded by the toolkit's native library (`native/jpeg`): zune-jpeg for a picture at its size, jpeg-decoder's scaled
 IDCT at 1/2, 1/4 or 1/8 of it. Both are pure Rust: no C compiler, no system library. A 24-megapixel photo (6000 x
 4000, 4:2:0, 6.5 MB) at `-o:speed` on one core:
 
-| Decode | Odin core | native |
+| Decode | Formula std | native |
 |---|---|---|
 | whole (6000 x 4000) | 356 ms | 138 ms |
 | 1/2 (3000 x 2000) | 356 ms, then a resize | 89 ms |
@@ -287,14 +287,14 @@ The procedures run on 4K pictures on a worker. Each one is a few passes, with no
 `tests/image`: exact pixels for crop, flip, rotate, pad, cut_out, trim_bounds, edge_mean, border, invert, grayscale, threshold, sepia, draw_over, combine,
 pixelate and the anchors; properties for the rest (blur keeps the sum, resize, blur and sharpen keep a flat colour, round corners
 clear the corners, a shadow grows the picture and keeps it whole, a gradient runs its way); text drawn from the embedded
-face lands at its anchor; a JPEG reads back (core:image/jpeg) close to its picture, a lower quality makes a smaller
+face lands at its anchor; a JPEG reads back (std:media/image) close to its picture, a lower quality makes a smaller
 file; WebP is available (`tools/run_tests` builds the tests with `-define:IMAGE_WEBP=true`), a WebP file is a RIFF WEBP
 file, and a lossless one reads back pixel for pixel. `decode`
 reads each format by its signature (a PNG, a BMP and a GIF pixel for pixel, a JPEG close to its picture) and refuses an
-unknown format and a file cut short. The stitcher (`stitch_test.odin`) rebuilds a synthetic page (a sticky header, a
+unknown format and a file cut short. The stitcher (`stitch_test.fm`) rebuilds a synthetic page (a sticky header, a
 footer, 770 rows that scroll) exactly from screens at irregular steps, refuses a screen that overlaps too little and
 goes on, reports a repeated screen as the end, stops at `max_height`, aligns a page with blocks of equal rows, and
-takes the smallest move on a page whose rows all repeat. `decode_options_test.odin`: each of the eight orientations
+takes the smallest move on a page whose rows all repeat. `decode_options_test.fm`: each of the eight orientations
 puts every pixel where the tag says, each format's header gives its size, a picture one pixel past `max_pixels` or
 past `max_bytes` is refused, the gate holds a third decode until one of two gives its bytes back, and the native JPEG
 decoder (`IMAGE_JPEG=true`) reads whole and at 1/2, 1/4, 1/8, each block's colour kept, every cut of a file refused

@@ -1,6 +1,6 @@
 #module platform
 
-#import "formula:testing"
+#import "std:testing"
 
 @(test)
 altgr_suppresses_synthetic_ctrl_alt_and_preserves_typing :: proc(t: ^testing.T) {

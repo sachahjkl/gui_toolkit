@@ -1,11 +1,11 @@
 #+build !windows
 #+build !linux
-#module tk_desktop
+#module desktop
 
 // Where the toolkit does not read the system's icons: none (the program draws its own).
 
 #import "base:runtime"
-#import "formula:strings"
+#import "std:strings"
 
 @(private)
 icon_key_native :: proc(path: string, folder: bool, allocator: Allocator) -> string {

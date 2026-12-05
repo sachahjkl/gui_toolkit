@@ -3,13 +3,13 @@
 // both blend spaces, on an offscreen renderer (WARP).   odin test tests/textures -collection:trame=src -vet
 #module textures_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 SIZE :: [2]int{64, 64}
 

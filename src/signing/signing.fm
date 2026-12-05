@@ -1,12 +1,12 @@
-// Package tk_signing: Ed25519 keys as text. A public key, or the 32-byte seed of a private one, is written as base64url
+// Package signing: Ed25519 keys as text. A public key, or the 32-byte seed of a private one, is written as base64url
 // without padding: the form a program builds in (a product's public key), a release workflow keeps in a secret, and
-// the licence and update packages read. (Named tk_signing: import it as `signing :: #import "trame:signing"`.)
-#module tk_signing
+// the licence and update packages read.
+#module signing
 
-ed25519 :: #import "formula:crypto"
-base64 :: #import "formula:encoding"
-#import "formula:strings"
-#import "formula:memory"
+ed25519 :: #import "std:crypto"
+base64 :: #import "std:encoding/base"
+#import "std:strings"
+#import "std:memory"
 
 // A key (public, or the seed of a private one) of base64url text: its 32 bytes. White space around it is ignored.
 key_decode :: proc(text: string) -> (key: [32]byte, ok: bool) {

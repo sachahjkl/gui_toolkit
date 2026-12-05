@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // What a page says when it is shared, and the files around the pages. Every page of <out> (a copy of <site>, or <site> itself) gets
 // its canonical address, Open Graph and Twitter tags, from its own title and description; the home page its structured data. A
@@ -6,16 +6,16 @@
 // llms.txt and a 404.html if there is none; on a domain of its own, robots.txt and favicon.ico. The sharing card (img/card.png)
 // is drawn once, by hand (draw_card), and kept in the repository.
 
-endian :: #import "formula:encoding"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:utf8"
+endian :: #import "std:encoding/base"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../ascii"
 tk_process :: #import "../process"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // What a project says of itself: the one place for its address, names and colours.
 Meta :: struct {

@@ -5,10 +5,10 @@
 // thread. The program says what happened in its own words (a toast, its menu's item greyed when Unsupported).
 
 #import "base:runtime"
-#import "formula:strings"
+#import "std:strings"
 #import "../platform"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 Wallpaper_Job :: struct {

@@ -1,13 +1,13 @@
 #module render
 
-fmt :: #import "formula:format"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 vk :: #import "vendor:vulkan"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 _ :: vk   // (the Vulkan backend's only)
 

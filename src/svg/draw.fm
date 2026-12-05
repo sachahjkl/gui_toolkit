@@ -1,10 +1,10 @@
-#module tk_svg
+#module svg
 
-#import "formula:math"
+#import "std:math"
 draw :: #import "../draw"
 font :: #import "../font"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // How a drawing is drawn: in the program's fonts (a text says only bold or not), its colours through `recolor` (sRGB in,
 // sRGB out: a program's theme), nil: as they are.

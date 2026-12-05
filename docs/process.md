@@ -1,9 +1,9 @@
 # process: the program's process, and the others
 
-`import process "trame:process"` (or the relative path of the submodule). The package is named `tk_process`. Pure Odin and the
+`#import "trame:process"` (or the relative path of the submodule). Pure Formula and the
 system's own calls, any target.
 
-```odin
+```formula
 args := process.command_line_args()     // the arguments without the program's name, as UTF-8
 exe := process.executable_path()        // "" when the system cannot say
 dir := process.parent_dir(exe)          // "" when the path has no folder; '\' and '/' both separate
@@ -20,7 +20,7 @@ is never bypassed.
 
 ## Children
 
-```odin
+```formula
 r := process.run({"git", "status", "--porcelain"}, {dir = repo}, context.temp_allocator)   // waits for its end
 if r.ok { use(r.stdout) } else { log.errorf("git: %s", r.stderr) }
 r = process.run({"pkexec", "tee", path}, {input = text})                                  // its standard input
@@ -62,7 +62,7 @@ current folder, where a planted `git` would run. On Windows each extension of `P
 when unset): `gemini` finds npm's `gemini.cmd`. A name with a folder in it is the caller's own path. argv[0] stays as the
 caller wrote it. The same rule as a pure procedure, for a program that shows what will run:
 
-```odin
+```formula
 path, ok := process.resolve_command("gemini", path_env, pathext, windows = true, exists = my_exists, user = nil)
 ```
 
@@ -74,7 +74,7 @@ quoted, `"` is doubled, `%` becomes `%%cd:~,%` (no variable expands). An argumen
 `"`, `^` or `%`, and a NUL anywhere are refused. A program gets the C runtime's quoting. Both lines are pure and
 tested on every system:
 
-```odin
+```formula
 cl, err := process.windows_command_line(`C:\npm\gemini.cmd`, {"gemini", "--acp"}, `C:\Windows\System32`)
 // cl.application: C:\Windows\System32\cmd.exe
 // cl.line:        cmd.exe /e:ON /v:OFF /d /c ""C:\npm\gemini.cmd" --acp"
@@ -89,7 +89,7 @@ A child that starts children (an agent: node, its shells and tools) runs as a tr
 (a crash and a `SIGKILL` included). The design is in
 [src/md/features/process-trees.md](../src/md/features/process-trees.md).
 
-```odin
+```formula
 in_r, in_w, _ := process.pipe()
 out_r, out_w, _ := process.pipe()
 tree, err := process.tree_start({command = {"gemini", "--acp"}, stdin = in_r, stdout = out_w})   // on a worker
@@ -132,7 +132,7 @@ signals) and `processes_of`; its other calls answer `.Unsupported`, as every cal
 
 ### The processes that run a file
 
-```odin
+```formula
 for p in process.processes_of(installed_exe, context.temp_allocator) {   // []Process_Ref{pid, start_time}
 	process.signal_process(p.pid, p.start_time, .Terminate)
 }
@@ -146,7 +146,7 @@ user open, is left out too. Linux reads `/proc/<pid>/exe`: a process whose file 
 (`CreateToolhelp32Snapshot`) and reads each one's image (`QueryFullProcessImageNameW`); the case and the direction of
 the slashes do not count there. `same_executable(found, exe)` is that comparison.
 
-```odin
+```formula
 start, ok := process.process_start_time(pid)          // Linux: clock ticks after the boot (field 22 of /proc/<pid>/stat)
 r, errno := process.signal_process(pid, start, .Terminate)
 r, errno = process.set_priority(pid, start, 5)       // the nice value, for every thread

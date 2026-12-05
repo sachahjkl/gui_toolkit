@@ -1,13 +1,13 @@
 #+build linux
 #module crash_test
 
-#import "formula:os"
-#import "formula:posix"
-#import "formula:testing"
+#import "std:os"
+#import "std:sys/posix"
+#import "std:testing"
 crash :: #import "trame:crash"
 #import "trame:testkit"
 #import "base:target"
-#import "formula:temporal"
+#import "std:temporal"
 
 // A session the system ends (SIGTERM: the person's session closes) is no crash: its session file goes with it, and the
 // next start finds nothing to report. (Every program said it had crashed after each logout.)

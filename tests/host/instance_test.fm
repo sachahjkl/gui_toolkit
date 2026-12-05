@@ -5,16 +5,16 @@
 // thread; a launch is a launch only when it decodes; a post that fails at the window's end loses nothing and leaks
 // nothing; a call posted before the stop does nothing after it. (Other systems have no hand-over: instance_other.odin.)
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 host :: #import "trame:host"
 instance :: #import "trame:instance"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file") SEND_WAIT_MS :: 2000
 

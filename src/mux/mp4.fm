@@ -6,15 +6,15 @@
 //
 // Ported to Odin from Mediabunny (https://github.com/Vanilagy/mediabunny, commit 173f6b7): src/isobmff/isobmff-muxer.ts.
 // Left out: QuickTime, CMAF, fastStart 'reserve', subtitles, PCM, the write-tracking callbacks.
-#module tk_mux
+#module mux
 
-queue :: #import "formula:collections"
-#import "formula:math"
-#import "formula:slice"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+queue :: #import "std:collections"
+#import "std:math"
+#import "std:slice"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 GLOBAL_TIMESCALE :: 57600       // LCM of a bunch of common frame rates (24, 25, 30, 60, 144, ...)
 @(private) MIN_CHUNK_DURATION :: 0.5   // in seconds

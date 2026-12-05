@@ -1,12 +1,12 @@
 #module render
 
 #import "base:runtime"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:testing"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:testing"
 vk :: #import "vendor:vulkan"
-#import "formula:collections"
-#import "formula:strings"
+#import "std:collections"
+#import "std:strings"
 
 _ :: vk         // (the Direct3D 12 build's test is empty)
 _ :: filepath

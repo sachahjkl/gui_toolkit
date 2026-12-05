@@ -6,12 +6,12 @@
 //   odin test tests/docking -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module docking_test
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") LOOK_SIZE :: [2]int{700, 300}
 @(private = "file") LOOK_TITLES := [4]string{"", "Alpha", "Beta", "Gamma"}

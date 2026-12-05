@@ -1,8 +1,8 @@
 #module render
 
-#import "formula:testing"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:testing"
+#import "std:memory"
+fmt :: #import "std:format"
 
 @(private = "file") PAGES_TEST_SIZE :: [2]int{32, 16}
 @(private = "file") PAGES_TEST_PAGE :: 100   // instances a page holds: the frame's 512 take six pages

@@ -3,13 +3,13 @@
 // cost of a long list.
 #module data_views_test
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 BG_COLUMNS := [2]ui.Table_Column{{title = "Name", width = 0}, {title = "Size", width = 10, number = true}}

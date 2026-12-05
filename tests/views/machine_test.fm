@@ -3,9 +3,9 @@
 // The machine of a view (ui.view_step), one row per transition of src/md/features/views.md, section 3.2, and the line of
 // its memory (views_format, views_parse). Pure: no State, no window.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 Row :: struct {

@@ -1,6 +1,6 @@
 #module vulkan
 
-#import "formula:c"
+#import "std:sys/c"
 
 // Enums
 AccelerationStructureBuildTypeKHR :: enum c.int {

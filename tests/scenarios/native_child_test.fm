@@ -6,13 +6,13 @@
 // computes exact input-shield rectangles (empty for tooltips, clipped to the native child for
 // toasts/floating views, covering the native child while menus or modals are open).
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:render"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 Native_Run :: struct {

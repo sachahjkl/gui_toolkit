@@ -1,9 +1,9 @@
 #module font
 
-#import "formula:math"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Simulated bold and oblique for faces the native backend reads (DirectWrite draws its own): what DirectWrite does,
 // measured on its outlines and advances (tests/text_backends):

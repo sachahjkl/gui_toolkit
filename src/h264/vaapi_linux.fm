@@ -1,5 +1,5 @@
 #+build linux
-#module tk_h264
+#module h264
 
 // VA-API: the GPU's H.264 encoder through libva, on the first render node (/dev/dri/renderD128...) whose driver encodes
 // H.264 (intel-media-driver or i965 for Intel, Mesa's radeonsi for AMD, nouveau). Modelled on libva-utils' h264encode.c
@@ -10,13 +10,13 @@
 // limited range), else on the CPU (to_nv12) into the surface. When the driver takes packed headers, the SPS, the PPS and
 // the slice headers are this package's own (bits.odin): the colours and timing the VUI says, the cropping of odd sizes.
 
-fmt :: #import "formula:format"
-mem :: #import "formula:memory"
-#import "formula:posix"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:os"
-#import "formula:strings"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:os"
+#import "std:strings"
 
 @(private = "file") RENDER_NODES :: 8   // renderD128 ..< renderD136
 

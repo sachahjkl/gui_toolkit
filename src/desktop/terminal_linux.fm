@@ -1,10 +1,10 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 #import "../platform"
-#import "formula:collections"
+#import "std:collections"
 
 // The terminals tried, most specific first: a desktop's own before the plain ones.
 @(private = "file", rodata)

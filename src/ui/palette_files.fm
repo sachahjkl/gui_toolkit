@@ -12,15 +12,15 @@
 // palette_files_root opens and closes the index itself; palette_files_set gives one the caller owns.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:sync"
+#import "std:strings"
+#import "std:sync"
 filesearch :: #import "../filesearch"
 #import "../fsx"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 
 // Default maximum results returned per palette query.

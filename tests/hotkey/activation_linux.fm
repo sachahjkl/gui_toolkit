@@ -1,8 +1,8 @@
 #+build linux
 #module hotkey_test
 
-#import "formula:os"
-#import "formula:testing"
+#import "std:os"
+#import "std:testing"
 #import "trame:platform"
 
 // The launcher's activation token is read once and taken out of the environment.

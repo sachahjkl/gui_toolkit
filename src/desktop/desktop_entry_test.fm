@@ -1,8 +1,8 @@
-#module tk_desktop
+#module desktop
 
-#import "formula:strings"
-#import "formula:testing"
-fmt :: #import "formula:format"
+#import "std:strings"
+#import "std:testing"
+fmt :: #import "std:format"
 
 @(private = "file") BROWSER_SCHEMES := [2]string{"sample-http", "sample-https"}
 

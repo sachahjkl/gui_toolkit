@@ -4,21 +4,21 @@
 //   odin run tools/run_tests -- rpc
 #module rpc_test
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 tk_json :: #import "trame:json"
 process :: #import "trame:process"
 rpc :: #import "trame:rpc"
-#import "formula:collections"
+#import "std:collections"
 #import "base:target"
 #import "base:intrinsics"
-#import "formula:threads"
-#import "formula:linux"
+#import "std:threads"
+#import "std:sys/linux"
 
 @(private = "file") BOUND :: 60 * time.Second
 @(private = "file") WAIT :: 20 * time.Second

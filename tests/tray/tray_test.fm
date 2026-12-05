@@ -5,13 +5,13 @@
 //   odin test tests/tray -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module tray_test
 
-#import "formula:testing"
-win :: #import "formula:windows"
+#import "std:testing"
+win :: #import "std:sys/windows"
 #import "trame:platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // Room for an item's text read back; the menu's flags core:sys/windows does not name.
 @(private = "file") TEXT_MAX :: 64

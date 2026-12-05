@@ -24,7 +24,7 @@ Idle -> Polling -> [Work] -> Building -> Drawing -> Presenting -> (end: the stag
 A **Full** frame does the application's work and its interface (`Polling -> Work -> Building -> Drawing -> Presenting`); a
 **Light** frame draws the interface alone over the last picture and skips `Work`. A frame may end at any stage.
 
-```odin
+```formula
 g := platform.frame_gate()                         // the calling thread's
 tok, ok := platform.frame_gate_begin(g, .Full)     // refused: counted as deferred, ask for a repaint instead
 if !ok { w.paint_requested = true; return }

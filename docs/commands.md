@@ -7,7 +7,7 @@ every reader follows them.
 
 ![The palette with nothing typed: the program's commands under their groups with their keys, the prefixes at its foot (examples/showcase)](screenshots/showcase_palette.webp)
 
-```odin
+```formula
 Cmd :: enum u8 { End_Task, Kill, Shortcuts }
 
 // (no line for the palette: the toolkit owns its command, ui.palette_command(); palette_keys reads its keys and the
@@ -67,7 +67,7 @@ if show_keys { ui.shortcuts_sheet_open(&app.sheet, COMMANDS[:]) }
 A key that a widget reads itself (Up and Down in a composer's history, Ctrl+V that pastes a picture, a middle click)
 is in no table. Give it to the sheet as an extra line ([src/md/features/commands.md](../src/md/features/commands.md)):
 
-```odin
+```formula
 WIDGET_KEYS := [?]ui.Sheet_Line{
 	{group = "Composer", keys = "Up / Down", label = "Earlier prompts"},
 	{group = "Composer", keys = "Ctrl+V", label = "Paste a picture"},
@@ -89,7 +89,7 @@ keyboard (a canvas tool, Space for a preview). A program whose field always has 
 must give its commands no such key: its menus would show a key that never works. A program checks its table in a unit
 test:
 
-```odin
+```formula
 @(test)
 keys_that_type_text :: proc(t: ^testing.T) {
 	got := ui.command_typing_keys(COMMANDS[:])
@@ -108,7 +108,7 @@ window: the settings page, a page whose field has the keyboard, a docked or floa
 focus or of the page: `command_pressed` takes their keys from a field, a list, a view and from behind a view shown as a
 dialog. Their keys need Ctrl or Alt, or a key that types nothing (F1): a program's test checks it.
 
-```odin
+```formula
 @(test)
 window_commands_type_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(ui.command_window_typing_keys(COMMANDS[:])), 0)
@@ -118,7 +118,7 @@ window_commands_type_nothing :: proc(t: ^testing.T) {
 A widget that owns every chord while it has the keyboard claims them at each build. The window command then yields.
 Name the reason in a comment:
 
-```odin
+```formula
 // (a shell takes Ctrl+K, Ctrl+W and the rest; Ctrl+Shift+T hides the shells from inside them)
 ui.keys_claim(grid.key, ui.Chord{.T, {.Ctrl, .Shift}})
 ```
@@ -166,7 +166,7 @@ The reasons are in [src/md/features/keymap.md](../src/md/features/keymap.md).
 
 A program gives its tables ids, one `ui.Keymap` for the process, and the two standard settings (`Standard_Set.Keys`):
 
-```odin
+```formula
 app.keymap: ui.Keymap                                   // the program's, one per process
 ui.keymap_known(&app.keymap, COMMANDS[:])              // each table, before its first command_pressed
 ui.keymap_use(&app.ui, &app.keymap)                     // each window
@@ -214,7 +214,7 @@ The own keys are the table that the program passes. No reader keeps a key of its
 person's keys over them). A program that turns one off by a setting of its own keeps its constant table and derives the
 table in effect from it when its settings change:
 
-```odin
+```formula
 COMMANDS := [Cmd]ui.Command{
 	.Palette = {id = "palette", label = "Command palette", group = "Window", keys = {{.P, {.Ctrl, .Shift}}, {.K, {.Ctrl}}}},
 	...
@@ -245,7 +245,7 @@ A choice weighs its count, halved every half-life since it was last made (`CHOIC
 palette owns one (`palette_memory_open(&p, s, path)`, [palette.md](palette.md)) and notes its choices itself. A picker
 of a program's own names each choice with a stable key ("tab.new", "setting:appearance.theme") and notes it:
 
-```odin
+```formula
 ui.choice_memory_open(&app.choices, &app.ui, path)   // read on the chores; "": in memory only
 ui.choice_note(&app.choices, item.key)               // the person chose it
 ui.choice_memory_close(&app.choices)                 // the program's end: the file is written when it returns
@@ -293,7 +293,7 @@ order. A picker, a slash menu, a mention list and a palette call it with their o
 
 The hits and their ranges are in temp memory; with a `version`, they are the cache's, kept until its next `rank`.
 
-```odin
+```formula
 hits := ui.rank(query, models, proc(m: ^Model, _: rawptr) -> ui.Rank_Entry {
 	return {label = m.name, group = m.provider}
 }, match = ui.rank_fuzzy, cache = &picker.search)
@@ -312,7 +312,7 @@ A list that a program builds again each frame folds its texts once with a `ui.Fu
 | `palette_entry_cached(&c, slot, label, group, tags)` | an entry kept in the slots `3 * slot` to `3 * slot + 2` |
 | `fuzzy_cache_keep(&c, slots)`, `fuzzy_cache_destroy(&c)` | lets go of the slots from `slots` on; of all |
 
-```odin
+```formula
 needle := ui.fuzzy_cache_needle(&app.search, query)
 for it, i in items {
 	if score, ranges, ok := ui.palette_match(needle, ui.palette_entry_cached(&app.search, i, it.title, "", it.tags)); ok { ... }
@@ -346,4 +346,4 @@ events (not by the modifiers' state, which a compositor may leave stale after on
 before the window had the keyboard is not held, and none is once the user left the window. Ctrl, Shift and Alt are keys
 there: a monitor stops its refresh while Ctrl is held alone.
 
-`tests/commands` tests the texts, the keys (any number of them, the table in effect), the keys held, the palette (`palette_test.odin`), the sheet (its list made once, the lines near its view) and the memory of choices (`choices_test.odin`: weights, the recent ones, the bonus, the file read and written). `tests/keymap` tests the person's keys: a key set in French that holds in English (the day-one test of keymap.md), sequences, one key one command, the stored texts, ids, aliases and the recorder in the palette, entries of unknown ids.
+`tests/commands` tests the texts, the keys (any number of them, the table in effect), the keys held, the palette (`palette_test.fm`), the sheet (its list made once, the lines near its view) and the memory of choices (`choices_test.fm`: weights, the recent ones, the bonus, the file read and written). `tests/keymap` tests the person's keys: a key set in French that holds in English (the day-one test of keymap.md), sequences, one key one command, the stored texts, ids, aliases and the recorder in the palette, entries of unknown ids.

@@ -5,17 +5,17 @@
 #module font_picker_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-mem :: #import "formula:memory"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:font"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file") BOUND :: 20 * time.Second
 

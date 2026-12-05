@@ -1,8 +1,8 @@
 #module render
 
-#import "formula:testing"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:testing"
+#import "std:memory"
+fmt :: #import "std:format"
 
 // The per-step GPU profile's arithmetic (profile_add, both backends): timestamps in, steps summed by kind, the slowest
 // kept longest first. Made-up timestamps: one tick is one millisecond.

@@ -5,11 +5,11 @@
 // names another. The editor's scene shows the third context, a dock.
 //   build/showcase --tab-demo=card [--tabs=folder]        folder, underline, segmented, header; card, terminal
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 Tab_Demo :: enum { None, Card, Terminal }
 TAB_DEMO_NAMES := [Tab_Demo]string{.None = "", .Card = "card", .Terminal = "terminal"}

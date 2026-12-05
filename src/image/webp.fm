@@ -1,11 +1,11 @@
-#module tk_image
+#module image
 
-#import "formula:memory"
+#import "std:memory"
 #import "base:target"
 
 // A WebP file of a picture and back, by libwebp's simple API, built into the program: native/webp (libwebp's and
 // sharpyuv's own sources), a part of the toolkit's one static library. A program with -define:IMAGE_WEBP=true links
-// build/native/gt_native.lib (libgt_native.a elsewhere), built with the part webp (tools/tk build_native; a program's
+// build/native/trame_native.lib (libtrame_native.a elsewhere), built with the part webp (tools/trame build_native; a program's
 // toolbox.Feature.Webp does both), and needs no libwebp beside it or on the system. Without the define, nothing is
 // linked and WebP is not available.
 
@@ -21,7 +21,7 @@ IMAGE_WEBP_NATIVE_LINK :: #config(IMAGE_WEBP_NATIVE_LINK, true)
 		#if target.OS == .Windows { gt_webp :: #foreign "system:kernel32.lib" } else { gt_webp :: #foreign "system:c" }
 	} else #if target.OS == .Windows {
 		gt_webp :: #foreign {
-			GT_NATIVE_LIB,
+			TRAME_NATIVE_LIB,
 			"system:ntdll.lib",
 			"system:userenv.lib",
 			"system:ws2_32.lib",
@@ -39,7 +39,7 @@ IMAGE_WEBP_NATIVE_LINK :: #config(IMAGE_WEBP_NATIVE_LINK, true)
 		}
 	} else {
 		gt_webp :: #foreign {
-			"../../build/native/libgt_native.a",
+			"../../build/native/libtrame_native.a",
 			"system:dl",
 			"system:pthread",
 			"system:m",

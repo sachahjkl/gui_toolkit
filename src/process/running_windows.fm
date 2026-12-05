@@ -1,11 +1,11 @@
 #+build windows
-#module tk_process
+#module process
 
-#import "formula:os"
-#import "formula:strings"
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:memory"
 
 kernel32_running :: #foreign "system:Kernel32.lib"
 

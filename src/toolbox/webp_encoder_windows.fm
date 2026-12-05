@@ -1,8 +1,8 @@
 #+build windows
-#module tk_toolbox
+#module toolbox
 
-fmt :: #import "formula:format"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:os"
 
 // libwebp's own build for Windows, pinned: Windows gives no cwebp.
 @(private = "file") WEBP_VERSION :: "1.6.0"

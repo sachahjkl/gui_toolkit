@@ -8,8 +8,8 @@ is false and `filesearch.open` returns `.Unavailable`.
 None of these calls belong on the interface thread: call `filesearch.open`, `filesearch.search`,
 `filesearch.note_opened` and `filesearch.close` on a worker (such as `ui.task`) and post the page back.
 
-```odin
-import filesearch "trame:filesearch"
+```formula
+#import "trame:filesearch"
 
 idx, err := filesearch.open({root = project_dir, frecency_dir = data_dir, watch = true})
 if err == .None {
@@ -20,7 +20,7 @@ if err == .None {
 	for h in page.hits {
 		// h.path (relative to root), h.dir, h.score, h.ranges (byte spans in h.path)
 	}
-	filesearch.note_opened(idx, "models/schema.odin")
+	filesearch.note_opened(idx, "models/schema.fm")
 }
 ```
 
@@ -43,7 +43,7 @@ on `ui.Command_Palette` (`Palette_Files_Options`, `PALETTE_FILES_LIMIT_DEFAULT`)
 
 The index of a folder, opened and closed by the source:
 
-```odin
+```formula
 ui.palette_files_add(&app.palette, &app.files)
 // each time the program's folder changes ("": none), on the interface's thread
 ui.palette_files_root(&app.files, &app.ui, folder, {frecency_dir = ui.palette_files_frecency_dir(), watch = true})

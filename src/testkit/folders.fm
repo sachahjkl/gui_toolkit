@@ -1,13 +1,13 @@
-#module tk_testkit
+#module testkit
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 crashsite :: #import "crashsite"
 fsx :: #import "../fsx"
-#import "formula:memory"
+#import "std:memory"
 
 // A folder for this test, in the system's temporary folder, gone at its end. `what` shows in its name.
 temp_folder :: proc(t: ^testing.T, what: string = "dir", allocator: Allocator = context.allocator) -> string {

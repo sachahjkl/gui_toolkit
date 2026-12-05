@@ -1,7 +1,6 @@
 # desktop: the program on the user's desktop
 
-`import desktop "trame:desktop"` (or the relative path of the submodule). The package is named `tk_desktop` (the directory is
-`desktop`): a program may have a `desktop` package of its own, and Odin package names are unique within a build.
+`#import "trame:desktop"` (or the relative path of the submodule).
 
 The package makes a portable program part of the user's desktop, and installs a copy of it in a folder of its own: in
 the user's profile with no administrator rights, or for every account of the computer, which an administrator allows
@@ -56,7 +55,7 @@ PascalCase (the AppUserModelID's rule: `opencode native` gives `OpencodeNative`)
 hyphens as underscores). The program sets its own lines after the call, and a mark of another rule that its installed
 copies already carry. The strings are allocated in `allocator`: they must live as long as the identity.
 
-```odin
+```formula
 papier_identity :: proc() -> desktop.Identity {
 	id := desktop.identity_of("Froment Software", APP_TITLE, APP_NAME)
 	id.description = "The clipboard's history: text, rich text, images and files, searched and put back in a keystroke."
@@ -72,7 +71,7 @@ papier_identity :: proc() -> desktop.Identity {
 
 ## The options
 
-```odin
+```formula
 o := desktop.options_make(IDENTITY)   // the running executable, the menu entry on, the system told
 o.add_to_path = true
 o.icons = ICONS                       // Linux: the PNGs of the theme, one per size
@@ -94,7 +93,7 @@ words of this system.
 change of its `general.menu` or `general.autostart` preference ([prefs_page.md](prefs_page.md)), on a worker: it reads
 and writes files, and on Windows the registry.
 
-```odin
+```formula
 o := desktop.options_make(IDENTITY)
 o.icons = ICONS
 o.start_menu, o.autostart = menu, autostart
@@ -117,7 +116,7 @@ if r := desktop.apply(&o); r.error != .None { report(r.detail) }
 | `Path` | the executable's folder in `HKCU\Environment\Path` (REG_EXPAND_SZ), marked by `PathDir` in `Software\<vendor_key>\<key>`; the console launcher `<stem>.com` beside `<stem>.exe` |
 | `Autostart` | with `autostart`: the value `<key>` of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `"<exe>" <autostart_arguments>` |
 | `Registration` | only with `register_browser`: `Software\Clients\StartMenuInternet\<key>`, `Software\RegisteredApplications`, the ProgID `Software\Classes\<key>HTML`, the http and https URL associations, the file types, and `Software\Classes\<scheme>` for each of `url_schemes` |
-| `File_Manager` | with `default_file_manager`: in `Software\Classes`, `CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command` (`"<exe>"`, `DelegateExecute` empty: Win+E), the verb `Directory\shell\<key>.open` (`"<exe>" "%1"`) and `Drive\shell\<key>.open` (`"<exe>" %1`: a quoted `"C:\"` reads as `C:"`), each the default of its `shell` key; `open` and `explore` under both `shell` keys (the same commands, `ProgrammaticAccessOnly`, `DelegateExecute` empty), unless another program made one |
+| `File_Manager` | with `default_file_manager`: in `Software\Classes`, `CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command` (`"<exe>"`, `DelegateExecute` empty: Win+E), the verb `Directory\shell\<key>.open` (`"<exe>" "%1"`) and `Drive\shell\<key>.open` (`"<exe>" %1`: a quoted `"C:"` reads as `C:"`), each the default of its `shell` key; `open` and `explore` under both `shell` keys (the same commands, `ProgrammaticAccessOnly`, `DelegateExecute` empty), unless another program made one |
 | `Task_Manager` | with `task_manager`, an install for everyone only: in `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe` the value `Debugger` = `"<the installed program>"` (in Program Files), `<registry_mark>` and `<registry_mark>Previous` (the Debugger there before) ([below](#the-default-task-manager)) |
 | `Documents` | with `open_documents` (or `default_documents`): in `Software\Classes`, the ProgID `<vendor_key>.<key>.<ext>` of each type (its description, `DefaultIcon`, `shell\open\command` `"<exe>" "%1"`, `AppUserModelID`), an empty value `<ProgID>` in `<ext>\OpenWithProgids`, `Applications\<exe name>` with `SupportedTypes\<ext>`; `Software\<vendor_key>\<key>\Capabilities` with `FileAssociations\<ext>` = the ProgID; the value `<key>.Documents` of `Software\RegisteredApplications` |
 | `Thumbnails` | with `thumbnails`: the program's provider `<stem>_thumbnails.dll` beside `<stem>.exe`; in `Software\Classes`, `CLSID\<thumbnail_clsid>` with its `InprocServer32`, and `<ext>\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}` (and under the type's ProgID with the Documents part) = the CLSID ([below](#thumbnails-in-the-file-managers)) |
@@ -238,7 +237,7 @@ A program that opens files of its own types (a PDF reader) lists them in `docume
 | `mime` | `application/pdf` | Linux names the type by it |
 | `description` | `PDF Document` | what Windows calls a file of the type (`""`: the program's name) |
 
-```odin
+```formula
 PDF := [?]desktop.Document_Type{{".pdf", "application/pdf", "PDF Document"}}
 
 o := desktop.options_make(IDENTITY)
@@ -280,7 +279,7 @@ Nautilus, Dolphin or Thunar. Everything comes from the program itself: nothing o
 beside it. The part is `Part.Thumbnails`, for the types of `document_types`
 ([src/md/features/shell-thumbnails.md](../src/md/features/shell-thumbnails.md) keeps the reasons).
 
-```odin
+```formula
 o := desktop.options_make(IDENTITY)
 o.document_types = PDF[:]
 o.thumbnails = true
@@ -296,7 +295,7 @@ o.thumbnail_clsid = "{0b6a3f3e-2d1c-4b8e-9a7f-5c4d3e2f1a0b}"   // Windows: the p
 | `thumbnail_arguments` | Linux: what the file managers run the program with; `""`: `THUMBNAIL_ARGUMENTS_DEFAULT`, `--thumbnail %i %o %s` |
 | `thumbnailers_dir` | Linux: where the `.thumbnailer` goes (default `$XDG_DATA_HOME/thumbnailers`; `<prefix>THUMBNAILERS_DIR`) |
 
-- Windows: Explorer loads a thumbnail provider only from an in-process COM DLL. The program has its own, a small Odin
+- Windows: Explorer loads a thumbnail provider only from an in-process COM DLL. The program has its own, a small Formula
   package built as a DLL around `trame:shell_thumbnail` ([shell-thumbnail.md](shell-thumbnail.md)); its `Project` names
   it (`thumbnailer`), and its tool builds it and embeds it ([toolbox.md](toolbox.md)). `install` writes it beside the
   executable as `thumbnail_dll_file(exe)` (`feuille.exe`: `feuille_thumbnails.dll`) and registers it in `HKCU` (the
@@ -422,7 +421,7 @@ themes it inherits, `hicolor`, the subfolder of the size asked, else the nearest
 data directories, as the specification says. An absolute path is the file itself (a PNG or an SVG). `ok` is false when
 there is none, and on systems other than Linux. It reads files: call it once per name and size, or from a worker.
 
-```odin
+```formula
 if ic, ok := desktop.theme_icon(entry.icon, 32); ok {
 	defer desktop.file_icon_destroy(&ic)
 	tex := render.create_texture_rgba(&r, ic.size.x, ic.size.y)
@@ -440,7 +439,7 @@ make one. `thumbnail_cached(path, size)` reads the system's cache only: a miss i
 `thumbnail_store(path, rgba, width, height)` keeps a picture the program made itself in the system's cache (Linux), where
 `thumbnail_cached` and the other programs find it.
 
-```odin
+```formula
 // on a worker
 if th, ok := desktop.thumbnail(path, 256); ok {
 	defer desktop.thumbnail_destroy(&th)
@@ -487,7 +486,7 @@ session, the default file manager, the default documents) are each person's, in 
 half a call writes: `install` and `remove` touch only the parts of that half; `status` reads both halves, each where it
 lives.
 
-```odin
+```formula
 // the elevated process (setup's `--system install <choices>`): the files from its own image, the machine half, the record
 r := desktop.machine_install(&o, VERSION)
 r = desktop.machine_remove(&o)                                // --system uninstall
@@ -514,7 +513,7 @@ why := desktop.system_refusal(&o)                             // None, Nix, No_E
 
 ## The installed copy
 
-```odin
+```formula
 plan := desktop.Install_Plan{identity = IDENTITY, src_exe = process.executable_path(), dir = dir, exe_name = desktop.exe_name_of(IDENTITY),
                              payload = {"licenses", "readme.txt"}, version = VERSION, channel = "release", adapt = true}
 if why := desktop.check_install_dir(dir, IDENTITY.name, probe = true); why != "" { show(why) }
@@ -545,7 +544,7 @@ A test points them at a scratch folder and a scratch key, and turns `notify_syst
 (`ROOT_NAMES`), so a program's own end-to-end tests run it on scratch places; any of them set turns the notification off.
 `delete_scratch_root` deletes a scratch registry key, and only one under the identity's `scratch_roots`.
 
-The package's tests (`odin run tools/run_tests -- desktop_pkg`) use an identity of their own (`Sample`): the Linux backend on
+The package's tests (`./build/run_tests desktop_pkg`) use an identity of their own (`Sample`): the Linux backend on
 scratch folders, the Windows backend on `HKCU\Software\TkDesktopTest_<id>`, and on NixOS a copy of bash adapted with a real
 runtime. `TK_TEST_DESKTOP_REAL=1` adds one round trip on the real Windows desktop.
 

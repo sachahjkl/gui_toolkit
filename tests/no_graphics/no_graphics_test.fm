@@ -8,18 +8,18 @@
 #module no_graphics_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:log"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 crash :: #import "trame:crash"
 host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:render"
 toolbox :: #import "trame:toolbox"
-#import "formula:collections"
+#import "std:collections"
 
 CHILD_ENV :: "GT_NO_GRAPHICS_CHILD"
 DIR_ENV :: "GT_NO_GRAPHICS_DIR"
@@ -105,11 +105,11 @@ a_driver_opens_the_window :: proc(t: ^testing.T) {
 
 // No driver for a graphics card, lavapipe there (Mesa's software Vulkan, in the package a person is told to install): the window
 // opens on it, says it is a software device, and draws a frame that a capture reads back. Where the dev shell names no lavapipe
-// (TOOLKIT_TEST_LAVAPIPE), the log says the test drew nothing.
+// (TRAME_TEST_LAVAPIPE), the log says the test drew nothing.
 @(test)
 lavapipe_is_the_software_path :: proc(t: ^testing.T) {
-	lvp := os.get_env(context.temp_allocator, "TOOLKIT_TEST_LAVAPIPE")
-	if lvp == "" { log.warning("SKIPPED: no lavapipe named (TOOLKIT_TEST_LAVAPIPE): the software device was not tried"); return }
+	lvp := os.get_env(context.temp_allocator, "TRAME_TEST_LAVAPIPE")
+	if lvp == "" { log.warning("SKIPPED: no lavapipe named (TRAME_TEST_LAVAPIPE): the software device was not tried"); return }
 	env := [3]string{fmt.printf_alloc(context.temp_allocator, "VK_DRIVER_FILES=%s", fmt.value(lvp)), fmt.printf_alloc(context.temp_allocator, "VK_ICD_FILENAMES=%s", fmt.value(lvp)), "VK_ADD_DRIVER_FILES="}
 	state, out, ok := run_child(t, "software", env[:])
 	if !ok { return }

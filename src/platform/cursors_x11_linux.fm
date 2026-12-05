@@ -1,9 +1,9 @@
 #+build linux
 #module platform
 
-#import "formula:strings"
-#import "formula:posix"
-#import "formula:os"
+#import "std:strings"
+#import "std:sys/posix"
+#import "std:os"
 
 // Cursors on X11. A named cursor comes from the user's theme through libxcb-cursor (by dlopen, optional); without it, or
 // for a name the theme lacks, from the server's own cursor font, which every server has. A custom cursor (an RGBA image)

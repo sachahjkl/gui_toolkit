@@ -5,14 +5,14 @@
 //   odin test tests/print -collection:trame=src -vet
 #module print_test
 
-fmt :: #import "formula:format"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:testing"
 #import "trame:flate"
 #import "trame:platform"
-#import "formula:os"
-#import "formula:io"
+#import "std:os"
+#import "std:io"
 
 @(test)
 a_small_picture_keeps_its_natural_size_centred :: proc(t: ^testing.T) {

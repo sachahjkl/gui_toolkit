@@ -1,9 +1,9 @@
 # flate: DEFLATE, zlib and gzip as streams
 
-`import "trame:flate"` (or the relative path of the submodule). Pure Odin (`core:hash` only): no platform code,
+`#import "trame:flate"` (or the relative path of the submodule). Pure Formula (`std:hash` only): no platform code,
 no C library, any target. Both directions take their input in chunks of any size (a network response, a
-`CompressionStream`), which Odin's `core:compress/deflate` does not: it compresses and inflates whole buffers (faster:
-see [Against core:compress](#against-corecompress)).
+`CompressionStream`), which Formula's `std:compress/deflate` does not: it compresses and inflates whole buffers (faster:
+see [Against std:compress](#against-stdcompress)).
 
 | Format | Wrapping |
 |---|---|
@@ -13,7 +13,7 @@ see [Against core:compress](#against-corecompress)).
 
 ## Whole buffers
 
-```odin
+```formula
 packed := flate.deflate(.Gzip, data)                    // []u8, context.allocator
 out, err := flate.inflate(.Gzip, packed, limit = 64 << 20)
 if err != .None { ... }                                  // Bad_Data, Junk_After_End, Truncated, Too_Large
@@ -21,7 +21,7 @@ if err != .None { ... }                                  // Bad_Data, Junk_After
 
 ## Streams
 
-```odin
+```formula
 z: flate.Inflater
 flate.inflater_init(&z, .Gzip, limit = 0)               // limit: the most output one push may make (0: no bound)
 defer flate.inflater_destroy(&z)
@@ -58,9 +58,9 @@ Errors: `Bad_Data` (a malformed header, block, code table, a distance before the
 - Positions are kept in `i32`: one Deflater compresses at most 2 GiB.
 - Allocations: `inflater_init` / `deflater_init` take an allocator (default `context.allocator`) for their buffers.
 
-## Against core:compress
+## Against std:compress
 
-Odin dev-2026-11 rewrote `core:compress` (`core:compress/deflate`: Deflate at levels 1 to 10, a new Inflate). Measured
+The standard library provides `std:compress` (whole-buffer deflate and inflate). Measured
 on 2026-11-03 (`-o:speed`, best of 5, one thread of a desktop x64; zlib streams; every output read back by both
 decoders):
 
@@ -80,16 +80,16 @@ code of up to 9 bits in one look in a table and copies a match in one piece: 560
 (360 to 440 before), 370 MB/s on `CHANGELOG.md` (190 before).
 
 Inflating the same streams (core level 6), output rate: `flate.inflate` 130 to 445 MB/s (`inflate_push` in 16 KiB
-chunks the same), `core:compress/deflate` 400 to 1530 MB/s. A picture as `png.encode(.., .Fast)` makes it (Sub filter,
-`deflate_runs`): 609 KB in 3.0 ms and 957 KB in 5.1 ms for the two screenshots; `core:image/png`'s `save_to_buffer`
+chunks the same), `std:compress/deflate` 400 to 1530 MB/s. A picture as `png.encode(.., .Fast)` makes it (Sub filter,
+`deflate_runs`): 609 KB in 3.0 ms and 957 KB in 5.1 ms for the two screenshots; `std:media/image`'s `save_to_buffer`
 at level 1 with the same filter 358 KB in 8.9 ms and 592 KB in 12.8 ms.
 
-So a whole buffer is better compressed or inflated by `core:compress/deflate` (level 6: 2 to 5 times as fast as
+So a whole buffer is better compressed or inflated by `std:compress/deflate` (level 6: 2 to 5 times as fast as
 `flate.deflate` for the same size or smaller). It stays here for what it lacks: streams in both directions (a chunk in,
 what it allows out at once, the bound per push), which Wren's `CompressionStream` and `DecompressionStream` need, and
 `deflate_runs` for pictures taken while a program runs (2.5 to 3.5 times as fast as core's level 1, for an output 1.6 to
 1.7 times its size).
 
-Tests: `odin test tests/flate -collection:trame=src -vet` (a .NET gzip with dynamic codes in chunks of 1, 7 and 100 bytes, cut, corrupted and
-followed by junk; round trips of every format in chunks; dynamic codes checked by `core:compress/deflate` too, and
+Tests: `./build/run_tests flate` (a .NET gzip with dynamic codes in chunks of 1, 7 and 100 bytes, cut, corrupted and
+followed by junk; round trips of every format in chunks; dynamic codes checked by `std:compress/deflate` too, and
 its streams at every level read here in chunks; stored blocks for noise; the output bound).

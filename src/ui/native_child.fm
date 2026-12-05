@@ -11,7 +11,7 @@
 //     input over a native child (hidden when idle or when only non-interactive tooltips show).
 
 #import "../draw"
-#import "formula:collections"
+#import "std:collections"
 
 // Registers `b` as hosting a native child window for the current build. Call each frame while
 // the native child is visible inside `b`.

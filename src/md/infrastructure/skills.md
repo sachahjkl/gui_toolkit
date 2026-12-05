@@ -1,7 +1,7 @@
 # Agent skills
 
 Asked by the user on 2026-11-18. One skill, `trame`, in `skills/trame/SKILL.md`, published by
-`tk skills` (`tools/tk/skills.fm`) as an HTTP catalog on the site and as `gt-skills.zip` in each release. How to
+`tk skills` (`tools/trame/skills.fm`) as an HTTP catalog on the site and as `trame-skills.zip` in each release. How to
 install it: [docs/skills.md](../../../docs/skills.md).
 
 ## Purpose

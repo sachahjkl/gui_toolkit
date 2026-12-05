@@ -1,4 +1,4 @@
-#module tk_host
+#module host
 
 // A program's start: its log (trame:log) and its crash handler (trame:crash), in the one order that works, before any thread
 // and any window. Every program wrote the same five lines; their order matters twice: the crash handler takes the log's
@@ -16,18 +16,18 @@
 // It reads and writes the report folder on the calling thread: call it in main, before the interface's loop.
 
 #import "base:runtime"
-#import "formula:log"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
+#import "std:log"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
 base :: #import "../base"
 crash :: #import "../crash"
 tk_log :: #import "../log"
 process :: #import "../process"
 #import "../render"
 setup :: #import "../setup"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:memory"
+fmt :: #import "std:format"
 
 Program_Start_Options :: struct {
 	name:    string,   // the technical name: the log's file and the reports' "program" line

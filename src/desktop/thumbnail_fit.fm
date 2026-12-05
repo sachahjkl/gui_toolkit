@@ -1,11 +1,11 @@
 #+build linux, windows
-#module tk_desktop
+#module desktop
 
 // Where the system gives thumbnails: one larger than asked is reduced (platform's resampler, which these systems build).
 
 #import "base:runtime"
 #import "../platform"
-#import "formula:memory"
+#import "std:memory"
 
 // `rgba` at most `size` on its longer side (its ratio kept): reduced into `allocator`, else itself.
 @(private)

@@ -1,6 +1,6 @@
 #module platform
 
-#import "formula:testing"
+#import "std:testing"
 
 @(test)
 rect_on_work_dpi_scales_and_centers_across_mixed_dpi :: proc(t: ^testing.T) {

@@ -1,10 +1,10 @@
-#module tk_toolbox
+#module toolbox
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "std:collections"
 
 // Three numbers of 16 bits, or nothing.
 @(test)

@@ -3,13 +3,13 @@
 // Generic About modal (src/ui/about.odin, src/md/features/about-modal.md): displays program identity, version, toolkit
 // version, licence, links, copies version and diagnostics to clipboard, and closes on Close button or Escape.
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 lucide :: #import "trame:lucide"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
+#import "std:memory"
 
 @(private = "file")
 About_App :: struct {

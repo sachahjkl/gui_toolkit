@@ -1,9 +1,9 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 #import "../ascii"
 
 @(test)

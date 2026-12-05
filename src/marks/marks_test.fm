@@ -3,15 +3,15 @@
 // step; a slider that leaves one step a frame; a pen whose ink is not made again after a move; a flattened box whose
 // pixels are not the box's colour.
 //   odin run tools/run_tests -- marks
-#module tk_marks
+#module marks
 
-#import "formula:math"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:math"
+#import "std:strings"
+#import "std:testing"
 ink :: #import "../ink"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A font of fixed width: half its size a character (bold: three quarters), its size and a fifth tall.
 @(private = "file")

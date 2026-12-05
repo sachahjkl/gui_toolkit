@@ -9,7 +9,7 @@ A program uses it in three ways:
 
 - **A dialog**: `ui.file_dialog`, one call and a `done` callback (below).
 - **In its own layout**: a `ui.File_Picker` it owns and builds at each build ("A picker in a program's layout").
-- **From outside the toolkit**: `gt-file-picker`, a program any other calls by its command line or through the XDG
+- **From outside the toolkit**: `trame-file-picker`, a program any other calls by its command line or through the XDG
   desktop portal ([apps/file-picker/README.md](../apps/file-picker/README.md)); its request and answer are values
   (`platform.File_Request`, `platform.Dialog_Result`) that `trame:file_request` reads and writes ("The request as a
   value").
@@ -20,7 +20,7 @@ window of its own (its header's menu); the views remember that, and its size per
 (a preference of the toolkit, on the settings' General page of every program; `prefs_page.standard_apply` calls
 `ui.set_file_dialogs(s, .System)`). A program's own source always gets the toolkit's picker: the system's dialog cannot read it.
 
-```odin
+```formula
 // The computer's files, as before: the same call, the toolkit's picker.
 ui.file_dialog(&app.ui, .Open, {owner = win, title = "Open an image", filters = {{"Images", {"*.png", "*.jpg"}}}, multiple = true, remember_id = "images"}, done, app)
 
@@ -36,7 +36,7 @@ end-to-end test) the hook answers for the computer's files, as it did for the sy
 
 ## A picker in a program's layout
 
-```odin
+```formula
 App :: struct { picker: ui.File_Picker, ... }
 
 ui.file_picker_init(&app.picker, &app.ui, .Open, {multiple = true, remember_id = "side"})   // once (source: nil, the computer's)
@@ -156,7 +156,7 @@ if ev.selection_changed { show_details(app, ui.file_picker_selected(&app.picker)
   A program removes the toolkit's acts it does not want with `File_Dialog.row_actions_off`, a
   `bit_set[platform.File_Row_Builtin]` (empty: all of them). The menu opens when one act at least is offered.
 
-  ```odin
+  ```formula
   download :: proc(user: rawptr, path: string) { app_download_start((^App)(user), path) }
   acts := []platform.File_Row_Action{{label = "Download", icon = lucide.DOWNLOAD, act = download, user = app}}
   ui.file_dialog(&app.ui, .Open, {row_actions = acts, row_actions_off = {.Copy_Relative_Path}}, done, app, source = &app.server_files)
@@ -210,7 +210,7 @@ of the one shown enters it.
 
 ## Sources
 
-```odin
+```formula
 File_Source :: struct {
 	user:        rawptr,
 	generation:  u64,                       // the version of what its paths name: another value asks the thumbnails again
@@ -276,7 +276,7 @@ while the State lives (a program's source stops answering at `ui.destroy`).
 `modified` (Unix milliseconds, 0: unknown), `hidden` (the source's flag; a name starting with `.` is hidden whatever it
 says). `platform.File_Place`: `name` ("": the path's last part), `path`, `icon` (a Lucide glyph, "": a folder).
 
-`ui.local_files()` is the computer's, with all `caps`: `fsx.read_folder` and `core:os` on the chores (`ui.task`), the
+`ui.local_files()` is the computer's, with all `caps`: `fsx.read_folder` and `std:os` on the chores (`ui.task`), the
 system's places (`platform.known_folder_path`, `platform.file_roots`) read once per State on the chores. An entry is
 hidden when its name starts with `.` or the system marks it hidden (Windows: the hidden attribute, as in Explorer; a
 system file without it is shown), in the folder and in the search alike. Its `find` walks the
@@ -303,7 +303,7 @@ gives another `generation` when what its paths name may have changed: a reconnec
 program offers. The cards then ask again; the old thumbnails are no longer shown and go under the budget. The picker
 reads it when a dialog opens. A source that leaves it at 0 is keyed as before.
 
-```odin
+```formula
 app.source.generation += 1   // another server behind the same source: its "/a.png" is not the last one's
 ui.file_dialog(s, .Open, d, done, app, source = &app.source)
 ```
@@ -346,7 +346,7 @@ say what an entry is.
 Per `remember_id`, for the run: the last folder, the dialog's size, the split's width, the sort, Hidden files, the recent
 folders (`FILE_PICKER_RECENT`). A program that keeps them between runs gives their file once, at its start:
 
-```odin
+```formula
 ui.file_dialog_memory(&app.ui, path)   // read on the chores; written by a store.Writer each time a dialog closes
 ```
 
@@ -383,7 +383,7 @@ A request is `platform.File_Request`: `kind` (`platform.File_Dialog_Kind`: `.Ope
 
 On Linux, `Portal_Server` is the portal's backend: `portal_open(s, child, address)` owns `PORTAL_BUS_NAME` and serves
 `PORTAL_OBJECT`, `portal_run(s)` drives the bus on its thread, `portal_stop(s)` ends it from any thread,
-`portal_close(s)` frees it. Each call runs `child` (gt-file-picker's `--json`) with the request on its stdin and
+`portal_close(s)` frees it. Each call runs `child` (trame-file-picker's `--json`) with the request on its stdin and
 replies with what it prints; `Close` on the call's Request object ends that process.
 
 ## For tests

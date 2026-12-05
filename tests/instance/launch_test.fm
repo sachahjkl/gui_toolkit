@@ -3,11 +3,11 @@
 // A second start's launch (instance.Launch): the token and the words come back as they went, whatever bytes they hold;
 // the toolkit's messages and broken bytes are no launch.
 
-#import "formula:testing"
+#import "std:testing"
 inst :: #import "trame:instance"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(test)
 a_launch_comes_back_whole :: proc(t: ^testing.T) {

@@ -4,10 +4,10 @@
 //   set CAPTURE_LIVE=1 && odin test tests/capture -collection:trame=src -vet
 #module capture_test
 
-#import "formula:os"
-#import "formula:testing"
+#import "std:os"
+#import "std:testing"
 #import "trame:capture"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 live :: proc() -> bool {

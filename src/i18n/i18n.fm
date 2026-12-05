@@ -21,12 +21,12 @@
 //
 // The package name is `tk_i18n` (the directory is `i18n`): an application that keeps a thin `i18n` alias package of its
 // own needs the two names to differ, because Odin package names are unique within a build.
-#module tk_i18n
+#module i18n
 
 #import "base:runtime"
-#import "formula:sync"
-#import "formula:collections"
-#import "formula:os"
+#import "std:sync"
+#import "std:collections"
+#import "std:os"
 
 tr :: proc{tr_text, tr_context, tr_count}
 

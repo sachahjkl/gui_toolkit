@@ -8,19 +8,19 @@
 //   pictures.frame(&c)
 //   p := pictures.get(&c, key, bytes, 96 * ui.scale())
 //   if p != nil && p.state == .Ready { draw.image(dc, p.texture, rect) }
-#module tk_pictures
+#module pictures
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:sync"
-time :: #import "formula:temporal"
+#import "std:math"
+#import "std:sync"
+time :: #import "std:temporal"
 image :: #import "../image"
 i18n :: #import "../i18n"
 render :: #import "../render"
 ui :: #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The defaults of Options.
 BUDGET_BYTES_DEFAULT :: 96 << 20

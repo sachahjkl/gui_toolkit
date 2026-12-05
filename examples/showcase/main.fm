@@ -1,7 +1,7 @@
 // Trame example: the showcase. Each scene is composed to be looked at, and to be a screenshot: the intents and their
 // hues, the numbers and ranges, the command palette, a menu that searches, the dialogs, the settings page, a node graph
 // with its inspector, the toasts, the steppers, every theme, the values and the controls they get. Its data is fixed: no clock, no chance, the same picture each run.
-//   odin run tools/tk -- build showcase
+//   odin run tools/trame -- build showcase
 //   build/showcase --scene=graph                      a scene by its name (SCENE_NAMES)
 //   build/showcase --theme="Tokyo Night" --light      a theme of ui.THEMES (or of THEMES_OF_THE_USER), its light version
 //   build/showcase --finish=edged                     flat, gradient, machined (the default), edged
@@ -15,13 +15,13 @@
 //   build/showcase --headless                         no window of the system: what tk screenshots runs
 //   build/showcase --size=1280x800                    the window's size
 //   build/showcase --rounding=0                       the rounding setting (0 square .. 2), over the default 1
-// tk screenshots makes docs/screenshots/showcase_*.webp and site/img/showcase_*.webp from it (tools/tk/shots.odin).
+// tk screenshots makes docs/screenshots/showcase_*.webp and site/img/showcase_*.webp from it (tools/trame/shots.odin).
 #module showcase
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
 config :: #import "trame:config"
 #import "trame:devtools"
 #import "trame:draw"
@@ -34,8 +34,8 @@ prefs_page :: #import "trame:prefs_page"
 svg :: #import "trame:svg"
 #import "trame:ui"
 #import "trame:ascii"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 Scene :: enum { Intents, Controls, Palette, Menus, Dialog, Confirm, Prompt, Settings, Graph, Toasts, Themes, Toolbar, Views, Files, Steppers, Values, Wheels, Editor, Fonts, Colours }
 
@@ -54,7 +54,7 @@ TRAME_LOGO_SVG :: #load("../../brand/logo/trame.svg", string)
 App :: struct {
 	shared:   host.Shared,
 	main:     host.Host,
-	devtools: ^devtools.Server,   // TOOLKIT_DEVTOOLS=<port>: driven with the Chrome DevTools Protocol (tk screenshots)
+	devtools: ^devtools.Server,   // TRAME_DEVTOOLS=<port>: driven with the Chrome DevTools Protocol (tk screenshots)
 	scene:    Scene,
 	builds:   int,                // the builds made: what a scene does once (opens its menu, says its toasts)
 	nav:      ui.Side_Panel,      // the showcase sidebar: resizable and foldable to its icon rail

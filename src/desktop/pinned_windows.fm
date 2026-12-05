@@ -1,9 +1,9 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
-#import "formula:os"
-#import "formula:strings"
-win :: #import "formula:windows"
+#import "std:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
 #import "../ascii"
 
 // Whether a pin of the person's taskbar runs `exe`. Windows lets no program pin, unpin or change a pin: a program that

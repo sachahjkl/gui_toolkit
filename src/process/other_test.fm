@@ -1,6 +1,6 @@
-#module tk_process
+#module process
 
-#import "formula:testing"
+#import "std:testing"
 
 @(test)
 the_start_time_of_a_stat_line :: proc(t: ^testing.T) {

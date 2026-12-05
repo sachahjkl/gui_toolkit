@@ -8,19 +8,19 @@
 // text of <css size> px at <scale> device pixels per CSS pixel; the interpreter's glyph is shaped by the toolkit
 // (DirectWrite, the font as the only face) and drawn at the same device size. Tiles are compared after the best integer
 // shift in -4 ..= 4 pixels (where the browser puts the baseline is its own line layout); the shift is reported.
-// tools/tk emoji_board runs the three steps.
+// tools/trame emoji_board runs the three steps.
 #module main
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../../src/font"
 png :: #import "../../src/png"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 COLS :: 12
 

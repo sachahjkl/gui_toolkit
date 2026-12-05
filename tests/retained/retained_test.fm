@@ -3,14 +3,14 @@
 // (WARP), both blend spaces.   odin test tests/retained -collection:trame=src -vet
 #module retained_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 N :: 128
 SIZE :: [2]int{N, N}

@@ -1,12 +1,12 @@
-#module tk_toolbox
+#module toolbox
 
 #import "base:runtime"
-#import "formula:slice"
-#import "formula:testing"
-#import "formula:collections"
-#import "formula:os"
+#import "std:slice"
+#import "std:testing"
+#import "std:collections"
+#import "std:os"
 fm_target :: #import "base:target"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") LUCIDE_TTF :: #load("../lucide/lucide.ttf")
 @(private = "file") LUCIDE_ODIN :: #load("../lucide/lucide.fm", string)
@@ -105,10 +105,10 @@ the_icons_a_source_names :: proc(t: ^testing.T) {
 the_defines_of_the_features :: proc(t: ^testing.T) {
 	all := Features{.Native_Text, .Accessibility, .Mermaid, .Devtools, .Lucide_Subset, .No_Fallback_Fonts}
 	windows := feature_defines(all, .Windows, "/b/lucide_subset.ttf")
-	testing.expect(t, slice.equal(windows, []string{"-define:FONT_BACKEND=native", "-define:A11Y_ACCESSKIT=true", "-define:TOOLKIT_DEVTOOLS=true",
+	testing.expect(t, slice.equal(windows, []string{"-define:FONT_BACKEND=native", "-define:A11Y_ACCESSKIT=true", "-define:TRAME_DEVTOOLS=true",
 		"-define:LUCIDE_SUBSET=/b/lucide_subset.ttf", "-define:FONT_EMBED_FALLBACK=false"}))
 	linux := feature_defines(all, .Linux, "")
-	testing.expect(t, slice.equal(linux, []string{"-define:TOOLKIT_DEVTOOLS=true", "-define:FONT_EMBED_FALLBACK=false"}))
+	testing.expect(t, slice.equal(linux, []string{"-define:TRAME_DEVTOOLS=true", "-define:FONT_EMBED_FALLBACK=false"}))
 	testing.expect_value(t, len(feature_defines({}, .Windows, "x")), 0)
 	for target in ([]fm_target.Os{.Windows, .Linux, .Darwin}) {
 		testing.expect(t, slice.equal(feature_defines({.Webp}, target, ""), []string{"-define:IMAGE_WEBP=true"}), "WebP: the same define on every system")

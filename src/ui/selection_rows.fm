@@ -1,9 +1,9 @@
 #module ui
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:os"
 
 // Rows built only in view (trame:diff's view, a lazy column), declared to the text selection so that a selection outlives
 // the rows it spans (src/md/features/text-selection.md, "Rows built only in view"):

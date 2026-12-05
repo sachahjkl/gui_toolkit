@@ -6,7 +6,7 @@ it. A screen recorder uses one to show the frame of the region it records and a 
 
 The input region sets which parts of the overlay take the pointer. Elsewhere, clicks and moves go to the windows below.
 
-```odin
+```formula
 // with trame:host: the first window of the program, or a later one
 o := host.Open_Options{title = "cliche", overlay = true, overlay_area = output.rect}   // output: a capture.Output
 host.host_open(&app.bar, &app.shared, o, build_bar, app)
@@ -17,7 +17,7 @@ platform.set_input_region(app.bar.win, {{bar_x, bar_y, bar_width, bar_height}})
 
 Without trame:host:
 
-```odin
+```formula
 w := platform.open_overlay("cliche", area)
 if w == nil { /* the system has no overlay window: use a normal window */ }
 render.init_window(&r, w, w.size, transparent = true)

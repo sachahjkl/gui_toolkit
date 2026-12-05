@@ -18,18 +18,18 @@
 // opening, a source removed) is dropped and freed.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-virtual :: #import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
+fmt :: #import "std:format"
+#import "std:math"
+virtual :: #import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:collections"
-fm_memory :: #import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+fm_memory :: #import "std:memory"
+#import "std:os"
 
 // The palette's size at first, in em, and the least it is made; where its top is, a share of the window's height; a
 // row's height and a heading's, in em.

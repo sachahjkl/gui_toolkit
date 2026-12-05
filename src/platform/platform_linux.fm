@@ -11,14 +11,14 @@
 // Xft.dpi/96 on X11). A backend fills `size`, `dpi_scale`, `focused`, `active` and queues Events into `w.events`; this
 // file hands them out with the same re-entrancy and drop-what-was-returned rules as Win32.
 
-#import "formula:os"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
-#import "formula:strings"
-#import "formula:posix"
+#import "std:os"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:strings"
+#import "std:sys/posix"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // The window state each backend keeps, behind one pointer so this struct stays free of Wayland and XCB types. The
 // backend allocates it in open_window and frees it in destroy_window.
@@ -78,7 +78,7 @@ Native_Window :: struct {
 
 @(private, thread_local) pumping: int
 
-// eventfd syscall (core:sys/posix does not wrap it): a counter the loop waits on and wake writes to, the Linux
+// eventfd syscall (std:sys/posix does not wrap it): a counter the loop waits on and wake writes to, the Linux
 // counterpart of Win32's auto-reset event. EFD_NONBLOCK | EFD_CLOEXEC.
 libc :: #foreign "system:c"
 @(default_calling_convention = "c", private)

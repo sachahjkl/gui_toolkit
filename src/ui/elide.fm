@@ -3,11 +3,11 @@
 // A text cut to a width with an ellipsis (src/md/features/elide.md): at its end, or in its middle so that both its start
 // and its end show. One cutter for the boxes' text (draw_box_text), a mark's card, and a program's own drawing.
 
-#import "formula:strings"
-#import "formula:utf8"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../font"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Where `elide` cuts a text that does not fit.
 Elide_At :: enum u8 {

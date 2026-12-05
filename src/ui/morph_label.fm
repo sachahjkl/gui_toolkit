@@ -7,11 +7,11 @@
 //
 //	ui.morph_label(fmt.tprintf("%d running · %d sessions###status", running, total))
 
-#import "formula:strings"
-#import "formula:utf8"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:text/utf8"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // How long a change takes, from the first character to the last (ms), and how often a flipping character shows another
 // glyph (ms).

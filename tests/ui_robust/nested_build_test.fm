@@ -6,12 +6,12 @@
 // refuses it with an assertion that names it.
 
 #import "base:runtime"
-#import "formula:testing"
-thread :: #import "formula:threads"
+#import "std:testing"
+thread :: #import "std:threads"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 
 @(test)

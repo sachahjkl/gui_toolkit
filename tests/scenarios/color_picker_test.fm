@@ -6,15 +6,15 @@
 // The wheel gives the hue and the saturation under the pointer; the pro look's tracks and numbers set their component, its
 // model switch writes the text in the model's format, a track shows its gradient; the recent colours.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") WINDOW :: [2]int{500, 500}
 // A colour read back from its text: within one step of 8 bits (oklch and hsl round their numbers).

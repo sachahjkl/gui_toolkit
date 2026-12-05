@@ -1,23 +1,23 @@
-// gt-file-picker: one file picker for any program (apps/file-picker/README.md, src/md/features/file-picker.md). It
+// trame-file-picker: one file picker for any program (apps/file-picker/README.md, src/md/features/file-picker.md). It
 // serves one request with the toolkit's picker in a window of its own, prints the answer and exits; or, with --portal
 // (Linux), it serves the XDG desktop portal's FileChooser backend.
 //
-//   gt-file-picker open --multiple --filter "Images:*.png;*.jpg"     the paths chosen, one per line
-//   gt-file-picker --json < request.json                             the answer as JSON
-//   gt-file-picker --portal                                          org.freedesktop.impl.portal.FileChooser
+//   trame-file-picker open --multiple --filter "Images:*.png;*.jpg"     the paths chosen, one per line
+//   trame-file-picker --json < request.json                             the answer as JSON
+//   trame-file-picker --portal                                          org.freedesktop.impl.portal.FileChooser
 #module gt_file_picker
 
 #import "base:runtime"
-virtual :: #import "formula:os"
-#import "formula:os"
-#import "formula:strings"
+virtual :: #import "std:os"
+#import "std:os"
+#import "std:strings"
 req :: #import "trame:file_request"
 host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:process"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // The window's size at first, in pixels at a scale of 1.
 WINDOW_SIZE :: [2]int{1000, 640}
@@ -33,7 +33,7 @@ run :: proc() -> int {
 	a := virtual.growing_arena_allocator(&arena)
 	cmd, why := req.parse_args(process.command_line_args(a), a)
 	if why != "" {
-		process.console_error((strings.concatenate(a, []string{"gt-file-picker: ", why, "\n\n", req.USAGE}) or_else ""))
+		process.console_error((strings.concatenate(a, []string{"trame-file-picker: ", why, "\n\n", req.USAGE}) or_else ""))
 		return req.EXIT_ERROR
 	}
 	switch cmd.mode {
@@ -65,7 +65,7 @@ answer_error :: proc(cmd: req.Command, why: string, a: Allocator) -> int {
 	if cmd.json {
 		process.console_write(req.answer_json({status = .Failed}, why, a))
 	} else {
-		process.console_error((strings.concatenate(a, []string{"gt-file-picker: ", why, "\n"}) or_else ""))
+		process.console_error((strings.concatenate(a, []string{"trame-file-picker: ", why, "\n"}) or_else ""))
 	}
 	return req.EXIT_ERROR
 }

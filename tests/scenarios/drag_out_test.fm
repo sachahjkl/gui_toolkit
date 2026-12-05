@@ -4,7 +4,7 @@
 // with its file; a press that stays under it starts none; a press is one drag however far it goes; in an offscreen
 // window the drag is recorded, not started.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"

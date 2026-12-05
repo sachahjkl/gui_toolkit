@@ -1,14 +1,14 @@
-#module tk_toolbox
+#module toolbox
 
-endian :: #import "formula:encoding"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:testing"
+endian :: #import "std:encoding/base"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:testing"
 crash :: #import "../crash"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
 
 @(private = "file") FAKE_BUILD :: "5F00000012345"
 @(private = "file") FAKE_BASE :: u64(0x7FF600000000)

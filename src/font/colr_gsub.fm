@@ -1,8 +1,8 @@
 #module font
 
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Ligature substitutions of a font's GSUB table (lookup type 4, directly or through an Extension lookup, type 7) of one
 // feature, applied to a run of glyphs. Emoji fonts form their sequences (ZWJ families, flags, keycaps, tag sequences) with

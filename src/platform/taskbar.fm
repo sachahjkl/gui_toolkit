@@ -9,15 +9,15 @@
 //   ui.taskbar_badge(w, 3, "3 sessions are waiting for you")
 //   platform.taskbar_attention(w, true)
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "../ascii"
 #import "../dbus"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The state of a progress on the button. Windows draws each one (normal green, paused yellow, error red, indeterminate
 // a moving band); Linux docks show Normal, Paused and Error as one bar and Indeterminate not at all.

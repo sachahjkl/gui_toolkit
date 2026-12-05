@@ -2,19 +2,19 @@
 
 // Editing text: a line edit and a text area, by the keyboard and the mouse, the undo steps by the session's clock, the caret by its pixels.
 
-#import "formula:math"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:math"
+#import "std:strings"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // A stretch of the clock longer than what merges typing into one undo step (ui.Feel.undo_merge_ms).
 @(private = "file") PAUSE_OVER_MERGE_MS :: 2000

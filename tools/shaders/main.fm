@@ -1,20 +1,20 @@
 // The renderer's shaders, compiled ahead of time (src/md/infrastructure/shaders.md): the Bento (render/*.bento) by Shokado,
 // on every system, into one SPIR-V and one DXIL blob per entry point (render/shaders/<entry>.spv, .dxil) and
 // render/shaders/bento.sha256 (render.bento_hash): bento.odin.
-//   odin run tools/shaders            write what differs from the sources
-//   odin run tools/shaders -- -check  only compare (exit code 1 when something is stale)
-//   odin run tools/shaders -- app <name> <file.bento> <dir> [-check]
+//   ./build/shaders            write what differs from the sources
+//   ./build/shaders -check     only compare (exit code 1 when something is stale)
+//   ./build/shaders app <name> <file.bento> <dir> [-check]
 //                                     an application shader (the program's module `app`, docs/shaders.md): <dir>/<name>.spv and
 //                                     <name>.dxil (ps_app) and <name>.sha256 (render.app_module_hash of its source)
 // tests/shaders fails until the blobs are written again after a source changed.
 #module main
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-tk :: #import "../tk"
-#import "formula:collections"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+trame :: #import "../trame"
+#import "std:collections"
 
 main :: proc() {
 	// Parse and validate arguments before resolving Shokado so bad flags fail fast without downloading or overwriting blobs.
@@ -27,7 +27,7 @@ main :: proc() {
 		check = renderer_args()
 	}
 	root := toolkit_root()
-	shokado, why := tk.shokado_find(root)
+	shokado, why := trame.shokado_find(root)
 	if why != "" {
 		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v\n", fmt.value("shaders:"), fmt.value(why)))
 		os.exit_process(1)
@@ -44,8 +44,8 @@ main :: proc() {
 }
 
 usage :: proc() -> ! {
-	_ = os.write_standard_error("usage: odin run tools/shaders [-- -check]\n")
-	_ = os.write_standard_error("       odin run tools/shaders -- app <name> <file.bento> <dir> [-check]\n")
+	_ = os.write_standard_error("usage: shaders [-check]\n")
+	_ = os.write_standard_error("       shaders app <name> <file.bento> <dir> [-check]\n")
 	os.exit_process(2)
 }
 

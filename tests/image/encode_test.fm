@@ -2,13 +2,13 @@
 
 // The encoders: a JPEG that a decoder reads back close to the picture, and a WebP file, which webp_decode reads back.
 
-#import "formula:testing"
-core_image :: #import "formula:image"
-jpeg :: #import "formula:image"
+#import "std:testing"
+core_image :: #import "std:media/image"
+jpeg :: #import "std:media/image"
 image :: #import "trame:image"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(test)
 a_jpeg_reads_back_close_to_the_picture :: proc(t: ^testing.T) {

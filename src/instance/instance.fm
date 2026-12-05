@@ -23,12 +23,12 @@
 //
 // The package name is `tk_instance` (the directory is `instance`, imported as `toolkit:instance`): import it as `instance`
 // unless the application keeps a package of its own by that name.
-#module tk_instance
+#module instance
 
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:memory"
-#import "formula:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:memory"
+#import "std:os"
 
 // FNV-1a, 64 bits.
 @(private = "file") FNV_OFFSET_BASIS :: 0xcbf29ce484222325

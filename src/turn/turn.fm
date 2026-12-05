@@ -1,12 +1,12 @@
 // trame:turn: angles in turns (a whole circle is 1), the one unit of every angle the toolkit takes or gives.
-// The design: src/md/infrastructure/angles.md. Radians exist only here, at the calls to core:math.
-#module tk_turn
+// The design: src/md/infrastructure/angles.md. Radians exist only here, at the calls to std:math.
+#module turn
 
-#import "formula:math"
+#import "std:math"
 
 // The trigonometry reduces its argument to the nearest quarter turn q and a residual r (|r| <= 1/8), then rotates the
 // residual's (cos, sin) by q quarters with swaps and negations: a multiple of 0.25 gives 0, 1 or -1 exactly, which
-// core:math's sin(π/2 · k) cannot (π is not a float).
+// std:math's sin(π/2 · k) cannot (π is not a float).
 
 @(private = "file")
 reduce_f32 :: proc "contextless" (t: f32) -> (s, c: f32) {
@@ -61,7 +61,7 @@ tan :: proc {tan_f32, tan_f64}
 
 atan2_f32 :: proc "contextless" (y, x: f32) -> f32 { return f32(atan2_f64(f64(y), f64(x))) }
 atan2_f64 :: proc "contextless" (y, x: f64) -> f64 {
-	// the axes exactly: core:math's π/2 divided by 2π is not 0.25 to the last bit
+	// the axes exactly: std:math's π/2 divided by 2π is not 0.25 to the last bit
 	if y == 0 { return x < 0 ? 0.5 : 0 }
 	if x == 0 { return y > 0 ? 0.25 : -0.25 }
 	return math.atan2(y, x) / 6.28318530717958647692

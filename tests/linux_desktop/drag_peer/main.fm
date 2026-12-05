@@ -5,7 +5,7 @@
 //   drag_peer source: a window that starts a drag at the first press.
 #module drag_peer
 
-#import "formula:os"
+#import "std:os"
 #import "trame:platform"
 
 PEER_SIZE :: [2]int{300, 200}

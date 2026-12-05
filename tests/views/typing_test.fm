@@ -5,10 +5,10 @@
 // measured unseen, built a frame later (a floating window or a panel opened after views_frame), or in a window not shown
 // yet (the keys reach its owner); once it shows, its field has them all, and the page none.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{900, 640}
 @(private = "file") FRAMES_MAX :: 40

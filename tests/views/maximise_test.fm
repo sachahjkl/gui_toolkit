@@ -5,8 +5,8 @@
 // side, and keeps filling it as the window changes; restored it has its size back; the size the user gave it, the
 // memory's, is never the maximised one; view_maximise after view_open opens it maximised.
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
 

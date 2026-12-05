@@ -1,16 +1,16 @@
-// Pure, identity-anchored AST patcher for `.fm` source files (`formula:lexer`, `formula:parser`, `formula:crypto`).
+// Pure, identity-anchored AST patcher for `.fm` source files (`std:lang/lexer`, `std:lang/parser`, `std:crypto`).
 #module designer
 
-#import "formula:collections"
-#import "formula:crypto"
-fmt :: #import "formula:format"
-#import "formula:lexer"
-#import "formula:math"
-#import "formula:memory"
-#import "formula:parser"
-#import "formula:reflect"
-#import "formula:slice"
-#import "formula:strings"
+#import "std:collections"
+#import "std:crypto"
+fmt :: #import "std:format"
+#import "std:lang/lexer"
+#import "std:math"
+#import "std:memory"
+#import "std:lang/parser"
+#import "std:reflect"
+#import "std:slice"
+#import "std:strings"
 
 Patch_Entry :: struct {
 	field_name:     string,

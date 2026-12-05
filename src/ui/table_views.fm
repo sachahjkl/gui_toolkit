@@ -14,14 +14,14 @@
 // The selection is the table's list's (`vl`) in every view; in Grid and Columns the table keeps that list's rows and
 // gives `vl.key` the box that has the keyboard.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The views of a table's rows.
 Table_View :: enum u8 {

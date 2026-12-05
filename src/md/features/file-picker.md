@@ -26,7 +26,7 @@ asks the person to choose a file. One picker serves the three, with the same loo
    save or folder; title, start folder, filters, several files, a suggested name, choices) and what comes back (the
    paths or cancelled, the type line, the choices' values). No procedure, no pointer to a State: a value can cross a
    process boundary.
-5. **The hosts outside the toolkit's programs** (`apps/file-picker`, `gt-file-picker`): a program that serves one
+5. **The hosts outside the toolkit's programs** (`apps/file-picker`, `trame-file-picker`): a program that serves one
    request with the picker in a window of its own. Its command line is the first interface (as zenity's and kdialog's);
    the XDG desktop portal's FileChooser backend is the second (Linux). Both are clients of layer 4, served by layer 2.
    The codecs between the values and their texts are pure procedures of `trame:file_request`.
@@ -67,20 +67,20 @@ asks the person to choose a file. One picker serves the three, with the same loo
 
 ## The standalone program
 
-`gt-file-picker` serves one request and exits.
+`trame-file-picker` serves one request and exits.
 
 - **Its window is the picker.** A window of its own (`host`), the picker filling it, the request's title as the
   window's. No dialog over an empty window.
-- **The command line.** `gt-file-picker open|save|folder [options]`, or `--json` with the request on stdin. The
+- **The command line.** `trame-file-picker open|save|folder [options]`, or `--json` with the request on stdin. The
   answer goes to stdout: one path per line, or a JSON object with `--json`. The exit code says what happened: 0
   chosen, 1 cancelled, 2 an error (a request that does not read, no window). Refused: a code per kind of error (a
   caller acts on three outcomes).
 - **The XDG portal's FileChooser backend** (`--portal`, Linux). The program owns
-  `org.freedesktop.impl.portal.desktop.gtfilepicker` and serves `OpenFile`, `SaveFile` and `SaveFiles` at
+  `org.freedesktop.impl.portal.desktop.tramefilepicker` and serves `OpenFile`, `SaveFile` and `SaveFiles` at
   `/org/freedesktop/portal/desktop`. The person's `portals.conf` routes `org.freedesktop.impl.portal.FileChooser` to
-  `gtfilepicker`; their desktop's own backend keeps the other interfaces.
+  `tramefilepicker`; their desktop's own backend keeps the other interfaces.
 - **Each portal request is a process of its own.** The server is a D-Bus adapter: it turns the call into a
-  `File_Request`, runs `gt-file-picker --json` with it on stdin, reads the answer on its stdout, and replies.
+  `File_Request`, runs `trame-file-picker --json` with it on stdin, reads the answer on its stdout, and replies.
   Reasons: the server's thread drives the bus and never a window (a connection has one thread, dbus.md); a crash of
   one picker ends one request, not the service; the server is the same code path as the command line. `Close` on the
   request's object ends its process and answers "cancelled". Refused: windows in the server's process (a second loop

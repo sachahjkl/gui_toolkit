@@ -3,7 +3,7 @@
 //   odin test tests/testkit -collection:trame=src -vet
 #module testkit_test
 
-#import "formula:testing"
+#import "std:testing"
 tk :: #import "trame:testkit"
 
 @(test)

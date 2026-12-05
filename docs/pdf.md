@@ -7,7 +7,7 @@ built into the program: nothing ships beside it. The design and its refused alte
 
 ## Building it in
 
-Give the program's `toolbox.Project` the feature `Pdf`. Its odin commands get `-define:GT_PDF=true`, `build_native`
+Give the program's `toolbox.Project` the feature `Pdf`. Its build commands get `--define GT_PDF=true`, `build_native`
 builds the native library with the part `pdf`, and the notices name hayro and its crates (with the Foxit fonts it
 embeds for the standard fonts). Without the define, `pdf.available()` is false and `pdf.open` says `.Unavailable`.
 
@@ -16,7 +16,7 @@ embeds for the standard fonts). Without the define, `pdf.available()` is false a
 A document is the program's own list of `pdf.Page` values; the engine holds only the files (sources), which never
 change.
 
-```odin
+```formula
 src, err := pdf.open(bytes, password)          // .Password: ask for one and open again
 pages := make([dynamic]pdf.Page)
 for i in 0 ..< pdf.page_count(src) { append(&pages, pdf.Page{source = src, index = i}) }
@@ -49,7 +49,7 @@ A page with stamps (or a blank one) is written alone and that file is rendered: 
 
 ## Stamps
 
-```odin
+```formula
 stamp := pdf.Stamp{
 	at = {72, 72},                       // top-left corner, points, the page as its source shows it, y down
 	font = {family = .Serif, bold = true},
@@ -68,7 +68,7 @@ box := pdf.stamp_size(stamp)            // its size before its quarter turns, ma
 
 A signature in a font the program gives:
 
-```odin
+```formula
 script, ok := pdf.font_add(#load("fonts/GreatVibes-Regular.ttf"))   // once, at the start; any thread
 sig := pdf.Stamp{
 	at = {360, 700}, face = script, size = 28, color = {20, 40, 140},
@@ -85,7 +85,7 @@ sig := pdf.Stamp{
 
 ## Shapes
 
-```odin
+```formula
 frame := pdf.Shape{kind = .Rect, points = {{70, 60}, {300, 110}}, stroke = {220, 30, 30, 255}, width = 2}
 mark  := pdf.Shape{kind = .Rect, points = {{72, 200}, {400, 214}}, fill = {255, 230, 0, 110}}   // a highlight
 arrow := pdf.Shape{kind = .Arrow, points = {{50, 300}, {120, 260}}, stroke = {0, 0, 0, 255}, width = 2}

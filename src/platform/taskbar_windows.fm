@@ -6,10 +6,10 @@
 // window TaskbarButtonCreated; that message comes again after Explorer restarts, and the list is made again and given the
 // whole state. Every call runs on the window's thread, which joins COM for it.
 
-#import "formula:math"
-#import "formula:sync"
-win :: #import "formula:windows"
-#import "formula:os"
+#import "std:math"
+#import "std:sync"
+win :: #import "std:sys/windows"
+#import "std:os"
 
 // The process's: the TaskbarButtonCreated message (the same number for every caller: atomic).
 @(private) taskbar_button_msg: u32

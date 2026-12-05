@@ -1,8 +1,8 @@
 #module platform
 
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Overlay windows: a window above all others, over one whole output, transparent where the program draws nothing. It
 // does not move the other windows, is in no task bar, and does not take the keyboard until it is clicked. A screen

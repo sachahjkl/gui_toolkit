@@ -4,15 +4,15 @@
 // in-place rename, edge autoscroll, bottom empty strip, right margin, and single-select tables all behave as specified.
 #module data_views_test
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") BL_WIN :: [2]int{620, 400}
 @(private = "file") BL_TABLE_W :: f32(560)

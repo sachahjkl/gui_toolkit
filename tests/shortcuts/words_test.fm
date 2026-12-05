@@ -1,8 +1,8 @@
 #module shortcuts_test
 
-#import "formula:testing"
+#import "std:testing"
 shortcuts :: #import "trame:shortcuts"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 // What a settings page says under a shortcut, for each state the system can give.
 @(test)

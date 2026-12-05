@@ -1,6 +1,6 @@
 # store: small files of keys and values
 
-`import store "trame:store"` (the package is `tk_store`). Pure Odin (`core:` and the toolkit's `fsx`), any target.
+`#import "trame:store"`. Pure Formula (`std:` and the toolkit's `fsx`), any target.
 
 A program remembers small things outside its preferences: the last session, the server chosen, what a list ranks first, a
 zoom per item. Each is a file of lines. `store` reads such a file once, keeps it in memory, and writes it later on a thread
@@ -10,7 +10,7 @@ Preferences with a type, bounds and a settings page are `config`'s ([config.md](
 
 ## A store
 
-```odin
+```formula
 s: store.Store
 store.open(&s, path, '=')                  // reads the file; its worker starts
 value, ok := store.get(&s, "server")       // a copy (temporary allocator by default)
@@ -69,7 +69,7 @@ A `Kept` holds a number per id over a store the program opens (a session's zoom,
 document). A value at its rest is not kept: forgotten, it follows the rest when the rest changes (a preference the
 person sets later). The numbers are read once, at `kept_load`, so a frame that shows them reads no text.
 
-```odin
+```formula
 k: store.Kept
 store.kept_load(&k, &app.stores.zooms, least = 0.5, most = 3)   // (each clamped; 0 and 0: no clamp)
 zoom := store.kept_of(&k, session_id, rest = prefs_zoom)
@@ -83,7 +83,7 @@ store.kept_destroy(&k)                                       // (the store is th
 A file that is no list of lines (JSON, several lines per entry) has the same worker through a `Writer`. The program hands
 it the whole content.
 
-```odin
+```formula
 w: store.Writer
 store.writer_open(&w, path)                // nothing is read; wait_ms 0: written at once, on the worker
 store.writer_put(&w, data)                 // copied; the last content put is the one written
@@ -97,7 +97,7 @@ A content that must not replace what the file holds, while the program never rea
 came), goes with `writer_put_merged`. The worker reads the file just before it writes, off the interface's thread, and
 writes what `merge` makes of both. The `user` pointer lives until that write. A `writer_put` after it replaces both.
 
-```odin
+```formula
 merge :: proc(user: rawptr, disk: []byte, data: []byte, b: ^strings.Builder) { ... }   // disk: empty when no file
 store.writer_put_merged(&w, data, merge, &state)
 store.writer_close(&w)                     // waits for that write

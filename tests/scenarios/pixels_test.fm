@@ -2,17 +2,17 @@
 
 // What is drawn, by its pixels: boxes, borders, rounded corners, clips, order, text, hover and press, the theme, a palette's fade; fonts; partial redraw.
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 #import "base:target"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{320, 200}
 @(private = "file") RED :: session.Color{255, 0, 0, 255}

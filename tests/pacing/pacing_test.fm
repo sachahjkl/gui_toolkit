@@ -5,11 +5,11 @@
 //   odin test tests/pacing -collection:trame=src -vet
 #module pacing_test
 
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:platform"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 MS :: 1_000_000
 

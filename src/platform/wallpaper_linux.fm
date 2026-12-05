@@ -5,11 +5,11 @@
 // request's Response signal (0: set, 1: the person said no, 2: ended). On a connection of its own on the calling thread,
 // as the print portal's: the portal may show the picture and wait for the person.
 
-#import "formula:strings"
-#import "formula:linux"
+#import "std:strings"
+#import "std:sys/linux"
 #import "../dbus"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file") WALLPAPER_IFACE :: "org.freedesktop.portal.Wallpaper"
 @(private = "file") WALLPAPER_CALL_MS :: 8000   // the request's own answer, not the time the person takes

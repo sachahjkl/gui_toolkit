@@ -1,7 +1,7 @@
-#module tk_config
+#module config
 
-#import "formula:testing"
-#import "formula:collections"
+#import "std:testing"
+#import "std:collections"
 
 @(private = "file")
 SNAP_DEFS := [4]Def{

@@ -1,15 +1,15 @@
 #+build linux
-#module tk_toolbox
+#module toolbox
 
 // Programs that run beside a tool and are stopped with all they started: a compositor for tests, a server. A wrapper
 // (NixOS's sway is dbus-run-session, which starts sway and a session bus beside it) leaves the real program running when
 // the signal goes to the wrapper alone; a signal to the process group reaches them all.
 
-#import "formula:os"
-#import "formula:posix"
-time :: #import "formula:temporal"
+#import "std:os"
+#import "std:sys/posix"
+time :: #import "std:temporal"
 tk_process :: #import "../process"
-#import "formula:collections"
+#import "std:collections"
 #import "base:target"
 
 // What stop_group gives a group to end on SIGTERM, before SIGKILL.

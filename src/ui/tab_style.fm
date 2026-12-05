@@ -1,6 +1,6 @@
 #module ui
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 
 // How a row of tabs belongs to the surface it frames (src/md/features/tab-styles.md). Each strip has its style: the

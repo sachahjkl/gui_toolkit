@@ -1,9 +1,9 @@
 #module fsx
 
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 base :: #import "../base"
-#import "formula:os"
-#import "formula:threads"
+#import "std:os"
+#import "std:threads"
 
 // An exclusive lock on a file, between the processes of the person: one holds it, the others wait or give up. The
 // system lets go when the process ends, crashed or not, so a lock is never left behind. The file stays: removing it

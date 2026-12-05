@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // The vendor's facts, said once (src/md/features/vendor-facts.md): every program of Froment Software sells under this
 // imprint and publishes its site under this author, so a change of address or of VAT status is one edit here.

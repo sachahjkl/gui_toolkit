@@ -10,16 +10,16 @@
 //   test      a test's own
 #module globals_test
 
-fmt :: #import "formula:format"
-mem :: #import "formula:memory"
-vmem :: #import "formula:os"
-#import "formula:lexer"
-#import "formula:parser"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:collections"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+vmem :: #import "std:os"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
+#import "std:collections"
 
 GLOBALS_WRITE :: #config(GLOBALS_WRITE, false)
 // The packages whose globals are listed, under the repository's src (tools/globals_allowed.txt names them from there).

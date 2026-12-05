@@ -11,12 +11,12 @@
 //
 // The MIME targets are the same atoms as the clipboard (text/html, image/png, text/uri-list, UTF8_STRING).
 
-#import "formula:strings"
-time :: #import "formula:temporal"
-#import "formula:posix"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:sys/posix"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private) XDND_VERSION :: 5
 @(private = "file") XDND_VERSION_SHIFT :: 24      // in the second word of XdndEnter

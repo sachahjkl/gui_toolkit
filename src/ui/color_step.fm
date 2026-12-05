@@ -1,12 +1,12 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // A colour's text stepped from the keyboard (src/md/features/color-picker.md, "Stepping in the text"): Up / Down on a
 // component of "rgb(232 116 59)", "#e8743b", "hsl(20 79% 57%)" or "oklch(0.68 0.16 45)" step that component by its unit,

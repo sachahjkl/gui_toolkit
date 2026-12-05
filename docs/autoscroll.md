@@ -21,7 +21,7 @@ on a box inside it, starts no autoscroll, and `signal(b).middle_clicked` is true
 elsewhere (on text, on the background, on a clickable box without the flag) starts autoscroll. The design:
 [src/md/features/middle-press.md](../src/md/features/middle-press.md).
 
-```odin
+```formula
 link := ui.build_box({.Clickable, .Middle_Click}, "###link")
 if ui.signal(link).middle_clicked { open_in_new_tab(url) }
 ```
@@ -33,14 +33,14 @@ builds. A `rich_paragraph` with links sets it: a middle
 press on a link is the link's (`Rich_Result.link_middle_clicked` at the release), a middle press on its plain text starts
 autoscroll.
 
-```odin
+```formula
 row := ui.build_box({.Clickable}, "###row")
 row.middle_at = proc(b: ^ui.Box, p: ui.Vec2) -> bool { return p.x > b.rect.max.x - 40 }   // (its right end only)
 ```
 
 A program whose middle button does something else everywhere in a scroll region turns autoscroll off once after `init`:
 
-```odin
+```formula
 ui.set_autoscroll_enabled(&s, false)
 // optional: tune the curve
 ui.set_autoscroll_settings(&s, ui.Autoscroll_Settings{
@@ -89,7 +89,7 @@ Because it is a *speed*, the caller integrates it against its own frame `dt`, so
 
 ## Using the core directly (an application's own view)
 
-```odin
+```formula
 auto: ui.Autoscroll
 cfg := ui.DEFAULT_AUTOSCROLL
 
@@ -126,7 +126,7 @@ The toolkit's selecting drags already do it: the selection of `.Selectable` text
 selecting drag with one call in each build while the drag is held, then turns the pointer into its selection's moving
 end as usual. The mark lives one build: when the widget stops calling, the scroll stops.
 
-```odin
+```formula
 sig := ui.signal(b)
 if sig.dragging {
 	ui.drag_autoscroll(b.key)            // .Both by default; .Y or .X for one axis
@@ -137,7 +137,7 @@ if sig.dragging {
 A widget that scrolls itself (`.Scroll_Self`) moves its own offset with `ui.drag_autoscroll_own`. An axis its own
 offset cannot move that way goes to the views around it:
 
-```odin
+```formula
 // view: the text's rect in window coordinates; scroll: [2]f32 within 0 .. limit
 if sig.dragging && !sig.pointer_pressed {
 	ui.drag_autoscroll_own(b.key, view, &my.scroll, limit)

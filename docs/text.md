@@ -18,7 +18,7 @@ library ([font-backend.md](font-backend.md)). This page describes the DirectWrit
 | `load_memory(s, data, owned, index, simulations, family, weight, style)` | A face from memory (web fonts: the decoded sfnt). The bytes go through a custom `IDWriteFontFileLoader` whose keys are never reused. `load_from_memory` / `load_embedded`: shortcuts. |
 | `with_simulations(s, face, bold, oblique)` | The same face with synthetic bold / slant (CSS `font-synthesis`). |
 | `styled_face(s, id, bold, italic)` | Bold and / or italic of `id`: the system family's own face, a variable face's `wght=700` instance (such as Paper Mono), else simulated. Preserves feature cascades and caches the result by key. |
-| `face_features(s, id, allocator)`, `face_features_free(list, allocator)` | Lists every user-toggleable OpenType feature (`Feature_Info{tag, name, tooltip, sample, group, default_on}`, grouped by `Feature_Group`) from the primary face's GSUB, GPOS and `name` tables in pure Odin, omitting internal shaping tags. |
+| `face_features(s, id, allocator)`, `face_features_free(list, allocator)` | Lists every user-toggleable OpenType feature (`Feature_Info{tag, name, tooltip, sample, group, default_on}`, grouped by `Feature_Group`) from the primary face's GSUB, GPOS and `name` tables in pure Formula, omitting internal shaping tags. |
 | `with_features(s, id, features)`, `features_base(s, id)` | Applies OpenType `features` to a face or cascade and returns a cached cascade `Font_Id` (empty `features` returns the base face). `features_base` unwraps a single-face feature cascade back to its plain face. |
 | `features_parse(spec, allocator)`, `features_format(list, allocator)`, `feature_on(list, tag, default_on)` | Parses (`"cv01, zero=1, -ss01, +ss02"`) and formats (`"cv01,zero,-ss01"`) compact OpenType feature preference strings, and queries whether a tag is enabled. |
 | `default_features(s, id)`, `PAPER_MONO_DEFAULT_FEATURES`, `PAPER_MONO_GRID_FEATURES` | Returns `PAPER_MONO_DEFAULT_FEATURES` (all Paper Mono features on except `ss01` coding ligatures) for Paper Mono and `nil` for other families. `PAPER_MONO_GRID_FEATURES` also disables duospace (`ss02`) and narrow space (`ss03`) for fixed-cell grids. |
@@ -60,7 +60,7 @@ visual extent `[x0, x1)` (spacing included), `rtl`. Carets and hit testing:
   where the stretch between the two carets would cover letters that are not selected. `ui.line_edit` and `ui.text_edit` draw
   one rectangle per stretch.
 
-**Grapheme clusters** (`src/font/grapheme.fm`, UAX #29 on `core:unicode/utf8`'s segmentation): what a reader calls one
+**Grapheme clusters** (`src/font/grapheme.fm`, UAX #29 on `std:unicode/utf8`'s segmentation): what a reader calls one
 character, e.g. an emoji family (5 code points), a flag (2), a letter and its combining marks, a Hangul syllable, an Indic
 conjunct. `grapheme_next(s, i)` and `grapheme_prev(s, i)` give the boundary after / before any byte index (also one inside a
 code point or a cluster), `is_grapheme_boundary`, `grapheme_count`. The arrows, Backspace and Delete of `ui.line_edit` and
@@ -76,7 +76,7 @@ call (a cut `.Draw_Text` box does it, and its ellipsis shows the whole text). A 
 whatever its width (more text follows) is cut with it already there: `ui.elide(f, size, fmt.tprintf("%s%s", line,
 ui.ELLIPSIS), width)`.
 
-```odin
+```formula
 st := ui.top_style()
 name := ui.elide(st.font, st.font_size, file_name, room, .Middle)
 ```
@@ -279,7 +279,7 @@ The path, from the font to the screen:
    color. `slug.bento` uses `rect.bento`'s helpers (written once); Shokado compiles it to the SPIR-V Vulkan loads and the DXIL Direct3D 12 loads.
 
 `-define:FONT_TEXT_RENDERER=slug` makes Slug the default of a build (the pixel tests of the other packages run with
-it: all pass except the ones that count atlas pages or compare 8-bit atlas coverage). `odin run tools/textcompare --
+it: all pass except the ones that count atlas pages or compare 8-bit atlas coverage). Build `tools/textcompare` and run `./build/textcompare
 -sweep` measures a page zoom animation (every frame at a new scale: the atlas rasterizes again, Slug does not).
 
 Positions: the pen is not rounded across; the baseline is put on a whole pixel (of the screen when the transform is a
@@ -354,10 +354,10 @@ the glyph at the requested pixel size on the CPU:
   given to Direct2D either. The GSUB reader (`gsub_ligate`) is bounded too: one budget of steps, shared feature tables
   read once, at most 256 lookups; over it, the sequence is shaped the usual way.
 - Against Direct2D on the color-fonts test glyphs the mean difference is 0.7 / 255; against Chrome / Edge on 115 emoji of
-  Noto Color Emoji (`tools/tk emoji_board`) it is 0.3 to 0.7 / 255 at 16 to 64 px and 100 % to 175 %.
+  Noto Color Emoji (`tools/trame emoji_board`) it is 0.3 to 0.7 / 255 at 16 to 64 px and 100 % to 175 %.
 
 **Built-in emoji** (`src/font/emoji.fm`): `set_emoji_source(s, path)` or `set_emoji_source(s, data = ...)` hands the package an
-emoji font (Wren ships Noto Color Emoji, `tools/tk fetch_emoji`). It loads on the first emoji that needs it. In shaping it
+emoji font (Wren ships Noto Color Emoji, `tools/trame fetch_emoji`). It loads on the first emoji that needs it. In shaping it
 takes the characters drawn as emoji by default (`Emoji_Presentation`, regional indicators), any emoji followed by U+FE0F or
 U+20E3 even when a face of the cascade has a text glyph, and it replaces the system's own color emoji font when a font
 stack names one; ZWJ sequences, modifiers, flags, keycaps and tag sequences stay in one face. U+FE0E asks for text, and

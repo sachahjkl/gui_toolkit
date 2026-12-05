@@ -5,14 +5,14 @@
 // one file beside its own (classeur's <session>.prefs) reads it; the command line's --pref over the file, the rest given
 // back, the problems of both.
 
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 FILES_DEFS := [2]config.Def{

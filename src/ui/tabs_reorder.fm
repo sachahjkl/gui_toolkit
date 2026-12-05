@@ -5,12 +5,12 @@
 // changes once, at the release (Tabs_Result.moved), because a tab's box is known by its index. The press, the
 // threshold, the slot among tabs of different widths and the edge scroll are reorder.odin's.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A row of tabs' reorder in one build.
 @(private)

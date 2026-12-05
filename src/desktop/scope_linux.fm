@@ -1,18 +1,18 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // The system scope on Linux (src/md/features/install-scope.md): the program in /opt/<vendor_key>/<name>, its entry,
 // icons and thumbnailer under /usr/local/share, its link in /usr/local/bin; root writes them through pkexec.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:linux"
-#import "formula:posix"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:sys/posix"
 i18n :: #import "../i18n"
 #import "../process"
-#import "formula:collections"
+#import "std:collections"
 
 // Where polkit's pkexec is, in the system's folders only (never looked for on the PATH: the user writes it).
 @(private = "file")

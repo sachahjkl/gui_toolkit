@@ -2,18 +2,18 @@
 // the content, a bottom panel. Drag a pane's handle to resize it. On the hover of a pane's top, its icons float it or
 // close it; a right click there docks it at another edge ("Place the bottom panel" opens the bottom panel's menu acts
 // as buttons). Tab to a handle and use the arrow keys; F6 goes through the areas.
-//   odin run tools/tk -- build panes
+//   odin run tools/trame -- build panes
 #module panes
 
-fmt :: #import "formula:format"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+time :: #import "std:temporal"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:render"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 App :: struct {
 	win:      ^platform.Window,

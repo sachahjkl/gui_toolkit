@@ -1,17 +1,14 @@
 # config: a typed preference registry (an about:config for any application)
 
-`import "trame:config"` (or the relative path of the submodule). Pure Odin (`core:`, `base:runtime` and the toolkit's `ascii` and `fsx`), any target.
+`#import "trame:config"` (or the relative path of the submodule). Pure Formula (`std:`, `base:runtime` and the toolkit's `ascii` and `fsx`), any target.
 Every tunable is a named, typed, documented preference, so an application never hides a setting behind a magic constant.
 
-The package is named `tk_config` (the directory is `config`): an application that keeps a thin `config` alias package of its
-own needs the two names to differ, because Odin package names are unique within a build. With no such alias,
-`import "trame:config"` binds it as `config` all the same.
 
 ## A preference
 
 A subsystem declares its preferences next to the code that uses them, as a table of `Def`:
 
-```odin
+```formula
 DEFS := [?]config.Def{
     {name = "net.max_connections", description = "Connections per host.", kind = .Int,
         default = {i = 6}, bounded = true, min = 1, max = 64},
@@ -77,7 +74,7 @@ is 4096). The file keeps the stored number, never the text shown.
 
 ## The registry
 
-```odin
+```formula
 p := config.prefs_make();  defer config.prefs_destroy(&p)
 config.register(&p, DEFS[:])                      // idempotent; a second kind for a name is a programming error
 
@@ -94,7 +91,7 @@ for the run; a policy value also **locks** the preference (`is_locked`: the user
 nothing). Setting a lower layer while a higher one owns the preference is refused with `.Locked`, but the user's own value is
 still kept for the profile file. `.Default` is no layer to set: it always answers `.Locked`, or `.Unknown`.
 
-```odin
+```formula
 err := config.set_from_string(&p, "net.max_connections", "12", .User)   // full validation; Set_Error
 config.set_int(&p, "net.max_connections", 12)                             // set_bool / set_float / set_string; .User by default
 rest, errors := config.apply_args(&p, os.args[1:])                        // --pref name=value (returns the rest)
@@ -104,7 +101,7 @@ config.reset(&p, "net.max_connections")                                   // bac
 
 ## Persistence (user changes only, atomically)
 
-```odin
+```formula
 text := config.export(&p, .Own)              // the user-set values only, as the file's text (on the loop: it reads the registry)
 written = p.user_version                     // the version this text has
 config.write_user_file(profile_path, text)   // atomic and flushed (fsx.write_atomic); any thread: it reads no registry state
@@ -120,7 +117,7 @@ user's layer and `user_version` moves, so the program saves it: an import of set
 
 A program writes its file off its loop with a `User_Writer`: a disk write there froze the window at each change.
 
-```odin
+```formula
 config.user_writer_start(&writer, &p, profile_path)   // after the file was read: it has what p holds
 config.user_writer_save(&writer, &p)                  // once per round of the loop: serializes when user_version moved,
                                                       // the writer's thread writes; a newer text replaces one not written
@@ -140,7 +137,7 @@ tries again.
 
 ## Observers (apply without a restart)
 
-```odin
+```formula
 id := config.watch(&p, "net.", proc(user: rawptr, name: string, p: ^config.Prefs) { /* reload */ }, user)
 config.unwatch(&p, id)
 ```
@@ -149,7 +146,7 @@ config.unwatch(&p, id)
 
 To keep a typed settings struct in step with a prefix without tracking observer ids manually, use `bind`:
 
-```odin
+```formula
 config.bind(&p, "net.", &app.net_cfg, net_settings_from_prefs,
     defs = NET_DEFS[:], on_change = on_net_change, user = app)
 ```
@@ -166,7 +163,7 @@ The name is the one source of where a preference goes. Its segments but the last
 no group. The program and the toolkit fill a table of the titles of the groups; a group with no title gets one made from
 its last segment.
 
-```odin
+```formula
 path := config.path_of("appearance.text.gamma")          // {"appearance", "appearance.text"} (slices of the name)
 config.title_register(&p, "appearance", "Appearance", order = -1)
 config.title_register(&p, "appearance.text", "Text and fonts")
@@ -183,7 +180,7 @@ inner := config.groups_of(&p, "appearance")              // the groups in "appea
 
 ## Titles, summary and search (for a settings UI)
 
-```odin
+```formula
 title := config.title_of(d)                    // "network.http.max_connections" -> "Max connections"
 summary, more := config.summary_of(d.description)
 if config.matches(&p, d, query) { ... }        // every word of the query in the name, title, description, tags or group titles
@@ -198,7 +195,7 @@ the name does not make them ("Read a QR code", "Start with the session"); empty,
 A settings dialog made of pages shows, while a query is typed, the matching preferences of every page under their page's
 title. `Search` says what shows; the dialog keeps its own layout and draws:
 
-```odin
+```formula
 config.search_begin(&s, field_text)               // "": no search
 for page in pages {
     config.search_page(&s, page.title)            // a title with every word of the query: the whole page shows
@@ -213,7 +210,7 @@ if config.searching(&s) && s.found == 0 { draw_nothing_matches() }
 
 ## Snapshots (reset to a known state)
 
-```odin
+```formula
 s := config.snapshot(&p)                         // every preference and the layer that decides it
 defer config.snapshot_destroy(s)
 changed := config.restore(&p, s)                 // put them all back (policy values untouched)
@@ -229,7 +226,7 @@ or a line that is no `name<TAB>value` does not survive it.
 
 ## Export
 
-```odin
+```formula
 own  := config.export(&p, .Own)                // our format: what the profile file holds; load_file reads it back
 own   = config.export(&p, .Own, all = true)    // every value of this run, in our format
 json := config.export(&p, .Json)               // {"appearance.theme": "dark"}
@@ -250,7 +247,7 @@ ini  := config.export(&p, .Ini)                // [appearance] theme=dark
 The formats:
 
 - JSON: one flat object sorted by name, as the `settings.json` of Zed or VS Code. A string has the escapes of RFC 8259
-  (`\"`, `\\`, the control characters). An int is an integer. A float always has a decimal point or an exponent, in the
+  (`"`, `\\`, the control characters). An int is an integer. A float always has a decimal point or an exponent, in the
   fewest digits that read back as the same value.
 - TOML: a table per group, a key per preference (its last segment); a name of one segment goes before the first table. A
   key that is no bare key is quoted. A name that is also a group's path (`browser.tabs` beside `browser.tabs.width`) cannot

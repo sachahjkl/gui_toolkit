@@ -3,19 +3,19 @@
 // install folders are the test's, never the person's.
 #module setup_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 desktop :: #import "trame:desktop"
 fsx :: #import "trame:fsx"
 platform :: #import "trame:platform"
 setup :: #import "trame:setup"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 fm_target :: #import "base:target"
-#import "formula:linux"
+#import "std:sys/linux"
 
 @(private = "file")
 Home :: struct {

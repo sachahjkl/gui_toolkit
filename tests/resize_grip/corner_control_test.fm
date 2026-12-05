@@ -3,10 +3,10 @@
 // The close cross in a view's dialog header: the same margin from the dialog's top and right edges, its corners concentric
 // with the dialog's, the header's controls (view_header_tools) clear of it and centered with it, the grips out of its way.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 an_inset_corner_is_concentric :: proc(t: ^testing.T) {

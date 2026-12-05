@@ -1,6 +1,6 @@
-#module tk_h264
+#module h264
 
-#import "formula:collections"
+#import "std:collections"
 
 // The bit writer of H.264 headers (ITU-T H.264, 7.2: u(n), ue(v), se(v)) and the headers this package writes: the SPS,
 // the PPS and the slice header of the one stream shape the encoders make (progressive frames, one slice a picture, I

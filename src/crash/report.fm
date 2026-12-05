@@ -1,4 +1,4 @@
-#module tk_crash
+#module crash
 
 // The report: one text file per crash, read by a person and by a program (report_parse). The first line names the format and its
 // version; a reader that meets a newer version reads the keys it knows and keeps the others in Report.extra.
@@ -38,11 +38,11 @@
 // was written (the crash handler writes the addresses first: naming them may take locks the crash left held). [end] is the last
 // line: a report without it was cut short.
 
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 FORMAT_VERSION :: 1
 FORMAT_MAGIC :: "gt-crash-report"

@@ -2,19 +2,19 @@
 //   odin test tests/fsx -collection:trame=src -vet
 #module fsx_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 base :: #import "trame:base"
 #import "trame:fsx"
-#import "formula:memory"
+#import "std:memory"
 #import "base:target"
-#import "formula:strings"
+#import "std:strings"
 #import "base:intrinsics"
-#import "formula:linux"
+#import "std:sys/linux"
 
 // The smaller file of two (read_all_never_gives_a_part).
 SIZE_SHORT :: 4096

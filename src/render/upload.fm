@@ -12,8 +12,8 @@
 // The texture must not be drawn before upload_step says done: its rows past u.row are undefined (Direct3D) or zero
 // (Vulkan). `pixels` stay the caller's, unchanged, until then.
 
-time :: #import "formula:temporal"
-#import "formula:os"
+time :: #import "std:temporal"
+#import "std:os"
 
 // What a frame spends on uploads when the caller says nothing: well under a 120 Hz frame's 8 ms.
 UPLOAD_BUDGET_DEFAULT :: 2 * time.Millisecond

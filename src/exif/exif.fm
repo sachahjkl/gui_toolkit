@@ -5,10 +5,10 @@
 // crafted file reads as none (docs/exif.md, src/md/features/exif.md).
 #module exif
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:memory"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:memory"
+#import "std:os"
 
 // What a program shows of a picture's metadata. A field the file does not have is its zero value.
 Info :: struct {

@@ -1,12 +1,12 @@
 #+build windows
 #module platform
 
-#import "formula:sync"
-utf16 :: #import "formula:unicode"
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:sync"
+utf16 :: #import "std:text/unicode"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The icons of the notification area on Windows: Shell_NotifyIconW, version 4 (NOTIFYICON_VERSION_4: the anchor
 // position in wParam, NIN_SELECT / NIN_KEYSELECT, WM_CONTEXTMENU, the notification events). The window given to

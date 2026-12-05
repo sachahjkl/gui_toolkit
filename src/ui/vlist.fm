@@ -1,10 +1,10 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:collections"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:collections"
+#import "std:os"
 
 // A virtualized keyboard list: only the rows in view (and a margin around it) are built, whatever the row count.
 //

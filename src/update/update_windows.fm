@@ -1,9 +1,9 @@
 #+build windows
-#module tk_update
+#module update
 
-fmt :: #import "formula:format"
-#import "formula:os"
-win :: #import "formula:windows"
+fmt :: #import "std:format"
+#import "std:os"
+win :: #import "std:sys/windows"
 #import "base:target"
 
 // The platform of this program ("": none that updates itself).

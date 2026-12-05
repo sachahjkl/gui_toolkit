@@ -1,14 +1,14 @@
 #module ui
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:strings"
-#import "formula:utf8"
+#import "std:math"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../draw"
 #import "../font"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Rich text: a paragraph of runs, each with its own face, size, colour, background, decorations, or a link. Lines break
 // at the font backend's line break opportunities computed on the whole text (UAX #14 across runs: a word that changes

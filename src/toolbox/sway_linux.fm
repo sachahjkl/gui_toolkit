@@ -1,18 +1,18 @@
 #+build linux
-#module tk_toolbox
+#module toolbox
 
 // The sway session of sway.odin, on Linux.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
 base :: #import "../base"
 tk_process :: #import "../process"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
-#import "formula:threads"
+#import "std:threads"
 
 // Starts sway in `dir` (made anew) and waits, at most `o.wait`, until it answers on its socket. why: "" when it runs;
 // else what failed (sway_stop still cleans up).

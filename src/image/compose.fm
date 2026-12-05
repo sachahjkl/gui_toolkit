@@ -1,4 +1,4 @@
-#module tk_image
+#module image
 
 // `src` drawn over `dst` in place, its top-left corner at (x, y), its alpha times `opacity` (0 to 1): the usual "over" of
 // straight colours. The part outside `dst` is left out.

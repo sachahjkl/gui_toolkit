@@ -1,12 +1,12 @@
-#module tk_desktop
+#module desktop
 
 // The Task_Manager part's rules that hold on every system (src/md/features/default-task-manager.md): what the key of
 // taskmgr.exe in Image File Execution Options holds after On and after Off. task_manager_windows.odin reads the key,
 // applies these rules and writes the difference; the tests check the rules here, on every system.
 
-#import "formula:strings"
+#import "std:strings"
 #import "../ascii"
-#import "formula:os"
+#import "std:os"
 
 // A string value of the registry as it is stored: its text and whether it is REG_EXPAND_SZ.
 Registry_String :: struct {

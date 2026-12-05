@@ -1,6 +1,6 @@
 #module capture
 
-#import "formula:math"
+#import "std:math"
 
 // Where the pointer is: `at` logical, on the desktop, and the id of the output it is on. ok is false when the system
 // does not say: a Wayland compositor without ext_image_copy_capture's cursor sessions, or one that has said nothing yet

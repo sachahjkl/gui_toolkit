@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // The pictures of a built site, made light. A screenshot published as a PNG is many times larger than the same picture in WebP,
 // and a page often shows it narrower than it is. build_images makes the pictures of a folder of the built site WebP at their own
@@ -7,12 +7,12 @@
 // the one its layout needs, which the page says with `sizes` (its own: only the page knows how wide it shows a picture). Run on
 // the built site, after its pages are made.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
 toolbox :: #import "../toolbox"
-#import "formula:collections"
+#import "std:collections"
 
 Images_Options :: struct {
 	dir:     string,     // the folder of the pictures, under the site ("img")

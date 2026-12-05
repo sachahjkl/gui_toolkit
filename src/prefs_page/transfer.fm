@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // Export and Import, at the foot of the sidebar. Export writes the user's settings (what differs from the defaults) in
 // the format of the file's extension: JSON (as the settings.json of Zed or VS Code), TOML, INI, or this program's own
@@ -10,17 +10,17 @@
 // (config.load_text), each change told to Page_Options.changed as a change of the page.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 #import "../ascii"
 config :: #import "../config"
 i18n :: #import "../i18n"
 #import "../fsx"
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The extension of each format (config.Export_Format: the order of the dialog's types).
 @(private = "file", rodata) EXPORT_EXTS := [config.Export_Format]string{.Json = "json", .Toml = "toml", .Ini = "ini", .Own = "txt"}

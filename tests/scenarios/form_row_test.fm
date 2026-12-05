@@ -4,13 +4,13 @@
 // beside them is, so every field starts at one x with no void after the labels, and a label sits on its field's first
 // line (src/md/features/form-row.md).
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:memory"
+fmt :: #import "std:format"
 
 @(private = "file") FORM_WIDTH :: 600
 @(private = "file") NARROW_FORM :: 360   // (its column's cap, 40 %, is narrower than LONG_LABEL)

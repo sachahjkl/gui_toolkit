@@ -1,7 +1,7 @@
 #+build windows
 #module platform
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 // Puts a window on the monitor the user works on when it is on another: the one under the pointer (.Pointer), or the one
 // of the window in front (.Focus; the pointer's when there is none), at the same place of that monitor's work area

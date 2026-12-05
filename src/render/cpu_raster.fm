@@ -1,10 +1,10 @@
 #module render
 
-#import "formula:math"
-#import "formula:os"
-thread :: #import "formula:threads"
+#import "std:math"
+#import "std:os"
+thread :: #import "std:threads"
 turn :: #import "../turn"
-#import "formula:collections"
+#import "std:collections"
 
 // The CPU rasteriser of the CPU stage (cpu_stage.odin, src/md/infrastructure/cpu-first-frames.md): a frame's instances
 // drawn as frame.bento's ps_main, ps_slug and ps_slug_dual draw them, pixel for pixel, with the same formulas.

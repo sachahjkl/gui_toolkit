@@ -6,14 +6,14 @@
 // (<top>/.Trash-<uid>). Beside it, info/<name>.trashinfo says where it was and when it went, so that the desktop's trash
 // can put it back too. The file is renamed, never copied: a trash is always on the file's volume.
 
-libc :: #import "formula:posix"
-fmt :: #import "formula:format"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:linux"
-#import "formula:posix"
+libc :: #import "std:sys/posix"
+fmt :: #import "std:format"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:sys/posix"
 base :: #import "../base"
-#import "formula:os"
+#import "std:os"
 
 // Moves `path` to the system's trash. `in_trash`: where it is now (put_back's argument), in `allocator`. It asks the
 // disk: call it from a task.

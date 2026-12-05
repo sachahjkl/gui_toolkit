@@ -1,7 +1,7 @@
 #module flate
 
-#import "formula:testing"
-fmt :: #import "formula:format"
+#import "std:testing"
+fmt :: #import "std:format"
 
 // Bytes compared: 3 registers and a few more, so that the last ones take the path of single bytes.
 @(private = "file") SAME_BYTES :: 3 * 16 + 5

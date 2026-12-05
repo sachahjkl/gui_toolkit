@@ -11,15 +11,15 @@
 //		ui.wheel_number("###m", &m, 0, 59, format = "%02d", o = {wrap = true, unit = "min"})
 //	}
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:strings"
+#import "std:strings"
 #import "../ascii"
 #import "../draw"
 #import "../font"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The height of a drum in rows, and of a row in ems.
 WHEEL_ROWS :: 5

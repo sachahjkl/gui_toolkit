@@ -23,16 +23,16 @@
 //   ui.palette_commands(&palette, COMMANDS[:], disabled[:], {version = v})   at each build: compares v only
 //   if c, ok := ui.palette_chosen(&palette); ok { if i, is := ui.palette_chosen_command(&palette, c); is { run(Cmd(i)) } }
 
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:strings"
 config :: #import "../config"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // What a match of a tag (a word the label does not say) loses against one of the label's, less than one of the group's.
 @(private = "file") PALETTE_TAG_MATCH_PENALTY :: 50

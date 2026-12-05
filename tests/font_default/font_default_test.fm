@@ -3,7 +3,7 @@
 //   odin test tests/font_default -collection:trame=src -vet
 #module font_default_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:font"
 #import "base:target"
 

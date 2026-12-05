@@ -5,11 +5,11 @@
 // shares mounted are the network's drives (Z:, its \\host\share). WebDAV over HTTPS is \\host@SSL\DavWWWRoot\b. sftp, ftp and nfs are Unsupported: Windows does not reach
 // them by a path.
 
-#import "formula:strings"
+#import "std:strings"
 ascii :: #import "../ascii"
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:os"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:os"
 
 kernel32 :: #foreign "system:Kernel32.lib"
 mpr :: #foreign "system:Mpr.lib"

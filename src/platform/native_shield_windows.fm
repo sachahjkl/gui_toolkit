@@ -12,10 +12,10 @@
 // cursor updates forward directly into the owner Window.
 
 #import "base:runtime"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:os"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:os"
 
 shield_user32 :: #foreign "system:User32.lib"
 shield_gdi32 :: #foreign "system:Gdi32.lib"

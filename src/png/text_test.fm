@@ -1,8 +1,8 @@
-#module tk_png
+#module png
 
-#import "formula:testing"
-#import "formula:memory"
-#import "formula:os"
+#import "std:testing"
+#import "std:memory"
+#import "std:os"
 
 // Keywords and texts put after IHDR read back in order, the pixels untouched; a keyword given again replaces the old
 // chunk; a file cut short or a keyword the format refuses gives nothing.

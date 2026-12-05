@@ -1,33 +1,33 @@
 # ink: pen strokes as ink
 
-`import tk_ink "trame:ink"` (or the relative path of the submodule). Pure Odin, any target: geometry only, no drawing. It
+`#import "trame:ink"` (or the relative path of the submodule). Pure Formula, any target: geometry only, no drawing. It
 turns the pointer's samples of one stroke into ink whose width follows the speed (or a stylus's pressure), the nib and
 the tapers, as a signature written with a pen. The design is in [src/md/features/ink.md](../src/md/features/ink.md).
 
-```odin
-samples: [dynamic]tk_ink.Sample          // one per build while the button is down
-append(&samples, tk_ink.Sample{at = pointer, time = now_ms, pressure = ui.pointer_pressure(), tilt = ui.pointer_device().tilt})   // 0: a mouse's
+```formula
+samples: [dynamic]ink.Sample          // one per build while the button is down
+append(&samples, ink.Sample{at = pointer, time = now_ms, pressure = ui.pointer_pressure(), tilt = ui.pointer_device().tilt})   // 0: a mouse's
 
-pen := tk_ink.scaled(tk_ink.PEN_FOUNTAIN, zoom)
-o := tk_ink.outline(samples[:], pen)      // context.allocator
-defer tk_ink.outline_destroy(&o)
+pen := ink.scaled(ink.PEN_FOUNTAIN, zoom)
+o := ink.outline(samples[:], pen)      // context.allocator
+defer ink.outline_destroy(&o)
 
-tris := tk_ink.triangles(o)               // for draw.triangle
+tris := ink.triangles(o)               // for draw.triangle
 defer delete(tris)
 for t in tris { draw.triangle(dc, t[0], t[1], t[2], ink_colour) }
 
-poly := tk_ink.polygon(o)                 // for a path filled with the non-zero rule (a PDF page, paint)
+poly := ink.polygon(o)                 // for a path filled with the non-zero rule (a PDF page, paint)
 defer delete(poly)
 ```
 
 The pen's ink (`pen.ink`: translucency, a slow hand's darker turns, pools, a ballpoint's skips, the paper's grain) is
 laid by `lay` and drawn as a few fills:
 
-```odin
-laid := tk_ink.lay(samples[:], pen, stroke_seed)   // the same seed lays the same ink at every render
-defer tk_ink.laid_destroy(&laid)
-ls := tk_ink.levels(laid, 6)
-defer tk_ink.levels_destroy(ls)
+```formula
+laid := ink.lay(samples[:], pen, stroke_seed)   // the same seed lays the same ink at every render
+defer ink.laid_destroy(&laid)
+ls := ink.levels(laid, 6)
+defer ink.levels_destroy(ls)
 for l in ls {
 	// One path per level, its contours filled together with the non-zero rule, the ink's colour at l.alpha.
 	path := draw.path_make(allocator = context.temp_allocator)

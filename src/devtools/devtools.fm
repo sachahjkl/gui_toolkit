@@ -1,7 +1,7 @@
 // A Chrome DevTools Protocol endpoint for a toolkit window: tools drive the interface as they would a browser page,
 // with the standard protocol, no mouse or keyboard of the machine involved (docs/devtools.md).
 //
-//   srv := devtools.start_from_env(win, "My app")   // TOOLKIT_DEVTOOLS=9222 in the environment, else nil (nothing)
+//   srv := devtools.start_from_env(win, "My app")   // TRAME_DEVTOOLS=9222 in the environment, else nil (nothing)
 //   defer devtools.stop(srv)
 //   each frame, before poll_events and begin_build:
 //   devtools.service(srv, &ui_state, &renderer)
@@ -14,37 +14,37 @@
 #module devtools
 
 #import "base:runtime"
-base64 :: #import "formula:encoding"
-#import "formula:crypto"
-hex :: #import "formula:encoding"
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:hash"
-#import "formula:math"
-#import "formula:net"
-#import "formula:slice"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
-#import "formula:utf8"
+base64 :: #import "std:encoding/base"
+#import "std:crypto"
+hex :: #import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:hash"
+#import "std:math"
+net :: #import "std:net/address"
+#import "std:slice"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:text/utf8"
 tk_json :: #import "../json"
 #import "../platform"
 base :: #import "../base"
 png :: #import "../png"
 #import "../render"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:socket"
+#import "std:collections"
+#import "std:memory"
+#import "std:net/socket"
 
 VERSION :: ui.VERSION
 
 // Whether start_from_env, service and stop do anything: a release build of a program that does not ask for the endpoint
-// (-define:TOOLKIT_DEVTOOLS=true) links none of the server (350 KB, Linux, -o:speed). Debug builds and tests have it.
-TOOLKIT_DEVTOOLS :: #config(TOOLKIT_DEVTOOLS, #config(DEBUG, false) || #config(TEST, false))
+// (-define:TRAME_DEVTOOLS=true) links none of the server (350 KB, Linux, -o:speed). Debug builds and tests have it.
+TRAME_DEVTOOLS :: #config(TRAME_DEVTOOLS, #config(DEBUG, false) || #config(TEST, false))
 
 // The protocol's error codes (JSON-RPC's).
 @(private)
@@ -54,7 +54,7 @@ CDP_ERROR_METHOD_NOT_FOUND :: -32601
 @(private)
 CDP_ERROR_INVALID_PARAMS :: -32602
 
-// TOOLKIT_DEVTOOLS holds something other than a port: the port Chrome's own debugging uses by default.
+// TRAME_DEVTOOLS holds something other than a port: the port Chrome's own debugging uses by default.
 @(private)
 DEFAULT_PORT :: 9222
 @(private)
@@ -155,13 +155,13 @@ start :: proc(win: ^platform.Window, port: int, title: string = "") -> ^Server {
 	return srv
 }
 
-// TOOLKIT_DEVTOOLS=<port> in the environment: start on it; else nil (service and stop do nothing with nil). Always nil in a
-// build without the endpoint (the define TOOLKIT_DEVTOOLS false: a release build's default).
+// TRAME_DEVTOOLS=<port> in the environment: start on it; else nil (service and stop do nothing with nil). Always nil in a
+// build without the endpoint (the define TRAME_DEVTOOLS false: a release build's default).
 start_from_env :: proc(win: ^platform.Window, title: string = "") -> ^Server {
-	// (the port takes commands from any program of the user, and TOOLKIT_DEVTOOLS is the user's to set: never in a
+	// (the port takes commands from any program of the user, and TRAME_DEVTOOLS is the user's to set: never in a
 	// process with an administrator's rights; base.restricted)
 	if base.restricted() { return nil }
-	#if TOOLKIT_DEVTOOLS {
+	#if TRAME_DEVTOOLS {
 		port := env_port()
 		return port > 0 ? start(win, port, title) : nil
 	} else {
@@ -169,10 +169,10 @@ start_from_env :: proc(win: ^platform.Window, title: string = "") -> ^Server {
 	}
 }
 
-// The port TOOLKIT_DEVTOOLS names in the environment (DEFAULT_PORT for another value), 0 when it is not set.
+// The port TRAME_DEVTOOLS names in the environment (DEFAULT_PORT for another value), 0 when it is not set.
 @(private)
 env_port :: proc() -> int {
-	v := os.get_env(context.temp_allocator, "TOOLKIT_DEVTOOLS")
+	v := os.get_env(context.temp_allocator, "TRAME_DEVTOOLS")
 	if v == "" { return 0 }
 	port, ok := strconv.parse_int(v)
 	return ok && port > 0 && port <= MAX_PORT ? port : DEFAULT_PORT
@@ -181,7 +181,7 @@ env_port :: proc() -> int {
 // `s`: for a program that goes on after this, the ui it served: the edits of DOM and CSS, the highlight and the accessibility
 // tree asked of it end too. nil, the usual end of a program, leaves it alone, and it may be gone by now.
 stop :: proc(srv: ^Server, s: ^ui.State = nil) {
-	#if TOOLKIT_DEVTOOLS {
+	#if TRAME_DEVTOOLS {
 		if srv == nil { return }
 		sync.atomic_store(&srv.stopping, true)
 		if srv.accepter != nil {   // (start_local has neither)
@@ -235,7 +235,7 @@ stop :: proc(srv: ^Server, s: ^ui.State = nil) {
 // Each frame, before poll_events and begin_build (the tree read is the last build's, its memory still alive): the
 // commands that came in are carried out, input injected into the window's queue for this frame.
 service :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer) {
-	#if TOOLKIT_DEVTOOLS {
+	#if TRAME_DEVTOOLS {
 		if srv == nil { return }
 		ended := sync.atomic_exchange(&srv.ended, false)   // (before anything looks at the connections: one that ends after this is seen next time)
 		// (first: the time between frames is the program's rhythm, and a frame that reads a capture back is not late for it)

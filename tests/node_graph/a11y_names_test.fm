@@ -3,14 +3,14 @@
 // A program that frees its model in the same build as its graph (a node removed in answer to the graph's events): the
 // accessibility tree, made at the end of the build, still names each node with what it was given.
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file") FREED_SIZE :: [2]int{700, 420}
 

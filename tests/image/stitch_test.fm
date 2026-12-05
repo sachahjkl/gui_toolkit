@@ -6,12 +6,12 @@
 // repeats the largest overlap (the smallest move) is taken. The stitched pictures are made in context.allocator, so the
 // test runner's tracker checks that the stitcher frees what it does not give.
 
-#import "formula:slice"
-#import "formula:testing"
+#import "std:slice"
+#import "std:testing"
 image :: #import "trame:image"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 W :: 8

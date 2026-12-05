@@ -5,13 +5,13 @@
 // calls nothing per frame. Its answer comes once, to the program's procedure: the flattened picture, or nothing.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 lucide :: #import "../lucide"
 marks :: #import "../marks"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The dialog's least size, in ems.
 MARK_DIALOG_MIN_WIDTH_EM :: 36

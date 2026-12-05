@@ -1,7 +1,7 @@
 #module gt_base
 
-#import "formula:testing"
-thread :: #import "formula:threads"
+#import "std:testing"
+thread :: #import "std:threads"
 
 // A blocking call is counted on a thread that builds an interface, never on another.
 @(test)

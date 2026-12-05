@@ -10,14 +10,14 @@
 // use. A program that has its own (a pool per connection, newest first) makes a tasks.Pool and posts with ui.post.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
 base :: #import "../base"
 #import "../platform"
 #import "../tasks"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // The chores' threads, and how many more they may start while theirs hang.
 CHORES_THREADS :: 2

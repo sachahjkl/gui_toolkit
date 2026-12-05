@@ -212,7 +212,7 @@ Vulkan is Linux's only renderer, and wgpu-native is gone from every system.
   ([shaders.md](shaders.md)). No program compiles a shader. `shaders.yml` stays: Direct3D 11's DXBC needs D3DCompile, which only Windows has.
 - **The software device is named for what it is**: `init_offscreen(software = true)`, `preload_device(software = true)`,
   `Renderer.software` (WARP on Direct3D 11, lavapipe on Vulkan), where the option was named for WARP.
-- **Tests**: every Linux test runs on Vulkan under the validation layer, on lavapipe (`TOOLKIT_TEST_LAVAPIPE`); the offscreen pixel
+- **Tests**: every Linux test runs on Vulkan under the validation layer, on lavapipe (`TRAME_TEST_LAVAPIPE`); the offscreen pixel
   packages (including `retained`) and `lifecycle_faults` run on Linux too (`Step.offscreen`). Worker threads (`preload_device`,
   `vk_prewarm`) transfer their validation messages back to the caller thread so validation errors there fail tests too.
   `tk desktop_tests` runs the windows of every Linux backend on Vulkan. `tests/no_graphics` checks the sentence of a machine without

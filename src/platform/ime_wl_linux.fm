@@ -1,8 +1,8 @@
 #+build linux
 #module platform
 
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Wayland input method through zwp_text_input_v3 (ime.odin has the neutral API). The text-input object is made per
 // seat (window_wl_linux.odin); enabling it tells the compositor this window wants composition. The compositor sends

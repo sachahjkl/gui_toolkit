@@ -1,10 +1,10 @@
 #+build windows
 #module render
 
-@(require) fmt :: #import "formula:format"
-@(require) win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:os"
+@(require) fmt :: #import "std:format"
+@(require) win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:os"
 
 // Direct3D 12 and the CPU stage (cpu_stage.odin, src/md/infrastructure/cpu-first-frames.md) and the device at rest
 // (rest.odin, device-rest.md): the end of a start's stage, a rest, the end of a rest. What the stage held on the CPU moves to

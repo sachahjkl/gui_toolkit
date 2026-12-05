@@ -1,6 +1,6 @@
 #module ui
 
-#import "formula:math"
+#import "std:math"
 
 // Smooth scrolling of the toolkit's scroll regions (scroll_y, list, vlist...): when a region's scroll target moves (a
 // wheel notch, a key, reveal of the active row), its offset follows a curve sampled at each frame's time, as web pages

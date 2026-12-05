@@ -7,10 +7,10 @@
 // keyboard; it never takes it by itself). The output is the one whose logical place (zxdg_output_v1) is the overlay's
 // area. Every wl_output is kept for that, with its place.
 
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private)
 Wl_Output_Info :: struct {

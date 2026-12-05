@@ -2,14 +2,14 @@
 // ranges, crop, rotation, in both blend spaces, on the offscreen renderer (WARP).   odin test tests/video -collection:trame=src -vet
 #module video_test
 
-#import "formula:testing"
-win :: #import "formula:windows"
+#import "std:testing"
+win :: #import "std:sys/windows"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 _ :: win
 

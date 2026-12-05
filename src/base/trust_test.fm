@@ -1,6 +1,6 @@
 #module gt_base
 
-#import "formula:testing"
+#import "std:testing"
 
 // A path that climbs, a bare name, a relative path: never a full path that a restriction trusts as it is written.
 @(test)

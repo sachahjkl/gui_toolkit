@@ -1,4 +1,4 @@
-#module tk_config
+#module config
 
 // The preferences as text: our own format (the profile file, that load_file reads back), and the formats of other
 // programs' settings files (JSON, TOML, INI) for a user who keeps them with the rest of their configuration. Those are
@@ -12,12 +12,12 @@
 // The writers build the text by hand: a value is data and never reaches a format string.
 
 #import "base:runtime"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
 tk_json :: #import "../json"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The formats of export.
 //

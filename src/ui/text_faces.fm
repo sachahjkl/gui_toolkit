@@ -16,15 +16,15 @@
 // list changes.
 
 #import "base:runtime"
-#import "formula:log"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
+#import "std:log"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
 #import "../ascii"
 #import "../font"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 Text_Face :: enum u8 { Interface, Mono, Prose }
 Text_Faces :: [Text_Face]font.Font_Id

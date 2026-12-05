@@ -19,12 +19,12 @@
 // The geometry of a shape is its figures (figures.odin): polylines to stroke and polygons to fill, which the screen and
 // the flattening (flatten.odin) both draw. Every procedure allocates with context.allocator unless it takes one: call
 // the model with the same allocator from its init to its destroy.
-#module tk_marks
+#module marks
 
 ink :: #import "../ink"
 tk_undo :: #import "../undo"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 Vec :: [2]f32
 

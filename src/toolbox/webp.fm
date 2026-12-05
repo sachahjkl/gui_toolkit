@@ -1,14 +1,14 @@
-#module tk_toolbox
+#module toolbox
 
 // WebP, through cwebp (libwebp's encoder): a screenshot weighs some twenty times less than its PNG, its text as sharp. The
 // encoder is the system's where a package manager gives it (nix libwebp, Debian webp); on Windows, libwebp's own build,
 // fetched once and pinned (webp_encoder_windows.odin).
 
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 tk_process :: #import "../process"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // With -preset text: the small text of a screenshot stays as sharp as in the PNG.
 WEBP_QUALITY :: 90

@@ -17,14 +17,14 @@
 // Collapsed -> Open (click, Enter, a drag past half the minimum, pane_toggle, a screen reader's value). A drag holds where
 // it began (drag_store: the size, Pane_Press), so it can fold and unfold the pane as the pointer goes back and forth.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../draw"
 i18n :: #import "../i18n"
 #import "../platform"
-#import "formula:os"
+#import "std:os"
 
 PANE_MIN_EM :: 3            // the smallest open pane, and what the other side keeps (em)
 PANE_STRIP_EM :: 1.25       // a folded pane's strip, across the split (em)

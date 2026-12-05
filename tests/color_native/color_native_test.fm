@@ -3,11 +3,11 @@
 #+build !windows
 #module color_native_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:font"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 COLR :: #load("../color_glyphs/data/test_glyphs-glyf_colr_1.ttf")
 CBDT :: #load("../color_glyphs/data/chromacheck-cbdt.ttf")

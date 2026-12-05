@@ -23,12 +23,12 @@
 // its two nodes in parentheses; each floating root follows its place (@x,y,w,h, logical px). Unknown names are dropped
 // (and a leaf left empty with them); the panels the text does not name are the app's to place (dock_add).
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:collections"
+#import "std:os"
 
 DOCK_NONE :: i32(-1)         // no node
 DOCK_NO_PANEL :: max(u32)    // no panel

@@ -3,14 +3,14 @@
 // A text cut to a width (ui.elide): whole when it fits, else the most of it that fits with its ellipsis, at its end or
 // in its middle, between clusters, without the spaces beside the cut.
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 Elide_Check :: struct { t: ^testing.T, done: bool }

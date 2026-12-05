@@ -3,11 +3,11 @@
 // A dropdown at the right of a card row, near the window's right edge (socle's settings, 1400 x 820 at 120 dpi): its
 // list, wider than its button, moves left to show every row whole, inside the window; at the left edge, right.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file", rodata)
 EDGE_ITEMS := [5]string{"English (United States)", "English (United Kingdom)", "Français (France)", "Deutsch (Deutschland)", "Português (Brasil)"}

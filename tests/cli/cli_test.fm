@@ -1,10 +1,10 @@
 #module cli_test
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 cli :: #import "trame:cli"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 P := cli.Program{name = "prog", summary = "a program", version = "1.2.3",

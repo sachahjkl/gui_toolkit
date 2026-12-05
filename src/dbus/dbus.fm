@@ -23,8 +23,8 @@
 #module dbus
 
 #import "base:runtime"
-virtual :: #import "formula:os"
-#import "formula:collections"
+virtual :: #import "std:os"
+#import "std:collections"
 
 // How long a method call waits for its reply unless told otherwise (the reference client's default).
 @(private)

@@ -1,14 +1,14 @@
 #+build windows
 #module render
 
-@(require) fmt :: #import "formula:format"
-@(require) time :: #import "formula:temporal"
-@(require) win :: #import "formula:windows"
+@(require) fmt :: #import "std:format"
+@(require) time :: #import "std:temporal"
+@(require) win :: #import "std:sys/windows"
 @(require) d3d12 :: #import "vendor:directx/d3d12"
 @(require) #import "vendor:directx/dxgi"
 @(require) #import "../platform"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Direct3D 12 windows (gpu-backends.md, step 4): a flip-model swap chain on the window (a composition one through
 // DirectComposition when translucent), presented with Present1 and the frame's dirty rectangles.

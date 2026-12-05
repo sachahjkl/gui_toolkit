@@ -4,14 +4,14 @@
 // after its undo step); a graph shown by ui.node_graph through ui.flow_nodes_make, its links checked by the catalog; the
 // add palette of the catalog.
 
-#import "formula:testing"
+#import "std:testing"
 flowgraph :: #import "trame:flowgraph"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
 undo :: #import "trame:undo"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file") PICTURE :: flowgraph.Port_Kind(1)
 @(private = "file") TEXT :: flowgraph.Port_Kind(2)

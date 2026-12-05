@@ -1,21 +1,21 @@
 #module devtools
 
 #import "base:runtime"
-sha1 :: #import "formula:crypto"
-base64 :: #import "formula:encoding"
-fmt :: #import "formula:format"
-#import "formula:net"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+sha1 :: #import "std:crypto"
+base64 :: #import "std:encoding/base"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 tk_json :: #import "../json"
 #import "../platform"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:socket"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:net/socket"
 
 // The network side: a listener on 127.0.0.1, one thread per connection. HTTP for the discovery endpoints (/json/version,
 // /json/list) and the upgrade to a WebSocket; then each text message (a command) goes to the inbox and wakes the window.

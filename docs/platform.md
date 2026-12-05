@@ -109,7 +109,7 @@ highest rate when it is on several, the first output's before it is on any. A fr
 that rate as its dt (`host`) when the renderer measures none (a server without the answers below).
 
 **Vblank timing** (`vblank.fm`) — `vblank_timing(handles)` says what the display server said of a window's pictures
-(`Vblank_Timing`): the vblank the last one shown reached the screen at (on `core:time`'s tick clock), the output's
+(`Vblank_Timing`): the vblank the last one shown reached the screen at (on `std:temporal`'s tick clock), the output's
 refresh counter there, the period (the server's, else measured), the lead (how long before a vblank a present must be
 made to be shown at it, learned), and the pictures shown and discarded. The renderer calls `vblank_ask` just before each
 present and reads the answers at the next one: `render.measured_refresh_hz`, `render.vblank_grid`,
@@ -169,7 +169,7 @@ A program that looks for gvfs's mounts reads `<dir>/gvfs` only when `ok` is true
 
 **Network interfaces** (`net_interfaces.fm`) — `interface_addresses()` lists every IPv4 and IPv6 address of every
 interface, IPv4 first (`Interface_Address`: the interface's name, the family, the address and the netmask in network
-order, `up`, `loopback`); `interface_addresses_destroy` frees the list. core:net's `IP4_Address` is `addr[:4]`, its
+order, `up`, `loopback`); `interface_addresses_destroy` frees the list. std:net's `IP4_Address` is `addr[:4]`, its
 `IP6_Address` is `transmute([8]u16be)addr`. Linux: the C library's `getifaddrs`. Elsewhere: an empty list for now.
 
 **Devices** — `input_devices`, `touch_max_points`.
@@ -223,7 +223,7 @@ at each build. Nothing waits: Windows' calls are messages to Explorer, Linux's i
   `wayland_attention_marks(current_desktop)` whether Wayland's token is asked: pure, for a test.
   `taskbar_offscreen_entry(w, on)`: an offscreen window's calls go to the bus (Linux), for a test.
 
-```odin
+```formula
 platform.taskbar_progress(app.window, running > 0 ? .Indeterminate : .None)
 ui.taskbar_badge(app.window, waiting, fmt.tprintf(i18n.tr(waiting, "%d session is waiting for you", "%d sessions are waiting for you"), waiting))
 if asked { platform.taskbar_attention(app.window, true) }
@@ -318,7 +318,7 @@ done, user)` does that on the chores and calls `done(user, result)` at a later b
   whether there is one to open (Windows, Wayland; not X11 nor an offscreen window). Call
   `set_caption_menu_app` once per window; the left button, the double click and the resize bands stay the system's.
 
-  ```odin
+  ```formula
   platform.set_caption_menu_app(w, true)
   // in the build, after the title bar:
   if at, ok := ui.caption_right_clicked(); ok { ui.menu_open("caption_menu", at) }

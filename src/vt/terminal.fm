@@ -8,16 +8,16 @@
 //
 // A Terminal belongs to one thread: the one that feeds it and draws its grid, the interface's. Its callbacks run inside
 // feed, resize and the grid's calls, on that thread. Docs: docs/vt.md. Intent: src/md/features/local-terminal.md.
-#module tk_vt
+#module vt
 
 #import "base:runtime"
 #import "../draw"
 #import "../platform"
 #import "../term"
-@(require) #import "formula:strings"        // (used only with GT_VT)
-@(require) #import "formula:utf8"   // (used only with GT_VT)
-#import "formula:memory"
-#import "formula:os"
+@(require) #import "std:strings"        // (used only with GT_VT)
+@(require) #import "std:text/utf8"   // (used only with GT_VT)
+#import "std:memory"
+#import "std:os"
 
 GT_VT :: #config(GT_VT, false)
 // Whether the emulation is linked in (GT_VT): without it, create returns nil.

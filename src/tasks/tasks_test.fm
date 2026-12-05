@@ -1,15 +1,15 @@
 #module tasks
 
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 #import "base:intrinsics"
-#import "formula:linux"
+#import "std:sys/linux"
 
 // What should come is waited for at most this; what should not come is given this long to show up.
 @(private = "file") WAIT :: 5 * time.Second

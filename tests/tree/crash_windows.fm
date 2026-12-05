@@ -1,7 +1,7 @@
 #+build windows
 #module tree_test
 
-#import "formula:os"
+#import "std:os"
 crash :: #import "trame:crash"
 
 // run_tests names a folder for crash reports: a crash of this process then says its stack in the CI's log (on Windows

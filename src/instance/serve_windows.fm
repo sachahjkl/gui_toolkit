@@ -1,7 +1,7 @@
 #+build windows
-#module tk_instance
+#module instance
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 // An event: serve_stop sets it, the thread's wait (which also wakes for the window's messages) ends.
 @(private)

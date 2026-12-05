@@ -1,8 +1,8 @@
 #+build linux
 #module platform
 
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // Cursors on Linux. Wayland names a cursor shape to the compositor (wp_cursor_shape_v1 where it is offered) or sets a
 // pixel buffer from the user's cursor theme; X11 sets a themed cursor (Xcursor) on the window. Both are reached through

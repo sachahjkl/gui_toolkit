@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // The Diagnostics page (Page_Options.diagnostics: the window the settings are in): what a person on a slow machine copies
 // and sends. The program and the toolkit and their versions, the system, the graphics adapter and its API (and whether it
@@ -9,18 +9,18 @@
 // The page reads a Diagnostics_Source, plain data: a program on the toolkit's host gives diagnostics_of(&its_host); a
 // program with a loop of its own (Wren) gives its renderer, its window and a host.Frame_Ring it fills (host.frame_add).
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 host :: #import "../host"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
 #import "../render"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 
 // How often the page makes its numbers again while it is shown: a sort of the frames kept, not each frame.

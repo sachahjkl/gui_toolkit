@@ -11,10 +11,10 @@
 // `view_target` just as a wheel notch would, but every frame; the animation pass still eases `view_off` toward it,
 // which keeps the motion smooth even if a frame is late.
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 #import "../platform"
-#import "formula:collections"
+#import "std:collections"
 
 // Turns middle-click autoscroll on or off for every scroll region (on by default: a click of the wheel scrolls by the
 // pointer, as in the browsers). An app whose middle button does something else calls it with false once after `init`;

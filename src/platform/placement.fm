@@ -1,9 +1,9 @@
 #module platform
 
-fmt :: #import "formula:format"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:os"
 
 // Where a window is on the screen, for an app that saves its layout or opens several windows. Everything is in physical pixels of the
 // virtual screen (the monitors side by side; a monitor to the left or above the main one has negative coordinates).

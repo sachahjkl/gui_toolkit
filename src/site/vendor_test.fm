@@ -1,7 +1,7 @@
-#module tk_site
+#module site
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 
 // A program's Meta from its own fields: the vendor's are the imprint's, and the pages built from it say them.
 @(test)

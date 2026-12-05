@@ -1,13 +1,13 @@
 #module subpixel_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 // Text with a coverage per colour stripe, on an offscreen renderer (WARP on Windows, the GPU elsewhere), with the renderer's own text:
 // the atlas on Direct3D 12, the atlas or Slug on Vulkan (by the device's blending). Black text has no colour of its own, so what has one is what the stripes did.

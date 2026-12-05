@@ -1,7 +1,7 @@
 #+build windows
-#module tk_testkit
+#module testkit
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 kernel32_tk :: #foreign "system:Kernel32.lib"
 user32_tk :: #foreign "system:User32.lib"

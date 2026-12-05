@@ -1,8 +1,8 @@
 #+build !windows
 #module platform
 
-#import "formula:strings"
-#import "formula:memory"
+#import "std:strings"
+#import "std:memory"
 
 // One tree, from "/".
 @(private)

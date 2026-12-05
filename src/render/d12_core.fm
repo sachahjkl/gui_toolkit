@@ -2,16 +2,16 @@
 #module render
 
 @(require) #import "base:runtime"
-@(require) fmt :: #import "formula:format"
-@(require) #import "formula:log"
-@(require) bits :: #import "formula:math"
-@(require) #import "formula:os"
-@(require) time :: #import "formula:temporal"
-@(require) win :: #import "formula:windows"
+@(require) fmt :: #import "std:format"
+@(require) #import "std:log"
+@(require) bits :: #import "std:math"
+@(require) #import "std:os"
+@(require) time :: #import "std:temporal"
+@(require) win :: #import "std:sys/windows"
 @(require) d3d12 :: #import "vendor:directx/d3d12"
 @(require) #import "vendor:directx/dxgi"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:intrinsics"
 
 // Direct3D 12 backend (TOOLKIT_RENDER=d3d12), our own: src/md/infrastructure/gpu-backends.md, "Step 4 as built".

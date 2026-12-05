@@ -1,7 +1,7 @@
 #+build linux
-#module tk_toolbox
+#module toolbox
 
-#import "formula:collections"
+#import "std:collections"
 
 // The options of `odin` that this system adds: the program's Linux defines. (Its linker flag is linker_flag's, with
 // every other.)

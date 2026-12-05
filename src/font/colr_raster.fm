@@ -1,10 +1,10 @@
 #module font
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:math"
+#import "std:slice"
+#import "std:collections"
+#import "std:memory"
 
 // The software rasterizer of the COLR interpreter (colr.odin): outlines to anti-aliased coverage, float surfaces with
 // premultiplied RGBA, and the compositing operators of PaintComposite (the W3C Compositing and Blending set).

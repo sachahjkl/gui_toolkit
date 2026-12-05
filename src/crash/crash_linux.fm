@@ -1,5 +1,5 @@
 #+build linux
-#module tk_crash
+#module crash
 
 // The system, as a report names it: "<os> <arch>".
 #if target.ARCH == .amd64 {
@@ -22,9 +22,9 @@
 // (exported symbols only) come last, in [symbols], once everything else is written. The build is named by its GNU build id.
 
 #import "base:intrinsics"
-#import "formula:os"
-#import "formula:linux"
-#import "formula:posix"
+#import "std:os"
+#import "std:sys/linux"
+#import "std:sys/posix"
 process :: #import "../process"
 #import "base:target"
 

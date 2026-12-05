@@ -12,11 +12,11 @@
 // The colours: each series its own; the grid and the frame the theme's border. Nothing here asks for frames: a graph
 // changes when the app pushes a value.
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The last N values pushed, oldest first.
 Value_History :: struct($N: int) {

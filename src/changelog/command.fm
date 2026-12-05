@@ -1,4 +1,4 @@
-#module tk_changelog
+#module changelog
 
 cli :: #import "../cli"
 
@@ -9,14 +9,14 @@ cli :: #import "../cli"
 //   changelog preview                                  what the next version brings
 //   changelog times                                    the versions with a day alone get their time, their tag's (git)
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
 toolbox :: #import "../toolbox"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // The usage of the command, as its help says it.
 COMMAND_USAGE :: "new <Added|Changed|Deprecated|Removed|Fixed|Security> <text> [-subject:<subject>] | check | preview | times: the fragments of changelog.d/, one per change a user can see; times gives the versions of before their time"

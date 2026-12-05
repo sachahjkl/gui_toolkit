@@ -4,15 +4,15 @@
 // about 300 px) it stacks: no rail, each kind's pill over its bullets, the bullets at the card's inner width. In a wide
 // one, the rail and the pill beside its bullets. Near the threshold the layout never flips from frame to frame.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit/session"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A dialog of `width` over the settings at What's new, the sidebar 380 px as in the report, laid out. The sidebar is
 // open (side-panels.md: a dialog under 380 px + BODY_MIN_EM folds it; the person opened it there, a manual choice that

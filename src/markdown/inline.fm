@@ -1,8 +1,8 @@
 #module markdown
 
-#import "formula:strings"
+#import "std:strings"
 #import "../ui"
-#import "formula:collections"
+#import "std:collections"
 
 // How inline code is shown in a block's runs.
 Inline :: struct {

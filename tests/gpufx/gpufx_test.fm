@@ -4,16 +4,16 @@
 // profile, the GPU time of a frame (set_gpu_timing).   odin test tests/gpufx -collection:trame=src -vet
 #module gpufx_test
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 base :: #import "trame:base"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 SIZE :: [2]int{160, 160}
 

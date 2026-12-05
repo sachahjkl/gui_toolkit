@@ -1,12 +1,12 @@
 #module film_tool
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:reflect"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:reflect"
 #import "../../examples/showcase"
 #import "trame:film"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 // The films' scripts: what a person does, at a person's pace. A box is found by its name in the last build (`within`:
 // under that box), a point of it by `at` (0..1 of its width and height).

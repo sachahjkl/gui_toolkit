@@ -11,11 +11,11 @@
 //   * side_fold_button: the fold button (a panel icon), which the program places in a row it has.
 //   * Side_Panel, side_panel_begin, side_panel_handle: the three for a program's own split, with its width.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 lucide :: #import "../lucide"
-#import "formula:os"
+#import "std:os"
 
 // The hysteresis of the rule (em): a panel folds when the content gets less than its least, and opens again only when
 // the content gets this much more. A sweep of the width around the threshold changes the state once each way.

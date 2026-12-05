@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // A program's standard files and the start of its preferences (src/md/features/program-files.md).
 //
@@ -8,13 +8,13 @@
 //	ui.views_init(&views, {path = files.views})
 
 #import "base:runtime"
-filepath :: #import "formula:path"
+filepath :: #import "std:path"
 config :: #import "../config"
 #import "../platform"
-#import "formula:collections"
-fm_memory :: #import "formula:memory"
-#import "formula:os"
-#import "formula:strings"
+#import "std:collections"
+fm_memory :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
 
 // The files every program keeps, by their place: the person's choices in the config folder, the memory in the state
 // folder. A path "" is memory only: nothing is read or written there.

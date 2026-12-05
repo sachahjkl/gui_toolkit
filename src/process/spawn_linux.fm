@@ -1,16 +1,16 @@
 #+build linux
-#module tk_process
+#module process
 
 // Linux's spawn: our own fork and exec (process-trees.md, "Every start"). Odin's os.process_start looks for a bare name
 // in the current folder when PATH has none, and places only the three standard ends; the tree's keeper needs three
 // more. In the child, between the fork and the exec, only system calls run: the other threads' locks are copies that
 // nobody will open.
 
-#import "formula:os"
-#import "formula:strings"
-#import "formula:linux"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:collections"
+#import "std:memory"
 
 // The descriptors given to a child are moved above this before they are put in their places, so that no source is
 // overwritten by another's target.

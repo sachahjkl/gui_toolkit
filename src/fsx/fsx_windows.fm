@@ -2,14 +2,14 @@
 #module fsx
 
 #import "base:runtime"
-#import "formula:io"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-win :: #import "formula:windows"
+#import "std:io"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+win :: #import "std:sys/windows"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file")
 wide :: proc(s: string) -> win.LPCWSTR { return win.utf8_to_wstring(s, context.temp_allocator) }
@@ -299,8 +299,8 @@ list_files :: proc(dir: string, allocator: Allocator = context.temp_allocator, l
 	return collections.array_alloc_slice(&out)
 }
 
-// Each entry is made from FindFirstFileW / FindNextFileW's WIN32_FIND_DATAW alone: core:os reads the same records but
-// opens every entry to stat it, and drops the hidden attribute. A link is what core:os calls one (a symbolic link or a
+// Each entry is made from FindFirstFileW / FindNextFileW's WIN32_FIND_DATAW alone: std:os reads the same records but
+// opens every entry to stat it, and drops the hidden attribute. A link is what std:os calls one (a symbolic link or a
 // junction); another reparse point (a cloud placeholder) is the folder or the file it stands for.
 read_folder :: proc(dir: string, allocator: Allocator = context.allocator, loc := #caller_location) -> ([]Folder_Entry, os.Error) {
 	base.blocking("fsx.read_folder", loc)
@@ -346,10 +346,10 @@ read_folder :: proc(dir: string, allocator: Allocator = context.allocator, loc :
 	return collections.array_alloc_slice(&out), .None
 }
 
-// The system's reason as core:os gives it, so a caller tells "refused" and "not there" apart as for its other errors.
+// The system's reason as std:os gives it, so a caller tells "refused" and "not there" apart as for its other errors.
 @(private = "file")
 folder_error :: proc(e: win.DWORD) -> os.Error {
-	// (the name is a file's; core:sys/windows does not name this code)
+	// (the name is a file's; std:sys/windows does not name this code)
 	ERROR_DIRECTORY :: 267
 	switch e {
 	case win.ERROR_ACCESS_DENIED, win.ERROR_SHARING_VIOLATION: return os.Error.Permission_Denied
@@ -359,7 +359,7 @@ folder_error :: proc(e: win.DWORD) -> os.Error {
 	return os.Platform_Error(e)
 }
 
-// A path past MAX_PATH with the "\\?\" prefix that lifts the limit (core:os does the same): a search in subfolders goes
+// A path past MAX_PATH with the "\\?\" prefix that lifts the limit (std:os does the same): a search in subfolders goes
 // deep. The prefix turns off the system's clean-up of the path, so the separators are made '\' first.
 @(private = "file")
 long_path :: proc(path: string) -> string {
@@ -371,7 +371,7 @@ long_path :: proc(path: string) -> string {
 }
 
 // The volume and the number of the entry `path` (a link itself, not followed): two paths with the same are one entry.
-// (Not core:os's lstat: its File_Info aliases the caller's path for a reparse point, see stat_follow.)
+// (Not std:os's lstat: its File_Info aliases the caller's path for a reparse point, see stat_follow.)
 entry_identity :: proc(path: string, loc := #caller_location) -> (volume, index: u64, ok: bool) {
 	base.blocking("fsx.entry_identity", loc)
 	if path == "" { return }
@@ -392,7 +392,7 @@ path_kind :: proc(path: string, loc := #caller_location) -> Path_Kind {
 	return attrs & win.FILE_ATTRIBUTE_DIRECTORY != 0 ? .Directory : .File
 }
 
-// What `path` reaches, links followed: .Directory (size 0), .File (its size), or .Absent. Never calls core:os's
+// What `path` reaches, links followed: .Directory (size 0), .File (its size), or .Absent. Never calls std:os's
 // os.stat, which aliases the caller's path string in File_Info.fullpath for every reparse point (junctions, symlinks,
 // cloud files), making os.file_info_delete free the caller's path.
 stat_follow :: proc(path: string, loc := #caller_location) -> (kind: Path_Kind, size: i64) {

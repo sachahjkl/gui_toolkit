@@ -4,13 +4,13 @@
 // source is prefs_page's (palette_settings_add). src/md/features/palette.md, "The toolkit's sources".
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 config :: #import "../config"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // What the commands source takes beside the table. A command's id is its key in the usage memory ("command:<id>"); its
 // keys shown are the keys in effect, the person's (keymap.odin); an alias typed whole puts its command first.

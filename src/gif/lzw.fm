@@ -3,8 +3,8 @@
 #module gif
 
 #import "base:runtime"
-mem :: #import "formula:memory"
-#import "formula:collections"
+mem :: #import "std:memory"
+#import "std:collections"
 
 @(private = "file") MAX_BITS :: 12
 @(private = "file") MAX_CODES :: 1 << MAX_BITS

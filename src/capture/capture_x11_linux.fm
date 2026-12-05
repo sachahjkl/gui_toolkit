@@ -11,13 +11,13 @@
 // (the end of this file) reads its rectangle at its pace and gives what changed.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:posix"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:threads"
+#import "std:strings"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
 
 @(private = "file") Xcb_Connection :: distinct rawptr
 @(private = "file") Xcb_Cookie :: struct { sequence: u32 }

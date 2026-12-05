@@ -1,18 +1,18 @@
 // Package syntax: the colours of source code, by a lexer, not a parser: it puts runs of characters in classes (a comment,
 // a string, a keyword, a type or a number, a call or a directive); a program colours each class (a site's style sheet, a
-// text view's runs). A language it does not know is plain. The package is named tk_syntax.
+// text view's runs). A language it does not know is plain.
 //
 //	l, ok := syntax.language_of_file("main.odin")       // by the file's name or extension (or syntax.language("odin", nil))
 //	spans: [dynamic]syntax.Span
 //	syntax.spans(text, l, &spans)                       // byte ranges and their classes, in order, none overlapping
 //	l, ok = syntax.guess(clipboard_text)                // by what the text holds (a #! line, signs, keywords): no name
 //	                                                    // (Markdown and diffs too: l.highlight = false, the label only)
-#module tk_syntax
+#module syntax
 
-#import "formula:strings"
+#import "std:strings"
 ascii :: #import "../ascii"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // A language. `names` are the words that call it (a code block's info string, lower case); `extensions` its files'.
 Language :: struct {

@@ -1,15 +1,15 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // An install for everyone on Linux, on a test's machine root (a folder that stands for /) and the person's scratch
 // folders: never the real /opt, /usr/local or home.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:testing"
-#import "formula:memory"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+#import "std:memory"
 fm_target :: #import "base:target"
-#import "formula:linux"
+#import "std:sys/linux"
 
 @(private = "file")
 Machine_Scratch :: struct {

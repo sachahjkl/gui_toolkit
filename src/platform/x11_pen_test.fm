@@ -1,12 +1,12 @@
 #module platform
 
-endian :: #import "formula:encoding"
-#import "formula:math"
-#import "formula:testing"
+endian :: #import "std:encoding/base"
+#import "std:math"
+#import "std:testing"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 append_u16 :: proc(buf: ^collections.Array(u8), v: u16) {

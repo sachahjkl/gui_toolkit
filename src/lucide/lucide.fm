@@ -5,8 +5,8 @@
 // -define:LUCIDE_SUBSET=<absolute path>: DATA is that font instead, the icons the program uses (toolbox.lucide_subset,
 // Feature.Lucide_Subset: 900 KB less). A constant whose icon it does not hold draws nothing.
 //
-// Generated from lucide.ttf by `./build/tk gen_lucide`: do not edit; a newer font, then that command again.
-#module tk_lucide
+// Generated from lucide.ttf by `./build/trame gen_lucide`: do not edit; a newer font, then that command again.
+#module lucide
 
 LUCIDE_SUBSET :: #config(LUCIDE_SUBSET, "")
 

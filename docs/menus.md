@@ -3,7 +3,7 @@
 A menu is a floating panel of rows, named by its `id` as a widget is, opened at a point or under a rect
 (`menu_open(id, at)`), and built while it is open:
 
-```odin
+```formula
 if sig.right_clicked { ui.menu_open("file_menu", ui.mouse_pos()) }
 if ui.menu("file_menu") {
     if ui.menu_item("Copy", "Ctrl+C").clicked { ... }
@@ -14,10 +14,10 @@ if ui.menu("file_menu") {
 }
 ```
 
-The menu is the block of its `if`. `ui.menu` ends the menu where the scope of its call ends (Odin's
+The menu is the block of its `if`. `ui.menu` ends the menu where the scope of its call ends (Formula's
 `deferred_none`), so an early return does not work:
 
-```odin
+```formula
 // wrong: the scope of the call is the `if`'s; the menu ends before the items, which are built outside it
 if !ui.menu("file_menu") { return }
 ui.menu_item("Copy", "Ctrl+C")
@@ -37,7 +37,7 @@ A block that is no button (a message, a card, an image) takes a right press with
 what is in it is built: the innermost that asks keeps the press, one box a build; a field that opened its own menu on that
 press keeps it; nothing drawn over the pointer (a dialog, a floating panel) lets it through.
 
-```odin
+```formula
 if ui.context_take(card) { app.menu_for = card_id; ui.menu_open("card_menu", ui.mouse_pos()) }
 ```
 
@@ -81,7 +81,7 @@ row in its id (`fmt.tprintf("row_menu_%d", row.id)`).
 with the one chosen. Its last item, always there, is "Choose an application…": a file of a type no application
 declares still opens. The State builds its chooser at the end of the build: the program has nothing more to call.
 
-```odin
+```formula
 ow: ui.Open_With                                   // one per menu that offers it; zero is ready
 ui.open_with_ask(&ow, s, path)                      // when the menu opens: a chore reads the handlers and their icons
 if ui.menu_submenu(i18n.tr("Open with")) {

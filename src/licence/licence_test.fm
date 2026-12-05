@@ -1,10 +1,10 @@
-#module tk_licence
+#module licence
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
 signing :: #import "../signing"
-#import "formula:os"
+#import "std:os"
 
 // A sample product, with the same constants as the worker's tests (licence-worker/test/fixtures/sample-product.json).
 @(private = "file")

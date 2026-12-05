@@ -1,10 +1,10 @@
 #+build linux
 #module platform
 
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:posix"
-#import "formula:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sys/posix"
+#import "std:os"
 
 // Wayland cursor shapes through wp_cursor_shape_v1: the compositor draws the pointer from a named shape, so the
 // toolkit uploads no pixels and the cursor matches the user's theme and size. The device is made from the seat's

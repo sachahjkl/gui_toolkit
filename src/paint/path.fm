@@ -1,8 +1,8 @@
-#module tk_paint
+#module paint
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:collections"
+#import "std:collections"
 
 Verb :: enum u8 {
 	Move,    // one point: a new figure

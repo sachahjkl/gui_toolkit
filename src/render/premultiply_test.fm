@@ -1,6 +1,6 @@
 #module render
 
-#import "formula:testing"
+#import "std:testing"
 
 // premultiply_word against the formula it replaces, for every color value and every alpha.
 @(test)

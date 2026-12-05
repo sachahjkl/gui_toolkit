@@ -5,11 +5,11 @@
 //   odin test tests/ime -collection:trame=src -vet
 #module ime_test
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 #import "trame:platform"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The bytes of one kana in UTF-8: the caret's offsets in a preedit of kana.
 @(private = "file") KANA_BYTES :: 3

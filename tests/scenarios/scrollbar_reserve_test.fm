@@ -4,12 +4,12 @@
 // overflows; with .Scrollbar_Reserve kept while it fits too, so a content that grows past the view does not narrow then;
 // none with the overlay option, reserved or not.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") RESERVE_VIEW :: [2]f32{300, 200}
 @(private = "file") RESERVE_ROW_H :: 30

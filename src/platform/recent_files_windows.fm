@@ -4,8 +4,8 @@
 // The recent documents of Windows (recent_files.odin has the API): the shell keeps them in the user's Recent folder and
 // in the jump list of the program whose AppUserModelID the file's ProgID names (desktop's Documents part writes it).
 
-win :: #import "formula:windows"
-#import "formula:os"
+win :: #import "std:sys/windows"
+#import "std:os"
 
 shell32_recent :: #foreign "system:Shell32.lib"
 @(default_calling_convention = "system", private = "file")

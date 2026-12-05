@@ -3,7 +3,7 @@
 // ui.Feel: a tooltip's delay set longer is waited for by the session's clock; a slider's arrow key with Shift moves
 // Feel.step_shift steps. (The undo limit: text_edit_test.odin; a scroll bar arrow's repeat: scrollbar_test.odin.)
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"

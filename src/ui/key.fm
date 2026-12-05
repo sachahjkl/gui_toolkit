@@ -1,6 +1,6 @@
 #module ui
 
-#import "formula:strings"
+#import "std:strings"
 
 // Id strings follow raddebugger's rules:
 //   "Label##hidden"   shows "Label", hashes the whole string

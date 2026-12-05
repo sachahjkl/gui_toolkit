@@ -1,11 +1,11 @@
 #module render
 
-hash :: #import "formula:crypto"
-hex :: #import "formula:encoding"
-#import "formula:collections"
-#import "formula:strings"
-#import "formula:memory"
-#import "formula:os"
+hash :: #import "std:crypto"
+hex :: #import "std:encoding/base"
+#import "std:collections"
+#import "std:strings"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 
 // The shaders of the Vulkan and Direct3D 12 backends are Bento (render/*.bento), compiled ahead of time by Shokado

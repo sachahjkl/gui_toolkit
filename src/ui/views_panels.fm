@@ -11,16 +11,16 @@
 //   if ui.views_dock(vs, "mission", {}) {}                     a space of the program's own, inside its content
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
-#import "formula:strings"
+#import "std:strings"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 store :: #import "../store"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A zone's extent when nothing else gives one (ems).
 VIEW_ZONE_EM :: f32(18)

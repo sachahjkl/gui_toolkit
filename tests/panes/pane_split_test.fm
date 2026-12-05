@@ -4,11 +4,11 @@
 // keep 45 px for the other side.
 #module panes_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // Frames of 16 ms past the toolkit's double click time (450 ms).
 @(private = "file") DOUBLE_CLICK_FRAMES :: 30

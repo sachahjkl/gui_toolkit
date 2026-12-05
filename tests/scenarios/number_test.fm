@@ -5,7 +5,7 @@
 // disabled one that nothing changes. The wheel is the slider's own: a plain slider follows it too, and in a view that
 // scrolls only once it has the keyboard.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"

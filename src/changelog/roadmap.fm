@@ -1,4 +1,4 @@
-#module tk_changelog
+#module changelog
 
 // ROADMAP.md, beside CHANGELOG.md, holds a project's planned work: plain Markdown that a reader understands without a tool,
 // "# Roadmap" then "## Now", "## Next" and "## Later", each a list of entries that start with a bold summary, no dates (a
@@ -6,10 +6,10 @@
 // and what each waits for, decided by no one yet. `check` checks it with the changelog: a project keeps both, and one check
 // sees both.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:collections"
+#import "std:os"
 
 ROADMAP_FILE :: "ROADMAP.md"
 ROADMAP_TITLE :: "# Roadmap"

@@ -11,12 +11,12 @@
 //	drain          runs a handler on the messages that wait, on the caller's thread
 //	destroy        joins the threads and frees the peer: after Ended, at once
 //	stderr_tail    the last bytes of the child's standard error
-#module tk_rpc
+#module rpc
 
-#import "formula:json"
-mem :: #import "formula:memory"
-time :: #import "formula:temporal"
-#import "formula:os"
+#import "std:encoding/json"
+mem :: #import "std:memory"
+time :: #import "std:temporal"
+#import "std:os"
 
 MESSAGE_MAX_DEFAULT :: 16 * (1024 * 1024)
 INBOUND_MAX_DEFAULT :: 64 * (1024 * 1024)

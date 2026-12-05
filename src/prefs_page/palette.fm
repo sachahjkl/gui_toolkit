@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // The settings in a program's command palette: the toolkit's settings source (`:`, in the plain search too), one item
 // per preference the pages show, under "Settings · <page>", its value in use at its right. Enter on a switch flips it
@@ -11,15 +11,15 @@
 //	// once, at the start: the source asks for the page options each time it reads or acts
 //	prefs_page.palette_settings_add(&app.palette, &app.palette_settings, &app.prefs, &app.page, settings_options, open_settings, app)
 
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 config :: #import "../config"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The settings source. The program keeps it at a place that does not move while the palette has it.
 Palette_Settings :: struct {

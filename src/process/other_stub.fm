@@ -1,8 +1,8 @@
 #+build !linux
 #+build !windows
-#module tk_process
+#module process
 
-#import "formula:memory"
+#import "std:memory"
 
 // Other processes are Linux's and Windows' only so far: every call answers .Unsupported here, and no process is found.
 

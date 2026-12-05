@@ -1,5 +1,5 @@
 // Package release: what a program's release is made of, the same steps on a laptop and in a release workflow (a project's
-// own tool calls them, its Release_Options says what the program is). The package is named tk_release.
+// own tool calls them, its Release_Options says what the program is).
 //
 //	package [version]   <dist>/<name>-<version>-linux-x64.tar.gz on Linux, <name>-<version>-windows-x64.zip on Windows:
 //	                    the program (on Windows with its console launcher, <name>.com) and the files beside it, its
@@ -16,20 +16,20 @@
 // The changelog is made of fragments, one file per change in changelog.d/ beside CHANGELOG.md (trame:changelog,
 // docs/changelog.md); CHANGELOG.md follows Keep a Changelog: `## [x.y.z] - yyyy-mm-dd` sections, the versions' links at
 // its end. An [Unreleased] section written by hand is assembled with the fragments, then removed.
-#module tk_release
+#module release
 
 cli :: #import "../cli"
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
 changelog :: #import "../changelog"
 toolbox :: #import "../toolbox"
 update :: #import "../update"
 #import "../fsx"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 Release_Options :: struct {
 	// the program: its name (the archive's, the commit's and the tag's message), its repository (the versions' links), its

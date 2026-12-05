@@ -1,6 +1,6 @@
 #module platform
 
-#import "formula:testing"
+#import "std:testing"
 
 @(test)
 occlusion_single_rect_coverage :: proc(t: ^testing.T) {

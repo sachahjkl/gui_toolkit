@@ -1,10 +1,10 @@
 #module font
 
-#import "formula:math"
-#import "formula:slice"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:slice"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Slug glyph data from an Outline: the curve texels and the band texels one glyph occupies (README of the reference,
 // "Tips and Tricks"; paper: JCGT 6(2), 2017).

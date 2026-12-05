@@ -10,14 +10,14 @@
 // DropEffect" = copy, or move for files that were cut. PNG goes through the toolkit's own codec (src/png, clipboard.odin).
 
 #import "base:runtime"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
-win :: #import "formula:windows"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+win :: #import "std:sys/windows"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") CLIPBOARD_FORMAT_NAME_MAX_CHARS :: 256
 @(private = "file") CLIPBOARD_OPEN_ATTEMPTS :: 5

@@ -4,13 +4,13 @@
 //   odin run tools/render_probe -define:TOOLKIT_RENDER=vulkan -- build/probe_vulkan.ppm [software]
 #module main
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-time :: #import "formula:temporal"
-thread :: #import "formula:threads"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+thread :: #import "std:threads"
 #import "base:runtime"
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 #import "../../src/draw"
 #import "../../src/font"
 #import "../../src/render"

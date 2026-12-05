@@ -9,7 +9,7 @@ installed fonts through the **platform**. Everything else in the package is the 
 | `native` | Fontations (`read-fonts` font model: faces, cmap, metrics, outlines, variations, COLR / CPAL), HarfRust (shaping), ICU4X (`icu_segmenter` line breaks with the LSTM model, `icu_properties` data for `unicode-bidi`) in a static Rust library `native/text` | the default elsewhere; `-define:FONT_BACKEND=native` on Windows |
 
 `FONT_BACKEND` is `dwrite` on Windows and `native` everywhere else (there is no DirectWrite there: a build without the
-native backend had no text). `native` links `build/native/gt_native.lib` (built by `tools/tk build_native`, its part `text`) and makes it the
+native backend had no text). `native` links `build/native/trame_native.lib` (built by `tools/trame build_native`, its part `text`) and makes it the
 default; `Settings.backend` still picks either one for a `State` (read by `init` only), which is how the
 `text_backends` test and `tools/text_bench` compare them in one process. On Windows, without
 `-define:FONT_BACKEND=native`, asking for `native` gives `dwrite`. `font.backend(s)` tells which one a `State` uses; `font.backend_available(b)` whether this build has it.
@@ -75,7 +75,7 @@ library's `rust_eh_personality` renamed so it links next to other Rust static li
 
 ## Platforms
 
-`odin check src/font -no-entry-point` passes for Windows, Linux and macOS, with either define. What only Windows has is in
+`formula check src/font --collection trame=src --collection vendor=vendor` passes for Windows and Linux, with either define. What only Windows has is in
 `*_windows.fm` (DirectWrite faces and analyzers, Direct2D color glyphs, the color glyph thread, gray glyph bitmaps).
 `font_other.fm` is the platform part elsewhere: faces from files and memory opened by the native backend, the
 system's fonts from the platform's font service, no bitmap rasterizer (text is drawn by Slug from the backend's outlines),
@@ -91,7 +91,7 @@ no COLR color glyphs yet.
 The Linux service runs in the CI and on real desktops. The macOS one is written against the documented C API and has
 never run on a Mac. A face of a macOS collection (.ttc) is found by its PostScript name
 (`gt_face_postscript_name`, `gt_file_face_count`). On Linux and macOS `cargo build --release --locked --lib --target-dir ../../build/native/target`
-in `native/gt` with `--features text`, then a copy of `libgt_native.a` to `build/native/` (`tk build_native` does it, on Windows and Linux).
+in `native/trame` with `--features text`, then a copy of `libtrame_native.a` to `build/native/` (`trame build_native` does it, on Windows and Linux).
 
 ## Comparing the backends
 

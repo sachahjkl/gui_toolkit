@@ -2,13 +2,13 @@
 // literal formatting, undo/redo snapshots, and off-thread `trame:tasks` sync FSM.
 #module designer_test
 
-#import "formula:crypto"
-fmt :: #import "formula:format"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:reflect"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:crypto"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:reflect"
+#import "std:strings"
+#import "std:testing"
 #import "trame:designer"
 #import "trame:fsx"
 #import "trame:tasks"

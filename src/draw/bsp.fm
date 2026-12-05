@@ -1,9 +1,9 @@
 #module draw
 
-#import "formula:math"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Drawing several planes of one 3D rendering context (CSS transform-style: preserve-3d) in the order they hide each other.
 //

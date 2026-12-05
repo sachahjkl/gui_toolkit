@@ -5,7 +5,7 @@
 
 #import "../dxgi"
 #import "../d3d_common"
-win32 :: #import "formula:windows"
+win32 :: #import "std:sys/windows"
 
 IUnknown        :: dxgi.IUnknown
 IUnknown_VTable :: dxgi.IUnknown_VTable

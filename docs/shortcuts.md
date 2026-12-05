@@ -1,10 +1,10 @@
 # shortcuts: global shortcuts
 
-`import "trame:shortcuts"`. Keys that reach a program wherever the keyboard is: a screenshot tool's Print Screen, a
+`#import "trame:shortcuts"`. Keys that reach a program wherever the keyboard is: a screenshot tool's Print Screen, a
 launcher's. The program names its actions and the keys it would like for each; the system says which keys each action
 got, and when one is pressed.
 
-```odin
+```formula
 s := shortcuts.start({app_id = "cliche", window = anchor, wake = wake_loop, user = app})
 defer shortcuts.stop(s)
 shortcuts.bind(s, {
@@ -62,4 +62,4 @@ are `Taken`.
 release, which the window gives as a press and a release). `platform.hotkey_complete` says what a shortcut may be: a key
 with a modifier, or Print Screen alone; `ui.hotkey_field` and `hotkey_parse` follow it.
 
-Tests: `odin test tests/shortcuts -collection:trame=src -vet` (the portal's triggers, Print Screen, complete combinations, a nil service).
+Tests: `./build/run_tests shortcuts` (the portal's triggers, Print Screen, complete combinations, a nil service).

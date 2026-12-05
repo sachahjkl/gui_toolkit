@@ -4,11 +4,11 @@
 //   odin test tests/data_views -collection:trame=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
 #module data_views_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-fmt :: #import "formula:format"
+#import "std:collections"
+fmt :: #import "std:format"
 
 // (one column of 10 items, 100 wide, 20 high: item r spans y in [20r, 20r + 20) of the box's content)
 @(private = "file") BAND_ITEMS :: 30

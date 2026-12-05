@@ -1,6 +1,6 @@
 #+build linux, darwin, freebsd, openbsd, netbsd
 #module directx_dxc
-#import "formula:c"
+#import "std:sys/c"
 
 FILETIME :: struct {
 	dwLowDateTime: DWORD,

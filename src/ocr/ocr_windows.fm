@@ -1,5 +1,5 @@
 #+build windows
-#module tk_ocr
+#module ocr
 
 // Windows.Media.Ocr through the Windows Runtime (../winrt). The interface IDs and the order of the methods are those of
 // the SDK's windows.media.ocr.h, windows.graphics.imaging.h, windows.globalization.h, windows.storage.streams.h and
@@ -10,11 +10,11 @@
 // IMemoryBufferReference, IMemoryBufferByteAccess, then the plane's stride) takes four more objects for the same one
 // copy: the prepared picture has no padding, which is the layout CreateCopyFromBuffer reads.
 
-#import "formula:strings"
+#import "std:strings"
 winrt :: #import "../winrt"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") GUID :: winrt.GUID
 @(private = "file") HRESULT :: winrt.HRESULT

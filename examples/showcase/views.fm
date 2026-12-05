@@ -7,12 +7,12 @@
 // overflow the strip, which scrolls with arrows). The views open when the scene shows and close when it goes: a panel
 // whose space is not built would float over the other scenes. Their memory is the window's own: in memory only.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "trame:draw"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 // What the scene opens with it (--views=).
 Views_Variant :: enum u8 {
@@ -45,7 +45,7 @@ Terminal :: struct {
 }
 
 TERMINAL_LINES := [3][]string{
-	{"$ odin run tools/tk -- screenshots -only:showcase_views", "building showcase…", "showcase_views_docked.webp   1280x720   41 KB", "showcase_views_floating.webp 1280x720   46 KB", "$ _"},
+	{"$ ./build/trame screenshots -only:showcase_views", "building showcase…", "showcase_views_docked.webp   1280x720   41 KB", "showcase_views_floating.webp 1280x720   46 KB", "$ _"},
 	{"$ git log --oneline -4", "7a41473 a slider keeps its track", "5c1cda9 a tool opens a menu", "b0d9ac6 one tool bar: wrap or fold", "2b7d64a the update said once", "$ _"},
 	{"$ tail -f build/showcase.log", "frame 412  build 0.31 ms  draw 0.62 ms", "frame 413  build 0.29 ms  draw 0.58 ms", "frame 414  build 0.30 ms  draw 0.61 ms"},
 }

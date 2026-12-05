@@ -1,10 +1,10 @@
 #module render
 
-#import "formula:sync"
-thread :: #import "formula:threads"
+#import "std:sync"
+thread :: #import "std:threads"
 vk :: #import "vendor:vulkan"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // The pre-warming thread of the Vulkan backend: the pipelines of a window's depth pass, made off the frame's thread when a window
 // wants the pass and its device has not got them (a device made at init, after a recovery, at a wake with no device made early:

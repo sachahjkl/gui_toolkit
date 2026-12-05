@@ -1,16 +1,16 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // The few registry operations the Windows backend needs, with paths given as plain strings. Each works under
 // HKEY_CURRENT_USER unless the path begins with "HKLM\" (machine_hive: the machine half of a system install, which
 // only the elevated verb writes), or another hive is given.
 
-#import "formula:strings"
-win :: #import "formula:windows"
+#import "std:strings"
+win :: #import "std:sys/windows"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The key that stands for HKCU\Software: "Software" itself, or a scratch key under it for the tests. The machine half
 // of a system install: HKLM\SOFTWARE (or the test's stand-in for HKLM).

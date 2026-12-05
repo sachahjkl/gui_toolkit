@@ -1,5 +1,5 @@
 #+build !windows
-#module tk_desktop
+#module desktop
 
 // Paths are exact here.
 @(private)

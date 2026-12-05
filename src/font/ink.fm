@@ -1,9 +1,9 @@
 #module font
 
-#import "formula:math"
-#import "formula:sync"
-#import "formula:collections"
-#import "formula:os"
+#import "std:math"
+#import "std:sync"
+#import "std:collections"
+#import "std:os"
 
 // Where the ink of glyphs crosses a band: what a text underline leaves a gap for (CSS `text-decoration-skip-ink`). From the outlines, the same on every
 // backend, and kept per glyph and band: a page's underlines ask the same few bands of the same glyphs, and most glyphs are out of the band by their box alone.

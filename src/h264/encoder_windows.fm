@@ -1,10 +1,10 @@
 #+build windows
-#module tk_h264
+#module h264
 
 // Windows: NVENC (NVIDIA's driver) first, then Media Foundation's encoders, the GPU's first, then Microsoft's software
 // one, as the preference allows. A backend that fails to open gives way to the next one.
 
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 
 @(private)
 System_Encoder :: union {

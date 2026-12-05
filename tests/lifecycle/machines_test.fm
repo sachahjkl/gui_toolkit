@@ -4,14 +4,14 @@
 // With what the system does not fail on demand (render/faults.odin): -define:TOOLKIT_RENDER_FAULTS=true
 #module lifecycle_test
 
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:draw"
 #import "trame:platform"
 #import "trame:render"
-#import "formula:os"
-#import "formula:threads"
-fmt :: #import "formula:format"
+#import "std:os"
+#import "std:threads"
+fmt :: #import "std:format"
 
 @(private = "file") MSIZE :: [2]int{64, 64}
 @(private = "file") MWHOLE :: draw.Rect{{0, 0}, {64, 64}}

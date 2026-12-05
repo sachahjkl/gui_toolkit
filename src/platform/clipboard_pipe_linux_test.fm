@@ -2,13 +2,13 @@
 #module platform
 
 #import "base:runtime"
-#import "formula:posix"
-#import "formula:testing"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:threads"
+#import "std:sys/posix"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
 
 // A pipe for a read of the clipboard: ours does not wait, the owner's end is a pipe as it is (blocking). Both ends non-blocking,
 // an owner that writes a large picture and stops at EAGAIN gave only what the pipe held.

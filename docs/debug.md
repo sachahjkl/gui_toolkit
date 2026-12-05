@@ -11,8 +11,8 @@ through the devtools ([devtools.md](devtools.md)). The intent is [src/md/feature
 A panel is a procedure. Register it once, on the interface thread; the toolkit runs it when the panel is needed: its
 tab is shown, or a tool lists, sets or presses.
 
-```odin
-import "trame:debug"
+```formula
+#import "trame:debug"
 
 drone_debug :: proc(app: ^App) {
 	d := &app.drone
@@ -24,7 +24,7 @@ drone_debug :: proc(app: ^App) {
 	}
 	debug.color("body", &d.body)
 	debug.plot("height", &app.height)                   // the program pushes into it each frame
-	debug.value("world", &app.world)                    // any Odin value, by reflection
+	debug.value("world", &app.world)                    // any Formula value, by reflection
 	if debug.act("Print") { fmt.println(debug.odin_text(d^)) }
 }
 
@@ -54,17 +54,17 @@ debug.panel(&h.state, "Drone", drone_debug, app)        // once, after the windo
 | `section(label, open)` | `if debug.section("Transform") { ... }`: a group that opens and closes |
 | `note(words)` | a line of words in the window |
 | `value(label, &x)` | any value by reflection (see below) |
-| `odin_text(x)` | a value written as Odin source, to paste back (works in a release build too) |
+| `odin_text(x)` | a value written as Formula source, to paste back (works in a release build too) |
 
 Each call that edits returns true when the value changed, by a person or by a tool: the program's code under it runs
 then. An act takes no arguments: show the arguments as values before it. Acts one after another share a row, as many
 as it holds.
 
-`section` ends where the scope of its call ends (Odin's `@(deferred_out)`), as `ui.menu` ([menus.md](menus.md)). Under a
+`section` ends where the scope of its call ends (Formula's `@(deferred_out)`), as `ui.menu` ([menus.md](menus.md)). Under a
 negation the section closes at the end of the `if`, and the values after it are outside it: a tool does not find
 `Papier/state`, only `state`.
 
-```odin
+```formula
 // wrong: the section ends with the `if`
 if !debug.section(p.name) { continue }
 debug.value("state", &p.state)
@@ -88,7 +88,7 @@ string, a vector of 2 to 4 numbers and a `ui.Color` are edited. An array or a sl
 pointer is followed `debug.DEPTH_MAX` levels. Anything else is watched as text. A value given without a pointer is
 shown read only. A field's tag says more:
 
-```odin
+```formula
 World :: struct {
 	gravity: f32 `debug:"0..20"`,     // bounds
 	seed:    u64 `debug:"ro"`,        // read only
@@ -104,7 +104,7 @@ intent is [src/md/features/curve-editor.md](../src/md/features/curve-editor.md).
 
 ![The Flight panel of examples/debug_panel: the drone's hover and sway as curves, its landing's easing](screenshots/debug_curves.webp)
 
-```odin
+```formula
 Drone :: struct {
 	hover: debug.Curve,       // its height over time
 	sway:  [3]debug.Curve,    // a lean and a turn, a channel per axis
@@ -136,7 +136,7 @@ debug.easing("land", &d.land)
 | `Playback` | `time`, `speed` (0: 1), `paused`, `once` (else it loops): the program's clock, shown and changed by the editor |
 | `playback_step(&p, dt, span)` | one frame: the time moves at its speed, loops over `span` or stops at its end; returns it |
 | `curve_insert(&c, key)`, `curve_remove(&c, i)`, `curve_smooth(&c, i)` | a key at its time (its index, -1 when full), a key gone, smooth handles (its neighbours' slope, a third of each segment) |
-| `curve_text(c)`, `curves_text(cs)` | Odin source to paste back: `debug.Curve{count = 2, keys = {0 = {...}, 1 = {...}}}` (the keys by index: Odin takes no shorter array literal); `odin_text` writes a curve so too |
+| `curve_text(c)`, `curves_text(cs)` | Formula source to paste back: `debug.Curve{count = 2, keys = {0 = {...}, 1 = {...}}}` (the keys by index); `odin_text` writes a curve so too |
 
 ### The editor
 
@@ -204,7 +204,7 @@ The window is dense: small text, rows one line high, hairlines, square corners, 
 numbers in the mono face at the right. It follows the theme's colours, light or dark, and not the person's density. The pieces are in
 `ui`, for a program's own instrument too:
 
-```odin
+```formula
 if ui.dense_scope() {
 	if ui.tree_header("###transform", "Transform", &app.open) {
 		if ui.dense_row("position") { ui.drag_vector("###position", &app.position, step = 0.5) }
@@ -234,8 +234,8 @@ if ui.dense_scope() {
 | `Toolkit.debugSet {path, value}` | sets a value: a number, a bool, a string, an enum's name, an array of numbers, a colour as `"#rrggbbaa"`; held to its bounds and its step. A curve: the list `debugPanels` gives (one channel: its keys alone), a missing field its zero, the keys sorted; an easing: four numbers or a preset's name (`"Emphasized"`) |
 | `Toolkit.debugPress {path}` | presses an act: its code runs before this frame's build |
 
-From the command line and in scripts: `tk cdp debug` lists every value, `tk cdp debug-set Drone/Transform/position 1,2,3`
-sets one, `tk cdp debug-press Drone/Print` presses an act; a tool of its own calls `cdp.debug_panels`, `cdp.debug_set` and
+From the command line and in scripts: `trame cdp debug` lists every value, `trame cdp debug-set Drone/Transform/position 1,2,3`
+sets one, `trame cdp debug-press Drone/Print` presses an act; a tool of its own calls `cdp.debug_panels`, `cdp.debug_set` and
 `cdp.debug_press` ([cdp.md](cdp.md)).
 
 A path is the panel, its sections and the label: `Drone/Transform/position`. Every section is open to a tool, and a
@@ -247,7 +247,7 @@ A panel's test needs no window. It runs on a bare `ui.State` with `debug.list`, 
 no theme, no session. It works on a release runner with no display and no offscreen renderer, where `testkit/session`
 fails.
 
-```odin
+```formula
 s: ui.State
 ui.init(&s, nil, nil)
 defer ui.destroy(&s)
@@ -257,10 +257,10 @@ testing.expect_value(t, debug.set(&s, "Drone/speed", "2.5"), "")
 
 ## Cost
 
-- Every build has the window and its panels, a release too (`TOOLKIT_DEBUG_WINDOW`, default true): about 1.6 MB of
-  the executable. The devtools' endpoint is another define, `TOOLKIT_DEVTOOLS` ([devtools.md](devtools.md)): a release
+- Every build has the window and its panels, a release too (`TRAME_DEBUG_WINDOW`, default true): about 1.6 MB of
+  the executable. The devtools' endpoint is another define, `TRAME_DEVTOOLS` ([devtools.md](devtools.md)): a release
   has the window without the endpoint.
-- A build with `-define:TOOLKIT_DEBUG_WINDOW=false`: every call is empty or returns false (`debug.ENABLED`); no key is
+- A build with `-define:TRAME_DEBUG_WINDOW=false`: every call is empty or returns false (`debug.ENABLED`); no key is
   read. The curves' model (`curve_eval`, `playback_step`, `curve_text`...) stays: it plays its curves.
   The numbers and the decision are in the intent ([debug-panel.md](../src/md/features/debug-panel.md), "In every build").
 - The window closed: nothing runs.

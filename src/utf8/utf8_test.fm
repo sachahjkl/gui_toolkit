@@ -1,7 +1,7 @@
-#module tk_utf8
+#module utf8
 
-#import "formula:testing"
-fmt :: #import "formula:format"
+#import "std:testing"
+fmt :: #import "std:format"
 
 EXHAUSTIVE :: #config(EXHAUSTIVE, false)
 

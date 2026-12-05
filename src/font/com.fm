@@ -5,10 +5,10 @@
 // the exe), and the text analysis source / sink of one analysis call.
 
 #import "base:runtime"
-#import "formula:sync"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 ////////////////////////////////
 // Fonts in memory

@@ -1,7 +1,7 @@
 #module font
 
 #import "base:runtime"
-#import "formula:collections"
+#import "std:collections"
 
 // Text backends: who shapes, analyses (scripts, bidi, line breaks) and reads the faces (coverage, metrics, outlines).
 // The rest of the package (cascades, the word cache, clusters and carets, the atlas, Slug, the COLR interpreter) only

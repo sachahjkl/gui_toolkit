@@ -1,9 +1,9 @@
-#module tk_desktop
+#module desktop
 
 // An identity's names and marks from the vendor, the title and the slug (src/md/features/vendor-facts.md): the rule every
 // program followed by hand, said once.
 
-#import "formula:strings"
+#import "std:strings"
 #import "../ascii"
 #import "../platform"
 

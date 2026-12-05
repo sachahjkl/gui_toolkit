@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // The style of the shop's pages (licence_pages/*.html put it in their head as {{shop_css}}): the bar, the hero, the offer's
 // card, its button, the facts and the questions before buying, the licence card and the help of the thank-you page, the

@@ -1,10 +1,10 @@
 #module render
 
-#import "formula:strings"
+#import "std:strings"
 vk :: #import "vendor:vulkan"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Application shaders: a fragment function the application writes in Bento, drawn over a rounded rectangle by draw.app_shader
 // (docs/shaders.md). The application's module `app` exports `shade`; it is compiled against the renderer's module `rect` and linked

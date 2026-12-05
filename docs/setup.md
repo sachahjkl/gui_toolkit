@@ -1,10 +1,10 @@
 # setup: a program installs itself
 
-`import setup "trame:setup"` (the package is named `tk_setup`). A program downloaded as one file installs itself for the
+`#import "trame:setup"`. A program downloaded as one file installs itself for the
 user from a dialog of its own: Install, Repair, Upgrade, Update the shortcuts, Uninstall, Open the installed copy. It is
 the layer over [desktop.md](desktop.md): the state of the install, what Install and Uninstall do, and the dialog.
 
-```odin
+```formula
 cfg := setup.Setup_Options{
 	identity = identity(),          // desktop.Identity: names, marks, manifest, uninstall_arguments ("--setup")
 	version  = APP_VERSION,
@@ -73,7 +73,7 @@ profile, no administrator) and "Everyone on this computer" (Program Files or `/o
 says under it what it means on this system. The reasons are in
 [src/md/features/install-scope.md](../src/md/features/install-scope.md).
 
-```odin
+```formula
 cfg := setup.Setup_Options{
 	// ...
 	scopes = {},        // {}: every scope this system has (the default); {.User}: the program stays the person's
@@ -117,7 +117,7 @@ A PDF reader offers its documents the same way ([desktop.md](desktop.md#a-handle
 types whatever the boxes say, so that removal takes them away. The default's box exists only where the system has the
 part:
 
-```odin
+```formula
 PDF := [?]desktop.Document_Type{{".pdf", "application/pdf", "PDF Document"}}
 
 choices = {
@@ -138,7 +138,7 @@ A task manager offers to take the place of the system's the same way, on Windows
 its Debugger runs the installed program in Program Files. Under "Only me" its box is off, and the dialog and the page say
 why (`choice_note`, `choice_possible`).
 
-```odin
+```formula
 choices = {
 	{label = i18n.later("Open Ctrl+Shift+Esc and Task Manager with the program"), on = false, parts = {.Task_Manager}},
 },
@@ -148,7 +148,7 @@ prepare = proc(o: ^desktop.Integration_Options, choices: []bool, user: rawptr) {
 The Debugger runs the program with taskmgr's path and options. Before anything else of its start, the program calls
 `task_manager_start`:
 
-```odin
+```formula
 args := setup.task_manager_start(os.args[1:])   // without taskmgr's path and options: the plain start
 ```
 
@@ -158,7 +158,7 @@ administrator's Ctrl+Shift+Esc starts the program elevated. A restricted process
 nothing, and is never offered the install: `install`, `uninstall` and `updated` return `restricted_words()`, which the
 dialog and the page show in place of their buttons. Its `launch` starts only a program of an administrator's folder.
 
-```odin
+```formula
 choices = {
 	{label = i18n.later("Put the program on the PATH"), on = true, parts = {.Path}},
 	{label = i18n.later("Open folders with the program"), on = false, parts = {.File_Manager}},
@@ -186,7 +186,7 @@ understands"): `quit` sends `instance.MESSAGE_QUIT`, and the handler of the copy
 without `quit` answers `quit: no`, and `--quit` fails at once when it runs: an installer then ends its process by other
 means (`process.processes_of`, `process.signal_process`).
 
-```odin
+```formula
 cmd, rest := setup.command_of(os.args[1:])
 if setup.command_alone(cmd) { cli.exit(setup.command_run(cmd, setup_options(), process.console_write)) }   // install, uninstall, status, quit
 // ... the window; then for .Setup: prefs_page.install_open(&app.install)
@@ -205,7 +205,7 @@ calls `start` in place of `open`, `update` each frame, and the actions from its 
 and the work (on the dialog's thread, the install watched) are the same as in the toolkit's view, which calls the same
 procedures.
 
-```odin
+```formula
 setup.start(&d, cfg); ui.view_open(ui.views(), "my_setup", &d)   // opening, in a build
 ev := setup.update(&d, cfg)                       // each frame, open or not: the work that ended, the install read again
 my_setup_view :: proc(v: ^ui.View, d: ^setup.Dialog) {   // registered with ui.view_register
@@ -288,7 +288,7 @@ A program that changes its name (opencode native becomes Tower) takes over what 
 menu entry and the other parts, and its folders. The reasons are in
 [src/md/features/identity-change.md](../src/md/features/identity-change.md).
 
-```odin
+```formula
 // the identity the installs of the earlier name carry, as that program made it
 earlier_identity :: proc() -> desktop.Identity {
 	id := desktop.identity_of("Froment Software", "Opencode Native", "opencode-native")

@@ -15,10 +15,10 @@
 // decides. A path inside an ignored folder is not asked: a walk does not enter that folder (git cannot take a file back
 // from an ignored folder either).
 
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Ignore :: struct {
 	rules: collections.Array(Ignore_Rule),

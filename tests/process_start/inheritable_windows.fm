@@ -1,8 +1,8 @@
 #+build windows
 #module process_start_test
 
-#import "formula:os"
-win :: #import "formula:windows"
+#import "std:os"
+win :: #import "std:sys/windows"
 
 // Makes the handle of `f` inheritable, as a library or a log file opened .Inheritable leaves one.
 @(private)

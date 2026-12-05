@@ -1,5 +1,5 @@
-// Made by tk gen_vt from the headers of libghostty-vt at 0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec: not to be edited. What it holds: tools/tk/vt_gen.odin.
-#module tk_vt
+// Made by tk gen_vt from the headers of libghostty-vt at 0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec: not to be edited. What it holds: tools/trame/vt_gen.odin.
+#module vt
 
 #import "base:target"
 

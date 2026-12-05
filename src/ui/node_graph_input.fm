@@ -3,16 +3,16 @@
 // node_graph: the build of a frame (the area, the nodes' boxes) and what the pointer and the keys do to the graph. The
 // drawing is node_graph_draw.odin's.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
 #import "../flowgraph"
 #import "../font"
 i18n :: #import "../i18n"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A move of the pointer under this (logical px) from its press is a click, not a drag.
 @(private) GRAPH_DRAG_PX :: 4

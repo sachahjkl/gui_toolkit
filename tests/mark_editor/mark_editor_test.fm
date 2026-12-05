@@ -5,16 +5,16 @@
 #module mark_editor_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:testing"
 #import "trame:font"
 #import "trame:marks"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") PICTURE :: [2]int{200, 100}
 @(private = "file") WINDOW :: [2]int{900, 600}

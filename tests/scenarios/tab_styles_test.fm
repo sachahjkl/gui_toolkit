@@ -5,14 +5,14 @@
 // panel; a Segmented's key on its track; a Header's chosen tab a hole in its band), one frame round all of it, and what
 // ui.tabs_ex tells a program (a right click, the Menu key, a middle click; a tab's own content).
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:testing"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file", rodata) STYLE_TABS := [3]string{"Alpha", "Beta", "Gamma"}
 @(private = "file") STYLE_GROUND :: ui.Color{0.02, 0.15, 0.30, 1}   // (the panel's surface: none of the theme's colours)

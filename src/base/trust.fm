@@ -9,14 +9,14 @@
 // trust_words_<os>.odin). A process that runs unelevated has the user's own token: the rule adds nothing there, and it
 // is not restricted.
 
-#import "formula:sync"
+#import "std:sync"
 
 Restriction :: enum u8 {
 	None,
 	Elevated,   // the token is an administrator's (Linux: root), or its integrity is high or more (or it could not be read)
 }
 
-// A build whose elevation alone does not restrict it: the tests (ODIN_TEST), which CI runners run as an administrator,
+// A build whose elevation alone does not restrict it: the tests (#config(TEST, false)), which CI runners run as an administrator,
 // or a program built for such a runner with -define:GT_ELEVATED_UNRESTRICTED=true (tk's builds with the devtools
 // endpoint). Never a build that ships: the toolbox's `build release` refuses it. An
 // explicit restrict counts in every build (tests/restricted).

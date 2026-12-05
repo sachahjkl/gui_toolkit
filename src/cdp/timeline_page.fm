@@ -1,7 +1,7 @@
-#module tk_cdp
+#module cdp
 
-#import "formula:strings"
-#import "formula:os"
+#import "std:strings"
+#import "std:os"
 
 // The page of a timeline: one file, the pictures in it. `data`: timeline_json with the pictures inline.
 @(private)

@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // What's new, the same in every program: its CHANGELOG.md, readable in the program (a page of the settings, after the
 // program's own), and after an update a message that stays until it is clicked, which opens that page. The changelog is
@@ -10,9 +10,9 @@
 //	prefs_page.changelog_after_update(&app.changelog, &prefs, APP_VERSION, &app.announcer, open_whats_new, app)   once, at start
 //	prefs_page.changelog_destroy(&app.changelog)                                     at the end
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "../ascii"
 config :: #import "../config"
 #import "../draw"
@@ -20,9 +20,9 @@ i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 markdown :: #import "../markdown"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The page's category (Page.current; show(p, CHANGELOG_PAGE) opens it).
 CHANGELOG_PAGE :: "whats_new"

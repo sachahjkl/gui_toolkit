@@ -1,6 +1,5 @@
-// Package tk_update: the signed manifest of a release, what a program checks before it installs an update, and how it puts the
-// new program in place of the running one. (Named tk_update: a program may have an `update` package of its own; import it as
-// `update "<toolkit>/update"`.) The Updater (updater.odin) does the whole of it on a thread of its own, with tk_http; a program
+// Package update: the signed manifest of a release, what a program checks before it installs an update, and how it puts the
+// new program in place of the running one. The Updater (updater.fm) does the whole of it on a thread of its own, with http; a program
 // with an HTTP client of its own calls the pieces below.
 //
 // A release publishes, for each platform (and each channel, for a product that has channels), a manifest (a small JSON file) and
@@ -25,22 +24,22 @@
 //
 // Anything else is refused with an Error and nothing is installed. The manifest names its file by the one name a release gives
 // it (expected_file_name), so a signed manifest cannot point the program at another path.
-#module tk_update
+#module update
 
 #import "base:runtime"
-ed25519 :: #import "formula:crypto"
-sha2 :: #import "formula:crypto"
-base64 :: #import "formula:encoding"
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
+ed25519 :: #import "std:crypto"
+sha2 :: #import "std:crypto"
+base64 :: #import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
 base :: #import "../base"
 i18n :: #import "../i18n"
 signing :: #import "../signing"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // What a program says of itself, the same in the program that checks and in the tool that signs.
 Product :: struct {

@@ -3,7 +3,7 @@
 Plain text stays `get_clipboard` / `set_clipboard`. The rest (`src/platform/clipboard.fm`; Windows in
 `clipboard_win32.fm`, Linux in `clipboard_linux.fm` (Wayland and X11), other systems in `clipboard_stub.fm`: nothing there, nothing written):
 
-```odin
+```formula
 // Copy a selection of a chat message: text and markup, one owner
 platform.clipboard_set(app.win, {text = plain, html = markup, source_url = ""})
 
@@ -24,7 +24,7 @@ Another program owns what it copied: a read asks it, and it may be slow or hung.
 does not move meanwhile). A paste reads with `clipboard_request`, which returns at once; the answer comes in a later
 `poll_events`, as a `Clipboard_Data` event:
 
-```odin
+```formula
 // Ctrl+V: ask, and remember where the files go
 app.paste = {id = platform.clipboard_request(app.win, .Files), dir = strings.clone(dir)}
 
@@ -59,7 +59,7 @@ for e in events {
 A widget does not read the events itself: it asks with `ui.paste_request` and takes one answer with `ui.paste_answer`
 (`src/ui/paste.fm`, the design in [src/md/features/paste.md](../src/md/features/paste.md)).
 
-```odin
+```formula
 // a chat composer: its editor takes the text, the program the files and the image
 res := ui.text_edit("###composer", &app.area, {wrap = true, paste = {.Text, .Files, .Image}})
 if a, ok := ui.paste_answer(res.box.key, {.Files, .Image}); ok {
@@ -133,7 +133,7 @@ only.
 
 A file manager's Cut and Copy put the same files on the clipboard. A flag tells the paste to move or to copy them:
 
-```odin
+```formula
 // Cut: the program that pastes moves the files
 platform.clipboard_set(app.win, {files = selected, files_cut = true})
 
@@ -174,7 +174,7 @@ The clipboard is shared: opening it is retried for a few milliseconds when anoth
 | files | `text/uri-list` (CRLF line ends), `x-special/gnome-copied-files` (a `copy` or `cut` line, then one URI per line, no last line end), `application/x-kde-cutselection` (`1`, for a cut only) | `text/uri-list`, `x-special/gnome-copied-files` (GNOME Files: a `copy` or `cut` line, then the URIs) |
 
 `clipboard_formats` says `.Image` and `.Files` for these types (a file manager's offer is `.Files` and `.Text`: KDE's
-`text/uri-list`, `application/x-kde-cutselection` and the paths as text). `image/webp` is not read: `core:image` has no
+`text/uri-list`, `application/x-kde-cutselection` and the paths as text). `image/webp` is not read: `std:media/image` has no
 WebP decoder. On Wayland the compositor tells a window what the clipboard holds when the window has the keyboard focus
 (and just before it gets it again): an unfocused window reads what was there when it last had the focus.
 

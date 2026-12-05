@@ -3,16 +3,16 @@
 //   odin test tests/archive -collection:trame=src -vet
 #module archive_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
 archive :: #import "trame:archive"
 flate :: #import "trame:flate"
 #import "trame:testkit"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file")
 le16 :: proc(b: ^collections.Array(u8), v: int) { collections.array_alloc_append_slice(b, []u8{u8(v), u8(v >> 8)}) }

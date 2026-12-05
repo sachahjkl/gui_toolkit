@@ -11,7 +11,7 @@
 //   case .Pointer_Up:   ge := platform.touch_gesture_up(&g, e.pointer.id, e.pos, now_ms)
 //   every frame while a finger is down: ge := platform.touch_gesture_tick(&g, now_ms)   // the long press
 
-#import "formula:math"
+#import "std:math"
 
 Touch_Gesture_Settings :: struct {
 	slop:            f32,   // pixels a finger moves before the press is a pan (a tap or a long press until then)

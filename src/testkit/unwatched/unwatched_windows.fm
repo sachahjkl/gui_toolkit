@@ -2,11 +2,11 @@
 #module unwatched
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:testing"
-thread :: #import "formula:threads"
-win32 :: #import "formula:windows"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+thread :: #import "std:threads"
+win32 :: #import "std:sys/windows"
 
 kernel32 :: #foreign "system:Kernel32.lib"
 

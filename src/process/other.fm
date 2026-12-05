@@ -1,4 +1,4 @@
-#module tk_process
+#module process
 
 // Other processes (Linux: other_linux.odin; Windows: other_windows.odin, a start time and an end only; elsewhere every
 // call answers .Unsupported): a signal and a priority sent to one process, named by its pid and its start time so that a
@@ -12,9 +12,9 @@
 //	affinity            the logical processors the process may run on (its main thread's)
 //	set_affinity        the logical processors every thread of that process may run on
 
-bits :: #import "formula:math"
-#import "formula:strconv"
-#import "formula:strings"
+bits :: #import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
 #import "base:intrinsics"
 
 // The signals a program sends to another process.

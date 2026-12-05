@@ -1,7 +1,7 @@
 #+build !windows
 #+build !linux
 #+build !darwin
-#module tk_desktop
+#module desktop
 
 // Any other target: no desktop integration.
 

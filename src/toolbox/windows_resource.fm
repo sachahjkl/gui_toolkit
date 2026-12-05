@@ -1,4 +1,4 @@
-#module tk_toolbox
+#module toolbox
 
 // A program's Windows resource, made from its Project: what Explorer, Task Manager, the Start menu and every window of
 // the program show of it, and how Windows runs it. build_windows writes it before a build; odin_command passes it to the
@@ -11,10 +11,10 @@
 //	id 1, RT_MANIFEST  as the user who starts it, Windows 10 and 11, per-monitor DPI aware (v2), UTF-8 as the code page
 //	                   of the A functions and the C runtime, paths longer than MAX_PATH, the common controls of version 6
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../fsx"
 
 // Where build_windows writes the resource script and the manifest (<name>.rc, <name>.manifest), in the project.

@@ -4,12 +4,12 @@
 // Markdown and alone in inline code; not inside another word; the word is its own target. (The prefixes are the
 // process's: this binary sets them once, here.)
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:markdown"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(test)
 a_program_s_words_are_links :: proc(t: ^testing.T) {

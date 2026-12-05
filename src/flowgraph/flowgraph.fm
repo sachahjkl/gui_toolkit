@@ -7,12 +7,12 @@
 // graph it cannot read. What flows on a link has a kind (Port_Kind, the program's ids); the kind ACTION is the engine's:
 // an action output fires when its node ends in a given way (done, failed, cancelled), and a node with an action input
 // waits for it and runs only when it fires (run.odin).
-#module tk_flowgraph
+#module flowgraph
 
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // What flows on a link: the program's ids, from 1. The same id as ui.Graph_Port.kind (its colour).
 Port_Kind :: u8

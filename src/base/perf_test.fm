@@ -1,7 +1,7 @@
 #module gt_base
 
-#import "formula:os"
-#import "formula:testing"
+#import "std:os"
+#import "std:testing"
 
 // Sets CI and GUI_PERF to the given values (nil: not defined).
 set_perf_env :: proc(ci, gui: Maybe(string)) {

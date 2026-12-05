@@ -19,11 +19,11 @@
 // org-kde-plasma-virtual-desktop version 1), as capture_wl_linux.odin does for the others.
 
 #import "base:runtime"
-#import "formula:strings"
+#import "std:strings"
 #import "wm"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") FLAG_DESTROY :: 1   // WL_MARSHAL_FLAG_DESTROY
 

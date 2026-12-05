@@ -14,16 +14,16 @@
 //   if app.files.chosen >= 0 { open(ui.file_tree_path(&app.files, app.files.chosen)) }
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:hash"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
+fmt :: #import "std:format"
+#import "std:hash"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
 #import "../ascii"
 #import "../fsx"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") FILE_TREE_WATCH_THREAD :: "gt file tree watch"
 // The open file's mark at the end of its row, in the row's ems.

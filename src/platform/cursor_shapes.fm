@@ -1,8 +1,8 @@
 #module platform
 
-#import "formula:math"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
 
 // Cursors the system lacks (Windows has no grab, zoom, cell, copy... cursor), drawn in code at any size: shapes in a
 // 32-unit design grid (the size of a cursor at 100 %), signed distance functions sampled 4 x 4 times per pixel. Every

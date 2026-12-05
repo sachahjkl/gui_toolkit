@@ -1,13 +1,13 @@
-#module tk_release
+#module release
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 #import "../testkit"
 toolbox :: #import "../toolbox"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(test)
 the_next_version_follows_the_last :: proc(t: ^testing.T) {

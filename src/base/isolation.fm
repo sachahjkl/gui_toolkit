@@ -11,15 +11,15 @@
 //	          finds no driver. A setting that already narrows (a driver that does not exist: a test of a machine without
 //	          one) is kept. `gpu`: the machine's own driver, for a demo a person watches
 
-#import "formula:strings"
+#import "std:strings"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 #import "base:target"
 
 // The display a server of the test's or the tool's own serves: X11's DISPLAY value (":97"), or the path of the Wayland
 // socket (XDG_RUNTIME_DIR/WAYLAND_DISPLAY). Set by who starts the server (toolbox.sway_start, tk desktop_tests).
-ISOLATION_DISPLAY_ENV :: "GT_TEST_DISPLAY"
+ISOLATION_DISPLAY_ENV :: "TRAME_TEST_DISPLAY"
 // The address of a session bus of the test's own (a dbus-daemon it started).
 ISOLATION_BUS_ENV :: "GT_TEST_BUS"
 // Where nothing answers: a connection to it fails at once.

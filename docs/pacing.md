@@ -75,7 +75,7 @@ frame's slot and the swap chain's waited for, its latency set. `platform.wait_sl
 arrives, a key or a button ends it (their frame goes out now), a pointer that moves and the wheel do not (the next frame carries all
 of them, which is what holds a 1 kHz mouse back):
 
-```odin
+```formula
 at_once := render.pace_frame(&pacer, &r, win, idled = slept, dragging = ui.active_key() != 0)
 events := platform.poll_events(win, false)
 // ... build, draw ...
@@ -96,7 +96,7 @@ Frames are still only made when there is one to make. For a diagnostic or a benc
 
 By hand:
 
-```odin
+```formula
 plan := platform.cadence_plan(platform.display_info(w), {target_hz = 0, max_hz = 0, variable = .Auto, tearing = false})
 platform.cadence_adopt(&c, plan)           // its slots and its screen (again when the monitor or its rate changes: Display_Info.serial)
 
@@ -143,7 +143,7 @@ frame was timed for. Never before the previous frame's; `dt` is clamped to 0.5 .
 so it comes after what asked for it (a list read again a little after the last event that changed it); but never later than
 `most_ms` after the first ask, so events without end still get it done.
 
-```odin
+```formula
 ui.deferred_ask(&app.refresh, 150, 1000)            // at each event: due 150 ms after the last, 1 s after the first at most
 if ui.deferred_take(&app.refresh) { refresh(app) }  // at each frame: true once, when it is due; then nothing is asked
 sleep := ui.deferred_in_ms(&app.refresh)            // how long a window at rest may wait (0: nothing asked)

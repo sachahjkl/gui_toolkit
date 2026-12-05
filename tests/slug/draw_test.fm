@@ -1,12 +1,12 @@
 #module slug_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // Pixel tests of Slug text through the draw layer on an offscreen renderer (WARP): against the atlas, under transforms,
 // in order with other primitives, clipped, in pictures, after a lost device.

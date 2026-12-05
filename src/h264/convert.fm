@@ -1,4 +1,4 @@
-#module tk_h264
+#module h264
 
 // Screen pixels to the 4:2:0 planes encoders take: NV12 (VA-API, Media Foundation: the luma, then Cb and Cr interleaved)
 // and I420 (openh264: the luma, Cb, Cr). BT.709 in the limited range (16 ..= 235, 16 ..= 240), what players assume for
@@ -6,7 +6,7 @@
 // counts twice (even_size).
 
 #import "base:intrinsics"
-#import "formula:simd"
+#import "std:simd"
 #import "base:target"
 
 // Fixed point, 16 bits: the BT.709 matrix scaled to 219 / 255 (luma) and 224 / 255 (chroma). Each chroma row sums to 0,

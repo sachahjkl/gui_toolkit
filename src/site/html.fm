@@ -1,15 +1,15 @@
-#module tk_site
+#module site
 
 // What the steps of a site share: files read and written, HTML escaped, pieces of HTML found, and what JavaScript's strings do.
 // These pages were first made by JavaScript, and were compared with this byte for byte: the matchers each say which regular
 // expression they are, with what JS gives its "whitespace", ".", UTF-16 lengths and "$" in a replacement.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
 tk_utf8 :: #import "../utf8"
-#import "formula:collections"
-#import "formula:utf8"
+#import "std:collections"
+#import "std:text/utf8"
 
 // The text of a file, which must be UTF-8: JS would have turned the rest into U+FFFD without a word.
 read_utf8 :: proc(path: string) -> (text: string, ok: bool) {

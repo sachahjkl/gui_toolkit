@@ -1,8 +1,8 @@
 // Branching history tree panel for `trame:designer`, connecting `undo.Tree(Snapshot)` to `ui.history_tree`.
 #module designer
 
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 #import "../ui"
 undo :: #import "../undo"
 

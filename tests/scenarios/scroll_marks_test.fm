@@ -5,13 +5,13 @@
 // mark to mark, marks too close to tell apart are one. The places come from a lazy column (its `y` before each item). The
 // magnifier opens the find: find_test.odin.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") MARKS_VIEW_H :: 200
 @(private = "file") MARKS_ROW_H :: 30

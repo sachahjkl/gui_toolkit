@@ -1,4 +1,4 @@
-#module tk_desktop
+#module desktop
 
 // "Open with": the applications the system knows for a type of file, and a file opened with one of them. Linux reads
 // the XDG specifications (shared-mime-info for the type, the desktop entries' MimeType, mimeapps.list for the default
@@ -7,7 +7,7 @@
 
 #import "base:runtime"
 base :: #import "../base"
-#import "formula:memory"
+#import "std:memory"
 #import "base:target"
 
 // An application that opens a type of file.

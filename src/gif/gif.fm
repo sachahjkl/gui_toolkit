@@ -1,14 +1,14 @@
 // An animated GIF encoder (GIF89a) for screen recordings: BGRA frames in, a GIF file out, in memory or through a writer
 // procedure. Each frame after the first is only the rectangle that changed, its unchanged pixels transparent (disposal 1:
 // the decoder keeps what is below), so a still screen costs nothing and a moving cursor a few bytes. decode.odin reads
-// a file's first frame back (image.decode's GIF). Pure Odin, any target. See docs/gif.md.
+// a file's first frame back (image.decode's GIF). Pure Formula, any target. See docs/gif.md.
 #module gif
 
 #import "base:intrinsics"
 #import "base:runtime"
-#import "formula:simd"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:simd"
+#import "std:collections"
+#import "std:memory"
 
 // How a frame's colours become at most 256.
 Quantizer :: enum u8 {

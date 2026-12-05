@@ -5,15 +5,15 @@
 // are made again here, in the draw, when the model changed: the draw comes after every change of the build, so no
 // figure points at a pen's ink that an undo of this build freed.
 
-#import "formula:math"
-virtual :: #import "formula:os"
-#import "formula:strings"
+#import "std:math"
+virtual :: #import "std:os"
+#import "std:strings"
 #import "../draw"
 #import "../font"
 marks :: #import "../marks"
 #import "../render"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file") MARK_HANDLE_SIDE :: 8     // a handle's side, logical pixels
 @(private = "file") MARK_CROP_DIM :: 0.55     // how dark the picture is outside the crop

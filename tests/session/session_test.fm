@@ -3,11 +3,11 @@
 //   odin test tests/session -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module session_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
+#import "std:collections"
 
 @(private = "file") App :: struct { clicks: int, field: ui.Line_Edit, typed: string }
 

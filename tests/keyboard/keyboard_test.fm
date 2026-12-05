@@ -4,16 +4,16 @@
 #module keyboard_test
 
 #import "base:runtime"
-#import "formula:sync"
-fmt :: #import "formula:format"
-#import "formula:testing"
+#import "std:sync"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:font"
 #import "trame:platform"
 store :: #import "trame:store"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A focused field's next wake right after an edit: the caret's flip (530 ms) and the margin of a wake, at most: the real clock goes on between the edit and the look.
 CARET_FLIP_WAKE_MS :: 535

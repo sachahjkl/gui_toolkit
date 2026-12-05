@@ -9,7 +9,7 @@ connection (`cdp.connect_wait`) and the waits that let a tool drop its sleeps.
 ## The irreducible parts
 
 - A desktop of its own: `toolbox.Sway` (homes, cache, config, renderer). The session only composes it.
-- The program in it, with `TOOLKIT_DEVTOOLS=<port>`, its own environment and its log.
+- The program in it, with `TRAME_DEVTOOLS=<port>`, its own environment and its log.
 - Files the program reads at its start, written after the desktop's folder is made anew (`sway_start` empties it) and
   before the program starts: preferences, a desktop entry.
 - A first connection with a bound, which fails at once when the program ended.

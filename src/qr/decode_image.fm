@@ -10,11 +10,11 @@
 // The map is affine: a picture of a screen (scaled, turned a quarter, a half), not a photograph seen at an angle.
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:slice"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // How many triples of finder patterns, best first, are tried before the picture is given up.
 @(private = "file") MAX_TRIPLES :: 6

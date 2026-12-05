@@ -3,14 +3,14 @@
 // Menus as wide as what they show, dialogs that open where they stay and fade in, the close button of a dialog's header,
 // the menu of a text area.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") MD_WINDOW :: [2]int{800, 600}
 // A row's label laid out wider than its text by less than this is not cut (sub-pixel rounding).

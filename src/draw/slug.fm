@@ -2,8 +2,8 @@
 
 #import "../font"
 #import "../render"
-#import "formula:collections"
-#import "formula:math"
+#import "std:collections"
+#import "std:math"
 
 // Text drawn by the Slug algorithm (font.Text_Renderer.Slug): a glyph is one instance of KIND_SLUG whose shaders read the
 // glyph's curves and bands from two textures (the font package's glyph pages, one row each), so text is sharp under any

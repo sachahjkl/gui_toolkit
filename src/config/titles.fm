@@ -1,18 +1,18 @@
-#module tk_config
+#module config
 
 // What a settings UI shows of a preference besides its dotted name: a readable title, the first sentence of its
 // description (the rest goes behind a "details" fold), the groups its name puts it in and their headings, and the
 // search over all of them. Nothing here allocates outside the given allocator, but title_register (the registry's).
 
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:unicode"
-#import "formula:utf8"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:strings"
+#import "std:text/unicode"
+#import "std:text/utf8"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The title of a preference, derived from its name (the definitions stay one name each: no second label to keep in
 // step, and every preference gets one). Its groups are the name's other segments (path_of), which a settings page shows

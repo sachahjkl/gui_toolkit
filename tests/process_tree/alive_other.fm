@@ -2,7 +2,7 @@
 #+build !windows
 #module process_tree_test
 
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 
 // (process trees are Linux's and Windows'; elsewhere the tests only compile)
 @(private)

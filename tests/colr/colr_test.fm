@@ -1,19 +1,19 @@
 // Tests of the COLR interpreter: the color-fonts test glyphs against Direct2D, tables made hostile, Noto Color Emoji
-// (tools/tk fetch_emoji puts it in build/emoji; the tests that need it are skipped without it) shaped, drawn and
+// (tools/trame fetch_emoji puts it in build/emoji; the tests that need it are skipped without it) shaped, drawn and
 // reached through the built-in emoji fallback.
 #module colr_test
 
-fmt :: #import "formula:format"
-rand :: #import "formula:random"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+rand :: #import "std:random"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 COLRV1 :: #load("../color_glyphs/data/test_glyphs-glyf_colr_1.ttf")
 
@@ -244,9 +244,9 @@ sfnt_table :: proc(data: []u8, tag: string) -> ([]u8, bool) {
 @(test)
 emoji_sequences_shape_to_one_glyph :: proc(t: ^testing.T) {
 	data, ok := emoji_font()
-	if !ok { _ = os.write_standard_output("skipped: build/emoji/NotoColorEmoji-COLRv1.ttf is missing (tools/tk fetch_emoji)\n"); return }
+	if !ok { _ = os.write_standard_output("skipped: build/emoji/NotoColorEmoji-COLRv1.ttf is missing (tools/trame fetch_emoji)\n"); return }
 	seqs, ok2 := emoji_sequences()
-	if !ok2 { _ = os.write_standard_output("skipped: emoji-test.txt is missing (tools/tk fetch_emoji -unicode)\n"); return }
+	if !ok2 { _ = os.write_standard_output("skipped: emoji-test.txt is missing (tools/trame fetch_emoji -unicode)\n"); return }
 	s: font.State
 	font.init(&s)
 	defer font.destroy(&s)
@@ -275,7 +275,7 @@ emoji_sequences_shape_to_one_glyph :: proc(t: ^testing.T) {
 @(test)
 adjacent_tag_sequences_shape_to_their_own_glyphs :: proc(t: ^testing.T) {
 	data, ok := emoji_font()
-	if !ok { _ = os.write_standard_output("skipped: build/emoji/NotoColorEmoji-COLRv1.ttf is missing (tools/tk fetch_emoji)\n"); return }
+	if !ok { _ = os.write_standard_output("skipped: build/emoji/NotoColorEmoji-COLRv1.ttf is missing (tools/trame fetch_emoji)\n"); return }
 	s: font.State
 	font.init(&s)
 	defer font.destroy(&s)

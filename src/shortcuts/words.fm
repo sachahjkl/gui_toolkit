@@ -1,15 +1,15 @@
-#module tk_shortcuts
+#module shortcuts
 
 // What a settings page says of a shortcut, plainly: the same words in every program (trame:prefs_page shows them under a
 // shortcut's line). Pure: `asked` is the keys the program asked for (its preference, as platform.hotkey_parse reads it;
 // "": none), `st` what the system said (status).
 
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 #import "../ascii"
 i18n :: #import "../i18n"
 #import "../platform"
-#import "formula:os"
+#import "std:os"
 
 // The state in words, for the weak line under the shortcut ("": nothing to say).
 status_text :: proc(asked: string, st: Status, allocator: Allocator = context.temp_allocator) -> string {

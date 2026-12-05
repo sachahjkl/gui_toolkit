@@ -1,6 +1,6 @@
-#module tk_paint
+#module paint
 
-#import "formula:math"
+#import "std:math"
 
 Paint_Kind :: enum u8 {
 	Solid,

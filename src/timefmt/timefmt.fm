@@ -6,12 +6,12 @@
 // of its own (ui.init starts it), so these procedures stay pure: no system call, and a test gives any offset. Their words
 // and units are in the language in use (trame:i18n).
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
+time :: #import "std:temporal"
 i18n :: #import "../i18n"
-#import "formula:os"
+#import "std:os"
 
 MS_PER_S         :: 1000
 SECS_PER_MINUTE  :: 60

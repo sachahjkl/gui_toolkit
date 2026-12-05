@@ -1,6 +1,6 @@
 #+build !windows
 #+build !linux
-#module tk_desktop
+#module desktop
 
 // Where the toolkit does not read the system's thumbnails: none (the program shows its own pictures or icons).
 

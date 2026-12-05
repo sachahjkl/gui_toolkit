@@ -1,6 +1,5 @@
-// Package tk_ocr: the text in a picture, read with what the system has (Windows: Windows.Media.Ocr; Linux: Tesseract,
-// loaded at run time). It blocks: a program calls it on a thread of its own. (Named tk_ocr: a program may have an `ocr`
-// package of its own.)
+// Package ocr: the text in a picture, read with what the system has (Windows: Windows.Media.Ocr; Linux: Tesseract,
+// loaded at run time). It blocks: a program calls it on a thread of its own.
 //
 //	r, err := ocr.recognize(pixels, width, height, stride, .RGBA)
 //	if err != .None { ... }                      // No_Engine, No_Language...
@@ -9,15 +8,15 @@
 //
 // Before an engine sees the picture it becomes grey, dark text on a light ground (inverted when the ground is dark), its
 // contrast stretched, and scaled up when its text is small (prepare.odin). See docs/ocr.md.
-#module tk_ocr
+#module ocr
 
-#import "formula:slice"
-#import "formula:strings"
+#import "std:slice"
+#import "std:strings"
 #import "../ascii"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Format :: enum u8 { RGBA, BGRA }
 

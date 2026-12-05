@@ -6,10 +6,10 @@
 // least one pen device is present so regular mice without a tablet stay on untouched core X11 events.
 
 #import "base:runtime"
-endian :: #import "formula:encoding"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+endian :: #import "std:encoding/base"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 Xinput_Lib :: struct {

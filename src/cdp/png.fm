@@ -1,11 +1,11 @@
-#module tk_cdp
+#module cdp
 
 // The pictures of a run: PNG read and written (the toolkit's png package), two compared, one made smaller.
 
-#import "formula:os"
+#import "std:os"
 png :: #import "../png"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // RGBA, 8 bits a channel, rows from the top.
 Picture :: struct {

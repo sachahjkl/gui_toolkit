@@ -2,9 +2,9 @@
 #module font
 
 #import "base:runtime"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The DirectWrite backend: IDWriteTextAnalyzer shapes (GetGlyphs / GetGlyphPlacements) and analyses (scripts, bidi,
 // line breaks with Windows' dictionaries), IDWriteFontFace answers coverage, metrics and outlines. And the system's

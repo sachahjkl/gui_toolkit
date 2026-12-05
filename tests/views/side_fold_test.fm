@@ -5,9 +5,9 @@
 // crossing; the band of the gap keeps the state; an unknown room changes nothing; a restart keeps a choice on its side;
 // the words of the memory.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 // (units of one em: the panel open at 14, the content's least 26, the gap 1; the threshold is a room of 40)
 @(private = "file") OPEN :: 14

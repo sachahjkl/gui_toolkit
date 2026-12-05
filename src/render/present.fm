@@ -1,13 +1,13 @@
 #module render
 
-fmt :: #import "formula:format"
-#import "formula:math"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
+fmt :: #import "std:format"
+#import "std:math"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
 #import "vendor:directx/dxgi"
 #import "../platform"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Presentation: how frames reach the screen and what became of them.
 //
@@ -155,7 +155,7 @@ vblank_grid :: proc(r: ^Renderer) -> (last: time.Tick, period_ns: f64, ok: bool)
 	return r.present.sync_tick, r.present.period_ns, true
 }
 
-// (qpc_to_tick(qpc): a QueryPerformanceCounter value on core:time's tick scale, present_windows.odin; zero elsewhere,
+// (qpc_to_tick(qpc): a QueryPerformanceCounter value on std:temporal's tick scale, present_windows.odin; zero elsewhere,
 // present_other.odin)
 
 // Damage rectangles handed to the present of a frame (Present1 dirty rects on Direct3D 12).

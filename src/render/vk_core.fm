@@ -1,15 +1,15 @@
 #module render
 
 #import "base:runtime"
-#import "formula:dynlib"
-fmt :: #import "formula:format"
-#import "formula:log"
-bits :: #import "formula:math"
-#import "formula:os"
-#import "formula:sync"
+#import "std:sys/dynlib"
+fmt :: #import "std:format"
+#import "std:log"
+bits :: #import "std:math"
+#import "std:os"
+#import "std:sync"
 vk :: #import "vendor:vulkan"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 #import "base:intrinsics"
 

@@ -9,19 +9,19 @@
 //   film.finish(&rec)
 #module film
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
-#import "formula:strings"
-thread :: #import "formula:threads"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "std:strings"
+thread :: #import "std:threads"
 #import "../platform"
 #import "../process"
 #import "../render"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
-#import "formula:temporal"
+#import "std:temporal"
 
 // What a film records: the program's headless window, its State, its renderer and how it makes a frame.
 App :: struct {

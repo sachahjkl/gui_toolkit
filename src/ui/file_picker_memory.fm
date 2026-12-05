@@ -8,15 +8,15 @@
 //	ui.file_dialog_memory(&app.ui, filepath.join({state_dir, "file_dialogs.txt"}))   // at the start, once
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
 #import "../fsx"
 store :: #import "../store"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The file's first line: another file is not read.
 FILE_MEMORY_HEADER :: "gui_toolkit file dialogs 1"

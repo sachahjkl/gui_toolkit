@@ -3,11 +3,11 @@
 // The chosen label of a segmented control reads on its pill (WCAG AA, 4.5) in every theme of ui.THEMES, dark and light,
 // machined or flat, and also when the palette's accent_text does not read on the accent (a program's own scheme, Wren's).
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") SEGMENT_RATIO :: 4.5
 

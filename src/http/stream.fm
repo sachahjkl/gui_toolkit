@@ -1,14 +1,14 @@
-#module tk_http
+#module http
 
 // A server's event stream (Server-Sent Events): `events` reads one until it ends, a pure parser turns its bytes into events.
 // src/md/features/streams.md says why it is a callback, why silence is its time limit and why no reconnection here.
 
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:os"
 
 // The longest silence of a stream when its Request says none: any byte, a server's heartbeat included, restarts it.
 STREAM_SILENCE :: 2 * time.Minute

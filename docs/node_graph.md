@@ -5,7 +5,7 @@ ports on its sides (or on its top and bottom edges) and optional widgets. A link
 its nodes, links, selection and undo. The widget draws them and returns events. The program applies the events, and the
 next frame shows the result.
 
-```odin
+```formula
 app.view: ui.Graph_View   // kept between frames: the offset, the zoom, the gesture in progress
 
 events := ui.node_graph("###flow", &app.view, nodes, links, app.selected[:], {
@@ -124,7 +124,7 @@ temp allocator too.
   cannot run away. When all nodes are panned off-screen, a floating "Back to content" button appears beside it, toward
   the middle, to call `graph_fit`.
 
-```odin
+```formula
 // Tower's swarm: a tree from top to bottom, each link in the state of its child
 looks := make([]ui.Graph_Link_Look, len(links), context.temp_allocator)
 for l, i in links { looks[i] = look_of(child_state(l.to_node)) }   // {intent = .Danger}, {dash = .Dashed}...
@@ -180,13 +180,13 @@ Each node in view is an accessibility group named by its title, with its subtitl
 
 ## A whole program
 
-```odin
-package flow
+```formula
+#module flow
 
-import "core:fmt"
-import host "trame:host"
-import "trame:platform"
-import "trame:ui"
+#import "std:format"
+#import "trame:host"
+#import "trame:platform"
+#import "trame:ui"
 
 Kind :: enum u8 { Picture, File }
 

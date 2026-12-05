@@ -45,7 +45,7 @@ Audit before edits:
 - Per-pass GPU timestamps already existed on both backends: Direct3D 11 disjoint + timestamp queries in `src/render/gpu_profile.odin` and `src/render/render_d3d.odin:887-916`, and WebGPU encoder timestamp queries in `src/render/wgpu_profile.odin` with `TimestampQuery` + `TimestampQueryInsideEncoders` enabled in `src/render/wgpu_core.odin:460-463`.
 - Gap 1: `wprof_init` (`src/render/wgpu_profile.odin:33`) did not check `g.can_timestamp`, so enabling GPU profiling on an adapter without timestamp queries issued invalid commands. Fixed by guarding `wprof_init` and adding `render.gpu_timestamps_supported`.
 - Gap 2: `Renderer` did not expose per-frame upload bytes or instance/draw counts outside the delayed GPU profile, and `.Upload` bytes counted `len(f.insts) * size_of(Rect_Inst)` instead of actual uploaded bytes. Added `render.Frame_Stats` and `render.frame_stats` on both backends.
-- Gap 3: no benchmark command existed. Added `tk render_bench` (`tools/render_bench/main.odin`, `tools/tk/render_bench.odin`).
+- Gap 3: no benchmark command existed. Added `tk render_bench` (`tools/render_bench/main.odin`, `tools/trame/render_bench.odin`).
 
 Baseline (`tk render_bench -frames:6`, `backend=wgpu`, `adapter="Mesa 26.1.8 (LLVM 21.1.8)"`, Vulkan lavapipe — software rasterizer, GPU ms indicative only; `-o:speed`):
 

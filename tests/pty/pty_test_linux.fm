@@ -4,18 +4,18 @@
 //   odin run tools/run_tests -- pty
 #module pty_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:linux"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/linux"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "trame:pty"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file") BOUND :: 30 * time.Second
 @(private = "file") END_BOUND_MS :: 15_000

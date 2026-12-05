@@ -4,11 +4,11 @@
 // button's corners, whatever radius the style around it has (src/md/features/interaction-states.md, "Rows"). A table's
 // tinted cell stays square: a row's corner is not drawn, a cell at it takes no curve from it.
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 Rows :: struct { list: ui.List_State, menu_open: bool, table: ui.Table }

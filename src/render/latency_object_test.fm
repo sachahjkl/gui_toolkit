@@ -1,8 +1,8 @@
 #+build windows
 #module render
 
-#import "formula:testing"
-win :: #import "formula:windows"
+#import "std:testing"
+win :: #import "std:sys/windows"
 
 // The frame latency object's surplus (present.odin: latency_lowered, latency_presented; present_windows.odin: latency_drain,
 // latency_take), against a semaphore that stands for it. No clocks and no window: the semaphore's count is the object's.

@@ -1,15 +1,15 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // The system scope on Windows (src/md/features/install-scope.md): the program in %ProgramFiles%\<vendor>\<name>, the
 // Start menu of every account, HKLM's record, classes and PATH; an administrator allows them through runas.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
-win :: #import "formula:windows"
+fmt :: #import "std:format"
+#import "std:strings"
+win :: #import "std:sys/windows"
 i18n :: #import "../i18n"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") POLICIES_KEY :: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`
 

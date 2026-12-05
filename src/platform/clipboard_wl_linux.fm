@@ -10,13 +10,13 @@
 // compositor. A get of a flavour another client owns reads it back over the selection transport.
 
 #import "base:runtime"
-#import "formula:slice"
-#import "formula:strings"
-thread :: #import "formula:threads"
-#import "formula:posix"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:slice"
+#import "std:strings"
+thread :: #import "std:threads"
+#import "std:sys/posix"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The MIME types the toolkit offers, in the order a paste target prefers them. Text has two aliases because clients
 // ask for either.

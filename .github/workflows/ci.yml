@@ -40,33 +40,33 @@ jobs:
             build/D3D12
             build/d3d10warp.dll
             build/LICENSE-WARP.txt
-          key: d3d12-windows-v1-${{ hashFiles('tools/tk/d3d12_runtime.fm') }}
+          key: d3d12-windows-v1-${{ hashFiles('tools/trame/d3d12_runtime.fm') }}
 
       - name: Cache Shokado (the Bento shader compiler)
         uses: actions/cache@v6
         with:
           path: build/shokado
-          key: shokado-windows-${{ hashFiles('tools/tk/shokado.fm') }}
+          key: shokado-windows-${{ hashFiles('tools/trame/shokado.fm') }}
 
-      - name: tools/tk
+      - name: tools/trame
         shell: pwsh
         timeout-minutes: 3
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/tk -o build/tk.obj
+          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/trame -o build/trame.obj
           if ($LASTEXITCODE) { exit 1 }
-          lld-link build/tk.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/tk.exe
+          lld-link build/trame.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/trame.exe
           if ($LASTEXITCODE) { exit 1 }
-          Remove-Item -Force -ErrorAction SilentlyContinue build/tk.obj
+          Remove-Item -Force -ErrorAction SilentlyContinue build/trame.obj
 
       # what the documentation names must exist
-      - name: Documentation (tk doc_check)
+      - name: Documentation (trame doc_check)
         shell: pwsh
         timeout-minutes: 3
-        run: ./build/tk.exe doc_check
+        run: ./build/trame.exe doc_check
 
       # a few seconds: every fragment of changelog.d is well formed and none was already released, ui/version.fm is
-      # the last published version (only `tk release` writes it). (tests/changelog tests the tool, with the other packages.)
+      # the last published version (only `trame release` writes it). (tests/changelog tests the tool, with the other packages.)
       - name: CHANGELOG fragments (tools/changelog)
         shell: pwsh
         timeout-minutes: 3
@@ -81,7 +81,7 @@ jobs:
       - name: Build the examples (parallel)
         shell: pwsh
         timeout-minutes: 5
-        run: ./build/tk.exe ci -examples -jobs:4
+        run: ./build/trame.exe ci -examples -jobs:4
 
       - name: "Shaders (Shokado's SPIR-V and DXIL from the Bento)"
         shell: pwsh
@@ -100,34 +100,34 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
 
       # the timelines of src/cdp against examples/whatsnew as a program of its own, over a real socket
-      - name: The timelines (tk timeline_test)
+      - name: The timelines (trame timeline_test)
         shell: pwsh
         timeout-minutes: 3
         run: |
-          ./build/tk.exe build whatsnew -fast
+          ./build/trame.exe build whatsnew -fast
           if ($LASTEXITCODE) { exit 1 }
-          ./build/tk.exe timeline_test
+          ./build/trame.exe timeline_test
           if ($LASTEXITCODE) { exit 1 }
 
-      # the console launcher (tools/console_launcher) beside a console program of its own (tk.exe): what it gives is what the
+      # the console launcher (tools/console_launcher) beside a console program of its own (trame.exe): what it gives is what the
       # program gives, its output and its exit code, through a pipe
       - name: The console launcher (tools/console_launcher)
         shell: pwsh
         timeout-minutes: 3
         run: |
-          formula build --emit-obj --target windows --release --collection trame=src --collection vendor=vendor --define "LAUNCHER_MARK=(tk console launcher)" --define LAUNCHER_DEFAULT=wait tools/console_launcher -o build/tk_com.obj
+          formula build --emit-obj --target windows --release --collection trame=src --collection vendor=vendor --define "LAUNCHER_MARK=(trame console launcher)" --define LAUNCHER_DEFAULT=wait tools/console_launcher -o build/trame_com.obj
           if ($LASTEXITCODE) { exit 1 }
-          lld-link build/tk_com.obj kernel32.lib shell32.lib /SUBSYSTEM:CONSOLE /OUT:build/tk.com
+          lld-link build/trame_com.obj kernel32.lib shell32.lib /SUBSYSTEM:CONSOLE /OUT:build/trame.com
           if ($LASTEXITCODE) { exit 1 }
-          Remove-Item -Force -ErrorAction SilentlyContinue build/tk_com.obj
-          $direct = (./build/tk.exe help 2>&1 | Out-String); $code = $LASTEXITCODE
-          $launched = (./build/tk.com help 2>&1 | Out-String); $lcode = $LASTEXITCODE
-          if ($direct -ne $launched -or $code -ne $lcode) { Write-Host "tk.exe: $code`n$direct`ntk.com: $lcode`n$launched"; exit 1 }
-          ./build/tk.com no-such-command *> $null; $bad = $LASTEXITCODE
-          ./build/tk.exe no-such-command *> $null
-          if ($bad -ne $LASTEXITCODE -or $bad -eq 0) { Write-Host "an unknown command: tk.com $bad, tk.exe $LASTEXITCODE"; exit 1 }
-          if (-not (Select-String -Path build/tk.com -Pattern '(tk console launcher)' -SimpleMatch -Quiet)) { Write-Host 'the mark is not in tk.com'; exit 1 }
-          exit 0   # (the step's code would be the last program's: tk.exe's 2 for the unknown command, on purpose)
+          Remove-Item -Force -ErrorAction SilentlyContinue build/trame_com.obj
+          $direct = (./build/trame.exe help 2>&1 | Out-String); $code = $LASTEXITCODE
+          $launched = (./build/trame.com help 2>&1 | Out-String); $lcode = $LASTEXITCODE
+          if ($direct -ne $launched -or $code -ne $lcode) { Write-Host "trame.exe: $code`n$direct`ntrame.com: $lcode`n$launched"; exit 1 }
+          ./build/trame.com no-such-command *> $null; $bad = $LASTEXITCODE
+          ./build/trame.exe no-such-command *> $null
+          if ($bad -ne $LASTEXITCODE -or $bad -eq 0) { Write-Host "an unknown command: trame.com $bad, trame.exe $LASTEXITCODE"; exit 1 }
+          if (-not (Select-String -Path build/trame.com -Pattern '(trame console launcher)' -SimpleMatch -Quiet)) { Write-Host 'the mark is not in trame.com'; exit 1 }
+          exit 0   # (the step's code would be the last program's: trame.exe's 2 for the unknown command, on purpose)
 
   # Prepares and saves the Windows native library (-profile:ci, no fat LTO), emoji font, and D3D12+WARP runtime once
   # before the sharded test matrix runs. Warm runs hit all four caches in ~15 seconds without installing Formula.
@@ -143,11 +143,11 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            build/native/gt_native.lib
+            build/native/trame_native.lib
             build/native/STAMP
-          key: native-windows-ci-v2-${{ hashFiles('native/**') }}
+          key: native-windows-ci-v3-${{ hashFiles('native/**') }}
 
-      # (libghostty-vt, tests/vt's: Zig and Ghostty pinned in tools/tk/native_vt.fm)
+      # (libghostty-vt, tests/vt's: Zig and Ghostty pinned in tools/trame/native_vt.fm)
       - name: Restore libghostty-vt cache
         id: cache-vt
         uses: actions/cache/restore@v6
@@ -155,14 +155,14 @@ jobs:
           path: |
             build/native/ghostty-vt-static.lib
             build/native/VT_STAMP
-          key: vt-windows-v1-${{ hashFiles('tools/tk/native_vt.fm') }}
+          key: vt-windows-v1-${{ hashFiles('tools/trame/native_vt.fm') }}
 
       - name: Restore emoji font cache
         id: cache-emoji
         uses: actions/cache/restore@v6
         with:
           path: build/emoji
-          key: emoji-v1-${{ hashFiles('tools/tk/emoji.fm') }}
+          key: emoji-v1-${{ hashFiles('tools/trame/emoji.fm') }}
 
       - name: Restore Direct3D 12 debug runtime cache
         id: cache-d3d12
@@ -172,42 +172,42 @@ jobs:
             build/D3D12
             build/d3d10warp.dll
             build/LICENSE-WARP.txt
-          key: d3d12-windows-debug-v1-${{ hashFiles('tools/tk/d3d12_runtime.fm') }}
+          key: d3d12-windows-debug-v1-${{ hashFiles('tools/trame/d3d12_runtime.fm') }}
 
       - name: Setup Formula and MSVC (on cache miss)
         if: steps.cache-native.outputs.cache-hit != 'true' || steps.cache-vt.outputs.cache-hit != 'true' || steps.cache-emoji.outputs.cache-hit != 'true' || steps.cache-d3d12.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-formula
 
-      - name: Build tools/tk (on cache miss)
+      - name: Build tools/trame (on cache miss)
         if: steps.cache-native.outputs.cache-hit != 'true' || steps.cache-vt.outputs.cache-hit != 'true' || steps.cache-emoji.outputs.cache-hit != 'true' || steps.cache-d3d12.outputs.cache-hit != 'true'
         shell: pwsh
         timeout-minutes: 3
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/tk -o build/tk.obj
+          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/trame -o build/trame.obj
           if ($LASTEXITCODE) { exit 1 }
-          lld-link build/tk.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/tk.exe
+          lld-link build/trame.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/trame.exe
           if ($LASTEXITCODE) { exit 1 }
-          Remove-Item -Force -ErrorAction SilentlyContinue build/tk.obj
+          Remove-Item -Force -ErrorAction SilentlyContinue build/trame.obj
 
       - name: Fetch emoji font (on cache miss)
         if: steps.cache-emoji.outputs.cache-hit != 'true'
         shell: pwsh
         timeout-minutes: 3
-        run: ./build/tk.exe fetch_emoji -unicode
+        run: ./build/trame.exe fetch_emoji -unicode
 
       - name: Save emoji font cache
         if: steps.cache-emoji.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: build/emoji
-          key: emoji-v1-${{ hashFiles('tools/tk/emoji.fm') }}
+          key: emoji-v1-${{ hashFiles('tools/trame/emoji.fm') }}
 
       - name: Fetch Direct3D 12 + WARP runtime (on cache miss)
         if: steps.cache-d3d12.outputs.cache-hit != 'true'
         shell: pwsh
         timeout-minutes: 3
-        run: ./build/tk.exe fetch_d3d12 -debug
+        run: ./build/trame.exe fetch_d3d12 -debug
 
       - name: Save Direct3D 12 debug runtime cache
         if: steps.cache-d3d12.outputs.cache-hit != 'true'
@@ -217,29 +217,29 @@ jobs:
             build/D3D12
             build/d3d10warp.dll
             build/LICENSE-WARP.txt
-          key: d3d12-windows-debug-v1-${{ hashFiles('tools/tk/d3d12_runtime.fm') }}
+          key: d3d12-windows-debug-v1-${{ hashFiles('tools/trame/d3d12_runtime.fm') }}
 
       - name: Build native library (-profile:ci, on cache miss)
         if: steps.cache-native.outputs.cache-hit != 'true'
         shell: pwsh
         timeout-minutes: 15
-        run: ./build/tk.exe build_native -profile:ci
+        run: ./build/trame.exe build_native -profile:ci
 
       - name: Save native library cache
         if: steps.cache-native.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
-            build/native/gt_native.lib
+            build/native/trame_native.lib
             build/native/STAMP
-          key: native-windows-ci-v2-${{ hashFiles('native/**') }}
+          key: native-windows-ci-v3-${{ hashFiles('native/**') }}
 
-      # (the release's gt-vt archive when there is one, else Zig builds it)
+      # (the release's trame-vt archive when there is one, else Zig builds it)
       - name: libghostty-vt (on cache miss)
         if: steps.cache-vt.outputs.cache-hit != 'true'
         shell: pwsh
         timeout-minutes: 15
-        run: ./build/tk.exe build_native -features:vt
+        run: ./build/trame.exe build_native -features:vt
 
       - name: Save libghostty-vt cache
         if: steps.cache-vt.outputs.cache-hit != 'true'
@@ -248,7 +248,7 @@ jobs:
           path: |
             build/native/ghostty-vt-static.lib
             build/native/VT_STAMP
-          key: vt-windows-v1-${{ hashFiles('tools/tk/native_vt.fm') }}
+          key: vt-windows-v1-${{ hashFiles('tools/trame/native_vt.fm') }}
 
   tests:
     name: Tests (WARP shard ${{ matrix.shard }}/4)
@@ -268,9 +268,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            build/native/gt_native.lib
+            build/native/trame_native.lib
             build/native/STAMP
-          key: native-windows-ci-v2-${{ hashFiles('native/**') }}
+          key: native-windows-ci-v3-${{ hashFiles('native/**') }}
 
       - name: Restore libghostty-vt cache
         uses: actions/cache/restore@v6
@@ -278,13 +278,13 @@ jobs:
           path: |
             build/native/ghostty-vt-static.lib
             build/native/VT_STAMP
-          key: vt-windows-v1-${{ hashFiles('tools/tk/native_vt.fm') }}
+          key: vt-windows-v1-${{ hashFiles('tools/trame/native_vt.fm') }}
 
       - name: Restore emoji font cache
         uses: actions/cache/restore@v6
         with:
           path: build/emoji
-          key: emoji-v1-${{ hashFiles('tools/tk/emoji.fm') }}
+          key: emoji-v1-${{ hashFiles('tools/trame/emoji.fm') }}
 
       - name: Restore Direct3D 12 debug runtime cache
         uses: actions/cache/restore@v6
@@ -293,7 +293,7 @@ jobs:
             build/D3D12
             build/d3d10warp.dll
             build/LICENSE-WARP.txt
-          key: d3d12-windows-debug-v1-${{ hashFiles('tools/tk/d3d12_runtime.fm') }}
+          key: d3d12-windows-debug-v1-${{ hashFiles('tools/trame/d3d12_runtime.fm') }}
 
       - name: Tests (tools/run_tests shard ${{ matrix.shard }}/4)
         shell: pwsh
@@ -349,17 +349,17 @@ jobs:
         with:
           server-url: https://cache.froment.software
 
-      - name: Checks and examples (tk ci -checks -no-cross-checks)
+      - name: Checks and examples (trame ci -checks -no-cross-checks)
         run: |
-          export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
+          export TRAME_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
           export FONTCONFIG_FILE="$(nix build --no-link --print-out-paths .#test-fonts)"
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o
-            cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
-            rm -f build/tk.o
-            ./build/tk ci -checks -no-cross-checks -jobs:4
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/trame -o build/trame.o
+            cc -no-pie build/trame.o -lm -ldl -lpthread -o build/trame
+            rm -f build/trame.o
+            ./build/trame ci -checks -no-cross-checks -jobs:4
           '
 
   linux-cross-checks:
@@ -425,17 +425,17 @@ jobs:
 
       - name: Linux tests (tools/run_tests shard ${{ matrix.shard }}/4)
         run: |
-          export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
+          export TRAME_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
           export FONTCONFIG_FILE="$(nix build --no-link --print-out-paths .#test-fonts)"
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            export VK_DRIVER_FILES="$TOOLKIT_TEST_LAVAPIPE"
-            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o
-            cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
-            rm -f build/tk.o
-            ./build/tk build_native
-            ./build/tk build_native -features:vt
+            export VK_DRIVER_FILES="$TRAME_TEST_LAVAPIPE"
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/trame -o build/trame.o
+            cc -no-pie build/trame.o -lm -ldl -lpthread -o build/trame
+            rm -f build/trame.o
+            ./build/trame build_native
+            ./build/trame build_native -features:vt
             formula build --emit-obj --collection trame=src --collection vendor=vendor tools/run_tests -o build/run_tests.o
             cc -no-pie build/run_tests.o -lm -ldl -lpthread -o build/run_tests
             rm -f build/run_tests.o
@@ -473,16 +473,16 @@ jobs:
           </busconfig>
           EOF
 
-      - name: Virtual desktop tests (tk desktop_tests)
+      - name: Virtual desktop tests (trame desktop_tests)
         run: |
-          export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
+          export TRAME_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
           export FONTCONFIG_FILE="$(nix build --no-link --print-out-paths .#test-fonts)"
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            export VK_DRIVER_FILES="$TOOLKIT_TEST_LAVAPIPE"
-            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o
-            cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
-            rm -f build/tk.o
-            XORG="sudo $(command -v Xorg)" timeout 480 ./build/tk desktop_tests
+            export VK_DRIVER_FILES="$TRAME_TEST_LAVAPIPE"
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/trame -o build/trame.o
+            cc -no-pie build/trame.o -lm -ldl -lpthread -o build/trame
+            rm -f build/trame.o
+            XORG="sudo $(command -v Xorg)" timeout 480 ./build/trame desktop_tests
           '

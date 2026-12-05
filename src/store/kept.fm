@@ -1,16 +1,16 @@
-#module tk_store
+#module store
 
 // Kept values: a number per id, beside a program's preferences (a session's zoom, a shell's, a pane's width per
 // document). A value at its rest is not kept: forgotten, it follows that rest when the rest changes. They are read once
 // from their Store into memory as numbers, so a frame that shows them reads no text. The Store is the program's: it
 // opens and closes it; Kept only reads it at kept_load and writes through it.
 
-fmt :: #import "formula:format"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Kept :: struct {
 	file:   ^Store,

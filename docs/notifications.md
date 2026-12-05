@@ -5,7 +5,7 @@
 Windows Runtime (`notify_windows.fm`, with the [winrt](winrt.md) package). On other systems `notify_supported` is
 false. `tray_notify` ([tray.md](tray.md)) shows a notification from a tray icon; on Linux it uses the same code.
 
-```odin
+```formula
 platform.notify_set_app({name = "Chat", aumid = "Example.Chat", icon_path = icon})   // once, before the first window
 
 id, ok := platform.notify(w, {
@@ -49,7 +49,7 @@ for e in platform.poll_events(w, true) {
 
 A notification of a long task (a download) shows its bar and is sent again with `replace` as the task goes on:
 
-```odin
+```formula
 n := platform.Notification{title = "report.pdf", actions = {{1, "Cancel"}, {2, "Show"}}, silent = true,
 	progress = {shown = true, value = 0.42, status = "4.2 MB of 10 MB"}, replace = app.download_id}
 platform.notify_async(app.anchor, n, on_shown, app)   // on_shown keeps the id for the next update
@@ -138,7 +138,7 @@ prefs_page's standard preference `general.messages` (`prefs_page.announce_mode`)
 the window, as is one with `in_window = true`: a hint about the window itself ("press Esc to leave full screen"), which a
 notification would show away from it and which Off must not hide.
 
-```odin
+```formula
 app.announcer = {mode = prefs_page.announce_mode(&app.prefs), window = app.anchor}
 ui.announce(&app.announcer, .Good, "Copied to the clipboard")
 ui.announce(&app.announcer, .Good, "Saved", path)

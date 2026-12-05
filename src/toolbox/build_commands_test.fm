@@ -1,14 +1,14 @@
-#module tk_toolbox
+#module toolbox
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
 testkit :: #import "../testkit"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 fm_target :: #import "base:target"
 
 @(private = "file")
@@ -64,7 +64,7 @@ native_parts_per_option :: proc(t: ^testing.T) {
 		testing.expectf(t, len(native_parts(p, target)) == 0, "%v: nothing of the toolkit's library", fmt.value(int(target)))
 	}
 	// (the defines stay the program's: the features give theirs as before)
-	testing.expect(t, slice.equal(feature_defines(p.features, .Linux, ""), []string{"-define:TOOLKIT_DEVTOOLS=true"}))
+	testing.expect(t, slice.equal(feature_defines(p.features, .Linux, ""), []string{"-define:TRAME_DEVTOOLS=true"}))
 	// (libghostty-vt is Zig's: no program's Rust library carries it)
 	p.features += {.Vt}
 	for target in ([]fm_target.Os{.Windows, .Linux, .Darwin}) {
@@ -72,7 +72,7 @@ native_parts_per_option :: proc(t: ^testing.T) {
 	}
 	p.native_carried = false
 	testing.expect(t, slice.equal(native_parts(p, .Linux), []string{"text", "mermaid", "vt"}))
-	testing.expect(t, slice.equal(feature_defines(p.features, .Windows, ""), []string{"-define:TOOLKIT_DEVTOOLS=true", "-define:GT_VT=true"}))
+	testing.expect(t, slice.equal(feature_defines(p.features, .Windows, ""), []string{"-define:TRAME_DEVTOOLS=true", "-define:GT_VT=true"}))
 }
 
 // The options add their steps, and only theirs.
@@ -236,16 +236,16 @@ test_lines_per_package :: proc(t: ^testing.T) {
 	o.tests = tests[:]
 	lines := test_lines(o)
 	testing.expect_value(t, len(lines), 3)
-	testing.expect(t, slice.contains(lines[0], "-define:ODIN_TEST_THREADS=1"), "one_thread: one thread")
-	testing.expect(t, !slice.contains(lines[1], "-define:ODIN_TEST_THREADS=1") && slice.contains(lines[1], "-out:build/test_src_fs" + EXE_SUFFIX))
+	testing.expect(t, slice.contains(lines[0], "-define:#config(TEST, false)_THREADS=1"), "one_thread: one thread")
+	testing.expect(t, !slice.contains(lines[1], "-define:#config(TEST, false)_THREADS=1") && slice.contains(lines[1], "-out:build/test_src_fs" + EXE_SUFFIX))
 	tool := (strings.join(context.temp_allocator, lines[2], " ") or_else "")
 	testing.expect(t, strings.has_prefix(tool, "odin test tools/sampletool -collection:trame="), tool)
 	testing.expect(t, !strings.contains(tool, LINUX_LINK_FLAG) && !strings.contains(tool, "TOOLKIT_BLOCKING_CHECK"), "the tool links nothing native")
 
 	named := test_lines(o, "sample.test_a,sample.test_b")
 	testing.expect_value(t, len(named), 1)
-	testing.expect(t, named[0][2] == "src" && slice.contains(named[0], "-define:ODIN_TEST_NAMES=sample.test_a,sample.test_b"))
-	testing.expect(t, slice.contains(named[0], "-define:ODIN_TEST_THREADS=1"))
+	testing.expect(t, named[0][2] == "src" && slice.contains(named[0], "-define:#config(TEST, false)_NAMES=sample.test_a,sample.test_b"))
+	testing.expect(t, slice.contains(named[0], "-define:#config(TEST, false)_THREADS=1"))
 }
 
 // The thumbnail provider: a DLL of the program's package beside the build, with the features' defines, optimised for a

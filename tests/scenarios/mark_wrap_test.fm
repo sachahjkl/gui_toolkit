@@ -2,11 +2,11 @@
 
 // A check box's long label with `wrap`: on the next lines, within its column, the row as tall as they are; without it, one line.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 LONG :: "Contrat entre unités - Format d'unité, description des fonctions, convention d'appel, chargeur"

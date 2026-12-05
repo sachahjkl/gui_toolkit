@@ -1,10 +1,10 @@
-#module tk_release
+#module release
 
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 toolbox :: #import "../toolbox"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // What a release asks for: "patch", "minor" or "major" (the next one after the last published version), or an exact
 // "x.y.z", which must come after it. Two sessions that publish at the same time each take their own number this way.

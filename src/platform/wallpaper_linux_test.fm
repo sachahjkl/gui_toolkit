@@ -6,9 +6,9 @@
 // of the person running the tests. The bus is named to the call, not by DBUS_SESSION_BUS_ADDRESS: the other tests of
 // the package run on other threads and read the environment.)
 
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 
 @(test)
 set_wallpaper_says_why_it_cannot :: proc(t: ^testing.T) {

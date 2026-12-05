@@ -9,10 +9,10 @@
 // Drag_Data from its offer and runs the system's drag.
 
 #import "base:runtime"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private) DND_SOURCE_WAIT_MS :: 60000   // a drag from the window gives up after this long without a sign of the user
 @(private) DND_FINISH_WAIT_MS :: 5000    // a target that took a drop has this long to say it is done

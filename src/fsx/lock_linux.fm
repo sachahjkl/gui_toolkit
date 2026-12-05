@@ -1,9 +1,9 @@
 #+build linux
 #module fsx
 
-#import "formula:strings"
-#import "formula:linux"
-#import "formula:os"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:os"
 
 @(private)
 file_lock_try :: proc(path: string) -> (l: File_Lock, result: Lock_Result) {

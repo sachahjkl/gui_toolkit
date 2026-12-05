@@ -1,7 +1,7 @@
 #+build linux, darwin, freebsd, openbsd, netbsd
-#module tk_process
+#module process
 
-#import "formula:posix"
+#import "std:sys/posix"
 
 // A child that closes its input while run writes to it is an EPIPE for that write, not the end of this process. Leaves
 // a handler the program set itself (platform.sigpipe_ignore does the same).

@@ -1,9 +1,9 @@
 #module shell_thumbnail
 
-#import "formula:testing"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:testing"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(test)
 a_registry_clsid_reads_as_windows_lays_it_out :: proc(t: ^testing.T) {

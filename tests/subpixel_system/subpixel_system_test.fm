@@ -4,11 +4,11 @@
 // What the system says of text's colour stripes, on Linux: fontconfig's configuration. A process reads it once (FcInit), so this
 // package holds this one test, its configuration given before anything opens fontconfig.
 
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:testing"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:testing"
 #import "trame:font"
-#import "formula:strings"
+#import "std:strings"
 
 @(test)
 the_stripes_are_fontconfig_s :: proc(t: ^testing.T) {

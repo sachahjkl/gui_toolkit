@@ -4,10 +4,10 @@
 // nothing follows the card; a list card's first row sits as far from its edges as any card's content, and its rows are
 // split by a hairline; a well's inset is the same on its four sides, and a well without an edge draws none.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 spacing_build :: proc(s: ^session.Session) {

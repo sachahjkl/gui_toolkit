@@ -1,17 +1,17 @@
-#module tk_cdp
+#module cdp
 
 // What a tool does to a toolkit window: the Toolkit.* methods of src/devtools and the protocol's input and pictures.
 
-base64 :: #import "formula:encoding"
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-time :: #import "formula:temporal"
+base64 :: #import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "../ascii"
 tk_json :: #import "../json"
-#import "formula:memory"
+#import "std:memory"
 
 Box :: struct {
 	name, text: string,

@@ -1,12 +1,12 @@
 #module tests_shaders
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
 #import "trame:render"
-#import "formula:collections"
+#import "std:collections"
 #import "base:target"
 
 // The shaders of the Vulkan and Direct3D 12 backends are Bento (render/*.bento), compiled by Shokado into one SPIR-V and one DXIL blob
@@ -40,7 +40,7 @@ repo_root :: proc() -> string {
 @(test)
 blobs_match_bento :: proc(t: ^testing.T) {
 	testing.expectf(t, render.BENTO_BLOBS_HASH == render.bento_hash(context.temp_allocator),
-		"src/render/shaders is stale (it was not written from the current Bento sources): run odin run tools/shaders")
+		"src/render/shaders is stale (it was not written from the current Bento sources): run ./build/shaders")
 	shaders_dir := fmt.printf_alloc(context.temp_allocator, "%s/src/render/shaders", fmt.value(repo_root()))
 	for e in render.SHADER_ENTRIES {
 		if e.spirv != nil {
@@ -77,7 +77,7 @@ app_shaders_match_bento :: proc(t: ^testing.T) {
 		if src_err != .None { continue }
 		got_hash, hash_err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/%s/%s.sha256", fmt.value(root), fmt.value(c.dir), fmt.value(c.name)))
 		want_hash := render.app_module_hash(string(src), context.temp_allocator)
-		testing.expectf(t, hash_err == .None && strings.trim_space(string(got_hash)) == want_hash, "%s/%s.sha256 is stale: run odin run tools/shaders -- app %s %s %s", fmt.value(c.dir), fmt.value(c.name), fmt.value(c.name), fmt.value(c.src), fmt.value(c.dir))
+		testing.expectf(t, hash_err == .None && strings.trim_space(string(got_hash)) == want_hash, "%s/%s.sha256 is stale: run ./build/shaders app %s %s %s", fmt.value(c.dir), fmt.value(c.name), fmt.value(c.name), fmt.value(c.src), fmt.value(c.dir))
 		spv, spv_err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/%s/%s.spv", fmt.value(root), fmt.value(c.dir), fmt.value(c.name)))
 		testing.expectf(t, spv_err == .None && is_spirv(spv), "%s/%s.spv is missing or not SPIR-V", fmt.value(c.dir), fmt.value(c.name))
 		dxil, dxil_err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/%s/%s.dxil", fmt.value(root), fmt.value(c.dir), fmt.value(c.name)))

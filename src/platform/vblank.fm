@@ -7,10 +7,10 @@
 //
 //   v, ok := vblank_timing(native_surface_handles(w))
 
-#import "formula:math"
+#import "std:math"
 
 Vblank_Timing :: struct {
-	last_ns:   i64,   // the vblank the last picture shown reached the screen at, on core:time's tick clock (0: none yet)
+	last_ns:   i64,   // the vblank the last picture shown reached the screen at, on std:temporal's tick clock (0: none yet)
 	msc:       u64,   // the output's refresh counter at that vblank (0: the compositor keeps none)
 	period_ns: f64,   // the refresh period: the compositor's, else measured (0: not known yet)
 	lead_ns:   f64,   // how long before a vblank a present must be made to be shown at it, learned (vblank_lead_learn)
@@ -26,7 +26,7 @@ Vblank_Timing :: struct {
 // Weight of a new measure in the running period.
 @(private = "file") VBLANK_PERIOD_SMOOTHING :: 0.1
 
-// A picture was shown at `at_ns` (core:time's tick clock), at the refresh `msc` (0: none counted). `refresh_ns`: the
+// A picture was shown at `at_ns` (std:temporal's tick clock), at the refresh `msc` (0: none counted). `refresh_ns`: the
 // period the compositor gave (0: unknown or variable). `hint_ns`: the period of the output's mode (0: none), the first
 // guess when the compositor gives neither period nor counter. `present_ns`: when the picture was presented (0: unknown),
 // which teaches the lead. Pure.

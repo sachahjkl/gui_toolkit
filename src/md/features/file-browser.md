@@ -1,7 +1,7 @@
 # The file picker's behaviour: intent
 
 What the person sees and the API are in [docs/file-browser.md](../../../docs/file-browser.md). This file keeps the
-reasons of the picker's behaviour; its layers (a program's picker, the dialog, the request as a value, gt-file-picker)
+reasons of the picker's behaviour; its layers (a program's picker, the dialog, the request as a value, trame-file-picker)
 are in [file-picker.md](file-picker.md).
 
 ## Purpose
@@ -59,7 +59,7 @@ modal loop) or depend on the desktop (portal, zenity, kdialog). They stay one se
   machine's, one per process: a global of class `process`, read by one thread `ui.init` starts, again each minute (a
   zone or a daylight saving change during a run). The picker, the scroll marks and every program read the same value.
   Refused: an offset per State or per widget (each one read it, and they disagreed after a change), and
-  `core:time/timezone` (it loads and parses the zone's file at each reading; libc and Win32 answer the same question).
+  `std:temporal` (it loads and parses the zone's file at each reading; libc and Win32 answer the same question).
 - **Search in subfolders is a call of the source** (`File_Source.find`), not a walk of the picker over `list`. A
   server walks its own disk in one request; the picker asking a listing per folder would be thousands of requests.
   The answer is ranked by the source, best first, at most `limit`: the picker shows it as it is (no re-sort, no
@@ -82,8 +82,8 @@ modal loop) or depend on the desktop (portal, zenity, kdialog). They stay one se
   as the views do (the focus in it). The modal's own rule
   (`keys_held_by_dialog`) is not enough: a program may set `keys_behind_dialogs`, and typed text, `key_pressed_peek`
   and a program's own reading of the events went around it.
-- **A local link's target and a thumbnail's file are statted through `fsx.stat_follow`, never `core:os`'s `os.stat`.**
-  On Windows, `core:os`'s `_file_info_from_get_file_information_by_handle` sets `File_Info.fullpath = name` without
+- **A local link's target and a thumbnail's file are statted through `fsx.stat_follow`, never `std:os`'s `os.stat`.**
+  On Windows, `std:os`'s `_file_info_from_get_file_information_by_handle` sets `File_Info.fullpath = name` without
   cloning the caller's string for every reparse point (a junction such as `My Documents` or `Application Data`, a
   symbolic link, a OneDrive cloud file); `os.file_info_delete` then freed the caller's path string, and the caller's own
   `delete` freed it a second time (`0xC0000374` heap corruption in `RtlFreeHeap` when opening a folder). `fsx.stat_follow`
@@ -93,9 +93,9 @@ modal loop) or depend on the desktop (portal, zenity, kdialog). They stay one se
   folder and in the walk. On Windows the mark is `FILE_ATTRIBUTE_HIDDEN` alone: Explorer's Hidden items shows those, and
   a file with `SYSTEM` but not `HIDDEN` is shown by Explorer too. `HIDDEN` and `SYSTEM` together are Explorer's
   "protected operating system files", a second toggle; one Hidden files toggle shows them with the others (they carry
-  `HIDDEN`). The attribute comes from `FindFirstFileW` / `FindNextFileW`'s records: `core:os`'s `File_Info` drops it
+  `HIDDEN`). The attribute comes from `FindFirstFileW` / `FindNextFileW`'s records: `std:os`'s `File_Info` drops it
   (and opens each entry to stat it), and a `GetFileAttributesW` per entry would be one more call per entry of a walk of
-  200 000. Refused: a `when ODIN_OS` in `file_local.odin` (the system's code is in `fsx_<os>.odin`), and a second read
+  200 000. Refused: a `when target.OS` in `file_local.odin` (the system's code is in `fsx_<os>.odin`), and a second read
   of each folder for the attributes alone (two readings that can disagree).
 - **`File_Place` is in `platform`.** `platform.File_Dialog` stays the one options struct, with `places`, and with
   `row_actions`: a program's acts in a row's context menu (downloads.md says why data of the options and why the

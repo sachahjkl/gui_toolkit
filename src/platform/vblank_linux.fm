@@ -1,9 +1,9 @@
 #+build linux
 #module platform
 
-#import "formula:posix"
+#import "std:sys/posix"
 
-// The clock of a display server's timestamps, moved to core:time's (CLOCK_MONOTONIC_RAW on Linux), which the pacer and the
+// The clock of a display server's timestamps, moved to std:temporal's (CLOCK_MONOTONIC_RAW on Linux), which the pacer and the
 // frame statistics use. Wayland's presentation answers are on the clock the compositor announces (CLOCK_MONOTONIC on
 // sway, KWin, Mutter), X11's Present answers on CLOCK_MONOTONIC.
 
@@ -11,7 +11,7 @@
 @(private) CLOCK_ID_MONOTONIC :: 1
 @(private) CLOCK_ID_MONOTONIC_RAW :: 4
 
-// `t_ns` on the clock `clock_id`, on core:time's tick clock. 0: a clock cannot be read.
+// `t_ns` on the clock `clock_id`, on std:temporal's tick clock. 0: a clock cannot be read.
 @(private)
 clock_to_tick_ns :: proc(t_ns: i64, clock_id: u32) -> i64 {
 	if clock_id == CLOCK_ID_MONOTONIC_RAW { return t_ns }

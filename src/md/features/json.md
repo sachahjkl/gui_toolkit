@@ -10,7 +10,7 @@ that is no UTF-8 (raw or U+FFFD), a float read as an integer. One package fixes 
 
 ## Decisions
 
-- **Parsing stays `core:encoding/json`.** The package adds no parser and no value type: it reads the `json.Value` that
+- **Parsing stays `std:encoding/json`.** The package adds no parser and no value type: it reads the `json.Value` that
   `json.parse` makes, and its writer's output reads back with `json.parse`. A second parser is a second set of bugs.
 - **A read is a path with a default, and never panics.** `text(v, "a", 0, "b", default = "x")` walks object keys
   (`string`) and array indices (`int`). A missing key, an index out of range, a step into a value that is not an
@@ -35,7 +35,7 @@ that is no UTF-8 (raw or U+FFFD), a float read as an integer. One package fixes 
 
 ## Refused alternatives
 
-- **A JSON parser of our own, or a typed tree.** `core:encoding/json` parses correctly and is maintained with Odin.
+- **A JSON parser of our own, or a typed tree.** `std:encoding/json` parses correctly and is maintained with Odin.
 - **`json.marshal` / `json.unmarshal` for every case.** They fit a struct that mirrors the document. The protocols that
   the programs speak have optional fields, unions by a `type` field and names that are not Odin names; a path read and
   a writer fit them better. A program can still use them where they fit.

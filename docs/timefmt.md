@@ -1,6 +1,6 @@
 # timefmt: times as people read them
 
-`import "trame:timefmt"` (or the relative path of the submodule). Any target.
+`#import "trame:timefmt"` (or the relative path of the submodule). Any target.
 
 A time is milliseconds since 1970 (UTC), as servers and JavaScript give them. The local clock is UTC plus
 `offset_minutes`, which the caller passes. The procedures that format make no system call. Each result is in temp memory
@@ -37,12 +37,12 @@ reads the same value: a change of zone or of daylight saving shows everywhere wi
 
 From 1 KB on, `size`, `rate`, `write_size` and `write_rate` put a no-break space (U+00A0, `i18n.NO_BREAK_SPACE`)
 between the number and its unit: the unit never goes alone to the next line. A test that compares the text writes
-`"7.0 KB"` or `"1.5 MB/s"` in its Odin string, not a plain space. Under 1 KB the space is plain ("512 B").
+`"7.0 KB"` or `"1.5 MB/s"` in its Formula string, not a plain space. Under 1 KB the space is plain ("512 B").
 
 The constants `MS_PER_S`, `SECS_PER_MINUTE`, `SECS_PER_HOUR`, `SECS_PER_DAY`, `SECS_PER_WEEK`, `MINUTES_PER_HOUR` and
 `MINUTES_PER_DAY` are exported for the arithmetic around them.
 
-```odin
+```formula
 offset := timefmt.local_offset_minutes()   // (the watch's last reading: no system call here)
 started := timefmt.clock(task.started_ms, offset, {seconds = true})
 if timefmt.local_day(task.started_ms, offset) != timefmt.local_day(now, offset) {
@@ -51,4 +51,4 @@ if timefmt.local_day(task.started_ms, offset) != timefmt.local_day(now, offset) 
 label := fmt.tprintf("started %s, %s ago", started, timefmt.duration(now - task.started_ms))
 ```
 
-`odin run tools/run_tests -- timefmt` tests it.
+`./build/run_tests timefmt` tests it.

@@ -40,7 +40,7 @@ src/platform/dialogs.fm strings.equal_fold(name[len(name) - len(ext):], ext)  # 
 src/platform/dialogs.fm } else if strings.equal_fold(p, name) {  # a file name against a dialog's filter, as the system's dialog matches it
 src/ui/box_find.fm lower := strings.to_lower_alloc(context.temp_allocator, text  # user text: the words of a box a film or a test looks for, as the interface shows them
 src/ui/box_find.fm strings.contains(strings.to_lower_alloc(context.temp_allocator, box_text(b)  # user text: the text of a box a film or a test looks for
-tools/tk/main.fm !strings.equal_fold(fi.name, name)  # a file name on Windows (the file system folds by Unicode)
+tools/trame/main.fm !strings.equal_fold(fi.name, name)  # a file name on Windows (the file system folds by Unicode)
 src/ui/find.fm fold :: proc(r: rune, match_case: bool) -> rune { return match_case ? r : unicode.to_lower(r) }  # user text: find in a view
 src/ui/fuzzy.fm l := unicode.to_lower(r)  # user text: the fuzzy match of what is typed
 tests/commands/fuzzy_fold_test.fm l := unicode.to_lower(r)  # user text: the fuzzy match's fold a rune at a time, the reference of its ASCII path

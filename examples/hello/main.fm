@@ -5,14 +5,14 @@
 //   build\hello.exe --frames=3      three frames without showing the window, then exit (a check that it runs)
 #module hello
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
 host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:memory"
+#import "std:memory"
 
 App :: struct {
 	shared: host.Shared,   // the device, the fonts, the theme

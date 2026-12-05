@@ -1,11 +1,11 @@
 #module draw
 
-#import "formula:math"
+#import "std:math"
 #import "../font"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Text: shaped glyph runs (font.shape) drawn from the font package's atlas pages. Coverage glyphs are KIND_GLYPH
 // instances sampling a gray page (t0: a page change starts a batch); color glyphs (emoji) are KIND_IMAGE instances of a

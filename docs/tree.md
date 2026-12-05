@@ -10,7 +10,7 @@ it. Their design: [src/md/features/tree-view.md](../src/md/features/tree-view.md
 The program gives the rows shown, in order (a closed branch's children are not in them), and counts its changes. The
 open set is the tree's: when `open_version` moves, the program makes its rows again.
 
-```odin
+```formula
 App :: struct {
 	tree:    ui.Tree,
 	rows:    [dynamic]ui.Tree_Row,
@@ -80,7 +80,7 @@ pinned branch scrolls out, its sticky row glides up cleanly behind its parent.
 - By default, `ui.tree` and `ui.file_tree` build sticky rows automatically. To pass custom `Tree_Row_Options` or
   extra trailing children on sticky rows, call `ui.tree_sticky` inside the tree block:
 
-```odin
+```formula
 if shown, ok := ui.tree("###outline", &app.tree, app.rows[:], app.version); ok {
 	for i in shown.first ..< shown.last { ui.tree_row(&app.tree, i, opts(app, i)) }
 	if sticky, has := ui.tree_sticky(&app.tree); has {
@@ -100,7 +100,7 @@ if shown, ok := ui.tree("###outline", &app.tree, app.rows[:], app.version); ok {
 
 ## The file tree
 
-```odin
+```formula
 ui.file_tree_set_root(&app.files, "/home/a/project")
 ui.file_tree_set_open_file(&app.files, current_path)
 if shown, ok := ui.file_tree("###files", &app.files); ok {
@@ -142,7 +142,7 @@ entry's reason.
   cannot be written) copies nothing. A copy that fails removes what it made; a link is copied as a link.
 - A duplicate is "<name> copy.<ext>", then "… copy 2"; a folder's name has no extension ("v1.2 copy").
 
-```odin
+```formula
 // the program's acts, after the toolkit's
 app.files.actions = app.file_actions[:]   // []ui.File_Tree_Action{{label = "Open in a tab", icon = lucide.PANEL_TOP, act = open_tabs, user = app}}
 app.files.acts_off = {.Terminal}          // the toolkit's acts left out

@@ -3,11 +3,11 @@
 // A worker's own fonts (host.Worker_Fonts): made on its thread at the first call, kept for the next ones, they measure
 // text there; the window's fonts are not touched.
 
-#import "formula:testing"
-thread :: #import "formula:threads"
+#import "std:testing"
+thread :: #import "std:threads"
 #import "trame:font"
 host :: #import "trame:host"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 a_worker_measures_text_with_its_own_fonts :: proc(t: ^testing.T) {

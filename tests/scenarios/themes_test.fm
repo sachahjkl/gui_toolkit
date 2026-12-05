@@ -6,15 +6,15 @@
 // Theme.glow, its well is sunken, another finish draws it flat; a light palette keeps it, with light shades and strong lights.
 // A bar that declares its sides gets no frame from any finish.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // The colours of a theme's palette entries, to compare two themes.
 @(private = "file")

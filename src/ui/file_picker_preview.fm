@@ -7,8 +7,8 @@
 // has the renderer) and freed when another file is selected or the dialog closes.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:utf8"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../draw"
 i18n :: #import "../i18n"
 img :: #import "../image"
@@ -17,9 +17,9 @@ img :: #import "../image"
 remote :: #import "../remote"
 syntax :: #import "../syntax"
 timefmt :: #import "../timefmt"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The preview's width at first, its least, and the room the list and the preview need for it to show, in ems.
 FILE_PREVIEW_DEFAULT_EM :: 18

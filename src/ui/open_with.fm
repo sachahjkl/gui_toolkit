@@ -21,20 +21,20 @@
 // through the program's own `on_chosen`.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
+fmt :: #import "std:format"
+#import "std:math"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
 base :: #import "../base"
 desktop :: #import "../desktop"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 platform :: #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The size the applications' icons are read at, in pixels (drawn at about the font's size: room for a zoom).
 OPEN_WITH_ICON_PX :: 32

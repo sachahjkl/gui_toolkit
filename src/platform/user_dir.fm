@@ -1,10 +1,10 @@
 #module platform
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:collections"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:collections"
 
 // The standard folders of a user, the same names on every system: where a program keeps its configuration, its data, its cache and
 // its state (logs, crash reports, what it remembers between runs that is not a setting). Each program has its own folder in each.

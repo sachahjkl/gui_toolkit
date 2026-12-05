@@ -1,12 +1,12 @@
 # ocr: the text in a picture
 
-`import ocr "trame:ocr"` (the package is named `tk_ocr`). It reads the text in a picture with the engine the system has:
+`#import "trame:ocr"`. It reads the text in a picture with the engine the system has:
 Windows.Media.Ocr on Windows, Tesseract on Linux. A program starts without either: `available` then answers false, and
 `recognize` answers `.No_Engine`.
 
 Every call blocks: a program calls them on a thread of its own, never on the interface's thread.
 
-```odin
+```formula
 r, err := ocr.recognize(pixels, width, height, stride, .RGBA)   // or .BGRA; Recognize_Options{languages} to choose
 if err != .None { show(ocr.error_text(err)); return }            // No_Engine, No_Language...
 defer ocr.result_destroy(&r)
@@ -123,7 +123,7 @@ call and leaves it after. A thread that is already in a single-threaded apartmen
 creates its own `TessBaseAPI` for each call and loads the language data each time. Two threads can therefore read at the
 same time.
 
-Tests: `odin test tests/ocr -collection:trame=src -vet`. The pure tests check the reading order (rows, overlaps), the scale rule and its limits,
+Tests: `./build/run_tests ocr`. The pure tests check the reading order (rows, overlaps), the scale rule and its limits,
 the dark ground, the line height (rules and borders not counted), a dark picture prepared, the languages of a locale and
 a bad picture. The engine test draws lines of text in the toolkit's Roboto at 13 and 14 px: dark on light, then light on
 dark. The engine of the system must read each one back as one line, with its words, at the place where the test drew it.

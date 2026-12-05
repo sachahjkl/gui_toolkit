@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // The palette's run mode, prefs_page's part (src/md/features/everything-palette.md, "Layer 2, as built" and "Layer 4"):
 // the runners of the settings source and of the commands' forms (ui.Palette_Runner). Both draw a value's control from
@@ -13,10 +13,10 @@
 // colour, keys, a field). A filter typed selects the best row; a key's move writes at once; a click keeps, as Enter.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
 #import "../ascii"
 config :: #import "../config"
 #import "../draw"
@@ -25,9 +25,9 @@ i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The run of one item: what it writes in, its rows, its controls' state. Made by open, freed by close.
 @(private = "file")

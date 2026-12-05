@@ -5,12 +5,12 @@
 // Every call blocks (the GPU, the encoder's own threads): a program calls them on a worker, one encoder for one thread.
 // The pure parts (the bit writer, SPS / PPS / slice headers, the colour conversions, Annex B) run everywhere and are
 // tested on every system. See docs/h264.md.
-#module tk_h264
+#module h264
 
 #import "base:runtime"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
 
 // An encoder of the system.
 Backend :: enum u8 {

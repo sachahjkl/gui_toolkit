@@ -1,4 +1,4 @@
-#module tk_host
+#module host
 
 // A program's single instance served for its window (src/md/features/second-start.md): a PING answered, a QUIT and each
 // second start's launch handed to the window's thread, the window raised with the launch's token.
@@ -13,14 +13,14 @@
 // The service is the caller's memory: a call posted to the window points to it, so it must live as long as the State.
 
 #import "base:runtime"
-#import "formula:slice"
-#import "formula:sync"
+#import "std:slice"
+#import "std:sync"
 instance :: #import "../instance"
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A launch, on the window's thread; its strings are valid only during the call. true: the window comes to the front
 // with the launch's token.

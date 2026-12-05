@@ -1,5 +1,5 @@
 #+build linux
-#module tk_shortcuts
+#module shortcuts
 
 // Linux: the desktop portal's GlobalShortcuts (org.freedesktop.portal.GlobalShortcuts), on a thread of its own with its
 // own session bus connection (a dbus.Conn is one thread's). The thread:
@@ -15,17 +15,17 @@
 // The program's thread hands it commands (a queue under the service's lock) and wakes it through a pipe; it sleeps in
 // poll(2) on that pipe and the bus.
 
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:posix"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "../dbus"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") PORTAL_SERVICE :: "org.freedesktop.portal.Desktop"
 @(private = "file") PORTAL_PATH    :: "/org/freedesktop/portal/desktop"

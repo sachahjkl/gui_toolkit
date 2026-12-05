@@ -2,11 +2,11 @@
 #module font
 
 #import "base:runtime"
-#import "formula:math"
+#import "std:math"
 base :: #import "../base"
 png :: #import "../png"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // Bitmap color glyphs off Windows: the CBLC / CBDT tables (Noto Color Emoji as most Linux systems ship it), PNG images at
 // fixed sizes. The nearest strike at or above the size asked for is decoded and scaled. Windows has Direct2D for these.

@@ -1,8 +1,8 @@
 #module vulkan
 
-#import "formula:c"
+#import "std:sys/c"
 
-win32 :: #import "formula:windows"
+win32 :: #import "std:sys/windows"
 #import "base:target"
 _ :: win32
 

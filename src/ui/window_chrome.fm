@@ -1,12 +1,12 @@
 #module ui
 
-#import "formula:math"
-#import "formula:utf8"
+#import "std:math"
+#import "std:text/utf8"
 #import "../draw"
 i18n :: #import "../i18n"
 #import "../font"
 #import "../platform"
-#import "formula:collections"
+#import "std:collections"
 
 // An integrated title bar (platform.set_integrated_title): the app's own boxes are the title bar.
 //

@@ -4,10 +4,10 @@
 //   odin test tests/autoscroll -collection:trame=src -vet
 #module autoscroll_test
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 CFG :: ui.DEFAULT_AUTOSCROLL
 

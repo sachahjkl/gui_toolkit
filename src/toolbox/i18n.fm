@@ -1,4 +1,4 @@
-#module tk_toolbox
+#module toolbox
 
 cli :: #import "../cli"
 
@@ -8,14 +8,14 @@ cli :: #import "../cli"
 //   i18n <language> [-check]     writes the catalogue; -check: writes nothing, fails when a text is not translated, when
 //                                the code has a text the catalogue has not, or the catalogue one the code has not
 
-fmt :: #import "formula:format"
-#import "formula:lexer"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:lang/lexer"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // A text of the code: a tr call's literals.
 I18n_Text :: struct {

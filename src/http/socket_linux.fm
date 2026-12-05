@@ -1,5 +1,5 @@
 #+build linux
-#module tk_http
+#module http
 
 // A WebSocket over libcurl's raw connection (CONNECT_ONLY = 1, curl_easy_send and curl_easy_recv, libcurl 7.18.1 and
 // later): curl does the TCP, the TLS and a proxy's tunnel; the upgrade and the frames are ours (frame.odin).
@@ -7,18 +7,18 @@
 // wait is a poll of the socket and of a pipe that ws_stop writes to. A socket to the loopback (`127.x.x.x`, `::1`) is a
 // non-blocking TCP connection of our own, with no libcurl: trame:cdp's must work where libcurl cannot be loaded.
 
-#import "formula:c"
-#import "formula:crypto"
-sha1 :: #import "formula:crypto"
-base64 :: #import "formula:encoding"
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:posix"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:sys/c"
+#import "std:crypto"
+sha1 :: #import "std:crypto"
+base64 :: #import "std:encoding/base"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") SOCKET_GUID :: "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"   // RFC 6455's
 // The upgrade's answer, its head at most.

@@ -1,12 +1,12 @@
 #+build linux
-#module tk_h264
+#module h264
 
 // libva's types and calls, as va.h, va_enc_h264.h and va_vpp.h (libva 2.x) declare them: the fields in order, with
 // their C types; a union of bit fields is its u32 (bits packed from the lowest, as GCC and Clang lay them out on x86 and
 // ARM). Loaded by dlopen (libva.so.2, libva-drm.so.2) in vaapi_linux.odin.
 
-#import "formula:sync"
-#import "formula:posix"
+#import "std:sync"
+#import "std:sys/posix"
 
 @(private) VA_Display :: distinct rawptr
 @(private) VA_Status :: i32

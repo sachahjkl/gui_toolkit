@@ -1,12 +1,12 @@
 #module markdown
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
 #import "../font"
 #import "../ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 LIST_MARKER_EM     :: 1.3   // a list item's marker column, at least (its text, the gap and the padding on both sides)
 LIST_MARKER_GAP_EM :: 0.3   // between a list's widest number and its text

@@ -1,12 +1,12 @@
-#module tk_png
+#module png
 
-endian :: #import "formula:encoding"
-#import "formula:testing"
+endian :: #import "std:encoding/base"
+#import "std:testing"
 #import "../flate"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // PNG colour types (IHDR).
 @(private = "file") GREY :: 0

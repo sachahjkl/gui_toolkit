@@ -1,14 +1,14 @@
 // The ink's widths against the pen's options, the polygon's and the triangles' shapes, and no NaN on degenerate input.
 //   odin test src/ink -vet
-#module tk_ink
+#module ink
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // A stroke along `dir` from the origin: `count` samples `step` apart, `dt` milliseconds apart.
 @(private = "file")

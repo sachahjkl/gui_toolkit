@@ -1,17 +1,17 @@
-#module tk_json
+#module json
 
 // JSON text written as the program walks its data: string literals with one set of escapes, and a writer that places the
 // commas and the colons (src/md/features/json.md).
 
-#import "formula:json"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:utf8"
+#import "std:encoding/json"
+#import "std:math"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../ascii"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // The quotes and a few escapes before the builder grows.
 QUOTE_SPARE_BYTES :: 8

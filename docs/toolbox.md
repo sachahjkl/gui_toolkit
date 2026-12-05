@@ -1,12 +1,11 @@
 # toolbox: what the tools of a project share
 
-`import toolbox "<toolkit>/src/toolbox"` (a relative path: a tool has no collection of its own). The package is named
-`tk_toolbox`. It is for the tools that build, check and publish a project (`tools/tk` here, ocntools in opencode native,
-Wren's tooling), not for the programs they make. Pure Odin with `core:os`, Windows and Linux.
+`toolbox :: #import "<toolkit>/src/toolbox"` (or `#import "trame:toolbox"` with the collection). It is for the tools that build, check and publish a project (`tools/trame` here, ocntools in opencode native,
+Wren's tooling), not for the programs they make. Pure Formula with `std:os`, Windows and Linux.
 
-```odin
+```formula
 ok := toolbox.run({"cargo", "build", "--release"}, {dir = "native"})        // its output on this process's
-ok = toolbox.run({"odin", "test", "tests/fsx"}, {log = "build/fsx.log", limit = 10 * time.Minute, echo = true})
+ok = toolbox.run({"./build/run_tests", "fsx"}, {log = "build/fsx.log", limit = 10 * time.Minute, echo = true})
 out, code := toolbox.capture({"git", "rev-parse", "HEAD"})                   // standard output and exit code
 env := toolbox.env_with({"XDG_CONFIG_HOME"}, "XDG_CONFIG_HOME=/tmp/c")      // this process's, changed
 sum := toolbox.sha256_hex(data)                                              // 64 lower-case hex digits
@@ -74,15 +73,15 @@ Nothing of the person's desktop is reached:
 `limit` for it to end (a quit asked): `ended` and its `state`, what it left in its group killed. `sway_stop(&s)` stops the session's programs, then sway, each with all it started, and frees the
 session. On another system, `sway_start` returns why it does not run.
 
-```odin
+```formula
 s: toolbox.Sway
 defer toolbox.sway_stop(&s)
 toolbox.guard_groups()
 if why := toolbox.sway_start(&s, "build/live", {config = `for_window [app_id="papier"] floating enable`, homes = true}); why != "" { return fail(why) }
-p, why := toolbox.sway_program(&s, {"build/papier", "--hidden"}, {"TOOLKIT_DEVTOOLS=9300"})
+p, why := toolbox.sway_program(&s, {"build/papier", "--hidden"}, {"TRAME_DEVTOOLS=9300"})
 ```
 
-`tk desktop_tests wayland` runs the toolkit's desktop tests in this session.
+`trame desktop_tests wayland` runs the toolkit's desktop tests in this session.
 
 ## A program driven by its tool: the program session
 
@@ -92,7 +91,7 @@ protocol ([cdp.md](cdp.md)), then ends it. `Program_Session` does the whole of i
 
 - `program_session_start(&s, dir, o)` starts the desktop in `dir` (made anew, `o.desktop`: `Sway_Options`), writes
   `o.files` (`Program_File{path, text}`, `path` under the session's folder, its folders made), then starts `o.command`
-  with `TOOLKIT_DEVTOOLS` on a free port and `o.env` over the desktop's environment. Its output goes to `o.log`
+  with `TRAME_DEVTOOLS` on a free port and `o.env` over the desktop's environment. Its output goes to `o.log`
   (`""`: `<dir>/<program>.log`). It returns "" when the program runs, else why not. It does not connect: a program may
   show its window later.
 - The program draws with Vulkan on the CPU (Mesa's lavapipe), never the machine's GPU: `VK_DRIVER_FILES` names
@@ -115,10 +114,10 @@ protocol ([cdp.md](cdp.md)), then ends it. `Program_Session` does the whole of i
 - The session's fields: `dir`, `port`, `env` (the program's whole environment: run a command of the session with
   `capture(command, {env = s.env})`), `program`, `log`, `started`.
 - `free_port()` gives a port of 127.0.0.1 that no program listens on now. Use it for any program a tool starts with
-  `TOOLKIT_DEVTOOLS`, with or without the desktop. Never a fixed port: a second run cannot listen on it, and its tool
+  `TRAME_DEVTOOLS`, with or without the desktop. Never a fixed port: a second run cannot listen on it, and its tool
   then drives the first run's window as its own.
 
-```odin
+```formula
 s: toolbox.Program_Session
 defer toolbox.program_session_stop(&s)
 if why := toolbox.program_session_start(&s, "build/shots", {
@@ -169,7 +168,7 @@ program of that name earlier on the PATH. On other systems, `system_program` ret
 The archives and QuickJS-ng's source stay in `dir`. Wren's runner of its
 Wasm image calls it to judge against the pinned suite and reference.
 
-The tests (`odin test src/toolbox`) run without a network: the hashes, `env_with`, a run with a log and a time limit, a
+The tests (`./build/run_tests toolbox`) run without a network: the hashes, `env_with`, a run with a log and a time limit, a
 capture in another folder and environment, a pinned file kept, a `file:` URL downloaded, and a wrong SHA-256 refused.
 
 ## WebP
@@ -198,7 +197,7 @@ at 16 px ([logo-files.md](../src/md/infrastructure/logo-files.md)). The program 
 
 It says each file it writes and returns "" when all are written, else the file that is not. Folders are made.
 
-```odin
+```formula
 detail_for :: proc(size: int) -> int { return size <= 24 ? 0 : size <= 48 ? 1 : 2 }
 logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas { /* draws at pixels, with detail_for(size) */ }
 
@@ -278,12 +277,12 @@ program's own module offline, with what its build left:
   image size (`%08X%X`), an ELF file's GNU build id. Any system reads either.
 - `crash_symbolize(report_path, symbols, allocator) -> (text, why)`: the report with the program's frames named. `symbols` is a
   map, a folder that holds `<stem>-<build>.map`, or (a Linux report) the executable that crashed, read through `addr2line`.
-  The map is read in pure Odin: a Windows report is named on any system. An executable of another build is refused; a map of
+  The map is read in pure Formula: a Windows report is named on any system. An executable of another build is refused; a map of
   another link gives a `symbols-warning` line. The text is a report again, with a `symbols` line that says from what.
 
-`tk crash_symbolize <report> <symbols>` prints it.
+`trame crash_symbolize <report> <symbols>` prints it.
 
-```odin
+```formula
 // a program's build tool, after its link
 append(&flags, fmt.tprintf("-extra-linker-flags:%s", toolbox.CRASH_LINKER_FLAGS))
 ...
@@ -292,10 +291,10 @@ if named, why := toolbox.crash_publish_symbols(exe); why != "" { return why }
 
 ## A project's tool
 
-A project's tool is one program with a command each: `tools/tk` here, and every program's (`classeurtool`, `papiertool`...).
+A project's tool is one program with a command each: `tools/trame` here, and every program's (`classeurtool`, `papiertool`...).
 It is a list of `Command`s given to `tool_main`:
 
-```odin
+```formula
 main :: proc() {
 	p := project()
 	r := release.commands({project = p, dist = "build/dist", files = FILES[:], check = proc() -> cli.Exit { return run_check(nil) }})
@@ -339,7 +338,7 @@ it does not take. Only `tool_main` turns it into the process's exit code: 0, 1 a
 files, only those that changed; with `check` it writes nothing and says which differ, `command` named as the way to make
 them again.
 
-```odin
+```formula
 {name = "gen_docs", usage = "[-check]: generated files from declarations", run = proc(args: []string) -> cli.Exit {
 	files := [][2]string{{"generated/api.md", build_markdown()}}
 	return toolbox.done(toolbox.generated_files(".", files, toolbox.has_flag(args, "check"), "mytool gen_docs"))
@@ -362,10 +361,10 @@ that are not flags; a lone `-` is plain).
 | `version_file`, `version_line` | the source of the version (the program's main file) and its line's start (`APP_VERSION :: `) |
 | `program` | the release build (`build/classeur`) |
 | `src` | the program's package (`""`: `src`) |
-| `toolkit` | the toolkit's checkout (`""`: `$GT`, else `TOOLKIT_DEFAULT`, `ext/gui_toolkit`) |
-| `collections` | more collections than `gt`: a name and its folder |
-| `defines` | what every odin command of the program gets, on every system (`check` too, of every system) |
-| `linux_defines` | what every odin command of the program gets on Linux |
+| `toolkit` | the toolkit's checkout (`""`: `$TRAME`, else `TRAME_DEFAULT`, `ext/gui_toolkit`) |
+| `collections` | more collections than `trame`: a name and its folder |
+| `defines` | what every build, test and check command of the program gets, on every system |
+| `linux_defines` | what every build, test and check command of the program gets on Linux |
 | `link` | what the linker gets beyond the toolkit's own, a `Link`: `static_vcruntime` (Windows: the C runtime linked in, no `vcruntime140.dll` to ship), `strip` (Linux: a release build has no symbol table), `force_multiple` (Windows: `/FORCE:MULTIPLE`, a symbol two static libraries define taken once; not for `Vt`'s builtins, see `vt_dedup`), `rust_libs` (Windows, with `native_carried` and `Vt`: the program's own Rust static libraries, from its root, `"build/native/tower_native.lib"`, of which `vt_dedup` links a stripped copy; the foreign import reads `<STEM>_LIB`) |
 | `launcher` | Windows: the rules of its console launcher, a `Launcher` (below) |
 | `thumbnailer` | its thumbnail provider's package, a folder of the program's tree (`""`: none): Windows builds it as a DLL the program embeds (below) |
@@ -391,12 +390,12 @@ returned, then `check` read freed lists and crashed).
   `opencode native` give `FromentSoftware.OpencodeNative`). `desktop.Identity` derives the same from its `vendor` and its
   `name`, so the windows group with the shortcuts in the taskbar. No `publisher`: `""`, no id (the taskbar groups by the
   executable).
-- `odin_command(p, verb, pkg = "", extra = nil, release = false)` is `odin <verb> <pkg> -collection:trame=<toolkit>/src
-  <collections> -vet`, the defines of the features, `defines`, on Windows `windows_flags`, on Linux `linux_defines`, the
+- `odin_command(p, verb, pkg = "", extra = nil, release = false)` builds the project's command line with collections,
+  feature defines, `defines`, on Windows `windows_flags`, on Linux `linux_defines`, the
   linker flag (`linker_flag`), then `extra`. `pkg` `""`: the program's. `release`: the command of a release build.
-- `linker_flag(p, target, verb, release)` is the one `-extra-linker-flags` of a command for `target` (`""`: none). Odin
-  keeps only the last such flag, so every source goes in this one: on Linux `LINUX_LINK` (`--allow-multiple-definition` for
-  duplicate Rust standard library symbols and `--gc-sections` so unused crates in prebuilt `libgt_native.a` are stripped;
+- `linker_flag(p, target, verb, release)` is the one `-extra-linker-flags` of a command for `target` (`""`: none). Only
+  one such flag is kept, so every source goes in this one: on Linux `LINUX_LINK` (`--allow-multiple-definition` for
+  duplicate Rust standard library symbols and `--gc-sections` so unused crates in prebuilt `libtrame_native.a` are stripped;
   `LINUX_LINK_FLAG` is its flag alone) and, in a release with
   `link.strip`, `-s`; on Windows `WINDOWS_LOAD_SYSTEM32` (`/DEPENDENTLOADFLAG:0x800`, resolving static imports from
   System32 only) for `build` (not `test`, so tests beside WARP's `d3d10warp.dll` still load it),
@@ -406,18 +405,18 @@ returned, then `check` read freed lists and crashed).
   `compiler_builtins-*` members that define a builtin libghostty-vt's `compiler_rt` defines too. LLVM writes these
   builtins as weak externals in COFF, which radlink (Error 024) and link.exe (LNK1227) refuse twice, `/FORCE:MULTIPLE`
   or not. The libraries (`vt_dedup_libs(p, target)`): the program's `link.rust_libs` with `native_carried`, else the
-  toolkit's `build/native/gt_native.lib` when it links a Rust part. The original is never written. The copy is the
+  toolkit's `build/native/trame_native.lib` when it links a Rust part. The original is never written. The copy is the
   program's `build/vt_dedup/<name>.lib` (`vt_dedup_copy(lib)`), beside `<name>.stamp`: the SHA-256 of
   `VT_DEDUP_VERSION`, the Rust library and libghostty-vt. With the same stamp nothing is written; else the copy is
   written to a sibling temp file and renamed. `program_prepare` runs it after the program's `prepare` (which builds a
-  carried library); a tool with its own odin command calls it after building its Rust library, and adds `windows_flags`.
-- The link names the copy: `windows_flags` adds `vt_dedup_flags(p, target)`, `-collection:gt_vt_dedup=<absolute
-  build/vt_dedup>` and, for each copy made, `-define:<STEM>_LIB=gt_vt_dedup:<name>.lib` (`vt_dedup_define(lib)`:
-  `GT_NATIVE_LIB`, `TOWER_NATIVE_LIB`). The toolkit's foreign imports of `gt_native.lib` read `GT_NATIVE_LIB`. A
+  carried library); a tool with its own build command calls it after building its Rust library, and adds `windows_flags`.
+- The link names the copy: `windows_flags` adds `vt_dedup_flags(p, target)`, `-collection:trame_vt_dedup=<absolute
+  build/vt_dedup>` and, for each copy made, `-define:<STEM>_LIB=trame_vt_dedup:<name>.lib` (`vt_dedup_define(lib)`:
+  `TRAME_NATIVE_LIB`, `TOWER_NATIVE_LIB`). The toolkit's foreign imports of `trame_native.lib` read `TRAME_NATIVE_LIB`. A
   program's own library in `link.rust_libs` must read its define the same way, with the original's relative path as
   its default:
 
-  ```odin
+  ```formula
   TOWER_NATIVE_LIB :: #config(TOWER_NATIVE_LIB, "../build/native/tower_native.lib")
   foreign import tower_native { TOWER_NATIVE_LIB, "system:ntdll.lib" }
   ```
@@ -426,22 +425,22 @@ returned, then `check` read freed lists and crashed).
   `windows_flags` and links the original. Its parts, for a tool of its own: `coff_dedup_file(rust_lib, vt_lib, copy) -> (removed, written, why)`,
   `coff_overlapping_builtins(rust, vt)` (the rule), `coff_archive_without(data, members)` (the archive written again,
   both linker members, without `lib.exe`, on any system), `coff_archive_symbols(data)`.
-- `windows_flags(p, linked)` is what `build_windows` made, for a Windows odin command: the console launcher
+- `windows_flags(p, linked)` is what `build_windows` made, for a Windows build command: the console launcher
   (`-define:GT_CONSOLE_LAUNCHER=<file>` and `GT_CONSOLE_LAUNCHER_MARK`: trame:desktop embeds it and writes it with the PATH
   entry), the thumbnail provider with `thumbnailer` (`-define:GT_THUMBNAIL_DLL=<file>`: trame:desktop embeds it and writes
   it with the Thumbnails part), `-define:GT_AUMID=<project_aumid(p)>` (trame:platform declares it before the first window) and, when `linked`, the resource.
-  A file not made yet is left out: a check from Linux builds without them. A tool that builds the program with its own odin
+  A file not made yet is left out: a check from Linux builds without them. A tool that builds the program with its own build
   command (opencode native's) runs `build_windows` and appends these.
-- `build_native(p)` builds what the program needs before an odin command: on Windows `build_windows(p)` (the resource and
-  the console launcher), then the toolkit's native library with `native_parts(p, ODIN_OS)` (`tk build_native
+- `build_native(p)` builds what the program needs before compiling: on Windows `build_windows(p)` (the resource and
+  the console launcher), then the toolkit's native library with `native_parts(p, target.OS)` (`trame build_native
   -features:...`), by the toolkit's own tool in the project's checkout of it (nothing when the library is up to date or
   there is no part), the Lucide subset with `Lucide_Subset` (`lucide_subset`, [lucide.md](lucide.md)), and last, on
   Windows, the thumbnail provider (`build_thumbnailer(p, release)`). `build_native(p, release = true)`: what it builds
   is optimised too (`program_build` passes it for a release). To avoid rebuilding Rust in downstream CI and dev builds,
-  `tk build_native` resolves the library in order: (1) `GT_NATIVE_PREBUILT` (a Nix store path such as
+  `trame build_native` resolves the library in order: (1) `TRAME_NATIVE_PREBUILT` (a Nix store path such as
   `gui_toolkit.packages.x86_64-linux.native`) when its `STAMP` matches `native/`, (2) existing `build/native/` when its
-  `STAMP` matches, (3) the prebuilt GitHub Release archive `gt-native-<os>-x64.<ext>` for the checkout's `ui.VERSION`
-  after verifying `.sha256` and the extracted `STAMP` (skipped when `GT_NATIVE_BUILD_LOCAL=1` is set), and (4) local
+  `STAMP` matches, (3) the prebuilt GitHub Release archive `trame-native-<os>-x64.<ext>` for the checkout's `ui.VERSION`
+  after verifying `.sha256` and the extracted `STAMP` (skipped when `TRAME_NATIVE_BUILD_LOCAL=1` is set), and (4) local
   `cargo build` (`-profile:ci` without fat LTO when `release = false`, full release fat LTO when `release = true`; see
   [src/md/infrastructure/native-library.md](../src/md/infrastructure/native-library.md)).
 - `native_parts(p, target)` is the parts of the toolkit's native library a program built for `target` links: `text`
@@ -449,8 +448,8 @@ returned, then `check` read freed lists and crashed).
   `Webp`; `pdf` with `Pdf`; `vt` with `Vt`. None of the Rust ones with `native_carried`: the program's own Rust
   library carries them, and `build_native` makes only the resource, the launcher, the Lucide subset and `vt`.
 - `thumbnailer_path(p)` is the provider, `<name>_thumbnails.dll` beside `program` (the name trame:desktop gives it beside
-  the installed executable). `thumbnailer_command(p, release)` is `odin build <thumbnailer> -build-mode:dll` with the
-  collections and the features' defines, `-o:speed` for a release, else `-debug -o:none`; not `windows_flags`: the DLL
+  the installed executable). `thumbnailer_command(p, release)` builds `<thumbnailer>` as a DLL with the
+  collections and the features' defines, optimized for a release, else unoptimized with debug info; not `windows_flags`: the DLL
   embeds nothing. `build_thumbnailer` runs it each time (it imports the program's renderer and the toolkit: a stamp of
   its own sources would miss a change). Elsewhere it does nothing: Linux's file managers run the program itself.
   `check_windows(p)` also checks the provider's package for Windows (`-no-entry-point`).
@@ -463,16 +462,16 @@ the crates of the notices (`native_crates(features)`) follow from it. What each 
 
 | `Feature` | Define | Native build | Crates of the notices |
 |---|---|---|---|
-| `Native_Text` | Windows: `FONT_BACKEND=native` (the default elsewhere) | `tk build_native`, part `text` (Linux: always) | `native/text` (always) |
-| `Accessibility` | Windows: `A11Y_ACCESSKIT=true` | Windows: `tk build_native`, part `a11y` | `native/a11y` |
-| `Mermaid` | | `tk build_native`, part `mermaid` | `native/mermaid` |
-| `Devtools` | `TOOLKIT_DEVTOOLS=true`: the CDP endpoint in a release build ([devtools.md](devtools.md)) | | |
+| `Native_Text` | Windows: `FONT_BACKEND=native` (the default elsewhere) | `trame build_native`, part `text` (Linux: always) | `native/text` (always) |
+| `Accessibility` | Windows: `A11Y_ACCESSKIT=true` | Windows: `trame build_native`, part `a11y` | `native/a11y` |
+| `Mermaid` | | `trame build_native`, part `mermaid` | `native/mermaid` |
+| `Devtools` | `TRAME_DEVTOOLS=true`: the CDP endpoint in a release build ([devtools.md](devtools.md)) | | |
 | `Lucide_Subset` | `LUCIDE_SUBSET=<path>`, once the file is made, but for `check` | `lucide_subset(p)` | |
 | `No_Fallback_Fonts` | `FONT_EMBED_FALLBACK=false` | | |
-| `Webp` | `IMAGE_WEBP=true` | `tk build_native`, part `webp`: libwebp inside the program, every system | `native/webp` (libwebp, BSD) |
-| `Vt` | `GT_VT=true` | `tk build_native`, part `vt`: libghostty-vt, a Zig library of its own beside `gt_native` ([vt.md](vt.md)); Windows: `vt_dedup` strips the Rust library's builtins that libghostty-vt defines | none: libghostty-vt (MIT) as a work |
+| `Webp` | `IMAGE_WEBP=true` | `trame build_native`, part `webp`: libwebp inside the program, every system | `native/webp` (libwebp, BSD) |
+| `Vt` | `GT_VT=true` | `trame build_native`, part `vt`: libghostty-vt, a Zig library of its own beside `trame_native` ([vt.md](vt.md)); Windows: `vt_dedup` strips the Rust library's builtins that libghostty-vt defines | none: libghostty-vt (MIT) as a work |
 
-```odin
+```formula
 p := toolbox.Project{name = "classeur", src = "src", program = "build/classeur", features = {.Mermaid, .Lucide_Subset},
 	title = "Classeur", description = "A fast file manager.", publisher = "Froment Software"}
 
@@ -493,11 +492,11 @@ steps in every program ([the intent](../src/md/infrastructure/build-commands.md)
 | `tool` | the tool's package (`""`: `tools/<name>tool`): checked with `-vet`; in `tests`, tested with no native library |
 | `catalogues` | an `I18n_Catalogues` (`folder` `""`: none): every `<folder>/<language>.txt` checked against the code |
 | `notices` | `THIRD-PARTY-NOTICES` checked up to date |
-| `prepare` | `proc(p: Project) -> bool`, after `build_native`, before an odin build or test: what the program builds itself |
+| `prepare` | `proc(p: Project) -> bool`, after `build_native`, before a build or test: what the program builds itself |
 | `checks` | `[]Build_Check` (`proc(p: Project) -> bool`): the program's own checks, each says why it fails |
 | `iterate` | the `Build_Mode` of `build` with no word: `Debug` (the default) or `Dev` |
 | `fresh` | built into `<dir>/<name>-new`, then swapped in: a running program's file is never written (Windows refuses it) |
-| `pinned_odin` | `odin version` must hold the text of `odin.version` (`ODIN_PIN_FILE`); `GT_ANY_ODIN=1` builds anyway |
+| `pinned_odin` | compiler version pin file (`ODIN_PIN_FILE`); `GT_ANY_ODIN=1` builds anyway |
 
 Its slices must outlive the tool's commands: package arrays (`@(rodata) TESTS := [?]toolbox.Test_Package{...}`), not a
 literal in the procedure that makes the options.
@@ -506,21 +505,21 @@ A `Build_Mode` is how the program is compiled:
 
 | `Build_Mode` | Flags | What for |
 |---|---|---|
-| `Debug` | `-debug -o:none`, a console on Windows | the fastest build, its debug information |
-| `Dev` | `-o:minimal`, `-subsystem:windows` | Odin keeps the modules apart and between builds |
-| `Release` | `-o:speed`, `-subsystem:windows`, `link.strip` | what ships, what alone is measured for speed |
+| `Debug` | unoptimized with debug info, a console on Windows | the fastest build, its debug information |
+| `Dev` | minimal optimization, `/SUBSYSTEM:WINDOWS` | fast incremental iteration |
+| `Release` | `--release`, `/SUBSYSTEM:WINDOWS`, `link.strip` | what ships, what alone is measured for speed |
 
-- `program_build(o, release = false, debug = false) -> bool`: with `pinned_odin` the Odin version first, then
+- `program_build(o, release = false, debug = false) -> bool`: checks the compiler pin when `pinned_odin` is set, then
   `build_native`, `prepare`, then the program at `Project.program` in its mode (`Release`, `Debug`, else `iterate`).
   With `fresh`, the build goes to `<dir>/<name>-new`; the program moves to `<name>-old` (Windows lets a running
   executable be renamed, not written), the fresh file takes its place, and `<name>-old` is removed when nothing runs
   it. Every build writes its mode beside the program, `<program>.mode` (`MODE_SUFFIX`).
 - `build_mode_of(program) -> (mode, known)`: the mode the program was built in, from its mode file (`known = false`:
   built otherwise). A tool's package command refuses what is not a `Release`; a measure of speed reads only one.
-- `odin_pin_says(pinned, found) -> string`: `""` when `found` (what `odin version` printed) holds `pinned`, else why.
+- `odin_pin_says(pinned, found) -> string`: `""` when `found` (the compiler's printed version) holds `pinned`, else why.
 - `program_test(o, names = "") -> bool`: each test package to `build/test_<path>`; `names`
   (`pkg.test_a,pkg.test_b`): those tests of the program's package alone, in that order, on one thread.
-- `program_check(o) -> bool`: the steps of `check_steps(o, ODIN_OS)` in the order of `Check_Step`: `Changelog`, `Scopes`,
+- `program_check(o) -> bool`: the steps of `check_steps(o, target.OS)` in the order of `Check_Step`: `Changelog`, `Scopes`,
   `Checks`, `Catalogues`, `Notices`, `Flake_Toolkit` (below), `Odin_Check`, `Check_Windows` and `Check_Darwin` (from
   another system, when `project_systems` holds it),
   `Tool`, `Tests`, `Release_Build`, `Launcher` (Windows). The first that fails ends it.
@@ -541,13 +540,13 @@ postUnpack = ''
   cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
   chmod -R u+w $sourceRoot/ext/gui_toolkit
 '';
-cargoDeps = pkgs.rustPlatform.importCargoLock {lockFile = "${gui_toolkit}/native/gt/Cargo.lock";};
+cargoDeps = pkgs.rustPlatform.importCargoLock {lockFile = "${gui_toolkit}/native/trame/Cargo.lock";};
 ```
 
 The commit is then said twice. `Flake_Toolkit` holds them equal: `flake.lock`'s `nodes.gui_toolkit.locked.rev` must be
 the commit checked out in the toolkit's folder (`toolkit_dir`), else the check says which url to set. A bump of the
 submodule sets the input's url too, then `nix flake lock`. A program whose `flake.lock` has no `gui_toolkit` node, or a
-tool pointed at another checkout (`$GT`), passes.
+tool pointed at another checkout (`$TRAME`), passes.
 
 - `flake_toolkit_pin(lock_text) -> (rev, ok)`: the commit `flake.lock` pins the toolkit to.
 - `checkout_head(dir) -> (rev, ok)`: the commit checked out in a git checkout, a submodule's included (its `.git` file,
@@ -558,7 +557,7 @@ tool pointed at another checkout (`$GT`), passes.
 A tool's other commands call them (`live` builds with `program_build(build_options())`), and `release.commands` takes
 the check: `check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }`.
 
-```odin
+```formula
 @(rodata) TESTS := [?]toolbox.Test_Package{{path = "src", one_thread = true}}   // (and a package of its own: {path = "src/<name>"})
 @(rodata) CHECKS := [?]toolbox.Build_Check{check_systems}
 
@@ -590,7 +589,7 @@ steps ([lucide.md](lucide.md)).
   version). The program embeds it with no code of its own (`windows_flags`), and the release's archive has it beside the
   program (trame:release). `check_launcher(p)` checks a release build: it carries its icon, `<launcher> version` says
   `<name> <version>`, and with `refuses_exit`, an unknown command ends with that code.
-- `check_windows(p)` and `check_darwin(p)` are `odin check` of the program for Windows (`windows_amd64`) and macOS
+- `check_windows(p)` and `check_darwin(p)` run cross-target checks of the program for Windows (`windows_amd64`) and macOS
   (`darwin_arm64`), from any system (`odin_check`).
 
 ## Builds made once
@@ -613,13 +612,13 @@ A scope is a procedure with a deferred end (`@(deferred_out = section_end)`, `de
 `if !debug.section("x") { continue }` closes the section at the end of the `if`, and the values after it are outside
 it. `if ui.menu("m") == false { return }` is the same trap. The compiler accepts both. The right forms:
 
-```odin
+```formula
 if debug.section("Transform") { ... }   // the scope's content in the block
 open := ui.menu("m")                    // or the call as a statement: the scope ends with the block that holds it
 if !open { return }
 ```
 
-`check_scopes(src_dir, toolkit_dir = TOOLKIT_SRC_DEFAULT)` says each misuse in the `.odin` files under `src_dir`, with its
+`check_scopes(src_dir, toolkit_dir = TOOLKIT_SRC_DEFAULT)` says each misuse in the `.fm` files under `src_dir`, with its
 file, its line and the right form, and is true when there is none. It is the `Scopes` step of `program_check`. The
 scopes are read from the sources of the toolkit's packages and of the program (`scope_names(sources)`), so a new
 scope is checked at once. A call `pkg.name(...)` is checked against every scope's name; a call `name(...)` only
@@ -632,8 +631,8 @@ it on its own sources in the toolbox's tests.
 own code at `out` (`NOTICES_FILE`, `THIRD-PARTY-NOTICES`), or with `check_only` says whether `out` is up to date. It returns
 "" when all is well, else why not:
 
-- gui_toolkit (MIT) and its attributions (`NOTICE.md`), Roboto, Paper Mono and Lucide's icons, from the toolkit's checkout;
-- Odin's core library (`<odin root>/LICENSE`, BSD-3-Clause);
+- Trame (MIT) and its attributions (`NOTICE.md`), Roboto, Paper Mono and Lucide's icons, from the toolkit's checkout;
+- Formula's standard library licence;
 - the toolkit's works of the project's features that are not crates (`FEATURE_NOTICES`): libghostty-vt (MIT) with `Vt`;
 - the program's works (`p.works`), in their order;
 - the Rust crates of the project's features (`native_crates(p.features)`) and of its own libraries (`p.crates`): `cargo
@@ -649,7 +648,7 @@ and `text`. A work with neither or both is an error. A work with `crate` (a crat
 its package ships no licence file (webview2-com's repository has one, its package none): it is listed with the crates,
 not as a work. The error for crates with no licence names them all at once.
 
-```odin
+```formula
 p := toolbox.Project{name = "sample", features = {.Mermaid, .Webp},
 	crates = {"rust/core/Cargo.toml"},
 	works = {{name = "libghostty-vt", licence = "MIT", file = "vendor/ghostty/LICENSE"}}}
@@ -660,4 +659,4 @@ archive lists a Windows-only crate too. `cargo metadata` is not offline: a build
 and the check fetches the other target's once. Why: [src/md/features/third-party-notices.md](../src/md/features/third-party-notices.md).
 
 `notices_text(p, works, crates, libraries)` is the file: the list, then each work's texts, then each crate's text once with
-the crates that ship it (`libraries`: the native libraries as the list names them, `gui_toolkit's native/text`). `notices_command(p)` is the `notices [--check]` command of a project's tool.
+the crates that ship it (`libraries`: the native libraries as the list names them, `Trame's native/text`). `notices_command(p)` is the `notices [--check]` command of a project's tool.

@@ -1,7 +1,7 @@
 #module draw
 
 #import "../render"
-#import "formula:collections"
+#import "std:collections"
 
 // Application shaders: a rounded rectangle filled by a fragment function the application wrote (render.create_app_shader, docs/shaders.md).
 // It is drawn in order with everything else, under the current transform, clips, alpha and layers, like `rect`.

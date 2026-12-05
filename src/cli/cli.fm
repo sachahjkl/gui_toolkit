@@ -11,14 +11,14 @@
 //   if out, code, stop := cli.check({name = "opencode-native", summary = "...", version = "0.45.0"}, OPTIONS, os.args[1:]); stop {
 //       print(out); cli.exit(code)
 //   }
-#module tk_cli
+#module cli
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:utf8"
-#import "formula:collections"
-#import "formula:memory"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:text/utf8"
+#import "std:collections"
+#import "std:memory"
 
 Option :: struct {
 	name:     string,   // without its dashes: "session" is --session

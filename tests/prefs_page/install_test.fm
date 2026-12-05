@@ -3,14 +3,14 @@
 // prefs_page.Install: the offer obeys install.choice's value for this run (the command line over the user's file), and an
 // uninstall from the Installation page keeps "standalone": the next start offers nothing.
 
-#import "formula:testing"
+#import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 setup :: #import "trame:setup"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(test)
 the_offer_obeys_the_choice_in_force :: proc(t: ^testing.T) {

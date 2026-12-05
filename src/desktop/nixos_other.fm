@@ -1,7 +1,7 @@
 #+build !linux
-#module tk_desktop
+#module desktop
 
-#import "formula:collections"
+#import "std:collections"
 
 // Not NixOS: it is a Linux.
 is_nixos :: proc() -> bool { return false }

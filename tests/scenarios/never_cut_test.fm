@@ -3,12 +3,12 @@
 // Words a person must read are never cut nor past an edge: a button grows to its words, or wraps them; a dialog grows to its
 // title and its buttons, then wraps them; a tool bar folds its groups into its "…" menu; a popover grows to what is in it.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") NARROW :: 170   // a column narrower than a button's words, wider than its longest word
 @(private = "file") SMALL :: 40    // a width in pixels smaller than a button's words

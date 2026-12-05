@@ -3,20 +3,20 @@
 // Widgets no other package reaches, each by what it is for: the colour pickers, toasts, popovers, Tab stops turned off, muted scopes, density, rounding,
 // a virtual list scrolled by the program (and one of 100 000 rows that changes nothing, not walked), a menu's heading, posted calls by the window, selection cleared.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
 syntax :: #import "trame:syntax"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") WINDOW :: [2]int{500, 400}
 // A toast's life is over by then (ui TOAST_LIFE_MS, its fade out).

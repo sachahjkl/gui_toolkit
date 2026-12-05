@@ -1,5 +1,5 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // System shell context menu on Linux (src/md/features/context-menu.md): parses declarative file-manager action files
 // on the worker thread using xdg_roots() and mime_cache:
@@ -11,15 +11,15 @@
 // session until invoked (platform.launch_detached) or cleared.
 
 #import "base:runtime"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
 #import "../ascii"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private)
 Context_Menu_Native :: struct {

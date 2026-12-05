@@ -59,7 +59,7 @@ finds one as it is typed. Every program has it, through the settings page; a pro
   two-line specimen (`Aa Bb 0O 1Il -> !=` / `The quick brown fox 0123`) rendered in that face (with its
   `default_features` when present), and the count of user-toggleable OpenType features.
 - **OpenType features in a dedicated `Features (N)` popover beside the picker** (`ui.font_features_button`).
-  `font.face_features` parses GSUB and GPOS FeatureList + FeatureParams + `name` tables in pure Odin (identical on
+  `font.face_features` parses GSUB and GPOS FeatureList + FeatureParams + `name` tables in pure Formula (identical on
   DirectWrite and HarfRust), drops internal shaping tags, and reads human labels and samples from the font.
   `font_families_facts` reads a face's features and `wght` axis once on a chore and caches them in `Font_Families`.
   The button counts active non-default-on features, disables itself when a face exposes no shown features, and opens a

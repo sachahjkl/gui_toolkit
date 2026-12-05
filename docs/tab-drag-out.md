@@ -8,7 +8,7 @@ a window of its own, and sees on every system what follows the pointer and where
 
 One `ui.Tab_Out` for the program (all its windows):
 
-```odin
+```formula
 app.tab_out = ui.Tab_Out{
 	program = {
 		payload = tab_payload,   // fills a system drag's data: the program's own MIME type and the tab's id
@@ -23,7 +23,7 @@ app.tab_out = ui.Tab_Out{
 
 ## In each build of a bar
 
-```odin
+```formula
 for t, i in tabs {
 	b := build_tab(t, i)
 	b.fixed_pos.x += ui.tab_out_shift(&app.tab_out, win, BAR, i)   // the room for the marker
@@ -39,7 +39,7 @@ ui.tab_out_bar(&app.tab_out, win, BAR, bar.rect, edges, vertical)  // edges: n +
 
 ## Between frames
 
-```odin
+```formula
 ui.tab_out_run(&app.tab_out)            // starts the transport of a tab that left its bar (a system drag blocks here)
 ui.tab_out_window_gone(&app.tab_out, w) // a window closes: its bars go, a drag it held ends
 ```

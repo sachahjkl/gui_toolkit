@@ -3,12 +3,12 @@
 // The Diagnostics page reads plain data: a program with a loop of its own fills a frame ring and gives its renderer,
 // with no host.Host, and the page says the same lines a host's window would.
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 host :: #import "trame:host"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:render"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 the_diagnostics_need_no_host :: proc(t: ^testing.T) {

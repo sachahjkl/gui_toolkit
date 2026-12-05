@@ -4,7 +4,7 @@ Panels the user rearranges, as in an IDE: stacks of tabs side by side or one abo
 the window and docked back by dragging their tabs. The app owns the layout as flat data (a `ui.Dock`), builds its panels'
 content as usual, and saves the layout as one line of text.
 
-```odin
+```formula
 Panel :: enum u32 { Files = 1, Editor, Console }
 
 app.dock: ui.Dock

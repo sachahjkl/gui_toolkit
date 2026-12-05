@@ -1,16 +1,16 @@
-#module tk_toolbox
+#module toolbox
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 #import "../fsx"
 signing :: #import "../signing"
 licence :: #import "../licence"
 testkit :: #import "../testkit"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file")
 TOOL_PRODUCT :: licence.Product{

@@ -2,7 +2,7 @@
 #module render
 
 @(require) d3d12 :: #import "vendor:directx/d3d12"
-#import "formula:collections"
+#import "std:collections"
 
 // Direct3D 12: GPU time of frame_submit (gpu_ms) and of each of its steps (set_gpu_profile), as vk_profile.odin does it. A
 // timestamp query heap of GPU_QUERY_FRAMES slots: a timed submit writes the submit's start, one timestamp after each step, and

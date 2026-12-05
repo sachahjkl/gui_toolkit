@@ -1,11 +1,11 @@
 # mux: MP4 and WebM files
 
-`import mux "trame:mux"` (the package is named `tk_mux`). Encoded video and audio packets in, a playable file out: MP4
+`#import "trame:mux"`. Encoded video and audio packets in, a playable file out: MP4
 (ISOBMFF) or WebM (Matroska), in memory, in a file, or through a writer procedure. What a screen recorder needs to write
-its H.264 (`trame:h264`) with no ffmpeg. Pure Odin, any target. Every procedure blocks on its output: call them on a
+its H.264 (`trame:h264`) with no ffmpeg. Pure Formula, any target. Every procedure blocks on its output: call them on a
 worker.
 
-```odin
+```formula
 m, err := mux.mp4_open_file("out.mp4", {fast_start = .Fragmented})
 track, _ := mux.add_video_track(m, {codec = .AVC, width = 1920, height = 1080, frame_rate = 30})
 for p in packets { mux.add_packet(m, track, p.data, p.timestamp, 1.0 / 30, p.keyframe) }   // seconds
@@ -51,11 +51,11 @@ unknown sizes, no SeekHead, no duration: a live stream.
 ## Licence
 
 The muxers are a port of [Mediabunny](https://github.com/Vanilagy/mediabunny)'s (commit 173f6b7). The files ported
-(`codec_data.odin`, `mp4.odin`, `mp4_boxes.odin`, `webm.odin`) keep Mediabunny's MPL-2.0 notice and say which file they
-come from: a change to them stays under the MPL-2.0. `mux.odin` (the API and the output) is the toolkit's.
+(`codec_data.fm`, `mp4.fm`, `mp4_boxes.fm`, `webm.fm`) keep Mediabunny's MPL-2.0 notice and say which file they
+come from: a change to them stays under the MPL-2.0. `mux.fm` (the API and the output) is the toolkit's.
 
 Left out: QuickTime (`.mov`), CMAF, fast start "reserve", subtitles, PCM, metadata tags, rotation.
 
-Tests: `odin test tests/mux -collection:trame=src -vet` (synthetic H.264 access units muxed and the files walked back: an MP4 in memory, one
+Tests: `./build/run_tests mux` (synthetic H.264 access units muxed and the files walked back: an MP4 in memory, one
 without fast start through a stream, a fragmented one, the composition offsets of B-frames, AAC and Opus tracks; WebM in
 memory and append only; the errors; no write into a sample already freed, with an allocator that keeps what is freed).

@@ -1,8 +1,8 @@
 // Tests of the draw layer's 2D affine helpers.   odin test tests/affine -collection:trame=src -vet
 #module affine_test
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:draw"
 
 EPS :: 1e-4

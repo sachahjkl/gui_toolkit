@@ -8,13 +8,13 @@
 //	if ui.title_bar("###bar") { ui.logo("###logo", em * 1.2); ... }
 
 #import "base:runtime"
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 img :: #import "../image"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A picture whose side is this share of the box or nearer is drawn at its own pixels, centred, not resampled.
 LOGO_NATIVE_SHARE :: 0.25

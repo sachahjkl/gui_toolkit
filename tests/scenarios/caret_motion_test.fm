@@ -4,9 +4,9 @@
 // Feel.caret_ms; a spring overshoots, a trail stretches between its back and its front; a new target mid-run sets off
 // from what is drawn; None and 0 ms jump.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 BAR_A :: ui.Rect{{0, 0}, {2, 20}}

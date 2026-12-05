@@ -1,12 +1,12 @@
 #module prefs_page_test
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file")
 Cards :: struct { current: string, picked: int }

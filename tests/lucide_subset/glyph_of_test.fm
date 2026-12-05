@@ -1,9 +1,9 @@
 // lucide.glyph_of: an icon by its name (a plugin's node names one), by a binary search of the generated table.
 #module lucide_subset_test
 
-#import "formula:testing"
+#import "std:testing"
 lucide :: #import "trame:lucide"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 an_icon_is_found_by_its_name :: proc(t: ^testing.T) {

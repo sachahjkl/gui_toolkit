@@ -7,9 +7,9 @@ in any box; `ui.mark_editor_dialog` shows it in a dialog with one call. The desi
 
 ## In a program's layout
 
-```odin
-import "trame:ui"
-import "trame:marks"
+```formula
+#import "trame:ui"
+#import "trame:marks"
 
 App :: struct { marks: ui.Mark_Editor, open: bool }
 
@@ -37,7 +37,7 @@ once. Nothing reads or writes a pixel on the interface's thread.
 
 ## In a dialog
 
-```odin
+```formula
 done :: proc(rgba: []u8, size: [2]int, ok: bool, user: rawptr) {
 	if !ok { return }   // (cancelled, or the picture could not be flattened)
 	app := (^App)(user)
@@ -54,7 +54,7 @@ The dialog opens at the picture's size: the picture at 100 % with the bars aroun
 `MARK_DIALOG_MIN_WIDTH_EM` by `MARK_DIALOG_MIN_HEIGHT_EM`, at most 90 % of the window (`MARK_DIALOG_MOST`). A larger
 picture is fitted in it. `size_em` gives another first size, in ems:
 
-```odin
+```formula
 ui.mark_editor_dialog(app.ui_state, rgba, w, h, {}, done, app, size_em = {80, 50})
 ```
 
@@ -87,7 +87,7 @@ The person can resize the dialog. The program's views memory keeps that size (`d
 | `styles` | Each tool's first style (`[marks.Tool]marks.Style`; a zero style: the toolkit's). |
 | `colors` | The swatches, 0xRRGGBB (nil: `marks.COLORS`). |
 | `scale` | The picture's pixels per logical pixel: 2 for a screenshot at 200 %. Widths and text sizes are logical. |
-| `pen` | The pen's ink, a `tk_ink.Pen` (nil: `marks.PEN_DEFAULT`). Its width is the style's. |
+| `pen` | The pen's ink, a `ink.Pen` (nil: `marks.PEN_DEFAULT`). Its width is the style's. |
 | `hide_end_buttons` | The program shows its own Done and Cancel. |
 
 `e.model` is the `marks.Model`: a program reads its tool and styles to keep the person's choice, and sets them after
@@ -121,7 +121,7 @@ The keys act while the keyboard is in the editor (its canvas takes it at the fir
 
 ## trame:marks without the widget
 
-`trame:marks` (package `tk_marks`) is pure Odin: a program that draws its own canvas uses the model alone.
+`trame:marks` is pure Formula: a program that draws its own canvas uses the model alone.
 
 - `init(&m, size, options)`, `destroy(&m)`; `step(&m, event)` for the pointer (`Press`, `Move`, `Release`, `Wheel`,
   `Typed`, `Type_End`, in window pixels); `view_place(&m, canvas)` each frame.

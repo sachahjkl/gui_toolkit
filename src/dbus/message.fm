@@ -8,9 +8,9 @@
 // the bytes back into a Message whose reader is positioned at the body.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
 
 Msg_Type :: enum u8 { Invalid, Method_Call, Method_Return, Error, Signal }
 

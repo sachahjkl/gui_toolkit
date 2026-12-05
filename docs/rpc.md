@@ -1,6 +1,6 @@
 # rpc: a JSON-RPC peer over a child's pipes
 
-`import rpc "trame:rpc"` (or the relative path of the submodule). The package is named `tk_rpc`. Linux and Windows; elsewhere
+`#import "trame:rpc"` (or the relative path of the submodule). Linux and Windows; elsewhere
 a peer ends at once with `Not_Started`. The design is in [src/md/features/rpc.md](../src/md/features/rpc.md).
 
 A peer starts a child that speaks JSON-RPC 2.0 on its standard input and output (an ACP agent, a language server) and
@@ -9,7 +9,7 @@ gives the program its messages as values. The child runs as a process tree (`pro
 
 ## An ACP agent
 
-```odin
+```formula
 App :: struct {
 	ui:      ui.State,
 	agent:   ^rpc.Peer,
@@ -42,11 +42,11 @@ on_agent :: proc(p: ^rpc.Peer, m: ^rpc.Message, user: rawptr) {
 		if !m.ok { show_error(app, m.local, m.error.message); return }   // .Timed_Out, .Ended, or the agent's error
 		switch m.tag {
 		case TAG_INITIALIZE:
-			rpc.call(p, "session/new", tk_json.to_text(new_session_params(app)), tag = TAG_NEW_SESSION)
+			rpc.call(p, "session/new", tjson.to_text(new_session_params(app)), tag = TAG_NEW_SESSION)
 		case TAG_NEW_SESSION:
-			app.session = strings.clone(tk_json.text(m.result, "sessionId"))   // (the message lives during the handler)
+			app.session = strings.clone(tjson.text(m.result, "sessionId"))   // (the message lives during the handler)
 		case TAG_PROMPT:
-			show_stop_reason(app, tk_json.text(m.result, "stopReason"))
+			show_stop_reason(app, tjson.text(m.result, "stopReason"))
 		}
 	case .Notification:
 		if m.method == "session/update" { show_update(app, m.params) }
@@ -55,7 +55,7 @@ on_agent :: proc(p: ^rpc.Peer, m: ^rpc.Message, user: rawptr) {
 		case "session/request_permission":
 			ask_the_person(app, m.id, m.params)   // keep m.id (a value); answer later with rpc.reply, from any thread
 		case "fs/read_text_file":
-			read_on_a_chore(app, m.id, tk_json.text(m.params, "path"))
+			read_on_a_chore(app, m.id, tjson.text(m.params, "path"))
 		case:
 			rpc.reply_error(p, m.id, rpc.METHOD_NOT_FOUND, "method not found")
 		}
@@ -71,24 +71,24 @@ on_agent :: proc(p: ^rpc.Peer, m: ^rpc.Message, user: rawptr) {
 
 prompt :: proc(app: ^App, text: string) {
 	b := strings.builder_make(context.temp_allocator)
-	w := tk_json.writer_make(&b)
-	tk_json.begin_object(&w)
-	tk_json.key(&w, "sessionId"); tk_json.write_text(&w, app.session)
-	tk_json.key(&w, "prompt")
-	tk_json.begin_array(&w)
-	tk_json.begin_object(&w)
-	tk_json.key(&w, "type"); tk_json.write_text(&w, "text")
-	tk_json.key(&w, "text"); tk_json.write_text(&w, text)
-	tk_json.end_object(&w)
-	tk_json.end_array(&w)
-	tk_json.end_object(&w)
+	w := tjson.writer_make(&b)
+	tjson.begin_object(&w)
+	tjson.key(&w, "sessionId"); tjson.write_text(&w, app.session)
+	tjson.key(&w, "prompt")
+	tjson.begin_array(&w)
+	tjson.begin_object(&w)
+	tjson.key(&w, "type"); tjson.write_text(&w, "text")
+	tjson.key(&w, "text"); tjson.write_text(&w, text)
+	tjson.end_object(&w)
+	tjson.end_array(&w)
+	tjson.end_object(&w)
 	if _, err := rpc.call(app.agent, "session/prompt", strings.to_string(b), tag = TAG_PROMPT); err != .None {
 		show_busy(app, err)   // .Full: outbound_max bytes wait; .Ended: the agent stops or has ended
 	}
 }
 
 // Stop button: ACP's own cancel of the session's work
-rpc.notify(app.agent, "session/cancel", fmt.tprintf(`{{"sessionId":%s}}`, tk_json.quote(app.session)))
+rpc.notify(app.agent, "session/cancel", fmt.tprintf(`{{"sessionId":%s}}`, tjson.quote(app.session)))
 // Quit: the agent's input closes (it ends there), Terminate after the grace, then the tree is killed
 rpc.stop(app.agent)
 ```

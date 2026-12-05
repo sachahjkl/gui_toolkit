@@ -4,18 +4,18 @@
 // its face and holds its widgets (a node over another covers its widgets too); a last box over them draws the link being
 // drawn, the band and the minimap. Everything is placed relative to the area's top-left, laid out this frame.
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:strings"
+#import "std:strings"
 #import "../draw"
 #import "../flowgraph"
 #import "../font"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The grid: its step in graph units, doubled while it is closer than GRAPH_GRID_LEAST_PX on the screen; a line in
 // GRAPH_GRID_MAJOR is a major one. Its lines' opacities.

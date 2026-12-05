@@ -5,7 +5,7 @@
 A handle between two panes. The app keeps the size of one pane, passes it by pointer and persists it when the
 result says `finished`.
 
-```odin
+```formula
 ui.next({width = ui.px(app.sidebar * ui.scale()), height = ui.fill()})
 if ui.column(.Start, {}, "###sidebar") { ... }
 r := ui.splitter("###side_split", .X, &app.sidebar, 140, 480, {default_size = 240, total = room_w, min_other = 240})
@@ -40,7 +40,7 @@ if r.finished { save_settings(app) }
 
 ## `ui.accordion`
 
-```odin
+```formula
 if ui.accordion("###net", "Network", &app.net_open) {
 	ui.label("...")
 }
@@ -73,7 +73,7 @@ its list's box: two lists whose items share ids drag apart. `reorder_item_pos` i
 key it will have (`key_from_string` of the list's box and the item's id string); `reorder_dragging` says whether that
 item is dragged:
 
-```odin
+```formula
 for item, i in app.items {
 	slot := f32(i) * pitch - offset
 	name := id_of(item)
@@ -103,7 +103,7 @@ three more:
 | `reorder_dragged(item)` | the press on `item` started a drag, cancelled since or not: its release is no click |
 | `reorder_released(item) -> (pos, dropped, ended)` | in the build of the release that ends a drag: where the item was held in the last build (`reorder_item_pos`), and whether it was dropped or cancelled. That build sees no press any more: `reorder_dragging` is false there |
 
-Example: `examples/panes` (`tk build panes`). Tests: `tests/panes` (dragging within the limits, the pane after the
+Example: `examples/panes` (`trame build panes`). Tests: `tests/panes` (dragging within the limits, the pane after the
 handle, double click, keys, no Tab stop, the animated height, the keyboard, what is drawn; the reorder geometry and a
 drag through a build).
 
@@ -116,7 +116,7 @@ default), whether it is folded and where it goes (`place`: `.Auto`, `.Side`, `.B
 saves it when `Pane_Options.on_save` is called (or the result says `finished`); `pane_format` / `pane_parse` make it one
 line of text ("320 180 0 auto").
 
-```odin
+```formula
 opts := ui.Pane_Options{side = .After, total = room_w, collapsible = true, title = "Styles", on_save = save_pane, user = app}
 ui.next({width = ui.fill(), height = ui.fill()})
 if ui.column(.Start, {}, "###tree") { ... }
@@ -167,7 +167,7 @@ when the content would have its least plus `SIDE_FOLD_GAP_EM` (1 em). No window 
 own, so the rule is the same in a window and in a dialog. **A manual choice** (the fold button, a pull, a key of the
 program's) holds until the room next crosses the threshold, either way; then the automatic state is back.
 
-```odin
+```formula
 // what the program keeps and saves: its width, its fold ("folded narrow", "folded", "narrow", "")
 app.side: ui.Side_Panel
 o := ui.Side_Panel_Options{default_width = 280, min_width = 160, max_width = 600, rail = 44, content_min = 320, flush = true}

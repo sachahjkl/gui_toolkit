@@ -1,13 +1,13 @@
-#module tk_toolbox
+#module toolbox
 
-fmt :: #import "formula:format"
-#import "formula:net"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 base :: #import "../base"
 testkit :: #import "../testkit"
-#import "formula:socket"
+#import "std:net/socket"
 
 // The port free_port gives is one a listener can take now.
 @(test)
@@ -72,7 +72,7 @@ a_program_draws_on_lavapipe_unless_it_asks_for_the_gpu :: proc(t: ^testing.T) {
 	testing.expect_value(t, n, 0)
 	_, n = value(env, "VK_ADD_DRIVER_FILES")
 	testing.expect_value(t, n, 0)
-	v, _ = value(env, "TOOLKIT_DEVTOOLS")
+	v, _ = value(env, "TRAME_DEVTOOLS")
 	testing.expect_value(t, v, "4242")
 	v, _ = value(env, "A")
 	testing.expect_value(t, v, "1")

@@ -1,14 +1,14 @@
-#module tk_toolbox
+#module toolbox
 
 // What a build makes once: an output beside a stamp, the hash of what it is made from. A second build with the same sources
 // finds the stamp as expected and does nothing.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
 #import "../fsx"
-#import "formula:collections"
+#import "std:collections"
 
 // The stamp beside a library build_c_lib makes.
 C_LIB_STAMP :: "STAMP"

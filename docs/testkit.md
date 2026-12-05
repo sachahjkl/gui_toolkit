@@ -1,20 +1,18 @@
 # testkit: reusable building blocks for an application's tests
 
-`import "trame:testkit"` (or the relative path of the submodule). The parts of a test harness that are pure Odin and
+`#import "trame:testkit"` (or the relative path of the submodule). The parts of a test harness that are pure Formula and
 not tied to any one application: a block of test-server ports, and a reader of the process's memory and handle counts.
 The package carries no product name — an application passes in its own environment variable and defaults.
 
 A test of an interface: `src/testkit/session`, in [testing.md](testing.md). It is a package of its own (`trame:testkit/session`), since it brings in the renderer and the widgets and this one brings in nothing.
 
-The package is named `tk_testkit` (the directory is `testkit`): import it as `testkit` unless the application keeps a
-package of its own by that name.
 
 ## A block of test-server ports
 
 Several worktrees (or several agents on one machine) run the end-to-end tests at once. Each wants its own ports. The tests
 write one fixed set of ports and pass every address through `url`, which moves it to the run's block:
 
-```odin
+```formula
 PORTS := testkit.Ports{base_env = "MYAPP_TEST_BASE_PORT", default_base = 8765, span = 5}
 
 addr := testkit.url(&PORTS, "http://127.0.0.1:8765/a")   // the run's block, or unchanged on the default one
@@ -36,7 +34,7 @@ environment; a test harness in another language writes the default ports and let
 
 For endurance and leak tests that watch what an allocation tracker cannot see (native libraries, arenas, GPU memory):
 
-```odin
+```formula
 s := testkit.process_state()
 //   s.resident      in physical memory now        (Windows: working set; Linux: VmRSS)
 //   s.private        the process's own memory      (Windows: private commit; Linux: RssAnon + VmSwap)
@@ -45,7 +43,7 @@ s := testkit.process_state()
 //   s.user_objects   USER objects  (Windows only)
 
 m := testkit.memory_split()   // Windows only (zero elsewhere): where the private bytes are
-//   m.heap_allocated / m.heap_committed   the process heaps (Odin, Rust and C libraries all allocate from them)
+//   m.heap_allocated / m.heap_committed   the process heaps (Formula, Rust and C libraries all allocate from them)
 //   m.vm_rw / m.vm_exec                    private committed pages outside the heaps, read-write vs executable
 ```
 
@@ -55,14 +53,14 @@ code pages.
 
 ## A body the test runner does not watch (Windows)
 
-On Windows the runner of `core:testing` takes any exception raised on a test's thread for a crash, even one caught further
+On Windows the runner of `std:testing` takes any exception raised on a test's thread for a crash, even one caught further
 up: the test fails with "Signal caught: Unknown". DirectWrite, Direct3D and DXGI raise C++ exceptions (0xE06D7363) and
 catch them themselves (a full in-process cache, an adapter probed), so a test that draws text or opens a window fails now
 and then. `unwatched.run` (package `testkit/unwatched`) runs the body on a thread of its own, where a caught C++ exception
 is nobody's business; any other exception still fails the test.
 
-```odin
-import "trame:testkit/unwatched"
+```formula
+#import "trame:testkit/unwatched"
 
 @(test)
 a_window_test :: proc(t: ^testing.T) {

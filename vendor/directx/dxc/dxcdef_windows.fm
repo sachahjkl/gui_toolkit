@@ -1,6 +1,6 @@
 #+build windows
 #module directx_dxc
-win32 :: #import "formula:windows"
+win32 :: #import "std:sys/windows"
 dxgi :: #import "vendor:directx/dxgi"
 
 BOOL            :: dxgi.BOOL

@@ -3,16 +3,16 @@
 // own (ui.set_clock): nothing waits.
 #module host_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:render"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+fmt :: #import "std:format"
 
 @(private) SIZE :: [2]int{320, 200}
 @(private = "file") FRAME_MS :: 16

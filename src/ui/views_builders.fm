@@ -4,16 +4,16 @@
 // of every view, then the internal windows (back to front), then the dialogs (the last opened on top). Layers, from the
 // bottom: the page, the internal windows, the dialogs, the menus, the toasts.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
 #import "../font"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // What the press of a header or of an internal window's grip keeps (press_data): where the window was when it began.
 @(private = "file")

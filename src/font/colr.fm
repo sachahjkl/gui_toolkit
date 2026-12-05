@@ -1,12 +1,12 @@
 #module font
 
 #import "base:runtime"
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
-virtual :: #import "formula:os"
-#import "formula:slice"
-#import "formula:collections"
-#import "formula:memory"
+virtual :: #import "std:os"
+#import "std:slice"
+#import "std:collections"
+#import "std:memory"
 
 // The COLR / CPAL interpreter: color glyphs of an OpenType font (COLR version 0 layers, version 1 paint graphs with
 // gradients, transforms, compositions and clip boxes; the palette is CPAL's first) drawn by this package itself, on

@@ -5,14 +5,14 @@
 #module file_request_test
 
 #import "base:runtime"
-virtual :: #import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+virtual :: #import "std:os"
+#import "std:strings"
+#import "std:testing"
 #import "trame:dbus"
 req :: #import "trame:file_request"
 #import "trame:platform"
-#import "formula:collections"
-fmt :: #import "formula:format"
+#import "std:collections"
+fmt :: #import "std:format"
 
 @(private = "file")
 arena_of :: proc(a: ^virtual.Growing_Arena) -> Allocator { return virtual.growing_arena_allocator(a) }

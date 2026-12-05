@@ -13,12 +13,12 @@
 // The content's unit is a device pixel at the zoom 100 %: an image's pixel. Fitted, it is never larger than that unless
 // Preview_Options.grow says so (a small picture is not blown up).
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
 i18n :: #import "../i18n"
 #import "../render"
-#import "formula:os"
+#import "std:os"
 
 // A notch of the wheel, a press of + or -: the zoom times this.
 PREVIEW_ZOOM_STEP :: 1.25

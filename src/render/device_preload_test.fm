@@ -1,10 +1,10 @@
 #module render
 
-#import "formula:testing"
-time :: #import "formula:temporal"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:threads"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
 
 @(private = "file") PRELOAD_TEST_SIZE :: [2]int{8, 8}
 @(private = "file") PRELOAD_TEST_LIMIT :: 30 * time.Second

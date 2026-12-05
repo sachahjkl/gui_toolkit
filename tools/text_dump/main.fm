@@ -3,11 +3,11 @@
 //   odin run tools/text_dump -vet -out:build/text_dump.exe -- out.txt
 #module text_dump
 
-fmt :: #import "formula:format"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:os"
 #import "../../src/font"
 corpus :: #import "../text_corpus"
-#import "formula:memory"
+#import "std:memory"
 
 main :: proc() {
 	s := memory.allocator_new(context.allocator, font.State)

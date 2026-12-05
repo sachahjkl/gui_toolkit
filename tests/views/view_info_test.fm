@@ -3,7 +3,7 @@
 // Read-only ui.view_info(vs, id, instance) query (src/ui/views.odin, docs/views.md): reports presentation, dock
 // edge/stack, active tab state, keyboard focus, and shown title without exposing private View_Record internals.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
 

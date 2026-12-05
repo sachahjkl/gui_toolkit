@@ -2,12 +2,12 @@
 #module font
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:sync"
+#import "std:math"
+#import "std:sync"
 #import "vendor:directx/d3d11"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Color glyphs. A glyph a face draws in color (COLR v0 layers, COLR v1 paint trees with their gradients, transforms,
 // compositions and clips, sbix / CBDT / PNG bitmaps, SVG documents) is drawn by Direct2D on a private device into a

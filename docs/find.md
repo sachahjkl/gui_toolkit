@@ -25,7 +25,7 @@ current one twice as tall, over the program's own marks ([scroll-marks.md](scrol
 
 ## Use
 
-```odin
+```formula
 // the program's Ctrl+F (a command of its own): open over the view, or give the field the keyboard
 if ui.command_pressed(app.find_cmd) { ui.find_open(app.state, app.doc_key) }
 
@@ -71,7 +71,7 @@ short list. A step brings the match's rect into the view.
 A view that builds only a part of its content declares its rows. A lazy column does it with the rows it already gives the
 text selection:
 
-```odin
+```formula
 rows := ui.Text_Rows{
 	count   = len(doc.items),
 	text    = item_text,      // proc(user, row, allocator, whole) -> (string, bool)
@@ -108,7 +108,7 @@ each row starts with `ui.find_place_row(row, top)` for the ticks, paints `ui.fin
 
 ## Scopes
 
-```odin
+```formula
 scopes := []ui.Find_Scope{
 	{name = "All"},
 	{name = "Prompts", keep = proc(user: rawptr, row: int) -> bool { return is_prompt(user, row) }},

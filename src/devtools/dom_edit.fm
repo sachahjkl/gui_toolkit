@@ -1,16 +1,16 @@
 #module devtools
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
 tk_json :: #import "../json"
 #import "../render"
 #import "../ui"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // What Chrome's DevTools edits, live: a box's style as inline CSS and its text (ui.Box_Edit, applied at each build). An edit
 // lasts as long as the client: when it goes the window is as its program builds it. Only what differs from what the box had when

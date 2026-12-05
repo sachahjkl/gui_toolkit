@@ -4,11 +4,11 @@
 // first frame drawn has the size asked, not the registered one, for a dialog of a known size, which shows in its first
 // build.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:memory"
+fmt :: #import "std:format"
 
 @(private = "file") FRAMES_MAX :: 40
 @(private = "file") REGISTERED_EM :: [2]f32{20, 12}

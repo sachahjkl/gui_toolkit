@@ -1,7 +1,7 @@
 #+build linux
 #module crash_test
 
-#import "formula:linux"
+#import "std:sys/linux"
 
 // The child's crash leaves no core dump: the report is what the test reads.
 quiet_faults :: proc "contextless" () {

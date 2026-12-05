@@ -11,12 +11,12 @@
 // back, following an INCR hand-off when the owner streams the data in chunks.
 
 #import "base:runtime"
-#import "formula:strings"
-time :: #import "formula:temporal"
-#import "formula:posix"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:sys/posix"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The largest property we write in one go before switching to INCR (well under the server's maximum request length).
 @(private) X11_INCR_THRESHOLD :: 128 * 1024

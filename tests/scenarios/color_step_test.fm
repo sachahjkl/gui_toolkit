@@ -4,11 +4,11 @@
 // the clamps and the hue's wrap, hex pairs (long, short, upper case, alpha), the component at the caret and the number
 // selected after; in the picker's field, Up / Down step the colour live and the caret stays on its component.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 a_colour_component_steps_by_its_unit :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {

@@ -1,17 +1,17 @@
 #+build windows
-#module tk_pty
+#module pty
 
 // Windows: a pseudo console (ConPTY) between two pipes. This process writes the keys on one and reads the output on
 // the other; the console's host holds their other ends. The host keeps its end of the output open after the child
 // ends, so a watch on the child's process closes the console then: a read sees the pipe's end, as on Linux.
 
 #import "base:runtime"
-#import "formula:os"
-#import "formula:sync"
-win :: #import "formula:windows"
+#import "std:os"
+#import "std:sync"
+win :: #import "std:sys/windows"
 base :: #import "../base"
 process :: #import "../process"
-#import "formula:memory"
+#import "std:memory"
 
 kernel32_pty :: #foreign "system:Kernel32.lib"
 

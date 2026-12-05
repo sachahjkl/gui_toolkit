@@ -3,9 +3,9 @@
 //   odin run tools/run_tests -- font_features
 #module font_features_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:font"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 find :: proc(list: []font.Feature_Info, tag: [4]u8) -> (font.Feature_Info, bool) {

@@ -4,8 +4,8 @@
 // test allows it); one made by the test between frames is not. Run with TOOLKIT_BLOCKING_CHECK (run_tests'
 // session_blocking): without the check nothing is counted.
 
-#import "formula:os"
-#import "formula:testing"
+#import "std:os"
+#import "std:testing"
 base :: #import "trame:base"
 #import "trame:fsx"
 #import "trame:testkit/session"

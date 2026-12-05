@@ -10,7 +10,7 @@ gradients, box shadows and device-loss recovery added in 0.7.0.
 
 ## Affine transforms
 
-```odin
+```formula
 Affine :: struct { a, b, c, d, e, f: f32 }
 
 //   x' = a*x + c*y + e
@@ -34,7 +34,7 @@ as is: `draw.Affine{a, b, c, d, e, f}`. Angles are in turns (a whole circle is 1
 
 ### The transform stack
 
-```odin
+```formula
 draw.push_transform(dc, draw.affine_around(draw.affine_rotate(0.05), draw.rect_center(card)))
 draw.rect(dc, card, color, 12)            // rounded corners, border, shadow: all rotate
 draw.text(dc, font_id, 15, pos, white, "Rotated")
@@ -104,7 +104,7 @@ Sharpness: the caller picks `raster_scale`: the most screen pixels per plane uni
 
 `draw.line` and `draw.polyline` draw a line at any angle, with round ends and antialiased edges. `draw.Path` holds lines, quadratic and cubic Bézier curves, arcs and rounded rectangles, flattened as they are added (`tolerance`: how far a piece may stray, 0.1 by default).
 
-```odin
+```formula
 p := draw.path_make()
 defer draw.path_destroy(&p)
 draw.path_move_to(&p, {20, 80})
@@ -120,7 +120,7 @@ if draw.path_contains(&p, pointer) { ... }
 SVG's `stroke-dasharray` (an odd count is read twice). A length drawn of 0 is a dot, round and as wide as the stroke.
 Stroke the result; a closed contour is dashed across its last line too.
 
-```odin
+```formula
 dashed := draw.path_dash(&p, {3 * w, 2 * w}, allocator = context.temp_allocator)   // dashes
 dotted := draw.path_dash(&p, {0, 2 * w}, allocator = context.temp_allocator)       // dots
 draw.path_stroke(dc, &dashed, w, color)
@@ -140,7 +140,7 @@ primitives and clips are circular whatever the renderer's setting (`render.FLAG_
 
 ## Layers: group opacity
 
-```odin
+```formula
 draw.push_layer(dc, bounds, 0.5)      // bounds: current local space, must contain what is drawn
 draw.rect(dc, a, red)                  // overlapping shapes...
 draw.rect(dc, b, blue)                 // ...do not show through each other
@@ -181,7 +181,7 @@ subtracted by the vertex shader and added back for clip shapes and scissors).
 
 ## Effects: filters, blend modes
 
-```odin
+```formula
 fx := draw.Layer_Effects{
 	alpha   = 0.9,
 	filters = {draw.filter_blur(4), draw.filter_drop_shadow({0, 6}, 5, draw.srgb(0, 0, 0, 0.5)), draw.filter_sepia(0.6)},
@@ -263,7 +263,7 @@ its enclosing layer: open a layer to make an **isolated group**.
 
 ## Backdrops
 
-```odin
+```formula
 draw.backdrop(dc, glass, radii, {draw.filter_blur(12), draw.filter_saturate(1.6)})   // frosted glass
 draw.rect_corners(dc, glass, tint, radii)                                            // then the panel itself
 ```
@@ -305,7 +305,7 @@ image filtering and mips, layer composites.
 | filters, blend modes | converted to sRGB and back at the ends of a chain | computed as they are (no conversion) |
 | text (default `Text_Rendering`) | coverage^0.8 blended in linear light (the toolkit's historical look) | Chromium on Windows: Skia's sRGB curve, contrast 1.0 |
 
-```odin
+```formula
 render.init_window(&r, win, size, space = .Srgb)            // or render.init_offscreen(&r, size, space = .Srgb)
 render.set_blend_space(&r, .Linear)                    // later, between frames
 draw.push_effects(dc, bounds, {alpha = 1, space = .Srgb})   // a layer of its own space
@@ -337,7 +337,7 @@ prev := draw.set_interpolation(dc, .Srgb)              // CSS gradients: sRGB wh
 
 Glyph coverage becomes alpha through `render.Text_Rendering` (`render.set_text_rendering`, per renderer):
 
-```odin
+```formula
 Text_Rendering :: struct { curve: Text_Curve, gamma, contrast, coverage_exponent: f32 }
 Text_Curve :: enum u8 { None, Srgb, Power }
 ```
@@ -376,7 +376,7 @@ below the run-to-run noise.
 
 ## Retained drawing: pictures
 
-```odin
+```formula
 pic: draw.Picture
 draw.picture_begin(dc, &pic)                 // what is drawn now is recorded, not drawn
 for c, i in cards {
@@ -447,7 +447,7 @@ Measured with `examples/transforms --stress=N --bench=200` (`-define:GPU_TIMING=
 
 ## Gradients
 
-```odin
+```formula
 draw.gradient(dc, r, draw.Gradient{
 	kind = .Radial, center = {60, 40}, radii = {60, 40}, space = .Oklch, hue = .Longer,
 	stops = {{color = draw.hex(0xff0000ff), pos = 0}, {color = draw.hex(0x0000ffff), pos = 1}},
@@ -473,7 +473,7 @@ clips and pictures); the color is evaluated per pixel from an entry of the frame
 
 ## Box shadows
 
-```odin
+```formula
 draw.box_shadow(dc, shape, radii, sigma, color, hole = border_box, hole_radii = border_radii)   // CSS box-shadow
 draw.inset_shadow(dc, padding_box, padding_radii, hole, hole_radii, sigma, color)              // CSS inset
 ```
@@ -500,7 +500,7 @@ frames draw nothing and recovery is tried again. A texture the new device refuse
 
 ## Offscreen rendering (tests, export)
 
-```odin
+```formula
 render.init_offscreen(&r, {64, 64}, software = true)   // no window; a software device (WARP, lavapipe): deterministic
 // ... draw.begin_frame / render.frame_begin / draw / draw.end_frame / render.frame_end as usual
 pixels := render.read_pixels(&r)                    // RGBA8, sRGB, top-down
@@ -523,7 +523,7 @@ holds its em. A test sets `Context.text_marks` to a list; each run that `glyph_r
 the frame appends a `Text_Mark`, whatever its glyphs are drawn from (Slug, the coverage atlas, the font's bitmaps,
 DirectWrite's on Windows):
 
-```odin
+```formula
 Text_Mark :: struct { pos: Vec2, size: f32, glyphs: int }   // pen on the baseline (target pixels), pixels per em, glyphs
 
 marks: [dynamic]draw.Text_Mark
@@ -540,7 +540,7 @@ Nothing is marked while a picture is recorded (its space is not the target's); a
 
 ## Images
 
-```odin
+```formula
 tex := render.create_texture_rgba(&r, w, h)                 // mips = true by default
 render.update_texture_rgba(&r, tex, 0, 0, w, h, pixels)      // RGBA8, sRGB, straight (not premultiplied) alpha
 draw.image(dc, tex, dst_rect)                                 // whole texture
@@ -629,7 +629,7 @@ When only a small part of the window changed since the last frame (a caret, a ho
 a local animation), the renderer can repaint only the changed rectangles instead of the whole window. The
 application marks the changed boxes each frame; `draw` forwards them to the renderer (`src/render/damage.fm`):
 
-```odin
+```formula
 draw.set_partial_redraw(dc, true)        // turn it on (off: the whole window every frame, the default)
 ...
 draw.begin_frame(dc, size)
@@ -655,7 +655,7 @@ or the region will clip the fringe. Correctness is checked by `draw.set_damage_v
 A program that does not want to track its changes lets `draw` find them (`src/draw/damage_auto.fm`). It labels what it
 draws with spans, and keeps one `draw.Damage_Memory` per window:
 
-```odin
+```formula
 draw.begin_frame(dc, size)
 draw.damage_auto(dc, &memory)             // compare this frame with the last one at end_frame
 draw.damage_span_begin(dc, id)            // what is drawn from here belongs to span `id` (spans nest)

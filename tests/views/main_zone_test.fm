@@ -6,15 +6,15 @@
 // turns it off by a double click on the strip, its menu or Escape; a drop into a zone it hides ends it; it is
 // remembered with the layout and waits at a start for its stack.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:testing"
 store :: #import "trame:store"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
+#import "std:collections"
 
 @(private = "file") WINDOW :: [2]int{1100, 720}
 @(private = "file") SIDE_EM :: 11

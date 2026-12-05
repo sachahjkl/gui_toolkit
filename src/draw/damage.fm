@@ -1,6 +1,6 @@
 #module draw
 
-#import "formula:math"
+#import "std:math"
 #import "../render"
 
 // Partial redraw from the drawing layer. An application that knows which boxes of its UI changed between two frames

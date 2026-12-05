@@ -1,8 +1,8 @@
 #module render
 
-#import "formula:math"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
 
 // Shared filter-pass data: the blur-radius limit, the precision of intermediate images, the filter pass's constant
 // buffer layout, and the gaussian tap computation. Both backends fill Pass_Constants and call blur_taps; the Direct3D

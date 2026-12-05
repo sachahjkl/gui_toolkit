@@ -1,12 +1,12 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The find bar (src/md/features/find-in-view.md, "The bar"): one find per window, over one view, at its top right inside
 // it, left of its scroll bar. The field, the count ("3/17", "No results", "12…" while counting), the scopes when the view

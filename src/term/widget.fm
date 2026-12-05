@@ -3,13 +3,13 @@
 // The grid in a build: a box that takes the keyboard and scrolls over a space as tall as the scrollback (its scroll bar is
 // the toolkit's, held and pressed in its track like every list's), and the rows drawn in it.
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 #import "../font"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Builds the grid, all the room it is given. `take_focus`: the program asks that it has the keyboard (a press on it takes
 // it anyway). Its id is "###term_box". The box is the zoom zone `v.zone`, showing `zoom_key` (a shell's id: with a

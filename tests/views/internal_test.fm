@@ -5,12 +5,12 @@
 // header and resized by its corner (the rect remembered), re-attached, closed by Escape and by its button, two of them
 // in front of each other by a press.
 
-#import "formula:testing"
+#import "std:testing"
 store :: #import "trame:store"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-fmt :: #import "formula:format"
+#import "std:collections"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{1000, 720}
 @(private = "file") DRAG :: [2]f32{120, 60}

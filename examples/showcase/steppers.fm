@@ -3,11 +3,11 @@
 // The steppers' scene: an installer's list, one horizontal stepper per program, labels below; a release as a vertical
 // stepper, labels after; every state, a label in a colour of its own, numbers, labels above, the compact form.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 // A program of the installer's list and its steps.
 @(private = "file")

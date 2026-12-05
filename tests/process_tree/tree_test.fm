@@ -6,15 +6,15 @@
 #module process_tree_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "trame:process"
-#import "formula:collections"
+#import "std:collections"
 #import "base:target"
 
 @(private = "file") MODE_ENV :: "GT_PROCESS_TREE_TEST"

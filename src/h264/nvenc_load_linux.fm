@@ -1,10 +1,10 @@
 #+build linux
-#module tk_h264
+#module h264
 
 // NVIDIA's driver libraries, by dlopen. NixOS keeps them in /run/opengl-driver/lib, which is in no default search path
 // of a program built by Nix: that path is tried after the plain name.
 
-#import "formula:posix"
+#import "std:sys/posix"
 
 @(private = "file")
 open_first :: proc(names: []cstring) -> posix.Symbol_Table {

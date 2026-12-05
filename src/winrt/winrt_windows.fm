@@ -1,16 +1,16 @@
 #+build windows
-#module tk_winrt
+#module winrt
 
 // The calls: the runtime of the thread, strings, factories, waiting for an operation, an event handler, vectors. Every
 // vtable lists its methods in the order of the SDK's headers (windows.foundation.h, windows.foundation.collections.h):
 // the offsets are what matters.
 
 #import "base:runtime"
-#import "formula:sync"
-win :: #import "formula:windows"
-utf16 :: #import "formula:unicode"
-#import "formula:memory"
-#import "formula:os"
+#import "std:sync"
+win :: #import "std:sys/windows"
+utf16 :: #import "std:text/unicode"
+#import "std:memory"
+#import "std:os"
 
 HRESULT :: win.HRESULT
 HSTRING :: distinct rawptr

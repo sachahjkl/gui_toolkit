@@ -1,4 +1,4 @@
-#module tk_session
+#module session
 
 // The test backend of the views' windows (ui.View_Windows; src/md/features/views.md, section 3.7): each window a view
 // asks for is an offscreen window with a ui.State of its own on the application's Views, its fonts and its theme. It is
@@ -12,11 +12,11 @@
 // An attached application on trame:host keeps its own backend (host.view_windows: offscreen windows with an offscreen
 // owner, framed by its frames); view_window gives each of them as a session too.
 
-#import "formula:strings"
+#import "std:strings"
 #import "../../platform"
 #import "../../ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // What the test backend does.
 Windows_Options :: struct {

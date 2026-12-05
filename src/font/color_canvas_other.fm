@@ -2,8 +2,8 @@
 #module font
 
 #import "base:runtime"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // Color glyphs for a 2D canvas, off Windows: the COLR interpreter and the bitmaps of CBDT (cbdt.odin), straight-alpha RGBA.
 

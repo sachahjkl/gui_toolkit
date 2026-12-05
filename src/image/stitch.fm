@@ -1,4 +1,4 @@
-#module tk_image
+#module image
 
 // One tall picture of a page that scrolls, from screens of it taken one after the other (a scrolling capture). The rows
 // that do not move between frames (a sticky header, a status bar) are kept once; the middle of each frame is joined to
@@ -6,10 +6,10 @@
 // See docs/image.md, "Stitching", and src/md/features/stitch.md.
 
 #import "base:runtime"
-xxhash :: #import "formula:hash"
-#import "formula:slice"
-#import "formula:collections"
-#import "formula:memory"
+xxhash :: #import "std:hash"
+#import "std:slice"
+#import "std:collections"
+#import "std:memory"
 
 // Below this many rows, a match between two frames is taken as chance (a blank line, a rule).
 STITCH_MIN_OVERLAP :: 16

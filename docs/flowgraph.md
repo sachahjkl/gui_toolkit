@@ -1,6 +1,6 @@
 # flowgraph: graphs a person edits and runs
 
-`trame:flowgraph` (package `tk_flowgraph`, `import flowgraph "trame:flowgraph"`) holds a graph of nodes linked port to port
+`trame:flowgraph` (`#import "trame:flowgraph"`) holds a graph of nodes linked port to port
 (a workflow, a pipeline), the catalog of its node kinds, its JSON text, and a run of it. It has no window and no
 thread: `ui.node_graph` draws a graph ([node_graph.md](node_graph.md)), `ui.node_inspector` edits a node's parameters,
 and the program does each node's work. Its undo is `trame:undo` ([undo.md](undo.md)).
@@ -10,7 +10,7 @@ and the program does each node's work. Its undo is `trame:undo` ([undo.md](undo.
 A program describes its node kinds as data. The edits, the file, the run, the inspector and the add palette read it:
 they need no code per kind.
 
-```odin
+```formula
 PICTURE :: flowgraph.Port_Kind(1)
 TEXT    :: flowgraph.Port_Kind(2)
 
@@ -78,7 +78,7 @@ The parameters read clamped to their range or their choices, as a hand-edited fi
 A run is one state machine per node, on the interface's thread. The program starts it, takes the nodes that are ready,
 does each one's work where it must be done (a job of a worker, the interface, a person), and says how it ended:
 
-```odin
+```formula
 run: flowgraph.Run
 flowgraph.run_init(&run, graph, &CATALOG, {id = 1})
 for !flowgraph.run_over(&run) {
@@ -157,7 +157,7 @@ program's, on a worker. `set_find`, `set_add`, `set_remove`, `set_destroy`, `ent
 
 `ui` shows a graph with `node_graph` and edits a node with `node_inspector`:
 
-```odin
+```formula
 // after each change of the model (not at each frame)
 ui.flow_nodes_make(&app.flow, &app.graph, &CATALOG, {user = app, look = look})
 // each frame
@@ -195,7 +195,7 @@ is of another parameter or node than the last one (a slider dragged is one undo 
 "Choose…" was pressed (the program opens the system's dialog off the interface's thread and sets the text); `typing`
 while a field has the keyboard. The program takes its undo step, then applies the value:
 
-```odin
+```formula
 res := ui.node_inspector("###params", &app.inspector, &CATALOG, node)
 if res.changed >= 0 {
 	if res.new_step { undo.push(&app.history, flowgraph.graph_clone(app.graph), 100, flowgraph.graph_destroy) }

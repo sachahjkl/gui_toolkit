@@ -2,24 +2,24 @@
 #module file_request_test
 
 // The portal's backend end to end: a bus of the test's own (dbus-daemon with no service directory), the server on a
-// thread, a shell command in place of gt-file-picker --json, and the test as the portal's frontend: OpenFile answered
+// thread, a shell command in place of trame-file-picker --json, and the test as the portal's frontend: OpenFile answered
 // with the command's paths as URIs; Close on the call's Request ends its process and the call says cancelled.
 
-libc :: #import "formula:posix"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:linux"
-#import "formula:posix"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+libc :: #import "std:sys/posix"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/linux"
+#import "std:sys/posix"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "trame:dbus"
 req :: #import "trame:file_request"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file") WAIT :: 10 * time.Second
 @(private = "file") CALL_MS :: 10_000

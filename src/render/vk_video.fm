@@ -1,8 +1,8 @@
 #module render
 
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 vk :: #import "vendor:vulkan"
-#import "formula:os"
+#import "std:os"
 
 // Video pictures on the Vulkan backend: the planes come from memory (I420 / NV12, and P010 /
 // I420_10 when the device samples 16-bit normalized formats), each an image kept between pictures, written through the open

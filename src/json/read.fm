@@ -1,10 +1,10 @@
-#module tk_json
+#module json
 
-// Reads over the values that core:encoding/json parses: a path of keys and indices, a default when the path or the type
+// Reads over the values that std:encoding/json parses: a path of keys and indices, a default when the path or the type
 // does not match. Data from a server or a file never makes them panic (src/md/features/json.md).
 
-#import "formula:json"
-#import "formula:math"
+#import "std:encoding/json"
+#import "std:math"
 
 // A step of a path: a key of an object, or an index of an array.
 Step :: union {

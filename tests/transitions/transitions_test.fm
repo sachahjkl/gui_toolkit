@@ -4,14 +4,14 @@
 // place whose size glides from one face's to the next's while what is in it keeps its own size. A process of its own:
 // its runs draw many frames, and with them the scenarios' came to 400 s of their 420 on a software device.
 
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:utf8"
+#import "std:strings"
+#import "std:testing"
+#import "std:text/utf8"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file") TWEEN_TEST_MS :: 200
 @(private = "file") SWAP_TEST_MS :: 200

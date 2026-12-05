@@ -1,11 +1,11 @@
-#module tk_http
+#module http
 
 // A body received in chunks: `receive` gives each chunk of the answer's body to a callback on the request's thread and
 // keeps none of it, so a file of any size takes the memory of one chunk. src/md/features/downloads.md says why a
 // callback, why silence is its time limit and why no bound by default.
 
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
 
 // One chunk of a body, and how far the transfer is. `bytes` is valid during the callback only (the client reuses its

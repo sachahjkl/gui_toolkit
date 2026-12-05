@@ -1,8 +1,8 @@
-#module tk_site
+#module site
 
-#import "formula:testing"
-#import "formula:collections"
-#import "formula:os"
+#import "std:testing"
+#import "std:collections"
+#import "std:os"
 
 // A page pointed at its pictures in WebP: an <img> of a picture made (from a PNG, or a WebP of its own) gets its WebP and a
 // srcset of its widths (its sizes are the page's), a link that opens it whole its WebP; a picture kept as a PNG, one with a srcset of its own, and a folder whose name only

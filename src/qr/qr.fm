@@ -1,13 +1,13 @@
 // QR Code generation (ISO/IEC 18004, model 2): text or bytes into a square of dark and light modules. Follows Project
 // Nayuki's QR Code generator (https://www.nayuki.io/page/qr-code-generator-library, MIT): the same version choice, data
 // layout, Reed–Solomon code, interleaving and mask penalty, so a text gives the very matrix its encode_text gives (without
-// its ECC boost). Pure Odin, any target. See docs/qr.md.
+// its ECC boost). Pure Formula, any target. See docs/qr.md.
 #module qr
 
 #import "base:runtime"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // How much of the symbol can be lost and still read: about 7, 15, 25 and 30 % of the codewords.
 Ecc :: enum u8 { Low, Medium, Quartile, High }

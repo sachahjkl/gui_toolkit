@@ -23,7 +23,7 @@ Optimus discrete GPUs are not woken and display-driving GPUs are preferred over 
 lacks shader model 6.9, `render.backend_choose()` switches to Vulkan at runtime when `render.vulkan_can_draw()` succeeds (and
 calls `platform.set_gdi_presents(true)` before the first window opens); if Vulkan is also unavailable, `init` fails with
 `Init_Error.Shader_Model` and a sentence that names the driver. `render.d3d12_runtime()` says which runtime made the device.
-Tests and CI put WARP 1.0.22 (`d3d10warp.dll`, fetched by `tk fetch_d3d12`) beside their executables; programs never ship it.
+Tests and CI put WARP 1.0.22 (`d3d10warp.dll`, fetched by `trame fetch_d3d12`) beside their executables; programs never ship it.
 
 The Vulkan backend is Linux's renderer, Windows' runtime fallback when Direct3D 12 lacks Shader Model 6.9, and Windows' sole
 renderer with `-define:TOOLKIT_RENDER=vulkan` ([src/md/infrastructure/gpu-backends.md](../src/md/infrastructure/gpu-backends.md)). It draws into offscreen renderers
@@ -44,9 +44,9 @@ test. `TOOLKIT_FORCE_NO_SM69=1` forces Direct3D 12 shader model probes to report
 A program never names Direct3D, DXGI or Win32 to the renderer. It opens the renderer on a window's **native handles**,
 which the platform package fills:
 
-```odin
-import "trame:platform"
-import "trame:render"
+```formula
+#import "trame:platform"
+#import "trame:render"
 
 w := platform.open_window("App", {1280, 800})
 r: render.Renderer
@@ -58,7 +58,7 @@ render.init(&r, platform.native_surface_handles(w), w.size, transparent = false,
 the Wayland `wl_display` + `wl_surface` or the XCB connection + window id (`platform.Surface_Backend` says which). An
 offscreen renderer has no window:
 
-```odin
+```formula
 render.init_offscreen(&r, {w, h}, software = true, space = .Srgb)   // tests, image export; WARP on Direct3D, lavapipe on Vulkan
 ```
 
@@ -66,7 +66,7 @@ render.init_offscreen(&r, {w, h}, software = true, space = .Srgb)   // tests, im
 is released. `render.init_failure(&r)` gives an `Init_Error` and the driver's words; `render.init_failure_text(&r, allocator)`
 gives the sentence for a person:
 
-```odin
+```formula
 if !render.init_window(&r, w, w.size) {
 	fmt.eprintfln("myapp: %s", render.init_failure_text(&r, context.temp_allocator))
 	// no graphics device this program can draw with (Vulkan): vkCreateInstance: ERROR_INCOMPATIBLE_DRIVER.
@@ -90,7 +90,7 @@ The device can be made before the window exists, on a thread of its own: the fir
 driver, the longest step of a renderer's start. The init of the same kind (hardware, or software with `software = true`) takes it,
 waiting for the thread if it has not finished, and makes only the swap chain or the offscreen target:
 
-```odin
+```formula
 render.preload_device()                 // first thing: Not_Started -> Creating -> Ready (or Failed)
 // ... the window, the program's own start ...
 render.init_window(&r, w, w.size)       // takes it; render.device_preload_state() is Not_Started again
@@ -136,7 +136,7 @@ device when that one cannot present to it.
 
 Second windows (the developer tools, a detached panel) use the same neutral handles:
 
-```odin
+```formula
 render.surface_init(&r, &surface, platform.native_surface_handles(second_window), size, transparent, fixed_size, under_children, composition_only)
 render.surface_use(&r, &surface)   // the renderer now draws to the second window; call again to go back
 render.surface_adopt(&r, &surface) // for good: the renderer's own window is released, the first window may close
@@ -170,7 +170,7 @@ rows (`UPLOAD_BAND_BYTES`, 1 MiB) at a time, as many bands as a frame's budget h
 one at least; the mip chain is made once, after the last band. The same picture then takes 15 to 19 frames of at most
 2.7 ms each. `trame:pictures` does it for every picture of 16 MiB and more ([pictures.md](pictures.md)).
 
-```odin
+```formula
 u, ok := render.upload_begin(r, pixels, w, h)       // the texture made, nothing written; pixels stay the caller's
 // each frame, on the interface's thread:
 if render.upload_step(r, &u) { ready(u.texture) }   // done: drawable (its mips come before its first draw)
@@ -188,7 +188,7 @@ A device recovered (`render.recover`, a driver reset) or the end of a rest (belo
 same handle; `r.device_generation` changes. An owner that keeps a texture across frames uploads its pixels again then.
 `render.Kept_Texture` does it for an owner that keeps its pixels:
 
-```odin
+```formula
 k: render.Kept_Texture                                    // beside the pixels (straight RGBA8, w x h)
 t := render.kept_texture(dc.renderer, &k, rgba, w, h)     // at each draw: made at the first, uploaded again after a
                                                           // new device, made again on another renderer; 0: refused
@@ -310,7 +310,7 @@ region covers and the pixels of the whole frame, and whether a region is in effe
 
 `render.gpu_timestamps_supported(&r)` reports whether the active device supports GPU timestamp queries (true on Direct3D 12 once a device exists; true on Vulkan when the queue family's `timestampValidBits` is not 0). `render.set_gpu_profile(&r, true)` records timestamps per pass and `render.gpu_profile(&r)` returns the latest completed `Gpu_Profile`.
 
-`odin run tools/tk -- render_bench` renders fixed showcase and synthetic scenes headless at 1x and 2x and prints CPU time, instance counts, upload bytes, and per-pass GPU timestamps.
+`./build/trame render_bench` renders fixed showcase and synthetic scenes headless at 1x and 2x and prints CPU time, instance counts, upload bytes, and per-pass GPU timestamps.
 
 **The depth pass.** Opaque plain shapes are drawn front to back with a depth test before the rest, so the GPU skips what they cover. A window uses it once its depth pipelines are made (by the device made early, or by a pre-warming thread after a new device); its first frames draw without it. An offscreen renderer uses it only after `render.set_depth_pass(&r, true)`: its pipelines are then compiled when it first draws.
 

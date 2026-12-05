@@ -3,19 +3,19 @@
 // budget & atlas eviction without frame stalls, and per-frame cost measurement on a text-heavy scene.
 #module slug_atlas_test
 
-fmt :: #import "formula:format"
-@(require) #import "formula:slice"
-#import "formula:testing"
-@(require) time :: #import "formula:temporal"
+fmt :: #import "std:format"
+@(require) #import "std:slice"
+#import "std:testing"
+@(require) time :: #import "std:temporal"
 
 // Timing measurements are opt-in (-define:SLUG_ATLAS_BENCH=true).
 SLUG_ATLAS_BENCH :: #config(SLUG_ATLAS_BENCH, false)
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 
 SIZE :: [2]int{320, 120}

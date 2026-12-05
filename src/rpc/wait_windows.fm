@@ -1,13 +1,13 @@
 #+build windows
-#module tk_rpc
+#module rpc
 
 // The watch's wait and the readers' reads on Windows (rpc.md, "The threads"): the watch waits on the child's process
 // handle and an event. No process leaves the tree's job, so the job's end closes every pipe: the readers block in
 // ReadFile.
 
-#import "formula:os"
-win :: #import "formula:windows"
-time :: #import "formula:temporal"
+#import "std:os"
+win :: #import "std:sys/windows"
+time :: #import "std:temporal"
 
 @(private)
 Waker :: struct {

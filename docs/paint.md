@@ -1,15 +1,15 @@
 # paint: vector pictures drawn on the CPU
 
-`import paint "trame:paint"` (or the relative path of the submodule). The package is named `tk_paint`. Pure Odin, no platform
+`#import "trame:paint"` (or the relative path of the submodule). Pure Formula, no platform
 code, no GPU, any target. The same calls make the same bytes on every system.
 
 The package draws pictures that a program makes ahead of time: a logo, the sizes of an icon, a check sheet. It does not
-draw a window: `draw` and `render` do that. `tk make_logo` and `tk make_icon` use it, and so do the logo commands of Wren
+draw a window: `draw` and `render` do that. `trame make_logo` and `trame make_icon` use it, and so do the logo commands of Wren
 (`wrentool logo`) and Tower (`ocntools logo`).
 
 ## A picture
 
-```odin
+```formula
 c := paint.canvas_make(2048, 2048)               // transparent
 defer paint.canvas_destroy(&c)
 c.transform = paint.scale(paint.IDENTITY, 4, 4)  // path units to pixels

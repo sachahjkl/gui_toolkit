@@ -3,7 +3,7 @@
 #module capture
 
 #import "base:runtime"
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 
 // (no capture on this system: open says so)
 @(private) platform_open :: proc(s: ^Session) -> Error { return .Unsupported }

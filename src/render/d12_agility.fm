@@ -2,21 +2,21 @@
 #module render
 
 @(require) #import "base:runtime"
-@(require) hash :: #import "formula:crypto"
-@(require) hex :: #import "formula:encoding"
-@(require) fmt :: #import "formula:format"
-@(require) #import "formula:os"
-@(require) filepath :: #import "formula:path"
-@(require) #import "formula:sync"
-@(require) time :: #import "formula:temporal"
-@(require) win :: #import "formula:windows"
+@(require) hash :: #import "std:crypto"
+@(require) hex :: #import "std:encoding/base"
+@(require) fmt :: #import "std:format"
+@(require) #import "std:os"
+@(require) filepath :: #import "std:path"
+@(require) #import "std:sync"
+@(require) time :: #import "std:temporal"
+@(require) win :: #import "std:sys/windows"
 @(require) d3d12 :: #import "vendor:directx/d3d12"
 @(require) #import "vendor:directx/dxgi"
 @(require) flate :: #import "../flate"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:strings"
-#import "formula:threads"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:threads"
 
 // The Direct3D 12 runtime a program draws with (src/md/infrastructure/gpu-backends.md, "The Agility SDK"). Shokado's DXIL is
 // shader model 6.9; the d3d12.dll of the Windows a program meets has an older runtime. So the Agility SDK's D3D12Core.dll is
@@ -33,7 +33,7 @@
 // cache folder when the layer is asked.
 #if HAS_D3D12 {
 
-// The Agility SDK embedded (tools/tk/d3d12_runtime.odin pins the same file).
+// The Agility SDK embedded (tools/trame/d3d12_runtime.odin pins the same file).
 D12_AGILITY_SDK_VERSION :: 620
 D12_AGILITY_SHA256 :: "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313a3aeaa0"
 @(private) D12_LAYERS_SHA256 :: "3140822f550003d322b0a0681e0c40af7364c561296a1d7eeb96b3258c9cd32d"
@@ -44,7 +44,7 @@ D12_AGILITY_SHA256 :: "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313
 	@(private) D12_AGILITY_ZLIB :: #load(D12_AGILITY_ZLIB_FILE)
 } else {
 	#assert(#config(TEST, false) || #config(DEBUG, false) || true || false || D12_ALLOW_NO_AGILITY,
-		"build/D3D12/D3D12Core.dll.zlib is missing: run 'odin run tools/tk -- fetch_d3d12' before a Windows release build (or pass -define:TOOLKIT_ALLOW_NO_AGILITY=true)")
+		"build/D3D12/D3D12Core.dll.zlib is missing: run './build/trame fetch_d3d12' before a Windows release build (or pass --define TOOLKIT_ALLOW_NO_AGILITY=true)")
 	@(private) D12_AGILITY_ZLIB :: []u8{}
 }
 @(private) D12_LAYERS_DLL :: "d3d12SDKLayers.dll"

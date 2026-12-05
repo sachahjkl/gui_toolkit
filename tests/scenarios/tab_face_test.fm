@@ -4,13 +4,13 @@
 // ui.tab_body, ui.tab_strip_start before the first tab and the line under the strip draw the same pixels as ui.tabs
 // (a Folder, the style of a strip with no tabs_over around it) for the same tabs; a mark lies along the chosen tab's top.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file", rodata) FACE_TABS := [3]string{"Files", "Search", "Changes"}
 @(private = "file") FACE_MARK :: draw.Color{1, 0, 0, 1}

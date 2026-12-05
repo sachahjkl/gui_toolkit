@@ -1,14 +1,14 @@
-#module tk_prefs_page
+#module prefs_page
 
 // How far the window frame's bottom and top panels go across (src/md/features/views.md, section 6.1b), on the page
 // "window", under its preferences. Not preferences: the views' memory keeps the choice with the layout, and "Reset the
 // layout" forgets it. A line has the look of a preference's (setting): its words, a reset while the person chose, a
 // segmented choice.
 
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 i18n :: #import "../i18n"
 #import "../ui"
-#import "formula:os"
+#import "std:os"
 
 // The page that shows the panels' lines.
 @(private) PANELS_PAGE :: "window"

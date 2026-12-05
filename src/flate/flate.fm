@@ -1,5 +1,5 @@
 // DEFLATE (RFC 1951) in its three wrappings, gzip (RFC 1952), zlib (RFC 1950) and raw, compressed and decompressed as
-// streams: the input comes in chunks of any size, each push gives the output it allows at once. Pure Odin, no platform
+// streams: the input comes in chunks of any size, each push gives the output it allows at once. Pure Formula, no platform
 // code, no C library (Odin's core library only inflates whole buffers). See docs/flate.md.
 //
 // Inflater: the header, then one block at a time: a part of a block's start whose input has not all arrived (its code
@@ -17,11 +17,11 @@
 #module flate
 
 #import "base:intrinsics"
-#import "formula:hash"
-#import "formula:simd"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:math"
+#import "std:hash"
+#import "std:simd"
+#import "std:collections"
+#import "std:memory"
+#import "std:math"
 
 Format :: enum u8 { Gzip, Zlib, Raw }
 

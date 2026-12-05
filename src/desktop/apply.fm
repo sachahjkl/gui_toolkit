@@ -1,7 +1,7 @@
-#module tk_desktop
+#module desktop
 
 base :: #import "../base"
-#import "formula:os"
+#import "std:os"
 
 // What a program's settings ask of the desktop, made so: the launcher (general.menu) and the start with the session
 // (general.autostart, trame:prefs_page's standard preferences) as `o` has them. A program calls it at each start and after

@@ -1,6 +1,6 @@
-#module tk_image
+#module image
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
 
 // Colour adjustments, in place. Alpha stays. Each is a table of 256 values or a 3 x 3 matrix in fixed point: no

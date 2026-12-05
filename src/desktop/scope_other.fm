@@ -1,6 +1,6 @@
 #+build !windows
 #+build !linux
-#module tk_desktop
+#module desktop
 
 #import "base:runtime"
 

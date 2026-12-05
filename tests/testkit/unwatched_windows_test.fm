@@ -1,10 +1,10 @@
 #+build windows
 #module testkit_test
 
-#import "formula:sync"
-#import "formula:testing"
+#import "std:sync"
+#import "std:testing"
 #import "trame:testkit/unwatched"
-#import "formula:memory"
+#import "std:memory"
 
 // What the body and its cleanup saw (the body has no data of its own: it comes in the context).
 @(private = "file")

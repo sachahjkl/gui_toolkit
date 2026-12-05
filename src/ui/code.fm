@@ -10,9 +10,9 @@
 //	ui.rich_paragraph("###code", runs[:])
 
 syntax :: #import "../syntax"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The colour of a class of code in the current theme (the box's text colour for plain).
 code_color :: proc(class: syntax.Class) -> Color {

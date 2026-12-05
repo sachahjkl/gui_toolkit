@@ -1,4 +1,4 @@
-#module tk_licence
+#module licence
 
 // Where a program keeps its licence: a small file, licence<ext> in the user's configuration folder of the program
 // (platform.user_dir(.Config, program)), or memory only for a profile that is not kept. Every procedure here that touches
@@ -11,15 +11,15 @@
 // A store is shared by the interface and its tasks: its own lock keeps one operation at a time.
 
 #import "base:runtime"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:sync"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
 #import "../ascii"
 base :: #import "../base"
 #import "../fsx"
 #import "../platform"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 Store_Options :: struct {
 	product:    Product,

@@ -1,13 +1,13 @@
 #module text_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/unwatched"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // What lasts in the font package says what state it is in: a slot, a page, a sequence of the fallback.
 

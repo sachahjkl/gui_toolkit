@@ -1,9 +1,9 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:os"
+#import "std:os"
 
 // The badge's text past this: "99+" (wider says nothing more at a glance).
 BADGE_MOST :: 99

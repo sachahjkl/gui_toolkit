@@ -3,7 +3,7 @@
 //   odin test tests/frame_slots -collection:trame=src -use-separate-modules -vet
 #module frame_slots_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 
 MS :: 1_000_000

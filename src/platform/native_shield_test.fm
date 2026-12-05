@@ -1,7 +1,7 @@
 #module platform
 
-#import "formula:testing"
-#import "formula:os"
+#import "std:testing"
+#import "std:os"
 
 @(test)
 native_shield_clamp_rects_clips_and_drops_empty :: proc(t: ^testing.T) {

@@ -5,8 +5,8 @@ system. The outputs (monitors) and where they are, the windows and where they ar
 picture of an output, of a window, or of the whole desktop. For a recording, a stream of the frames of an output, a
 window or a region ([Streams](#streams)).
 
-```odin
-import "trame:capture"
+```formula
+#import "trame:capture"
 
 s, err := capture.open()                  // the system's capture, once
 outs := capture.outputs(s)                // the screens, in desktop coordinates
@@ -38,7 +38,7 @@ A `Frame` is in physical pixels, `scale` of them per logical pixel, and says whe
 
 `pointer` says where the pointer is: a point on the desktop, logical, and the id of the output it is on.
 
-```odin
+```formula
 at, output, ok := capture.pointer(s)   // blocks for at most one round trip: call it on the session's worker
 if ok { o := output_by_id(outs, output) }
 ```
@@ -66,7 +66,7 @@ The pictures of `output`, `window` and `desktop` have no pointer. `set_cursor(s,
 that follow; `set_cursor(s, false)` stops it. `cursor_support(s)` says whether the session's backend can draw it
 (`backend_draws_cursor(backend)`): where it cannot, the pictures stay without it and nothing fails.
 
-```odin
+```formula
 capture.set_cursor(s, true)          // a screenshot "with the pointer"
 d, _ := capture.desktop(s)           // the pointer is in it where cursor_support(s) is true
 ```
@@ -88,7 +88,7 @@ d, _ := capture.desktop(s)           // the pointer is in it where cursor_suppor
 A screen recorder needs frames, not pictures: `stream_open` keeps the capture of one source open, and `stream_next`
 gives a frame each time the source changed, at most `fps` a second.
 
-```odin
+```formula
 st, err := capture.stream_open(s, capture.Stream_Output{outs[0].id}, {fps = 30, cursor = true})
 for recording {
 	f, ok, err := capture.stream_next(st, 100 * time.Millisecond)   // blocks
@@ -235,5 +235,5 @@ window shows in the picture. A minimized window gives `.Failed`.
 
 ### Tests
 
-- `odin test tests/capture -collection:trame=src` checks the pure parts on every system.
+- `./build/run_tests capture` checks the pure parts on every system.
 - `CAPTURE_LIVE=1` adds a test on the real desktop (Windows only).

@@ -1,5 +1,5 @@
 #+build windows
-#module tk_instance
+#module instance
 
 // The paths of this system fold their case and take either slash (key, same_identity).
 @(private) PATHS_FOLD_CASE :: true
@@ -8,13 +8,13 @@
 // WM_COPYDATA between them. See instance.odin for the whole picture.
 
 #import "base:runtime"
-#import "formula:strings"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
+#import "std:strings"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
 base :: #import "../base"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:threads"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
 
 kernel32_inst :: #foreign "system:Kernel32.lib"
 user32_inst :: #foreign "system:User32.lib"

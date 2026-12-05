@@ -1,9 +1,9 @@
-#module tk_desktop
+#module desktop
 
 #import "base:runtime"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
 
 // macOS: a stub, on purpose. What macOS lists is an application bundle: an <name>.app folder with an Info.plist that
 // declares CFBundleURLTypes and CFBundleDocumentTypes, registered with Launch Services (lsregister). A program that is one

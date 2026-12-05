@@ -2,11 +2,11 @@
 
 // A count on a button's corner: its digits in a pill at the top right, "99+" past 99, nothing at 0; the button keeps its click.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 Badged :: struct { count, clicks: int }

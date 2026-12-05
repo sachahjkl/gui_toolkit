@@ -3,11 +3,11 @@
 // ui.check_mark: a check box's mark alone, its box the mark, placed by its caller (here at a row's end); a click and
 // Space toggle it, a screen reader reads a check box.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 Marked :: struct { on: bool, changes: int }

@@ -4,13 +4,13 @@
 // correction. Srgb results are those of web browsers (CSS Color 4, Compositing 1).   odin test tests/blend_space -collection:trame=src -vet
 #module blend_space_test
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 SIZE :: [2]int{128, 64}
 

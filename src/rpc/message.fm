@@ -1,8 +1,8 @@
-#module tk_rpc
+#module rpc
 
 // JSON-RPC 2.0's ids and errors as the program sees them (rpc.md). The wire's side is in wire.odin.
 
-#import "formula:json"
+#import "std:encoding/json"
 
 // A string id's bytes at most, held inline in an Id: the program keeps an id without an allocation.
 ID_TEXT_MAX :: 62

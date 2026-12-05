@@ -1,14 +1,14 @@
 #module markdown
 
-fmt :: #import "formula:format"
-#import "formula:math"
-mem :: #import "formula:memory"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+mem :: #import "std:memory"
+#import "std:slice"
+#import "std:strings"
 #import "../draw"
 #import "../ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 TABLE_COL_MAX_EM    :: 28    // a table's column is no wider (its words wrap past it); a table wider than its place scrolls sideways
 TABLE_FADE_EM       :: 2     // the fade at a side of a table that scrolls, where it hides more

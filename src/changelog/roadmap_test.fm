@@ -1,11 +1,11 @@
-#module tk_changelog
+#module changelog
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 #import "../testkit"
-#import "formula:collections"
+#import "std:collections"
 
 ROADMAP_GOOD :: "# Roadmap\n\n## Now\n\n- **One.** What it gives,\n  on two lines.\n\n## Next\n\n## Later\n\n- **Two.** More.\n"
 

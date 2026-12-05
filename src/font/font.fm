@@ -11,13 +11,13 @@
 #module font
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Default size of an atlas page (texels on a side); Settings.page_size overrides it.
 ATLAS_SIZE :: 2048

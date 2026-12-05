@@ -3,9 +3,9 @@
 //   odin test tests/render_trace -collection:trame=src -vet
 #module render_trace_test
 
-#import "formula:os"
-#import "formula:testing"
-thread :: #import "formula:threads"
+#import "std:os"
+#import "std:testing"
+thread :: #import "std:threads"
 #import "trame:render"
 
 @(test)

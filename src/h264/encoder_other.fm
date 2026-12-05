@@ -1,8 +1,8 @@
 #+build !linux
 #+build !windows
-#module tk_h264
+#module h264
 
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 
 // (no encoder on this system: open says so)
 @(private) System_Encoder :: struct {}

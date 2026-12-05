@@ -2,7 +2,7 @@
 #module directx_d3d_compiler
 
 d3dcompiler :: #foreign "d3dcompiler_47.lib"
-win32 :: #import "formula:windows"
+win32 :: #import "std:sys/windows"
 
 D3DCOMPILER_DLL_A :: "d3dcompiler_47.dll"
 COMPILER_VERSION :: 47

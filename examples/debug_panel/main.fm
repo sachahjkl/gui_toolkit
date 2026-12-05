@@ -5,7 +5,7 @@
 // its animation (src/md/features/curve-editor.md): its hover height and its sway over time as curves, played live on the
 // drone, and the easing of its landing.
 //
-//   odin run tools/tk -- build debug_panel
+//   odin run tools/trame -- build debug_panel
 //   build/debug_panel                                  the window; Ctrl+Alt+Shift+D: the debug window
 //   build/debug_panel --debug                          the debug window open at the start, on the Drone panel
 //   build/debug_panel --debug=Flight                   on another panel
@@ -14,11 +14,11 @@
 //   build/debug_panel --frames=3                       three frames, then exit (a check that it runs)
 #module debug_panel
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
 #import "trame:debug"
 #import "trame:devtools"
 #import "trame:draw"
@@ -27,8 +27,8 @@ host :: #import "trame:host"
 #import "trame:render"
 turn :: #import "trame:turn"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:reflect"
+#import "std:memory"
+#import "std:reflect"
 
 WINDOW_SIZE :: [2]int{1280, 760}
 // The time held by --still, seconds: the rotors and the hover at a pose worth a picture.

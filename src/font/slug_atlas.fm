@@ -1,11 +1,11 @@
 #module font
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:sync"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Small static text coverage cache for the Slug renderer: screen-aligned unscaled glyphs at or under
 // SLUG_ATLAS_MAX_PPEM are rasterized from their Slug curve and band data into the font atlas Gray R8 pages

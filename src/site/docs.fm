@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // A documentation site made of a project's Markdown documents: one page per document, in the site's header and footer, with a
 // menu of every page (open beside the page on a wide screen, folded under a "Documentation" toggle on a phone, without a
@@ -7,15 +7,15 @@
 // in site/, at the root of its repository; the pages go to the site's docs/ folder, each page a folder (docs/cdp.md ->
 // docs/cdp/index.html, at /docs/cdp/). The output is the same bytes for the same documents, so a check can say it is up to date.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
 #import "../ascii"
 #import "../fsx"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // What a project says of its documentation site, and what build_docs makes of it.
 Docs :: struct {
@@ -490,33 +490,23 @@ contains_rel :: proc(item: ^Nav_Item, rel: string) -> bool {
 // folder) is not a document.
 read_docs_tree :: proc(dir: string) -> (docs: []string, ok: bool) {
 	out := collections.array_alloc_make(context.allocator, string, 0)
-	walk :: proc(dir, prefix: string, out: ^collections.Array(string)) -> bool {
+	walk :: proc(dir, rel_dir: string, out: ^collections.Array(string)) -> bool {
 		infos, err := os.read_directory_entries_err(context.temp_allocator, dir)
 		if err != .None { return false }
 		for fi in infos {
+			rel := rel_dir == "" ? strings.clone_or_empty(context.allocator, fi.name) : fmt.printf_alloc(context.allocator, "%s/%s", fmt.value(rel_dir), fmt.value(fi.name))
 			if fi.type == .Directory {
-				if !walk(fi.fullpath, prefix, out) { return false }
+				if !walk(fi.fullpath, rel, out) { return false }
 				continue
 			}
 			if !strings.has_suffix(fi.name, ".md") { continue }
-			full, _ := strings.replace_all(context.allocator, fi.fullpath, "\\", "/")
-			rel := strings.trim_prefix(strings.trim_prefix(full, prefix), "/")
 			if rel != "" && !strings.has_prefix(rel, "_") { collections.array_alloc_append(out, rel) }
 		}
 		return true
 	}
-	if !walk(dir, abs_forward(dir), &out) { return nil, false }
+	if !walk(dir, "", &out) { return nil, false }
 	slice.sort(collections.array_alloc_slice(&out))
 	return collections.array_alloc_slice(&out), true
-}
-
-// The absolute path of `p` with "/", as the paths a directory listing gives.
-@(private)
-abs_forward :: proc(p: string) -> string {
-	ap, err := os.get_absolute_path(p, context.temp_allocator)
-	if err != .None { ap = p }
-	f, _ := strings.replace_all(context.allocator, ap, "\\", "/")
-	return f
 }
 
 // --- the addresses ----------------------------------------------------------
@@ -699,14 +689,13 @@ write_generated :: proc(w: ^Writer, path, text: string) {
 // Removes each .html under `dir` that this tool made (its name in the first 300 bytes) and `keep` does not name (paths from
 // `dir`, with "/"). With `check`, counts them instead.
 prune_generated :: proc(w: ^Writer, dir: string, keep: collections.Map(string, bool)) {
-	walk :: proc(w: ^Writer, dir, prefix: string, keep: collections.Map(string, bool)) {
+	walk :: proc(w: ^Writer, dir, rel_dir: string, keep: collections.Map(string, bool)) {
 		infos, err := os.read_directory_entries_err(context.temp_allocator, dir)
 		if err != .None { return }
 		for fi in infos {
-			if fi.type == .Directory { walk(w, fi.fullpath, prefix, keep); continue }
+			rel := rel_dir == "" ? fi.name : fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(rel_dir), fmt.value(fi.name))
+			if fi.type == .Directory { walk(w, fi.fullpath, rel, keep); continue }
 			if !strings.has_suffix(fi.name, ".html") { continue }
-			full, _ := strings.replace_all(context.temp_allocator, fi.fullpath, "\\", "/")
-			rel := strings.trim_prefix(strings.trim_prefix(full, prefix), "/")
 			if collections.map_alloc_has(&keep, rel) { continue }
 			data, derr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fi.fullpath)
 			if derr != .None || !strings.contains(string(data[:min(len(data), 300)]), w.tool) { continue }
@@ -719,7 +708,7 @@ prune_generated :: proc(w: ^Writer, dir: string, keep: collections.Map(string, b
 			w.written += 1
 		}
 	}
-	walk(w, dir, abs_forward(dir), keep)
+	walk(w, dir, "", keep)
 }
 
 // The files of the folder `from` (not its subfolders) into `to`, through the writer.

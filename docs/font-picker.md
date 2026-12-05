@@ -26,7 +26,7 @@ them for the family settings (`appearance.text.ui_font`, `mono_font`, `mono_feat
 
 ## Use
 
-```odin
+```formula
 app.families = ui.Font_Families{source = ui.font_system_source(&app.fonts)}   // one for every picker of a screen
 app.picker: ui.Font_Picker                                                   // one per setting
 
@@ -68,7 +68,7 @@ sets and variants, Numbers, Ligatures, Letter forms). Each row has a check box, 
 tag, and a live specimen shaped with only that feature enabled. `Defaults` resets the preference to `""`. The button
 is disabled while facts load or when the face exposes no shown features.
 
-```odin
+```formula
 app.mono_features: ui.Font_Features_Picker
 
 if v, ok := ui.font_features_button("###features", &app.mono_features, &app.families, ui.mono_font(), app.mono_spec).?; ok {
@@ -98,7 +98,7 @@ family's face on a chore and swaps it in when it comes, in every window of the p
 settings do it by themselves (`prefs_page.standard_watch`, [prefs_page.md](prefs_page.md)): a program gives its own
 faces once, in `Standard_Targets.faces`, and nothing else.
 
-```odin
+```formula
 prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &sh.r, fonts = &sh.fonts, faces = {.Mono = app.mono}})
 
 // in a build: the faces in use

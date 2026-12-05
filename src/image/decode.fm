@@ -1,4 +1,4 @@
-#module tk_image
+#module image
 
 // A picture file of any format a screenshot tool or a chat meets (PNG, JPEG, WebP, BMP, GIF), read by its first bytes,
 // not by its name: a file renamed, or one a browser saved with the wrong extension, still opens. PNG is trame:png's
@@ -10,14 +10,14 @@
 // options' limits; a decode that will hold many bytes waits for them at the process's gate (gate.odin).
 
 #import "base:runtime"
-core_image :: #import "formula:image"
-bmp :: #import "formula:image"
-jpeg :: #import "formula:image"
+core_image :: #import "std:media/image"
+bmp :: #import "std:media/image"
+jpeg :: #import "std:media/image"
 exif :: #import "../exif"
 gif :: #import "../gif"
 png :: #import "../png"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // The formats decode reads.
 File_Format :: enum u8 { Unknown, Png, Jpeg, Webp, Bmp, Gif }

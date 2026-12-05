@@ -1,6 +1,6 @@
-#module tk_process
+#module process
 
-#import "formula:testing"
+#import "std:testing"
 
 @(test)
 compat_layer_strip_handles_absent_sole_multi_and_case :: proc(t: ^testing.T) {

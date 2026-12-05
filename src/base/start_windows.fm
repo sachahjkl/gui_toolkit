@@ -1,7 +1,7 @@
 #+build windows
 #module gt_base
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 // How long ago the process started, in nanoseconds: its creation time, against the system's time now.
 @(private)

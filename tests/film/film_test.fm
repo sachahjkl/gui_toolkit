@@ -2,16 +2,16 @@
 // end: the machine cannot make a film.
 #module film_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:testing"
 #import "trame:film"
 host :: #import "trame:host"
 #import "trame:render"
 #import "trame:ui"
-#import "formula:memory"
+#import "std:memory"
 
 @(private = "file") WINDOW :: [2]int{320, 200}
 @(private = "file") STAGE :: [2]int{400, 260}

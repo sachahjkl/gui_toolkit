@@ -3,10 +3,10 @@
 //   odin test tests/font_memory -collection:trame=src -vet
 #module font_memory_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:font"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:memory"
+fmt :: #import "std:format"
 
 // (more loads than a test package makes: on Windows, DirectWrite's shared factory keeps every memory font file by key
 // for the process, and it crashed or hung in CreateFontFace after about 160 keys, when each load took a new key)

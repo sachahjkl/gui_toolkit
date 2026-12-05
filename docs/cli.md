@@ -1,11 +1,11 @@
 # cli: the command line
 
-`import cli "trame:cli"` (the package is named `tk_cli`). A program's options in one table: `cli.check` answers `--help`
+`#import "trame:cli"`. A program's options in one table: `cli.check` answers `--help`
 (also `-h`) with the help made from the table, `--version` with the version, and refuses an option the table does not
 have, a switch given a value or an option without the value it needs: it prints why, then the help, and the program ends
 with code 2. A typo or a guess no longer starts the program as if nothing was said.
 
-```odin
+```formula
 OPTIONS :: []cli.Option{
 	{name = "session", value = "id", help = "open that session at start"},
 	{name = "settings", value = "n", optional = true, help = "open the settings at start (on page n)"},
@@ -44,7 +44,7 @@ result at start (a struct it passes where they are used), instead of looking thr
 | `values(given, name) -> []string` | every value of an option given more than once (`--pref a=1 --pref b=2`), in order |
 | `has(given, name)` | whether it was given, with a value or without (a switch) |
 
-```odin
+```formula
 given := cli.parse(OPTIONS, os.args[1:])
 opts.session, _ = cli.value(given, "session")
 opts.setup = cli.has(given, "setup")

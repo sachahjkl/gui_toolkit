@@ -1,7 +1,7 @@
 #+build linux
 #module platform
 
-#import "formula:testing"
+#import "std:testing"
 
 // AltGr is no Alt: it chooses a level of the layout (AltGr+E types € in French). Named Alt, a tap of it alone lit a menu
 // bar and showed its access letters (ui/menu_bar.odin).

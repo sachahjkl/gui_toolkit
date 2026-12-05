@@ -1,7 +1,7 @@
-#module tk_process
+#module process
 
-#import "formula:os"
-#import "formula:testing"
+#import "std:os"
+#import "std:testing"
 
 @(test)
 executable_path_is_this_program :: proc(t: ^testing.T) {

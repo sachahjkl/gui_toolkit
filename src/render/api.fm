@@ -1,16 +1,16 @@
 #module render
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-@(require) #import "formula:strings"   // (Vulkan's adapter_info)
-#import "formula:sync"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+@(require) #import "std:strings"   // (Vulkan's adapter_info)
+#import "std:sync"
+time :: #import "std:temporal"
 base :: #import "../base"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:math"
+#import "std:collections"
+#import "std:memory"
+#import "std:math"
 #import "base:target"
 
 // The renderer has two backends behind one interface (src/md/infrastructure/gpu-backends.md):

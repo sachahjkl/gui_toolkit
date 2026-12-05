@@ -3,14 +3,14 @@
 //   odin test tests/svg -collection:trame=src -vet
 #module svg_test
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 font :: #import "trame:font"
 paint :: #import "trame:paint"
 svg :: #import "trame:svg"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 FLOWCHART :: #load("flowchart.svg", string)
 SEQUENCE :: #load("sequence.svg", string)

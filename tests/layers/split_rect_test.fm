@@ -1,12 +1,12 @@
 #module layers_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+fmt :: #import "std:format"
 
 // Day-one test for Step 2 (large rounded rectangle splitting): compares every pixel of split rectangles
 // (FLAG_SUBRECT strips + FLAG_PLAIN center, or 4 strips with omitted center for borders) against a single

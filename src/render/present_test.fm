@@ -1,7 +1,7 @@
 #module render
 
-#import "formula:testing"
-fmt :: #import "formula:format"
+#import "std:testing"
+fmt :: #import "std:format"
 
 // What a Present is asked for (present_call), as data: no swap chain, no window.
 

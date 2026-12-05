@@ -4,7 +4,7 @@
 // physical rect on the desktop given in logical pixels, and the picture of one output drawn into the desktop's. No call
 // to the system here: tests/capture runs them on every system.
 
-#import "formula:math"
+#import "std:math"
 
 // The logical rects of outputs given by their physical rects (on a desktop in physical pixels, as Windows' virtual
 // desktop is to a per-monitor DPI aware thread) and their scales. `logical` is as long as `physical`.

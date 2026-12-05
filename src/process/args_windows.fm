@@ -1,9 +1,9 @@
 #+build windows
-#module tk_process
+#module process
 
-win :: #import "formula:windows"
-#import "formula:memory"
-#import "formula:os"
+win :: #import "std:sys/windows"
+#import "std:memory"
+#import "std:os"
 
 shell32_args :: #foreign "system:Shell32.lib"
 

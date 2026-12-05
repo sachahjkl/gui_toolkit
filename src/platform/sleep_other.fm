@@ -2,8 +2,8 @@
 #+build !linux
 #module platform
 
-time :: #import "formula:temporal"
-#import "formula:threads"
+time :: #import "std:temporal"
+#import "std:threads"
 
 // A wait under the system's tick. Nothing is read meanwhile: with a window, wait_slot.
 precise_sleep :: proc(d: time.Duration) { threads.sleep_milliseconds(i64(d) / 1_000_000) }

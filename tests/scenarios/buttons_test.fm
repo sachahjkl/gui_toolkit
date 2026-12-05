@@ -4,11 +4,11 @@
 // (centred when nothing says), a glyph alone's tooltip and the name a screen reader reads, a toggled button held down, a
 // lit one, a label that shows its whole text when cut, and a spinner that asks for frames only while it is shown.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{500, 300}
 @(private = "file") BUTTON_WIDTH :: 200

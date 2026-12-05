@@ -1,4 +1,4 @@
-#module tk_desktop
+#module desktop
 
 // The installed copy: the files of a program that is *installed* (copied into a folder of its own, by its setup) as
 // opposed to a program that runs from wherever it was unpacked. The integration (integration.odin: shortcuts, the PATH, the browser
@@ -17,14 +17,14 @@
 // `.old` files at the next start of the installed copy. Uninstalling the copy that is running cannot delete its own file
 // either: `files_remove` returns what is left and the caller schedules its deletion for after the process ends.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
 #import "../fsx"
 i18n :: #import "../i18n"
 #import "../process"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 
 // The longest install folder accepted (the files inside need room too).

@@ -1,7 +1,7 @@
 #+build !linux
 #module gt_base
 
-#import "formula:os"
+#import "std:os"
 
 // Windows runs its tests on a desktop of their own (tools/run_tests) and draws them on WARP; elsewhere there is no window
 // yet. The policy (isolated_env) still applies to a tool's programs; nothing is done before a test's main.

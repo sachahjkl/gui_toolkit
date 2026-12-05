@@ -5,7 +5,7 @@ film's frames, a long row of swatches. A row of ten thousand cells builds the sa
 cell stays in the middle of the row; the wheel moves the row, and it stays where the person put it until another cell is
 chosen. The intent: [src/md/features/cell-row.md](../src/md/features/cell-row.md).
 
-```odin
+```formula
 // the program's, kept between builds
 strip: ui.Cell_Row
 

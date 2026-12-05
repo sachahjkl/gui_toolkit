@@ -1,7 +1,7 @@
 #module ui
 
 #import "../font"
-#import "formula:collections"
+#import "std:collections"
 
 // `dst`, a window of the program that is not its main one (a view's own window), takes the settings of `src` that the
 // user sets for the whole program: zoom, density, rounding, the feel, animations, smooth scrolling, the scroll bars,

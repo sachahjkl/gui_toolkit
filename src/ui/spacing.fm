@@ -1,10 +1,10 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The spacing scale (src/md/features/spacing.md): every gap and inset of a page is one of these steps, in font sizes,
 // through its role. Scattered values (0.3, 0.45, 0.9 em) made every place look a little off from the next one.

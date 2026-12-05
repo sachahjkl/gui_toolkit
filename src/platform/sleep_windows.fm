@@ -1,9 +1,9 @@
 #+build windows
 #module platform
 
-win :: #import "formula:windows"
-time :: #import "formula:temporal"
-#import "formula:threads"
+win :: #import "std:sys/windows"
+time :: #import "std:temporal"
+#import "std:threads"
 
 // A timer of the thread, to the millisecond and under: Sleep rounds up to the system's tick (15.6 ms), a whole frame three times over.
 @(private = "file")

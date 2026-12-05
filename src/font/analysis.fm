@@ -1,8 +1,8 @@
 #module font
 
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Text analyses for layout: bidirectional levels (UAX #9) and line break opportunities (UAX #14), from the backend
 // (backend.odin).

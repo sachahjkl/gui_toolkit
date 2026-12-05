@@ -1,53 +1,47 @@
-# Getting started: gui_toolkit in a new project
+# Getting started: Trame in a new project
 
 From an empty folder to a window, then the choices a project makes (render backend, text backend, accessibility), the
-tests, the versions, where state lives, and the pitfalls met so far. Every command below was run as written on a clean clone (Windows 11,
-PowerShell 5.1).
+tests, the versions, where state lives, and the pitfalls met so far.
 
 ## 1. Prerequisites
 
 | What | Version | Needed for |
 |---|---|---|
 | Windows 10 or 11 x64, or Linux x64 | | Windows: Win32, Direct3D 12 by default (shader model 6.9: a current driver). Linux: X11 or Wayland, Vulkan 1.3 (a GPU's driver, or Mesa's lavapipe without one), Rust for the text library (the native text backend, `FONT_BACKEND`'s default off Windows). No macOS renderer. |
-| [Odin](https://github.com/odin-lang/Odin/releases/tag/dev-2026-11) | **`dev-2026-11`** (`odin version` says `dev-2026-11-nightly:9a69916`) | everything. The CI pins this archive by SHA-256 (`.github/actions/setup-odin/action.yml`); another nightly may not build the toolkit |
-| MSVC: Visual Studio 2022 or its Build Tools, workload "Desktop development with C++" (MSVC x64 and a Windows 10/11 SDK) | | Odin links with `link.exe` and finds it by itself (no developer prompt needed); `rc.exe` for an exe icon (`-resource:`) |
-| PowerShell 5.1 or 7 | | the scripts of `tools\` |
-| Rust, the stable toolchain of [rustup](https://rustup.rs) (`x86_64-pc-windows-msvc`) | stable | only for the two optional native libraries (section 4: native text, accessibility) |
+| [Formula](https://github.com/sachahjkl/formula) | pinned in `flake.nix` | everything. Linux uses `nix develop`; Windows CI uses `.github/actions/setup-formula` |
+| MSVC + `lld-link` (Windows), or `cc` / `clang` (Linux) | | linking object files produced by `formula build --emit-obj`; on Windows, `rc.exe` for an exe icon |
+| Rust, the stable toolchain of [rustup](https://rustup.rs) | stable | only when building the optional native libraries locally (section 4: native text, accessibility) |
 
-Nothing else: the default build (Direct3D 12, DirectWrite, no accessibility) uses only Odin's `core:` and `vendor:` and
-the system. The fonts it falls back to (Roboto, Paper Mono, the icon font) are compiled into the exe; Paper Mono is also the monospace face of a program that gives none.
+Nothing else: the default Windows build (Direct3D 12, DirectWrite, no accessibility) uses only Formula's `std:` library, the vendored bindings, and
+the system. The fonts it falls back to (Roboto, Paper Mono, the icon font) are compiled into the executable; Paper Mono is also the monospace face of a program that gives none.
 
-## 2. A new project with the toolkit as a submodule
+## 2. A new project with Trame as a submodule
 
-```powershell
-mkdir myapp; cd myapp
+```sh
+mkdir myapp && cd myapp
 git init
-git submodule add https://github.com/sachahjkl/gui_toolkit libs/gui_toolkit
-git -C libs/gui_toolkit tag -l                # the published versions
-git -C libs/gui_toolkit checkout vX.Y.Z       # the latest (examples/hello is in every version after 0.43.0)
-mkdir app, build                              # (odin does not create the output folder: "don't have access to write")
+git submodule add https://github.com/sachahjkl/gui_toolkit ext/gui_toolkit
+git -C ext/gui_toolkit tag -l                # the published versions
+git -C ext/gui_toolkit checkout vX.Y.Z       # the latest
+mkdir -p app build                           # the compiler does not create the output folder
 ```
 
-The smallest application is `examples/hello` (a label, a text field, a button that counts its clicks). Copy it, with
-the toolkit's packages imported through a collection named `gt`:
+The smallest application is `examples/hello` (a label, a text field, a button that counts its clicks). Copy `ext/gui_toolkit/examples/hello/main.fm` into `app/main.fm`, change `#module hello` to `#module myapp`, and build with the `trame` and `vendor` collections:
 
-```powershell
-(Get-Content libs\gui_toolkit\examples\hello\main.odin) -replace '"\.\./\.\./src/', '"trame:' -replace '^package hello', 'package myapp' | Set-Content app\main.odin
-odin build app -collection:trame=libs/gui_toolkit/src -vet -out:build/myapp.exe -subsystem:windows
-build\myapp.exe                  # the window
-build\myapp.exe --frames=3       # three frames of the hidden window, prints "hello: 3 frames, 11 boxes", exits 0
+```sh
+formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor app -o build/myapp.o
+cc -no-pie build/myapp.o -lm -ldl -lpthread -o build/myapp
+./build/myapp                  # the window
+./build/myapp --frames=3       # three frames of the hidden window, prints "hello: 3 frames, 11 boxes", exits 0
 ```
 
-`import "trame:ui"`, `"trame:draw"`, `"trame:render"`, `"trame:font"`, `"trame:platform"` (and `"trame:flate"`, `"trame:base"`, whose package is named `gt_base` so that a program keeps its own `base`) are the
-packages, in the toolkit's `src` folder; they import each other by relative paths, so any collection name works. `-o:speed` for a release build
-(about 9 s for hello), `-debug` for a debugger (and the Direct3D debug layer: `D3D_DEBUG` follows `-debug`).
-`-subsystem:windows` gives no console: what the program prints is lost unless it is redirected
-(`Start-Process build\myapp.exe -RedirectStandardOutput out.txt -Wait`); leave it out while developing to see it.
+`#import "trame:ui"`, `"trame:draw"`, `"trame:render"`, `"trame:font"`, `"trame:platform"`, `"trame:flate"`, and `"trame:base"` are the
+packages in Trame's `src` folder; every module's `#module` name matches its directory leaf name, and they import each other by relative paths. Pass `--release` for an optimized build; omit it while iterating.
+On Windows, link with `lld-link` and pass `/SUBSYSTEM:WINDOWS` for no console window (omit `/SUBSYSTEM:WINDOWS` while developing to see standard output).
 
-`examples/hello/main.fm` is a window as an object, `host.Host` (the `trame:host` package, above `ui` and `render`; its
-package name is `tk_host`, so a program imports it as `import host "trame:host"`):
+`examples/hello/main.fm` uses a window as an object, `host.Host` (`#import "trame:host"`, above `ui` and `render`):
 
-```odin
+```formula
 App :: struct { shared: host.Shared, main: host.Host }          // what the windows share; one window
 
 if !host.host_open(&app.main, &app.shared, {title = "My app", size = {640, 400}}, build, app) {
@@ -62,7 +56,7 @@ host.host_close(&app.main)
 ```
 
 **When the window cannot open.** `host_open` returns false and says why once, where a person looks: in the program's log
-(`core:log`, the logger the program set), on standard error as `<program>: <why>`, and, for the first window of a Windows
+(`std:log`, the logger the program set), on standard error as `<program>: <why>`, and, for the first window of a Windows
 program that has no console (`-subsystem:windows`), in a message box. On a machine with no graphics driver that is:
 
 ```
@@ -119,7 +113,7 @@ comes with no event (a task's answer, a file read, an update's news) owes the sa
 **The start of a program.** Its log ([log.md](log.md)) and its crash reports ([crash.md](crash.md)) in one call, in main
 before any thread and any window (it reads the report folder there):
 
-```odin
+```formula
 p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
 context.logger = p.logger
 defer host.program_end(&p)                       // the clean end: the next start says no crash
@@ -129,7 +123,7 @@ crash_bar.init(&app.crash_bar, p.last_crash)     // the last session's report, "
 | `Program_Start_Options` | |
 |---|---|
 | `name` | the technical name: `<name>.log` and the reports' `program` line |
-| `folder` | the program's folder in its vendor's: the log goes to `tk_log.default_dir(folder)`, the reports to `crash.default_report_dir(folder)` |
+| `folder` | the program's folder in its vendor's: the log goes to `tlog.default_dir(folder)`, the reports to `crash.default_report_dir(folder)` |
 | `version` | the program's version, in each report |
 | `dir` | "": as above; else `<dir>/logs` and `<dir>/crashes` (a test's or a portable profile's folder) |
 | `quiet` | the log's lines are not echoed on standard error |
@@ -176,7 +170,7 @@ size arrives. Three lines give a composition swap chain whose buffers keep the s
 size is clipped by the window instead (`examples/hello` has them; a window grown past the screen is shown scaled once, the
 buffers then follow):
 
-```odin
+```formula
 win := platform.open_window("My app", {640, 400}, transparent = true)        // when the window is made: too late afterwards
 render.init_window(&r, win, win.size, transparent = true)
 render.set_fixed_surface(&r, platform.monitor_size(win))
@@ -195,7 +189,7 @@ README.md ("What it looks like", "Features") and `examples/fidget` (the gallery 
 `examples/showcase` shows what a program gets from the toolkit, one scene each: the intents and the hues, the numbers
 and ranges, the command palette, a menu that searches, the dialogs, the settings page, a node graph and its inspector,
 the toasts, every theme and finish. Its data is fixed, so each scene is the same picture at each run.
-`odin run tools/tk -- build showcase`, then `build/showcase --scene=graph --theme=Nord --light` opens a scene in a theme;
+`./build/trame build showcase`, then `build/showcase --scene=graph --theme=Nord --light` opens a scene in a theme;
 the head of `examples/showcase/main.fm` lists its flags. Its code is the place to copy a scene from.
 
 ![examples/showcase: the intents and hues](screenshots/showcase_intents.webp)
@@ -223,7 +217,7 @@ a face that stands on its own: a button, a card, a chip, a dialog. `ui.box_rimme
 `ui.paint_rect_corners(..., rim = false)` paints a face without it; `sunk = 1` paints it pressed in (a gradient turned
 over: docs/themes.md, "States in each finish"), as `ui.lit_face(..., sunk)` does.
 
-```odin
+```formula
 ui.next({width = ui.fill(), height = ui.px(em * 2), radius = em * 0.45})
 if ui.input_frame("###search") {
 	glyph(ICO_SEARCH)
@@ -232,31 +226,29 @@ if ui.input_frame("###search") {
 }
 ```
 
-## 3. What `tk build` does
+## 3. What `trame build` does
 
-`odin run tools/tk -- build <example> [-debug]` (in the toolkit's folder; `build.bat` and `./build.sh` are its shortcuts) is
-`odin build examples/<example> -collection:trame=src -out:build/<example> -o:speed -vet` (or `-debug` instead of `-o:speed`). On Windows it adds
-`-subsystem:windows` and `-resource:examples/<example>/<example>.rc` when the example has an icon; on Linux it builds the native
-text backend first (the default backend there). It builds the examples only; your project calls `odin build` itself as
-above.
+`./build/trame build <example> [-debug]` (in the toolkit's folder; `build.bat` and `./build.sh` are its shortcuts) compiles
+`examples/<example>` with `formula build --emit-obj --collection trame=src --collection vendor=vendor` (with `--release` unless `-debug` or `-fast`) and links `build/<example>`. On Windows it links with `/SUBSYSTEM:WINDOWS` and `examples/<example>/<example>.res` when the example has an icon; on Linux it builds the native
+text backend first (the default backend there). It builds the examples only; your project calls `formula build` (or its own `toolbox` tool) as above.
 
-## 4. Choices made when compiling (`-define:`)
+## 4. Choices made when compiling (`--define`)
 
 | Define | Values | What it needs |
 |---|---|---|
-| `TOOLKIT_RENDER` | `auto` (Windows' default: Direct3D 12 with runtime Vulkan fallback; the compressed Agility SDK runtime fetched by `tk fetch_d3d12` is built in), `d3d12` (Windows Direct3D 12 only), `vulkan` (every other system's only backend; Windows Vulkan-only override: [rendering.md](rendering.md)) | a Vulkan 1.3 driver on Linux or Windows fallback |
-| `FONT_BACKEND` | `dwrite` (the default, Windows only), `native` (required on Linux: without it no text is shaped) | native: `odin run libs/gui_toolkit/tools/tk -- build_native -features:text` (cargo, about 45 s the first time) -> `libs\gui_toolkit\build\native\gt_native.lib` |
-| `A11Y_ACCESSKIT` | `false` (default), `true` | `odin run libs/gui_toolkit/tools/tk -- build_native -features:a11y` (cargo, about 20 s) -> `libs\gui_toolkit\build\native\gt_native.lib` |
+| `TOOLKIT_RENDER` | `auto` (Windows' default: Direct3D 12 with runtime Vulkan fallback; the compressed Agility SDK runtime fetched by `trame fetch_d3d12` is built in), `d3d12` (Windows Direct3D 12 only), `vulkan` (every other system's only backend; Windows Vulkan-only override: [rendering.md](rendering.md)) | a Vulkan 1.3 driver on Linux or Windows fallback |
+| `FONT_BACKEND` | `dwrite` (the default, Windows only), `native` (required on Linux: without it no text is shaped) | native: `./build/trame build_native -features:text` (cargo, about 45 s the first time) -> `ext/gui_toolkit/build/native/trame_native.lib` (or `libtrame_native.a`) |
+| `A11Y_ACCESSKIT` | `false` (default), `true` | `./build/trame build_native -features:a11y` (cargo, about 20 s) -> `ext/gui_toolkit/build/native/trame_native.lib` |
 | `FONT_TEXT_RENDERER` | `atlas` (default on Windows), `slug` (default elsewhere, the only one there) | nothing (Slug: glyphs drawn from their outlines on the GPU; also per `font.State` at run time) |
-| `TOOLKIT_DEVTOOLS` | `true` in a `-debug` build and a test, else `false` | `true`: the CDP endpoint of `devtools.start_from_env` in a release build ([devtools.md](devtools.md)) |
+| `TRAME_DEVTOOLS` | `true` in a `-debug` build and a test, else `false` | `true`: the CDP endpoint of `devtools.start_from_env` in a release build ([devtools.md](devtools.md)) |
 | `LUCIDE_SUBSET` | `""` (default: the whole Lucide font), an absolute path | the program's icons only, made by `toolbox.lucide_subset` ([lucide.md](lucide.md)) |
 | `FONT_EMBED_FALLBACK` | `true` (default), `false` | `false`: no Roboto or Paper Mono compiled in; only for a program that loads its fonts itself |
 
 What each costs in the executable: [builds.md](builds.md). A program's tool declares them once in `toolbox.Project.features`.
 
-The commands of `tools/tk` are independent (any order; each does nothing when its output is current: a `STAMP` file next to it).
+The commands of `tools/trame` are independent (any order; each does nothing when its output is current: a `STAMP` file next to it).
 They write into the toolkit's own `build\` folder, where its packages link them from (`foreign import
-"../build/native/gt_native.lib"`). `fetch_emoji` (the color emoji font of `tests/colr`) and `fetch_shokado` (the shader compiler, for whoever edits
+"../build/native/trame_native.lib"`). `fetch_emoji` (the color emoji font of `tests/colr`) and `fetch_shokado` (the shader compiler, for whoever edits
 the shaders) are for the toolkit's own work, not for an application.
 
 - **Render backend.** On Windows, Direct3D 12 is the default and the complete one. Vulkan, Linux's only one, has the same
@@ -273,10 +265,10 @@ the shaders) are for the toolkit's own work, not for an application.
 
 In the toolkit's folder (the CI runs the same: `.github/workflows/ci.yml`):
 
-```powershell
-odin test tests/flate -collection:trame=src -vet                                         # one package
-odin test tests/keyboard -collection:trame=src -vet -define:ODIN_TEST_THREADS=1           # packages that build interfaces: one test at a time
-odin run tools/run_tests                                           # every package, on a desktop of its own (needs the native libraries)
+```sh
+./build/run_tests flate                  # one package
+./build/run_tests keyboard               # packages that build interfaces
+./build/run_tests                        # every package (needs the native library on Linux)
 ```
 
 Pixel tests draw on an offscreen renderer on a software device (`render.init_offscreen(&r, size, software = true)`: WARP on
@@ -309,20 +301,16 @@ classes, and only these:
 On Linux each thread that opens windows has its own connection to the display server (its events, its seat's focus) and its own
 session bus: a window's procedures are called on the thread that opened it, as on Windows, whose messages are the thread's.
 
-`tools/globals_allowed.txt` lists every global of the packages with its class and why; `tests/globals` (in `odin run tools/run_tests`)
+`tools/globals_allowed.txt` lists every global of the packages with its class and why; `tests/globals` (in `./build/run_tests`)
 fails on a global that is not listed, on one listed that is gone, and on a class the code contradicts (`@(thread_local)` is
-`thread`, and only it). `odin test tests/globals -collection:trame=src -define:GLOBALS_WRITE=true` rewrites the list from the code, keeping the classes
+`thread`, and only it). Build `tests/globals` with `--test --define GLOBALS_WRITE=true` to rewrite the list from the code, keeping the classes
 known; a new one gets `?` until it is classified, or moved into its struct.
 
 ## 8. Pitfalls
 
-- **The output folder must exist**: `odin build ... -out:build/x.exe` fails with "Error(013): don't have access to write"
-  when `build\` is missing.
-- **`odin test` deletes its exe** after the run. To run a test program several times (to chase an unstable test):
-  `odin build tests/<name> -collection:trame=src -build-mode:test -out:build/<name>_test.exe`, then run the exe.
-- **A `render.Surface` (second window) in a local variable**: it is several kilobytes; with `-o:speed -debug` LLVM spent
-  more than ten minutes on the module that copied one. Make it where it lives: `render.surface_init(&r, &app.surface,
-  hwnd, size)`, not `s, ok := render.surface_create(...)`.
+- **The output folder must exist**: `formula build --emit-obj ... -o build/x.o` fails when `build/` is missing.
+- **Repeated test runs**: build a test binary with `formula build --emit-obj --test --collection trame=src --collection vendor=vendor tests/<name> -o build/<name>_test.o`, link it, and run it repeatedly to chase an unstable test.
+- **A `render.Surface` (second window) in a local variable**: it is several kilobytes; copying it on the stack bloats optimized codegen. Make it where it lives: `render.surface_init(&r, &app.surface, hwnd, size)`, not `s, ok := render.surface_create(...)`.
 - **One interface build at a time per thread**: `ui.begin_build` inside another build (a frame made from `WM_PAINT`
   while a menu's loop runs inside your build) asserts; check `ui.building()` at the top of the frame procedure (hello
   does). The `ui` package keeps the State being built per thread (`@(thread_local)`): each thread builds its own
@@ -352,6 +340,6 @@ known; a new one gets `?` until it is classified, or moved into its struct.
 - **`expect_assert` in tests**: on Windows the test runner's handling of an assertion races the system's end of the
   process; a test program can end without a word. Catch an expected assertion on a thread of your own
   (`tests/ui_robust/nested_build_test.fm`).
-- **Rust libraries out of date**: after updating the submodule, run `tools/tk build_native` again (they
-  rebuild only when the sources changed); an old `gt_native.lib` with new Odin code fails at link or at run time.
-- **Console output of a `-subsystem:windows` exe is lost**: redirect it, or build without the flag while developing.
+- **Rust libraries out of date**: after updating the submodule, run `./build/trame build_native` again (they
+  rebuild only when the sources changed); an old `trame_native.lib` / `libtrame_native.a` with new Formula code fails at link or at run time.
+- **Console output of a `/SUBSYSTEM:WINDOWS` exe is lost**: redirect it, or link without the flag while developing.

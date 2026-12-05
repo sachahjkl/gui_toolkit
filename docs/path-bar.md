@@ -24,7 +24,7 @@ text with a separator, read by the helpers of `file_source.fm` (`file_path_root`
 The bar reads nothing itself. Each build the program calls `path_bar` and does what its events ask; it answers what the
 bar `wants` when it can, later or at once.
 
-```odin
+```formula
 app.bar: ui.Path_Bar   // the program's; ui.path_bar_destroy(&app.bar) at its end
 
 ui.next({width = ui.fill()})

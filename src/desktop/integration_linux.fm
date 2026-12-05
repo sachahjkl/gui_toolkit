@@ -1,5 +1,5 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // Linux: the freedesktop.org way (XDG), all under the user's data directory. An install for everyone (scope System,
 // scope_linux.odin) puts the parts of machine_parts() under /usr/local (share/applications, share/icons,
@@ -30,17 +30,17 @@
 // The mark of the program in a desktop entry is its `Identity.entry_marker` line (or an Exec that runs the executable).
 
 #import "base:runtime"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../fsx"
 #import "../platform"
 #import "../process"
-#import "formula:collections"
+#import "std:collections"
 fm_target :: #import "base:target"
-#import "formula:temporal"
+#import "std:temporal"
 
 @(private = "file")
 LINUX_BACKEND := Backend{

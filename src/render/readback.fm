@@ -7,12 +7,12 @@
 // waits: poll after the frame, again later while it says Pending. Both backends give the same picture.
 
 #import "base:runtime"
-#import "formula:sync"
+#import "std:sync"
 #import "vendor:directx/dxgi"
 vk :: #import "vendor:vulkan"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Readback_Id :: distinct u32
 

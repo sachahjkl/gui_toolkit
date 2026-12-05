@@ -1,12 +1,12 @@
 #module font
 
 #import "base:runtime"
-#import "formula:slice"
-#import "formula:strings"
+#import "std:slice"
+#import "std:strings"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Families as a person chooses them: the system's list (system_families), and the family a face is (family_of). The
 // font picker (ui.font_picker, src/md/features/font-picker.md) reads both.

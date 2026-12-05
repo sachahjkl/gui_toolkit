@@ -1,7 +1,7 @@
-#module tk_signing
+#module signing
 
-#import "formula:testing"
-#import "formula:os"
+#import "std:testing"
+#import "std:os"
 
 // "wren-dev-license-test-seed-0001!" and the public key Wren's licences are checked with.
 @(private = "file") SEED_TEXT :: "d3Jlbi1kZXYtbGljZW5zZS10ZXN0LXNlZWQtMDAwMSE"

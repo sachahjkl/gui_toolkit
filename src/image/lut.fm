@@ -1,8 +1,8 @@
-#module tk_image
+#module image
 
-#import "formula:math"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
 
 // A table per channel (docs/image.md, "Tables"; src/md/features/lut.md): entry i is what each channel's value i becomes,
 // [red, green, blue, alpha], on straight 8-bit values. The same table previews on the GPU (draw.filter_lut with

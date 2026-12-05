@@ -9,14 +9,14 @@
 //
 // A patch is git's or diff -u's (headers, hunks, several files), or the bare lines that `between` writes (a sign then the
 // text, no header, no hunk). Its lines' texts are slices of the patch: keep the patch while they are used.
-#module tk_diff
+#module diff
 
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Kind :: enum u8 {
 	Same,      // in both

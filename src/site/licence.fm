@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // The pages of a program's shop (docs/licence.md): the buy block of its pricing page (Paddle's checkout, its overlay) and the
 // thank-you block that asks the licence Worker for the licence just bought. A program's page holds the marks; with_licence
@@ -15,11 +15,11 @@
 // While Paddle's client token, the price id or the Worker's address is missing, the button says "Coming soon" and does
 // nothing: a site can be published before the shop is open.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 LICENCE_BUY_MARK    :: "<!-- licence-buy -->"
 LICENCE_THANKS_MARK :: "<!-- licence-thanks -->"

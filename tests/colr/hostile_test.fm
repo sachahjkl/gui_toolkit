@@ -2,17 +2,17 @@
 // to Direct2D (font.colr_nests_glyph) must not take for harmless. The tables are built here, byte by byte.
 #module colr_test
 
-#import "formula:strings"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+#import "std:strings"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 base :: #import "trame:base"
 #import "trame:font"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 Tbl :: collections.Array(u8)
 

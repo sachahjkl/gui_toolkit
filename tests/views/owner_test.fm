@@ -4,10 +4,10 @@
 // list), a field focused on a view's first build whatever keys its widget gives its boxes (focus_next_field), an icon
 // per opening (view_icon).
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") FRAMES_MAX :: 40
 

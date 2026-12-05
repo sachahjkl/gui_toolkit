@@ -5,19 +5,19 @@
 // state in the caller's variables; hover/press/animation state lives in the box tree.
 
 #import "base:intrinsics"
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../draw"
 #import "../font"
 #import "../platform"
 lucide :: #import "../lucide"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The icon font (raddebugger's icons.ttf), compiled into every app that uses the toolkit: load it with
 // `font.load_embedded(&fonts, ui.ICON_FONT_DATA)`.

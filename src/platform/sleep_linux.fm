@@ -1,8 +1,8 @@
 #+build linux
 #module platform
 
-time :: #import "formula:temporal"
-#import "formula:threads"
+time :: #import "std:temporal"
+#import "std:threads"
 
 libc_timer :: #foreign "system:c"
 

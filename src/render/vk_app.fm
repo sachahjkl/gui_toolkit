@@ -1,9 +1,9 @@
 #module render
 
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 vk :: #import "vendor:vulkan"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Application shaders on the Vulkan backend (app_shader.odin): the fragment stage is the SPIR-V of ps_app (app.bento linked with
 // the application's module `app`), written ahead of time by Shokado (`odin run tools/shaders -- app <name> <file.bento> <dir>`:
@@ -73,7 +73,7 @@ vk_app_shader_make :: proc(r: ^Renderer, d: ^App_Shader_Data) -> bool {
 	v := &r.vk
 	if v.device == nil { return false }
 	if len(d.spirv) == 0 || len(d.spirv) % 4 != 0 {
-		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "render: app shader %s: no SPIR-V (odin run tools/shaders -- app %s <file.bento> <dir>)\n", fmt.value(d.name), fmt.value(d.name)))
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "render: app shader %s: no SPIR-V (./build/shaders app %s <file.bento> <dir>)\n", fmt.value(d.name), fmt.value(d.name)))
 		return false
 	}
 	if d.hash != app_module_hash(d.bento, context.temp_allocator) {

@@ -1,5 +1,5 @@
 # The toolkit's PDF engine (src/pdf): hayro reads and renders, pdf-writer writes. A part of the one native library
-# (native/gt, feature pdf: tools/tk build_native -features:pdf). Versions pinned here and by Cargo.lock; the build runs
+# (native/trame, feature pdf: tools/trame build_native -features:pdf). Versions pinned here and by Cargo.lock; the build runs
 # with --locked. See src/md/features/pdf.md.
 [package]
 name = "gt_pdf"
@@ -9,7 +9,7 @@ publish = false
 license = "MIT"
 
 [lib]
-crate-type = ["rlib"]   # (linked into native/gt's static library; its release profile is native/gt's)
+crate-type = ["rlib"]   # (linked into native/trame's static library; its release profile is native/trame's)
 path = "src/lib.rs"
 
 [dependencies]

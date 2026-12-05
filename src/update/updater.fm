@@ -1,4 +1,4 @@
-#module tk_update
+#module update
 
 // The Updater: what a program runs to update itself. A thread of its own checks the release (its manifest and signature, then
 // check_release), downloads the program it names (tk_http) and puts it in place (place). It checks a while after the start,
@@ -20,19 +20,19 @@
 // an administrator: its phase is Administered, and nothing is checked nor written there.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 base :: #import "../base"
 http :: #import "../http"
 i18n :: #import "../i18n"
 process :: #import "../process"
 timefmt :: #import "../timefmt"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 CHECK_EVERY :: 24 * time.Hour
 RETRY_AFTER :: time.Hour

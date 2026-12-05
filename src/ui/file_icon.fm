@@ -3,7 +3,7 @@
 // A file's icon by its type, for every list of files (the file tree; src/md/features/tree-view.md): Lucide's file
 // icons, by the name's extension and a few whole names; code by the syntax package's languages.
 
-#import "formula:strings"
+#import "std:strings"
 #import "../ascii"
 lucide :: #import "../lucide"
 syntax :: #import "../syntax"

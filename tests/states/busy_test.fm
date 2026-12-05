@@ -2,14 +2,14 @@
 // spinner put beside it, or its words moving when the act starts) or one that still acts on a click.
 #module states_test
 
-#import "formula:math"
-#import "formula:sync"
-#import "formula:testing"
+#import "std:math"
+#import "std:sync"
+#import "std:testing"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 busy_lock: sync.Mutex

@@ -15,13 +15,13 @@
 // are read by the first entry built in a build, against the entries of the last build (bar.entries_prev): the bar has
 // no begin nor end of its own.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:utf8"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // An entry of the last build or this one.
 @(private)

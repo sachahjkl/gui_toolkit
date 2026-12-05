@@ -1,7 +1,7 @@
 #module render
 
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // 2D canvas drawing on the GPU: Direct3D 12 (d12_canvas.odin; canvas.bento has the shaders and the design, canvas_types.odin
 // the data). Vulkan has no 2D canvas yet: the public procedures answer "not supported" there. The states, the pools and the

@@ -16,10 +16,10 @@
 //     the poster says. Messages that never run (dropped, or left when the queue is destroyed) go to `on_drop` so that
 //     their data can be freed.
 
-#import "formula:sync"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
 
 // Keeps head, tail and what the producers wait on from sharing a cache line.
 @(private = "file") POST_CACHE_LINE_BYTES :: 64

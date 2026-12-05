@@ -1,17 +1,17 @@
 #module render
 
 #import "base:runtime"
-hash :: #import "formula:crypto"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
+hash :: #import "std:crypto"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
 vk :: #import "vendor:vulkan"
 @(require) #import "../platform"   // (not in a test build: vk_cache_dir)
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // The pipeline cache of the Vulkan backend (gpu-backends.md, step 3): one VkPipelineCache per device, loaded from disk
 // only on a worker thread (synchronously on the preload worker, or asynchronously and merged via vkMergePipelineCaches

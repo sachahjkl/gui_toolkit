@@ -1,11 +1,11 @@
 #module render
 
-fmt :: #import "formula:format"
-#import "formula:hash"
-mem :: #import "formula:memory"
-#import "formula:os"
-#import "formula:sync"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:hash"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:math"
 
 // Partial redraw (damage regions). When only a small part of the window changed between two frames (a blinking text
 // caret, a hovered button, a progress bar, a <video> in a corner, a local CSS animation), repainting and presenting

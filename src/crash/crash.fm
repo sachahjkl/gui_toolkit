@@ -13,19 +13,18 @@
 // package imports neither the log nor the configuration). The frames are addresses with their module and offset: what
 // toolbox.crash_symbolize names offline with the build's map or binary.
 //
-// Importing the package does nothing: a program opts in with one call to install. (Named tk_crash: a program may have a `crash`
-// package of its own.)
-#module tk_crash
+// Importing the package does nothing: a program opts in with one call to install.
+#module crash
 
 #import "base:intrinsics"
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strconv"
-#import "formula:strings"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:text/strconv"
+#import "std:strings"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "../fsx"
 #import "../platform"
 

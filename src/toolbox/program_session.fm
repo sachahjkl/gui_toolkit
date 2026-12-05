@@ -1,21 +1,21 @@
-#module tk_toolbox
+#module toolbox
 
 // A program driven by its tool (live, shots, bench): on a desktop nobody sees (sway.odin), with its DevTools server on a
 // port the system has free, its window reached over trame:cdp, then asked to quit. src/md/infrastructure/program-session.md
 // says why each part is so. The desktop is Linux's: elsewhere program_session_start says why it does not run.
 
-fmt :: #import "formula:format"
-#import "formula:net"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+time :: #import "std:temporal"
 base :: #import "../base"
 cdp :: #import "../cdp"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
-#import "formula:socket"
+#import "std:net/socket"
 
 // How long the window has to answer a first time: on a CI runner a debug build drawn by lavapipe, with fontconfig
 // making its cache, takes longer than any later step.
@@ -34,7 +34,7 @@ Program_File :: struct {
 
 Program_Options :: struct {
 	command: []string,         // the program and its arguments
-	env:     []string,         // more "NAME=value" for it, over the desktop's (TOOLKIT_DEVTOOLS is the session's)
+	env:     []string,         // more "NAME=value" for it, over the desktop's (TRAME_DEVTOOLS is the session's)
 	desktop: Sway_Options,     // the desktop: its config, renderer, homes, cache
 	files:   []Program_File,   // written once the desktop's folder is made, before the program starts
 	log:     string,           // its standard output and error ("": <dir>/<program>.log)
@@ -106,7 +106,7 @@ program_session_start :: proc(s: ^Program_Session, dir: string, o: Program_Optio
 @(private)
 program_env :: proc(desktop: []string, port: int, o: Program_Options) -> []string {
 	extra := collections.array_alloc_make(context.temp_allocator, string, 0)
-	collections.array_alloc_append(&extra, fmt.printf_alloc(context.temp_allocator, "TOOLKIT_DEVTOOLS=%d", fmt.value(port)))
+	collections.array_alloc_append(&extra, fmt.printf_alloc(context.temp_allocator, "TRAME_DEVTOOLS=%d", fmt.value(port)))
 	collections.array_alloc_append_slice(&extra, o.env)
 	return base.isolated_env(env_merge(desktop, nil, collections.array_alloc_slice(&extra)), gpu = o.gpu)
 }

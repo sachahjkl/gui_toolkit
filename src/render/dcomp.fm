@@ -3,7 +3,7 @@
 // Minimal DirectComposition bindings: just enough to show a swap chain with per-pixel alpha in a window (what a
 // translucent window needs; an HWND swap chain is always opaque).
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 dcomp_lib :: #foreign "system:dcomp.lib"
 

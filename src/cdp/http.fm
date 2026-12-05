@@ -1,14 +1,14 @@
-#module tk_cdp
+#module cdp
 
-fmt :: #import "formula:format"
-#import "formula:net"
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:os"
-#import "formula:socket"
+#import "std:collections"
+#import "std:os"
+#import "std:net/socket"
 
 @(private) HTTP_READ_LIMIT :: 10 * time.Second
 

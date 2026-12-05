@@ -2,7 +2,7 @@
 // clock and a fake menu: no real sleep, no desktop, every system.
 #module capture_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:capture"
 
 @(private = "file")

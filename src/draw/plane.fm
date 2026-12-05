@@ -1,9 +1,9 @@
 #module draw
 
-#import "formula:math"
+#import "std:math"
 #import "../render"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Planes: layers drawn through a projective transform (CSS Transforms 2: perspective(), rotateX/Y, translateZ...).
 //

@@ -6,7 +6,7 @@ had nothing. `trame:testkit/crashsite` gives the same fact there.
 
 ## What Odin's runner does
 
-`core:testing` installs one handler for `SIGILL`, `SIGFPE` and `SIGSEGV` (`libc.signal`), in `main`, before the
+`std:testing` installs one handler for `SIGILL`, `SIGFPE` and `SIGSEGV` (`libc.signal`), in `main`, before the
 first test. On a test's own thread it stops the test and logs the signal. On any other thread (a worker, a chore,
 a reader of a child's pipe) it returns: the instruction runs again, faults again, and the process spins until the
 CI's time limit. Neither case says where.

@@ -1,0 +1,160 @@
+// libghostty-vt, Ghostty's terminal emulation: the part `vt` of the native library (trame:vt). It is a static library of
+// its own beside trame_native: Zig builds it, not cargo, from Ghostty's source at the commit of its tag vt-1.0.0, with Zig
+// pinned by version and SHA-256. Zig and Ghostty's source are fetched into build/vt, and nowhere else. Its stamp is the
+// pin itself (VT_STAMP): no source of it is in this repository. See src/md/infrastructure/native-library.md.
+#module trame
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+toolbox :: #import "../../src/toolbox"
+#import "std:collections"
+#import "std:memory"
+#import "base:target"
+
+// The part's name in -features: (toolbox.Feature.Vt asks for it).
+VT_PART :: "vt"
+GHOSTTY_COMMIT :: "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
+GHOSTTY_REMOTE :: "https://github.com/ghostty-org/ghostty.git"
+ZIG_VERSION    :: "0.17.0"
+// Where Zig, Ghostty's source and Zig's cache of Ghostty's packages go (relative to the toolkit's root).
+VT_WORK   :: "build/vt"
+VT_SOURCE :: VT_WORK + "/ghostty"
+// Beside the library in build/native, in the Nix package and in the release archive.
+VT_STAMP_FILE :: "VT_STAMP"
+
+#if target.OS == .Windows {
+	VT_LIB_FILE     :: "ghostty-vt-static.lib"
+	VT_TARGET       :: "x86_64-windows-msvc"
+	VT_ARCHIVE_NAME :: "trame-vt-windows-x64.zip"
+	ZIG_SYSTEM      :: "windows"
+	ZIG_ARCHIVE     :: ".zip"
+	ZIG_SHA256      :: "b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428"
+} else {
+	VT_LIB_FILE     :: "libghostty-vt.a"
+	VT_TARGET       :: "x86_64-linux-gnu"
+	VT_ARCHIVE_NAME :: "trame-vt-linux-x64.tar.gz"
+	ZIG_SYSTEM      :: "linux"
+	ZIG_ARCHIVE     :: ".tar.xz"
+	ZIG_SHA256      :: "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"
+}
+ZIG_NAME :: "zig-x86_64-" + ZIG_SYSTEM + "-" + ZIG_VERSION
+// What the library is made of: the source's commit, the compiler, the target and the mode. flake.nix writes the same.
+VT_STAMP :: "ghostty " + GHOSTTY_COMMIT + " zig " + ZIG_VERSION + " " + VT_TARGET + " ReleaseFast"
+
+// The build of libghostty-vt. ReleaseFast: a debug build of it is very slow. The target: the ABI of the linker Odin uses
+// (on Linux, Zig's own glibc headers: the archive does not depend on the build machine's glibc).
+vt_build_command :: proc(zig: string) -> []string {
+	cmd := memory.allocator_make_slice(context.temp_allocator, string, 5)
+	cmd[0], cmd[1], cmd[2], cmd[3], cmd[4] = zig, "build", "-Demit-lib-vt=true", "-Doptimize=ReleaseFast", "-Dtarget=" + VT_TARGET
+	return cmd
+}
+
+// Every package Ghostty's build may need, fetched before the build: Zig 0.17.0's build runner crashed at random while it
+// fetched lazy packages during a build on a cold cache (Tower's releases, on Linux and Windows); with every package
+// fetched first, the build fetches nothing.
+vt_fetch_command :: proc(zig: string) -> []string {
+	cmd := memory.allocator_make_slice(context.temp_allocator, string, 3)
+	cmd[0], cmd[1], cmd[2] = zig, "build", "--fetch=all"
+	return cmd
+}
+
+// Builds or fetches libghostty-vt into build/native/<VT_LIB_FILE> with VT_STAMP beside it. Resolution order, as
+// build_native_lib's:
+//   1. TRAME_NATIVE_PREBUILT (the Nix package .#native holds lib/<VT_LIB_FILE> and lib/VT_STAMP) when its stamp is VT_STAMP.
+//   2. build/native's library when its stamp is VT_STAMP.
+//   3. The release archive trame-vt-<os>-x64 of the checkout's version, checked by its .sha256 and its VT_STAMP, unless
+//      `force`, TRAME_NATIVE_BUILD_LOCAL=1 or not `allow_fetch`.
+//   4. Zig: Ghostty's source at GHOSTTY_COMMIT in build/vt/ghostty, Zig in build/vt.
+build_vt_lib :: proc(root: string, force: bool, allow_fetch: bool = true) -> string {
+	out := join({root, NATIVE_OUT})
+	file := join({out, VT_LIB_FILE})
+	stamp_file := join({out, VT_STAMP_FILE})
+
+	if !force {
+		if prebuilt := strings.trim_space(os.get_env(context.temp_allocator, NATIVE_PREBUILT_ENV)); prebuilt != "" {
+			if lib, matched := prebuilt_dir_match(prebuilt, VT_LIB_FILE, VT_STAMP, VT_STAMP_FILE); matched {
+				if why := vt_install(lib, out, file, stamp_file); why != "" { return why }
+				_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "libghostty-vt reused from %s\n", fmt.value(prebuilt)))
+				return ""
+			}
+		}
+		if toolbox.stamp_holds(file, stamp_file, VT_STAMP) {
+			_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "libghostty-vt up to date in %s\n", fmt.value(out)))
+			return ""
+		}
+		build_local := strings.trim_space(os.get_env(context.temp_allocator, NATIVE_BUILD_LOCAL_ENV)) != ""
+		if allow_fetch && !build_local {
+			fetched, reason := fetch_release_archive(root, VT_ARCHIVE_NAME, VT_LIB_FILE, VT_STAMP_FILE, VT_STAMP, out, file, stamp_file, VT_STAMP, "libghostty-vt")
+			if fetched { return "" }
+			_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "libghostty-vt: prebuilt release unavailable (%s); building it with Zig\n", fmt.value(reason)))
+		}
+	}
+	return vt_zig_build(root, out, file, stamp_file)
+}
+
+@(private = "file")
+vt_install :: proc(lib, out, file, stamp_file: string) -> string {
+	_ = os.make_directory_all_err(out)
+	_ = os.remove(file)
+	if os.copy_file(file, lib) != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be copied from %s", fmt.value(file), fmt.value(lib)) }
+	if !toolbox.write_stamp(stamp_file, VT_STAMP) { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(stamp_file)) }
+	return ""
+}
+
+// Zig, checked against its SHA-256 before anything of it runs, in `work`.
+@(private = "file")
+fetch_zig :: proc(work: string) -> (zig: string, why: string) {
+	zig = join({work, ZIG_NAME, "zig" + toolbox.EXE_SUFFIX})
+	if os.path_exists(zig) { return zig, "" }
+	archive := join({work, "zig" + ZIG_ARCHIVE})
+	url := fmt.printf_alloc(context.temp_allocator, "https://ziglang.org/download/%s/%s%s", fmt.value(ZIG_VERSION), fmt.value(ZIG_NAME), fmt.value(ZIG_ARCHIVE))
+	if w := toolbox.download_pinned(url, archive, ZIG_SHA256); w != "" { return "", fmt.printf_alloc(context.temp_allocator, "Zig: %s", fmt.value(w)) }
+	if !toolbox.run({toolbox.system_program("tar"), "-xf", archive, "-C", work}) { return "", fmt.printf_alloc(context.temp_allocator, "%s cannot be unpacked", fmt.value(archive)) }
+	_ = os.remove(archive)
+	if !os.path_exists(zig) { return "", fmt.printf_alloc(context.temp_allocator, "%s has no %s", fmt.value(archive), fmt.value(zig)) }
+	return zig, ""
+}
+
+@(private = "file")
+git_in :: proc(dir: string, args: ..string) -> bool {
+	cmd := collections.array_alloc_make(context.temp_allocator, string, 0)
+	collections.array_alloc_append_slice(&cmd, []string{"git", "-C", dir})
+	collections.array_alloc_append_slice(&cmd, args)
+	return toolbox.run(collections.array_alloc_slice(&cmd))
+}
+
+@(private = "file")
+vt_zig_build :: proc(root, out, file, stamp_file: string) -> string {
+	work := join({root, VT_WORK})
+	source := join({root, VT_SOURCE})
+	if err := os.make_directory_all_err(work); err != .None && err != .Exist { return fmt.printf_alloc(context.temp_allocator, "%s cannot be made: %v", fmt.value(work), fmt.value(int(err))) }
+	work_abs, aerr := os.get_absolute_path(work, context.temp_allocator)
+	if aerr != .None { return fmt.printf_alloc(context.temp_allocator, "%s: %v", fmt.value(work), fmt.value(int(aerr))) }
+	zig, zwhy := fetch_zig(work_abs)
+	if zwhy != "" { return zwhy }
+	if !os.path_exists(join({source, ".git"})) {
+		_ = os.make_directory_all_err(source)
+		if !git_in(source, "init", "-q") || !git_in(source, "remote", "add", "origin", GHOSTTY_REMOTE) { return fmt.printf_alloc(context.temp_allocator, "git cannot make %s", fmt.value(source)) }
+	}
+	if !git_in(source, "fetch", "-q", "--depth", "1", "origin", GHOSTTY_COMMIT) { return fmt.printf_alloc(context.temp_allocator, "git cannot fetch Ghostty at %s", fmt.value(GHOSTTY_COMMIT)) }
+	if !git_in(source, "-c", "advice.detachedHead=false", "checkout", "-q", "--force", GHOSTTY_COMMIT) { return "git cannot check Ghostty out" }
+	// (Zig's cache of the packages in build/vt too: nothing of the build goes outside build/)
+	env := toolbox.env_with({"ZIG_GLOBAL_CACHE_DIR"}, fmt.printf_alloc(context.temp_allocator, "ZIG_GLOBAL_CACHE_DIR=%s/zig-cache", fmt.value(work_abs)))
+	if !toolbox.run(vt_fetch_command(zig), {dir = source, env = env, echo = true}) { return "zig build --fetch=all failed" }
+	if !toolbox.run(vt_build_command(zig), {dir = source, env = env, echo = true}) { return "the Zig build of libghostty-vt failed" }
+	built := find_file(join({source, "zig-out", "lib"}), VT_LIB_FILE, "")
+	if built == "" { return fmt.printf_alloc(context.temp_allocator, "Zig made no %s", fmt.value(VT_LIB_FILE)) }
+	if why := vt_install(built, out, file, stamp_file); why != "" { return why }
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "built %s (%s)\n", fmt.value(file), fmt.value(VT_STAMP)))
+	return ""
+}
+
+// vt_package [-out:dir]: libghostty-vt as a release publishes it (built here, never fetched), packed into
+// <out>/trame-vt-<os>-x64.<ext> (the library and VT_STAMP) with its .sha256.
+run_vt_package :: proc(args: []string) -> string {
+	root := toolkit_root()
+	out := toolbox.flag_value(args, "out", join({root, NATIVE_PACKAGE_OUT_DEFAULT}))
+	if why := build_vt_lib(root, force = false, allow_fetch = false); why != "" { return why }
+	return pack_archive(out, VT_ARCHIVE_NAME, join({root, NATIVE_OUT, VT_LIB_FILE}), VT_LIB_FILE, VT_STAMP_FILE, VT_STAMP)
+}

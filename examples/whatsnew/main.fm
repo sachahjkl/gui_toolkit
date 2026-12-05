@@ -5,11 +5,11 @@
 //   build\whatsnew.exe --headless       no window at all, software rendering (WARP on Windows): for tk timeline_test, over devtools
 #module whatsnew
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "trame:devtools"
 #import "trame:draw"
 #import "trame:font"
@@ -17,8 +17,8 @@ time :: #import "formula:temporal"
 #import "trame:render"
 #import "trame:ui"
 #import "trame:ascii"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 Page :: enum { Pacing, Lazy, Warning, Emboss, Rich, Merge, Wheel, Find, Smooth, Box_At, Vulkan, Tests }
 
@@ -47,7 +47,7 @@ App :: struct {
 	mono:    font.Font_Id,
 	font:    font.Font_Id,
 	pacer:   render.Pacer,
-	devtools: ^devtools.Server,   // TOOLKIT_DEVTOOLS=<port>: driven with the Chrome DevTools Protocol
+	devtools: ^devtools.Server,   // TRAME_DEVTOOLS=<port>: driven with the Chrome DevTools Protocol
 	slept:   bool,
 	page:    Page,
 	palette: Maybe(Page),   // the page the palette was applied for (Emboss has its own)

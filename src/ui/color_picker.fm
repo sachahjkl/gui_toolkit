@@ -1,13 +1,13 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
 #import "../draw"
 i18n :: #import "../i18n"
 turn :: #import "../turn"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // The colour picker, in the look the program chooses (src/md/features/color-picker.md):
 //   .Square  a saturation / value square; the colour it was opened with and the new one (a click on the old one takes it

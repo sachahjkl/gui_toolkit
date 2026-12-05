@@ -1,10 +1,10 @@
 #module draw
 
-#import "formula:math"
+#import "std:math"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Compositing of planes (see plane.odin): the projected quad, its cuts, and the effects of the composite.
 

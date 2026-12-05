@@ -3,12 +3,12 @@
 // A resize grip in a dialog's corner: the corner stays square, a bevel toward the border colour is cut across it (darker on a light
 // theme, lighter on a dark one), and the other corners are round.
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") GRIP_WINDOW :: [2]int{400, 300}
 

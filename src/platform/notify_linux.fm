@@ -12,12 +12,12 @@
 //   * ActivationToken comes before ActionInvoked: an xdg-activation token the server got for the click. raise_window
 //     (Wayland) uses it, so that a click on the notification brings the window to the front (notify_activation_token).
 
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 #import "../dbus"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private) NOTIFY_SERVICE :: "org.freedesktop.Notifications"
 @(private) NOTIFY_PATH :: "/org/freedesktop/Notifications"

@@ -1,8 +1,8 @@
 #+build !windows
 #+build !linux
-#module tk_ocr
+#module ocr
 
-#import "formula:collections"
+#import "std:collections"
 
 @(private) system_available :: proc() -> (engine: Engine, ok: bool) { return .None, false }
 @(private) system_max_side :: proc() -> int { return 0 }

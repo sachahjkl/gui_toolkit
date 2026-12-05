@@ -1,9 +1,9 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:collections"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:collections"
+#import "std:os"
 
 // Same passes as raddebugger's ui_layout_root, run once per axis:
 //   1. standalone sizes   (pixels, text)

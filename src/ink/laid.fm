@@ -1,12 +1,12 @@
 // The ink model: the outline cut into pieces, each with how much ink it carries, so a pen's ink can look like ink
 // (translucent layers, a slow hand's dark turns, pools, a ballpoint's skips, the paper's grain). Pure geometry, as the
 // outline. See docs/ink.md and src/md/features/ink.md.
-#module tk_ink
+#module ink
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // A piece of the ink: four corners and its density (0..1, multiplying the ink's opacity). A segment's piece runs along
 // the left edge, then back along the right edge: {left i, left i+1, right i+1, right i}; a cap's or a join's: its

@@ -4,12 +4,12 @@
 // System-free so unit tests (x11_pen_test.odin) verify the binary wire parser, pen vs touchpad filtering, pressure
 // normalization, tilt conversion to turns, and truncated-packet safety on every OS without an X server.
 
-endian :: #import "formula:encoding"
-#import "formula:strings"
+endian :: #import "std:encoding/base"
+#import "std:strings"
 #import "../ascii"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private) XI_ALL_DEVICES          :: u16(0)
 @(private) XI_ALL_MASTER_DEVICES   :: u16(1)

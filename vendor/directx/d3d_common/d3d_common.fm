@@ -2,7 +2,7 @@
 // Based on d3dcommon.h
 #module d3d_common
 
-#import "formula:windows"
+#import "std:sys/windows"
 
 IID             :: windows.IID
 SIZE_T          :: windows.SIZE_T

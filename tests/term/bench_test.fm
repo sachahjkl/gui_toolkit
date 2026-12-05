@@ -5,18 +5,18 @@
 //   odin test tests/term -collection:trame=src -o:speed -define:ODIN_TEST_THREADS=1 -define:TERM_TIMING=true
 //     -define:ODIN_TEST_NAMES=term_test.the_draw_timed
 
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:draw"
 #import "trame:render"
 #import "trame:term"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 TERM_TIMING :: #config(TERM_TIMING, false)
 

@@ -14,22 +14,22 @@
 //
 // A panel's procedure runs when the panel is needed (its tab shown, a tool's list, set or press), on the interface
 // thread; it calls debug.* and the program's own code, nothing else of the interface. A build with
-// -define:TOOLKIT_DEBUG_WINDOW=false compiles every call to nothing (ENABLED).
+// -define:TRAME_DEBUG_WINDOW=false compiles every call to nothing (ENABLED).
 #module debug
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 _ :: strings   // (a release build's calls are empty: the import is used by the others only)
 
 // Whether the surface is in this build: every build has it, a release too (ui.DEBUG_WINDOW), unless the program builds
-// with -define:TOOLKIT_DEBUG_WINDOW=false. Without it every call does nothing and returns false. The devtools' endpoint
-// (TOOLKIT_DEVTOOLS) is not needed: the window works without it.
+// with -define:TRAME_DEBUG_WINDOW=false. Without it every call does nothing and returns false. The devtools' endpoint
+// (TRAME_DEVTOOLS) is not needed: the window works without it.
 ENABLED :: ui.DEBUG_WINDOW
 
 // The debug window's view id (one instance per window), and a pinned panel's (its instance: the window's and the

@@ -2,8 +2,8 @@
 //   odin test tests/clock -collection:trame=src -vet
 #module clock_test
 
-#import "formula:testing"
-thread :: #import "formula:threads"
+#import "std:testing"
+thread :: #import "std:threads"
 #import "trame:ui"
 
 // The clock has run for this long: it is running.

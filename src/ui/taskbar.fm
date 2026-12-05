@@ -4,7 +4,7 @@
 // taskbar.md the reasons). Cheap at each build: the system is called only when the count, the words or the accent change,
 // so a theme changed later recolours the badge at the next build that calls it.
 
-#import "formula:math"
+#import "std:math"
 #import "../platform"
 #import "../render"
 

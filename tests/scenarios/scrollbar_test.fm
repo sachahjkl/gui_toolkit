@@ -4,14 +4,14 @@
 // repeat by the clock, the end of the content; a bar that always shows while the content overflows, or with auto-hide only
 // while its view moves or the pointer is over it; its two sizes; its states, by its pixels.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:testing"
 #import "trame:font"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") VIEW_SIZE :: [2]f32{300, 200}
 @(private = "file") ROW_HEIGHT :: 30

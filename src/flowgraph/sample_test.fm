@@ -1,7 +1,7 @@
-#module tk_flowgraph
+#module flowgraph
 
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // The catalog the tests run on: a screenshot tool's node kinds, a few of each sort (a source, transforms, a branch, a
 // person's step with its actions, effects, a node that takes anything).

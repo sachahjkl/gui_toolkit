@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // The main window's place, kept in the standard preference window.placement (registered with Standard_Set.Appearance):
 // it opens where it was, on the monitor it was on (platform.set_placement brings it onto one that is there), at its size,
@@ -8,10 +8,10 @@
 // It is looked at now and then while the program runs, not only at the close: an update's restart, a crash or a session's
 // end find it kept.
 
-#import "formula:strings"
+#import "std:strings"
 config :: #import "../config"
 #import "../platform"
-#import "formula:memory"
+#import "std:memory"
 
 PLACEMENT_PREF :: "window.placement"
 // How often a running program's window is looked at.

@@ -5,10 +5,10 @@
 // Another system (macOS first): paths and file URIs only. No share is reached yet:
 // those schemes say .Unsupported, as sftp:// does on Windows.
 
-#import "formula:strings"
+#import "std:strings"
 i18n :: #import "../i18n"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 resolve :: proc(text: string, allocator: Allocator = context.allocator) -> (r: Location, e: Error) {
 	t := strings.trim_space(text)

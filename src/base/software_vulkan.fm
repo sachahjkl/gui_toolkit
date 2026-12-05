@@ -3,8 +3,8 @@
 // Vulkan on the CPU for a test and for a program a tool starts: Mesa's lavapipe, never the machine's GPU (isolated_env).
 // A test's picture is the same on every machine, and a test never takes a person's graphics card.
 
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 #import "base:target"
 
 // The name of lavapipe's driver manifest, before its architecture: lvp_icd.x86_64.json, lvp_icd.aarch64.json.

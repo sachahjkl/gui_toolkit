@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // A program's updates, the same in every program: its Updater (trame:update) started from the program's release and the
 // standard Updates set (update.base_url), the rule of update.auto (only the installed copy updates by itself: a build or a
@@ -17,16 +17,16 @@
 //	prefs_page.updates_stop(&app.updates)
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:log"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:strings"
 config :: #import "../config"
 #import "../platform"
 setup :: #import "../setup"
 #import "../ui"
 update :: #import "../update"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 Updates_Options :: struct {
 	product:    update.Product,

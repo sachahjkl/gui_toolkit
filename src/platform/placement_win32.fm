@@ -1,7 +1,7 @@
 #+build windows
 #module platform
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 // The work area taken when no monitor answers: larger than any desktop, so that nothing is moved.
 @(private = "file") PLACEMENT_NO_WORK_ORIGIN_PX :: -(1 << 20)

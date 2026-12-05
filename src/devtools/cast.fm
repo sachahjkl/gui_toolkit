@@ -1,12 +1,12 @@
 #module devtools
 
 #import "base:runtime"
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:sync"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:sync"
 #import "../render"
 #import "../ui"
-#import "formula:os"
+#import "std:os"
 
 // Page.startScreencast: the window's frames as events, as Chrome sends a page's. One frame at a time (the next waits for
 // Page.screencastFrameAck) and no faster than `minIntervalMs` (200: each is read back, compared on the UI thread and

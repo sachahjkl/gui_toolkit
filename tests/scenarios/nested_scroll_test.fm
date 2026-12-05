@@ -2,14 +2,14 @@
 
 // Two views that scroll the same way, one in the other: one bar on that axis, the innermost's.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
 #import "trame:markdown"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file") VIEW_W :: 400
 @(private = "file") INNER_W :: 800   // the inner view's own width: wider than the outer view

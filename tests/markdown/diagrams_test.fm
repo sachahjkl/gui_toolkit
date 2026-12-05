@@ -4,14 +4,14 @@
 // closed block shows its text, then its diagram once the chore answers; a block still being written and a text that is
 // no diagram stay text; the bound drops the diagram drawn least recently; the cache destroyed while a layout runs.
 
-#import "formula:math"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:math"
+#import "std:strings"
+#import "std:testing"
 #import "trame:markdown"
 svg :: #import "trame:svg"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 FAKE_SVG :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect x="0" y="0" width="200" height="100" fill="#ff0000"/></svg>`

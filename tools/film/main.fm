@@ -3,17 +3,17 @@
 //   film [name...] [-out:dir] [-list]       the films named (none: all) -> <dir>/<name>.mp4 (default build/films)
 #module film_tool
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "../../examples/showcase"
 #import "trame:film"
 host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // A film: its file's name, what it shows, its script.
 Film :: struct {

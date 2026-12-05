@@ -1,7 +1,7 @@
-#module tk_desktop
+#module desktop
 
-#import "formula:strings"
-#import "formula:os"
+#import "std:strings"
+#import "std:os"
 
 // The names of the roots roots_from_env reads, after the identity's prefix.
 ROOT_NAMES :: [13]string{"MENU_DIR", "DESKTOP_DIR", "ENVIRONMENT_ROOT", "INSTALL_DIR", "REGISTRY_ROOT", "APPLICATIONS_DIR", "ICONS_DIR", "BIN_DIR", "AUTOSTART_DIR", "CONFIG_DIR", "THUMBNAILERS_DIR", "MACHINE_ROOT", "MACHINE_REGISTRY_ROOT"}

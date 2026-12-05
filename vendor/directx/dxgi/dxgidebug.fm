@@ -1,7 +1,7 @@
 #module directx_dxgi
 
-win32 :: #import "formula:windows"
-#import "formula:c"
+win32 :: #import "std:sys/windows"
+#import "std:sys/c"
 
 DEBUG_RLO_FLAGS :: enum u32 { // TODO: convert to bit_set
 	SUMMARY	        = 0x1,

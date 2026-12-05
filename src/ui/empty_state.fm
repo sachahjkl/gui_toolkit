@@ -1,7 +1,7 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:os"
 
 // What a view shows when it has nothing to show (an empty folder, a filter that hides every row, no result): in the middle
 // of the box it fills, an icon in the weak colour, a title, a note, and a button for each thing that can be done about it.

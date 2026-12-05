@@ -4,11 +4,11 @@
 #+build !windows
 #module color_native_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:font"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // Inter's variable face, cut to "H" and "m" (data/inter-LICENSE.txt): opsz 14..32, wght 100..900 (default 400).
 INTER_HM :: #load("data/inter-variable-hm.ttf")

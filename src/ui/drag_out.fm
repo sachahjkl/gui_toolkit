@@ -14,11 +14,11 @@
 // started, d.key and d.started) -> Idle when that press is let go. A press is one drag: in Out no other starts.
 
 #import "base:runtime"
-#import "formula:strings"
+#import "std:strings"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Drag_Out :: struct {
 	key:      Key,                // the box whose press started a drag (0: none)

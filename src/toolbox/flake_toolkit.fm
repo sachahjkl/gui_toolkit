@@ -1,4 +1,4 @@
-#module tk_toolbox
+#module toolbox
 
 // A program's flake and its toolkit. `nix run github:owner/program` fetches the program as a tarball, which holds no
 // submodule: the package builds from a flake input `gui_toolkit` (flake = false) pinned to a commit instead of from
@@ -6,12 +6,12 @@
 // package Nix builds is the program the tool builds. A program whose flake.lock has no `gui_toolkit` node is not
 // checked. docs/toolbox.md, "The flake's toolkit".
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:collections"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:collections"
 
 // The flake input that carries the toolkit, and the lock file.
 FLAKE_TOOLKIT_INPUT :: "gui_toolkit"
@@ -66,13 +66,13 @@ flake_toolkit_says :: proc(pin, head: string) -> string {
 }
 
 // The check of a program in `root`: its flake.lock's toolkit is its submodule's commit. A program that pins none,
-// or a tool pointed at another checkout ($GT), passes.
+// or a tool pointed at another checkout ($TRAME), passes.
 flake_toolkit_check :: proc(p: Project, root: string = ".") -> bool {
 	lock, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(root), fmt.value(FLAKE_LOCK)))
 	if err != .None { return true }
 	pin, pinned := flake_toolkit_pin(string(lock))
 	if !pinned { return true }
-	if p.toolkit == "" && os.get_env(context.temp_allocator, TOOLKIT_ENV) != "" { return true }
+	if p.toolkit == "" && os.get_env(context.temp_allocator, TRAME_ENV) != "" { return true }
 	dir := toolkit_dir(p)
 	head, _ := checkout_head(filepath.is_absolute(dir) ? dir : fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(root), fmt.value(dir)))
 	if why := flake_toolkit_says(pin, head); why != "" {

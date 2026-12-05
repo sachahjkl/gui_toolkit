@@ -1,13 +1,13 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 turn :: #import "../turn"
 #import "../draw"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The exploded view (src/md/features/exploded-view.md): instead of the page, one plane per depth of the box tree, each
 // box drawn without its children, each parent behind its children, the whole turned with the mouse. The nesting of a

@@ -5,10 +5,10 @@
 // operation says the $R path it made, which put_back renames back. SHFileOperationW does not say where the item went:
 // no undo with it.
 
-#import "formula:strings"
-win :: #import "formula:windows"
+#import "std:strings"
+win :: #import "std:sys/windows"
 base :: #import "../base"
-#import "formula:os"
+#import "std:os"
 
 // Moves `path` to the system's trash. `in_trash`: where it is now (put_back's argument), in `allocator`; "" with ok
 // when the drive has no Recycle Bin and the item was deleted for good. It asks the disk: call it from a task.
@@ -55,7 +55,7 @@ put_back :: proc(in_trash, to: string, loc := #caller_location) -> bool {
 	return true
 }
 
-// IFileOperation (shobjidl_core.h), which core:sys/windows does not declare: only the methods move_to_trash calls are
+// IFileOperation (shobjidl_core.h), which std:sys/windows does not declare: only the methods move_to_trash calls are
 // typed, the others keep their places in the table.
 @(private = "file")
 Trash_File_Operation :: struct #raw_union {

@@ -27,19 +27,19 @@ On Windows it needs nothing beyond Formula's standard library, the vendored bind
     ./build.sh docking      # panels around the content: docked, tabbed, floated and docked back by a drag
     ./build.sh todo -debug
 
-`build.bat` and `./build.sh` build `tools/tk` (`formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk`) and run `tk build`. Every other step is a command of `./build/tk`: `ci`, `desktop_tests`,
-`release`, `cdp`, `screenshots`, `site_build`, `doc_check`... (the head of `tools/tk/main.fm`). On Linux, `nix develop` provides the pinned Formula compiler and build tools (`flake.nix`).
+`build.bat` and `./build.sh` build `tools/trame` (`formula build --emit-obj --collection trame=src --collection vendor=vendor tools/trame`) and run `trame build`. Every other step is a command of `./build/trame`: `ci`, `desktop_tests`,
+`release`, `cdp`, `screenshots`, `site_build`, `doc_check`... (the head of `tools/trame/main.fm`). On Linux, `nix develop` provides the pinned Formula compiler and build tools (`flake.nix`).
 
 Needs the Formula compiler (pinned in `flake.nix`) and, on Windows 10+, MSVC (Visual Studio or its Build Tools) and `lld-link`. **Linux**
 (X11 and Wayland, Vulkan, text by the native backend: Fontations, HarfRust, ICU4X, fonts from
-fontconfig): `./build/tk ci` checks every module and tool, builds the
+fontconfig): `./build/trame ci` checks every module and tool, builds the
 examples and runs the windowless tests; [Tower](https://github.com/sachahjkl/tower) ships a Linux build.
 **New project? Start with [docs/getting-started.md](docs/getting-started.md)**: the toolkit as a submodule, a window in a
 few lines (`examples/hello`), the backends and options, the tests, the versions, and the pitfalls.
 
 ## Screenshots
 
-`examples/showcase`, a scene per feature (`tk screenshots` draws each with no window):
+`examples/showcase`, a scene per feature (`trame screenshots` draws each with no window):
 
 | | |
 |---|---|
@@ -61,7 +61,7 @@ few lines (`examples/hello`), the backends and options, the tests, the versions,
 ![examples/transforms: rotated, skewed and scaled shapes, text and images, rounded clips](docs/screenshots/transforms.png)
 <p align="center"><b>examples/transforms</b>: the draw layer's affine transforms, rounded clips and images</p>
 
-Screenshots are regenerated with `./build/tk screenshots -build` (default settings, over the DevTools protocol: the mouse and the windows in front are left alone; the showcase's as WebP, which needs `cwebp`: `nix develop` has it). The rest of `examples/fidget`'s pictures are in [docs/screenshots](docs/screenshots).
+Screenshots are regenerated with `./build/trame screenshots -build` (default settings, over the DevTools protocol: the mouse and the windows in front are left alone; the showcase's as WebP, which needs `cwebp`: `nix develop` has it). The rest of `examples/fidget`'s pictures are in [docs/screenshots](docs/screenshots).
 
 ## What it looks like
 
@@ -89,7 +89,7 @@ open and close themselves. Overrides for a single box go through `ui.next({...})
 
 The toolkit follows semantic versioning (`ui.VERSION`; while `0.x`, a minor bump can change the API).
 Changes are listed in [CHANGELOG.md](CHANGELOG.md); releases are git tags `vX.Y.Z`. A change adds a fragment to
-[changelog.d/](changelog.d/README.md) and leaves the version alone: `tk release` (tools/tk) assembles the fragments and writes
+[changelog.d/](changelog.d/README.md) and leaves the version alone: `trame release` (tools/trame) assembles the fragments and writes
 the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Layers (same layering as raddebugger, one Formula module each)
@@ -102,13 +102,13 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `draw` | Rect / glyph run / image primitives; clips (scissor, rounded, ellipse, polygon; transformed), alpha and 2D affine transform stacks, layers with filters (blur, color matrices, drop shadow), blend modes and backdrops, gradients, box shadows, retained pictures (text included: shaped runs, color glyphs) over the renderer. See [docs/draw.md](docs/draw.md). |
 | `ui` | The toolkit: boxes, keys, layout, signals, theme, animation, widgets, popups, zoom. |
 | `host` | A window as an object, above `ui` and `render`: its interface, its surface, its pacing and the order of a frame, with hooks for what an application's frame does of its own (several builds, a frame held back); several windows on one device (`host_open`, `host_frame`, `hosts_wait`). [docs/getting-started.md](docs/getting-started.md). |
-| `paint` | A vector rasterizer on the CPU for pictures made ahead of time (logos, icons): an RGBA canvas, paths of lines, Béziers, arcs, rounded rectangles and ellipses, filled (non-zero, even-odd) and stroked (width, joins, caps) with antialiasing, solid colours and linear / radial gradients, a clip, one canvas drawn into another at another size (cubic, nearest), PNG and .ico files. Pure Formula, deterministic, any target. `tk make_logo` draws the toolkit's logo with it. See [docs/paint.md](docs/paint.md). |
+| `paint` | A vector rasterizer on the CPU for pictures made ahead of time (logos, icons): an RGBA canvas, paths of lines, Béziers, arcs, rounded rectangles and ellipses, filled (non-zero, even-odd) and stroked (width, joins, caps) with antialiasing, solid colours and linear / radial gradients, a clip, one canvas drawn into another at another size (cubic, nearest), PNG and .ico files. Pure Formula, deterministic, any target. `trame make_logo` draws the toolkit's logo with it. See [docs/paint.md](docs/paint.md). |
 | `png` | The PNG codec of every package: straight RGBA8 to a PNG file at two levels (`.Small` for a file to keep, `.Fast` for a picture taken while a program runs) and any PNG back to straight RGBA8; its tEXt chunks read and written without the pixels; pure Formula, any platform. See [docs/png.md](docs/png.md). |
 | `qr` | QR Codes (ISO/IEC 18004, model 2): a text or bytes at the smallest version that holds it, numeric, alphanumeric or byte mode, levels L, M, Q and H, the mask of lowest penalty; `ui.qr_code` draws one in whole device pixels, dark on white. Pure Formula, any target. See [docs/qr.md](docs/qr.md). |
 | `flate` | DEFLATE / zlib / gzip as streams (any chunk size in, the output it allows out), dynamic Huffman codes; pure Formula, any platform. See [docs/flate.md](docs/flate.md). |
 | `fsx` | File helpers with the guarantees a persistent store relies on, on every system (`fsx_<os>.fm`): atomic write (`.tmp` renamed over the file), positional reads, directory listing and creation, a folder its user's alone (`private_dir`), recursive delete that avoids the Windows shell, `path_kind` (links never followed), `temp_dir`. Platform-neutral interface (no Windows or POSIX type crosses it). See [docs/fsx.md](docs/fsx.md). |
 | `i18n` | The text an application shows, in one place (`i18n.tr`): a procedure group with a plain, a translator-context and a count-dependent form; the English literal is the key, a call is free (same bytes, no lookup), and a language can later swap in one flat table. Pure Formula, any target. See [docs/i18n.md](docs/i18n.md). |
-| `devtools` | The Chrome DevTools Protocol on 127.0.0.1 (`TOOLKIT_DEVTOOLS=<port>`): a program driven by scripts and inspected in Chrome's DevTools. See [docs/devtools.md](docs/devtools.md). |
+| `devtools` | The Chrome DevTools Protocol on 127.0.0.1 (`TRAME_DEVTOOLS=<port>`): a program driven by scripts and inspected in Chrome's DevTools. See [docs/devtools.md](docs/devtools.md). |
 | `dbus` | The D-Bus calls the Linux side needs. |
 | `config` | A typed preference registry — an about:config for any application (`config.Prefs`): named, typed, documented, bounded preferences with four layers (default < user < command line < policy, policy locks), prefix observers, atomic save of user changes only, snapshots, and titles / summary / search for a settings UI. Pure Formula, any target. See [docs/config.md](docs/config.md). |
 | `store` | A program's small files of keys and values (`key<separator>value` lines): read once at the start, kept in memory, written later by a worker of their own once the changes rest, atomically; a `Writer` does the same for a file the program formats. Pure Formula, any target. See [docs/store.md](docs/store.md). |
@@ -133,7 +133,7 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `cdp` | A client of the Chrome DevTools Protocol for tools: a toolkit window (the `devtools` server) or a browser, one WebSocket for a run; find, click, keys, text, pictures, waits, screencasts, scripts and timelines (a picture after each action, compared with another run). See [docs/cdp.md](docs/cdp.md). |
 | `site` | A project's website from its own pages: CHANGELOG.md as a changelog page, news and classic pages, what each page says when shared (feed, sitemap, manifest), Markdown as HTML, and the pages checked in a real browser. See [docs/site.md](docs/site.md). |
 | `changelog` | A CHANGELOG made of fragments, one file per change in `changelog.d/`: each checked, what the next version brings, and the version's section assembled from them when it is published (`release.ship` does it). See [docs/changelog.md](docs/changelog.md). |
-| `toolbox` | What the tools of a project share (`tk`, a program's own build tool): a command run with its output shown or captured (its folder, its environment, a time limit), the environment of a child, the exit code of a finished process, the SHA-256 of bytes and files, and a download pinned by SHA-256 (curl with retries, GitHub's API when a release download fails). See [docs/toolbox.md](docs/toolbox.md). |
+| `toolbox` | What the tools of a project share (`trame`, a program's own build tool): a command run with its output shown or captured (its folder, its environment, a time limit), the environment of a child, the exit code of a finished process, the SHA-256 of bytes and files, and a download pinned by SHA-256 (curl with retries, GitHub's API when a release download fails). See [docs/toolbox.md](docs/toolbox.md). |
 
 ## Features
 
@@ -296,7 +296,7 @@ cache and the scroll curve; `tests/cursors` the cursors' CSS names, system or dr
 custom cursors on a hidden window. `tests/layers`, `tests/effects`,
 `tests/blend_space`, `tests/gradients`, `tests/shadows` and `tests/retained` (text, color emoji and transformed glyphs included) are pixel tests on an offscreen WARP renderer (most in both blend spaces); `tests/text` covers faces, fallback, shaping, bidi, line breaks, carets, color glyphs and the atlas pages (`atlas_stress`); `tests/slug` the Slug text (outlines, bands against the exact winding number, the glyph store and its eviction, pixels against the atlas, order, clips, rotation, pictures, device loss). Build `tools/textcompare` and run `./build/textcompare -out <dir> -dpr 1.75` to write atlas | Slug | difference images of the same scenes and measure both (CPU, GPU, first paint, memory).
 
-`tests/examples/whatsnew_test.fm` runs `examples/whatsnew` in the test's process with no window and drives it over the devtools protocol (docs/devtools.md), with a client that needs no socket: each page must show no layout warning, nothing a screen reader cannot name, and look like its reference image (`tests/examples/baseline`, `TOOLKIT_TEST_UPDATE=1` writes them); then a wheel burst in the lazy column, find with its scope gone, the recorder, the screencast, Chrome's DevTools' way through the box tree. `./build/tk timeline_test` tests the timelines of `src/cdp` (docs/cdp.md) against the program over a real socket.
+`tests/examples/whatsnew_test.fm` runs `examples/whatsnew` in the test's process with no window and drives it over the devtools protocol (docs/devtools.md), with a client that needs no socket: each page must show no layout warning, nothing a screen reader cannot name, and look like its reference image (`tests/examples/baseline`, `TOOLKIT_TEST_UPDATE=1` writes them); then a wheel burst in the lazy column, find with its scope gone, the recorder, the screencast, Chrome's DevTools' way through the box tree. `./build/trame timeline_test` tests the timelines of `src/cdp` (docs/cdp.md) against the program over a real socket.
 
 Timing checks (durations, CPU or GPU times, frames in a time window) are opt-in: `base.perf_skip` skips them unless
 `GUI_PERF=1` (or `true`) is set and `CI` is not, and prints `perf: skipped (...)`. Run them by hand, never in CI:

@@ -6,14 +6,14 @@
 // floats and says so; `moved` follows it; a drag released outside the owner opens a window there (not where positions
 // are unknown); a window's header dragged onto the owner's dock target docks it.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:platform"
 store :: #import "trame:store"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file") WINDOW :: [2]int{900, 640}
 @(private = "file") FRAMES_MAX :: 40   // (more than the unseen layouts of a window and its show)

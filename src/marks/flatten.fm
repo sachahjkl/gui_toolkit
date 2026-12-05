@@ -1,4 +1,4 @@
-#module tk_marks
+#module marks
 
 // The picture with its marks, flattened: what a program gets at Done. It reads and writes every pixel: the widget runs
 // it on the chores. Each shape is painted with trame:paint on a canvas of its own bounds (16 bytes a pixel: a canvas of a
@@ -10,12 +10,12 @@
 // came, as the screen shows them.
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:sync"
+#import "std:math"
+#import "std:sync"
 paint :: #import "../paint"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 BLUR_DOWN :: 4   // a blurred copy's cell, in parts of its radius
 

@@ -13,10 +13,10 @@
 // clock ticks, 10 ms). Read once, before main (start_init); elsewhere the clock starts there.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:sync"
-time :: #import "formula:temporal"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:os"
 
 // A step of the start: what (a constant: the text is kept, not copied) and when, in milliseconds since the process started.
 Start_Step :: struct {

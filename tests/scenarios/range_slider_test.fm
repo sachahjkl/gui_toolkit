@@ -4,7 +4,7 @@
 // (its step), Home and End take it to its ends (the other thumb is one), the wheel moves it, and a press takes the
 // nearest thumb.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"

@@ -4,14 +4,14 @@
 // Linux: the shares gvfs mounts as folders (FUSE, under $XDG_RUNTIME_DIR/gvfs: `gio mount <uri>` mounts one) and the
 // kernel's mounts of shares (/proc/self/mountinfo).
 
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 ascii :: #import "../ascii"
-#import "formula:linux"
+#import "std:sys/linux"
 base :: #import "../base"
 i18n :: #import "../i18n"
 process :: #import "../process"
-#import "formula:collections"
+#import "std:collections"
 
 // The folder gvfs mounts its shares under: its runtime folder, $XDG_RUNTIME_DIR, else the one systemd makes. (Not the
 // toolkit's platform.user_dir(.Runtime): without the variable it gives the temporary folder, where gvfs never mounts.)

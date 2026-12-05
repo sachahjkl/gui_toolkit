@@ -8,14 +8,14 @@
 //		if downloading { ui.progress("###bar", share) } else { ui.button("install", "Install") }
 //	}
 
-#import "formula:math"
-#import "formula:strings"
-#import "formula:utf8"
+#import "std:math"
+#import "std:strings"
+#import "std:text/utf8"
 #import "base:runtime"
 #import "../draw"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // How long a change of face takes, the glide and the morph (ms), on SWAP_EASE.
 // (700 on a sine was "too linear": a symmetric curve; 600 on the emphasized curve starts at once and lands slowly)

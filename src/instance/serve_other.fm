@@ -1,8 +1,8 @@
 #+build !windows
 #+build !linux
-#module tk_instance
+#module instance
 
-#import "formula:sync"
+#import "std:sync"
 
 // No messages come here (instance_other.odin): the thread waits for serve_stop alone.
 @(private)

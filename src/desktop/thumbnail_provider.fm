@@ -1,4 +1,4 @@
-#module tk_desktop
+#module desktop
 
 // The Thumbnails part (src/md/features/shell-thumbnails.md): the file managers show the program's documents
 // (`document_types`) as thumbnails that the program draws.
@@ -10,11 +10,11 @@
 //
 // Nothing here touches the disk: the backends do.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 #import "../ascii"
 #import "../shell_thumbnail"
-#import "formula:os"
+#import "std:os"
 #import "base:target"
 
 // The thumbnail provider the build embedded ("": none, as in a check from Linux, a test, or a program without one).

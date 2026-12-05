@@ -1,6 +1,6 @@
 #module platform
 
-#import "formula:testing"
+#import "std:testing"
 
 // Windows' 0..1024 and Wayland's 0..65535 both end on 0..1; a value past the scale is the scale.
 @(test)

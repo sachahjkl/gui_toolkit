@@ -1,6 +1,6 @@
-#module tk_desktop
+#module desktop
 
-#import "formula:memory"
+#import "std:memory"
 
 // The system's thumbnail of a file, as its file manager shows it: on Linux the freedesktop.org Thumbnail Managing
 // Standard (the shared cache in ~/.cache/thumbnails, the thumbnailers the desktop installs); on Windows the shell's

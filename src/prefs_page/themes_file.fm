@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // A user's own themes, in a file of theirs beside the program's preferences (themes.txt): the page's Theme section says
 // it can be made and links to it; a click makes it from THEMES_TEMPLATE when it is not there (a commented guide: nothing
@@ -15,15 +15,15 @@
 // in that state's builds; ui.destroy drops those still on their way).
 
 #import "base:runtime"
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 #import "../ascii"
 #import "../fsx"
 i18n :: #import "../i18n"
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // How often, at most, a task looks whether the file changed (only while builds happen: a window at rest is not woken
 // for it, the next build looks).

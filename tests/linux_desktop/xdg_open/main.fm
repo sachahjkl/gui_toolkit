@@ -3,7 +3,7 @@
 // argument to /tmp/gt_opened, whole (written beside, then renamed), for the test to read.
 #module xdg_open
 
-#import "formula:os"
+#import "std:os"
 
 main :: proc() {
 	if len(os.args) < 2 { os.exit_process(1) }

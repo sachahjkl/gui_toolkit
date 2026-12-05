@@ -1,11 +1,11 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:unicode"
-#import "formula:utf8"
-#import "formula:collections"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:text/unicode"
+#import "std:text/utf8"
+#import "std:collections"
+#import "std:os"
 
 // Keyboard-driven lists and tables: a vertical scroll region that is one Tab stop, with an active row.
 //

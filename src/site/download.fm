@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // The download of the home page, for the reader's system: one button per system the program has, the first shown when
 // nothing is known (no JavaScript, a phone: whoever reads it there installs it on a computer), and a line that offers the
@@ -7,8 +7,8 @@
 //   <div class="actions"><!-- download --> <a class="btn" href="...">Source on GitHub</a></div>
 //   <p class="small"><!-- download-others --> &nbsp;·&nbsp; MIT</p>
 
-#import "formula:strings"
-fm_os :: #import "formula:os"
+#import "std:strings"
+fm_os :: #import "std:os"
 
 DOWNLOAD_MARK        :: "<!-- download -->"
 DOWNLOAD_OTHERS_MARK :: "<!-- download-others -->"

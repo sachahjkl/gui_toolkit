@@ -8,17 +8,17 @@
 //   if path, ok := crash.last_report(); ok { crash_bar.init(&app.crash_bar, path) }   // at the start, before the loop
 //   crash_bar.bar(&app.crash_bar, {name = "Papier", repository = "sachahjkl/papier", version = VERSION})   // each frame
 //   crash_bar.destroy(&app.crash_bar)
-#module tk_crash_bar
+#module crash_bar
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
 http :: #import "../http"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // What ended the last run, from the report's name (trame:crash: crash-, unclean-, exit-).
 Kind :: enum u8 {

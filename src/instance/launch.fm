@@ -1,7 +1,7 @@
-#module tk_instance
+#module instance
 
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // A second start's launch (src/md/features/second-start.md): the launcher's activation token and the words the program
 // reads (paths, or a command's words). The bytes: LAUNCH_MARK; the token as a u32 little-endian length and its bytes; the

@@ -1,11 +1,11 @@
-#module tk_site
+#module site
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:collections"
-#import "formula:memory"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file") has :: proc(t: ^testing.T, text, part: string, loc := #caller_location) {
 	testing.expect(t, strings.contains(text, part), fmt.printf_alloc(context.temp_allocator, "%q is not in the page", fmt.value(part)), loc = loc)

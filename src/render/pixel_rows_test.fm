@@ -1,8 +1,8 @@
 #module render
 
-#import "formula:testing"
-#import "formula:math"
-fmt :: #import "formula:format"
+#import "std:testing"
+#import "std:math"
+fmt :: #import "std:format"
 
 // Texels in a test row: more than a register and not a multiple of one, so that the last ones take the path of single texels.
 @(private = "file") ROW_TEXELS :: 4 * 5 + 3

@@ -3,15 +3,15 @@
 // block, a zebra's stripe a ground under it, not its face.
 #module states_test
 
-#import "formula:math"
-#import "formula:sync"
-#import "formula:testing"
+#import "std:math"
+#import "std:sync"
+#import "std:testing"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 row_lock: sync.Mutex

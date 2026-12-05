@@ -7,7 +7,7 @@ sortable table, and a filter that takes what the user types anywhere in the wind
 
 `Value_History(N)` keeps the last `N` values pushed, oldest first. It allocates nothing.
 
-```odin
+```formula
 cpu: ui.Value_History(60)
 ui.value_history_push(&cpu, percent)              // once per sample
 ui.value_history_last(&cpu)                       // the newest (0 when there is none)
@@ -21,7 +21,7 @@ ui.value_history_clear(&cpu)
 line, filled with its colour fading to the bottom. The newest value is at the right edge. The grid and the frame use the
 theme's border colour; in the machined finish a graph with a grid is a well (a screen set in the surface).
 
-```odin
+```formula
 ui.next({width = ui.fill(), height = ui.px(em * 12)})
 ui.line_graph("###disk", {
 	{ui.value_history_values(&disk.read), ui.color("accent")},
@@ -48,7 +48,7 @@ round value at or above `v`: 1, 2 or 5 times a power of ten, at least `floor`.
 colour. Past `alert` the bar takes the colour of the `bad` tag. It has no animation: it shows the last sample. Screen
 readers read it as a progress indicator in percent. In the machined finish it is a slot carved in the surface, its run a lit face.
 
-```odin
+```formula
 ui.next({width = ui.fill(), height = ui.px(max(3, em * 0.25))})
 ui.meter_bar("###memory", used_share, 0.9)
 ```
@@ -186,7 +186,7 @@ draws a hairline under each row (`rule border`). The selected rows keep the sele
 `list_row(st, i, label, selectable, tint)` takes a `tint`: the row's background in place of its stripe (a row that just
 came, a row in alert).
 
-```odin
+```formula
 app.table.vl.zebra, app.table.vl.rules = true, true
 row := ui.list_row(&app.vl, i, label, tint = is_new ? green_flash : nil)
 ```
@@ -200,7 +200,7 @@ draws from the clock (`now_ms`) and calls `keep_animating()` while it still move
 each row's identity, what the filter looks in, and its tone (`Normal`, `Dim`: the `weak` tag, `Bad`: the `bad` tag).
 `Table` is a `Table_Layout` with the rows shown and the virtual list that builds only the rows in view.
 
-```odin
+```formula
 SERVICE_COLUMNS := [?]ui.Table_Column{{title = "Name", width = 18}, {title = "Description", width = 0, weak = true}, {title = "PID", width = 5, number = true}}
 ui.table_init(&view.table, SERVICE_COLUMNS[:])
 
@@ -251,7 +251,7 @@ index over seven steps, from the densest: Details, List, Columns, then cards of 
 in Details. The filter, the sort and the selection are the same in every view: `vl.sel`, `list_selected_ids(&t.vl)` and
 `table_selected` read the items whatever the view, and `vl.key` is the box of the view that has the keyboard.
 
-```odin
+```formula
 view.table.zoom_keys = true                // Ctrl+wheel and Ctrl+= / Ctrl+- / Ctrl+0 over the table step its zoom
 view.table.rubber_band = true              // multi: a press on the empty part and a drag select a rectangle
 view.table.card_line = SIZE_COLUMN         // a card's weak line
@@ -315,7 +315,7 @@ list, it takes the character from a list that has the keyboard; a field built af
 the list's `no_typeahead`, else the list keeps the letters for its type-ahead. Call it in the build before the field is
 built; the field's key is its box's key from the build before.
 
-```odin
+```formula
 if !dialog_open { ui.type_to_field(view.search_key) }
 view.search_key = ui.line_edit("###search", &view.search, {placeholder = "Filter"}).box.key
 ```
@@ -324,7 +324,7 @@ view.search_key = ui.line_edit("###search", &view.search, {placeholder = "Filter
 built after it gets it. True when it took it. The characters after it stay: "b r" typed in one build keeps its space. Use it for a key that is the program's while a field holds a given text: Space in an empty filter
 opens a preview, and the field never shows the space, not even for one frame.
 
-```odin
+```formula
 if ui.focus_key() == view.search_key && ui.line_edit_string(&view.search) == "" && ui.typed_take(' ') { preview_toggle() }
 view.search_key = ui.line_edit("###search", &view.search, {placeholder = "Filter"}).box.key
 ```
@@ -346,7 +346,7 @@ holds the widest label with its padding, in the style in effect, so a language's
 of being cut. A width given is kept. A layout that must know the width before the control is built (to put it on a line
 of its own when the window is narrow) calls `segmented_width` itself:
 
-```odin
+```formula
 fits := room - ui.segmented_width(labels[:]) >= search_least
 ui.segmented("###filter", labels[:], &app.filter)   // segmented_width wide
 ```
@@ -362,7 +362,7 @@ on the tint) on its `match_bg`. Inside a selected row, where an accent tint disa
 and `label_fuzzy` drop the tint and underline the matched letters in the row's ink instead.
 The palette, a menu that searches, and a settings page's search do it; a program's own list too:
 
-```odin
+```formula
 ranges := ui.word_ranges(line, query)        // each word (or "phrase") of the query, every place it is, in any case
 _, ranges, _ = ui.fuzzy_words(query, line)   // or what a fuzzy search found
 ui.next({width = ui.fill()})
@@ -375,7 +375,7 @@ ui.match_runs(text, ranges, style, &runs)    // the same as runs, for a rich_par
 Pieces of a dense dashboard (`sections.fm`). `hue(.Cyan)` is a hue of the theme shown (`Hue`: accent, blue, purple,
 green, yellow, red, cyan, rose), for what a program colours by meaning.
 
-```odin
+```formula
 ui.section_header("###mem", "Memory", ui.hue(.Cyan), "what the boot program left", "462 MiB")
 ui.stacked_bar("###time", {{20.6, ui.hue(.Yellow), "20.6 ms"}, {33.2, ui.hue(.Blue), "33.2 ms"}})
 if ui.flow({4, 4}) { for f, i in files { ui.tile(fmt.tprintf("###f%d", i), f, ui.hue(.Green)) } }

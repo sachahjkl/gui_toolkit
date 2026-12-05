@@ -14,10 +14,10 @@
 // filters_from_accept are the logic every implementation shares, tested without a desktop.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A folder the system names (WICG File System Access "WellKnownDirectory" and the like). known_folder_path gives its path
 // as the person's desktop names it (Windows: SHGetKnownFolderPath; Linux: user-dirs.dirs, read once and kept,

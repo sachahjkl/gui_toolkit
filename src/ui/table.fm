@@ -26,19 +26,19 @@
 // Sizes are in ems of the font size. Colours come from the theme: the "weak" tag for weak columns and dim rows, "bad" for
 // rows in fault, "accent" and "border" for the rules.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-virtual :: #import "formula:os"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+virtual :: #import "std:os"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
 #import "../draw"
 i18n :: #import "../i18n"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A column's width, in ems, when dragged.
 TABLE_COLUMN_MIN_EM :: 3

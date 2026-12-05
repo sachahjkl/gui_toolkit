@@ -4,7 +4,7 @@
 // underlined while Alt is held; Left and Right go from a menu of the bar to the one beside it; Escape closes the menu and
 // leaves its entry lit, the keys the bar's; F10 and Alt alone light the bar, whose keys move and open.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"

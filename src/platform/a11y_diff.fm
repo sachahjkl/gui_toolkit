@@ -1,8 +1,8 @@
 #module platform
 
-mem :: #import "formula:memory"
-#import "formula:collections"
-#import "formula:os"
+mem :: #import "std:memory"
+#import "std:collections"
+#import "std:os"
 
 // Incremental updates, two ways:
 //   a11y_diff        a program that rebuilds its whole tree each frame (an immediate-mode interface) hands it over;

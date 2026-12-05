@@ -7,11 +7,11 @@
 //	ui.pill("added", "Added", lucide.SPARKLES, ui.hue(.Green))
 //	ui.pill("ver", "1.2.0", lucide.TAG, ui.color("accent"), {mono = true})
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
 #import "../font"
-#import "formula:os"
+#import "std:os"
 
 Pill_Options :: struct {
 	mono: bool,   // its words in the monospace face (a version, a hash)

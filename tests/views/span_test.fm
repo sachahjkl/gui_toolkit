@@ -5,15 +5,15 @@
 // at the bottom in .Content, the person's choice remembered and forgotten, the memory's line, the content's state kept
 // across a change of span.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:testing"
 store :: #import "trame:store"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
+#import "std:collections"
 
 @(private = "file") WINDOW :: [2]int{1000, 700}
 @(private = "file") SIDE_EM :: 10

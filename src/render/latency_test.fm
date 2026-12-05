@@ -1,10 +1,10 @@
 #module render
 
-#import "formula:testing"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The latency probe's arithmetic (latency.odin). No clocks: instants are made up, nothing here asserts on a duration of the machine.
 

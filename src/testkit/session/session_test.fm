@@ -1,6 +1,6 @@
-#module tk_session
+#module session
 
-#import "formula:testing"
+#import "std:testing"
 
 // A body run by unwatched.run keeps its test's name (its folder under build/session).
 @(test)

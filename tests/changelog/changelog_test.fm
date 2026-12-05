@@ -4,14 +4,14 @@
 //   odin test tests/changelog -collection:trame=src -vet
 #module changelog_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 tool :: #import "../../tools/changelog"
 changelog :: #import "trame:changelog"
 #import "trame:testkit"
-#import "formula:collections"
+#import "std:collections"
 
 @(private = "file") BASE_VERSION :: "1.2.3"
 @(private = "file") NEXT_VERSION :: "9.9.9"

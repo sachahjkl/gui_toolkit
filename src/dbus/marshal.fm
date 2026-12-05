@@ -9,8 +9,8 @@
 // index, s string, o object path, g signature, a array, '(' ')' struct, '{' '}' dict entry, v variant.
 
 #import "base:runtime"
-mem :: #import "formula:memory"
-#import "formula:collections"
+mem :: #import "std:memory"
+#import "std:collections"
 
 // A struct and a dict entry start on this boundary, whatever they hold.
 @(private)

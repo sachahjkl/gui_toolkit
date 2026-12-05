@@ -10,15 +10,15 @@
 //   Tab moves the focus to the next widget, unless its options' `tab_indents` (then Tab inserts 4 spaces, Ctrl+Tab... leaves).
 // Mouse: click places the caret, drag selects, Shift+click extends, double-click selects a word, wheel scrolls.
 
-#import "formula:math"
-#import "formula:strings"
-#import "formula:utf8"
+#import "std:math"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../draw"
 #import "../font"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private="file") Mods :: platform.Modifiers
 

@@ -1,6 +1,6 @@
 # diff: a unified diff, read and shown
 
-`import diff "trame:diff"` (the package is named `tk_diff`). A unified diff read into its lines, two texts compared and written as
+`#import "trame:diff"`. A unified diff read into its lines, two texts compared and written as
 one, and a widget that shows the lines: numbers in two gutters, a sign, an added line on a tint of green and a removed one of red,
 what changed in a changed line on a stronger tint, the code in its colours. A source control client, an editor's "what changed",
 an agent's edits use the same rows.
@@ -9,7 +9,7 @@ an agent's edits use the same rows.
 
 A patch is git's or `diff -u`'s (file headers, hunks, several files), or the bare lines `between` writes (a sign then the text).
 
-```odin
+```formula
 p := diff.parse(patch)            // in context.allocator; the lines' texts are slices of `patch`: keep it
 for l in p.lines { ... }          // l.kind (.Same, .Added, .Removed, .Gap), l.text, l.old_no, l.new_no, l.lo, l.hi
 p.numbered                        // it came with hunks: its lines have numbers
@@ -22,7 +22,7 @@ diff.parsed_destroy(&p)
 | `parse(patch, allocator)` | the lines, marked (`mark`), with `numbered`, `added`, `removed` |
 | `parse_lines(patch, allocator)` | the lines alone, unmarked |
 | `mark(lines)` | in a block of lines removed then added, the k-th of each are the same line changed: `lo`, `hi` say the bytes between what they share at each end (never inside a character); a pair that shares nothing is not marked |
-| `between(old, new, allocator)` | `old` to `new` as the lines of a unified diff, without headers or hunks (core:diff): `" a\n-b\n+x\n c\n"` |
+| `between(old, new, allocator)` | `old` to `new` as the lines of a unified diff, without headers or hunks (std:diff): `" a\n-b\n+x\n c\n"` |
 | `sign(kind)` | `' '`, `'+'`, `'-'`, `'@'` |
 | `split_rows(lines, allocator)` | the rows of a split view: `Row{left, right}`, by index in the lines (-1: nothing on that side), a changed line facing itself |
 | `visible_rows(offset, target, view_h, row_h, count, margin)` | the rows to build for a view of rows of one height: where it is, where it goes, and `margin` rows beyond (`VIEW_MARGIN_ROWS`) |
@@ -36,7 +36,7 @@ line between them. `\ No newline at end of file` is left out.
 Read a patch when it is new, never at each build. `parse` once and keep the result beside the patch, or keep a `Doc`: it owns its
 text and reads it again only when it changes, so a build may hand it its patch every frame.
 
-```odin
+```formula
 doc: diff.Doc
 if diff.doc_set(&doc, patch) { ... }   // true: it was read (doc.version counts the readings)
 doc.lines, doc.rows, doc.added, doc.removed
@@ -45,7 +45,7 @@ diff.doc_destroy(&doc)
 
 ## Showing it
 
-```odin
+```formula
 o := diff.View_Options{font = mono, size = 13, number_size = 11, row_height = 17, language = lang}
 
 diff.lines_view("###excerpt", p.lines[:min(len(p.lines), 16)], p.numbered, o)   // every row built: an excerpt
@@ -67,7 +67,7 @@ The lines' text is always selectable: a drag selects across rows, Ctrl+C copies.
 | `gutter_width`, `sign_width`, `indent` | one column of numbers, the sign, the space before the sign |
 | `tab` | what a tab shows (four spaces) |
 | `max_bytes` | a line cut there, at a character, with "…" (0: all of it) |
-| `language` | the code's colours (`tk_syntax`: `syntax.language_of_file(name)`) |
+| `language` | the code's colours (`syntax`: `syntax.language_of_file(name)`) |
 
 The colours are the theme's, under the tag `diff`: `diff_added background`, `diff_removed background`, `diff_added mark`,
 `diff_removed mark` (what changed in a line), `diff_added text`, `diff_removed text`, `diff text`, `diff_added sign`,

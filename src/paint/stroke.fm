@@ -1,10 +1,10 @@
-#module tk_paint
+#module paint
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Join :: enum u8 {
 	Miter,   // the outer edges met in a point; a bevel past the miter limit (GDI+'s LineJoin.Miter, its default)

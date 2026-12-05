@@ -7,7 +7,7 @@
 // look does not reduce to rings is its `extra`, the code that draws it (machined.odin, draw_ui.odin, row_face.odin).
 // A theme can give its own relief (Theme_Look.relief); it wins over the program's finish, as a theme's own finish does.
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 
 // The rings a relief draws around a surface, the outermost first; a ring of width 0 ends them.

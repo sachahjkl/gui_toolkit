@@ -1,6 +1,6 @@
 #+build !windows
 #+build !linux
-#module tk_desktop
+#module desktop
 
 // No watcher here yet: the caller's periodic check stays.
 watch_system_start :: proc(o: ^Integration_Options, wake: Watch_Proc, user: rawptr) -> ^Watcher { return nil }

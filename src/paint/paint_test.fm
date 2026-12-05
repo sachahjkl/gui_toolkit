@@ -1,12 +1,12 @@
-#module tk_paint
+#module paint
 
-endian :: #import "formula:encoding"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:testing"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+endian :: #import "std:encoding/base"
+#import "std:math"
+#import "std:slice"
+#import "std:testing"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 alpha_at :: proc(c: Canvas, x, y: int) -> f32 { return c.pixels[y * c.width + x].a }

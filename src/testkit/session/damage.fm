@@ -1,14 +1,14 @@
-#module tk_session
+#module session
 
 // Partial redraw under test: every partial frame drawn whole on the side and compared (draw.set_damage_verify), frames
 // until nothing moves, what the last frame's region covered. The tests of partial redraw (tests/partial_redraw,
 // tests/partial_redraw_layers) and a program's own share them.
 
-#import "formula:testing"
+#import "std:testing"
 #import "../../draw"
 #import "../../render"
 #import "../../ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 // Frames in a row that redraw nothing: at rest (longer than a gap inside an animation; a caret's blink is half a second).
 DAMAGE_QUIET_FRAMES :: 12

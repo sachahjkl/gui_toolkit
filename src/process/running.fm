@@ -1,4 +1,4 @@
-#module tk_process
+#module process
 
 // The processes that run a given file (running_linux.odin, running_windows.odin; elsewhere none): what a program's
 // installer ends before it replaces that file. A process is found by the full path of its executable, never by its name:

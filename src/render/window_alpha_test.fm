@@ -1,6 +1,6 @@
 #module render
 
-#import "formula:testing"
+#import "std:testing"
 #import "vendor:directx/dxgi"
 
 // The alpha mode a window's frames are presented with, as data: no swap chain, no window.

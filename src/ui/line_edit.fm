@@ -1,17 +1,17 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
-mem :: #import "formula:memory"
-#import "formula:strings"
-#import "formula:utf8"
+fmt :: #import "std:format"
+#import "std:math"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../draw"
 #import "../font"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Single-line text field state. The caller owns it (like any other value); the widget edits it in place.
 Line_Edit :: struct {

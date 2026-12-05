@@ -1,8 +1,8 @@
 #module render
 
-mem :: #import "formula:memory"
-#import "formula:testing"
-fmt :: #import "formula:format"
+mem :: #import "std:memory"
+#import "std:testing"
+fmt :: #import "std:format"
 
 // surface_use moves a window as a block: all of it, and nothing else. As bytes, so that a field added to Window_Target is
 // covered without this test being told of it. Neither has a device: nothing here is called on these pointers.

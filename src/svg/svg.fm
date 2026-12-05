@@ -8,17 +8,17 @@
 //	doc, ok := svg.parse(text)
 //	defer svg.destroy(&doc)
 //	svg.draw_doc(dc, &doc, at, scale, {regular = ui_font, bold = ui_bold})
-#module tk_svg
+#module svg
 
-#import "formula:math"
-mem :: #import "formula:memory"
-virtual :: #import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:math"
+mem :: #import "std:memory"
+virtual :: #import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
 ascii :: #import "../ascii"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 Vec2 :: [2]f32
 Color :: [4]f32   // straight RGBA, 0..1

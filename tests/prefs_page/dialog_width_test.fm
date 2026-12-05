@@ -5,16 +5,16 @@
 // content's width; every box of the page stands within the body, the bullets wrap at its width. Every page of the common
 // set, What's new among them, in a dialog 1000 and 700 px wide.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private)
 Dialog_App :: struct {

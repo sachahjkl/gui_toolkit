@@ -1,13 +1,13 @@
-#module tk_i18n
+#module i18n
 
 // Numbers as the language in use writes them: its decimal mark ("7,8" in French, "7.8" in English) and its percent
 // ("34 %" with a no-break space in French, "34%" in English). Every number a person reads goes through these, as every text
 // goes through tr: the toolkit's settings, diagnostics, sizes and percents, and a program's own (docs/i18n.md).
 
-fmt :: #import "formula:format"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:os"
 
 // The decimal mark and whether a percent's sign has a space before it, for a language's primary subtag.
 @(private)

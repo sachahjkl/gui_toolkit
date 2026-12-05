@@ -1,4 +1,4 @@
-#module tk_flowgraph
+#module flowgraph
 
 // A run of a graph: pure, on one thread (the interface's), tested without a window. The program starts it (run_init),
 // takes the nodes that are ready (run_next), does each one's work where its kind says (a job of a worker, the interface,
@@ -22,11 +22,11 @@
 // value's payload is counted (value_hold, value_release): the last release frees it with the program's procedure. A
 // transient kind's value (Kind_Def.transient) is let go as soon as every node that reads it is decided.
 
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Node_State :: enum u8 { Waiting, Running, Done, Failed, Skipped, Cancelled }
 

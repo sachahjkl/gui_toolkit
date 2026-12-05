@@ -1,10 +1,10 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
-#import "formula:strings"
-win :: #import "formula:windows"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
+#import "std:memory"
+#import "std:os"
 
 System_Folder :: enum u8 {
 	System,    // C:\Windows\System32 (cmd.exe, wevtutil.exe...)

@@ -3,12 +3,12 @@
 // The wheel goes to the box that scrolls its way: over a wide table that scrolls only sideways, inside a page that scrolls up
 // and down, a vertical wheel scrolls the page and Shift+wheel (or a sideways one) the table.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") PAGE :: [2]int{400, 300}
 @(private = "file") WIDE :: 1200      // the table's content, wider than the page

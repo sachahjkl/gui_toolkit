@@ -3,14 +3,14 @@
 //   odin test tests/diff -collection:trame=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
 #module diff_test
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
 diff :: #import "trame:diff"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // The lines of `patch` as "<sign><text>|" each.
 @(private = "file")

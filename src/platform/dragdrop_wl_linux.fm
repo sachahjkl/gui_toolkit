@@ -10,12 +10,12 @@
 // then the app reads drop_data(window).
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:strings"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") WL_DND_ACTIONS_SINCE :: 3   // the version of the data device that has actions
 @(private = "file") WL_DND_POLL_MS :: 100       // between two checks of the limit of a drag

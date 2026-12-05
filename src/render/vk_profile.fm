@@ -1,7 +1,7 @@
 #module render
 
 vk :: #import "vendor:vulkan"
-#import "formula:collections"
+#import "std:collections"
 
 // Vulkan backend: GPU time of frame_submit (gpu_ms) and of each of its steps (set_gpu_profile).
 // A timestamp query pool of GPU_QUERY_FRAMES slots: a timed submit resets its slot and writes the submit's start, one timestamp

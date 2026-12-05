@@ -7,9 +7,9 @@
 // that tools/unicode_case_allowed.txt does not list.
 
 #import "base:intrinsics"
-#import "formula:simd"
-#import "formula:memory"
-#import "formula:os"
+#import "std:simd"
+#import "std:memory"
+#import "std:os"
 
 lower_byte :: #force_inline proc "contextless" (c: u8) -> u8 { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c }
 upper_byte :: #force_inline proc "contextless" (c: u8) -> u8 { return c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c }

@@ -3,10 +3,10 @@
 //   odin test tests/frame_gate -collection:trame=src -vet
 #module frame_gate_test
 
-#import "formula:testing"
-thread :: #import "formula:threads"
+#import "std:testing"
+thread :: #import "std:threads"
 #import "trame:platform"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 // The admission table, every stage against both kinds.
 @(test)

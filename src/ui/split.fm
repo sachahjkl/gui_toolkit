@@ -7,7 +7,7 @@
 //   * accordion: a header with a chevron that folds and unfolds the content under it; the content's height is animated
 //     (no frame at rest); Enter / Space on the focused header toggle it. The open state is the app's.
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
 #import "../draw"
 #import "../platform"

@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // A site in a real browser, Chrome or Edge with no window, on the pages its project makes of it (in a folder of its own, removed
 // after). The image viewer (gallery.js of the site), on the home page and the classic screenshots: a click on a capture opens it,
@@ -11,23 +11,23 @@
 // (Check_Options.extra). Nothing is published: the folder is served on 127.0.0.1 for the time
 // of the check. Nothing waits for a delay to run out: what a step leads to is awaited, under a limit.
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:net"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:os"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 cdp :: #import "../cdp"
 tk_json :: #import "../json"
 tk_process :: #import "../process"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 fm_target :: #import "base:target"
-#import "formula:socket"
+#import "std:net/socket"
 
 CHECK_CLASSIC      :: CLASSIC + "/"
 CHECK_MADE_TEMP     :: "tk_site_check_pages_*"

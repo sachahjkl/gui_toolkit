@@ -12,12 +12,12 @@
 // -root:dir works on another checkout. Exit code 0 when all is well, 1 otherwise. tests/changelog calls `options` and the package.
 #module changelog_tool
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
 toolbox :: #import "trame:toolbox"
 changelog :: #import "trame:changelog"
-#import "formula:collections"
+#import "std:collections"
 
 LINK :: "https://github.com/sachahjkl/gui_toolkit/releases/tag/v%s"
 VERSION_FILE :: "src/ui/version.fm"

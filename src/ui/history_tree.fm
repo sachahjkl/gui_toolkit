@@ -3,11 +3,11 @@
 // or any domain tree (such as browser tab session history). Zero package globals.
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
 #import "../draw"
 #import "../font"
 lucide :: #import "../lucide"

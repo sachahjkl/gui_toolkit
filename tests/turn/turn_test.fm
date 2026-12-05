@@ -2,10 +2,10 @@
 //   odin test tests/turn -collection:trame=src -vet
 #module turn_test
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 turn :: #import "trame:turn"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 quarters_are_exact :: proc(t: ^testing.T) {

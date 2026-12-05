@@ -1,6 +1,6 @@
-#module tk_prefs_page
+#module prefs_page
 
-#import "formula:testing"
+#import "std:testing"
 testkit :: #import "../testkit"
 
 // A group whose text has no uppercase letter (CHANGELOG.md has several: "- gui_toolkit 0.83.0.") must be freed once.

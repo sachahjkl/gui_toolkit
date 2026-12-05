@@ -1,0 +1,259 @@
+#module trame
+
+// skills [<out>] [-check] [-zip:<file>]: the agent skills of skills/ (src/md/infrastructure/skills.md), each a SKILL.md
+// and the references it names, copied from the repository when the command runs so that they cannot drift.
+//   <out>          an HTTP catalog of opencode: <out>/index.json and <out>/<skill>/<file> (site_build writes it to skills/)
+//   -zip:<file>    the same skills as a zip, <skill>/ at its root (tk demos writes trame-skills.zip for the release)
+//   -check         reads and checks them, writes nothing (ci)
+// The checks: each skill of SKILLS has its folder and each folder its skill; the frontmatter has a name (the folder's)
+// and a description that a YAML reader takes as written; each `references/<file>` the text names has a source.
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+archive :: #import "../../src/archive"
+toolbox :: #import "../../src/toolbox"
+#import "std:collections"
+#import "std:memory"
+
+SKILLS_DIR :: "skills"
+// The toolkit's version, the catalog's version of every skill: opencode downloads a skill again when it changes.
+SKILLS_VERSION_SOURCE :: "src/ui/version.fm"
+SKILLS_ZIP_NAME :: "trame-skills.zip"
+// Claude Code and opencode both cut a longer description.
+SKILLS_DESCRIPTION_MAX :: 1024
+
+Skill_Def :: struct {
+	name: string,
+}
+
+// The skills, in the catalog's order. A folder of skills/ that is not here is an error: a skill is published on purpose.
+SKILLS :: [1]Skill_Def{
+	{name = "trame"},
+}
+
+// A file of a skill: its path in the skill's folder ('/' between its parts) and its bytes.
+Skill_File :: struct {
+	path: string,
+	data: []byte,
+}
+
+Skill :: struct {
+	name:  string,
+	files: []Skill_File,   // SKILL.md first, then its references in the order the text names them
+}
+
+run_skills :: proc(args: []string) -> string {
+	root := toolkit_root()
+	out := len(toolbox.plain_args(args)) > 0 ? toolbox.plain_args(args)[0] : ""
+	zip := toolbox.flag_value(args, "zip")
+	check := toolbox.has_flag(args, "check")
+	if out == "" && zip == "" && !check { return "give a folder for the catalog, -zip:<file> or -check" }
+	skills, version, why := skills_read(root, join({root, SKILLS_DIR}))
+	if why != "" { return why }
+	if out != "" {
+		if why = skills_write_catalog(skills, version, out); why != "" { return why }
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "the skills' catalog, version %s: %s\n", fmt.value(version), fmt.value(out)))
+	}
+	if zip != "" {
+		if why = skills_write_zip(skills, zip); why != "" { return why }
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "packed %s\n", fmt.value(zip)))
+	}
+	if check { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "skills ok: %d skills, version %s\n", fmt.value(len(skills)), fmt.value(version))) }
+	return ""
+}
+
+// The skills of `skills_dir` (the folders of SKILLS) with their references from the repository at `root`, checked; the
+// version of the catalog. `skills_dir` is apart from `root` so that a test checks a copy it broke.
+skills_read :: proc(root, skills_dir: string) -> (skills: []Skill, version: string, why: string) {
+	version, why = toolkit_version(root)
+	if why != "" { return }
+
+	defs := SKILLS
+	entries, err := os.read_directory_entries_err(context.temp_allocator, skills_dir)
+	if err != .None { return nil, "", fmt.printf_alloc(context.temp_allocator, "%s cannot be read: %v", fmt.value(skills_dir), fmt.value(int(err))) }
+	for e in entries {
+		if e.type != .Directory { continue }
+		known := false
+		for d in defs { known ||= d.name == e.name }
+		if !known { return nil, "", fmt.printf_alloc(context.temp_allocator, "%s/%s is not a skill of SKILLS (tools/trame/skills.fm)", fmt.value(skills_dir), fmt.value(e.name)) }
+	}
+
+	out := collections.array_alloc_make(context.temp_allocator, Skill, 0)
+	for d in defs {
+		s: Skill
+		if s, why = skill_read(root, skills_dir, d); why != "" { return nil, "", why }
+		collections.array_alloc_append(&out, s)
+	}
+	return collections.array_alloc_slice(&out), version, ""
+}
+
+@(private = "file")
+skill_read :: proc(root, skills_dir: string, d: Skill_Def) -> (s: Skill, why: string) {
+	path := join({skills_dir, d.name, "SKILL.md"})
+	text, ok := read_text(path)
+	if !ok { return {}, fmt.printf_alloc(context.temp_allocator, "%s cannot be read", fmt.value(path)) }
+	if why = skill_frontmatter_check(text, d.name); why != "" { return {}, fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(path), fmt.value(why)) }
+
+	files := collections.array_alloc_make(context.temp_allocator, Skill_File, 0)
+	collections.array_alloc_append(&files, Skill_File{path = "SKILL.md", data = transmute([]byte)text})
+	for name in skill_references(text) {
+		source := skill_source(root, name)
+		if source == "" { return {}, fmt.printf_alloc(context.temp_allocator, "%s: references/%s has no source (docs/%s)", fmt.value(path), fmt.value(name), fmt.value(name)) }
+		data, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, join({root, source}))
+		if rerr != .None { return {}, fmt.printf_alloc(context.temp_allocator, "%s: references/%s: %s cannot be read: %v", fmt.value(path), fmt.value(name), fmt.value(source), fmt.value(int(rerr))) }
+		collections.array_alloc_append(&files, Skill_File{path = fmt.printf_alloc(context.temp_allocator, "references/%s", fmt.value(name)), data = data})
+	}
+	return {name = d.name, files = collections.array_alloc_slice(&files)}, ""
+}
+
+// The frontmatter between the first two lines "---": a `name` that is the folder's, and a `description`. Both are
+// read as one line each, as written: a value that YAML would read otherwise (": " starts a mapping, " #" a comment, a
+// quote a quoted scalar) is refused, since opencode and Claude Code read it as YAML.
+skill_frontmatter_check :: proc(text, folder: string) -> string {
+	body, _ := strings.replace_all(context.temp_allocator, text, "\r\n", "\n")
+	if !strings.has_prefix(body, "---\n") { return "no frontmatter (a first line ---)" }
+	end := strings.index_string(body[4:], "\n---")
+	if end < 0 { return "the frontmatter has no end (a line ---)" }
+	name, description: string
+	for line in strings.split_lines_alloc(context.temp_allocator, body[4:4 + end]) {
+		switch {
+		case strings.has_prefix(line, "name:"):        name = strings.trim_space(line[len("name:"):])
+		case strings.has_prefix(line, "description:"): description = strings.trim_space(line[len("description:"):])
+		}
+	}
+	if name == "" { return "the frontmatter has no name" }
+	if name != folder { return fmt.printf_alloc(context.temp_allocator, "its name %q is not its folder's, %q (the id opencode and Claude Code give it)", fmt.value(name), fmt.value(folder)) }
+	if description == "" { return "the frontmatter has no description" }
+	if len(description) > SKILLS_DESCRIPTION_MAX { return fmt.printf_alloc(context.temp_allocator, "its description has %d bytes, more than %d", fmt.value(len(description)), fmt.value(SKILLS_DESCRIPTION_MAX)) }
+	if strings.contains(description, ": ") || strings.contains(description, " #") || strings.index_byte("\"'&*!|>%@`[{", description[0]) >= 0 {
+		return "its description is not a plain YAML value (no \": \", no \" #\", no quote or sign first)"
+	}
+	return ""
+}
+
+// The files the text names as `references/<file>`, each once, in the order it names them. A name is a file of the
+// folder references/ itself: no '/' and no "..", so a catalog's paths stay inside the skill.
+skill_references :: proc(text: string) -> []string {
+	PREFIX :: "references/"
+	path_byte :: proc(c: byte) -> bool { return c == '_' || c == '-' || c == '.' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+	out := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for i := 0; i < len(text); {
+		at := strings.index_string(text[i:], PREFIX)
+		if at < 0 { break }
+		start := i + at + len(PREFIX)
+		i = start
+		if start - len(PREFIX) > 0 && (path_byte(text[start - len(PREFIX) - 1]) || text[start - len(PREFIX) - 1] == '/') { continue }   // (x/references/: another folder's)
+		j := start
+		for j < len(text) && path_byte(text[j]) { j += 1 }
+		for j > start && (text[j - 1] == '.' || text[j - 1] == '-') { j -= 1 }   // (the end of a sentence)
+		name := text[start:j]
+		if name == "" || name == "." || name == ".." || slice.contains(collections.array_alloc_slice(&out), name) { continue }
+		collections.array_alloc_append(&out, name)
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+// The source of a reference, from the root: docs/<name> when it is a page there; "" for none.
+skill_source :: proc(root, name: string) -> string {
+	if strings.has_suffix(name, ".md") && os.path_exists(join({root, "docs", name})) { return fmt.printf_alloc(context.temp_allocator, "docs/%s", fmt.value(name)) }
+	return ""
+}
+
+// The catalog's index.json: each skill, the version, its files.
+@(private = "file")
+Catalog_Entry :: struct {
+	name:    string,
+	version: string,
+	files:   []string,
+}
+
+@(private = "file")
+Catalog :: struct {
+	skills: []Catalog_Entry,
+}
+
+// <out>/index.json and <out>/<skill>/<file>, as opencode's HTTP catalog reads them (https://opencode.ai/docs/skills/).
+skills_write_catalog :: proc(skills: []Skill, version, out: string) -> string {
+	entries := memory.allocator_make_slice(context.temp_allocator, Catalog_Entry, len(skills))
+	for s, i in skills {
+		paths := memory.allocator_make_slice(context.temp_allocator, string, len(s.files))
+		for f, k in s.files {
+			paths[k] = f.path
+			path := join({out, s.name, f.path})
+			if why := skills_write_file(path, f.data); why != "" { return why }
+		}
+		entries[i] = {name = s.name, version = version, files = paths}
+	}
+	index, merr := (proc(_val: Catalog, _a: Allocator) -> ([]u8, json.Parse_Error) { _b := strings.allocator_builder_make(_a); _q :: proc(_bb: ^strings.Allocator_Builder, _aa: Allocator, _s: string) { strings.allocator_builder_append_byte(_bb, '"'); for _i := 0; _i < len(_s); _i += 1 { _c := _s[_i]; switch _c { case '"': strings.allocator_builder_append_string(_bb, "\\\""); case '\\': strings.allocator_builder_append_string(_bb, "\\\\"); case '\n': strings.allocator_builder_append_string(_bb, "\\n"); case '\r': strings.allocator_builder_append_string(_bb, "\\r"); case '\t': strings.allocator_builder_append_string(_bb, "\\t"); case: if _c < 0x20 { strings.allocator_builder_append_string(_bb, fmt.printf_alloc(_aa, "\\u%04x", fmt.value(int(_c)))) } else { strings.allocator_builder_append_byte(_bb, _c) } } }; strings.allocator_builder_append_byte(_bb, '"') }; strings.allocator_builder_append_byte(&_b, '{'); _q(&_b, _a, "skills"); strings.allocator_builder_append_byte(&_b, ':'); strings.allocator_builder_append_byte(&_b, '['); for _e1, _i1 in _val.skills { if _i1 > 0 do strings.allocator_builder_append_byte(&_b, ','); strings.allocator_builder_append_byte(&_b, '{'); _q(&_b, _a, "name"); strings.allocator_builder_append_byte(&_b, ':'); _q(&_b, _a, _e1.name); strings.allocator_builder_append_byte(&_b, ','); _q(&_b, _a, "version"); strings.allocator_builder_append_byte(&_b, ':'); _q(&_b, _a, _e1.version); strings.allocator_builder_append_byte(&_b, ','); _q(&_b, _a, "files"); strings.allocator_builder_append_byte(&_b, ':'); strings.allocator_builder_append_byte(&_b, '['); for _e3, _i3 in _e1.files { if _i3 > 0 do strings.allocator_builder_append_byte(&_b, ','); _q(&_b, _a, _e3) }; strings.allocator_builder_append_byte(&_b, ']'); strings.allocator_builder_append_byte(&_b, '}') }; strings.allocator_builder_append_byte(&_b, ']'); strings.allocator_builder_append_byte(&_b, '}'); return transmute([]u8)strings.allocator_builder_to_string(&_b), json.Parse_Error{} })(Catalog{skills = entries}, context.temp_allocator)
+	if merr.kind != .None { return fmt.printf_alloc(context.temp_allocator, "the catalog's index cannot be written: %v", fmt.value(int(merr.kind))) }
+	return skills_write_file(join({out, "index.json"}), index)
+}
+
+@(private = "file")
+skills_write_file :: proc(path: string, data: []byte) -> string {
+	if dir := path_dir_of(path); dir != "" {
+		if err := os.make_directory_all_err(dir); err != .None && err != .Exist { return fmt.printf_alloc(context.temp_allocator, "cannot make %s: %v", fmt.value(dir), fmt.value(int(err))) }
+	}
+	if err := os.write_entire_file(path, data); !err { return fmt.printf_alloc(context.temp_allocator, "cannot write %s: %v", fmt.value(path), fmt.value(err)) }
+	return ""
+}
+
+@(private = "file")
+path_dir_of :: proc(path: string) -> string {
+	i := max(strings.last_index_byte(path, '/'), strings.last_index_byte(path, '\\'))
+	return i > 0 ? path[:i] : ""
+}
+
+// A zip with <skill>/<file> at its root: unpacked into ~/.config/opencode/skills or ~/.claude/skills, each folder is a
+// skill. No index.json: a folder of skills has none.
+skills_write_zip :: proc(skills: []Skill, zip: string) -> string {
+	if dir := path_dir_of(zip); dir != "" { _ = os.make_directory_all_err(dir) }   // (a folder that cannot be made fails zip_begin)
+	w: archive.Zip_Writer
+	archive.zip_begin(&w, zip)
+	for s in skills {
+		for f in s.files { archive.zip_add(&w, fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(s.name), fmt.value(f.path)), f.data) }
+	}
+	if err := archive.zip_end(&w); err != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written: %v", fmt.value(zip), fmt.value((proc "contextless" (_v: archive.Error) -> string { #partial switch _v { case .None: return "None"; case .Unreadable: return "Unreadable"; case .Not_An_Archive: return "Not_An_Archive"; case .Bad_Data: return "Bad_Data"; case .Unsupported: return "Unsupported"; case .Not_Found: return "Not_Found"; case .Too_Large: return "Too_Large"; case .Unsafe_Name: return "Unsafe_Name"; }; return "" })(err))) }
+	return ""
+}
+
+// The writes of tk demos and site_build: the skills of the checkout at `root`, read and checked, then written.
+skills_catalog :: proc(root, out: string) -> string {
+	skills, version, why := skills_read(root, join({root, SKILLS_DIR}))
+	if why != "" { return why }
+	return skills_write_catalog(skills, version, out)
+}
+
+skills_zip :: proc(root, zip: string) -> string {
+	skills, _, why := skills_read(root, join({root, SKILLS_DIR}))
+	if why != "" { return why }
+	return skills_write_zip(skills, zip)
+}
+
+// The toolkit's version, the value of `VERSION :: "x.y.z"` in src/ui/version.odin.
+toolkit_version :: proc(root: string) -> (version: string, why: string) {
+	path := join({root, SKILLS_VERSION_SOURCE})
+	text, ok := read_text(path)
+	if !ok { return "", fmt.printf_alloc(context.temp_allocator, "%s cannot be read", fmt.value(path)) }
+	value := constant_value(text, "VERSION")
+	if len(value) < 3 || value[0] != '"' || value[len(value) - 1] != '"' { return "", fmt.printf_alloc(context.temp_allocator, "%s has no VERSION :: \"x.y.z\"", fmt.value(path)) }
+	return value[1:len(value) - 1], ""
+}
+
+// The text after `NAME ::` on the line that declares it, up to a comment ("" when no line does).
+@(private = "file")
+constant_value :: proc(text, name: string) -> string {
+	for line in strings.split_lines_alloc(context.temp_allocator, text) {
+		rest := strings.trim_left_space(line)
+		if !strings.has_prefix(rest, name) { continue }
+		rest = strings.trim_left_space(rest[len(name):])
+		if !strings.has_prefix(rest, "::") { continue }
+		rest = rest[2:]
+		if c := strings.index_string(rest, "//"); c >= 0 { rest = rest[:c] }
+		return strings.trim_space(rest)
+	}
+	return ""
+}

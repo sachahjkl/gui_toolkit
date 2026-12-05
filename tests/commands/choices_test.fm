@@ -2,18 +2,18 @@
 // interface's thread.
 #module commands_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:font"
 #import "trame:fsx"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:threads"
+#import "std:collections"
+#import "std:memory"
+#import "std:threads"
 
 @(private = "file") DAY_MS :: 86_400_000
 @(private = "file") T0 :: i64(1_800_000_000_000)

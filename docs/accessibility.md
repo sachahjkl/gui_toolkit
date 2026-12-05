@@ -10,8 +10,8 @@ roles, names, states, bounds, Invoke and Focus), but it does not register with t
 The adapter is Rust (AccessKit), linked statically:
 
 ```
-odin run tools/tk -- build_native -features:a11y        # -> build/native/gt_native.lib (pinned crates, --locked)
-odin build examples/fidget -collection:trame=src -define:A11Y_ACCESSKIT=true ...
+./build/trame build_native -features:a11y        # -> build/native/trame_native.lib (pinned crates, --locked)
+formula build --emit-obj --collection trame=src --collection vendor=vendor --define A11Y_ACCESSKIT=true examples/fidget -o build/fidget.o
 ```
 
 A program that has a Rust static library of its own builds `native/a11y` into it (a dependency: its `gt_a11y_*`
@@ -88,7 +88,7 @@ What the widgets say:
 
 ## The app's own boxes
 
-```odin
+```formula
 ui.a11y({role = .Button, name = tr("Back"), shortcut = "Alt+Left"})   // the next box built
 if ui.button("back", icon = ICON_BACK).clicked { ... }
 

@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 cli :: #import "../cli"
 
@@ -9,10 +9,10 @@ cli :: #import "../cli"
 //                                 the pages made of the site in a real browser, served on this machine (check)
 //   site card                     draws the sharing card in a local Chromium (draw_card), once, by hand
 
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 toolbox :: #import "../toolbox"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // What a project's site is.
 Project_Site :: struct {

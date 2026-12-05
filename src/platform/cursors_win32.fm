@@ -1,11 +1,11 @@
 #+build windows
 #module platform
 
-#import "formula:math"
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Cursors on Windows. A Cursor is the system's own when Windows has it (cursor_system_id: the user's scheme and size,
 // shared handles loaded once, never destroyed), else drawn by the toolkit (cursor_shapes.odin) at the size the

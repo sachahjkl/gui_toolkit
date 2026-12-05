@@ -1,4 +1,4 @@
-#module tk_site
+#module site
 
 // The bar's links and the footer of a program's home page, the same on every site: the page holds two marks and
 // build_changelog puts there what the site's Meta says, so a program declares data, not HTML. Every page made from the
@@ -12,8 +12,8 @@
 //
 // The shop's own pages (licence_pages) list the same pages in their footer (SHOP_LINKS).
 
-#import "formula:strings"
-#import "formula:os"
+#import "std:strings"
+#import "std:os"
 
 NAV_MARK    :: "<!-- site-nav -->"
 FOOTER_MARK :: "<!-- site-footer -->"

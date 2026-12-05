@@ -1,12 +1,12 @@
-#module tk_toolbox
+#module toolbox
 
 // `licence worker`: the licence Worker's file of a product (licence-worker/products/<program>.jsonc), made from the
 // program's licence.Product, so that the program and its shop cannot disagree on what a licence is. The shop's own
 // values (its site, its mail, its price ids) come from the flags; what is not known yet is written empty, with SET.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
 #import "../ascii"
 licence :: #import "../licence"
 

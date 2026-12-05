@@ -1,7 +1,7 @@
 #+build !windows
-#module tk_toolbox
+#module toolbox
 
-#import "formula:os"
+#import "std:os"
 
 // A program of the system (curl, unzip): the one on the PATH.
 system_program :: proc(name: string) -> string { return name }

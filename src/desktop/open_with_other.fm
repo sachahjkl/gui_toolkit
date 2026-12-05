@@ -1,11 +1,11 @@
 #+build !windows
 #+build !linux
-#module tk_desktop
+#module desktop
 
 // "Open with" where the toolkit does not read the system's associations: no handler, nothing opened.
 
 #import "base:runtime"
-#import "formula:memory"
+#import "std:memory"
 
 @(private)
 type_name_native :: proc(name: string, allocator: Allocator) -> string { return "" }

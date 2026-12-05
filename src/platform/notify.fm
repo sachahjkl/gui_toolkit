@@ -12,16 +12,16 @@
 //
 // The pure parts (the D-Bus arguments, the toast's XML, the escaping, the image) are here, tested on every system.
 
-fmt :: #import "formula:format"
-#import "formula:hash"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:hash"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../dbus"
 #import "../png"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A notification of the window, given by notify. 0 is none.
 Notification_Id :: distinct u32

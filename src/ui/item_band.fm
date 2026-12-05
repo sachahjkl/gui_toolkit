@@ -13,10 +13,10 @@
 // touches and those it touched on the previous frame. It leaves unselectable rows (Item_Rows.selectable) unchanged and
 // notifies `changed` once per row that enters or leaves the selection.
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 #import "../platform"
-#import "formula:collections"
+#import "std:collections"
 
 // How the items are laid out in the content of the box the band is drawn over.
 Item_Band_Kind :: enum u8 {

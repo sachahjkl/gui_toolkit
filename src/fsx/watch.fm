@@ -11,11 +11,11 @@
 // thread ended. watch_open may run on the waiting thread itself: what it asks of the system is then off the caller's.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A change is told once no other came for this long...
 WATCH_QUIET_MS :: 120

@@ -23,13 +23,13 @@
 // others, known at run time, and live as long as the session's proxies do. No global state.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:posix"
-time :: #import "formula:temporal"
+#import "std:strings"
+#import "std:sys/posix"
+time :: #import "std:temporal"
 #import "wm"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private) Wl_Proxy :: distinct rawptr
 @(private) Wl_Display :: distinct rawptr

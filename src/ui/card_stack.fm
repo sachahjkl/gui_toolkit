@@ -14,11 +14,11 @@
 // `st.at` is the card shown; a key moves it before the card is built, so the frame shows the new one; a button under the
 // card moves it for the next frame. A card shown anew is shown from its top.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 lucide :: #import "../lucide"
 i18n :: #import "../i18n"
-#import "formula:os"
+#import "std:os"
 
 Card_Stack :: struct {
 	at:    int,        // the card shown (the program may set it: a card chosen elsewhere)

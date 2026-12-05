@@ -4,16 +4,16 @@
 // BMP and GIF pixel for pixel, WebP (built in: tools/run_tests passes -define:IMAGE_WEBP=true); what is no picture, or a picture cut short, is refused.
 // (trame:gif's own tests check its decoder on files made by hand: interlace, transparency, damage.)
 
-#import "formula:testing"
-core_image :: #import "formula:image"
-bmp :: #import "formula:image"
+#import "std:testing"
+core_image :: #import "std:media/image"
+bmp :: #import "std:media/image"
 gif :: #import "trame:gif"
 image :: #import "trame:image"
 png :: #import "trame:png"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 decode_sample :: proc() -> image.Image {

@@ -1,5 +1,5 @@
 #+build linux
-#module tk_process
+#module process
 
 // Another process, named by its pid and its start time (a pid is given again once its process ends: the pair names one
 // process). Before it acts, each procedure pins the process twice: a pidfd (pidfd_open: what the signal goes through)
@@ -8,11 +8,11 @@
 // folder and must be the same. A priority and an affinity are each thread's: the threads are listed through the same
 // folder, and the pidfd says afterwards whether the process still runs.
 
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:linux"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sys/linux"
 
-// The pidfd's own signal call (core:sys/linux has no wrapper for it).
+// The pidfd's own signal call (std:sys/linux has no wrapper for it).
 @(private = "file") SYS_PIDFD_SEND_SIGNAL :: uintptr(424)
 // /proc/<pid>/stat and the names of /proc/<pid>/task: one read is enough.
 @(private = "file") STAT_BYTES :: 1024

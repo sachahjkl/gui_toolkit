@@ -1,9 +1,9 @@
 #+build linux
 #module platform
 
-#import "formula:posix"
-#import "formula:collections"
-#import "formula:os"
+#import "std:sys/posix"
+#import "std:collections"
+#import "std:os"
 
 // The X extensions the X11 backend asks of the server, by dlopen as the rest (each its own library, each optional):
 // XFIXES tells when any program takes the clipboard (and cuts a window out of the pointer's way, for a drag image); RandR

@@ -9,15 +9,15 @@
 //   texts:  faint, weak, text, bright
 //   hues:   accent, blue, purple, green, yellow, red, cyan, rose
 
-#import "formula:math"
-mem :: #import "formula:memory"
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:math"
+mem :: #import "std:memory"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
 #import "../draw"
 #import "../platform"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 Theme_Colors :: struct {
 	steps: [6]u32,   // 0xRRGGBBAA, sRGB

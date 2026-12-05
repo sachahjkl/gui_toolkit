@@ -1,11 +1,11 @@
 // A test process reaches neither the person's desktop nor their session bus (base.isolated_env, applied before main):
 // whatever its environment named when it started, a window does not open and the session bus does not answer, unless the
-// test runs on a server or a bus of its own (GT_TEST_DISPLAY, GT_TEST_BUS). Linux.
+// test runs on a server or a bus of its own (TRAME_TEST_DISPLAY, GT_TEST_BUS). Linux.
 //   DISPLAY=:91 odin run tools/run_tests -- isolation     (:91 standing for the person's server: no window opens on it)
 #module isolation_test
 
-#import "formula:os"
-#import "formula:testing"
+#import "std:os"
+#import "std:testing"
 base :: #import "trame:base"
 #import "trame:dbus"
 #import "trame:platform"

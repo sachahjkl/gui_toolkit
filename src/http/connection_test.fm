@@ -1,18 +1,18 @@
-#module tk_http
+#module http
 
 // Requests reuse their connections (src/md/features/http-connections.md): a server that keeps its connections open counts
 // the sockets it accepts.
 
-fmt :: #import "formula:format"
-#import "formula:net"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:socket"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:net/socket"
 
 // A server of this process on a port of the loopback that keeps each connection open: every request (a GET) is answered
 // "ok" on the connection it came on, until the client closes it. `accepted` counts the connections.

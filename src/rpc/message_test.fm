@@ -1,9 +1,9 @@
-#module tk_rpc
+#module rpc
 
-#import "formula:json"
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:os"
+#import "std:encoding/json"
+#import "std:strings"
+#import "std:testing"
+#import "std:os"
 
 @(private = "file")
 parsed :: proc(text: string) -> Parsed {

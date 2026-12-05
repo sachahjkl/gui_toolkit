@@ -3,7 +3,7 @@
 A program shows one version (dark or light) of one theme, with one finish. The theme gives the colours, the finish how
 surfaces are painted. `ui.theme_show` applies the three and follows the system when it goes light or dark.
 
-```odin
+```formula
 choice := ui.Theme_Choice{name = "Nord", mode = .System, finish = .Machined, glow = 1}
 if ui.theme_show(&app.theme, ui.THEMES[:], choice, &app.shown, render.blend_space(&app.r)) {
 	platform.set_dark_title(app.win, !app.shown.light)   // the system's title bar, as the version shown

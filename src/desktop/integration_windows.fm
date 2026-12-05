@@ -1,5 +1,5 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // Windows: an install for the person is in their profile (their Start menu folder, HKEY_CURRENT_USER), and needs no
 // administrator.
@@ -44,13 +44,13 @@
 // or run the executable. Removal deletes what has a mark and nothing else.
 
 #import "base:runtime"
-#import "formula:os"
-#import "formula:strings"
-win :: #import "formula:windows"
+#import "std:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
 #import "../process"
 ascii :: #import "../ascii"
 base :: #import "../base"
-#import "formula:memory"
+#import "std:memory"
 
 @(private = "file")
 WINDOWS_BACKEND := Backend{

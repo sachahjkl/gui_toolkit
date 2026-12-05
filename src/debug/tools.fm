@@ -3,12 +3,12 @@
 // The panels for the tools (the devtools' Toolkit.debugPanels, debugSet, debugPress): the same procedures in the List
 // and Apply passes, on the interface thread before the frame's build. The paths are the window's.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Writes the panels of `s`'s window and what they hold, as JSON: `{"panels":[{"name":"Soldier","items":[{"path":
 // "Soldier/Transform/position","kind":"vector","value":[0,1.5,0], ...}, ...]}]}`. Kinds: number, vector, bool, choice,

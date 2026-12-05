@@ -1,10 +1,10 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A lazy column: a long run of items of any height (messages, cards, paragraphs) inside a scroll box, where only those near
 // the view are built; the others stand as a space of the height they had when last built (one space for a run of them),

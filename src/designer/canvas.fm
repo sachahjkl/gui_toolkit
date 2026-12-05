@@ -1,9 +1,9 @@
 // Direct-manipulation canvas overlay (selection outlines, resize/radius/padding handles, and live dimension rulers).
 #module designer
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
 #import "../draw"
 #import "../font"
 #import "../platform"

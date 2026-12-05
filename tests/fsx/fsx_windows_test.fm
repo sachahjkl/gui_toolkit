@@ -1,13 +1,13 @@
 #+build windows
 #module fsx_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-win :: #import "formula:windows"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+win :: #import "std:sys/windows"
+#import "std:testing"
 #import "trame:fsx"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // Windows marks a file hidden by its attribute, read with the folder: a hidden file is, a system file alone is not (as
 // Explorer shows it), and a name that starts with "." is not either (the system's rule is the attribute).

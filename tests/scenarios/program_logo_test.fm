@@ -3,12 +3,12 @@
 // The program's logo (ui.set_logo): its files decoded on a chore, then drawn by ui.logo in its box from the size that
 // covers it, and by the About modal when its About_Info gives no logo of its own; before, the box keeps its room.
 
-#import "formula:testing"
+#import "std:testing"
 paint :: #import "trame:paint"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 logo_png :: proc(side: int, c: [4]f32) -> []u8 {

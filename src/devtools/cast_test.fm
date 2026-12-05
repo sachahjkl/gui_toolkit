@@ -1,12 +1,12 @@
 #module devtools
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 #import "../render"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // A frame still with its encoder when its cast ended: what it finds is no news of the cast that took its place.
 @(test)

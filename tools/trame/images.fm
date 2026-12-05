@@ -1,0 +1,105 @@
+// Pictures: the difference of two PPM files, the logo and the icon made from it (drawn by the paint package: logo.odin).
+#module trame
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+paint :: #import "../../src/paint"
+#import "std:collections"
+#import "std:memory"
+
+PPM_TOLERANCE :: 2
+PPM_HEADER_TOKENS :: 4   // P6, width, height, the largest value
+PPM_CHANNELS :: 3
+
+// The logo is 512 px; the rounded square in it, from (56,56) and 400 wide, is what the icon shows (no transparent margin).
+LOGO_PIXELS :: 512
+LOGO_DEFAULT_OUT :: ".project/image.png"
+ICON_CROP_AT :: 56
+ICON_CROP_SIZE :: 400
+@(rodata) ICON_SIZES := [7]int{16, 24, 32, 48, 64, 128, 256}
+
+Ppm :: struct {
+	w, h: int,
+	data: []byte,   // RGB, a byte each
+}
+
+Ppm_Diff :: struct {
+	w, h: int,
+	max:  int,   // the largest difference of a channel
+	mean: f64,   // of a channel
+	over: int,   // pixels with a channel that differs by more than the tolerance
+}
+
+// A P6 PPM file: four tokens separated by white space, one byte of white space, the pixels.
+read_ppm :: proc(b: []byte) -> (p: Ppm, ok: bool) {
+	tokens: [PPM_HEADER_TOKENS]string
+	pos := 0
+	for &t in tokens {
+		for pos < len(b) && b[pos] <= ' ' { pos += 1 }
+		start := pos
+		for pos < len(b) && b[pos] > ' ' { pos += 1 }
+		if pos == start { return }
+		t = string(b[start:pos])
+	}
+	pos += 1
+	p.w = strconv.parse_int(tokens[1]) or_return
+	p.h = strconv.parse_int(tokens[2]) or_return
+	if pos > len(b) || len(b) - pos < p.w * p.h * PPM_CHANNELS { return }
+	p.data = b[pos:]
+	return p, true
+}
+
+ppm_diff :: proc(x, y: Ppm, tolerance: int) -> (d: Ppm_Diff, why: string) {
+	if x.w != y.w || x.h != y.h { return d, fmt.printf_alloc(context.temp_allocator, "sizes differ: %dx%d vs %dx%d", fmt.value(x.w), fmt.value(x.h), fmt.value(y.w), fmt.value(y.h)) }
+	d.w, d.h = x.w, x.h
+	n := x.w * x.h * PPM_CHANNELS
+	sum := 0
+	for i := 0; i < n; i += PPM_CHANNELS {
+		worst := 0
+		for c in 0 ..< PPM_CHANNELS {
+			diff := abs(int(x.data[i + c]) - int(y.data[i + c]))
+			sum += diff
+			worst = max(worst, diff)
+		}
+		d.max = max(d.max, worst)
+		if worst > tolerance { d.over += 1 }
+	}
+	d.mean = n > 0 ? f64(sum) / f64(n) : 0
+	return d, ""
+}
+
+ppm_diff_files :: proc(a, b: string, tolerance: int) -> (d: Ppm_Diff, why: string) {
+	files := [2]string{a, b}
+	ppms: [2]Ppm
+	for f, i in files {
+		data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, f)
+		if err != .None { return d, fmt.printf_alloc(context.temp_allocator, "%s cannot be read", fmt.value(f)) }
+		ok: bool
+		if ppms[i], ok = read_ppm(data); !ok { return d, fmt.printf_alloc(context.temp_allocator, "%s is not a P6 PPM file", fmt.value(f)) }
+	}
+	return ppm_diff(ppms[0], ppms[1], tolerance)
+}
+
+// A multi-size .ico (PNG-compressed, 16 to 256 px) from the 512 px logo `png`.
+make_icon :: proc(png, out: string) -> string {
+	pngs, why := icon_pngs(png, ICON_SIZES[:])
+	if why != "" { return why }
+	defer { for p in pngs { memory.allocator_free_slice(context.allocator, p) }; memory.allocator_free_slice(context.allocator, pngs) }
+	entries := memory.allocator_make_slice(context.temp_allocator, paint.Ico_Entry, len(pngs))
+	for p, i in pngs { entries[i] = {ICON_SIZES[i], p} }
+	ico := paint.ico_encode(entries)
+	defer memory.allocator_free_slice(context.allocator, ico)
+	if !os.write_entire_file(out, ico) { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(out)) }
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "wrote %s\n", fmt.value(out)))
+	return ""
+}
+
+// Draws the logo, a PNG of 512 px, into `out`.
+make_logo :: proc(out: string) -> string {
+	logo := draw_logo()
+	defer paint.canvas_destroy(&logo)
+	if !paint.write_png(logo, out) { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(out)) }
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "wrote %s\n", fmt.value(out)))
+	return ""
+}

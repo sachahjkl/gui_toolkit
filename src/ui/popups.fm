@@ -1,14 +1,14 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
-#import "formula:strings"
-#import "formula:utf8"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../font"
 #import "../platform"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Popups (menus, dropdowns, tooltips) are floating boxes appended to the ROOT, so they draw above everything built so
 // far and win hit testing. Their contents inherit the style of the call site.

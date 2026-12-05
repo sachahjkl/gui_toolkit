@@ -1,8 +1,8 @@
 #+build !windows
-#module tk_release
+#module release
 
-fmt :: #import "formula:format"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:os"
 toolbox :: #import "../toolbox"
 
 // The release's folder, its program's file and its archive: <name>-<version>-linux-x64, <name>, a tar.gz.

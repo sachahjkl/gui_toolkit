@@ -5,15 +5,15 @@
 //   odin run tools/run_tests -- drag_autoscroll
 #module drag_autoscroll_test
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") WINDOW :: ui.Vec2{400, 400}
 @(private = "file") VIEW_H :: 200   // the scroll view's height, at the window's top

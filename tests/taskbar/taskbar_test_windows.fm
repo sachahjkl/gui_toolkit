@@ -5,11 +5,11 @@
 // before that message; after it the list exists and gets the whole state; the message again (Explorer restarted) makes the
 // list again with the state kept. An offscreen window has no button and keeps its state.
 
-#import "formula:log"
-#import "formula:testing"
-win :: #import "formula:windows"
+#import "std:log"
+#import "std:testing"
+win :: #import "std:sys/windows"
 #import "trame:platform"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 the_button_gets_the_state_once_explorer_made_it :: proc(t: ^testing.T) {

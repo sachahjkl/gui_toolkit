@@ -1,14 +1,14 @@
 #module film_tool
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "trame:draw"
 #import "trame:film"
 host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // A title card, drawn by the toolkit itself in a window of its own: a deep ground with a slow glow of the accent, a small
 // word above, the title, a line under it; each comes up in turn, the title on a spring, a stroke of the accent drawn under

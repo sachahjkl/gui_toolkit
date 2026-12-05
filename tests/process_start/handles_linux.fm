@@ -1,7 +1,7 @@
 #+build linux
 #module process_start_test
 
-#import "formula:os"
+#import "std:os"
 
 // The descriptors this process has open (-1: not known).
 @(private)

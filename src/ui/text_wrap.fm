@@ -1,13 +1,13 @@
 #module ui
 
 #import "base:runtime"
-#import "formula:math"
-#import "formula:utf8"
+#import "std:math"
+#import "std:text/utf8"
 #import "../draw"
 #import "../font"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Wrapped text: a box with .Text_Wrap breaks its text into lines at its width (greedy, at spaces; a word longer than
 // the line is broken between characters; "\n" always breaks). With a .Text height it is as tall as its lines: the

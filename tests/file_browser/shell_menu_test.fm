@@ -1,11 +1,11 @@
 #module file_browser_test
 
 #import "base:runtime"
-#import "formula:testing"
+#import "std:testing"
 desktop :: #import "trame:desktop"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 // ui.Shell_Menu: fresh serial applies and renders items, submenus, and bitmap icons; stale serial is dropped; click
 // returns the chosen id; destroying Shell_Menu with a queued ui.post result drops it safely.

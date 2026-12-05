@@ -4,7 +4,7 @@
 // Writer and these helpers, then passes writer.buf[:] to call / call_async. Pure; the Writer carries its allocator.
 
 #import "base:runtime"
-#import "formula:os"
+#import "std:os"
 
 // A fresh body writer on the temp allocator (the common case: the bytes are copied into the framed message by send).
 body_writer :: proc(allocator: Allocator = context.temp_allocator) -> Writer { return writer_make(allocator) }

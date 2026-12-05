@@ -7,11 +7,11 @@
 // Ported to Odin from Mediabunny (https://github.com/Vanilagy/mediabunny, commit 173f6b7): src/codec-data.ts (Annex B,
 // the AVCDecoderConfigurationRecord, the SPS, Opus), src/codec.ts (the VP9 and AV1 configuration records),
 // src/adts/adts-reader.ts and shared/aac-misc.ts (ADTS, the AudioSpecificConfig). Only what writing needs.
-#module tk_mux
+#module mux
 
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 ////////////////////////////////
 // Bits

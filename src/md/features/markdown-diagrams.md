@@ -12,9 +12,9 @@ out the blocks with `trame:mermaid`, for each theme lightness, and kept the draw
 ## Decisions
 
 - **The layout is a procedure the program gives (`Diagrams.layout`), usually `mermaid.layout`.** `trame:mermaid` links
-  the native library (gt_native). If `markdown` imported `mermaid`, every program that shows Markdown would link it,
+  the native library (trame_native). If `markdown` imported `mermaid`, every program that shows Markdown would link it,
   wanted or not, and the markdown tests would need the native library on every system. With a procedure, `markdown`
-  imports `svg` only (pure Odin). Dependencies: `markdown` → `svg` → `draw`, `font`, `paint`, `ascii`, `turn`;
+  imports `svg` only (pure Formula). Dependencies: `markdown` → `svg` → `draw`, `font`, `paint`, `ascii`, `turn`;
   none of them imports `markdown` or `ui`: no cycle.
 - **The layout runs on a chore (`ui.task`), never on the interface's thread.** A layout takes milliseconds to tens of
   milliseconds, in proportion to the diagram, and it runs in the native library. Until it answers, the block shows its

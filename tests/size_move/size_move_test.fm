@@ -2,7 +2,7 @@
 //   odin test tests/size_move -collection:trame=src -use-separate-modules -vet
 #module size_move_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 
 // The system's loop runs inside DefWindowProc: its messages count, and nest.

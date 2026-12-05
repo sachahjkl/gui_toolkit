@@ -14,15 +14,15 @@
 // prepare_read / read_events dance so several threads could read it safely (we read from one).
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:slice"
-time :: #import "formula:temporal"
-#import "formula:strings"
-#import "formula:utf8"
-#import "formula:posix"
-mem :: #import "formula:memory"
-#import "formula:collections"
-fm_os :: #import "formula:os"
+fmt :: #import "std:format"
+#import "std:slice"
+time :: #import "std:temporal"
+#import "std:strings"
+#import "std:text/utf8"
+#import "std:sys/posix"
+mem :: #import "std:memory"
+#import "std:collections"
+fm_os :: #import "std:os"
 
 // The Context the C callbacks run under. Wayland dispatches listeners from inside wl_display_dispatch, which the UI
 // thread calls; a default context with the toolkit's allocator is right there.
@@ -176,7 +176,7 @@ Wl_Window_State :: struct {
 	// the wp_presentation_feedback of each committed picture not answered yet, oldest first (nil: a free place), and what
 	// the answers said (kept across a hide: the window's, not its surface's)
 	feedbacks:   [WL_FEEDBACKS_MAX]Wl_Proxy,
-	feedback_at: [WL_FEEDBACKS_MAX]i64,   // when each was asked: its picture's present, on core:time's clock (the lead)
+	feedback_at: [WL_FEEDBACKS_MAX]i64,   // when each was asked: its picture's present, on std:temporal's clock (the lead)
 	vblank:      Vblank_Timing,
 	// a picture of this surface was presented (its first frame_shown_ask): until then the compositor has not mapped it,
 	// and an activation would name a window it does not know yet (ShojiWM drops it): it waits in activate_*

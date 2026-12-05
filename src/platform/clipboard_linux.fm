@@ -20,15 +20,15 @@
 // X11. An X server without XFIXES only tells this process when it loses the clipboard.
 
 #import "base:runtime"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
-#import "formula:posix"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:sys/posix"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 clipboard_sequence :: proc() -> u32 { return sync.atomic_load(&clip.seq) }
 

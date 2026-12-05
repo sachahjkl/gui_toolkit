@@ -1,12 +1,12 @@
-#module tk_http
+#module http
 
 // WebSockets over ws:// and wss://, with the system's client (libcurl, WinHTTP): the handshake, the frames and TLS are
 // theirs. One thread reads (ws_recv) and closes (ws_close); any thread sends (ws_send) or stops (ws_stop).
 // src/md/features/streams.md says why.
 
-#import "formula:strings"
-time :: #import "formula:temporal"
-#import "formula:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:os"
 
 Message_Kind :: enum {
 	Text,

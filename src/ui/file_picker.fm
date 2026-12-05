@@ -22,11 +22,11 @@
 // The rows show the folder's entries, or the find's (the toggle on and a query typed): File_Rows_Key.found says which.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-virtual :: #import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+virtual :: #import "std:os"
+#import "std:slice"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "../ascii"
 #import "../fsx"
 i18n :: #import "../i18n"
@@ -35,9 +35,9 @@ lucide :: #import "../lucide"
 #import "../platform"
 remote :: #import "../remote"
 timefmt :: #import "../timefmt"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A folder that answers sooner than this shows no "Reading" line: a fast folder does not flash.
 FILE_PICKER_SLOW_MS :: 300

@@ -1,4 +1,4 @@
-//! libwebp's simple API, a part of the toolkit's native library (native/gt, feature webp): the four calls
+//! libwebp's simple API, a part of the toolkit's native library (native/trame, feature webp): the four calls
 //! src/image/webp.odin makes, under names of their own (gt_webp_*), so that they never clash with another libwebp's names
 //! linked into the same program.
 

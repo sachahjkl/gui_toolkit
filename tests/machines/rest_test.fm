@@ -3,11 +3,11 @@
 // The rest of what lasts over frames: what a colour's text says after it was left, a focus stepped into a paragraph from
 // behind, where a find lights a match while the view glides, what a screen reader is told of what went, the title bar forgotten.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{600, 500}
 @(private = "file") SCROLL_SIZE :: 300

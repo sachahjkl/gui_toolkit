@@ -1,14 +1,14 @@
-#module tk_instance
+#module instance
 
 // An Owner served on a thread of its own: for a program whose loop sleeps until its window has an event, and so never
 // calls pump_messages in time. The thread starts the Owner (owner_start: its window or socket is that thread's), wakes
 // when a message comes, runs the handler there, and ends the Owner when serve_stop asks. The handler runs on that thread,
 // not the interface's: it copies the message and hands it over (ui.post).
 
-#import "formula:sync"
-thread :: #import "formula:threads"
-#import "formula:memory"
-#import "formula:os"
+#import "std:sync"
+thread :: #import "std:threads"
+#import "std:memory"
+#import "std:os"
 
 Server :: struct {
 	owner:   Owner,

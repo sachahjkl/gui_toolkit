@@ -2,8 +2,8 @@
 #module font
 
 #import "base:runtime"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // Color glyphs for a 2D canvas (and any caller that draws a single color glyph as an image rather than into the atlas):
 // one COLR / CPAL / sbix / CBDT / SVG glyph rasterized to a straight-alpha RGBA bitmap at an exact em size, with the

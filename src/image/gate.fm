@@ -1,4 +1,4 @@
-#module tk_image
+#module image
 
 // A byte budget that large decodes share: each acquires the bytes it will hold before it decodes, and gives them back
 // after. A program with N decode threads (a cache's decoders, a viewer's, the chores) then never holds N large pictures
@@ -7,7 +7,7 @@
 // admitted alone, when nothing else is held: it is not refused for ever (Decode_Options.max_bytes refuses it).
 // src/md/features/image-decode.md, "The gate".
 
-#import "formula:sync"
+#import "std:sync"
 
 // The process's budget when nothing sets it: 1 GiB.
 GATE_BUDGET_DEFAULT :: 1 << 30

@@ -1,9 +1,9 @@
 #+build windows
 #module font
 
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The tables of a face from DirectWrite (TryGetFontTable: system fonts, files and memory fonts alike).
 @(private)

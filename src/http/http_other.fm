@@ -1,8 +1,8 @@
 #+build !windows
 #+build !linux
-#module tk_http
+#module http
 
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 
 // The systems with no HTTP client here yet (macOS: the port comes later): every request, stream and socket answers
 // .No_Client and sends nothing. Windows (WinHTTP) and Linux (libcurl) have their own.

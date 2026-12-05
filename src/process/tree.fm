@@ -1,4 +1,4 @@
-#module tk_process
+#module process
 
 // A process tree: a child and everything it starts, which ends at tree_kill or tree_close, when the child ends (what
 // it left running is killed), and when this program ends however it ends (process-trees.md). Linux: a keeper process
@@ -12,8 +12,8 @@
 //	tree_wait    waits for the child's end, up to a time limit (0: only asks; negative: no limit)
 //	tree_close   kills what is left and releases the tree (waits for its end, TREE_CLOSE_BOUND at most)
 
-#import "formula:os"
-time :: #import "formula:temporal"
+#import "std:os"
+time :: #import "std:temporal"
 
 // How long tree_close waits for a killed tree to be gone.
 TREE_CLOSE_BOUND :: 5 * time.Second

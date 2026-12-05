@@ -7,13 +7,13 @@
 // A compositor that never answers: a socket that listens and says nothing. Opening a session on it gives up within a
 // bound, instead of holding its thread for good (a program's worker, and every capture after it).
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:sync"
-#import "formula:linux"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:sync"
+#import "std:sys/linux"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "trame:capture"
 
 // The bound of the whole open: a round trip waits two seconds at most, an open makes two.

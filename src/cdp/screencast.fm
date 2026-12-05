@@ -1,12 +1,12 @@
-#module tk_cdp
+#module cdp
 
-base64 :: #import "formula:encoding"
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
+base64 :: #import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
 
 // A screencast (Page.startScreencast): each frame the window sends is a PNG in `dir`, named frame-NNNNNN.png from 0, with its
 // time (the frame's metadata, in seconds). A frame is acknowledged as it comes, or no other follows.

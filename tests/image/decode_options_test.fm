@@ -4,21 +4,21 @@
 // read from the header before any allocation and the limits it is held to, the gate that admits large decodes within a
 // budget, and the native JPEG decoder (tools/run_tests passes -define:IMAGE_JPEG=true) whole and at 1/2, 1/4, 1/8.
 
-#import "formula:hash"
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+#import "std:hash"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 exif :: #import "trame:exif"
 image :: #import "trame:image"
 png :: #import "trame:png"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 #import "base:intrinsics"
-fmt :: #import "formula:format"
-#import "formula:linux"
+fmt :: #import "std:format"
+#import "std:sys/linux"
 
 // 16 x 16 of rgb(200, 60, 30), CMYK, as ImageMagick writes it (magick -size 16x16 'xc:rgb(200,60,30)' -colorspace CMYK
 // -strip -quality 95): its Adobe segment says the inks are stored inverted.

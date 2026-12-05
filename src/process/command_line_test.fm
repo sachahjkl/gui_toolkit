@@ -1,10 +1,10 @@
-#module tk_process
+#module process
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(test)
 a_script_runs_through_cmd_with_rusts_quoting :: proc(t: ^testing.T) {

@@ -3,13 +3,13 @@
 //   odin test tests/lifecycle -collection:trame=src -vet -define:TOOLKIT_RENDER_FAULTS=true
 #module lifecycle_test
 
-@(require) #import "formula:testing"
-@(require) time :: #import "formula:temporal"
+@(require) #import "std:testing"
+@(require) time :: #import "std:temporal"
 @(require) #import "trame:draw"
 @(require) #import "trame:font"
 @(require) #import "trame:render"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 #if render.RENDER_FAULTS {
 

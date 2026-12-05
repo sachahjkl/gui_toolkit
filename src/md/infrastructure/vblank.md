@@ -92,7 +92,7 @@ replaced it before any repaint, or the surface was not shown).
 - **The answer ends no wait.** It changes nothing on screen and asks for no repaint: `wl_wait` returns only on what
   `wait_is_over` sees. A window at rest gets one answer for its last picture, then nothing.
 - **The time is moved to the toolkit's clock.** The compositor announces its clock (`clock_id`, CLOCK_MONOTONIC on
-  sway, KWin and Mutter); `core:time`'s ticks are CLOCK_MONOTONIC_RAW. The timestamp is moved by the distance of the two
+  sway, KWin and Mutter); `std:temporal`'s ticks are CLOCK_MONOTONIC_RAW. The timestamp is moved by the distance of the two
   clocks read at the answer. The two drift by parts per million (NTP's slew): nothing over the frames that use it.
 - **The period is the compositor's `refresh` when it gives one, else measured** from two answers' (counter, time) pairs,
   as `present_collect` measures DXGI's. A jump of the counter over a long rest is no sample. A compositor may give

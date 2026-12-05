@@ -4,11 +4,11 @@
 // The queries: a Unix socket to the compositor, a request, the whole reply. Each is bounded (IO_TIMEOUT_MS a read or a
 // write): a compositor that does not answer makes the window list say nothing, it does not hold the caller.
 
-#import "formula:strings"
-#import "formula:posix"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:sys/posix"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") IO_TIMEOUT_MS :: 2000
 @(private = "file") READ_CHUNK_BYTES :: 16384

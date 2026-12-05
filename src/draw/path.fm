@@ -1,10 +1,10 @@
 #module draw
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
 #import "../render"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Paths: lines, Bézier curves and arcs, flattened as they are added, then filled or stroked with antialiased edges.
 //

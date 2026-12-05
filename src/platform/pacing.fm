@@ -48,8 +48,8 @@
 // as possible. Its cost is learned from the frames before it (cadence_started, cadence_presented). A frame later than its
 // start goes at once.
 
-#import "formula:math"
-#import "formula:slice"
+#import "std:math"
+#import "std:slice"
 
 CADENCE_INPUT_REST_PERIODS :: 1.5            // input after this many periods without a present starts an answer (shown at once)
 CADENCE_RESIZE_HOLD_NS     :: 120_000_000    // the frames this long after a size change are part of its burst

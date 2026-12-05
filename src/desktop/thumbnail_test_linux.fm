@@ -1,18 +1,18 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
-fmt :: #import "formula:format"
-virtual :: #import "formula:os"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+virtual :: #import "std:os"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "../png"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 #import "base:intrinsics"
-#import "formula:linux"
+#import "std:sys/linux"
 
 // The test's own data directory (a MIME database: PDF and text; a thumbnailer of PDF files that copies a red picture of
 // 300 x 200 to its output) and cache, under a temporary folder named `tag` (tests run side by side). Never the person's.

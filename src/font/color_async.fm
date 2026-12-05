@@ -2,11 +2,11 @@
 #module font
 
 #import "base:runtime"
-#import "formula:sync"
-thread :: #import "formula:threads"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:sync"
+thread :: #import "std:threads"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Color glyphs drawn off the drawing thread (Settings.color_async). A complex color glyph costs milliseconds to draw
 // (a COLR v1 emoji of Segoe UI Emoji: about 4 ms on WARP): glyph_image does not wait for it. The first lookup of a

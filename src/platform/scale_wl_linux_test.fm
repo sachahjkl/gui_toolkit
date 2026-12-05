@@ -6,16 +6,16 @@
 // then at 1.875 is the jump a person sees at the start of every program.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-mem :: #import "formula:memory"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:posix"
-#import "formula:testing"
-thread :: #import "formula:threads"
-#import "formula:collections"
-#import "formula:os"
-#import "formula:linux"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
+#import "std:testing"
+thread :: #import "std:threads"
+#import "std:collections"
+#import "std:os"
+#import "std:sys/linux"
 
 @(private = "file") SCALE_WINDOWS_MAX :: 4
 @(private = "file") SCALE_LOGICAL :: [2]int{800, 600}

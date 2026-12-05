@@ -2,13 +2,13 @@
 // scroll, the threshold, and a drag through a real build (items slide, the dragged one follows the pointer).
 #module panes_test
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(test)
 reorder_geometry :: proc(t: ^testing.T) {

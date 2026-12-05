@@ -1,16 +1,16 @@
-#module tk_toolbox
+#module toolbox
 
-endian :: #import "formula:encoding"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:testing"
+endian :: #import "std:encoding/base"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:testing"
 #import "../paint"
 signing :: #import "../signing"
 update :: #import "../update"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
 
 // Each size drawn by the program; the .ico holds its sizes in order, the small ones as DIBs when asked.
 @(test)

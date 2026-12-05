@@ -10,20 +10,20 @@
 // or for everyone (scope System: %ProgramFiles%\<vendor>\<name>, /opt/<vendor_key>/<name>), whose machine half an
 // administrator allows through the elevated verb (src/md/features/install-scope.md); and in the install folder the
 // manifest: the version and the files placed, which Uninstall removes.
-#module tk_setup
+#module setup
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:text/strconv"
+#import "std:strings"
 desktop :: #import "../desktop"
 i18n :: #import "../i18n"
 process :: #import "../process"
 #import "../ui"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 
 // What a program gives the setup.

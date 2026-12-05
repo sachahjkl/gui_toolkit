@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // A path completes in the palette's run mode (src/md/features/everything-palette.md, "A path completes"): under the
 // field, the entries of the folder typed whose names start with the last part of it; Up and Down choose one, Tab puts it
@@ -6,19 +6,19 @@
 // value. The folder is read on a chore, as the file browser reads: never on the interface's thread, never at each build
 // (only when the folder typed changes).
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
 #import "../ascii"
 #import "../fsx"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 
 // The entries of the folder last read for a path's run, and the read on its way.

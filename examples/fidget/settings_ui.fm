@@ -3,14 +3,14 @@
 // Settings dialog (View > Settings..., Ctrl+, or the command palette). Every change applies at once and is saved by
 // the frame loop (settings.txt), so there is no OK / Apply button.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "trame:draw"
 #import "trame:platform"
 #import "trame:render"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private)
 section_title :: proc(text: string, width: f32) {

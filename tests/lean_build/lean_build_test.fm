@@ -1,24 +1,24 @@
 // A build with the toolkit's optional parts left out (run_tests passes the defines; docs/builds.md). Two steps:
 //   lean_build       a release's defaults: no devtools' endpoint, the debug window kept
-//     odin test tests/lean_build -collection:trame=src -vet -define:TOOLKIT_DEVTOOLS=false -define:FONT_EMBED_FALLBACK=false
-//   lean_build_bare  the debug window left out too (-define:TOOLKIT_DEBUG_WINDOW=false): nothing of either
+//     odin test tests/lean_build -collection:trame=src -vet -define:TRAME_DEVTOOLS=false -define:FONT_EMBED_FALLBACK=false
+//   lean_build_bare  the debug window left out too (-define:TRAME_DEBUG_WINDOW=false): nothing of either
 #module lean_build_test
 
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 #import "trame:debug"
 #import "trame:devtools"
 #import "trame:ui"
 #import "trame:font"
-#import "formula:memory"
+#import "std:memory"
 
 // Without the endpoint, the environment variable starts nothing, and service and stop take the nil.
 @(test)
 no_devtools_without_the_define :: proc(t: ^testing.T) {
-	testing.expect(t, !devtools.TOOLKIT_DEVTOOLS, "built with -define:TOOLKIT_DEVTOOLS=false")
-	_ = os.set_env("TOOLKIT_DEVTOOLS", "9399")
-	defer os.unset_env("TOOLKIT_DEVTOOLS")
+	testing.expect(t, !devtools.TRAME_DEVTOOLS, "built with -define:TRAME_DEVTOOLS=false")
+	_ = os.set_env("TRAME_DEVTOOLS", "9399")
+	defer os.unset_env("TRAME_DEVTOOLS")
 	srv := devtools.start_from_env(nil, "lean")
 	testing.expect(t, srv == nil)
 	devtools.service(srv, nil, nil)
@@ -30,7 +30,7 @@ no_devtools_without_the_define :: proc(t: ^testing.T) {
 @(test)
 the_debug_window_without_the_devtools :: proc(t: ^testing.T) {
 	#if ui.DEBUG_WINDOW {
-		testing.expect(t, debug.ENABLED, "the debug window is in a build without TOOLKIT_DEBUG_WINDOW=false")
+		testing.expect(t, debug.ENABLED, "the debug window is in a build without TRAME_DEBUG_WINDOW=false")
 		Probe :: struct { speed: f32, runs: int }
 		probe: Probe
 		state: ui.State
@@ -46,12 +46,12 @@ the_debug_window_without_the_devtools :: proc(t: ^testing.T) {
 	}
 }
 
-// Built with -define:TOOLKIT_DEBUG_WINDOW=false, the debug panels are compiled out: a panel registers nothing (the
+// Built with -define:TRAME_DEBUG_WINDOW=false, the debug panels are compiled out: a panel registers nothing (the
 // State has no surface), its calls return false, the tools' list is empty (src/md/features/debug-panel.md, "Cost").
 @(test)
 no_debug_panels_without_the_define :: proc(t: ^testing.T) {
 	#if ui.DEBUG_WINDOW { return }
-	testing.expect(t, !debug.ENABLED, "built with -define:TOOLKIT_DEBUG_WINDOW=false")
+	testing.expect(t, !debug.ENABLED, "built with -define:TRAME_DEBUG_WINDOW=false")
 	Probe :: struct { speed: f32, runs: int }
 	probe: Probe
 	state: ui.State

@@ -2,14 +2,14 @@
 // menus, toasts, a modal dialog, six themes, persisted settings. Every widget here comes from the `ui` package.
 #module fidget
 
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 #import "trame:devtools"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:render"
 #import "trame:ui"
-#import "formula:collections"
+#import "std:collections"
 
 // Icon-font characters (icons.ttf)
 ICON_GEAR :: "G"
@@ -140,7 +140,7 @@ Note :: struct { pos, size: [2]f32, title: string, kind: int }
 // App
 
 App :: struct {
-	devtools: ^devtools.Server,   // TOOLKIT_DEVTOOLS=<port>: driven with the Chrome DevTools Protocol
+	devtools: ^devtools.Server,   // TRAME_DEVTOOLS=<port>: driven with the Chrome DevTools Protocol
 	win:      ^platform.Window,
 	r:        render.Renderer,
 	fonts:    font.State,

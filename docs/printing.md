@@ -10,7 +10,7 @@ thread, and post the status back.
 One page, one picture: the person chooses the printer, the paper and the copies; the picture is laid on the page at its
 natural size, made smaller to fit, never larger, and centred.
 
-```odin
+```formula
 // on a worker or the chores: the call waits for the person, then for the system to take the page
 status := platform.print_image(owner_window, "Screenshot", rgba, {width, height})
 switch status {
@@ -33,7 +33,7 @@ The picture is straight RGBA; its alpha is laid over white, since paper has no t
 
 The program describes its pages; the toolkit asks for each one when the printer needs it.
 
-```odin
+```formula
 doc := platform.Print_Document{
 	title      = "Report.pdf",
 	page_count = n,
@@ -100,4 +100,4 @@ objects', and its pixels inflate back to RGB with the alpha over white. A docume
 sheet, a large one shrinks into the printable area with its ratio, each axis takes its own resolution; a document of two
 pages becomes a PDF with two `/Page` objects of their sizes, every row rendered once, correct offsets, and its pixels
 inflate back. The dialog needs a person: it is never shown, and nothing goes to a printer. trame:dbus's own test passes a
-descriptor over a socket pair (`a_descriptor_goes_with_its_call`). `odin run tools/run_tests -- print`.
+descriptor over a socket pair (`a_descriptor_goes_with_its_call`). `./build/run_tests print`.

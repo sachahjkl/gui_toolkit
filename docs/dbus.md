@@ -1,6 +1,6 @@
 # D-Bus client (`dbus` package)
 
-`dbus` is a small D-Bus client written in Odin, for the toolkit's Linux desktop services. It speaks the wire protocol
+`dbus` is a small D-Bus client written in Formula, for the toolkit's Linux desktop services. It speaks the wire protocol
 itself over the bus's Unix socket — there is **no libdbus link** — so a binary built for Linux starts on a machine that
 does not have the library and simply reports the bus unreachable. On any non-Linux system the package compiles (the
 type system is pure) but every call answers "unsupported".
@@ -15,9 +15,9 @@ the ScreenSaver idle inhibitor and the AT-SPI accessibility bridge — all under
   system bus from `DBUS_SYSTEM_BUS_ADDRESS`, else `/var/run/dbus/system_bus_socket`. It authenticates with **SASL
   EXTERNAL** (the uid as hex, the credentials NUL byte, `AUTH` / `BEGIN`) and does the `Hello` handshake to learn its
   unique name.
-- **Marshals and unmarshals** the whole type system (`marshal.odin`, pure and testable): the basic types, strings,
+- **Marshals and unmarshals** the whole type system (`marshal.fm`, pure and testable): the basic types, strings,
   object paths, signatures, arrays, structs, dict entries and variants, with the per-type alignment and the byte order
-  the spec requires (it writes little-endian, reads either). `message.odin` frames an outgoing message's header and
+  the spec requires (it writes little-endian, reads either). `message.fm` frames an outgoing message's header and
   parses an incoming one.
 - **Calls methods**, synchronously (`call`, a bounded wait) or asynchronously (`call_async` + a `Reply_Handler`), and
   fire-and-forget (`call_noreply`). Replies (`reply_return` / `reply_error`) and signals (`emit_signal`) go out the same
@@ -30,7 +30,7 @@ the ScreenSaver idle inhibitor and the AT-SPI accessibility bridge — all under
 - **Exports objects** (`export_object`): a service the toolkit runs (the StatusNotifierItem and its
   `com.canonical.dbusmenu`) answers method calls the bus routes to a path. `request_name` claims a well-known name.
 - **Folds into the window loop**: `conn_fd` gives the socket to the program's own `poll(2)`, and `dispatch` drains
-  whatever arrived without blocking. `platform_linux.odin` watches the bus fd alongside the window's connection and
+  whatever arrived without blocking. `platform_linux.fm` watches the bus fd alongside the window's connection and
   calls `dispatch` each pump, so async replies and portal / theme signals arrive promptly on the UI thread. A deadline of
   `call_async` fires in `dispatch`: a loop that sleeps with no timeout of its own hears of it late.
 
@@ -51,7 +51,7 @@ file dialog does — never the shared UI-thread bus.
 
 ## Writing a call
 
-```odin
+```formula
 w := dbus.body_writer()                 // a Writer on the temp allocator
 dbus.w_string(&w, "org.freedesktop.appearance")
 dbus.w_string(&w, "color-scheme")
@@ -68,12 +68,12 @@ with `w_array_begin` / `w_array_end` at the element's alignment; raw array bytes
 
 ## Layout
 
-- `dbus.odin` — the public types (`Conn`, `Message`, `Bus_Kind`, the handler types) and the per-message scratch arena.
-- `marshal.odin` — the pure `Writer` / `Reader` and the type system; `message.odin` — the header build / parse.
-- `args.odin` — the common body shapes and small readers (variants, dict alignment).
-- `conn_linux.odin` — the socket transport, SASL EXTERNAL, Hello. `call_linux.odin` — calls, dispatch, subscriptions.
-  `export_linux.odin` — exported objects, `request_name`, the generic Peer interface.
-- `conn_stub.odin` — the non-Linux stub (no bus).
+- `dbus.fm` — the public types (`Conn`, `Message`, `Bus_Kind`, the handler types) and the per-message scratch arena.
+- `marshal.fm` — the pure `Writer` / `Reader` and the type system; `message.fm` — the header build / parse.
+- `args.fm` — the common body shapes and small readers (variants, dict alignment).
+- `conn_linux.fm` — the socket transport, SASL EXTERNAL, Hello. `call_linux.fm` — calls, dispatch, subscriptions.
+  `export_linux.fm` — exported objects, `request_name`, the generic Peer interface.
+- `conn_stub.fm` — the non-Linux stub (no bus).
 
 ## Known limits
 

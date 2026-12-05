@@ -1,14 +1,14 @@
 #+build linux
 #module process_tree_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:process"
-#import "formula:collections"
+#import "std:collections"
 
 // The tree's child leads a session and a group of its own from the moment tree_start returns: no terminal of the
 // program's stops it, and a signal right after the start reaches its group.

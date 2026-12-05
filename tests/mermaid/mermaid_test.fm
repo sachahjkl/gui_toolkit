@@ -1,19 +1,19 @@
-// The mermaid package (native/mermaid, in the native library: tools/tk build_native): a diagram's text to a drawing, and a
+// The mermaid package (native/mermaid, in the native library: tools/trame build_native): a diagram's text to a drawing, and a
 // mistake to what mermaid says of it; the drawing drawn in a window (diagram.png beside the session's files).
 //   odin test tests/mermaid -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module mermaid_test
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 draw :: #import "trame:draw"
 font :: #import "trame:font"
 mermaid :: #import "trame:mermaid"
 svg :: #import "trame:svg"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 FLOW :: "flowchart TD\n  A[User types /goal] --> B{Commands read?}\n  B -->|yes| C[Send as command]\n  B -->|no| D[Wait for the catalog]\n  D --> B\n"
 

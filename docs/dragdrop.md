@@ -8,7 +8,7 @@ a tablet, `tablet_wl_linux.fm`; on X11, XInput 2 via `libxcb-xinput.so.0`, `x11_
 
 ## Receiving drops
 
-```odin
+```formula
 platform.drop_target_enable(win, true)        // false: refused (no OLE on this thread, an elevated process)
 for e in platform.poll_events(win, false) {
 	#partial switch e.kind {
@@ -41,7 +41,7 @@ for e in platform.poll_events(win, false) {
 
 ## Starting a drag
 
-```odin
+```formula
 d: platform.Drag_Data
 d.url, d.text = "https://example.com/", "Example"
 effect, ok := platform.drag_start(win, d, {.Copy, .Link}, platform.Drag_Image{rgba, {w, h}, {w / 2, h / 2}})
@@ -57,7 +57,7 @@ window. `drag_threshold(win)` is the distance the system uses before a press bec
 A cell, a card or a row whose file (or text) goes to another program by a drag: the press past the threshold, one drag
 a press, and a record instead of the system's drag in a window that cannot drag (offscreen: a test).
 
-```odin
+```formula
 app.drag: ui.Drag_Out                                   // zero is ready; ui.drag_out_destroy(&app.drag) at the end
 sig := ui.signal(cell)
 ui.drag_out_files(&app.drag, cell, sig, {path})          // in each box that can be dragged out
@@ -95,7 +95,7 @@ pixels from its top left, scaled to logical surface units), while the drag runs 
 the window at the drop instead. Both a newly detached window and the source window itself (`carry.window == win`, for a
 single-tab window) can be carried.
 
-```odin
+```formula
 if platform.drag_carry_supported(src.win) {
 	torn := open_window_for(tab)   // one of this thread's windows, opened before the drag (hidden or shown)
 	effect, ok := platform.drag_start(src.win, data, {.Move}, carry = {window = torn.win, grab = {60, 16}, frame = draw_all, user = app})
@@ -148,7 +148,7 @@ In `trame:ui`, `ui.pointer_device()` is the `Pointer_Info` of the device that mo
 mouse: `kind` `.Mouse`, id 1), and `ui.pointer_pressure()` its pressure as `trame:ink` takes it: the measured pressure
 while the tip or the finger is down, else 0. Several moves in one frame: the last one's.
 
-```odin
+```formula
 if drawing { append(&stroke, ink.Sample{at = ui.mouse_pos(), time = now_ms, pressure = ui.pointer_pressure()}) }
 ```
 

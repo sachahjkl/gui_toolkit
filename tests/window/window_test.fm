@@ -4,17 +4,17 @@
 //   odin test tests/window -collection:trame=src -vet
 #module window_test
 
-#import "formula:os"
-thread :: #import "formula:threads"
-#import "formula:testing"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
+#import "std:os"
+thread :: #import "std:threads"
+#import "std:testing"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
 base :: #import "trame:base"
 #import "trame:platform"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+fmt :: #import "std:format"
 
 // Long enough for a timer of a modal loop (16 ms) to fire, had it been set.
 WINDOW_SIZE :: [2]int{320, 240}

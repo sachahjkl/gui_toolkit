@@ -7,24 +7,24 @@
 // the reference images were made with the system's fonts, on WARP.)
 
 #import "base:runtime"
-base64 :: #import "formula:encoding"
-#import "formula:json"
-fmt :: #import "formula:format"
+base64 :: #import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
 
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "trame:devtools"
 png :: #import "trame:png"
 #import "../../examples/whatsnew"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // The numbers a page shows live (its frame counters, its timings) may differ on this share of its pixels, by this much.
 @(private = "file") MAX_SHARE :: 0.004

@@ -13,18 +13,18 @@
 //   restore_call: Loading -> Ready | Failed (a toast); the folder read again either way
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "../ascii"
 #import "../fsx"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
 remote :: #import "../remote"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The menu of a row's acts: one per picker (two pickers of a window build their own).
 @(private = "file")

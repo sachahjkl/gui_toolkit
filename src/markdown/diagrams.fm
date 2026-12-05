@@ -12,19 +12,19 @@
 // layout.
 
 #import "base:runtime"
-#import "formula:hash"
-#import "formula:math"
-#import "formula:strings"
-#import "formula:sync"
+#import "std:hash"
+#import "std:math"
+#import "std:strings"
+#import "std:sync"
 #import "../ascii"
 #import "../draw"
 #import "../font"
 #import "../i18n"
 svg :: #import "../svg"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The diagrams kept when Diagrams.kept is 0: the one drawn least recently goes first.
 DIAGRAMS_KEPT :: 32

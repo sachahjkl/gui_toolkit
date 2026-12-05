@@ -1,17 +1,17 @@
 #module devtools
 
 #import "base:runtime"
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:threads"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
 
 // Answers that wait for the interface: Toolkit.waitFor (a box there, or gone), Toolkit.waitIdle (nothing moving) and
 // Toolkit.click (the box at rest: a dialog that is still taking its place, centred once it is measured, would take the

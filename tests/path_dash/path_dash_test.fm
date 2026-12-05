@@ -2,10 +2,10 @@
 // contour dashed across its last line, the offset, an odd pattern, a pattern of no length.   odin test tests/path_dash -collection:trame=src -vet
 #module path_dash_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 EPS :: 1e-4
 

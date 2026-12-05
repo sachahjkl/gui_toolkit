@@ -6,13 +6,13 @@
 //   build/showcase --scene=fonts --open           its list open, the card of the selected family beside it
 //   build/showcase --scene=fonts --open --unit=features    the features open
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 config :: #import "trame:config"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 Fonts_Demo :: struct {
 	families: ui.Font_Families,

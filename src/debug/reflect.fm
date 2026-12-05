@@ -3,13 +3,13 @@
 // Any Odin value by reflection (debug-panel.md, "Values"), and a value written as Odin source.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:reflect"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:reflect"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The items of an array or a slice shown at most; the levels of pointers and structs followed at most.
 ITEMS_MAX :: 64

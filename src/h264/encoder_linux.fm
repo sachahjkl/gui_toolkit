@@ -1,10 +1,10 @@
 #+build linux
-#module tk_h264
+#module h264
 
 // Linux: NVENC (NVIDIA's driver) first, then VA-API (the GPU through libva), then openh264 (software), as the options'
 // preference allows. A backend that fails to open gives way to the next one.
 
-time :: #import "formula:temporal"
+time :: #import "std:temporal"
 
 @(private)
 System_Encoder :: union {

@@ -11,13 +11,13 @@
 // synchronous call writes the message then pumps the socket (with a bounded poll) until its reply's serial comes back.
 // A connection that fails anywhere goes through conn_lost, which closes the socket.
 
-virtual :: #import "formula:os"
-#import "formula:strings"
-#import "formula:posix"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+virtual :: #import "std:os"
+#import "std:strings"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 libc :: #foreign "system:c"
 @(default_calling_convention = "c", private)

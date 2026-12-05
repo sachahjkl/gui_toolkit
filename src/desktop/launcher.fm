@@ -1,4 +1,4 @@
-#module tk_desktop
+#module desktop
 
 // The console launcher, `<stem>.com` beside `<stem>.exe` (Windows): a small console program that `install` writes when
 // the PATH part is on and takes away when it is off (and when the installation goes). It exists because a program with a
@@ -12,10 +12,10 @@
 // to the executable of an integration whose PATH part is on: never in another folder, never without the PATH entry that
 // makes it reachable. Removal deletes only a file that carries the mark.
 
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 #import "../fsx"
-#import "formula:collections"
+#import "std:collections"
 
 @(private = "file") LAUNCHER_MAX_BYTES :: 16 << 20   // (a file larger than any launcher is not read to be searched)
 

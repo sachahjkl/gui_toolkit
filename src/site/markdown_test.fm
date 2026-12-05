@@ -1,9 +1,9 @@
-#module tk_site
+#module site
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+#import "std:os"
 
 @(private = "file") has :: proc(t: ^testing.T, html, part: string, loc := #caller_location) {
 	testing.expect(t, strings.contains(html, part), fmt.printf_alloc(context.temp_allocator, "%q is not in %q", fmt.value(part), fmt.value(html)), loc = loc)
@@ -14,10 +14,10 @@ fmt :: #import "formula:format"
 @(test)
 markdown_headings_and_paragraphs :: proc(t: ^testing.T) {
 	_ctx_0 := context; _ctx_0.allocator = context.temp_allocator; context = _ctx_0
-	r := render_markdown("# Title (`x`)\n\nOne line\nand two.\n\n## Against core:compress\n\n### Third\n\n## Third\n")
+	r := render_markdown("# Title (`x`)\n\nOne line\nand two.\n\n## Against std:compress\n\n### Third\n\n## Third\n")
 	has(t, r.html, `<h1 id="title-x"><a class="anchor" href="#title-x" aria-hidden="true">#</a>Title (<code>x</code>)</h1>`)
 	has(t, r.html, "<p>One line\nand two.</p>")
-	has(t, r.html, `<h2 id="against-corecompress">`)
+	has(t, r.html, `<h2 id="against-stdcompress">`)
 	// a second heading of the same text gets an id of its own
 	has(t, r.html, `<h3 id="third">`)
 	has(t, r.html, `<h2 id="third-1">`)

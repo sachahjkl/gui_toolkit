@@ -1,9 +1,9 @@
 #module ui
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "../draw"
 #import "../font"
 i18n :: #import "../i18n"
@@ -11,9 +11,9 @@ lucide :: #import "../lucide"
 #import "../platform"
 #import "../render"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The licence card (src/md/features/licence-card.md, docs/widgets.md): a registered licence shown as an object, the same in
 // every program. A dark foil engraved like a banknote, iridescent, a light that sweeps across it, the person's name raised in

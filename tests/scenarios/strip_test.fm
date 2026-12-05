@@ -6,15 +6,15 @@
 // is the page's (Y, Shift X, Ctrl the zoom); a strip that fits lets the wheel through; the focus that reaches a choice off
 // view reveals it; never a scroll bar nor a bar's room.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") STRIP_LONG :: 300     // the row's length along the strip's axis
 @(private = "file") STRIP_THICK :: 30     // ... and across it

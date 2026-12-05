@@ -4,13 +4,13 @@
 // ui.node_graph, its nodes in the states of a run, and the selected node's parameters in ui.node_inspector. The run is
 // fixed: each node's state is written below, not computed.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 flowgraph :: #import "trame:flowgraph"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 PICTURE :: flowgraph.Port_Kind(1)
 TEXT    :: flowgraph.Port_Kind(2)

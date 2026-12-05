@@ -13,14 +13,14 @@
 // thumb_cache_clear(&c) forgets what was made. All of it on the interface's thread. A texture is made at the first draw of its picture (the draw has the renderer).
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:strings"
 #import "../draw"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The sides a thumbnail is asked at, in pixels: a card's size goes up to the next (the freedesktop cache's folders:
 // normal, large, x-large, xx-large), so a card that grows a little asks nothing again.

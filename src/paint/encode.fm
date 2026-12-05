@@ -1,10 +1,10 @@
-#module tk_paint
+#module paint
 
-endian :: #import "formula:encoding"
-#import "formula:math"
-#import "formula:os"
+endian :: #import "std:encoding/base"
+#import "std:math"
+#import "std:os"
 png :: #import "../png"
-#import "formula:memory"
+#import "std:memory"
 
 // The canvas as 8-bit RGBA, not premultiplied, row by row from the top. A transparent pixel is all zeros.
 to_rgba8 :: proc(c: Canvas, allocator: Allocator = context.allocator) -> []u8 {

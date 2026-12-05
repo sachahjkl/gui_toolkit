@@ -5,7 +5,7 @@
 // the box's shape. The face is the box's own surface, on its own rect and radii, painted by the finish: never a layer
 // over the box.
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 
 // How a box is in its states, each 0..1: under the pointer, the button held on it, on (.Held: a tool that is on).

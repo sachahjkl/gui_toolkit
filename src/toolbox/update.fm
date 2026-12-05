@@ -1,4 +1,4 @@
-#module tk_toolbox
+#module toolbox
 
 cli :: #import "../cli"
 
@@ -10,15 +10,15 @@ cli :: #import "../cli"
 //   update verify <manifest> <channel>                    a manifest and its .sig, checked with the product's key
 // update_earlier is the release step of a product that changed its name: its program and manifest in the earlier feed.
 
-#import "formula:crypto"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-time :: #import "formula:temporal"
+#import "std:crypto"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+time :: #import "std:temporal"
 signing :: #import "../signing"
 update :: #import "../update"
-#import "formula:collections"
+#import "std:collections"
 
 // The environment variable of the private key (base64url of its 32 bytes): a secret of the release workflow.
 UPDATE_KEY_ENV :: "UPDATE_SIGNING_KEY"

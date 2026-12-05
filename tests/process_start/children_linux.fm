@@ -1,15 +1,15 @@
 #+build linux
 #module process_start_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:linux"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:testing"
 #import "trame:process"
 #import "base:target"
-#import "formula:temporal"
+#import "std:temporal"
 
 // A child starts with no signal blocked and SIGPIPE at its default, whatever the starting thread blocks and whatever the
 // toolkit ignores: an exec keeps a mask and an ignored disposition, and a child that ignores SIGPIPE never ends at a

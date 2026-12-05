@@ -1,9 +1,9 @@
 #+build windows
-#module tk_release
+#module release
 
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 toolbox :: #import "../toolbox"
-#import "formula:os"
+#import "std:os"
 
 // The release's folder, its program's file and its archive: <name>-<version>-windows-x64, <name>.exe, a zip.
 @(private)

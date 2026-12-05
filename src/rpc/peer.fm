@@ -1,20 +1,20 @@
-#module tk_rpc
+#module rpc
 
 // The peer: its state under one lock, the program's calls (which queue and never wait), and its four threads (rpc.md,
 // "The threads"): watch, reader, writer, errors.
 
 #import "base:runtime"
-#import "formula:json"
-fmt :: #import "formula:format"
-mem :: #import "formula:memory"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 tk_json :: #import "../json"
 process :: #import "../process"
-#import "formula:collections"
+#import "std:collections"
 
 // How long the end waits for the pipes to close once the tree is gone; then the readers are let go (Linux: a process
 // that left the tree holds them).

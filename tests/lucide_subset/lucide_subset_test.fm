@@ -3,14 +3,14 @@
 //   odin test tests/lucide_subset -collection:trame=src -vet
 #module lucide_subset_test
 
-#import "formula:slice"
-#import "formula:testing"
+#import "std:slice"
+#import "std:testing"
 #import "trame:font"
 toolbox :: #import "trame:toolbox"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file") LUCIDE_TTF :: #load("../../src/lucide/lucide.ttf")
 @(private = "file") LUCIDE_ODIN :: #load("../../src/lucide/lucide.fm", string)

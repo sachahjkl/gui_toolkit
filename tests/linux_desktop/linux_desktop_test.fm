@@ -3,31 +3,31 @@
 // window manager (openbox), Wayland under a headless compositor (sway). The input comes from the servers' own test
 // devices (xdotool's XTEST, swaymsg's seat cursor, wtype), the other programs on the clipboard are xclip and wl-clipboard.
 // One test at a time: the tests share the process's connection to the server.
-//   odin run tools/tk -- desktop_tests [x11|randr|wayland]
+//   odin run tools/trame -- desktop_tests [x11|randr|wayland]
 //   GUI_TEST_DESKTOP=x11|wayland, set by the script; without it every test passes without doing anything: nothing here
 //   may ever reach a person's desktop.
 #module linux_desktop_test
 
 #import "base:runtime"
-libc :: #import "formula:posix"
-fmt :: #import "formula:format"
-#import "formula:log"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:posix"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+libc :: #import "std:sys/posix"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "trame:dbus"
 host :: #import "trame:host"
 #import "trame:platform"
 png :: #import "trame:png"
 #import "trame:render"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:linux"
+#import "std:collections"
+#import "std:memory"
+#import "std:sys/linux"
 
 @(private = "file") desktop :: proc() -> string {
 	v := posix.getenv("GUI_TEST_DESKTOP")

@@ -1,15 +1,15 @@
-#module tk_update
+#module update
 
-ed25519 :: #import "formula:crypto"
-fmt :: #import "formula:format"
-#import "formula:os"
-base64 :: #import "formula:encoding"
-#import "formula:strings"
-#import "formula:testing"
+ed25519 :: #import "std:crypto"
+fmt :: #import "std:format"
+#import "std:os"
+base64 :: #import "std:encoding/base"
+#import "std:strings"
+#import "std:testing"
 #import "../fsx"
 signing :: #import "../signing"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 
 // A key pair of the tests (public on purpose: it signs nothing real).

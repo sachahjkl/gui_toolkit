@@ -1,4 +1,4 @@
-//! A fast JPEG decoder, a part of the toolkit's native library (native/gt, feature jpeg): the two calls
+//! A fast JPEG decoder, a part of the toolkit's native library (native/trame, feature jpeg): the two calls
 //! src/image/jpeg_native.odin makes. A picture at its size is zune-jpeg's (pure Rust, SIMD); at 1/2, 1/4 or 1/8 of it,
 //! jpeg-decoder's scaled IDCT (a block of 8 x 8 coefficients becomes 4 x 4, 2 x 2 or one pixel), so a first view or a
 //! thumbnail of a 24-megapixel photo never makes its 96 MB of RGBA. A file of four components (CMYK, YCCK) is

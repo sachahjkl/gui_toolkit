@@ -5,18 +5,18 @@
 //   odin run tools/run_tests -collection:trame=src -- terminal   (tk build_native -features:text,vt first)
 #module terminal_test
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
 #import "trame:platform"
 #import "trame:term"
 #import "trame:terminal"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // What a test's application holds: the terminal, its box's size, what its callbacks heard.
 @(private = "file")

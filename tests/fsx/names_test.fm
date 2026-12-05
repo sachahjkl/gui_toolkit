@@ -1,6 +1,6 @@
 #module fsx_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:fsx"
 
 // A join keeps a root whole, never doubles a separator, and turns a manifest's "/" into "\" on a "\" path only.

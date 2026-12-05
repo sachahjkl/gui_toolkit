@@ -1,13 +1,13 @@
 #module ui
 
 #import "base:runtime"
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 #import "../font"
 #import "../qr"
 turn :: #import "../turn"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // The back of the licence card: what the card shows when it is turned over. It is the same foil as the front, struck from the
 // other side:

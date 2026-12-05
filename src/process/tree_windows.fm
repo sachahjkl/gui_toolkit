@@ -1,17 +1,17 @@
 #+build windows
-#module tk_process
+#module process
 
 // The tree on Windows (process-trees.md, "Windows: a Job Object per tree"): the child is created suspended, put in a job
 // of its own that ends every process in it when its last handle closes, then resumed. The job's handle is not
 // inheritable: it is this program's alone, and its end closes it.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:io"
-#import "formula:os"
-#import "formula:sync"
-win :: #import "formula:windows"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:io"
+#import "std:os"
+#import "std:sync"
+win :: #import "std:sys/windows"
+time :: #import "std:temporal"
 base :: #import "../base"
 
 kernel32_tree :: #foreign "system:Kernel32.lib"

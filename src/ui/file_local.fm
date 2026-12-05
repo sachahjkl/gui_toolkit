@@ -6,21 +6,21 @@
 // the home folder is.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:io"
-mem :: #import "formula:memory"
-virtual :: #import "formula:os"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
+fmt :: #import "std:format"
+#import "std:io"
+mem :: #import "std:memory"
+virtual :: #import "std:os"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
 #import "../fsx"
 i18n :: #import "../i18n"
 location :: #import "../location"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:collections"
+#import "std:collections"
 
 // The entries a search in subfolders looks at, at most: a search from a disk's root ends.
 FILE_FIND_VISIT_MAX :: 200_000

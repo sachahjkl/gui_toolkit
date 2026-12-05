@@ -11,15 +11,15 @@
 //   the button:      closed -> (a click on it) -> open -> (a click on it, Escape, a press outside) -> closed
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:sync"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:sync"
 #import "../font"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // What a face says of itself that a person chooses by: its OpenType features (font.face_features) and its weights when
 // it is variable (wght's range; 0: not variable). Read on a chore: the tables are the face's file.

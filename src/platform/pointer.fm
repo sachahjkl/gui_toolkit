@@ -1,6 +1,6 @@
 #module platform
 
-#import "formula:collections"
+#import "std:collections"
 
 // Fingers and pens (Pointer_* events, Event.pointer), independent of the system (pointer_win32.odin reads WM_POINTER;
 // tablet_wl_linux.odin reads Wayland's tablet tools; X11 has none). The mouse keeps its Mouse_* events; the mouse

@@ -1,15 +1,15 @@
 #+private
-#module tk_rpc
+#module rpc
 
 // JSON-RPC 2.0 on the wire, as pure procedures: an id read and written, the shape of a parsed message, the bytes of a
 // message to send, and the depth scan that runs before a parse (rpc.md).
 
-#import "formula:json"
-#import "formula:math"
-#import "formula:strings"
+#import "std:encoding/json"
+#import "std:math"
+#import "std:strings"
 tk_json :: #import "../json"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // An id read from a message: a number (a whole float too), a string of ID_TEXT_MAX bytes at most, or null.
 id_parse :: proc(v: json.Value) -> (id: Id, ok: bool) {

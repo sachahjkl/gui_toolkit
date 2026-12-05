@@ -30,7 +30,7 @@ package `mesa-vulkan-drivers` on Debian and Ubuntu); on Windows, the graphics dr
 
 `host.host_open` returns false. It also says why, once, where the person looks:
 
-- the program's log (`core:log`, the program's logger: the log file and the tail of a crash report);
+- the program's log (`std:log`, the program's logger: the log file and the tail of a crash report);
 - standard error, as `<program>: <sentence>`;
 - on Windows, a message box: a program built with `-subsystem:windows` has no console.
 

@@ -1,5 +1,5 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // The shell's icon of a path, as Explorer shows it: a folder's own (the person's folders, a drive), a program's or a
 // shortcut's own, else its type's. SHGetFileInfoW gives its index in the system's image list; the list of the size
@@ -7,11 +7,11 @@
 // with no alpha takes it from its mask). COM is started once on each thread that asks (the shell needs it).
 
 #import "base:runtime"
-#import "formula:strings"
-win :: #import "formula:windows"
+#import "std:strings"
+win :: #import "std:sys/windows"
 #import "../ascii"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 shell32 :: #foreign "system:Shell32.lib"
 user32 :: #foreign "system:User32.lib"

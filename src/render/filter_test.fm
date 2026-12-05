@@ -1,8 +1,8 @@
 #module render
 
-#import "formula:math"
-#import "formula:testing"
-fmt :: #import "formula:format"
+#import "std:math"
+#import "std:testing"
+fmt :: #import "std:format"
 
 @(private = "file")
 frac :: proc(x: f32) -> f32 { return x - math.floor(x) }

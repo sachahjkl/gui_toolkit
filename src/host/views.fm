@@ -1,4 +1,4 @@
-#module tk_host
+#module host
 
 // The windows of views (src/md/features/views.md, section 4.1): ui's View_Windows for the windows of a program. Each
 // view's window is a Host on the program's Shared, with its own ui.State on the program's Views and its own surface.
@@ -13,9 +13,9 @@
 
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A view's window: its Host (first: a hook's ^Host is the View_Window), and the window whose views it shows.
 View_Window :: struct {

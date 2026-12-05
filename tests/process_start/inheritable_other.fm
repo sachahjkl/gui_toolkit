@@ -2,7 +2,7 @@
 #+build !windows
 #module process_start_test
 
-#import "formula:os"
+#import "std:os"
 
 // (elsewhere the start is os.process_start's, which passes on what is inheritable: not tested)
 @(private)

@@ -3,7 +3,7 @@
 // Gestures and latches over several frames: an edge of a dialog held, a pane pulled out and pushed back, a number's + held with the pointer off
 // it, the keyboard latches of a menu, the undo steps and the column of a text, the rows of a list that go.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 store :: #import "trame:store"
 #import "trame:testkit/session"

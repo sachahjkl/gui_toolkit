@@ -1,12 +1,12 @@
 #module draw
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
 #import "../font"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Gradients evaluated per pixel (CSS Images 4): linear, radial, conic, repeating, with stop positions, transition hints,
 // interpolation in several color spaces, tiling (background-size / background-repeat), dithering; filled into a rounded

@@ -1,7 +1,7 @@
 #+build linux
 #module gt_base
 
-#import "formula:linux"
+#import "std:sys/linux"
 
 // /proc/self/stat counts its start time in clock ticks of USER_HZ, 100 a second on every Linux architecture.
 @(private = "file") USER_HZ :: 100

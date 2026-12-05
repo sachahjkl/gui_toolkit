@@ -1,20 +1,20 @@
-#module tk_toolbox
+#module toolbox
 
 // What a program's project is to its tool: its name, where it keeps its version, the toolkit's checkout it builds with. The
 // tool's commands build their odin commands from it, and the standard commands (changelog.command, release.commands,
 // site.command, notices_command) read it.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
 #import "../platform"
-#import "formula:collections"
+#import "std:collections"
 fm_target :: #import "base:target"
 
 // What a program of the toolkit links on Linux: the native text backend and a program's own Rust library (Project.crates) both
 // carry Rust's standard library, whose few unmangled symbols are the same code; --gc-sections drops unreferenced sections from
-// the all-features prebuilt libgt_native.a (matching MSVC /OPT:REF on Windows).
+// the all-features prebuilt libtrame_native.a (matching MSVC /OPT:REF on Windows).
 LINUX_LINK      :: "-Wl,--allow-multiple-definition -Wl,--gc-sections"
 LINUX_LINK_FLAG :: "-extra-linker-flags:" + LINUX_LINK
 // Windows: statically linked DLL imports are resolved from System32 only, never the executable's folder (Windows 10
@@ -26,8 +26,8 @@ WINDOWS_STATIC_VCRUNTIME :: "/NODEFAULTLIB:vcruntime.lib /DEFAULTLIB:libvcruntim
 // Windows: a symbol two static libraries both define is taken once (Link.force_multiple), as LINUX_LINK does on Linux.
 WINDOWS_FORCE_MULTIPLE :: "/FORCE:MULTIPLE"
 // The toolkit's checkout in a program's, and the variable that names another one (its root, not its src).
-TOOLKIT_DEFAULT :: "ext/gui_toolkit"
-TOOLKIT_ENV     :: "GT"
+TRAME_DEFAULT :: "ext/gui_toolkit"
+TRAME_ENV     :: "TRAME"
 // What a project's tool looks for to find the project's root (tool_main's root_mark).
 ROOT_MARK_DEFAULT :: "odin.version"
 
@@ -39,7 +39,7 @@ Project :: struct {
 	version_line:  string,        // the start of its line ("APP_VERSION :: "), the version in quotes after it
 	program:       string,        // the release build ("build/classeur", "build/classeur.exe")
 	src:           string,        // the program's package ("": "src")
-	toolkit:       string,        // the toolkit's checkout ("": $GT, else TOOLKIT_DEFAULT)
+	toolkit:       string,        // the toolkit's checkout ("": $TRAME, else TRAME_DEFAULT)
 	collections:   [][2]string,   // more collections than gt: a name and its folder
 	defines:       []string,      // what every odin command of the program gets, on every system ("-define:IMAGE_WEBP=true")
 	linux_defines: []string,      // what every odin command of the program gets on Linux ("-define:FONT_BACKEND=native")
@@ -74,7 +74,7 @@ Feature :: enum u8 {
 	Native_Text,        // the native text backend on Windows too (FONT_BACKEND=native); elsewhere it is the only one
 	Accessibility,      // Windows: screen readers through AccessKit (A11Y_ACCESSKIT=true, native/a11y)
 	Mermaid,            // Mermaid diagrams (trame:mermaid, native/mermaid)
-	Devtools,           // the CDP endpoint in a release build too (TOOLKIT_DEVTOOLS=true); a -debug build has it anyway
+	Devtools,           // the CDP endpoint in a release build too (TRAME_DEVTOOLS=true); a -debug build has it anyway
 	Lucide_Subset,      // only the Lucide icons the sources name are compiled in (lucide_subset, LUCIDE_SUBSET)
 	No_Fallback_Fonts,  // no Roboto or Paper Mono compiled in (FONT_EMBED_FALLBACK=false): the system's fonts only
 	Webp,               // WebP read and written (IMAGE_WEBP=true, native/webp): libwebp built into the program, every system
@@ -167,11 +167,11 @@ project_version :: proc(p: Project) -> string {
 	return err == .None ? version_of(string(source), p.version_line) : ""
 }
 
-// The toolkit's checkout: Project.toolkit, else $GT, else TOOLKIT_DEFAULT.
+// The toolkit's checkout: Project.toolkit, else $TRAME, else TRAME_DEFAULT.
 toolkit_dir :: proc(p: Project) -> string {
 	if p.toolkit != "" { return p.toolkit }
-	if v := os.get_env(context.temp_allocator, TOOLKIT_ENV); v != "" { return v }
-	return TOOLKIT_DEFAULT
+	if v := os.get_env(context.temp_allocator, TRAME_ENV); v != "" { return v }
+	return TRAME_DEFAULT
 }
 
 // All collections of `p`: trame=<toolkit>/src, vendor=<toolkit>/vendor, plus Project.collections.
@@ -273,7 +273,7 @@ feature_defines :: proc(features: Features, target: fm_target.Os, lucide: string
 	out := collections.array_alloc_make(context.temp_allocator, string, 0)
 	if .Native_Text in features && target == .Windows { collections.array_alloc_append(&out, "-define:FONT_BACKEND=native") }
 	if .Accessibility in features && target == .Windows { collections.array_alloc_append(&out, "-define:A11Y_ACCESSKIT=true") }
-	if .Devtools in features { collections.array_alloc_append(&out, "-define:TOOLKIT_DEVTOOLS=true") }
+	if .Devtools in features { collections.array_alloc_append(&out, "-define:TRAME_DEVTOOLS=true") }
 	if .Lucide_Subset in features && lucide != "" { collections.array_alloc_append(&out, fmt.printf_alloc(context.temp_allocator, "-define:LUCIDE_SUBSET=%s", fmt.value(lucide))) }
 	if .No_Fallback_Fonts in features { collections.array_alloc_append(&out, "-define:FONT_EMBED_FALLBACK=false") }
 	if .Webp in features { collections.array_alloc_append(&out, "-define:IMAGE_WEBP=true") }
@@ -328,8 +328,8 @@ build_native :: proc(p: Project, release: bool = false) -> bool {
 		_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/build", fmt.value(gt)))   // (a fresh checkout has none: the linker writes tk there)
 		root, err := os.get_absolute_path(gt, context.temp_allocator)
 		if err != .None { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%s: no such folder\n", fmt.value(gt))); return false }
-		tk := fmt.printf_alloc(context.temp_allocator, "%s/build/tk%s", fmt.value(root), fmt.value(EXE_SUFFIX))
-		if !formula_build_exe({pkg = "tools/tk", out = tk, root = root, collections = toolkit_collections(root)}, {dir = gt, echo = true}) { return false }
+		tk := fmt.printf_alloc(context.temp_allocator, "%s/build/trame%s", fmt.value(root), fmt.value(EXE_SUFFIX))
+		if !formula_build_exe({pkg = "tools/trame", out = tk, root = root, collections = toolkit_collections(root)}, {dir = gt, echo = true}) { return false }
 		if len(parts) > 0 {
 			features := fmt.printf_alloc(context.temp_allocator, "-features:%s", fmt.value((strings.join(context.temp_allocator, parts, ",") or_else "")))
 			cmd := collections.array_alloc_make(context.temp_allocator, string, 4)
@@ -363,7 +363,7 @@ thumbnailer_command :: proc(p: Project, release: bool) -> []string {
 // backend (on Windows only with Native_Text: DirectWrite is the default there), AccessKit on Windows, Mermaid, WebP, PDF,
 // file search, JPEG, and vt (libghostty-vt). None of the Rust ones with Project.native_carried: the program's own Rust
 // library carries them. A procedure of the target, not of
-// ODIN_OS: the test reads every system's from one.
+// target.OS: the test reads every system's from one.
 native_parts :: proc(p: Project, target: fm_target.Os) -> []string {
 	parts := collections.array_alloc_make(context.temp_allocator, string, 0)
 	// (libghostty-vt is Zig's, never in a program's Rust library: native_carried does not carry it)

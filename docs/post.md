@@ -5,7 +5,7 @@ the interface's data: `ui.post` hands a call to the interface's thread instead. 
 `ui.begin_build`, before the input is read and the tree is built, so the frame sees the new data. The window is woken
 (`platform.wake`) when the first call arrives after a drain: a loop asleep in `platform.wait_event` makes a frame.
 
-```odin
+```formula
 on_line :: proc(data: rawptr, word: u64) {           // on the interface's thread
 	line := strings.string_from_ptr((^u8)(data), int(word))
 	append(&app.lines, line)
@@ -16,7 +16,7 @@ line := strings.clone(text)
 if !ui.post(&app.ui_state, on_line, raw_data(line), u64(len(line))) { delete(line) }   // closed: never runs
 ```
 
-Example: `examples/stream` (`tk build stream`).
+Example: `examples/stream` (`trame build stream`).
 
 ## API
 

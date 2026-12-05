@@ -1,12 +1,12 @@
 #module scenarios_test
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 #import "trame:ui"
 #import "trame:testkit/unwatched"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 // rich_links: the web addresses of plain text become link runs, without the marks that end the sentence around them.
 @(test)

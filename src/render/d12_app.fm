@@ -1,13 +1,13 @@
 #+build windows
 #module render
 
-@(require) fmt :: #import "formula:format"
-@(require) #import "formula:strings"
-@(require) win :: #import "formula:windows"
+@(require) fmt :: #import "std:format"
+@(require) #import "std:strings"
+@(require) win :: #import "std:sys/windows"
 @(require) d3d12 :: #import "vendor:directx/d3d12"
 @(require) #import "vendor:directx/dxgi"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Direct3D 12: application shaders (app_shader.odin). The pixel shader is the DXIL of App_Shader_Desc.dxil (Bento's bindings:
 // rect's, then storage(8) the draw's parameters and texture(5..8) its textures; TEMPORARY as d12_shaders.odin's: DXC from the
@@ -19,7 +19,7 @@
 @(private)
 d12_app_shader_make :: proc(r: ^Renderer, d: ^App_Shader_Data, desc: App_Shader_Desc) -> bool {
 	if len(desc.dxil) == 0 {
-		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "render: app shader %s: no DXIL (odin run tools/shaders -- app %s <file.bento> <dir>)\n", fmt.value(d.name), fmt.value(d.name)))
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "render: app shader %s: no DXIL (./build/shaders app %s <file.bento> <dir>)\n", fmt.value(d.name), fmt.value(d.name)))
 		return false
 	}
 	want := app_module_hash(d.bento, context.temp_allocator)

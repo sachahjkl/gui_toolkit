@@ -1,12 +1,12 @@
 #+build linux
-#module tk_process
+#module process
 
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:linux"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:collections"
+#import "std:memory"
 
 // /proc's names: one read of a few hundred processes; a path of an executable.
 @(private = "file") PROC_LIST_BYTES :: 32 * 1024

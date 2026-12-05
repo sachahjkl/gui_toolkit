@@ -1,7 +1,7 @@
 #module render
 
-#import "formula:math"
-@(require) win :: #import "formula:windows"
+#import "std:math"
+@(require) win :: #import "std:sys/windows"
 
 // Video pictures on the GPU. A decoder hands over a picture as planes in memory (I420 / NV12 / P010 / I420_10); `video_convert` turns it
 // into an ordinary RGBA texture with one small draw (video.bento: matrix, range, chroma upsampling, crop, rotation, HDR to

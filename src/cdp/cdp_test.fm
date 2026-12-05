@@ -1,15 +1,15 @@
-#module tk_cdp
+#module cdp
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:net"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:socket"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:net/socket"
 
 @(test)
 an_answer_is_the_one_of_its_call :: proc(t: ^testing.T) {

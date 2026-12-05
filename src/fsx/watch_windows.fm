@@ -6,12 +6,12 @@
 // folders are watched.
 
 #import "base:runtime"
-#import "formula:strings"
-win :: #import "formula:windows"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 WATCH_MAX_FOLDERS :: 63

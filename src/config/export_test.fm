@@ -1,12 +1,12 @@
-#module tk_config
+#module config
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 #import "../fsx"
-#import "formula:collections"
+#import "std:collections"
 
 // Every kind, strings a format must escape, floats that print in few digits only when printed with care, a name that
 // is also a group's path, and the program's state.
@@ -45,7 +45,7 @@ export_prefs :: proc(p: ^Prefs) {
 	set_from_string(p, "layout.split", "0.25", .User)
 }
 
-// The JSON reads back, with core:encoding/json, as the values the registry holds: types, escapes, floats to the bit.
+// The JSON reads back, with std:encoding/json, as the values the registry holds: types, escapes, floats to the bit.
 @(test)
 json_reads_back_as_the_values :: proc(t: ^testing.T) {
 	p: Prefs

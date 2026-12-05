@@ -1,5 +1,5 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // The Task_Manager part on Windows (src/md/features/default-task-manager.md), a part of an install for everyone only
 // (src/md/features/install-scope.md):
@@ -15,12 +15,12 @@
 // (image_copy_self) is the elevated verb's way to put the program in Program Files.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-win :: #import "formula:windows"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
 #import "../process"
-#import "formula:memory"
+#import "std:memory"
 
 @(private = "file")
 IMAGE_OPTIONS_KEY :: `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options`

@@ -1,16 +1,16 @@
-#module tk_desktop
+#module desktop
 
 // The scope of an install (src/md/features/install-scope.md): the person's profile (User), or the computer for every
 // account (System). A system install has two halves: the machine's (machine_parts, the files, the record), which an
 // administrator allows through one elevated verb, and the person's (the rest), which each account writes for itself.
 
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 base :: #import "../base"
 i18n :: #import "../i18n"
 #import "../fsx"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 
 Scope :: enum u8 {

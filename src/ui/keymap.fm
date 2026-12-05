@@ -16,17 +16,17 @@
 //   keys.aliases  "nf=new_folder;go=goto_popup"
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
 #import "../ascii"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A command's keys set by the person: one chord, or two in a row (the second's key .None: one chord).
 Binding :: struct {

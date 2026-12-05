@@ -1,7 +1,7 @@
 #+build windows
-#module tk_setup
+#module setup
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 user32_setup :: #foreign "system:User32.lib"
 

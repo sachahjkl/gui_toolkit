@@ -2,16 +2,16 @@
 
 // A node graph in a session: the events its gestures and keys return, applied to a model as a program would.
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 flowgraph :: #import "trame:flowgraph"
 #import "trame:platform"
 #import "trame:render"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-fmt :: #import "formula:format"
+#import "std:collections"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{900, 520}
 @(private = "file") PICTURE :: 0

@@ -1,26 +1,26 @@
-#module tk_setup
+#module setup
 
 // The install and the folders that an earlier identity of the program made, taken over once at the start: the program
 // changed its name (src/md/features/identity-change.md). The folders move by one rename per kind; the install moves
 // only from the copy that the update bridge placed in the earlier folder. A lock keeps one start at a time, and a record
 // beside the state folder keeps each step's result, so an interrupted start resumes and each result is said once.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
 base :: #import "../base"
 desktop :: #import "../desktop"
 fsx :: #import "../fsx"
 i18n :: #import "../i18n"
 platform :: #import "../platform"
 process :: #import "../process"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:threads"
+#import "std:collections"
+#import "std:memory"
+#import "std:threads"
 
 // An earlier identity of the program: the names and marks that its installs and folders carry.
 Earlier :: struct {

@@ -5,12 +5,12 @@
 // owner's frames; session.view_window gives it to the test; it draws no picture over the owner's; its time is the
 // owner's; view_close closes it.
 
-#import "formula:testing"
+#import "std:testing"
 host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:memory"
+#import "std:memory"
 
 @(private = "file")
 Aside :: struct {

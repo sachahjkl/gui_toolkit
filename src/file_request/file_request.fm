@@ -5,14 +5,14 @@
 // it, serves it with the toolkit's picker (ui.file_picker_init) and writes the answer with it.
 #module file_request
 
-#import "formula:json"
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:encoding/json"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
 gjson :: #import "../json"
 #import "../platform"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The exit codes of a picker's command line: what a caller acts on.
 EXIT_CHOSEN :: 0
@@ -35,13 +35,13 @@ Command :: struct {
 }
 
 // The usage, as --help prints it.
-USAGE :: `gt-file-picker: asks the person for files, and prints what they chose.
+USAGE :: `trame-file-picker: asks the person for files, and prints what they chose.
 
-  gt-file-picker open [--multiple] [options]     files to open
-  gt-file-picker save [--name NAME] [options]    a file to save
-  gt-file-picker folder [options]                a folder
-  gt-file-picker --json < request.json           the request as JSON, the answer as JSON
-  gt-file-picker --portal                        the XDG portal's FileChooser backend (Linux)
+  trame-file-picker open [--multiple] [options]     files to open
+  trame-file-picker save [--name NAME] [options]    a file to save
+  trame-file-picker folder [options]                a folder
+  trame-file-picker --json < request.json           the request as JSON, the answer as JSON
+  trame-file-picker --portal                        the XDG portal's FileChooser backend (Linux)
 
 Options:
   --title TEXT            the window's title

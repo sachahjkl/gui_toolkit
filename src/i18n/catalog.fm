@@ -1,4 +1,4 @@
-#module tk_i18n
+#module i18n
 
 // A catalogue: the texts of one language, a file of the repository embedded by #load (docs/i18n.md).
 //
@@ -18,10 +18,10 @@
 // line after its tag and one space is the text, as it is.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A catalogue's text, for one language: what a program embeds ({"fr", #load("i18n/fr.txt", string)}).
 Catalog :: struct {

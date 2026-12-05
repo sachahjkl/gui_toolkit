@@ -1,10 +1,10 @@
-#module tk_image
+#module image
 
-#import "formula:math"
+#import "std:math"
 font :: #import "../font"
 paint :: #import "../paint"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Text as a picture, drawn on the CPU from the outlines of the faces in a font.State (as svg.raster draws its texts): no
 // window, no GPU. A glyph without an outline (a colour emoji) is left out.

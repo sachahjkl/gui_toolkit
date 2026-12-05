@@ -4,11 +4,11 @@
 // no key: its key was drawn one segment before the control, over what stands at its left. Chosen later, the key is in
 // the control.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:memory"
+fmt :: #import "std:format"
 
 @(private = "file")
 None_Probe :: struct { chosen: int }

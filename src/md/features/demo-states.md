@@ -1,7 +1,7 @@
 # Demo states: a screen that needs an account, entered by a tool
 
 A program's documentation pictures are taken by its tool, which drives the program over the devtools channel
-(`TOOLKIT_DEVTOOLS`, [docs/devtools.md](../../../docs/devtools.md)). Some screens exist only after an account action:
+(`TRAME_DEVTOOLS`, [docs/devtools.md](../../../docs/devtools.md)). Some screens exist only after an account action:
 Wren's password vault unlocked, a PIN prompt, a licence active, a sync signed in. A tool cannot reach them with clicks
 and keys, because the step needs a secret, a server or a second device. Before demo states, a person changed the code
 for the time of the capture, then took the change back.
@@ -19,9 +19,9 @@ for the time of the capture, then took the change back.
 - **The program registers its states on its server.** `devtools.demo_state(srv, name, enter, user)`, once, after
   `start_from_env`. The registry is a field of `devtools.Server`, not a global: the server already is the program's
   devtools state, a test that serves an application in its own process (`start_local`) has its own registry, and two
-  tests that run at once never see each other's states. A nil server (no `TOOLKIT_DEVTOOLS`) registers nothing, so the
+  tests that run at once never see each other's states. A nil server (no `TRAME_DEVTOOLS`) registers nothing, so the
   calls stay in the program's code unconditionally.
-- **Compiled out with the rest.** The body of `demo_state` is under `when TOOLKIT_DEVTOOLS`: a release build without the
+- **Compiled out with the rest.** The body of `demo_state` is under `when TRAME_DEVTOOLS`: a release build without the
   define keeps no name and no procedure pointer, as it keeps none of the server.
 - **One name, one state.** A name registered again replaces the first entry: the program that serves a new server
   (a test's `start_local`) registers again without a special path. The names keep their order of registration, which is

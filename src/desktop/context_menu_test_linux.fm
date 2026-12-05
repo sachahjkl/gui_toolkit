@@ -1,15 +1,15 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // Linux system context-menu parsers: KIO service menus, Nemo actions, and Thunar uca.xml against synthetic Xdg_Roots,
 // plus command expansion and end-to-end invocation.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:testing"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:threads"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:threads"
 
 @(test)
 linux_context_menu_parses_kio_nemo_and_thunar :: proc(t: ^testing.T) {

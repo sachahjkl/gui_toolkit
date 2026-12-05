@@ -1,15 +1,15 @@
-#module tk_licence
+#module licence
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:testing"
 #import "../fsx"
 signing :: #import "../signing"
 testkit :: #import "../testkit"
-#import "formula:memory"
+#import "std:memory"
 
 @(private = "file")
 STORE_PRODUCT :: Product{

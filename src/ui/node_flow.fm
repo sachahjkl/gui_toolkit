@@ -5,13 +5,13 @@
 // the widget's events as the model's. Details: docs/flowgraph.md, "In a window".
 
 #import "base:runtime"
-#import "formula:strings"
+#import "std:strings"
 #import "../draw"
 flowgraph :: #import "../flowgraph"
 i18n :: #import "../i18n"
 #import "../render"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // What a node shows beyond its kind (Flow_Options.look): a summary of its parameters, its accent, what the last run did.
 Flow_Node_Look :: struct {

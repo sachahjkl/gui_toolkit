@@ -1,11 +1,11 @@
 #+build windows
 #module platform
 
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-win :: #import "formula:windows"
-#import "formula:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+win :: #import "std:sys/windows"
+#import "std:memory"
 
 USER_DIR_SEPARATOR :: "\\"   // (between a folder and the next: a program's folder written as vendor and name)
 

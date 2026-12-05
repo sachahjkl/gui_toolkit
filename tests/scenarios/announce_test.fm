@@ -3,12 +3,12 @@
 // What a program says of what it did: a toast where it asked for the window, or where the system shows no
 // notification (no window to notify from here); nothing with messages off, but a failure all the same.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 Said :: struct { announcer: ui.Announcer, kind: ui.Toast_Kind, said: bool }

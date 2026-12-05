@@ -1,4 +1,4 @@
-#module tk_cdp
+#module cdp
 
 // A timeline of what happened in a toolkit window: each action with when it happened and a picture of the window after it, the
 // time of every frame in between. One folder per run:
@@ -16,18 +16,18 @@
 // frames it measures.
 
 #import "base:runtime"
-base64 :: #import "formula:encoding"
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
+base64 :: #import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
 tk_json :: #import "../json"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:threads"
+#import "std:collections"
+#import "std:memory"
+#import "std:threads"
 
 // A pixel counts as different over this (of 255 on any channel); a step may differ on this share of its pixels (numbers shown
 // live, a caret).

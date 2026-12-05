@@ -1,9 +1,9 @@
 #module ui
 
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // theme_add("card background", color): the last word is the queried name, the others are required tags. `tags` is
 // copied (it may be a temporary string).

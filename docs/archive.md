@@ -1,10 +1,10 @@
 # archive: what a zip or a tar holds
 
-`import archive "trame:archive"` (the package is named `tk_archive`). It reads zips and tars and writes zips; pure Odin (the toolkit's `flate` for the
+`#import "trame:archive"`. It reads zips and tars and writes zips; pure Formula (the toolkit's `flate` for the
 compressed parts), any target. A file manager shows an archive as a folder with it; a program takes one file out of a
 download with it.
 
-```odin
+```formula
 idx, err := archive.open("/home/me/photos.zip")      // .zip, .tar, .tar.gz, .tgz (by the name: kind_of)
 if err != .None { ... }
 defer archive.index_destroy(&idx)
@@ -43,7 +43,7 @@ The package also writes zips, file by file. The writer can start after the bytes
 offsets it records are the file's own, so the whole file opens as a zip, and a program reads the files it carries.
 A self-installing bundle ships many programs as one download that way (atelier's).
 
-```odin
+```formula
 w: archive.Zip_Writer
 archive.zip_begin(&w, "build/bundle", after = "build/host")    // the host's bytes first ("": a zip alone)
 archive.zip_add(&w, "papier/papier", data, mode = 0o755)       // deflated, or stored when that is smaller

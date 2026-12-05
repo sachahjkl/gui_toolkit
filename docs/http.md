@@ -1,13 +1,13 @@
 # http: requests over HTTP and HTTPS, event streams, WebSockets
 
-`import http "trame:http"` (the package is named `tk_http`: a program may have an `http` package of its own). Requests over
+`#import "trame:http"`. Requests over
 HTTP or HTTPS with what the system has: WinHTTP on Windows (its proxy settings and certificates), libcurl on Linux, loaded at
 run time (`libcurl.so.4`: a program that never asks for a URL starts on a system without it). Every request blocks: call it
 on a thread of its own.
 
 ## A GET
 
-```odin
+```formula
 status, body, err := http.get("https://github.com/me/app/releases/latest/download/update-linux-x64.json",
                               {max_bytes = 16 * 1024, user_agent = "app/1.2.3", timeout = 30 * time.Second})
 ```
@@ -24,13 +24,13 @@ status, body, err := http.get("https://github.com/me/app/releases/latest/downloa
   the encoded `Content-Length` are taken out, on every system (WinHTTP drops them itself once it decodes). An
   `Accept-Encoding` header in `headers` with `compressed` false is sent as given, and its body is given as it came.
 
-```odin
+```formula
 res, err := http.request("GET", "http://127.0.0.1:4096/session", {compressed = true, connect_timeout = 2 * time.Second})
 ```
 
 ## Any request
 
-```odin
+```formula
 form, content_type := http.multipart({
 	http.form_text("reqtype", "fileupload"),
 	http.form_file("fileToUpload", "shot.png", "image/png", png),
@@ -70,7 +70,7 @@ client to keep: the pool is the process's, for every thread.
 
 ## A body received in chunks
 
-```odin
+```formula
 on_part :: proc(user: rawptr, p: http.Body_Part) -> http.Keep_Going {
 	w := (^fsx.Writer)(user)
 	if !fsx.writer_append(w, p.bytes) { return .Stop }   // p.bytes is valid during the call only
@@ -114,7 +114,7 @@ Pure procedures: no system call, testable anywhere.
 
 ## A server's event stream
 
-```odin
+```formula
 on_event :: proc(user: rawptr, e: http.Event) -> http.Keep_Going {
 	fmt.println(e.type, e.data)   // e's strings are valid during the call only
 	return .Continue
@@ -140,7 +140,7 @@ status, err := http.events("https://host/event", {headers = {{"Authorization", a
 
 ## WebSockets
 
-```odin
+```formula
 s, err := http.ws_connect("wss://host/socket", {headers = {{"Authorization", auth}}})
 if err != .None { return }
 defer http.ws_close(s)

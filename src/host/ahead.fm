@@ -1,4 +1,4 @@
-#module tk_host
+#module host
 
 // A window opened ahead, hidden, so that it shows at once when it is asked for (a screenshot tool's editor at its
 // shortcut): its window, its surface and the graphics driver are ready before. The first window of the program would

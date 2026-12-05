@@ -10,8 +10,8 @@ Debug_Hook :: struct {
 
 // Whether the debug window is in this build: its key (Ctrl+Alt+Shift+D), its View tab, the wireframe's and the exploded
 // view's keys, the program's panels (trame:debug). In every build, a release too, unless the program builds with
-// -define:TOOLKIT_DEBUG_WINDOW=false. The devtools' endpoint is another define, TOOLKIT_DEVTOOLS (debug-panel.md).
-DEBUG_WINDOW :: #config(TOOLKIT_DEBUG_WINDOW, true)
+// -define:TRAME_DEBUG_WINDOW=false. The devtools' endpoint is another define, TRAME_DEVTOOLS (debug-panel.md).
+DEBUG_WINDOW :: #config(TRAME_DEBUG_WINDOW, true)
 
 // The key, read in a build with the debug window, as the wireframe's and the exploded view's.
 @(private)

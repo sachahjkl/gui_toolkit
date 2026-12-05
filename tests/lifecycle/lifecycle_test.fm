@@ -3,18 +3,18 @@
 // test desktop's).   odin test tests/lifecycle -collection:trame=src -vet
 #module lifecycle_test
 
-mem :: #import "formula:memory"
-#import "formula:slice"
-#import "formula:testing"
-time :: #import "formula:temporal"
+mem :: #import "std:memory"
+#import "std:slice"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:render"
-#import "formula:os"
-#import "formula:math"
-#import "formula:threads"
-fmt :: #import "formula:format"
+#import "std:os"
+#import "std:math"
+#import "std:threads"
+fmt :: #import "std:format"
 
 SIZE :: [2]int{64, 64}
 

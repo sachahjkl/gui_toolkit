@@ -6,15 +6,15 @@
 //   odin test tests/ocr -collection:trame=src -vet
 #module ocr_test
 
-#import "formula:log"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:log"
+#import "std:strings"
+#import "std:testing"
 #import "trame:ascii"
 ocr :: #import "trame:ocr"
 paint :: #import "trame:paint"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 ////////////////////////////////
 // The pure parts

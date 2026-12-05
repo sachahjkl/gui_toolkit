@@ -1,5 +1,5 @@
 #+build windows
-#module tk_process
+#module process
 
 // Windows Defender image-scan warming for freshly installed or updated executables.
 //
@@ -8,10 +8,10 @@
 // install/update completion (on a worker thread) instead of stalling the user's next launch.
 // Reading or memory-mapping the file does not trigger the same scan cache entry.
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 #import "../ascii"
 base :: #import "../base"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") WARM_EXIT_WAIT_MS :: win.DWORD(1000)
 

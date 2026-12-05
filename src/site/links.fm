@@ -1,16 +1,16 @@
-#module tk_site
+#module site
 
 // The links of a built site, read from its files (no browser): every href and src of every page, resolved from the page's own
 // folder, must name a file that is there, and a #fragment an id that page defines. A link that starts with "/" leaves a site
 // that lives under a path of its own; a link may not climb out of the site. check.odin does the same in a browser, with more.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
 #import "../ascii"
 #import "../fsx"
-#import "formula:collections"
+#import "std:collections"
 
 Link_Rules :: struct {
 	not_files: []string,   // the starts of addresses that are not files of the site (a scheme the project's program opens)

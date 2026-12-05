@@ -1,7 +1,7 @@
 // Runs a test's body on a thread the test runner does not watch: on Windows, the test packages whose code calls DirectWrite,
 // Direct3D or DXGI (a program's tests with a window too).
 //
-// On Windows the runner of core:testing takes any exception raised on a test's own thread for a crash, even one caught
+// On Windows the runner of std:testing takes any exception raised on a test's own thread for a crash, even one caught
 // further up: its vectored exception handler marks the test failed ("Signal caught: Unknown") and the runner kills the
 // thread. DirectWrite throws C++ exceptions and catches them itself when an entry of its in-process cache does not fit
 // (CacheWriter::AllocateDataAligned for a face or a shaping entry, GlyphDataElement::AddGlyph for a glyph's bitmap).

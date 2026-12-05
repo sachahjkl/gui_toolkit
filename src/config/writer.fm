@@ -1,4 +1,4 @@
-#module tk_config
+#module config
 
 // The user's file, written off the program's loop. A write is a disk call (and a flush), which may take long on a slow
 // or busy disk: on the loop it froze the window, at each column dragged or theme picked. The loop calls
@@ -15,9 +15,9 @@
 //	config.user_writer_stop(&app.writer, &app.prefs)          // the last changes written, the thread ended
 
 #import "base:runtime"
-#import "formula:sync"
+#import "std:sync"
 store :: #import "../store"
-#import "formula:os"
+#import "std:os"
 
 // (A store.Writer of the user's file: its thread, its atomic write, the newest text winning; the prefs' part is the
 // version and the text.)

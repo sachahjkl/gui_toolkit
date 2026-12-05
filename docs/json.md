@@ -1,9 +1,9 @@
 # json: JSON read and written
 
-`import tk_json "trame:json"` (or the relative path of the submodule). Pure Odin, any target. The design is in
+`tjson :: #import "trame:json"` (or the relative path of the submodule). Pure Formula, any target. The design is in
 [src/md/features/json.md](../src/md/features/json.md).
 
-Parse with `core:encoding/json` (`json.parse_string(text, parse_integers = true)`); read the value with the path reads
+Parse with `std:encoding/json` (`json.parse_string(text, parse_integers = true)`); read the value with the path reads
 of this package; write JSON with its quoter and its writer.
 
 ## Reads
@@ -22,14 +22,14 @@ of range, a step into a value that has no such step, or a value of another type 
 | `array(v, ..path) -> json.Array` | an array, or `nil` (a `for` over it does nothing) |
 | `object(v, ..path) -> json.Object` | an object, or `nil` |
 
-```odin
+```formula
 v, err := json.parse_string(body, parse_integers = true, allocator = context.temp_allocator)
-status := tk_json.text(v, "status", default = "idle")
-first := tk_json.text(v, "data", 0, "id")
-for it in tk_json.array(v, "data") {
-	started := tk_json.number(it, "time", "started")
+status := tjson.text(v, "status", default = "idle")
+first := tjson.text(v, "data", 0, "id")
+for it in tjson.array(v, "data") {
+	started := tjson.number(it, "time", "started")
 }
-if _, is_null := tk_json.get(v, "exit").(json.Null); is_null { /* sent as null */ }
+if _, is_null := tjson.get(v, "exit").(json.Null); is_null { /* sent as null */ }
 ```
 
 ## The quoter
@@ -45,7 +45,7 @@ ASCII stays as UTF-8. A byte that is no UTF-8 is written as U+FFFD, so the outpu
 escapes are valid in a TOML basic string. The runs with nothing to escape are copied whole, 16 bytes at a time.
 
 `write_float` writes a whole float with no decimal point (`2`). A reader that keeps the type of a number needs `.0`
-added (`tk_config`'s export adds it).
+added (`config`'s export adds it).
 
 ## The writer
 
@@ -67,16 +67,16 @@ member its `key` before its value; the writer places the commas, the colons and,
 | `to_text(v, indent = "", allocator = context.temp_allocator) -> string` | a parsed value as JSON text |
 | `display(v, words = DISPLAY_WORDS, indent = "  ", allocator = context.temp_allocator) -> string` | a value as a person reads it: a string without quotes, a number as written, a boolean and null as `words` say (`Display_Words{yes, no, null}`, the program's language), an object or an array as indented JSON |
 
-```odin
+```formula
 b := strings.builder_make(context.temp_allocator)
-w := tk_json.writer_make(&b)
-tk_json.begin_object(&w)
-tk_json.key(&w, "sessionID"); tk_json.write_text(&w, id)
-tk_json.key(&w, "parts")
-tk_json.begin_array(&w)
-for p in parts { tk_json.write_text(&w, p) }
-tk_json.end_array(&w)
-tk_json.end_object(&w)
+w := tjson.writer_make(&b)
+tjson.begin_object(&w)
+tjson.key(&w, "sessionID"); tjson.write_text(&w, id)
+tjson.key(&w, "parts")
+tjson.begin_array(&w)
+for p in parts { tjson.write_text(&w, p) }
+tjson.end_array(&w)
+tjson.end_object(&w)
 // {"sessionID":"ses_1","parts":["a","b"]}
 ```
 

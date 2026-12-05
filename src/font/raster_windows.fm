@@ -1,8 +1,8 @@
 #+build windows
 #module font
 
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // Glyph bitmaps on Windows: DirectWrite's glyph run analysis gives the coverage of outlines (hinted as the settings
 // say), Direct2D or the COLR interpreter draws color glyphs.

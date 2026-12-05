@@ -1,5 +1,5 @@
 #+build windows
-#module tk_h264
+#module h264
 
 // Media Foundation's H.264 encoder MFTs: the GPU's (Intel Quick Sync, NVIDIA NVENC, AMD AMF, as MFTEnumEx lists them
 // with MFT_ENUM_FLAG_HARDWARE), else Microsoft's software one. A hardware MFT is asynchronous: unlocked
@@ -10,10 +10,10 @@
 //
 // COM: open joins the calling thread to the multithreaded apartment; close leaves it. One encoder for one thread.
 
-win :: #import "formula:windows"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
+win :: #import "std:sys/windows"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
 
 @(private)
 Mf_Encoder :: struct {

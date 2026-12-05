@@ -11,11 +11,11 @@
 // (platform.hotkey_unregister), or the system would take the very keys being recorded. Tags used: "input" (the field),
 // "weak" (the words while it records, and with no value).
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 i18n :: #import "../i18n"
 #import "../platform"
-#import "formula:os"
+#import "std:os"
 
 hotkey_field :: proc(id: string, hk: ^platform.Hotkey) -> (changed: bool) {
 	s := gs()

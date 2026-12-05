@@ -1,4 +1,4 @@
-#module tk_setup
+#module setup
 
 // The install as a page of the settings (trame:prefs_page's Installation page): the same Dialog, its facts, its work and its
 // events as the modal, drawn in the flow of a page. What the page says: the program and its state, where the installed
@@ -11,12 +11,12 @@
 // The page opens the Dialog when it is first built (the facts are read on its thread, the places watched); a build that
 // does not draw it closes it again (update), with no event: leaving a page answers nothing.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../ui"
-#import "formula:os"
+#import "std:os"
 
 page :: proc(d: ^Dialog, o: Setup_Options, em: f32) -> (ev: Event) {
 	if !d.open {

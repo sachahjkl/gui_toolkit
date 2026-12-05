@@ -1,5 +1,5 @@
 #+build windows
-#module tk_crash
+#module crash
 
 // The system, as a report names it: "<os> <arch>".
 #if target.ARCH == .amd64 {
@@ -24,9 +24,9 @@
 // called them) leaves an "exit" report with the stack that asked for it: what remains unexplained at the next start came from outside.
 
 #import "base:intrinsics"
-#import "formula:os"
-#import "formula:strings"
-win :: #import "formula:windows"
+#import "std:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
 #import "base:target"
 
 @(private) UNCLEAN_REASON :: "the session ended without a report: a fail-fast, or the process was ended from outside, or the machine stopped; Windows' Application Error event (wevtutil qe Application) may say more"

@@ -2,8 +2,8 @@
 // child process that faults names its place on stderr and ends by the signal, never spinning.
 #module crashsite_test
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 crashsite :: #import "trame:testkit/crashsite"
 
 @(test)

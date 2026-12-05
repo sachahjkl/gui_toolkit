@@ -1,4 +1,4 @@
-#module tk_svg
+#module svg
 
 // Style sheets: the rules of a drawing's <style> elements, matched to its elements. A diagram's colours are often there
 // only (Mermaid's are: `#id .node rect {fill: ...}`). What is read: selectors of tags, `#id`, `.class` and `*`, joined by
@@ -6,10 +6,10 @@
 // A selector with anything else (`:hover`, `[attr]`, `+`, `~`) matches nothing; @-rules (`@keyframes`, `@media`) are
 // skipped whole.
 
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:collections"
+#import "std:os"
 
 @(private)
 Css_Part :: struct {

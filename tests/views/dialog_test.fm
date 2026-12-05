@@ -4,14 +4,14 @@
 // Ctrl+W, taken once; view_close gives none; nothing is drawn before its layout settles; the presentation the user chose
 // survives a quit; the header adds the title, an inactive Detach icon and the close cross, and nothing else.
 
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:testing"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:strings"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:strings"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{900, 640}
 @(private = "file") ANSWER :: 3

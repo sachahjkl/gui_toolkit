@@ -35,16 +35,16 @@
 // Give them before the view's content (before the view, with prev_box, or first in it): a jump then builds the content at
 // its new place in the same build.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
-#import "formula:utf8"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../draw"
 i18n :: #import "../i18n"
 #import "../timefmt"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A mark given to the bar.
 Scroll_Mark :: struct {

@@ -1,5 +1,5 @@
 #+build linux
-#module tk_update
+#module update
 
 #import "base:target"
 

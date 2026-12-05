@@ -1,12 +1,12 @@
 #+build linux
-#module tk_process
+#module process
 
-#import "formula:os"
-#import "formula:strings"
-#import "formula:linux"
-#import "formula:testing"
-time :: #import "formula:temporal"
-#import "formula:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:memory"
 #import "base:target"
 
 @(private = "file") TEST_WAIT :: 5 * time.Second

@@ -3,10 +3,10 @@
 // trame:pdf through the native library: a file written from a blank page with a stamp opens, its page renders the stamp
 // where it was put, and a list that turns and repeats its pages writes a file of those pages.
 
-#import "formula:testing"
+#import "std:testing"
 pdf :: #import "trame:pdf"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:memory"
+fmt :: #import "std:format"
 
 @(private = "file")
 dark :: proc(px: []u8, w, x, y: int) -> bool {

@@ -1,5 +1,5 @@
 #+build !windows
-#module tk_prefs_page
+#module prefs_page
 
 // The application menu has no name of its own here (the page's words for general.menu).
 START_MENU :: false

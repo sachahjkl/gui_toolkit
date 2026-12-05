@@ -1,16 +1,16 @@
 #+build linux
-#module tk_ocr
+#module ocr
 
 // Tesseract 5's C API (capi.h), by dlopen: a program that never reads text starts on a system without it. Its language
 // data (<code>.traineddata) is in the first of tessdata_folders that has some.
 
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:posix"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file")
 Tesseract :: struct {

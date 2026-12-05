@@ -7,9 +7,9 @@
 // FNC1 markers are skipped, kanji is refused. The other half, finding the modules in a picture, is in decode_image.odin.
 
 #import "base:runtime"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Why a code could not be read.
 Decode_Error :: enum u8 {

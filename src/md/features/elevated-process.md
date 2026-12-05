@@ -24,7 +24,7 @@ the toolkit that starts, opens, installs, updates or loads something asks it, so
 | `setup.install`, `uninstall`, `updated`, `wanted`, the dialog and the page | refused, never offered; the page says why (`restricted_words`) |
 | `update`: the Updater, `place` | phase `Refused`, nothing checked or downloaded; `place` returns `Refused` |
 | plugins | none read nor run; a toast says why |
-| devtools | no server: its port takes commands from any program of the user, and `TOOLKIT_DEVTOOLS` is the user's to set |
+| devtools | no server: its port takes commands from any program of the user, and `TRAME_DEVTOOLS` is the user's to set |
 | instance (Windows) | the message filter stays the default: a process of lower integrity cannot send it a command |
 | the window's title (Windows) | "(Administrator)" after it: the person knows which window acts with those rights |
 
@@ -67,7 +67,7 @@ the toolkit that starts, opens, installs, updates or loads something asks it, so
   call of `host.program_start`, `setup.command_run` and `setup.task_manager_start`. A library loaded by name later
   never comes from the working folder or the PATH. The program's folder stays: a program that ships a library beside
   it needs it, and for an install for everyone that folder is Program Files.
-- **Tests.** CI runners run as administrator. A test build (`ODIN_TEST`), or a build with
+- **Tests.** CI runners run as administrator. A test build (`#config(TEST, false)`), or a build with
   `-define:GT_ELEVATED_UNRESTRICTED=true` for such a runner (tk's builds with the devtools endpoint, which a tool drives),
   is not restricted by its elevation alone. The toolbox's `build release` refuses that define: a release never has it. An explicit
   `restrict` counts in every build: tests/restricted restricts its own process and checks each place above.

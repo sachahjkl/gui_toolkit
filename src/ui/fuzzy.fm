@@ -1,17 +1,17 @@
 #module ui
 
 #import "base:runtime"
-#import "formula:math"
-virtual :: #import "formula:os"
-#import "formula:strings"
-#import "formula:unicode"
-#import "formula:utf8"
+#import "std:math"
+virtual :: #import "std:os"
+#import "std:strings"
+#import "std:text/unicode"
+#import "std:text/utf8"
 #import "../ascii"
 #import "../draw"
 #import "../font"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Fuzzy_Range :: [2]int   // byte offsets [start, end) in the haystack
 

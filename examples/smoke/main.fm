@@ -1,13 +1,13 @@
 // Smoke test for platform + render + font + draw (no UI layer): rects, borders, soft shadow, text, clipping.
 #module smoke
 
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:render"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 App :: struct {
 	win:   ^platform.Window,

@@ -6,13 +6,13 @@
 // to the next: its thumbnails serve the next one.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The dialog's size at first and its least, in ems.
 FILE_DIALOG_WIDTH_EM :: 76

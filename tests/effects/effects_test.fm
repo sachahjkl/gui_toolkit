@@ -3,14 +3,14 @@
 // Effects 1 and Compositing 1 on sRGB values, as browsers compute them.   odin test tests/effects -collection:trame=src -vet
 #module effects_test
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 SIZE :: [2]int{128, 128}
 

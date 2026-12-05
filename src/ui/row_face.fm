@@ -4,7 +4,7 @@
 // inset, rounded face drawn in the finish, behind the row's content; consecutive selected rows are one block
 // (src/md/features/interaction-states.md, "Rows").
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 
 // The face is this far in from each side of the row (ems of the row's font size), and this far from its top and bottom

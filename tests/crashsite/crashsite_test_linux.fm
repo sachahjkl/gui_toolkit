@@ -1,15 +1,15 @@
 #+build linux
 #module crashsite_test
 
-#import "formula:strings"
-#import "formula:posix"
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:strings"
+#import "std:sys/posix"
+#import "std:testing"
+time :: #import "std:temporal"
 crashsite :: #import "trame:testkit/crashsite"
-#import "formula:os"
+#import "std:os"
 #import "base:intrinsics"
-#import "formula:threads"
-fmt :: #import "formula:format"
+#import "std:threads"
+fmt :: #import "std:format"
 
 // A child that touches address 0 writes one line with its place and ends by SIGSEGV within a bound.
 @(test)

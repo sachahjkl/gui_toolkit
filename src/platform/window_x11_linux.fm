@@ -11,13 +11,13 @@
 // This backend is written to the XCB request ABI directly (no Xlib), so the binary needs only libxcb at run time.
 
 #import "base:runtime"
-time :: #import "formula:temporal"
-#import "formula:strings"
-#import "formula:utf8"
-#import "formula:posix"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+time :: #import "std:temporal"
+#import "std:strings"
+#import "std:text/utf8"
+#import "std:sys/posix"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // One X11 connection per thread that opens windows, made on its first window and kept. XCB is thread-compatible for one
 // connection used by one thread.

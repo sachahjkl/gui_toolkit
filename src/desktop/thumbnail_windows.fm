@@ -1,5 +1,5 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // Thumbnails on Windows: the shell's, as Explorer shows them. IShellItemImageFactory::GetImage of the path's shell item
 // with SIIGBF_THUMBNAILONLY (a thumbnail or nothing: never the type's icon, which file_icon gives), from the system's
@@ -9,9 +9,9 @@
 // thumbnail_store writes nothing.
 
 #import "base:runtime"
-win :: #import "formula:windows"
-#import "formula:memory"
-#import "formula:os"
+win :: #import "std:sys/windows"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") SIIGBF_BIGGERSIZEOK  :: 0x01
 @(private = "file") SIIGBF_THUMBNAILONLY :: 0x08

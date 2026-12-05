@@ -1,14 +1,14 @@
 #+build windows
-#module tk_http
+#module http
 
 // A WebSocket on WinHTTP's own (WinHttpWebSocket*), asynchronous: the Job of stream_windows.odin. A receive whose wait
 // ran out stays in flight; the next ws_recv waits for it again.
 
-#import "formula:sync"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:sync"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:memory"
 
 Socket :: struct {
 	job:        ^Job,

@@ -12,13 +12,13 @@
 //
 // Nothing here asks for frames: a graph changes when the app pushes a sample, which it does when it draws a frame.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
 #import "../draw"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 ////////////////////////////////
 // Sample history

@@ -3,10 +3,10 @@
 //   odin test tests/shortcuts -collection:trame=src -vet
 #module shortcuts_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 shortcuts :: #import "trame:shortcuts"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 parse :: proc(t: ^testing.T, text: string, loc := #caller_location) -> platform.Hotkey {

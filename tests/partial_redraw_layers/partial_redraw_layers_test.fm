@@ -5,12 +5,12 @@
 //   odin test tests/partial_redraw_layers -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module partial_redraw_layers_test
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:markdown"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") ROW_HEIGHT :: 24
 // Each scene runs in both frame formats (src/md/infrastructure/frame-formats.md).

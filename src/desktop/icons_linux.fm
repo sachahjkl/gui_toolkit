@@ -1,5 +1,5 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // The icons of the person's icon theme (freedesktop.org Icon Theme specification 0.13):
 //   - the theme: the Settings portal's org.gnome.desktop.interface icon-theme (what GTK shows: dconf's), else
@@ -15,16 +15,16 @@
 // name is asked once (theme_mutex; the portal is asked with no lock held) until file_icons_forget.
 
 #import "base:runtime"
-virtual :: #import "formula:os"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
+virtual :: #import "std:os"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
 #import "../platform"
 #import "../png"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file")
 Icon_Dir_Type :: enum u8 { Threshold, Fixed, Scalable }

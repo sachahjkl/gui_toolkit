@@ -4,7 +4,7 @@ How the interface answers the hand is one struct, `ui.Feel`, held by `ui.State`.
 program reads the values with `ui.feel`, changes some, and gives them back with `ui.set_feel`. A settings page shows
 each field as a preference.
 
-```odin
+```formula
 f := ui.feel(&app.state)
 f.tooltip_delay_ms = 800
 f.step_shift = 5
@@ -22,7 +22,7 @@ preference of the settings page ([settings.md](settings.md)): `prefs_page.standa
 `Build_Params.animations` is what the system asks (`platform.os_animations_enabled`: its setting to reduce motion). The
 user's word goes over it:
 
-```odin
+```formula
 ui.set_animations(&s, .Off)        // System (the default): as Build_Params.animations; On: always; Off: never
 ui.set_smooth_scroll(&s, .On)      // Follow (the default): a notch glides when the window animates; On: always; Off: never
 a := ui.animations(&s)             // the setting; animations_on() says whether this build animates

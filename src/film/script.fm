@@ -1,9 +1,9 @@
 #module film
 
-#import "formula:math"
+#import "std:math"
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
+#import "std:collections"
 
 // A film's script acts as a person would, over time: each action makes the frames it lasts, the pointer glides between
 // places, each event goes through the program's own input (platform.inject_event). Positions are the window's client

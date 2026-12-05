@@ -1,4 +1,4 @@
-# Publishes site/ (plain HTML and CSS, its pages made by tk site_build) to GitHub Pages: https://trame.froment.software/
+# Publishes site/ (plain HTML and CSS, its pages made by trame site_build) to GitHub Pages: https://trame.froment.software/
 # Pages use the "GitHub Actions" source (set once: gh api -X POST repos/sachahjkl/gui_toolkit/pages -f build_type=workflow).
 name: Pages
 
@@ -10,7 +10,7 @@ on:
       - "CHANGELOG.md"
       - "docs/**"
       - "skills/**"
-      - "tools/tk/**"
+      - "tools/trame/**"
       - "src/site/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -34,17 +34,17 @@ jobs:
       - uses: Mic92/niks3-action@v1
         with:
           server-url: https://cache.froment.software
-      # the site, made by tk (pinned Formula compiler and cwebp from the flake shell): changelog pages, share metadata,
+      # the site, made by trame (pinned Formula compiler and cwebp from the flake shell): changelog pages, share metadata,
       # Docs section, agent skills catalog (skills/), and WebP pictures
-      - name: Build site (tk site_build)
+      - name: Build site (trame site_build)
         run: |
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o
-            cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
-            rm -f build/tk.o
-            ./build/tk site_build site _site
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/trame -o build/trame.o
+            cc -no-pie build/trame.o -lm -ldl -lpthread -o build/trame
+            rm -f build/trame.o
+            ./build/trame site_build site _site
           '
       - uses: actions/upload-pages-artifact@v5
         with:

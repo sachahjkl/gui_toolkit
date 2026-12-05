@@ -1,9 +1,9 @@
 #+build windows
 #module dragdrop_test
 
-#import "formula:testing"
-thread :: #import "formula:threads"
-win :: #import "formula:windows"
+#import "std:testing"
+thread :: #import "std:threads"
+win :: #import "std:sys/windows"
 #import "trame:platform"
 
 // What a thread answered: dragdrop_thread_init, twice.

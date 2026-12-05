@@ -6,16 +6,16 @@
 // the main cost; a miss (a new word, shaped) is timed for scale. Prints Markdown: per operation, as each thread sees it
 // (flat across thread counts: no contention).
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "../../src/font"
 testkit :: #import "../../src/testkit"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 THREAD_COUNTS :: [4]int{1, 2, 4, 8}
 // Operations per thread per path: a few tenths of a second each.

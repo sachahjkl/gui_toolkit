@@ -9,18 +9,18 @@
 //	SaveFile  (the same)
 //	SaveFiles (the same)
 
-#import "formula:strings"
+#import "std:strings"
 #import "../dbus"
 #import "../platform"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The interface, and the object the backend serves it at.
 PORTAL_INTERFACE :: "org.freedesktop.impl.portal.FileChooser"
 PORTAL_REQUEST_INTERFACE :: "org.freedesktop.impl.portal.Request"
 PORTAL_OBJECT :: "/org/freedesktop/portal/desktop"
-// The backend's bus name, as a portals.conf names it ("gtfilepicker").
-PORTAL_BUS_NAME :: "org.freedesktop.impl.portal.desktop.gtfilepicker"
+// The backend's bus name, as a portals.conf names it ("tramefilepicker").
+PORTAL_BUS_NAME :: "org.freedesktop.impl.portal.desktop.tramefilepicker"
 
 // The reply's response: chosen, cancelled by the person, ended otherwise.
 PORTAL_RESPONSE_SUCCESS :: 0

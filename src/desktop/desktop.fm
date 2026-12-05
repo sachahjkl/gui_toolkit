@@ -22,18 +22,18 @@
 //
 // Removal deletes only what carries the mark of the program: a shortcut with its AppUserModelID, a key or a .desktop
 // file that names its executable or holds its marker. A file of the same name made by something else stays.
-#module tk_desktop
+#module desktop
 
 #import "base:runtime"
 base :: #import "../base"
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 #import "../ascii"
 #import "../platform"
 i18n :: #import "../i18n"
 #import "../process"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 
 // What the program is on the desktop: its names and the marks of what it writes. Everything platform-specific derives

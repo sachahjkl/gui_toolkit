@@ -1,7 +1,7 @@
 #+build !windows
 #module lifecycle_test
 
-#import "formula:os"
+#import "std:os"
 #import "trame:base"
 #import "trame:platform"
 

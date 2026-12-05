@@ -1,8 +1,8 @@
 #module render
 
-fmt :: #import "formula:format"
-#import "formula:slice"
-win :: #import "formula:windows"
+fmt :: #import "std:format"
+#import "std:slice"
+win :: #import "std:sys/windows"
 #import "../platform"
 
 // A second window drawn by the same renderer (same device, textures, fonts and pipelines): a Surface is a swap chain of its

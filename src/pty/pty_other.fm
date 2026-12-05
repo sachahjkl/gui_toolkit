@@ -1,12 +1,12 @@
 #+build !linux
 #+build !windows
-#module tk_pty
+#module pty
 
 // No pseudo-terminal here yet: start says so, and nothing else can be reached without a Pty.
 
-#import "formula:io"
+#import "std:io"
 base :: #import "../base"
-#import "formula:os"
+#import "std:os"
 
 @(private)
 Sys :: struct {}

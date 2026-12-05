@@ -1,9 +1,9 @@
 # release: a program's release
 
-`import release "trame:release"` (the package is named `tk_release`). The steps of a release, the same on a laptop and in a
+`#import "trame:release"`. The steps of a release, the same on a laptop and in a
 release workflow; a project's own tool (`tools/<tool>`) gives them its `Release_Options` and calls them as its commands.
 
-```odin
+```formula
 config :: proc() -> release.Release_Options {
 	@(static) files := [?][2]string{{"README.md", "README.md"}, {"LICENSE", "LICENSE"}}
 	return {project = project(), dist = "build/dist", files = files[:], check = proc() -> cli.Exit { return run_check(nil) }}
@@ -22,7 +22,7 @@ and line, and release build; its fields read as the Release_Options's (`o.name`)
 `commands(o) -> [3]toolbox.Command` gives the three as commands of the project's tool (`package`, `notes`, `ship`), for
 `toolbox.tool_main`; the Release_Options is copied, its slices must live as long as the tool (a `@(static)` table, or main's frame):
 
-```odin
+```formula
 release_commands := release.commands(config())
 toolbox.tool_main("classeurtool", {build, test, check, release_commands[0], release_commands[1], release_commands[2]}, toolbox.ROOT_MARK_DEFAULT)
 ```
@@ -52,7 +52,7 @@ with `notes`' output (classeur's and papier's `.github/workflows/release.yml`).
 
 ## publish: the number, the commit, the tag and the push
 
-`release.publish(Publish)` is the end of every release, `ship`'s and the toolkit's own (`tk release`):
+`release.publish(Publish)` is the end of every release, `ship`'s and the toolkit's own (`trame release`):
 
 1. `git fetch --tags origin master`, then `origin/master` merged into HEAD when HEAD lacks some of it (a worktree or a
    detached HEAD works; a branch's own merges stay as they are);
@@ -66,6 +66,6 @@ When origin moved meanwhile (another session published), the atomic push is refu
 the tag are undone and it starts again at 1 with the next number, `Publish.tries` times (3). A tag is never published
 without its commit on master. `Publish.no_push` stops after the tag.
 
-The toolkit's own release (`tk release`, [CONTRIBUTING.md](../CONTRIBUTING.md)) gets its demo programs from the Release
+The toolkit's own release (`trame release`, [CONTRIBUTING.md](../CONTRIBUTING.md)) gets its demo programs from the Release
 workflow (`.github/workflows/release.yml`): one Windows x64 zip per demo, attached once the release is published.
-`odin run tools/tk -- demos` builds the same zips locally, in `build/demos`.
+`./build/trame demos` builds the same zips locally, in `build/demos`.

@@ -5,12 +5,12 @@
 // they were unfocused. The machined well dropped its lit rim, a pixel outside it, for an accent edge on its own edge:
 // focused, the field looked a pixel smaller on each side (two at 1.875).
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file")
 Outline :: struct { h, m, choice: int, field: ui.Line_Edit }

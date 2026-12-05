@@ -3,7 +3,7 @@
 `ui.preview` shows content (a picture, a page, a diagram) in a box: it fits there first, then the user zooms and moves
 it. Every program that shows a picture or a document has the same gestures, and none draws them again.
 
-```odin
+```formula
 app.pv: ui.Preview                                        // one per thing shown: ui.preview_reset when another comes
 ui.next({width = ui.fill(), height = ui.fill()})
 r := ui.preview_image("###shot", &app.pv, tex, {f32(w), f32(h)}, {buttons = true, radius = 6})

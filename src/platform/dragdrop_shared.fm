@@ -1,7 +1,7 @@
 #+build windows, linux
 #module platform
 
-#import "formula:collections"
+#import "std:collections"
 
 // The API of drag and drop that does not depend on the system's transport: what a window keeps (Dnd_State, one on each
 // system, with these fields) and what the app asks of it. dragdrop.odin has the description.

@@ -1,11 +1,11 @@
 #+build linux
 #module pacing_test
 
-#import "formula:posix"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+#import "std:sys/posix"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "trame:platform"
-#import "formula:testing"
+#import "std:testing"
 
 // A nested wait_handle with no limit waits for the handle, as on Windows (0 must not become poll's "do not wait").
 @(private = "file") WRITER_COMES_AFTER :: 50 * time.Millisecond

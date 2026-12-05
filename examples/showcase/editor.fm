@@ -2,14 +2,14 @@
 
 // The editor's scene: a dock (ui.dock_begin) split in stacks of tabs, the files at the left, two files of code and an
 // outline at the right, the find open over the code shown: its matches lit over the code's own colours. What the dock's
-// tabs and the find's matches look like in a program's own layout (tk screenshots, the before and after of a look).
+// tabs and the find's matches look like in a program's own layout (trame screenshots, the before and after of a look).
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "trame:syntax"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file") EDITOR_FILES :: 1
 @(private = "file") EDITOR_WORDS :: 2

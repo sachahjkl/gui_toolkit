@@ -5,9 +5,9 @@
 // so the line is in the app's data when the frame is built. The queue is a Post_Queue (post_queue.odin: a lock-free
 // ring).
 
-#import "formula:sync"
+#import "std:sync"
 #import "../platform"
-#import "formula:collections"
+#import "std:collections"
 
 // The ring's size and how many calls a build runs at most (the rest wait for the next frame: needs_frame says so).
 POST_CAPACITY_DEFAULT :: 1024

@@ -1,7 +1,7 @@
-// Package tk_licence: a program's paid licence, checked offline. A licence is a signed statement: a product, an edition, a
+// Package licence: a program's paid licence, checked offline. A licence is a signed statement: a product, an edition, a
 // name, an e-mail address, a date and an order number, signed with Ed25519 by the seller's private key (the project's tool:
 // toolbox.licence_commands, or the shop's worker: licence-worker/). The program carries the public half (Product.public_key)
-// and checks the signature itself, with no network. (Named tk_licence: a program may have a `licence` package of its own.)
+// and checks the signature itself, with no network.
 //
 // Text form (what is pasted, or kept in a file of the product's extension; white space, quotes and lines that start with
 // '#' are ignored):
@@ -15,19 +15,19 @@
 //
 // The words said to the user are the program's: error_text names no product. The file of a licence and its store are in
 // store.odin (read and written off the interface's thread).
-#module tk_licence
+#module licence
 
 #import "base:runtime"
-ed25519 :: #import "formula:crypto"
-base64 :: #import "formula:encoding"
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:strconv"
-#import "formula:strings"
+ed25519 :: #import "std:crypto"
+base64 :: #import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
 i18n :: #import "../i18n"
 signing :: #import "../signing"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // Longest key text taken, and longest value of a field: a licence is a few hundred bytes.
 MAX_TEXT  :: 8192

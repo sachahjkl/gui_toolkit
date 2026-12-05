@@ -2,13 +2,13 @@
 
 // The layout: sizes against what a box asks for, the room shared along a row, what is too much, wrapping, floating, DPI and zoom.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") WINDOW :: [2]int{400, 300}
 

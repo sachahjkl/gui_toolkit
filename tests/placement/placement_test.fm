@@ -3,9 +3,9 @@
 //   odin test tests/placement -collection:trame=src -vet
 #module placement_test
 
-#import "formula:os"
-#import "formula:testing"
-win :: #import "formula:windows"
+#import "std:os"
+#import "std:testing"
+win :: #import "std:sys/windows"
 #import "trame:platform"
 
 @(test)

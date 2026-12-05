@@ -1,13 +1,13 @@
 #+build windows
-#module tk_shortcuts
+#module shortcuts
 
 // Windows: RegisterHotKey on the program's window (platform.hotkey_register), one id per shortcut from 1, from the
 // window's thread. A press comes as a Hotkey event of that window: feed turns it into an activation.
 
-#import "formula:strings"
+#import "std:strings"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file")
 Windows :: struct {

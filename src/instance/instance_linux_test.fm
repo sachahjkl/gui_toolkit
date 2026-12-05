@@ -1,13 +1,13 @@
 #+build linux
-#module tk_instance
+#module instance
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:linux"
-#import "formula:testing"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:os"
 
 // Options that give no wait wait WAIT_MS_DEFAULT; a name nobody owns is not running, and asks to quit go nowhere, at once:
 // no owner is no socket, and the default wait is for an owner that starts or closes.

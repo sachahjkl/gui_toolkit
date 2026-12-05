@@ -1,7 +1,7 @@
 #module platform
 
-#import "formula:strings"
-#import "formula:os"
+#import "std:strings"
+#import "std:os"
 
 // The AppUserModelID of a program: its publisher and its name, each in PascalCase of ASCII letters and digits, joined by a
 // dot ("Froment Software", "opencode native": "FromentSoftware.OpencodeNative"). Derived, never written: the build's

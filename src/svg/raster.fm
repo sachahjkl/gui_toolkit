@@ -1,10 +1,10 @@
-#module tk_svg
+#module svg
 
-#import "formula:math"
+#import "std:math"
 font :: #import "../font"
 paint :: #import "../paint"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The drawing as pixels, on the CPU (a picture to copy or to save, where no frame is drawn): `scale` pixels per unit of its
 // viewBox, on `background` (sRGB, straight; transparent: {}), its colours through `o.recolor` as draw_doc has them. Texts are

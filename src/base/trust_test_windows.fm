@@ -1,10 +1,10 @@
 #+build windows
 #module gt_base
 
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
-win :: #import "formula:windows"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+win :: #import "std:sys/windows"
 
 // Only an administrator's folders, by a full path: System32 (not its folders that users write), Program Files.
 @(test)

@@ -1,11 +1,11 @@
 #+build windows
 #module run_tests
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-tk :: #import "../tk"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+trame :: #import "../trame"
+#import "std:strings"
 
 // The Direct3D 12 runtime of the tests: the Agility SDK, embedded in each test program when build/D3D12 has it as pinned (tk
 // fetch_d3d12, before they are built); WARP 1.0.22 (shader model 6.9) and the debug layer beside them in build/tests, where
@@ -13,7 +13,7 @@ tk :: #import "../tk"
 // A program that ships has neither beside it.
 d3d12_runtime_prepare :: proc(root: string) -> bool {
 	build, _ := strings.join(context.temp_allocator, []string{root, "build"}, "/")
-	if why := tk.fetch_d3d12(build, debug = true); why != "" {
+	if why := trame.fetch_d3d12(build, debug = true); why != "" {
 		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "the Direct3D 12 runtime of the tests: %s\n", fmt.value(why)))
 		return false
 	}

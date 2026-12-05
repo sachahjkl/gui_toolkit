@@ -1,6 +1,6 @@
 # turn: angles in turns
 
-`import turn "trame:turn"` (or the relative path of the submodule). Any target.
+`#import "trame:turn"` (or the relative path of the submodule). Any target.
 
 Every angle the toolkit takes or gives is in **turns**: a whole circle is 1, a quarter turn 0.25, half a turn 0.5. A
 value read from one API goes into another as it is. The design and its reasons: `src/md/infrastructure/angles.md`.
@@ -20,7 +20,7 @@ Each procedure takes an `f32` or an `f64` and gives the same type.
 A multiple of a quarter turn is exact: `sincos(0.25)` is `(1, 0)`, `cos(0.5)` is -1, `sin(1)` is 0, and
 `atan2` of a point on an axis is 0, 0.25, 0.5 or -0.25. The trigonometry reduces the angle to the nearest quarter turn
 first, then turns the rest's sine and cosine by that quarter with swaps and signs. A rotation by a quarter turn is
-therefore an exact matrix, and a test compares it with `==`. Elsewhere the result agrees with `core:math` within 1e-6
+therefore an exact matrix, and a test compares it with `==`. Elsewhere the result agrees with `std:math` within 1e-6
 (`f32`) and 1e-12 (`f64`).
 
 ## Conversions
@@ -33,7 +33,7 @@ once, where they come in.
 | `from_degrees(d)`, `to_degrees(turns)` | 360 degrees to a turn |
 | `from_radians(r)`, `to_radians(turns)` | 2π radians to a turn |
 
-```odin
+```formula
 // A pen's tilt from the system, in degrees: turns from here on.
 info.tilt.x = turn.from_degrees(f32(pen.tiltX))
 // A rotation by an eighth of a turn, clockwise on screen.

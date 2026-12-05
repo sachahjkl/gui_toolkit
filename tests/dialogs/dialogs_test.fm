@@ -5,12 +5,12 @@
 #module dialogs_test
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:testing"
-win :: #import "formula:windows"
+#import "std:strings"
+#import "std:testing"
+win :: #import "std:sys/windows"
 #import "trame:platform"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(test)
 patterns_are_normalized :: proc(t: ^testing.T) {

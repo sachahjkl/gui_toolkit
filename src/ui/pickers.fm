@@ -1,12 +1,12 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "../draw"
 i18n :: #import "../i18n"
 #import "../platform"
 turn :: #import "../turn"
-#import "formula:memory"
+#import "std:memory"
 
 // Color pickers: a saturation/value square, a hue bar and an alpha bar, a hue and saturation disc (hue_sat_picker), a bar
 // whose track is any colour gradient (color_bar). They edit values owned by the caller (hue, sat, val,

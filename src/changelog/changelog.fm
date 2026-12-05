@@ -1,6 +1,6 @@
 // Package changelog: a CHANGELOG.md made of fragments, one file per change in changelog.d/, assembled into a version's section
 // when the version is published. Branches never touch CHANGELOG.md nor the version, so two merges never conflict on them.
-// The package is named tk_changelog; tools/changelog and release.ship call it.
+// tools/changelog and release.ship call it.
 //
 // A fragment is changelog.d/<yyyyMMdd-HHmmss>-<subject>.md (subject: lowercase letters, digits and '-'):
 //     type: Added                       (Added | Changed | Deprecated | Removed | Fixed | Security)
@@ -10,15 +10,15 @@
 // CHANGELOG.md follows Keep a Changelog: `## [x.y.z] - yyyy-mm-dd hh:mm` sections (UTC), newest first, the versions' links at its end.
 // An `## [Unreleased]` section written by hand (a project from before the fragments) is read too: assemble moves its entries
 // into the version, after the fragments', and removes it.
-#module tk_changelog
+#module changelog
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "../ascii"
-#import "formula:collections"
+#import "std:collections"
 
 // Keep a Changelog's, in the order of a version's subsections.
 TYPE_NAMES := [6]string{"Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"}

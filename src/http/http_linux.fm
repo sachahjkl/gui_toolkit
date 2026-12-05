@@ -1,18 +1,18 @@
 #+build linux
-#module tk_http
+#module http
 
 // libcurl, by dlopen: a program that never asks for a URL starts on a system without it.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:posix"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/posix"
+time :: #import "std:temporal"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private)
 Curl :: struct {

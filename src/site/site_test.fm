@@ -1,15 +1,15 @@
-#module tk_site
+#module site
 
 cli :: #import "../cli"
 
-#import "formula:json"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:encoding/json"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 toolbox :: #import "../toolbox"
-#import "formula:collections"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+fmt :: #import "std:format"
 
 SAMPLE_CHANGES :: `# Changelog
 

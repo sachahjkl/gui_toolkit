@@ -4,13 +4,13 @@
 // frame's bottom panel goes across; a choice there is the person's span, kept with the layout; its reset gives the
 // program's back. The top panel's line shows only while the frame has a top zone.
 
-#import "formula:testing"
+#import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-fmt :: #import "formula:format"
+#import "std:collections"
+fmt :: #import "std:format"
 
 @(private = "file")
 PANEL_DEFS := [1]config.Def{

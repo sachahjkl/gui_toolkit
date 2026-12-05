@@ -17,7 +17,7 @@
 // The implicit state machine: Following (the view goes to the chosen cell, eased) -> a wheel -> Free (the view stays
 // where the wheel put it) -> another chosen cell -> Following. A count that shrinks clamps the view.
 
-#import "formula:math"
+#import "std:math"
 
 // How fast the view follows (halvings of the distance a second), and the cells a wheel notch moves.
 CELL_ROW_RATE :: 18.0

@@ -13,11 +13,11 @@
 // and composed text on both backends; libdecor draws client-side window decorations on a Wayland compositor that does
 // not decorate windows itself (GNOME), falling back to a plain undecorated surface when it too is missing.
 
-#import "formula:posix"
-#import "formula:sync"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:os"
+#import "std:sys/posix"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:os"
 
 @(private) Lib :: posix.Symbol_Table
 

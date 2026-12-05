@@ -1,10 +1,10 @@
 #module ascii
 
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:strings"
+#import "std:testing"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // A-Z and a-z alone change case: the Kelvin sign U+212A and the long s U+017F are no 'k' and no 's'.
 @(test)

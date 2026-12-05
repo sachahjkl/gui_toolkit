@@ -1,8 +1,8 @@
-#module tk_crash_bar
+#module crash_bar
 
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:os"
+#import "std:strings"
+#import "std:testing"
+#import "std:os"
 
 // The kind of a report is its file's name; its reason is the header's line, never one of a section.
 @(test)

@@ -12,12 +12,12 @@
 // calling worker thread (never the shared UI-thread bus), pumping it until the Response signal with the matching
 // request path arrives.
 
-#import "formula:strings"
-#import "formula:sync"
+#import "std:strings"
+#import "std:sync"
 #import "../dbus"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private) PORTAL_SERVICE :: "org.freedesktop.portal.Desktop"
 @(private) PORTAL_PATH :: "/org/freedesktop/portal/desktop"

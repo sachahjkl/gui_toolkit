@@ -3,18 +3,18 @@
 //   odin test tests/flate -collection:trame=src -vet
 #module flate_test
 
-#import "formula:compress"
-fmt :: #import "formula:format"
-rand :: #import "formula:random"
-mem :: #import "formula:memory"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:archive/compress"
+fmt :: #import "std:format"
+rand :: #import "std:random"
+mem :: #import "std:memory"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 base :: #import "trame:base"
 #import "trame:flate"
 testkit :: #import "trame:testkit"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // gzip of the numbers (i * 7919) % 10007 for i in 0 ..< 300, joined by spaces, made by .NET's GZipStream (dynamic codes)
 @(private = "file", rodata)
@@ -126,10 +126,10 @@ dynamic_codes_on_text :: proc(t: ^testing.T) {
 	buf := mem.allocator_make_slice(context.allocator, u8, len(big) + 64)
 	defer mem.allocator_free_slice(context.allocator, buf)
 	written, zerr := compress.zlib_decompress_into(buf, z)
-	testing.expectf(t, zerr == .None && string(buf[:written]) == big, "formula:compress: %v", fmt.value(int(zerr)))
+	testing.expectf(t, zerr == .None && string(buf[:written]) == big, "std:archive/compress: %v", fmt.value(int(zerr)))
 }
 
-// What another encoder makes (formula:compress at each of its modes: stored, fixed, dynamic, auto)
+// What another encoder makes (std:archive/compress at each of its modes: stored, fixed, dynamic, auto)
 // inflates in chunks of 7 bytes.
 @(test)
 streams_of_core_compress :: proc(t: ^testing.T) {
@@ -165,7 +165,7 @@ stored_blocks_for_noise :: proc(t: ^testing.T) {
 			buf := mem.allocator_make_slice(context.allocator, u8, len(noise) + 64)
 			defer mem.allocator_free_slice(context.allocator, buf)
 			written, zerr := compress.zlib_decompress_into(buf, packed)
-			testing.expect(t, zerr == .None && string(buf[:written]) == string(noise), "formula:compress")
+			testing.expect(t, zerr == .None && string(buf[:written]) == string(noise), "std:archive/compress")
 		}
 	}
 	_, err := flate.inflate(.Raw, flate.deflate(.Raw, noise, context.temp_allocator), limit = 1000)

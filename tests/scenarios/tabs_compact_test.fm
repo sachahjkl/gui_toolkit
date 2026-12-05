@@ -4,14 +4,14 @@
 // DENSE_FONT_SCALE of the page's, the chosen tab marked by an accent bar inside the strip and the line whole under every
 // tab; the normal size's chosen tab covers the line, as before.
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-fmt :: #import "formula:format"
+#import "std:collections"
+fmt :: #import "std:format"
 
 @(private = "file", rodata) COMPACT_TABS := [3]string{"Alpha", "Beta", "Gamma"}
 

@@ -4,20 +4,20 @@
 #module instance_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 inst :: #import "trame:instance"
 #import "trame:testkit"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 #import "base:intrinsics"
-#import "formula:linux"
+#import "std:sys/linux"
 
 @(private = "file") unique_counter: u64
 

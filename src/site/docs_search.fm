@@ -1,9 +1,9 @@
-#module tk_site
+#module site
 
 // The documentation's search: an index the page loads once (a JSON array: each page's address, title, section and the start of
 // its plain text), and a script with no dependency that scores a query against it. No server, no request elsewhere.
 
-#import "formula:strings"
+#import "std:strings"
 
 Search_Doc :: struct {
 	url:     string,   // root-absolute: "/docs/cdp/"

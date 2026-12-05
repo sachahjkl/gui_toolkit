@@ -4,9 +4,9 @@
 // at its start: pre-warmed, every test session compiled eight and waited for them at its end, used or not (on WARP the
 // slowest packages of the CI spent most of their time there). A window's renderer still pre-warms: its start hides it.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:render"
-#import "formula:os"
+#import "std:os"
 
 @(test)
 an_offscreen_renderer_does_not_prewarm :: proc(t: ^testing.T) {

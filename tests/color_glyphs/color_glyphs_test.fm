@@ -5,18 +5,18 @@
 
 #import "base:intrinsics"
 #import "base:runtime"
-mem :: #import "formula:memory"
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
+mem :: #import "std:memory"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
 #import "trame:testkit/unwatched"
 testkit :: #import "trame:testkit"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 COLRV1 :: #load("data/test_glyphs-glyf_colr_1.ttf")
 SBIX :: #load("data/twemoji_smiley-sbix.ttf")

@@ -8,7 +8,7 @@ The pieces, one per concern:
 
 | Piece | Where | What it does |
 |---|---|---|
-| `trame:licence` (package `tk_licence`) | `src/licence` | the key's format, its check, its store in the user's folder (the program) |
+| `trame:licence` | `src/licence` | the key's format, its check, its store in the user's folder (the program) |
 | the tool's commands | `src/toolbox/licence.fm` | the key pair, a licence issued by hand, a check, the Paddle catalogue, the Worker's secrets |
 | the Worker | `licence-worker/` | a Cloudflare Worker: Paddle's webhook to a signed licence, kept, mailed, shown. One deploy per product |
 | the pages | `src/site/licence.fm` | the pricing page's buy block, the thank-you page, six template pages |
@@ -48,8 +48,8 @@ neutral words that name no product; a program can word its own.
 
 The program describes its licence once, as a constant:
 
-```odin
-import licence "trame:licence"
+```formula
+#import "trame:licence"
 
 LICENCE :: licence.Product{
 	name           = "app",                    // the payload's "product"
@@ -82,9 +82,9 @@ A `Store` keeps the licence in a small file: `licence<ext>` in `platform.user_di
 the store that touches the file blocks on the disk: call it in a task (`ui.task`, docs/tasks.md), never on the interface's
 thread. The store's own lock keeps one operation at a time, so the interface and its tasks can share it.
 
-```odin
+```formula
 app.licences = new(licence.Store)
-licence.store_init(app.licences, {product = LICENCE, released = APP_RELEASED, accept_dev = ODIN_DEBUG})
+licence.store_init(app.licences, {product = LICENCE, released = APP_RELEASED, accept_dev = #config(DEBUG, false)})
 
 // the status, read in a task; the interface shows the last one it got
 ui.task(&app.ui, proc(d: rawptr) {
@@ -128,7 +128,7 @@ store that holds a licence keeps its own. A seed the store does not accept goes 
 
 The file dialog of the program, then the install, both off the interface's thread:
 
-```odin
+```formula
 ui.file_dialog(&app.ui, .Open, licence.file_dialog(LICENCE, "Choose a licence file", "App licence"), proc(r: platform.Dialog_Result, user: rawptr) {
 	if r.status != .Chosen || len(r.paths) == 0 { return }
 	install_file_in_a_task((^App)(user), r.paths[0])   // (copy the path: it is freed after the call)
@@ -152,7 +152,7 @@ cover its version is the program's choice.
 
 A program's tool has the commands `licence` and `paddle` (docs/toolbox.md, "A project's tool"):
 
-```odin
+```formula
 LICENCE_TOOL :: toolbox.Licence_Tool{
 	product  = LICENCE,
 	dev_seed = "…",   // the development pair's private key: public on purpose (tests, screenshots, the sandbox)
@@ -219,7 +219,7 @@ one Durable Object: a webhook delivered twice issues one licence and sends one m
 removed after `PII_RETENTION_DAYS`.
 
 Its tests run with a sample product whose constants are those of `src/licence/licence_test.fm`: the Worker signs the very
-texts the Odin package signs for the same fields, with and without years of updates, and Wren's settings give Wren's
+texts the Formula package signs for the same fields, with and without years of updates, and Wren's settings give Wren's
 licences.
 
 ## The site

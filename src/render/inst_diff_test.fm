@@ -1,9 +1,9 @@
 #module render
 
-#import "formula:testing"
-#import "formula:collections"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:testing"
+#import "std:collections"
+#import "std:memory"
+fmt :: #import "std:format"
 
 // Day-one tests for Step 6 (dirty-range instance upload):
 // 1. Pure range differ: empty shadow, unchanged frame (0 ranges), single mid-buffer edit (trimmed to 1 instance),

@@ -1,8 +1,8 @@
 #module render
 
 #import "base:intrinsics"
-#import "formula:simd"
-#import "formula:math"
+#import "std:simd"
+#import "std:math"
 
 // Rows of texels read back from the GPU, made the pixels a program gets: 4 texels (one SSE or NEON register) at once.
 

@@ -80,7 +80,7 @@ client now uses this package; opencode native can drop ureq and tungstenite for 
 - **libcurl's WebSocket API (`curl_ws_*`, `CONNECT_ONLY` = 2).** The first version used it: the frames were curl's. It
   is missing from libcurl before 7.86 and from the many builds without `--enable-websockets` (nixpkgs' among them), and
   the CDP client cannot fail on them.
-- **Our own socket over `core:net` for every address.** What CDP had: no TLS, no proxy. curl's raw connection gives both.
+- **Our own socket over `std:net` for every address.** What CDP had: no TLS, no proxy. curl's raw connection gives both.
   Only a socket to the loopback, which needs neither, has a connection of our own.
 - **A Rust crate (tungstenite, ureq).** A second toolchain and a static library per program, and its own TLS beside the
   system's certificates.

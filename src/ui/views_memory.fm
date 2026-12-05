@@ -7,10 +7,10 @@
 //
 // An absent field is the default of View_Options. A line that does not parse is ignored: its id gets the defaults.
 
-fmt :: #import "formula:format"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:os"
 
 View_Memory :: struct {
 	as:       Maybe(View_Presentation),   // the last presentation the user chose (nil: none yet)

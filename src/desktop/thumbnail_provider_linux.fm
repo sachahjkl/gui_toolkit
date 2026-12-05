@@ -1,17 +1,17 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // The Thumbnails part on Linux: $XDG_DATA_HOME/thumbnailers/<slug>.thumbnailer (thumbnailer_text), which every file
 // manager of the freedesktop.org family reads, the program itself its command. Ours: the identity's entry_marker key, or
 // an Exec that runs the executable, as a desktop entry.
 
 #import "base:runtime"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
 #import "../fsx"
 #import "../platform"
-#import "formula:collections"
+#import "std:collections"
 
 // <thumbnailers_dir>/<slug>.thumbnailer ("" when neither the option nor the data directory is known).
 @(private)

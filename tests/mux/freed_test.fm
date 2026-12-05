@@ -6,12 +6,12 @@
 // the fill is checked at the end.
 
 #import "base:runtime"
-mem :: #import "formula:memory"
-#import "formula:testing"
+mem :: #import "std:memory"
+#import "std:testing"
 mux :: #import "trame:mux"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file") FREED :: 0xDD
 

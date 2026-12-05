@@ -1,5 +1,5 @@
 #+build linux
-#module tk_instance
+#module instance
 
 // The paths of this system keep their case (key, same_identity).
 @(private) PATHS_FOLD_CASE :: false
@@ -15,16 +15,16 @@
 // taken, 2 a different identity, 0 refused (closing). The owner reads its socket in pump_messages, on the thread that
 // called owner_start, as the Windows owner gets its WM_COPYDATA in the message pump.
 
-endian :: #import "formula:encoding"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:linux"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:threads"
+endian :: #import "std:encoding/base"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/linux"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:threads"
 
 // How long the owner waits for the bytes of a message once a start has connected (it writes them at once).
 @(private = "file") READ_MS :: 1000

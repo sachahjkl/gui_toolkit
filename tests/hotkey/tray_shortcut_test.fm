@@ -3,7 +3,7 @@
 // A tray menu item's shortcut (platform/tray.odin), in the forms the systems show it: dbusmenu's keys on Linux, the
 // item's text after a tab on Windows.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 
 @(test)

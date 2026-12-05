@@ -1,7 +1,7 @@
 #module platform
 
-#import "formula:testing"
-fmt :: #import "formula:format"
+#import "std:testing"
+fmt :: #import "std:format"
 
 @(test)
 wait_deadline_multiple_callers_and_gate :: proc(t: ^testing.T) {

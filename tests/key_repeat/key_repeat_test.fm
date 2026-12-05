@@ -3,7 +3,7 @@
 //   odin test tests/key_repeat -collection:trame=src -vet
 #module key_repeat_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
 
 @(test)

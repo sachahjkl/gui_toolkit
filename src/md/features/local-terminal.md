@@ -28,7 +28,7 @@ one. Before, only Tower had a terminal, and its pseudo-terminals ran on the open
 - **One emulator, Ghostty's.** It is the one whose answers programs expect (Tower measured it), fast, and its C API is
   stable since its tag `vt-1.0.0`. Refused: an emulator of our own (years of edge cases); a second one per program.
 - **Built once, in the toolkit's prebuilt native libraries.** libghostty-vt is built by Zig, pinned, into the archives
-  the toolkit's release publishes and the Nix package the cache holds, beside `gt_native`: a program's CI downloads it
+  the toolkit's release publishes and the Nix package the cache holds, beside `trame_native`: a program's CI downloads it
   and builds nothing (the rule since the toolkit's v0.375). Zig is needed only where the toolkit builds its natives.
 - **The interface never waits.** Reading the child blocks: a thread per child. Writing can block when the child does
   not read: the keys go to a queue that the same thread writes. Start and stop run on a chore.

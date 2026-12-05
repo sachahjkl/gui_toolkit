@@ -3,7 +3,7 @@
 //   odin test tests/preview -collection:trame=src -vet
 #module preview_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:testkit/session"
 #import "trame:ui"

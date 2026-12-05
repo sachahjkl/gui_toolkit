@@ -5,13 +5,13 @@
 // Writer (the arg_* helpers wrap the common shapes); call() blocks until the reply (bounded), call_async() returns at
 // once and runs a handler when the reply arrives through dispatch().
 
-virtual :: #import "formula:os"
-#import "formula:strings"
-#import "formula:posix"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+virtual :: #import "std:os"
+#import "std:strings"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") NS_PER_MS :: 1_000_000
 @(private = "file") RECV_CHUNK_BYTES :: 8192

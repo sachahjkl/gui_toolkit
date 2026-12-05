@@ -9,9 +9,9 @@
 //   ui.act_shown("setting:appearance.theme")                    a window of the program showed it in its last frame
 //   ui.act_go("setting:appearance.theme")                       goes there now, or when a next build shows it
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
-#import "formula:collections"
+#import "std:collections"
 
 // How long go to lights the element it shows (ms), and the builds it waits for an element not shown yet (the settings
 // opened by the same press come at the next build).

@@ -12,12 +12,12 @@
 // entry. It imports the core library and the pure package only: a small console program.
 #module console_launcher
 
-#import "formula:strconv"
-#import "formula:strings"
-win :: #import "formula:windows"
+#import "std:text/strconv"
+#import "std:strings"
+win :: #import "std:sys/windows"
 cl :: #import "../../src/console_launcher"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 LAUNCHER_MARK    :: #config(LAUNCHER_MARK, "")
 LAUNCHER_DEFAULT :: #config(LAUNCHER_DEFAULT, "detach")

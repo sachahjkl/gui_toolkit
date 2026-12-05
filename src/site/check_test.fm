@@ -1,10 +1,10 @@
-#module tk_site
+#module site
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 
 @(test)
 a_path_is_a_file_of_the_folder :: proc(t: ^testing.T) {

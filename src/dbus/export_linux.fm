@@ -7,10 +7,10 @@
 // host calls a handful of methods (Activate, ContextMenu, Scroll) and reads properties.
 
 #import "base:runtime"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
 
 // The bus's answers to RequestName that mean the name is ours.
 @(private = "file") REQUEST_NAME_PRIMARY_OWNER :: 1

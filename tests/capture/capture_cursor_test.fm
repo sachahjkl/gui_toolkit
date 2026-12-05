@@ -2,7 +2,7 @@
 // against the picture (what the Windows backend draws into). No desktop needed.
 #module capture_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:capture"
 
 @(test)

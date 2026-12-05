@@ -5,14 +5,14 @@
 // reaches the program's palette_chosen; the keys in the other window move it there; the recorder of a key gives it back
 // in the window it was asked from.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") PW_FRAMES_MAX :: 40
 @(private = "file") PW_BOUND :: 10 * time.Second

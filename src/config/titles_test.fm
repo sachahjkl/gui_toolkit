@@ -1,6 +1,6 @@
-#module tk_config
+#module config
 
-#import "formula:testing"
+#import "std:testing"
 
 @(test)
 titles_read_as_phrases :: proc(t: ^testing.T) {

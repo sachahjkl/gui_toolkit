@@ -10,12 +10,12 @@
 //   * for the rest (what opens a window and stays): lets go of it and gives the prompt back.
 // Which is which is the program's: its Rules. `--cli` anywhere makes the launcher wait, whatever the rest; the program
 // never sees it. desktop.install writes the launcher beside the executable with the PATH entry (desktop/launcher.odin).
-#module tk_console_launcher
+#module console_launcher
 
-#import "formula:strings"
+#import "std:strings"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 Mode :: enum u8 {
 	Detach,   // start the program and return: its window

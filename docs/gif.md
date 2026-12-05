@@ -1,9 +1,9 @@
 # gif
 
-An animated GIF encoder (GIF89a) for screen recordings, and a decoder of a GIF's frames. Pure Odin, any target.
+An animated GIF encoder (GIF89a) for screen recordings, and a decoder of a GIF's frames. Pure Formula, any target.
 
-```odin
-import "trame:gif"
+```formula
+#import "trame:gif"
 
 e: gif.Encoder
 gif.begin(&e, width, height, loop_count = 0)        // 0: loops for ever
@@ -36,7 +36,7 @@ With a writer (`begin(..., write = proc(user, data) -> bool, user = ...)`), the 
 
 ## Decoding
 
-```odin
+```formula
 rgba, width, height, ok := gif.decode(data)   // the first frame, RGBA8 with straight alpha, in the allocator
 ```
 
@@ -47,7 +47,7 @@ GIF.
 
 ### Every frame
 
-```odin
+```formula
 frames, width, height, ok := gif.decode_frames(data)             // every frame, each the whole canvas
 defer gif.frames_destroy(frames)
 for f in frames { show(f.pixels, f.delay_ms) }
@@ -89,7 +89,7 @@ before it fills its frame keeps what came, the rest transparent. The decoder nev
 `tests/gif`: the encoder's files read back by a decoder of the test's own (every frame, as a browser shows it), and
 `gif.decode` on files made by hand (one pixel, both tables, transparency, interlace at every height up to 16, a frame
 off the screen's corner, a short stream), on the encoder's files pixel for pixel, and on damage: every cut of a file,
-every byte of it changed, codes that name no string, bad code sizes, a screen past the limit. `frames_test.odin`: every
+every byte of it changed, codes that name no string, bad code sizes, a screen past the limit. `frames_test.fm`: every
 frame with its disposal and delay, the first alone, a budget of two frames, the decoder one frame at a time, a frame
 that asks for 65535 x 65535, a frame past the screen clipped, and a fuzz test with a fixed seed (`GIF_FUZZ_ROUNDS`,
 4000).

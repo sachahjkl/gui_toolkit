@@ -1,4 +1,4 @@
-# gt-file-picker
+# trame-file-picker
 
 Asks the person for files or a folder, and gives your program what they chose. Any program can call it: a shell
 script, a program in any language, a program built on gui_toolkit. On Linux it can also be the desktop's file chooser
@@ -11,8 +11,8 @@ subfolders, a preview, thumbnails, the keys of a file manager.
 
 Each release of gui_toolkit has it, on [its releases page](https://github.com/sachahjkl/gui_toolkit/releases):
 
-- `gt-file-picker-windows-x64.zip`: `gt-file-picker.exe`. It needs nothing beside it.
-- `gt-file-picker-linux-x64.tar.gz`: `bin/gt-file-picker` and the portal's files in `share/`.
+- `trame-file-picker-windows-x64.zip`: `trame-file-picker.exe`. It needs nothing beside it.
+- `trame-file-picker-linux-x64.tar.gz`: `bin/trame-file-picker` and the portal's files in `share/`.
 
 On Linux the program opens these system libraries when it starts. Every desktop distribution has them.
 
@@ -28,11 +28,11 @@ toolkit's pinned Nixpkgs).
 ## Commands
 
 ```
-gt-file-picker open [--multiple] [options]     files to open
-gt-file-picker save [--name NAME] [options]    a file to save
-gt-file-picker folder [options]                a folder
-gt-file-picker --json < request.json           the request as JSON, the answer as JSON
-gt-file-picker --portal                        the XDG portal's FileChooser backend (Linux)
+trame-file-picker open [--multiple] [options]     files to open
+trame-file-picker save [--name NAME] [options]    a file to save
+trame-file-picker folder [options]                a folder
+trame-file-picker --json < request.json           the request as JSON, the answer as JSON
+trame-file-picker --portal                        the XDG portal's FileChooser backend (Linux)
 ```
 
 | Option | |
@@ -50,7 +50,7 @@ gt-file-picker --portal                        the XDG portal's FileChooser back
 The chosen paths go to stdout, one per line. A path with a line break in it is only safe with `--json`.
 
 ```sh
-files=$(gt-file-picker open --multiple --filter "Images:*.png;*.jpg") || exit
+files=$(trame-file-picker open --multiple --filter "Images:*.png;*.jpg") || exit
 ```
 
 ## Exit codes
@@ -87,20 +87,20 @@ The answer:
 ## The desktop's file chooser (Linux)
 
 With `--portal` the program serves `org.freedesktop.impl.portal.FileChooser` (OpenFile, SaveFile, SaveFiles) under
-the name `org.freedesktop.impl.portal.desktop.gtfilepicker`. Each request opens its own picker, in a process of its
+the name `org.freedesktop.impl.portal.desktop.tramefilepicker`. Each request opens its own picker, in a process of its
 own. To make it the desktop's file chooser:
 
-1. Put `share/xdg-desktop-portal/portals/gtfilepicker.portal` in `/usr/share/xdg-desktop-portal/portals/` (or the
+1. Put `share/xdg-desktop-portal/portals/tramefilepicker.portal` in `/usr/share/xdg-desktop-portal/portals/` (or the
    `share` of your system's prefix).
-2. Put `share/dbus-1/services/org.freedesktop.impl.portal.desktop.gtfilepicker.service` in
-   `~/.local/share/dbus-1/services/`, and set its `Exec=` to where `gt-file-picker` is.
+2. Put `share/dbus-1/services/org.freedesktop.impl.portal.desktop.tramefilepicker.service` in
+   `~/.local/share/dbus-1/services/`, and set its `Exec=` to where `trame-file-picker` is.
 3. In `~/.config/xdg-desktop-portal/portals.conf` (or `<desktop>-portals.conf`), route the file chooser to it and
    keep your desktop's backend for the rest:
 
    ```ini
    [preferred]
    default=<your desktop's backend>
-   org.freedesktop.impl.portal.FileChooser=gtfilepicker
+   org.freedesktop.impl.portal.FileChooser=tramefilepicker
    ```
 
 4. Restart the portal: `systemctl --user restart xdg-desktop-portal`.

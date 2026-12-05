@@ -3,12 +3,12 @@
 // A segmented control in words (look = .Text): "All / Active 2 / Done 1", the chosen word bold and underlined, a click on
 // another chooses it.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:font"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 Words :: struct { sel: int }

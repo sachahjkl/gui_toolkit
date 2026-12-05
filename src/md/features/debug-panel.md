@@ -78,7 +78,7 @@ right. The views float it, dock it, send it to a window of its own, resize it an
   accessible name. Docked, the stack's own bar names it and the tabs are the body's first row; in a window of its own
   the system's or the program's caption stays.
 - Its body scrolls inside the view.
-- The key is Ctrl+Alt+Shift+D, as the wireframe's W and the exploded view's E, in every build (`TOOLKIT_DEBUG_WINDOW`,
+- The key is Ctrl+Alt+Shift+D, as the wireframe's W and the exploded view's E, in every build (`TRAME_DEBUG_WINDOW`,
   "In every build" below). It opens the window and closes it; Escape closes it too while the focus is in it, where the
   key puts it. `ui` reads it at the end of the build, after every reader of keys: a program's own shortcut on the same
   chord takes the press first and keeps it (plume's, galerie's, classeur's and feuille's "Compact rows" is
@@ -109,7 +109,7 @@ Refused:
 - **An attach in each program's start**: one place to forget per program, and a dialog's window is missed.
 
 The cost: one `Surface` and its View panel per window (a few hundred bytes), made once at the open, freed with the
-State. Nothing per frame while the window is closed (`tests/debug`). A build with `TOOLKIT_DEBUG_WINDOW=false` compiles
+State. Nothing per frame while the window is closed (`tests/debug`). A build with `TRAME_DEBUG_WINDOW=false` compiles
 the attach to nothing (`tests/lean_build`, step `lean_build_bare`).
 
 The surface is the debug package's, kept in the State's `debug_hook` (`ui.Debug_Hook`): `ui` reads the key, calls the hook, and
@@ -228,7 +228,7 @@ program a tool drives has the View panel.
 A section closed by the person is open to the tools: the Apply and List passes enter every section, so an act inside
 one is pressed by its path. A number set by a tool that is not finite (`inf`, `nan`) is refused: it would reach the
 program's variable. The commands set values and press the program's own acts: nothing of the surface runs a command,
-reads or writes a file. The devtools listen on 127.0.0.1 and only when asked (`TOOLKIT_DEVTOOLS=<port>`): a tool there
+reads or writes a file. The devtools listen on 127.0.0.1 and only when asked (`TRAME_DEVTOOLS=<port>`): a tool there
 has the person's trust.
 
 ### Threads
@@ -241,7 +241,7 @@ snapshot.
 
 - A release build has the window, the View tab, the curve editor and the program's panels, and no devtools' endpoint
   (`tests/lean_build`). About 1.6 MB of the executable ("In every build" below).
-- A build with `-define:TOOLKIT_DEBUG_WINDOW=false`: every `debug.*` call has an empty body or returns a constant
+- A build with `-define:TRAME_DEBUG_WINDOW=false`: every `debug.*` call has an empty body or returns a constant
   false; `debug.ENABLED` (`ui.DEBUG_WINDOW`) says it. No key is read. `tests/lean_build`'s step `lean_build_bare`
   checks it.
 - The window closed: no procedure runs and nothing is allocated; a build reads one key. `tests/debug` counts the
@@ -255,10 +255,10 @@ Decided by the owner: the debug window ships in every build, a release included,
 release is looked at where it is, not after a debug build, and the View tab's exploded view is worth having there.
 Two defines:
 
-- `TOOLKIT_DEBUG_WINDOW` (`ui.DEBUG_WINDOW`, default true in every build): the window, its key, the View tab (the
+- `TRAME_DEBUG_WINDOW` (`ui.DEBUG_WINDOW`, default true in every build): the window, its key, the View tab (the
   wireframe, the exploded view, the frame times, and their keys W and E), the curve editor, the program's panels, and
-  `trame:host`'s attach. A program that does not want them builds with `-define:TOOLKIT_DEBUG_WINDOW=false`.
-- `TOOLKIT_DEVTOOLS` (default as before: a `-debug` build and a test, or a program's opt-in): the CDP endpoint and its
+  `trame:host`'s attach. A program that does not want them builds with `-define:TRAME_DEBUG_WINDOW=false`.
+- `TRAME_DEVTOOLS` (default as before: a `-debug` build and a test, or a program's opt-in): the CDP endpoint and its
   tools' commands. A release does not answer a variable of the person's environment.
 
 The cost, measured on `examples/hello` (Linux, `-o:speed`, stripped; hello does not import the devtools, so the
@@ -272,7 +272,7 @@ it. A program whose own shortcut is the chord keeps it (the key is read last).
 
 Refused:
 
-- **The window behind `TOOLKIT_DEVTOOLS`** (before): a release had neither, and a program that wanted the window in
+- **The window behind `TRAME_DEVTOOLS`** (before): a release had neither, and a program that wanted the window in
   its release took the endpoint with it.
 - **The debug key read first** (before): it took the press of a program's own shortcut on the same chord, four
   programs' "Compact rows".

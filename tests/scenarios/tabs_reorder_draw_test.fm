@@ -4,12 +4,12 @@
 // it is dragged and while it glides into its slot. Each tab is a swatch of its own colour; where the held tab crosses a
 // tab built after it, the pixel is the held tab's.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file")
 Lift_Run :: struct {

@@ -1,12 +1,12 @@
 #+build linux
 #module platform
 
-#import "formula:sync"
-#import "formula:testing"
+#import "std:sync"
+#import "std:testing"
 #import "../dbus"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 make_variant_u32_msg :: proc(v: u32, nested: bool) -> dbus.Message {

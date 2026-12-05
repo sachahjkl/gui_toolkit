@@ -5,9 +5,9 @@
 //   odin test tests/restricted -collection:trame=src -vet
 #module restricted_test
 
-#import "formula:io"
-#import "formula:os"
-#import "formula:testing"
+#import "std:io"
+#import "std:os"
+#import "std:testing"
 base :: #import "trame:base"
 desktop :: #import "trame:desktop"
 devtools :: #import "trame:devtools"
@@ -16,8 +16,8 @@ process :: #import "trame:process"
 setup :: #import "trame:setup"
 update :: #import "trame:update"
 #import "base:target"
-fmt :: #import "formula:format"
-#import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:temporal"
 
 @(private = "file")
 identity :: proc() -> desktop.Identity {

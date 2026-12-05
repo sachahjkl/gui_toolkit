@@ -10,11 +10,11 @@
 //	if !fsx.writer_commit(&w) { ... }   // or fsx.writer_abort(&w): the target as it was
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
 base :: #import "../base"
-#import "formula:memory"
+#import "std:memory"
 
 // One file being written. The zero value is a writer that holds nothing. One thread uses it at a time (the thread
 // that receives the parts); every call blocks on the disk.

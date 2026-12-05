@@ -4,11 +4,11 @@
 //   odin test tests/docking -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module docking_test
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") CHROME_SIZE :: [2]int{500, 1000}   // a tall window: the folded strip is as tall
 @(private = "file") REST_MS :: 1000                     // past the strip's tooltip delay

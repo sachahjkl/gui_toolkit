@@ -5,7 +5,7 @@
 // autoscroll. In a rich paragraph, one box whose links are runs inside it, the link takes the middle button and the
 // plain text around it leaves the press to autoscroll.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"

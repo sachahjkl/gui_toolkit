@@ -1,5 +1,5 @@
 #+build linux, windows
-#module tk_h264
+#module h264
 
 // NVENC: the H.264 encoder of NVIDIA's GPUs, through NVIDIA's own driver (libnvidia-encode, nvEncodeAPI64.dll). VA-API
 // does not encode on that driver, so on Linux this is the only way to its encoder; on Windows it comes before Media
@@ -15,9 +15,9 @@
 // The CUDA context is current on the calling thread only during each call of this file (pushed, then popped): the
 // encoder may move from one thread to another between calls, and the thread keeps no context of ours.
 
-time :: #import "formula:temporal"
-#import "formula:memory"
-#import "formula:os"
+time :: #import "std:temporal"
+#import "std:memory"
+#import "std:os"
 
 @(private)
 Nvenc_Encoder :: struct {

@@ -7,9 +7,9 @@
 #module gif
 
 #import "base:runtime"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The most pixels a canvas or a frame has (8192 x 8192: 256 MiB of RGBA). A file declares its sides (up to 65535 each)
 // before any pixel: a larger canvas or frame is refused before it is allocated.

@@ -11,14 +11,14 @@
 // driven by one thread.
 
 #import "base:runtime"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:posix"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sys/posix"
 #import "../dbus"
 png :: #import "../png"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file") PORTAL_SERVICE :: "org.freedesktop.portal.Desktop"
 @(private = "file") PORTAL_PATH :: "/org/freedesktop/portal/desktop"

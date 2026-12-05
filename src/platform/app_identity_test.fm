@@ -1,6 +1,6 @@
 #module platform
 
-#import "formula:testing"
+#import "std:testing"
 
 // The five programs' ids are what their shortcuts already carry: a change of the rule would split their taskbar groups.
 @(test)

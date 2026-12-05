@@ -3,11 +3,11 @@
 // The check mark inside `ui.checkbox` (and a `Toggle_Form.Check` toggle) reads on its accent fill (WCAG AA, 4.5) in
 // every theme of ui.THEMES, dark and light, and even when a palette's `accent_text` does not read on its accent.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") CHECK_RATIO :: 4.5
 

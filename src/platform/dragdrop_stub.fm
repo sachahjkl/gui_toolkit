@@ -2,7 +2,7 @@
 #+build !linux
 #module platform
 
-#import "formula:os"
+#import "std:os"
 
 // Drag and drop on the systems that have no implementation yet (dragdrop.odin has the API): every call answers "not
 // supported", so an app written for it builds and runs, without drops. Windows (dragdrop_win32.odin) and Linux

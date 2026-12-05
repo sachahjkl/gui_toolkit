@@ -1,14 +1,14 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // An icon theme's SVG files rendered by librsvg, the library GTK and KDE render them with (so an icon looks as it does
 // in the person's file manager), into a cairo image. Both are opened at run time (dlopen): a system without them shows
 // the PNG icons only. librsvg renders separate documents on separate threads.
 
 #import "base:runtime"
-#import "formula:sync"
-#import "formula:posix"
-#import "formula:memory"
+#import "std:sync"
+#import "std:sys/posix"
+#import "std:memory"
 
 @(private = "file")
 Rsvg_Rect :: struct { x, y, width, height: f64 }

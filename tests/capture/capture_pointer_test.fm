@@ -2,11 +2,11 @@
 //   odin test tests/capture -collection:trame=src -vet
 #module capture_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:capture"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // At scale 1, for each of the eight turns, the point lands where frame_from_buffer puts that pixel of the buffer:
 // the two read a turned buffer the same way.

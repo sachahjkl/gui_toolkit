@@ -1,10 +1,10 @@
 # qr: QR Codes
 
-`import "trame:qr"` (or the relative path of the submodule). Pure Odin: no platform code, no C library, any target. It
+`#import "trame:qr"` (or the relative path of the submodule). Pure Formula: no platform code, no C library, any target. It
 encodes a text or bytes as a QR Code (ISO/IEC 18004, model 2), and reads one from a picture (see [Reading](#reading)).
 `ui.qr_code` draws one in a box.
 
-```odin
+```formula
 code, err := qr.encode("https://example.org/pair/0123", .Medium)   // context.allocator
 if err != .None { ... }                                            // Too_Long
 defer qr.destroy(&code)
@@ -50,7 +50,7 @@ gives with `boostecl = False`.
 
 ## Reading
 
-```odin
+```formula
 d, err := qr.decode_rgba(pixels, width, height, stride)   // or decode_gray, decode_modules
 if err != .None { ... }                                    // Not_Found, Too_Damaged, ...
 defer qr.decoded_destroy(&d)
@@ -89,7 +89,7 @@ angle (no perspective, no alignment pattern search). A mirrored symbol is not re
 
 ## ui.qr_code
 
-```odin
+```formula
 ui.qr_code("###pair", url, math.round(160 * ui.scale()))   // a square of 160 logical pixels
 ```
 
@@ -107,10 +107,10 @@ draws the white square alone. Partial redraw needs nothing more: the modules are
 
 To a screen reader it is an image (`.Image`) named "QR code: " and the text.
 
-Tests: `odin test src/qr -vet` (reading: every mode and level and versions 1 to 40 read back from the encoder's
+Tests: `./build/run_tests qr` (reading: every mode and level and versions 1 to 40 read back from the encoder's
 matrices; Reed–Solomon with random errors up to its reach; pictures at whole and fractional scales, turned, inverted,
 among other shapes, in BGRA; a picture with no symbol. Writing: the matrices of Nayuki's reference for numeric, alphanumeric, UTF-8, empty and URL texts
 at each level; the CRC-32 of its matrices at versions 11, 32 and 40; the version at each version's capacity and one
-character over it, for each mode and level; `.Too_Long`), and `tests/scenarios` (`qr_code_test.odin`: every pixel of
+character over it, for each mode and level; `.Too_Long`), and `tests/scenarios` (`qr_code_test.fm`: every pixel of
 the symbol and of its quiet zone black or white as its module says, on a dark theme; a new text through partial redraw;
 the name a screen reader reads).

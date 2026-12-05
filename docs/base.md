@@ -1,6 +1,6 @@
 # base: what every package stands on
 
-`import base "trame:base"` (the package is named `gt_base`, so a program keeps its own `base`). Pure Odin, any target. It
+`#import "trame:base"`. Pure Formula, any target. It
 holds the interface thread's check (`base.blocking`, [tasks.md](tasks.md)), the start clock (below), the opt-in performance checks
 (`base.perf_enabled`, `base.perf_skip`, [testing.md](testing.md)) and the readers of binary formats below.
 
@@ -11,7 +11,7 @@ A start is measured from the process's own start, as the system knows it (Window
 that starts its clock there measures another start. The toolkit marks its own steps: the device made early and its first
 pipelines, the window, the font, the renderer, the first frame shown. A program marks its own, from any thread.
 
-```odin
+```formula
 base.start_mark("session read")                   // a step done (a constant string): its time since the process started
 ms := base.start_ms()                             // milliseconds since the process started
 buf: [base.START_STEPS_MAX]base.Start_Step
@@ -35,7 +35,7 @@ fill the list. At most `START_STEPS_MAX` (48) steps are kept; later ones are dro
 A read that starts before `d` or ends past it gives `0, false`, never a panic: a font or a file is untrusted input. Both
 are `#optional_ok`: a reader that checked the lengths takes the value alone, one that did not ends with `or_return`.
 
-```odin
+```formula
 count := base.read_be16(table, 2)                 // the lengths were checked before
 offset := base.read_be32(table, at) or_return     // the procedure gives up on a short table
 ```
@@ -45,7 +45,7 @@ offset := base.read_be32(table, at) or_return     // the procedure gives up on a
 A process with more rights than its user's files starts, opens, installs, updates and loads nothing that a user can
 write ([src/md/features/elevated-process.md](../src/md/features/elevated-process.md) says why and where).
 
-```odin
+```formula
 base.restrict_if_elevated()                                     // host.program_start does it; a program's own first call may
 if base.restricted() { log.info(base.restricted_reason()) }    // elevated: an administrator, or root
 if !base.may_start(path) { ... }                                // process.start asks this itself

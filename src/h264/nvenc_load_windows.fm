@@ -1,9 +1,9 @@
 #+build windows
-#module tk_h264
+#module h264
 
 // NVIDIA's driver libraries, by LoadLibrary: its installer puts both in System32.
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 // nvcuda.dll and nvEncodeAPI64.dll, with the calls nvenc_load takes; false (nothing kept loaded) when either is missing.
 @(private)

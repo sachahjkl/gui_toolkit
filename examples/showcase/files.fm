@@ -4,13 +4,13 @@
 // folders and files, kept in this table): the picture shows nothing of the machine it is made on, and is the same each
 // run. The path bar's picture is the same scene: tk screenshots presses Ctrl+L and types (Shot.keys).
 
-mem :: #import "formula:memory"
-#import "formula:strings"
+mem :: #import "std:memory"
+#import "std:strings"
 lucide :: #import "trame:lucide"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 DEMO_HOME :: "/home/robin"
 DEMO_START :: "/home/robin/Projects/harbour"

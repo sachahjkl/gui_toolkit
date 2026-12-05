@@ -1788,7 +1788,7 @@ Each program changes in one release: all its dialogs and panes move together.
 
 ### 7.4 Tests to write
 
-In `tests/views` (the toolkit). Each test that builds runs with `ODIN_TEST_THREADS=1`.
+In `tests/views` (the toolkit). Each test that builds runs with `#config(TEST, false)_THREADS=1`.
 
 1. **The machine**: one table test per row of section 3.2.
 2. **One build, four presentations**: the same build procedure in each. Its body's boxes exist, its title is in the

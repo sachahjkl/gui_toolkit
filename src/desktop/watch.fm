@@ -1,6 +1,6 @@
-#module tk_desktop
+#module desktop
 
-#import "formula:memory"
+#import "std:memory"
 
 // Watching the places an integration lives: the system tells the program when one of them changes, so that what shows
 // the state reads it at that moment instead of on a timer. `wake` runs on the watcher's own thread (named

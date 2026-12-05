@@ -2,7 +2,7 @@
 
 The renderer's effects are fixed (`rect.bento`, `filter.bento`, `slug.bento`...). An application can add its own: a **fragment function written in [Bento](https://shokado.org/bento.html)** that fills a rounded rectangle, with parameters, up to four textures and a blend mode. Everything around it is the renderer's own: the transform stack, the corner radii, the clips, the alpha stack, layers, planes (3D transforms), the order of drawing. Added in 0.25.0; Bento since the toolkit's shaders moved to it (src/md/infrastructure/shaders.md).
 
-```odin
+```formula
 // once
 shader := render.create_app_shader(&r, {name = "foil", bento = FOIL_BENTO, spirv = FOIL_SPIRV, dxil = FOIL_DXIL, hash = FOIL_HASH})
 normals := render.create_texture_data(&r, 512, 512, .RGBA8)        // raw texels: no sRGB decoding, no premultiplication
@@ -47,11 +47,11 @@ Available to your code: `rect::param(params, a, k)`; the textures `t.tex0` .. `t
 Vulkan embeds SPIR-V and Direct3D 12 embeds DXIL, as the toolkit's own shaders do (no program compiles a shader): Shokado writes both from your module, on every system. Run, after editing it (and after a toolkit update that changes `rect.bento` or `app.bento`):
 
 ```
-odin run <toolkit>/tools/shaders -- app foil path/foil.bento path/shaders          # writes foil.spv, foil.dxil and foil.sha256
-odin run <toolkit>/tools/shaders -- app foil path/foil.bento path/shaders -check   # exit code 1 when stale
+./build/shaders_tool app foil path/foil.bento path/shaders          # writes foil.spv, foil.dxil and foil.sha256
+./build/shaders_tool app foil path/foil.bento path/shaders -check   # exit code 1 when stale
 ```
 
-and load the three files and your source with `#load` (the toolkit's own licence card does: `src/ui/licence_card_kept.fm`). `create_app_shader` compares the SHA-256 of the sources (`render.app_module_hash`: Shokado's version, `rect.bento`, `app.bento` and your module) with the one in `foil.sha256`: a blob built from other sources is refused with a message, never drawn. Shokado comes from the toolkit's flake (`nix develop`) or `tools/tk fetch_shokado` (tools/shaders fetches it when it is missing); a program that only embeds blobs does not need it. The vertex shader is the renderer's (`vs_main`).
+and load the three files and your source with `#load` (the toolkit's own licence card does: `src/ui/licence_card_kept.fm`). `create_app_shader` compares the SHA-256 of the sources (`render.app_module_hash`: Shokado's version, `rect.bento`, `app.bento` and your module) with the one in `foil.sha256`: a blob built from other sources is refused with a message, never drawn. Shokado comes from the toolkit's flake (`nix develop`) or `tools/trame fetch_shokado` (tools/shaders fetches it when it is missing); a program that only embeds blobs does not need it. The vertex shader is the renderer's (`vs_main`).
 
 ## Data textures
 
@@ -59,7 +59,7 @@ and load the three files and your source with `#load` (the toolkit's own licence
 
 ## draw.app_shader
 
-```odin
+```formula
 app_shader :: proc(c: ^Context, shader: render.App_Shader, r: Rect, params: []Vec4, textures: []render.Texture = nil,
                    blend := render.App_Blend.Normal, radii: [4]f32 = {}, tint: Color = WHITE) -> bool
 ```
@@ -76,4 +76,4 @@ One instance and one draw call per `app_shader`, with its descriptor set on Vulk
 
 ## Tests
 
-`tests/appshaders` (Vulkan and Direct3D 12; `odin run tools/run_tests -- appshaders`): colors in either blend space, uv, raw data textures, two textures and empty slots, the four blend modes against their formulas in both spaces, alpha stack and tint, rounded corners and clips, a rotated and scaled rectangle (`size` and `px`), inside a layer and a plane, 8 draws with their own parameters, the refusals (shader 0, too many parameters or textures, recording, a stale blob, no blob), a device loss, and mip filtering of a data texture.
+`tests/appshaders` (Vulkan and Direct3D 12; `./build/run_tests appshaders`): colors in either blend space, uv, raw data textures, two textures and empty slots, the four blend modes against their formulas in both spaces, alpha stack and tint, rounded corners and clips, a rotated and scaled rectangle (`size` and `px`), inside a layer and a plane, 8 draws with their own parameters, the refusals (shader 0, too many parameters or textures, recording, a stale blob, no blob), a device loss, and mip filtering of a data texture.

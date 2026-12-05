@@ -1,6 +1,6 @@
 # secrets: secrets sealed for the user
 
-`import secrets "trame:secrets"` (the package is named `tk_secrets`: a program may have a `secrets` package of its own).
+`#import "trame:secrets"`.
 It seals a secret (a password, a token) for the user's account. The program keeps in its own file only a field that
 stands for the secret.
 
@@ -15,7 +15,7 @@ frame. The package keeps no state.
 
 ## Seal and open
 
-```odin
+```formula
 field, sealed := secrets.seal("my-app", "server 1", password)
 switch sealed {
 case .Sealed:      // write `field` to the program's file
@@ -40,7 +40,7 @@ case .Refused:    // seal's work, but it cannot be opened here: another account 
 
 ## Forget and available
 
-```odin
+```formula
 secrets.forget("my-app", field)   // Linux: deletes the service's item. Windows: nothing (the field holds the secret).
 up := secrets.available()         // Linux: a Secret Service answers. Windows: true. Elsewhere: false.
 ```

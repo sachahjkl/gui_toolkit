@@ -5,7 +5,7 @@ sidebar's buttons, a block of them. When its choices do not fit its room, it scr
 arrow button lies over the edge (nothing of the content shows under it), and the content fades out beyond it. A strip
 never has a scroll bar. Why it is so: the intent, [src/md/features/strip.md](../src/md/features/strip.md).
 
-```odin
+```formula
 ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
 if ui.row(.Center, id = "###server_row") {
 	if ui.strip("###servers") {

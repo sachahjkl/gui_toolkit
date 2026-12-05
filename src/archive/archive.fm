@@ -1,6 +1,6 @@
 // Package archive: what a zip or a tar (plain or gzipped) holds, and a file taken out of it; a zip written
-// (zip_write.odin). Pure Odin (the
-// toolkit's flate for the compressed parts), any target. The package is named tk_archive.
+// (zip_write.fm). Pure Formula (the
+// toolkit's flate for the compressed parts), any target.
 //
 //	idx, err := archive.open("/home/me/photos.zip")    // the index: every entry, its size, its date
 //	defer archive.index_destroy(&idx)
@@ -13,18 +13,18 @@
 // header by header; a gzipped one is inflated on the way (each open, each read goes through it again from its start).
 // Names inside are '/'-separated, without a leading or a trailing '/'. An entry whose name has a "." or ".." part or a
 // drive ("C:") is left out of the index: nothing of it is listed, nothing made from it can leave its folder.
-#module tk_archive
+#module archive
 
-virtual :: #import "formula:os"
-#import "formula:os"
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
-datetime :: #import "formula:temporal"
+virtual :: #import "std:os"
+#import "std:os"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
+datetime :: #import "std:temporal"
 ascii :: #import "../ascii"
 flate :: #import "../flate"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 Kind :: enum u8 { Zip, Tar, Tar_Gz }
 

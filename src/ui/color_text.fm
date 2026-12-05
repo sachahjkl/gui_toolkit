@@ -1,13 +1,13 @@
 #module ui
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Colours as CSS writes them, for the colour picker's text field and for apps that edit colours in their own text (a style
 // sheet): `color_parse` reads hex (#rgb, #rgba, #rrggbb, #rrggbbaa), rgb() / rgba(), hsl() / hsla() and oklch() (spaces or the

@@ -1,6 +1,6 @@
 # notices: what the user missed
 
-`import notices "trame:notices"` (the package is `tk_notices`). Odin, any target; it uses [store](store.md) for its file and
+`#import "trame:notices"`. Pure Formula, any target; it uses [store](store.md) for its file and
 `platform.Notification_Id` for the system notification of an entry.
 
 A program that runs long tasks keeps a log of what its user missed: a run ended, a permission or a question waits, a
@@ -25,7 +25,7 @@ acknowledged entry stays in the history. Past `cap` entries, the oldest acknowle
 
 ## A log
 
-```odin
+```formula
 log: notices.Log
 notices.open(&log, path)                         // at the start, before the window: it reads the file
 log.close_system = proc(user: rawptr, id: platform.Notification_Id) { platform.notify_close((^App)(user).window, id) }
@@ -102,7 +102,7 @@ holds no line break. `open` drops a line that it cannot read. If two open entrie
 built (a `button`'s). The count is in a pill of the intent's hue, its digits in `ink_on` of it.
 Past 99 it shows "99+". At 0 or less it shows nothing.
 
-```odin
+```formula
 sig := ui.button("notices", icon = ui.ICON_UP)
 ui.badge(sig.box, app.log.counts[.New])
 ```
@@ -117,7 +117,7 @@ inside its face: a state with no count (something new, work under way). `.Pulse`
 it asks for a frame every `BADGE_PULSE_STEP_MS` (50 ms), not one per refresh of the display, and none once it is no
 longer built. With the animations off, it is still. `.None` draws nothing.
 
-```odin
+```formula
 sig := ui.button("agents", icon = ICON_BOT, o = {tip = "2 subagents running"})
 ui.badge_dot(sig.box, .Primary, .Pulse)
 ```
@@ -127,5 +127,5 @@ button's tooltip or description. A tool of a tool bar has both as fields (`Toolb
 
 ## Tests
 
-`odin run tools/run_tests -- notices` tests the log. `tests/scenarios/badge_test.fm` tests `ui.badge`,
+`./build/run_tests notices` tests the log. `tests/scenarios/badge_test.fm` tests `ui.badge`,
 `tests/scenarios/toolbar_faces_test.fm` `ui.badge_dot`.

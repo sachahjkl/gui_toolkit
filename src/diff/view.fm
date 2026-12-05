@@ -1,4 +1,4 @@
-#module tk_diff
+#module diff
 
 // The lines of a diff on rows: its numbers in two gutters, its sign, its text; an added line on a tint of green, a removed one of red,
 // what changed in a changed line on a stronger tint, the code in its colours when a language is given. Every row has one height:
@@ -10,15 +10,15 @@
 // the sides of a split view). A program sets its own with ui.theme_add before the palette.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
 tk_font :: #import "../font"
 syntax :: #import "../syntax"
 #import "../ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 Layout :: enum u8 {
 	Stacked,   // old and new lines one under the other, as the patch has them

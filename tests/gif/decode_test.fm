@@ -7,12 +7,12 @@
 // without a panic or a read past the data: every cut of a file, every byte of it changed, codes that name no string,
 // no colour table, bad code sizes, a screen past MAX_DECODE_PIXELS.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:gif"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 Hand :: struct {

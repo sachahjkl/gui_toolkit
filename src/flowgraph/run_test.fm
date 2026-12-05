@@ -1,7 +1,7 @@
-#module tk_flowgraph
+#module flowgraph
 
-#import "formula:slice"
-#import "formula:testing"
+#import "std:slice"
+#import "std:testing"
 
 @(test)
 nodes_run_in_the_order_of_their_links :: proc(t: ^testing.T) {

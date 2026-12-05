@@ -1,6 +1,6 @@
 #+build !linux
 #+build !windows
-#module tk_crash
+#module crash
 
 // The system, as a report names it: none of those a report knows.
 @(private) SYSTEM_NAME :: "other"

@@ -17,7 +17,6 @@ Drawing and text
   slug-small-text.md  Slug's small text
   shaders.md          Application shaders
   rendering.md        Rendering backends
-  webgpu.md           WebGPU
   paint.md            paint: vector pictures
   ink.md              ink: pen strokes as ink
   diagrams.md         Diagrams: svg and mermaid
@@ -49,7 +48,8 @@ Widgets and layout
   licence-card.md     The licence card
   node_graph.md       Node graph
   flowgraph.md        flowgraph: graphs a person edits and runs
-  undo.md             undo: undo and redo steps
+  undo.md             undo: linear stacks and branching trees
+  designer.md         designer: live @(...) GUI designer
   markdown.md         markdown: Markdown in a window
   dragdrop.md         Drag and drop
   accessibility.md    Accessibility
@@ -115,8 +115,8 @@ Frames and threads
   gif.md              gif: animated GIF encoder and decoder
   image.md            image: transformations of pictures
   exif.md             exif: a camera's metadata
-  pdf.md
-filesearch.md              pdf: open, render and write PDF files
+  pdf.md              pdf: open, render and write PDF files
+  filesearch.md       filesearch: find files by name
   h264.md             h264: H.264 with the system's encoders
   mux.md              mux: MP4 and WebM files
   qr.md               qr: QR Codes, written and read

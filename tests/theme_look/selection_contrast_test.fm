@@ -5,13 +5,13 @@
 // under the pointer (WCAG AA, 4.5); a find's match keeps the text readable and its edge at 3:1; off a selection, the lit letters read on their tint, the text on the page at 4.5 and the weak
 // text at 3 (a hint beside the text, not the text).
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // AA for text; the weak text on the page is held to AA for large text and what is not text: it is never the only
 // carrier of what a row says (the title is), and the theme's step below the text is its point.

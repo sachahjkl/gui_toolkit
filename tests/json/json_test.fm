@@ -3,14 +3,14 @@
 //   odin test tests/json -collection:trame=src -vet
 #module json_test
 
-#import "formula:json"
-#import "formula:math"
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:utf8"
+#import "std:encoding/json"
+#import "std:math"
+#import "std:strings"
+#import "std:testing"
+#import "std:text/utf8"
 tk_json :: #import "trame:json"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 // The quoter a rune at a time, as the policy says it: the reference of the one that copies runs whole.
 @(private = "file")

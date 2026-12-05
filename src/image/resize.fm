@@ -1,8 +1,8 @@
-#module tk_image
+#module image
 
-#import "formula:math"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
 
 // How resize weighs the source pixels. Each one widens with the reduction, so that every source pixel counts on a downscale.
 Filter :: enum u8 {

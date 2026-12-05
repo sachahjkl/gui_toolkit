@@ -10,14 +10,14 @@
 // that grows in its buffer (an answer that streams) has only its last block read again.
 #module markdown
 
-#import "formula:math"
-mem :: #import "formula:memory"
-#import "formula:strings"
+#import "std:math"
+mem :: #import "std:memory"
+#import "std:strings"
 #import "../font"
 syntax :: #import "../syntax"
 #import "../ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Odd 64-bit constants that spread the bits of what they multiply.
 @(private) HASH_MIX_A :: 0x9e3779b97f4a7c15

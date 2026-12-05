@@ -1,21 +1,19 @@
 # instance: one running copy of an application per named resource
 
-`import "trame:instance"` (or the relative path of the submodule). One running copy of an application per name (a
+`#import "trame:instance"` (or the relative path of the submodule). One running copy of an application per name (a
 profile, a document set). The first process to start with a name owns it; a second start with the same name does not open a
 second copy on the same state: it hands an opaque message to the first one, which comes to the front, and ends.
 
-The package is named `tk_instance` (the directory is `instance`): import it as `instance` unless the application keeps a
-package of its own by that name.
 
 The interface is platform-neutral: a name, an optional identity, an opaque message (`[]byte`: the package never looks inside
 it), and a handler the owner runs on the thread that pumps its messages. No window handle, no executable semantics and no
 Windows type cross the boundary. Under it: on Windows a named mutex and a message-only window with WM_COPYDATA; on Linux a
-`flock` lock file and a Unix socket in `$XDG_RUNTIME_DIR` (`instance_windows.odin`, `instance_linux.odin`); other platforms
-let every start own its name (`instance_other.odin`).
+`flock` lock file and a Unix socket in `$XDG_RUNTIME_DIR` (`instance_windows.fm`, `instance_linux.fm`); other platforms
+let every start own its name (`instance_other.fm`).
 
 ## At the start
 
-```odin
+```formula
 name := instance.key("myapp.release", profile_dir)   // "myapp.release.<16 hex of a hash of the path>"
 message := my_encode(what_to_open)                     // the application's own bytes (paths, flags, ...)
 outcome, owner := instance.acquire(
@@ -43,7 +41,7 @@ case .Unresponsive:    // the owner did not answer in time: carry on by yourself
 
 ## Being the owner
 
-```odin
+```formula
 // once a message loop exists, on the thread that will pump it:
 instance.owner_start(&owner, proc(user: rawptr, message: []byte) {
     m := my_decode(message)   // the bytes a second start gave acquire / send, nothing added
@@ -80,7 +78,7 @@ the message window is its own), sleeps until a start connects, and runs the hand
 and hands it to the interface's thread (`ui.post`). **`serve_stop(server)`** ends the Owner (the name is free when it
 returns) and the thread. `serve_start` gives nil, the Owner stopped, when the Owner cannot be served.
 
-```odin
+```formula
 outcome, owner := instance.acquire({name = name, wait_ms = 3000}, message)
 if outcome == .Forwarded { return 0 }
 server := instance.serve_start(owner, proc(user: rawptr, message: []byte) {
@@ -97,7 +95,7 @@ token (`platform.activation_token_from_env`; "" when there is none). `args` is a
 program that opens files, the words of a command (`{"copy", "12"}`) for a program that takes commands. Each word stays
 one word, whatever bytes it holds: a space, a newline, a NUL.
 
-```odin
+```formula
 message := instance.launch_encode({token = platform.activation_token_from_env(context.temp_allocator), args = paths})
 outcome, owner := instance.acquire({name = name}, message)
 
@@ -115,7 +113,7 @@ A program on `trame:host` gives its window and two procedures; the host does the
 launch to the window's thread, and raises the window with the launch's token
 ([src/md/features/second-start.md](../src/md/features/second-start.md)).
 
-```odin
+```formula
 app_launch :: proc(h: ^host.Host, l: instance.Launch) -> (raise: bool) {
     app := (^App)(h.user)
     for path in l.args { open_file(app, path) }   // (the strings are valid only during the call: copy what you keep)
@@ -141,7 +139,7 @@ host.instance_serve_stop(&app.service)   // before host.host_close
 
 ## Pinging without owning
 
-```odin
+```formula
 outcome := instance.send({name = name, identity = exe_path, wait_ms = 500}, message)
 ```
 
@@ -161,7 +159,7 @@ program (an installer, trame:setup's `--status` and `--quit`) can talk to any of
 The asking side is `instance.running(o)` (a PING: whether a copy owns the name and answers) and `instance.quit(o)` (a
 QUIT: whether it took it): a program gives them to `Setup_Options.running` and `.quit` with its own options.
 
-```odin
+```formula
 app_running :: proc() -> bool { return instance.running({name = app_instance_name()}) }
 app_quit    :: proc() -> bool { return instance.quit({name = app_instance_name()}) }
 

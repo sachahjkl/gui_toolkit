@@ -7,10 +7,10 @@
 // region is XFIXES' region set as the SHAPE extension's input shape (libxcb-xfixes, loaded with the backend): no
 // libXext, as the backend speaks XCB. X11 has no logical pixels: the area is in root pixels.
 
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") XCB_CONFIG_WINDOW_STACK_MODE :: 1 << 6
 @(private = "file") XCB_STACK_MODE_ABOVE :: 0

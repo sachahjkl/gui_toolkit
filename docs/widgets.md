@@ -10,7 +10,7 @@ and keeps its value in the caller's variables.
 
 One procedure:
 
-```odin
+```formula
 button :: proc(id: string, text := "", icon := "", o := Button_Options{}) -> Signal
 ```
 
@@ -68,7 +68,7 @@ field (the first box in that box).
   button keeps its size and look, a click does nothing, and a screen reader hears it busy. Put the button in this state
   instead of a spinner beside it: nothing moves when the act starts or ends.
 
-  ```odin
+  ```formula
   if ui.button("install", "Accept and install", lucide.DOWNLOAD, {intent = .Success, busy = app.reading}).clicked { start(app) }
   ```
 - **`lit`**: drawn as under the pointer while what it opened is open (a menu). The box flag `.Lit`.
@@ -88,7 +88,7 @@ A row takes what the caller says of it, as any box:
   glyph alone too.
 - **Its words**: the style's font and size, and what `next` says of them: `font`, `font_size`, `fg`.
 
-```odin
+```formula
 if ui.button("save", "Save", lucide.SAVE, {intent = .Success, icon_font = ui.lucide_icons()}).clicked { save(app) }
 if ui.button("close", icon = lucide.X, o = {tip = "Close", icon_font = ui.lucide_icons()}).clicked { app.open = false }
 ui.button("bold", "Bold", o = {face = app.bold ? .Toggled : .Raised})
@@ -189,7 +189,7 @@ each card without a title in a list). `o` is its own look, in every finish; a ze
 | `look.rim` | the light along its top edge, an alpha (machined, edged) |
 | `look.shadow` | its soft shadow, logical pixels (machined, edged; 0: none) |
 
-```odin
+```formula
 look := ui.Plate_Look{top = warm_top, bottom = warm_bottom, border = ui.with_alpha(ui.color("accent"), 0.55), rim = 0.1, shadow = 8}
 if ui.card("", id = fmt.tprintf("###perm_%s", p.id), o = {look = look}) { ... }
 ```
@@ -201,7 +201,7 @@ if ui.card("", id = fmt.tprintf("###perm_%s", p.id), o = {look = look}) { ... }
 panel, of the innermost card; nil outside a card. A program gives it the keyboard or reads its rect with it, never by
 counting the card's inner boxes (`parent_box()` in a card is its body, and the boxes between are the card's own):
 
-```odin
+```formula
 if ui.card("", id = fmt.tprintf("###perm_%s", p.id), o = {look = look}) {
 	if p.focus_now { ui.set_focus(ui.card_box().key) }
 	...
@@ -239,7 +239,7 @@ Build it first in its box: its top corners are that box's (a dialog's, a menu's,
 the field through its owner (a menu keeps the keys that move in its items): the field is drawn with its caret and takes
 neither the keyboard nor a click.
 
-```odin
+```formula
 res := ui.search_band("find", &app.query, {placeholder = "Search the files", count = len(app.hits)})
 if app.opened { ui.set_focus(res.box.key) }
 if res.committed { open_hit(app) }
@@ -327,7 +327,7 @@ A row of tabs takes its colours from the content it frames, not from the page, a
 Name the content's ground and edge once; the toolkit paints the chosen tab, the strip and the frame with them, and the
 content draws no border nor ground of its own:
 
-```odin
+```formula
 opts := ui.Tab_Panel_Options{surface = {ground = terminal_bg}}
 opts.tabs.style = .Underline
 opts.tabs.content = draw_my_tab                       // a tab's own content (nil: its icon and label)
@@ -349,7 +349,7 @@ if r, ok := ui.tab_panel("###term", titles, nil, &shown, opts); ok {
   `ui.TAB_COMPACT_EM` high unless `next` gives a height, its words `DENSE_FONT_SCALE` of the page's, the chosen tab
   marked inside the strip (a Folder: an accent bar, as an Underline), and a line under it in every style.
 
-```odin
+```formula
 ui.tabs_ex("###modes", modes[:], nil, &app.mode, {style = .Underline, compact = true})
 ```
 - `reorder = true` (in `tabs_ex` or a `tab_panel`'s `tabs`): a tab held and dragged along the strip takes another place,
@@ -359,7 +359,7 @@ ui.tabs_ex("###modes", modes[:], nil, &app.mode, {style = .Underline, compact = 
   moved): move your list then. `selected` is already the chosen tab's index after the move (`ui.reorder_index_after`),
   and `changed` stays false.
 
-```odin
+```formula
 res := ui.tabs_ex("###docs", titles[:], nil, &app.shown, {reorder = true})
 if m := res.moved; m.from >= 0 { ui.list_move(app.docs[:], m.from, m.to, 0) }   // (titles and docs: one order)
 ```
@@ -373,7 +373,7 @@ A program whose tabs are its own boxes (a fixed width, a drag that moves or tear
 and close) gives them the toolkit's look with a few calls; `ui.tabs`, a dock's stack and a stack of views use the same.
 With no `tabs_over` round it, a strip is a Folder on the page:
 
-```odin
+```formula
 if ui.tabs_over(.Underline, {ground = editor_bg}) {      // its style and the surface it frames (none: .Folder, the page)
 	if ui.strip("###tabs") {
 		bar := ui.parent_box().parent
@@ -442,7 +442,7 @@ before the needed items of a group that folds early. Order a group's items from 
 puts its pinned groups at its end itself: build no spacer in it. Build a `.Fold` bar of items only: what a group builds
 besides its items is not shown once the group folds.
 
-```odin
+```formula
 ui.next({width = ui.fill(), height = ui.px(bar_h)})
 if ui.toolbar("editor_bar", {overflow = .Fold}) {               // .Wrap: the same groups, on more lines
     if ui.toolbar_group("tools", {title = "Tools", priority = 2}) {
@@ -471,7 +471,7 @@ bounds, a slider before them. It returns whether the value changed this frame. `
 reads what is typed when the field takes more than a number: a setting's unit and its suffixes ("1.5 s" in a field of
 milliseconds; the settings page gives it from the value kind); zero, a number in either decimal mark.
 
-```odin
+```formula
 ui.number("###count", &app.count, lo = 0)                                   // an int, no upper bound
 ui.number("###width", &app.width, lo = 1, hi = 40, step = 0.5, unit = "px", slider = true)
 ```
@@ -561,14 +561,14 @@ chosen one. While it has the
 keyboard, the arrows change the choice and the keyboard follows: Left and Right (and Up and Down in a segmented
 control), Home the first, End the last, with no wrap. Each change returns `changed`, as a click does.
 
-```odin
+```formula
 if ui.toggle("###dark", "Dark", &app.dark) { apply_theme(app) }
 ```
 
 What else its box says (hovered for a tooltip, a right click, its key for a test or a screen reader) is the signal of
 its box, read right after it with `prev_box`:
 
-```odin
+```formula
 if ui.checkbox("###done", task.title, &task.done) { app.dirty = true }
 if ui.signal(ui.prev_box("###done")).right_clicked { open_menu(app, task) }
 ```
@@ -597,7 +597,7 @@ There is no eyedropper: the platform layer reads no pixel of the screen.
 some, every look shows them as a row of `swatch_button`s under it, as many as its width holds. The program saves
 `color_pick_recent(&cp)` and gives it back with `color_pick_recent_set(&cp, colours)`.
 
-```odin
+```formula
 app.pick.model = .Oklch
 if ui.color_picker("###pick", &app.pick, look = .Pro) { apply(ui.color_pick_text(&app.pick)) }
 if closed { ui.color_pick_keep(&app.pick) }
@@ -656,7 +656,7 @@ and what goes with it (getting-started.md).
 `committed` and Shift+Enter breaks the line, as in a chat box or a caption typed in place; without it Enter breaks the
 line and Ctrl+Enter is `committed`).
 
-```odin
+```formula
 ui.line_edit("###password", &app.password, {kind = .Secret, reveal = &app.shown})
 ui.text_edit("###notes", &app.notes, {placeholder = "Notes", wrap = true, auto_height = true, max_lines = 8})
 ```
@@ -684,7 +684,7 @@ ui.text_edit("###notes", &app.notes, {placeholder = "Notes", wrap = true, auto_h
 `Status_Line` holds a short message for a status bar ("Copied", "Saved") and the time it goes, on the interface's clock
 (`now_ms`: a test's `session.advance` moves it). It draws nothing: the bar's layout and words stay the program's.
 
-```odin
+```formula
 ui.status_say(&app.status, "Saved %s", name)          // shown STATUS_SHOWN_MS (3000 ms)
 ui.status_say(&app.status, "Copied", shown_ms = 5000)  // a time of its own
 // in the status bar's build
@@ -715,7 +715,7 @@ With the animations off, both take the new state at once.
 | `swap(id, face, {ms, axis, align}) -> bool` | `if ui.swap(...) { ... }`: a place sized by what is built in it, whose content changes face. Its face is the first box built in it: that box's shape (rect, corners, colour, border) and its content (its words, its children). When `face` changes, over `SWAP_MS` (600, `.Emphasized`): its size glides from the last face's to the new one's and the face is drawn at that size (its round ends, border and relief right at every frame, its words and children at their natural places); one shape carries the old face's colour to the new one's; the old content (a picture of its last frame) fades out as the new face fades in; the main words (the widest text of each face) roll character by character, as an odometer: the old ones rise out of their slots, the new ones come up into theirs, left to right. What is in it keeps its own size, held at the place's start (`align`: `.Start`, `.Center`, `.End`): never squeezed or wrapped. During the change the contents are clipped to the morphing shape: words wider than it are revealed as it grows. Only the face built now takes input |
 | `box_bare(b) -> bool` | while drawing: `b` is a swap's face drawn as content only. A custom draw that paints its own ground (flag `.Custom_Ground`, its ground given as its background) skips it then |
 
-```odin
+```formula
 // "Install" morphs into the download's bar, which shows its share from its first frame
 if ui.swap("###update", downloading ? "bar" : "button") {
 	if downloading {
@@ -736,11 +736,11 @@ if ui.swap("###update", downloading ? "bar" : "button") {
 [src/md/features/stepper.md](../src/md/features/stepper.md)). The program gives the states at each build; the stepper
 animates each change.
 
-```odin
+```formula
 stepper :: proc(id: string, steps: []Stepper_Step, o := Stepper_Options{}) -> Stepper_Result
 ```
 
-```odin
+```formula
 steps := [3]ui.Stepper_Step{
 	{label = "Unpack", state = .Done},
 	{label = "Install", detail = "12 MB of 40", state = .Active},
@@ -799,7 +799,7 @@ A value of a few parts (a duration, a time of day, a date) is a field: each part
 click opens the parts' drums below it (`src/ui/parts_field.fm`, `src/ui/wheel_picker.fm`; their design:
 [src/md/features/wheel-picker.md](../src/md/features/wheel-picker.md)).
 
-```odin
+```formula
 duration_field :: proc(id: string, seconds: ^int, units := Duration_Units{.Hours, .Minutes}, least := 0, most := 0, minute_step := 1, o := Parts_Field_Options{}) -> (changed: bool)
 parts_field :: proc(id: string, parts: []Field_Part, values: []int, o := Parts_Field_Options{}) -> (changed: bool)
 wheel :: proc(id: string, labels: []string, index: ^int, o := Wheel_Options{}) -> (changed: bool)
@@ -807,7 +807,7 @@ wheel_number :: proc(id: string, value: ^int, lo, hi: int, step := 1, format := 
 wheels :: proc(id: string, rows := 0) -> bool   // if ui.wheels(id) { drums side by side, one band }
 ```
 
-```odin
+```formula
 ui.duration_field("###lock", &app.lock_seconds, least = 60)   // "0 h 05 min"
 
 parts := [2]ui.Field_Part{{hi = 23, format = "%02d", wrap = true}, {hi = 59, format = "%02d", before = ":", wrap = true}}

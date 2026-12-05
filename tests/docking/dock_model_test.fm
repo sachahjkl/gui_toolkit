@@ -3,11 +3,11 @@
 //   odin test tests/docking -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module docking_test
 
-#import "formula:strings"
-#import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 #import "trame:ui"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:memory"
+fmt :: #import "std:format"
 
 // Panels of the tests: their ids and names.
 @(private) A :: u32(1)

@@ -1,12 +1,12 @@
-#module tk_session
+#module session
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
-#import "formula:utf8"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
+#import "std:text/utf8"
 #import "../../platform"
 #import "../../ui"
-#import "formula:os"
+#import "std:os"
 
 // Input: the toolkit's own path (platform.inject_event, then poll_events), never the machine's mouse or keyboard. Each action
 // returns once the frames it takes are made and what it caused shows in the next build: a press is seen in one build, its

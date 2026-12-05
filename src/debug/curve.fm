@@ -6,12 +6,12 @@
 //   d.play.time = debug.playback_step(&d.play, dt, debug.curve_span(d.hover))
 //   height := debug.curve_eval(d.hover, d.play.time)
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ui"
-#import "formula:os"
+#import "std:os"
 
 // The keys a curve holds at most.
 CURVE_KEYS_MAX :: 32

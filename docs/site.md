@@ -1,7 +1,7 @@
 # site: a project's website
 
-`src/site` (package `tk_site`; import it as `tk_site "<toolkit>/src/site"`, or `tk_site "trame:site"`) makes the pages of a
-project's site from its own sources, and checks them in a real browser. The toolkit's site uses it (`tk site_build`), so do
+`src/site` (`#import "trame:site"`, or `site :: #import "<toolkit>/src/site"`) makes the pages of a
+project's site from its own sources, and checks them in a real browser. The toolkit's site uses it (`trame site_build`), so do
 Tower's (`ocntools site build`) and Wren's documentation (its `docsite` tool). A project gives its names, address and
 colours (`Meta`, `Docs`), its home page as the template (`site/index.html`), its CHANGELOG.md and its documents (`docs/`).
 
@@ -107,7 +107,7 @@ own. Every other mention of the PNG (a link that opens it whole) gets the WebP a
 removed. `o.keep` names the PNGs left as they are: what other sites read (the sharing card, a logo, a favicon). Run it on the
 built site, after `build_meta`.
 
-A project's `site` command does it at `site build` when its `Project_Site.images` names a folder: `images = tk_site.images_default()`
+A project's `site` command does it at `site build` when its `Project_Site.images` names a folder: `images = site.images_default()`
 (img, copies at 720 and 1100 pixels, the logo, the card and the publisher's logo kept). The publishing machine needs `cwebp`
 (the Pages workflow installs Ubuntu's `webp`).
 
@@ -169,7 +169,7 @@ known tag (copied). `Markdown_Context.link` says what a link's address becomes (
 plain text of the first `# ` heading. A construct it does not read shows up as text.
 
 A code block is coloured when the page is made (`write_code_block`, `highlight`): `.k` keyword, `.s` string, `.c` comment, `.f`
-call or directive, `.t` type or number. `CODE_LANGUAGES` has Odin, C, JavaScript, PowerShell, JSON and Rust, and labels for
+call or directive, `.t` type or number. `CODE_LANGUAGES` has Formula, C, JavaScript, PowerShell, JSON and Rust, and labels for
 HTML, CSS and shell; a project adds its own `Code_Language` (Wren: WIDL), looked at first. A language it does not know is plain.
 
 ## The links of a built site
@@ -177,7 +177,7 @@ HTML, CSS and shell; a project adds its own `Code_Language` (Wren: WIDL), looked
 `check_links(root, rules)` reads every page under `root` (no browser): each `href` and `src`, resolved from the page's folder,
 must name a file there, and a `#fragment` an id of that page. A link that starts with `/` or climbs out of the site is wrong.
 `Link_Rules.not_files` lists the starts of addresses that are not files (Wren's `wren-https:`); with `folders`, a page is linked
-by its folder, never by its `.html`. It returns what is wrong, sorted, and the number of pages. `tk site_build` runs it on what
+by its folder, never by its `.html`. It returns what is wrong, sorted, and the number of pages. `trame site_build` runs it on what
 it made.
 
 ## The check in a browser
@@ -207,7 +207,7 @@ the vendor's fields filled: `author`, `author_url` and `publisher` from `SELLER_
 (`CHANGELOG.md`), `logo` (`img/logo.png`), `logo_file` (`site/img/logo.png`) and `root_domain` off. A site that differs
 sets a field after the call; `ld_fields` and `shop` stay the program's.
 
-```odin
+```formula
 site_meta :: proc() -> site.Meta {
 	m := site.meta_default(name = "Papier", url = "https://papier.froment.software/", repository = REPOSITORY,
 		tagline = "A fast clipboard history, searched as you type", theme = "#131315", accent = "#cbbca3")
@@ -236,7 +236,7 @@ site_meta :: proc() -> site.Meta {
 
 Another line is refused: the command ends with `.Usage` (exit code 2).
 
-```odin
+```formula
 @(rodata) DOWNLOADS := [?]site.Download{{os = "linux", label = "Linux", href = "...", detail = "..."}}
 toolbox.tool_main("classeurtool", {..., site.command({meta = site_meta(), pages = {version_mark = "{{version}}", downloads = DOWNLOADS[:]}, extra = site_downloads})}, toolbox.ROOT_MARK_DEFAULT)
 ```

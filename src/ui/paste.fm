@@ -1,10 +1,10 @@
 #module ui
 
 #import "base:runtime"
-#import "formula:strings"
+#import "std:strings"
 #import "../platform"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // A paste asks the clipboard for text, files or an image and gives one answer in a later build (src/md/features/paste.md):
 // the system's clipboard belongs to another program, which may be slow or hung, and the build never waits for it

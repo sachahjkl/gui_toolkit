@@ -1,12 +1,12 @@
 // Dense `@(...)`-driven inspector panel and live `.fm` Source Morph diff pane for `trame:designer`.
 #module designer
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:reflect"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:reflect"
+#import "std:strings"
 #import "../draw"
 lucide :: #import "../lucide"
 #import "../ui"

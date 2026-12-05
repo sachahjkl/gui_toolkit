@@ -2,7 +2,7 @@
 // Algorithm: John Keiser and Daniel Lemire, "Validating UTF-8 In Less Than One Instruction Per Byte" (2021),
 // ported from modus (work/utf8simd). Imports base:intrinsics only (no core: imports) so freestanding targets and
 // modus can share the exact same algorithm and tests.
-#module tk_utf8
+#module utf8
 
 #import "base:intrinsics"
 

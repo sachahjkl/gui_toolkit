@@ -2,13 +2,13 @@
 #module font
 
 #import "base:runtime"
-#import "formula:c"
-bits :: #import "formula:math"
-#import "formula:strings"
-#import "formula:sync"
+#import "std:sys/c"
+bits :: #import "std:math"
+#import "std:strings"
+#import "std:sync"
 #import "../ascii"
-#import "formula:collections"
-fm_os :: #import "formula:os"
+#import "std:collections"
+fm_os :: #import "std:os"
 #import "base:intrinsics"
 
 // The system's fonts on Linux: fontconfig (libfontconfig.so.1, present wherever there is a desktop). A family / weight /

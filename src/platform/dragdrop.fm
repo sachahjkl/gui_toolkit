@@ -1,8 +1,8 @@
 #module platform
 
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Drag and drop between applications, independent of the system (dragdrop_win32.odin: OLE; dragdrop_stub.odin: the
 // systems that have no implementation yet answer "not supported").

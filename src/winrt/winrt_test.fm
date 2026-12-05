@@ -1,6 +1,6 @@
-#module tk_winrt
+#module winrt
 
-#import "formula:testing"
+#import "std:testing"
 
 // The IDs of generic instances, computed from their signatures, are those of the SDK's headers.
 @(test)

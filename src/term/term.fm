@@ -7,13 +7,13 @@
 #module term
 
 #import "base:runtime"
-#import "formula:hash"
+#import "std:hash"
 #import "../draw"
 tk_font :: #import "../font"
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 Color :: draw.Color
 

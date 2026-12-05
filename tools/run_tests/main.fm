@@ -6,26 +6,26 @@
 //   build/run_tests -check:windows                          every package of that system checked (formula check, its defines), not run:
 //                                                           Windows' code compiled from Linux
 // The Vulkan backend (Linux's, Windows' with -define:TOOLKIT_RENDER=vulkan) runs under its validation layer (a message fails the test
-// that made it), on lavapipe where TOOLKIT_TEST_LAVAPIPE names it (nix develop does).
+// that made it), on lavapipe where TRAME_TEST_LAVAPIPE names it (nix develop does).
 // Other flags: -jobs:N, -timeout:seconds (of one package's run), -define:NAME=value (to every package). (PowerShell 7 splits a `-name:value` typed after
 // `--` into `-name:` and `value`: toolbox.args_joined joins them again.) Needs what the CI's steps build first: the native
-// library (tools/tk build_native), the emoji font (tools/tk fetch_emoji -unicode). A log of each step
+// library (tools/trame build_native), the emoji font (tools/trame fetch_emoji -unicode). A log of each step
 // is left in build/test_logs/.
 #module run_tests
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 toolbox :: #import "../../src/toolbox"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
-#import "formula:linux"
+#import "std:sys/linux"
 
 // What a step does.
 Kind :: enum {
@@ -41,7 +41,7 @@ LINUX_ONLY :: Oses{.Linux}
 EVERYWHERE :: Oses{.Windows, .Linux}
 
 // The libraries a step links, which a CI step builds before it.
-Need :: enum { None, Native_Lib, Emoji, Vt }   // (Native_Lib: build/native, tools/tk build_native; Vt: its part vt, libghostty-vt)
+Need :: enum { None, Native_Lib, Emoji, Vt }   // (Native_Lib: build/native, tools/trame build_native; Vt: its part vt, libghostty-vt)
 
 
 Step :: struct {
@@ -176,10 +176,10 @@ STEPS := []Step{
 	{name = "preview", one = true, oses = EVERYWHERE, text = true},
 	{name = "markdown", one = true, oses = EVERYWHERE, text = true},
 	{name = "svg", text = true, oses = EVERYWHERE},
-	{name = "mermaid", one = true, need = .Native_Lib, text = true, oses = EVERYWHERE},   // (Linux: tk ci builds the library first)
+	{name = "mermaid", one = true, need = .Native_Lib, text = true, oses = EVERYWHERE},   // (Linux: trame ci builds the library first)
 	{name = "size_move"},
 	{name = "testkit", oses = EVERYWHERE},
-	{name = "tk"},
+	{name = "trame"},
 	{name = "autoscroll", oses = EVERYWHERE},
 	// the interface, with no window
 	{name = "post", one = true, oses = EVERYWHERE, text = true},
@@ -290,8 +290,8 @@ STEPS := []Step{
 	{name = "lucide_subset", oses = EVERYWHERE, text = true},
 	{name = "font_features", oses = EVERYWHERE, text = true},   // (Paper Mono's OpenType features: read, applied, stored)
 	// (a release's defaults: the debug window, no devtools' endpoint; then neither)
-	{name = "lean_build", oses = EVERYWHERE, defines = {"TOOLKIT_DEVTOOLS=false", "FONT_EMBED_FALLBACK=false"}, text = true},
-	{name = "lean_build_bare", path = "tests/lean_build", oses = EVERYWHERE, defines = {"TOOLKIT_DEVTOOLS=false", "TOOLKIT_DEBUG_WINDOW=false", "FONT_EMBED_FALLBACK=false"}, text = true},
+	{name = "lean_build", oses = EVERYWHERE, defines = {"TRAME_DEVTOOLS=false", "FONT_EMBED_FALLBACK=false"}, text = true},
+	{name = "lean_build_bare", path = "tests/lean_build", oses = EVERYWHERE, defines = {"TRAME_DEVTOOLS=false", "TRAME_DEBUG_WINDOW=false", "FONT_EMBED_FALLBACK=false"}, text = true},
 	{name = "text_backends_native", path = "tests/text_backends", defines = {"FONT_BACKEND=native"}, need = .Native_Lib},
 	// what must keep compiling
 	{name = "uia_probe", path = "tools/uia_probe", kind = .Build},
@@ -568,7 +568,7 @@ choose :: proc(o: ^Run_Options) -> []^Step {
 			collections.array_alloc_append(&out, &s)
 			continue
 		}
-		if s.kind != .Test && THIS_OS == .Linux { continue }   // (what compiles for Linux is the Linux job's own check: tk ci)
+		if s.kind != .Test && THIS_OS == .Linux { continue }   // (what compiles for Linux is the Linux job's own check: trame ci)
 		if THIS_OS not_in oses && !(THIS_OS == .Linux && s.offscreen) { continue }
 		if on_vulkan(o) && s.not_vulkan && o.only.count == 0 { continue }
 		if s.cpu_stage && THIS_OS == .Windows && on_vulkan(o) { continue }   // (Windows' stage is Direct3D 12's)
@@ -626,7 +626,7 @@ missing_need :: proc(n: Need) -> string {
 	file: string
 	switch n {
 	case .None: return ""
-	case .Native_Lib: file = target.OS == .Windows ? "build/native/gt_native.lib" : "build/native/libgt_native.a"
+	case .Native_Lib: file = target.OS == .Windows ? "build/native/trame_native.lib" : "build/native/libtrame_native.a"
 	case .Emoji: file = "build/emoji/NotoColorEmoji-COLRv1.ttf"
 	case .Vt: file = target.OS == .Windows ? "build/native/ghostty-vt-static.lib" : "build/native/libghostty-vt.a"
 	}
@@ -688,9 +688,9 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 			return
 		}
 	case .Test, .Build:
-		// On Linux, pass libgt_native.a and -lfontconfig (--as-needed) whenever present so any package importing
+		// On Linux, pass libtrame_native.a and -lfontconfig (--as-needed) whenever present so any package importing
 		// trame:font or native bindings links cleanly without duplicating link flags across test entries.
-		link_native := target.OS == .Linux ? os.path_exists("build/native/libgt_native.a") : (s.need == .Native_Lib)
+		link_native := target.OS == .Linux ? os.path_exists("build/native/libtrame_native.a") : (s.need == .Native_Lib)
 		link_vt := s.need == .Vt
 		plan := toolbox.formula_build_plan({
 			pkg             = s.path,
@@ -723,7 +723,7 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 		_ = os.make_directory_all_err(crash_dir)
 		env, _ := os.environ_list(context.temp_allocator)
 		env_crash := collections.array_alloc_make(context.temp_allocator, string, len(env) + 1)
-		lvp := vulkan ? os.get_env(context.temp_allocator, "TOOLKIT_TEST_LAVAPIPE") : ""
+		lvp := vulkan ? os.get_env(context.temp_allocator, "TRAME_TEST_LAVAPIPE") : ""
 		for e in env {
 			// (lavapipe replaces the driver files the environment names)
 			if e == "" || (lvp != "" && (strings.has_prefix(e, "VK_DRIVER_FILES=") || strings.has_prefix(e, "VK_ICD_FILENAMES="))) { continue }

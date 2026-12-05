@@ -1,10 +1,10 @@
 #module render
 
-#import "formula:slice"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:slice"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Input -> screen latency, stage by stage (off by default: set_latency_probe; nothing is recorded otherwise).
 //

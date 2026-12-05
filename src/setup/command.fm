@@ -1,4 +1,4 @@
-#module tk_setup
+#module setup
 
 // The command line of the install, the same in every program:
 //
@@ -18,17 +18,17 @@
 // A program lists COMMAND_OPTIONS in its table of options (trame:cli), takes the command out with command_of before it
 // opens a window, and for Install, Uninstall, Status and Quit exits with command_run's code.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:strings"
+time :: #import "std:temporal"
 base :: #import "../base"
 cli :: #import "../cli"
 desktop :: #import "../desktop"
 process :: #import "../process"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:threads"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
 
 Command :: enum u8 { None, Install, Uninstall, Status, Quit, Setup, System_Install, System_Uninstall }
 

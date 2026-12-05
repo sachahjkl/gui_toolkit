@@ -1,6 +1,6 @@
 #module platform
 
-#import "formula:sync"
+#import "std:sync"
 
 // What an offscreen window (open_window_offscreen) has in place of a machine. No monitor, no pointer, no keyboard and no
 // clipboard of a person is read or written by it: its screen is this one, its input comes through inject_event, its

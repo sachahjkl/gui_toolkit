@@ -4,17 +4,17 @@
 //   odin run examples/cursors -collection:trame=src
 #module cursors_example
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:os"
-#import "formula:strconv"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "std:text/strconv"
+time :: #import "std:temporal"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:render"
 #import "trame:ui"
-#import "formula:memory"
+#import "std:memory"
 
 App :: struct {
 	win:      ^platform.Window,

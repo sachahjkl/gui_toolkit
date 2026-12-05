@@ -1,8 +1,8 @@
 #+build windows
-#module tk_process
+#module process
 
-#import "formula:os"
-win :: #import "formula:windows"
+#import "std:os"
+win :: #import "std:sys/windows"
 
 // Each end inheritable for the spawn; what each was before, for ends_restore.
 @(private)

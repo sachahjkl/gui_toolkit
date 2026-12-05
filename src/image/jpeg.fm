@@ -1,6 +1,6 @@
-#module tk_image
+#module image
 
-#import "formula:collections"
+#import "std:collections"
 
 // A JPEG file of a picture: baseline, 8-bit, the colours not subsampled (4:4:4: the text of a screenshot keeps its edges
 // sharp), the standard tables of the specification scaled by the quality, as libjpeg does. After stb_image_write's

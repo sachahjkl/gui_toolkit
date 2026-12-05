@@ -10,11 +10,11 @@
 // the copies), then each page in the range rendered by the program at the printer's own resolution, placed by
 // print_page_fit, drawn one band at a time (memory bounded at 1200 dots an inch), 1:1 (no stretch).
 
-#import "formula:math"
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:math"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 gdi32 :: #foreign "system:Gdi32.lib"
 

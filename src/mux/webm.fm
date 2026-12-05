@@ -8,15 +8,15 @@
 // and the writer of src/matroska/ebml.ts. Elements are written straight into a byte buffer (a master element's size is
 // patched at its end) instead of a tree of elements. Left out: Matroska (only WebM's codecs), subtitles, tags,
 // attachments, alpha, projection, the VP9 colour-space patch for Chromium, the write-tracking callbacks.
-#module tk_mux
+#module mux
 
-queue :: #import "formula:collections"
-#import "formula:math"
-#import "formula:slice"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+queue :: #import "std:collections"
+#import "std:math"
+#import "std:slice"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private) MIN_CLUSTER_TIMESTAMP_MS :: -(1 << 15)
 @(private) MAX_CLUSTER_TIMESTAMP_MS :: 1 << 15 - 1

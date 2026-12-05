@@ -1,8 +1,8 @@
 #+build linux
 #module crashsite
 
-#import "formula:sync"
-#import "formula:posix"
+#import "std:sync"
+#import "std:sys/posix"
 #import "base:target"
 
 libc_dl :: #foreign "system:c"

@@ -1,14 +1,14 @@
-#module tk_desktop
+#module desktop
 
 // Pure logic and async lifecycle of desktop.Context_Menu: mnemonic stripping, canonical verb filtering, empty submenu
 // and redundant separator pruning, and worker start/query/clear/destroy with zero leaks.
 
 #import "base:runtime"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(test)
 context_menu_mnemonic_stripping :: proc(t: ^testing.T) {

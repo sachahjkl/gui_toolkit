@@ -1,6 +1,6 @@
 #module platform
 
-#import "formula:collections"
+#import "std:collections"
 
 // Accessibility: what screen readers and other assistive technologies read of a window. The application (the toolkit's
 // ui package, or an application's own content such as a web page) describes its nodes with the types below, in a flat

@@ -3,9 +3,9 @@
 // person's trash is never touched).
 #module tree_test
 
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 #import "trame:testkit"
 #import "trame:testkit/session"
 #import "trame:ui"

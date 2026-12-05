@@ -3,15 +3,15 @@
 //   odin test tests/canvas -collection:trame=src -vet
 #module canvas_test
 
-#import "formula:slice"
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:slice"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:render"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:threads"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:threads"
+fmt :: #import "std:format"
 
 W :: 64
 H :: 48

@@ -1,8 +1,8 @@
 #+build linux
 #module platform
 
-#import "formula:strings"
-#import "formula:collections"
+#import "std:strings"
+#import "std:collections"
 
 // (toplevels.odin) The session's windows, in `allocator` (their strings too); none on X11 or offscreen.
 toplevels :: proc(w: ^Window, allocator: Allocator = context.allocator) -> []Toplevel {

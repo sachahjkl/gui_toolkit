@@ -6,10 +6,10 @@
 // messages, UI Automation reaches the window through them.
 #module uia
 
-#import "formula:strings"
-win :: #import "formula:windows"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
+#import "std:memory"
+#import "std:os"
 
 Element :: struct { vtbl: ^[64]rawptr }
 @(private) Automation :: struct { vtbl: ^[64]rawptr }

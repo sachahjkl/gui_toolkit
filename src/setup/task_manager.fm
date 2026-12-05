@@ -1,11 +1,11 @@
-#module tk_setup
+#module setup
 
 // A program in place of the system's task manager (desktop's Part.Task_Manager, src/md/features/default-task-manager.md)
 // starts from the Debugger of taskmgr.exe: Windows gives it taskmgr's path, then taskmgr's options. The Debugger runs the
 // program of an install for everyone (Program Files), restricted when it runs elevated (base.restricted:
 // src/md/features/elevated-process.md).
 
-#import "formula:strings"
+#import "std:strings"
 ascii :: #import "../ascii"
 base :: #import "../base"
 

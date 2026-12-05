@@ -1,26 +1,26 @@
 // Package filesearch: fast typo-tolerant file and folder search over directory trees (src/md/features/file-search.md).
 // Backed by fff-search in native/filesearch, a part of the toolkit's one native library: a program with
-// toolbox.Feature.Filesearch builds it in (-define:GT_FILESEARCH=true, tools/tk build_native with filesearch). Without
+// toolbox.Feature.Filesearch builds it in (-define:GT_FILESEARCH=true, tools/trame build_native with filesearch). Without
 // the define, available() is false and open() returns .Unavailable.
 //
 // None of these procedures belongs on the interface thread: open, search, note_opened and close run on a worker
 // (ui.task) and post their results back.
-#module tk_filesearch
+#module filesearch
 
-@(require) endian :: #import "formula:encoding"
-@(require) #import "formula:strings"
-#import "formula:memory"
+@(require) endian :: #import "std:encoding/base"
+@(require) #import "std:strings"
+#import "std:memory"
 #import "base:target"
 
 GT_FILESEARCH :: #config(GT_FILESEARCH, false)
 // The Rust library's path on Windows. With Feature.Vt the toolbox names the program's copy without libghostty-vt's builtins
-// (toolbox.vt_dedup_flags: -define:GT_NATIVE_LIB=gt_vt_dedup:gt_native.lib); the original is never stripped in place.
-GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
+// (toolbox.vt_dedup_flags: -define:TRAME_NATIVE_LIB=trame_vt_dedup:trame_native.lib); the original is never stripped in place.
+TRAME_NATIVE_LIB :: #config(TRAME_NATIVE_LIB, "../../build/native/trame_native.lib")
 
 #if GT_FILESEARCH {
 	#if target.OS == .Windows {
 		gt_filesearch :: #foreign {
-			GT_NATIVE_LIB,
+			TRAME_NATIVE_LIB,
 			"system:ntdll.lib",
 			"system:userenv.lib",
 			"system:ws2_32.lib",
@@ -38,7 +38,7 @@ GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
 		}
 	} else #if target.OS == .Darwin {
 		gt_filesearch :: #foreign {
-			"../../build/native/libgt_native.a",
+			"../../build/native/libtrame_native.a",
 			"system:dl",
 			"system:pthread",
 			"system:m",
@@ -49,7 +49,7 @@ GT_NATIVE_LIB :: #config(GT_NATIVE_LIB, "../../build/native/gt_native.lib")
 		}
 	} else {
 		gt_filesearch :: #foreign {
-			"../../build/native/libgt_native.a",
+			"../../build/native/libtrame_native.a",
 			"system:dl",
 			"system:pthread",
 			"system:m",

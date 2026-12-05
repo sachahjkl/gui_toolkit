@@ -1,14 +1,14 @@
 #module devtools
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:strings"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:strings"
 tk_json :: #import "../json"
 #import "../platform"
 #import "../ui"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The accessibility side: the tree a screen reader gets (ui.a11y_tree, the toolkit's own nodes, not a guess from the
 // boxes), and its actions, sent as an assistive technology's would be (ui.a11y_inject). A script that says "press the

@@ -1,7 +1,7 @@
 #module platform
 
-time :: #import "formula:temporal"
-#import "formula:os"
+time :: #import "std:temporal"
+#import "std:os"
 
 // One deadline of the thread's waits (src/md/infrastructure/device-rest.md, "The thread's wait measures the time"): every
 // wait_event on this thread sleeps no longer than it, and the first wait that ends past it calls its procedure, once,

@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // The program's installation, the same in every program: the offer at a start (trame:setup's dialog, as a modal), the
 // Installation page of the settings (setup.page), the user's answer kept in the settings (install.choice), and what an
@@ -19,8 +19,8 @@
 // The command line (--install, --uninstall, --setup) is setup.command_of and setup.command_run.
 
 #import "base:runtime"
-#import "formula:log"
-#import "formula:strings"
+#import "std:log"
+#import "std:strings"
 config :: #import "../config"
 desktop :: #import "../desktop"
 i18n :: #import "../i18n"
@@ -29,9 +29,9 @@ process :: #import "../process"
 #import "../render"
 setup :: #import "../setup"
 #import "../ui"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // What the user answered the offer ("": nothing yet; setup.CHOICE_*). Hidden: no page shows it.
 INSTALL_CHOICE_PREF :: "install.choice"

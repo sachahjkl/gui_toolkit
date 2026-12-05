@@ -2,13 +2,13 @@
 #module render
 
 @(require) #import "base:runtime"
-@(require) fmt :: #import "formula:format"
-@(require) mem :: #import "formula:memory"
-@(require) win :: #import "formula:windows"
+@(require) fmt :: #import "std:format"
+@(require) mem :: #import "std:memory"
+@(require) win :: #import "std:sys/windows"
 @(require) d3d12 :: #import "vendor:directx/d3d12"
 @(require) #import "vendor:directx/dxgi"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The 2D canvas on Direct3D 12: the replay of canvas.odin (its states, pools and layers), drawn with canvas.bento's shaders.
 //

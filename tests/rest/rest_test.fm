@@ -5,9 +5,9 @@
 #module rest_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:testing"
+time :: #import "std:temporal"
 desktop :: #import "trame:desktop"
 #import "trame:draw"
 host :: #import "trame:host"
@@ -15,8 +15,8 @@ host :: #import "trame:host"
 #import "trame:render"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") LOGO_PNG :: #load("../../site/img/logo.png")
 @(private = "file") SIZE :: [2]int{360, 240}

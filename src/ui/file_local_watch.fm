@@ -12,13 +12,13 @@
 // with no watcher (watch_open fails) ends the thread: the pickers' folders are then read again only on F5.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
 #import "../fsx"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") LOCAL_WATCH_THREAD :: "gt folder watch"
 

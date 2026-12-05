@@ -1,5 +1,5 @@
 #+build !windows
-#module tk_desktop
+#module desktop
 
 i18n :: #import "../i18n"
 

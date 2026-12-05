@@ -4,11 +4,11 @@
 // and the install's reading with no call of the program. No server is reached: update.base_url names a port nothing
 // listens on, and no check is due before the test ends (update.FIRST_CHECK).
 
-#import "formula:testing"
+#import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
-#import "formula:os"
+#import "std:os"
 
 @(test)
 only_the_installed_copy_updates_by_itself :: proc(t: ^testing.T) {

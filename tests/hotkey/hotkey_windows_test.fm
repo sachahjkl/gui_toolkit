@@ -1,8 +1,8 @@
 #+build windows
 #module hotkey_test
 
-win :: #import "formula:windows"
-#import "formula:testing"
+win :: #import "std:sys/windows"
+#import "std:testing"
 #import "trame:platform"
 
 // A combination no program of a runner holds: registered, its message is a Hotkey event with its id; unregistered, it

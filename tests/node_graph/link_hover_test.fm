@@ -4,15 +4,15 @@
 // names it; it is drawn over the others, lit, and the others fade; a node under the pointer lights its links. Read in
 // pixels where the links cross.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 flowgraph :: #import "trame:flowgraph"
 #import "trame:render"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-fmt :: #import "formula:format"
+#import "std:collections"
+fmt :: #import "std:format"
 
 @(private = "file") SIZE :: [2]int{900, 560}
 @(private = "file") RED :: 0

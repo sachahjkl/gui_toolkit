@@ -24,23 +24,23 @@
 // interface's thread clears it at destroy, and every posted answer looks at it first. So a post that comes after destroy
 // (output, the end, the start's answer) touches nothing freed, and the last reference frees the Core, on whichever
 // thread lets it go. The reader's inbox is bounded (INBOX_MOST): a child that writes without end waits for the frames.
-#module tk_terminal
+#module terminal
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:io"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-thread :: #import "formula:threads"
+fmt :: #import "std:format"
+#import "std:io"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
 @(require) #import "../ascii"   // (used only on Windows)
 #import "../platform"
 pty :: #import "../pty"
 #import "../term"
 #import "../ui"
 vt :: #import "../vt"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 
 // What a terminal is doing. Starting -> Running -> Exited; Starting -> Failed (no child), or Exited (it ended at once).

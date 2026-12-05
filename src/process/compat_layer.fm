@@ -1,13 +1,13 @@
-#module tk_process
+#module process
 
 // Strips installer-only Windows Program Compatibility Assistant tokens (specifically
 // `__COMPAT_LAYER=DetectorsAppHealth`) when handing off from an installer or updater to the
 // installed application, while preserving any other user-configured compatibility layers.
 
-#import "formula:strings"
+#import "std:strings"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 INSTALLER_COMPAT_TOKEN :: "DetectorsAppHealth"
 

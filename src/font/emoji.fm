@@ -1,10 +1,10 @@
 #module font
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:memory"
+#import "std:os"
 
 // Built-in emoji: an emoji font the application hands to the package (`set_emoji_source`: bytes compiled in, or a path)
 // that draws the emoji characters no face of a cascade has, in place of the system's emoji font. It is loaded on the first

@@ -1,14 +1,14 @@
 #module host_test
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:devtools"
 host :: #import "trame:host"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // Frames a command may take to be answered: the wait's builds and the click's rest, with room.
 @(private = "file") ANSWER_FRAMES :: 50

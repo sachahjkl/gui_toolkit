@@ -6,18 +6,18 @@
 // ever shown, and lets an offscreen window take notifications.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 base :: #import "trame:base"
 #import "trame:platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 #import "base:intrinsics"
-#import "formula:linux"
+#import "std:sys/linux"
 
 @(private = "file") WAIT :: 3 * time.Second
 

@@ -1,6 +1,6 @@
 #+build !windows
 #+build !linux
-#module tk_instance
+#module instance
 
 // The paths of this system keep their case (key, same_identity).
 @(private) PATHS_FOLD_CASE :: false

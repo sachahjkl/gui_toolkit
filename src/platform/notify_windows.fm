@@ -28,17 +28,17 @@
 //     Notification_Closed (Dismissed). A click once the program has ended starts nothing (no COM activator).
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:hash"
-#import "formula:os"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
+fmt :: #import "std:format"
+#import "std:hash"
+#import "std:os"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
 winrt :: #import "../winrt"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private) NOTIFY_MESSAGE :: win.WM_APP + 0x3A3
 @(private = "file") TOAST_GROUP :: "gt"

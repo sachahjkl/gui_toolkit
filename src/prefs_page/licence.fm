@@ -1,4 +1,4 @@
-#module tk_prefs_page
+#module prefs_page
 
 // The Licence page, the same in every program that sells a licence (trame:licence): its state in one word (Unregistered,
 // Registered, a key that is not valid), what a licence is for, and what can be done: buy one (the site's pricing page),
@@ -19,16 +19,16 @@
 // build of the State given to licence_init.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 i18n :: #import "../i18n"
 licence :: #import "../licence"
 lucide :: #import "../lucide"
 #import "../platform"
 #import "../ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // The category of the Licence page (Page.current, show).
 LICENCE_PAGE :: "licence"

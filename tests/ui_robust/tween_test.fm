@@ -2,9 +2,9 @@
 
 // ui.tween (.In_Out): a set time, gentle at both ends, the first step not the largest, and no frames asked for once it is there.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") TWEEN_MS :: 200
 @(private = "file") TWEEN_DT :: 0.02

@@ -1,5 +1,5 @@
 #+build linux
-#module tk_desktop
+#module desktop
 
 // NixOS: a release is linked for a usual Linux (the loader at /lib64/ld-linux-x86-64.so.2, its libraries in the
 // system's folders). NixOS has neither, so the downloaded program only starts in an FHS sandbox (steam-run). The installed
@@ -16,11 +16,11 @@
 // What the program needs from the system is `Identity.nixos_libraries`, by nixpkgs attribute: what it links (glibc,
 // libgcc_s as stdenv.cc.cc...) and what it opens with dlopen (Wayland, X11, Vulkan, EGL). patchelf comes with them.
 
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 #import "../fsx"
 #import "../process"
-#import "formula:collections"
+#import "std:collections"
 
 NIX_RUNTIME_NAME :: "nix-runtime"
 

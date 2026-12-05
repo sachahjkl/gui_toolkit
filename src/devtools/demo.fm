@@ -4,12 +4,12 @@
 // (src/md/features/demo-states.md). Toolkit.demoStates lists the names, Toolkit.demoState {name} enters one.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 tk_json :: #import "../json"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A state's procedure: it sets the program's state in memory, never the person's files.
 Demo_Enter :: proc(user: rawptr)
@@ -22,10 +22,10 @@ Demo_State :: struct {
 }
 
 // Registers a state a tool can enter by `name` (stable: a script holds it, "vault.unlocked"). Once, on the interface
-// thread, after start_from_env. A name registered again replaces the first. With a nil server (no TOOLKIT_DEVTOOLS),
+// thread, after start_from_env. A name registered again replaces the first. With a nil server (no TRAME_DEVTOOLS),
 // and in a build without the endpoint, it does nothing.
 demo_state :: proc(srv: ^Server, name: string, enter: Demo_Enter, user: rawptr = nil) {
-	#if TOOLKIT_DEVTOOLS {
+	#if TRAME_DEVTOOLS {
 		if srv == nil || name == "" || enter == nil { return }
 		for &d in collections.array_alloc_slice(&srv.demos) {
 			if d.name == name { d.enter, d.user = enter, user; return }

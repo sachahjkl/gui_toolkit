@@ -1,5 +1,5 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // System shell context menu on Windows (src/md/features/context-menu.md): runs on the dedicated COM STA worker thread
 // owned by Context_Menu. Queries IShellFolder::GetUIObjectOf (for selected items) or CreateViewObject (for a folder
@@ -7,13 +7,13 @@
 // extracts plain Context_Items, and invokes commands on the same STA thread via IContextMenu::InvokeCommand.
 
 #import "base:runtime"
-filepath :: #import "formula:path"
-#import "formula:strings"
-win :: #import "formula:windows"
+filepath :: #import "std:path"
+#import "std:strings"
+win :: #import "std:sys/windows"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") SHELL_CMD_FIRST      :: u32(1)
 @(private = "file") SHELL_CMD_LAST       :: u32(0x7FFF)

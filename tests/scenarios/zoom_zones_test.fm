@@ -3,14 +3,14 @@
 // Zoom zones (src/md/features/zoom-zones.md): the standard zoom keys act on the zone that holds the keyboard focus,
 // Ctrl+wheel on the zone under the pointer, the window's zoom elsewhere; a zone's zoom remembered by the key it shows.
 
-#import "formula:strconv"
-#import "formula:testing"
+#import "std:text/strconv"
+#import "std:testing"
 #import "trame:platform"
 store :: #import "trame:store"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") WINDOW :: [2]int{400, 300}
 @(private = "file") STEP :: f32(1.1)   // the Feel's zoom_step by default

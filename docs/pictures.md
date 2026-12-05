@@ -1,11 +1,11 @@
 # pictures: a cache of decoded pictures
 
-`import pictures "trame:pictures"`. The textures of picture files (PNG, JPEG, WebP, BMP, a GIF's first frame:
+`#import "trame:pictures"`. The textures of picture files (PNG, JPEG, WebP, BMP, a GIF's first frame:
 `image.decode`), kept under a byte budget. A program asks for a picture at each frame that shows it. The decode runs on
 the chores; the texture is made on the interface's thread at the next build, and that frame shows it. The design is in
 [src/md/features/picture-cache.md](../src/md/features/picture-cache.md).
 
-```odin
+```formula
 c: pictures.Cache
 pictures.cache_init(&c, &app.renderer, &app.state)       // Options{} : the defaults
 defer pictures.cache_destroy(&c)

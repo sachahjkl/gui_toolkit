@@ -6,18 +6,18 @@
 // opens its menu (Detach into a window, Float, Dock left, right, bottom, Re-attach, Close); "View" lists the same acts.
 // A view's window closed by the system goes back to where it was at home. F6 goes through the areas. The places, the
 // zones' sizes and the windows' sizes are remembered next to the program (docking_views.txt).
-//   odin run tools/tk -- build docking
+//   odin run tools/trame -- build docking
 #module docking
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
 #import "trame:font"
 host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:ui"
-#import "formula:memory"
+#import "std:memory"
 
 Panel :: enum u32 { Files, Search, Outline, Console, Problems }
 

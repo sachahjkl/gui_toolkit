@@ -4,12 +4,12 @@
 //   odin run tools/run_tests -collection:trame=src -- vt   (tk build_native -features:text,vt first)
 #module vt_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:term"
 vt :: #import "trame:vt"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 RED :: 0xcc3344ff
 

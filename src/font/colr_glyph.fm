@@ -1,10 +1,10 @@
 #module font
 
 #import "base:runtime"
-#import "formula:sync"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:sync"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The COLR interpreter (colr.odin) on a face: its COLR and CPAL tables come from the platform (DirectWrite on Windows, the
 // native backend elsewhere: face_table_read), its glyph outlines from the Slug outline provider, kept per face in a

@@ -5,12 +5,12 @@
 // that ends a wait when the folders to watch change or the program ends.
 
 #import "base:runtime"
-#import "formula:strings"
-#import "formula:linux"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:sys/linux"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file")
 WATCH_MASK :: linux.Inotify_Event_Mask{.CREATE, .DELETE, .MOVED_FROM, .MOVED_TO, .CLOSE_WRITE, .ATTRIB, .DELETE_SELF, .MOVE_SELF, .ONLYDIR}

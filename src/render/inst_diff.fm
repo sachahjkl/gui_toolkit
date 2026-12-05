@@ -1,8 +1,8 @@
 #module render
 
 #import "base:runtime"
-mem :: #import "formula:memory"
-#import "formula:collections"
+mem :: #import "std:memory"
+#import "std:collections"
 
 // Dirty-range instance buffer upload (src/md/infrastructure/render-efficiency.md, Step 6).
 // Each instance page keeps a CPU shadow of the bytes currently in its GPU buffer. Before uploading, the new page slice

@@ -1,4 +1,4 @@
-#module tk_h264
+#module h264
 
 // Annex B: NAL units after start codes (00 00 01, or 00 00 00 01). The encoders give their access units so; this splits
 // them, to know what a packet holds (an IDR slice, an SPS) and to give a muxer the units (MP4 stores them with lengths).

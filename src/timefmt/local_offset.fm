@@ -5,10 +5,10 @@
 // the interface's thread only loads it. ui.init starts the watch, so a program of the toolkit has it with no call.
 
 #import "base:runtime"
-#import "formula:sync"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
-#import "formula:os"
+#import "std:sync"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:os"
 
 // How often the watch reads the offset again: a zone changed, or the daylight saving time began, during a run.
 LOCAL_OFFSET_EVERY :: time.Minute

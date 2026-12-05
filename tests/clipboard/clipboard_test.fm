@@ -4,14 +4,14 @@
 //   odin test tests/clipboard -collection:trame=src -vet
 #module clipboard_test
 
-#import "formula:strconv"
-#import "formula:strings"
-#import "formula:testing"
+#import "std:text/strconv"
+#import "std:strings"
+#import "std:testing"
 #import "trame:platform"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 put32 :: proc(b: []u8, at: int, v: u32) { b[at], b[at + 1], b[at + 2], b[at + 3] = u8(v), u8(v >> 8), u8(v >> 16), u8(v >> 24) }

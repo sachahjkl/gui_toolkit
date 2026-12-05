@@ -1,6 +1,6 @@
 #module film_tool
 
-#import "formula:math"
+#import "std:math"
 #import "../../examples/showcase"
 #import "trame:film"
 turn :: #import "trame:turn"

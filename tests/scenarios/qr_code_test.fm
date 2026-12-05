@@ -3,15 +3,15 @@
 // ui.qr_code by its pixels: every module and the quiet zone where the code says, in whole pixels, dark on light on a dark
 // theme; a new text drawn again through partial redraw; what a screen reader is told.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:testing"
 #import "trame:qr"
 #import "trame:render"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file") QR_WINDOW :: [2]int{320, 320}
 @(private = "file") QR_AT :: [2]f32{10.4, 20.6}   // (between pixels: what the layout makes of it, the code is drawn from)

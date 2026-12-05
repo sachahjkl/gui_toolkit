@@ -6,7 +6,7 @@ zone that has the keyboard focus, and Ctrl+wheel on the zone under the pointer. 
 program with no zone has only the window's zoom. The design is in
 [src/md/features/zoom-zones.md](../src/md/features/zoom-zones.md).
 
-```odin
+```formula
 app.zone: ui.Zoom_Zone                  // kept between builds
 app.zone.memory = &app.zooms            // optional: a zoom per thing shown, remembered
 

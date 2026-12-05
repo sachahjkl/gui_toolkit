@@ -1,14 +1,14 @@
 // image: transformations of RGBA8 pictures on the CPU, for a screenshot before it is saved or sent: crop, resize, rotate,
 // margins, borders, rounded corners, a shadow, a background, colour adjustments, blur, sharpen, pixelate, one picture
-// over another, a watermark; the screens of a scrolling capture stitched into one picture. Pure Odin, any target, deterministic. Every procedure blocks for the time of a pass over the
+// over another, a watermark; the screens of a scrolling capture stitched into one picture. Pure Formula, any target, deterministic. Every procedure blocks for the time of a pass over the
 // pixels: a program calls them on a worker. See docs/image.md.
 //
 // Pixels are packed RGBA8 with straight alpha, as png.decode and capture give them. A procedure that returns an Image
 // makes a new one in its allocator and leaves its input alone; a procedure that returns nothing changes its input.
-#module tk_image
+#module image
 
 #import "base:runtime"
-#import "formula:memory"
+#import "std:memory"
 
 // A picture: width * height pixels, 4 bytes each (red, green, blue, alpha; alpha not premultiplied), row after row, no
 // padding. Its pixels belong to the allocator that made them.

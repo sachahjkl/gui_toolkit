@@ -1,12 +1,12 @@
 // Pen strokes turned into ink: the pointer's samples become the two edges of a line whose width follows the pen's
 // speed or pressure, its nib and its tapers, as a signature written with a real pen. In the manner of perfect-freehand
 // (Steve Ruiz), written anew. Pure geometry: no drawing, no platform code. See docs/ink.md and src/md/features/ink.md.
-#module tk_ink
+#module ink
 
-#import "formula:math"
+#import "std:math"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // One sample of the pointer.
 Sample :: struct {

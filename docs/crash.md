@@ -1,13 +1,13 @@
 # crash: crash reports
 
-`import crash "trame:crash"` (the package is `tk_crash`). Windows and Linux; on other systems `install` returns false.
+`#import "trame:crash"`. Windows and Linux; on other systems `install` returns false.
 
 When a program crashes, it writes a report of the crash as it dies: one text file per crash, in the program's folder. The next
 start can learn of it and offer to open or copy the report. Nothing is sent anywhere.
 
-```odin
+```formula
 crash.install({program = "myapp", version = VERSION, commit = COMMIT,
-               log_tail = {tk_log.tail, logger.data}, settings = {settings_snapshot, &app.snapshot}})
+               log_tail = {tlog.tail, logger.data}, settings = {settings_snapshot, &app.snapshot}})
 crash.begin_session()                        // at the start, before the interface's loop
 if path, ok := crash.last_report(); ok {     // the last session crashed, or was killed
 	// show "it crashed: open the report, copy it"
@@ -30,7 +30,7 @@ Importing the package does nothing. A program opts in with the call to `install`
 | `commit` | the source's commit ("": not known) |
 | `report_dir` | "": `default_report_dir(program)`, that is `platform.user_dir(.State, program)/crashes` |
 | `minidump` | Windows: a minidump beside each report (`<report>.dmp`, for WinDbg or Visual Studio) |
-| `log_tail` | a `Source`: the last lines of the log (`tk_log.tail`, [log.md](log.md)) |
+| `log_tail` | a `Source`: the last lines of the log (`tlog.tail`, [log.md](log.md)) |
 | `settings` | a `Source`: the settings that differ from their default, one per line |
 
 A `Source` is `{text, user}`. `text` is a `Source_Proc :: proc "contextless" (user: rawptr, buf: []u8) -> int`: it copies its
@@ -135,14 +135,14 @@ its result with it.
 ## Naming the frames
 
 A release has no debug information beside it, and the program's own functions are not exported: its frames are module offsets.
-`tk crash_symbolize <report> <symbols>` names them ([toolbox.md](toolbox.md), "Crash reports"):
+`trame crash_symbolize <report> <symbols>` names them ([toolbox.md](toolbox.md), "Crash reports"):
 
 - Windows: link with `-extra-linker-flags:/MAP` (`toolbox.CRASH_LINKER_FLAGS`) and call `toolbox.crash_publish_symbols(exe)`
   after each link: it renames the map `<exe stem>-<build>.map`. Keep the map with the release.
 - Linux: link with `-extra-linker-flags:-Wl,--build-id`. Keep the executable: `addr2line` reads its debug information, and
   the build id says it is the one that crashed.
 
-`toolbox.odin_symbol(s)` turns a linker's name of an Odin procedure into what the reports show: `pkg::[file.odin]::proc`
+`toolbox.odin_symbol(s)` turns a linker's name of a Formula procedure into what the reports show: `pkg::[file.fm]::proc`
 gives `pkg.proc` and its file, `pkg::proc` gives `pkg.proc`. A program that reads symbols its own way (a PDB through
 DbgHelp) uses it to name them alike.
 

@@ -9,15 +9,15 @@ It needs `ffmpeg` on the `PATH`. With an NVIDIA card it encodes with NVENC (`h26
 
 ## Making the toolkit's films
 
-`odin run tools/tk -- film` makes every film of `tools/film` into `build/films/<name>.mp4`: the showcase, opened
+`./build/trame film` makes every film of `tools/film` into `build/films/<name>.mp4`: the showcase, opened
 headless at 1600 × 900 on a 1920 × 1080 stage, each film a tool of the toolkit with a title card before it and an end
 card after it, both drawn by the toolkit.
 
 ```
-odin run tools/tk -- film                      every film
-odin run tools/tk -- film themes palette       those
-odin run tools/tk -- film -list                their names and what each shows
-odin run tools/tk -- film -out:site/films      elsewhere
+./build/trame film                      every film
+./build/trame film themes palette       those
+./build/trame film -list                their names and what each shows
+./build/trame film -out:site/films      elsewhere
 ```
 
 ## Filming a program
@@ -25,7 +25,7 @@ odin run tools/tk -- film -out:site/films      elsewhere
 The program opens its window headless on the card (`host.Open_Options{headless = true, headless_gpu = true}`); a film
 records it.
 
-```odin
+```formula
 rec: film.Recorder
 app := film.App{win = h.win, state = &h.state, renderer = &sh.r, user = h,
 	frame = proc(user: rawptr) { host.host_frame((^host.Host)(user)) }}

@@ -5,13 +5,13 @@
 // under them. The palette changes them too (its run mode) and goes to them (Shift+Enter). Nothing is read from or
 // written to the disk: the registry starts at its defaults, and the paths shown are examples.
 
-#import "formula:strings"
+#import "std:strings"
 config :: #import "trame:config"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Where a program keeps them (shown at the foot of the sidebar and under the themes' cards; never opened here).
 SETTINGS_FILE :: "~/.config/gui_toolkit_showcase/settings.txt"

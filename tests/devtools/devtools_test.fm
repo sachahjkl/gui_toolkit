@@ -1,19 +1,19 @@
 #module devtools_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:net"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "trame:devtools"
 #import "trame:platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:socket"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:net/socket"
 
 PORT :: 9471   // (a port per test: they run at once)
 PORT_HTTP :: 9472

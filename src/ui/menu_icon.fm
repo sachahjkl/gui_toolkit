@@ -3,7 +3,7 @@
 // A picture beside a menu's item (Shell_Menu's items, Open_With's applications): pixels a worker read, made a texture
 // at the first draw of its row (not before: a menu never opened uploads nothing), on the renderer that draws it.
 
-#import "formula:math"
+#import "std:math"
 draw :: #import "../draw"
 #import "../render"
 

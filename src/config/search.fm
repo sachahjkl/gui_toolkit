@@ -1,9 +1,9 @@
-#module tk_config
+#module config
 
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The search of a settings UI made of pages: which preferences a query shows, and where each page's heading goes. The UI keeps
 // its own layout and draws; this only says what shows. A frame of a search:

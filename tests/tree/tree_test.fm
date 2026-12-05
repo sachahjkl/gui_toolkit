@@ -6,18 +6,18 @@
 #module tree_test
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strings"
-#import "formula:testing"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
 lucide :: #import "trame:lucide"
 #import "trame:testkit"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 fm_target :: #import "base:target"
 
 @(private = "file") PANEL_PX :: 300

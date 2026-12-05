@@ -7,13 +7,13 @@
 //   odin test tests/gif -collection:trame=src -vet
 #module gif_test
 
-rand :: #import "formula:random"
-#import "formula:testing"
+rand :: #import "std:random"
+#import "std:testing"
 #import "trame:gif"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 ////////////////////////////////
 // A GIF decoder: what a browser shows after each frame

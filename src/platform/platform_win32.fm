@@ -2,17 +2,17 @@
 #module platform
 
 #import "base:runtime"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-time :: #import "formula:temporal"
-utf16 :: #import "formula:unicode"
-#import "formula:unicode"
-win :: #import "formula:windows"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+utf16 :: #import "std:text/unicode"
+#import "std:text/unicode"
+win :: #import "std:sys/windows"
 base :: #import "../base"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 Native_Window :: struct {
 	hwnd:           win.HWND,

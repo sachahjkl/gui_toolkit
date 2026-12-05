@@ -1,16 +1,16 @@
 #+private
-#module tk_rpc
+#module rpc
 
 // The framing of the messages on a byte stream, as a pure state machine fed with what a read gives (rpc.md, "The
 // framing"). Lines: a message per line, '\n' its end, a '\r' before it dropped, an empty line skipped.
 // Content_Length: a header block ended by an empty line, then the body of the length it says. A message beyond the
 // maximum is never held: its bytes are counted and thrown away up to its end.
 
-#import "formula:bytes"
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:bytes"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
-#import "formula:collections"
+#import "std:collections"
 
 // The bytes of a header block (Content_Length) at most: past them the stream is not LSP's.
 HEADER_MAX :: 8 * 1024

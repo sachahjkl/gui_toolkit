@@ -1,15 +1,15 @@
-#module tk_toolbox
+#module toolbox
 
 // Checks of a program's sources that the compiler does not make.
 
-fmt :: #import "formula:format"
-#import "formula:lexer"
-#import "formula:memory"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:collections"
+fmt :: #import "std:format"
+#import "std:lang/lexer"
+#import "std:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
+#import "std:collections"
 
 // The toolkit's packages, beside this one: where their scopes are read.
 TOOLKIT_SRC_DEFAULT :: "src/toolbox" + "/.."
@@ -102,7 +102,7 @@ scope_misuses :: proc(text: string, local, qualified: []string, allocator: Alloc
 	if !lex_ok { return nil }
 	line_starts := build_line_starts(context.temp_allocator, text)
 	passed := collections.array_alloc_make(context.temp_allocator, int, 0)
-	// `formula:lexer` skips comments; scan inter-token gaps so string literals cannot match `SCOPE_ON_PURPOSE`.
+	// `std:lang/lexer` skips comments; scan inter-token gaps so string literals cannot match `SCOPE_ON_PURPOSE`.
 	prev_end := 0
 	for tok in toks {
 		gap_end := int(tok.start)

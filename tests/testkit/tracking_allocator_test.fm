@@ -1,9 +1,9 @@
 #module testkit_test
 
-mem :: #import "formula:memory"
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
+mem :: #import "std:memory"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
 testkit :: #import "trame:testkit"
 
 @(test)

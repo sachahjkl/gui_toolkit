@@ -1,23 +1,23 @@
 # cdp: a client of the DevTools protocol for tools
 
-`src/cdp` (package `tk_cdp`; import it as `cdp "<toolkit>/src/cdp"`, or `cdp "trame:cdp"` with the collection) drives a toolkit
+`src/cdp` (`#import "trame:cdp"`, or `cdp :: #import "<toolkit>/src/cdp"`) drives a toolkit
 window over the Chrome DevTools Protocol, or a browser's pages. A window serves the protocol when it runs with
-`TOOLKIT_DEVTOOLS=<port>` ([devtools.md](devtools.md)). The package is for tools and tests: `tk cdp`, `tk screenshots`,
-`tk timeline_test`, `site.check`, and the tools of the programs built on the toolkit. It names no product.
+`TRAME_DEVTOOLS=<port>` ([devtools.md](devtools.md)). The package is for tools and tests: `trame cdp`, `trame screenshots`,
+`trame timeline_test`, `site.check`, and the tools of the programs built on the toolkit. It names no product.
 
 One connection serves a whole run. A call waits for its answer. The events that come before the answer are handled on the way:
 the frames of a screencast are written as they come.
 
 ## A window
 
-```odin
+```formula
 c, ok := cdp.connect(9222)                  // the first target of the port: a window
 if !ok { return }                           // nothing listens there yet: try again later
 defer cdp.close(&c)
 cdp.wait_for(&c, "Lazy column", 5 * time.Second)
 cdp.click_text(&c, "Lazy column")
 cdp.key(&c, "ctrl+f")
-cdp.type_text(&c, "odin")
+cdp.type_text(&c, "trame")
 cdp.wait_idle(&c, 5 * time.Second)
 cdp.shot(&c, "out.png")
 ```
@@ -60,7 +60,7 @@ cdp.shot(&c, "out.png")
 
 ## Screencasts
 
-```odin
+```formula
 sc := cdp.Screencast{dir = "frames"}
 defer cdp.screencast_destroy(&sc)
 cdp.screencast_start(&c, &sc, 0)     // 0: each frame drawn
@@ -93,5 +93,5 @@ pixel the mean of the area it covers).
 ## Tests
 
 `src/cdp/cdp_test.fm` tests what needs no window: the answers, the keys, the script's words
-and options, the PNG round trip, the comparison and the shrink, a script and a timeline read. `tk timeline_test` runs the
+and options, the PNG round trip, the comparison and the shrink, a script and a timeline read. `trame timeline_test` runs the
 timelines against `examples/whatsnew --headless` over a real socket.

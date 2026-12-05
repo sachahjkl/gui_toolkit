@@ -1,4 +1,4 @@
-#module tk_desktop
+#module desktop
 
 // The system's icon of a file or a folder, as its file manager shows it: on Linux the icon theme of the person's desktop
 // (the Icon Theme specification: the type of the file from shared-mime-info, the theme and the themes it inherits, the
@@ -6,7 +6,7 @@
 // path. See docs/desktop.md, "Icons".
 
 base :: #import "../base"
-#import "formula:memory"
+#import "std:memory"
 
 
 // An icon: straight (not premultiplied) RGBA8, row by row from the top.

@@ -1,4 +1,4 @@
-#module tk_flowgraph
+#module flowgraph
 
 // A set of graphs as JSON text: what a program keeps in its file. The program reads the file and writes it (on a worker:
 // it is disk); this is the text, both ways.
@@ -11,14 +11,14 @@
 // (Bool), "#rrggbbaa" (Color), a string (Text, Folder, List). What the text lacks takes its default; what it has that the
 // catalog does not know is dropped (a node of an unknown kind, a link that is not valid).
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:strconv"
-#import "formula:strings"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:text/strconv"
+#import "std:strings"
 tk_json :: #import "../json"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A graph of the set, with the program's words about it.
 Graph_Entry :: struct {

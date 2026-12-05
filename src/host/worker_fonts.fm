@@ -1,4 +1,4 @@
-#module tk_host
+#module host
 
 // The interface's face, one rule for a window's fonts and a worker's: the system's (Segoe UI on Windows), else the
 // toolkit's own (font.FALLBACK_UI_DATA). And a worker thread's own fonts: a font.State is one thread's, so a worker that

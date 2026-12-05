@@ -1,6 +1,6 @@
 #module ui
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 
 // A row of tabs and the panel it shows as one surface (src/md/features/tab-styles.md): the panel's ground and edge, given

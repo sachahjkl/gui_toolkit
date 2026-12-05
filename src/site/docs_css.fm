@@ -1,13 +1,13 @@
-#module tk_site
+#module site
 
 // The documentation's style sheet, layered over the site's own. Three columns (the menu, the page, its table of contents), the
 // styles of the rendered Markdown, the search's panel, the menu folded under its toggle on a narrow screen, visible focus rings
 // and a clean print. It reads the site's colours as custom properties (docs/site.md lists them: --bg, --surface, --surface-2,
 // --line, --line-2, --text, --muted, --soft, --accent, --accent-dim). No remote font, no color-mix and no :has.
 
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:os"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:os"
 
 Docs_Css :: struct {
 	note:  string,   // its first line, a comment that says what made it

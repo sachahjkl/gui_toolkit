@@ -1,7 +1,7 @@
 #+build windows
 #module render
 
-@(require) win :: #import "formula:windows"
+@(require) win :: #import "std:sys/windows"
 @(require) d3d12 :: #import "vendor:directx/d3d12"
 @(require) #import "vendor:directx/dxgi"
 

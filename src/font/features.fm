@@ -1,18 +1,18 @@
 #module font
 
 // User-facing OpenType features of a face (GSUB / GPOS FeatureList + FeatureParams + name table), and helpers to
-// apply, parse and format feature sets. Pure Odin over raw OpenType tables: works identically on DirectWrite and
+// apply, parse and format feature sets. Pure Formula over raw OpenType tables: works identically on DirectWrite and
 // the native HarfRust backend with no backend-specific code.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The family of the embedded monospace face (FALLBACK_MONO_DATA).
 PAPER_MONO_FAMILY :: "Paper Mono"

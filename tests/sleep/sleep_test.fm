@@ -3,10 +3,10 @@
 //   odin test tests/sleep -collection:trame=src -vet
 #module sleep_test
 
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:platform"
-#import "formula:os"
+#import "std:os"
 
 WAIT :: 3 * time.Millisecond
 SLACK :: 200 * time.Microsecond

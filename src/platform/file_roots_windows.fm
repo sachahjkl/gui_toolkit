@@ -1,8 +1,8 @@
 #+build windows
 #module platform
 
-#import "formula:strings"
-#import "formula:collections"
+#import "std:strings"
+#import "std:collections"
 
 kernel32_roots :: #foreign "system:Kernel32.lib"
 @(default_calling_convention = "system", private = "file")

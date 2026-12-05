@@ -2,17 +2,17 @@
 // window needed), in both blend spaces.   odin test tests/layers -collection:trame=src -vet
 #module layers_test
 
-mem :: #import "formula:memory"
-#import "formula:testing"
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
+mem :: #import "std:memory"
+#import "std:testing"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
 testkit :: #import "trame:testkit"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 SIZE :: [2]int{64, 64}
 

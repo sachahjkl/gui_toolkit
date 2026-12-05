@@ -3,13 +3,13 @@
 // Offscreen renderer (WARP).   odin test tests/gradients -collection:trame=src -vet
 #module gradients_test
 
-#import "formula:math"
-#import "formula:testing"
+#import "std:math"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 W :: 200
 H :: 40

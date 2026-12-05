@@ -7,16 +7,16 @@
 //   build/showcase --scene=values --value=size            a value kind (config.VALUE_KIND_NAMES), or list3, list12
 //   build/showcase --scene=values --value=duration --unit=s --open   its unit by its symbol; its control opened
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 config :: #import "trame:config"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // The closed lists: none, three choices (a row of buttons), twelve (a list).
 Values_List :: enum u8 { None, Three, Twelve }

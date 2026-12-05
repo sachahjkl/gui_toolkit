@@ -1,6 +1,6 @@
 # crash_bar: the last run's crash, said at the start
 
-`import crash_bar "trame:crash_bar"` (the package is `tk_crash_bar`). When the last run of a program ended abnormally,
+`#import "trame:crash_bar"`. When the last run of a program ended abnormally,
 [trame:crash](crash.md) left a report; the next start shows this bar across the window, under its title bar or toolbar, the
 same in every program:
 
@@ -18,8 +18,8 @@ same in every program:
 It takes a row of the window while it is there and nothing else: no focus, no dialog. Nothing is sent anywhere unless the
 person sends the issue.
 
-```odin
-crash.install({program = APP_NAME, version = APP_VERSION, log_tail = {tk_log.tail, logger.data}})
+```formula
+crash.install({program = APP_NAME, version = APP_VERSION, log_tail = {tlog.tail, logger.data}})
 crash.begin_session()
 if path, ok := crash.last_report(context.temp_allocator); ok { crash_bar.init(&app.crash_bar, path) }   // before the loop
 // each frame, at the top of the window's content

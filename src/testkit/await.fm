@@ -1,8 +1,8 @@
-#module tk_testkit
+#module testkit
 
-thread :: #import "formula:threads"
-time :: #import "formula:temporal"
-#import "formula:os"
+thread :: #import "std:threads"
+time :: #import "std:temporal"
+#import "std:os"
 
 // What a wait for another thread may take: it only ends a failing run.
 AWAIT_LIMIT :: 30 * time.Second

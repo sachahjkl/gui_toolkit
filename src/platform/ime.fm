@@ -1,7 +1,7 @@
 #module platform
 
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // Input-method editing (composing text with an IME: CJK, dead keys, compose sequences), behind a neutral API.
 // Committed text reaches the app as .Text events (one per rune), the same path as a plain key, so an app that only

@@ -5,11 +5,11 @@
 // pen pointers become Pointer_* events with their details (GetPointerInfo, GetPointerPenInfo, GetPointerTouchInfo). The
 // mouse's own pointer messages only exist with EnableMouseInPointer, which the toolkit does not call.
 
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private) POINTER_TOUCH_INFO :: struct {
 	pointerInfo:  win.POINTER_INFO,

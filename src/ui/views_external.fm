@@ -8,14 +8,14 @@
 //   ui.views_set_windows(&app.views, host.view_windows(&app.shared))   once, at start-up, for every owner window
 //   (the host calls ui.views_windows_step after each frame of a window, then makes the frames of its views' windows)
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 lucide :: #import "../lucide"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // What a backend is asked to open: hidden, at this size, where the system puts it unless `at` says.
 View_Window_Ask :: struct {

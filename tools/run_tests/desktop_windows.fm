@@ -1,10 +1,10 @@
 #+build windows
 #module run_tests
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-win :: #import "formula:windows"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
 
 // The runner runs itself again on a Windows desktop of its own, which nobody looks at: everything it starts stays there. What a test opens cannot take the
 // focus, the mouse or the keyboard of the person at the machine, whatever it does, and their clicks cannot reach it. (Real input of the machine goes nowhere

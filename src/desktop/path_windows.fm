@@ -1,5 +1,5 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // The user's PATH (HKEY_CURRENT_USER\Environment, value Path): the program's folder goes in it so that the program runs
 // by its name from any terminal. The value is a REG_EXPAND_SZ (it may hold %USERPROFILE% and the like: entries are compared after
@@ -11,10 +11,10 @@
 // a folder the user put on the PATH by hand stays. (Uninstalling the copy takes its folder out whatever the mark says:
 // the folder is about to be deleted.)
 
-#import "formula:strings"
-win :: #import "formula:windows"
-#import "formula:collections"
-#import "formula:os"
+#import "std:strings"
+win :: #import "std:sys/windows"
+#import "std:collections"
+#import "std:os"
 
 user32_env :: #foreign "system:User32.lib"
 @(default_calling_convention = "system", private = "file")

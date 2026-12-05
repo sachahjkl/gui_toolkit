@@ -1,4 +1,4 @@
-#module tk_toolbox
+#module toolbox
 
 cli :: #import "../cli"
 
@@ -13,22 +13,22 @@ cli :: #import "../cli"
 //   paddle [-apply] [-environment:sandbox|live] [-name:N] [-description:D] [-amounts:ID=CENTS,...] [-currency:EUR]
 // keygen, pubkey, issue and verify need no network; paddle talks to Paddle's API (trame:http) only with -apply.
 
-#import "formula:crypto"
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strconv"
-#import "formula:strings"
-time :: #import "formula:temporal"
+#import "std:crypto"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:text/strconv"
+#import "std:strings"
+time :: #import "std:temporal"
 http :: #import "../http"
 #import "../fsx"
 tk_json :: #import "../json"
 signing :: #import "../signing"
 licence :: #import "../licence"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // What a program's tool says of its licences. Its strings live as long as the tool (constants).
 Licence_Tool :: struct {

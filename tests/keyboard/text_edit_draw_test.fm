@@ -3,16 +3,16 @@
 // the rectangles text_edit_caret_rect gave for each frame.
 #module keyboard_test
 
-#import "formula:sync"
-#import "formula:testing"
+#import "std:sync"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:platform"
 #import "trame:render"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file") SIZE :: [2]int{320, 160}
 

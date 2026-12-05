@@ -1,4 +1,4 @@
-#module tk_toolbox
+#module toolbox
 
 // A desktop nobody sees, for a tool's live tests and pictures: sway with no screen (headless; pixman, the CPU, by
 // default) in a folder of its own. Nothing of the person's desktop is reached: its own runtime directory (so its own
@@ -6,10 +6,10 @@
 // state and cache folders. Sway and every program started in it run in process groups of their own (start_group),
 // stopped with all they started, also when a signal ends the tool (guard_groups). Linux only: sway_start says so elsewhere.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-time :: #import "formula:temporal"
-#import "formula:collections"
+fmt :: #import "std:format"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:collections"
 
 // How long sway has to make its socket and answer, and the step of the wait.
 SWAY_WAIT :: 8 * time.Second

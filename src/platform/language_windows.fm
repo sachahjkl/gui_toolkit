@@ -1,7 +1,7 @@
 #+build windows
 #module platform
 
-win :: #import "formula:windows"
+win :: #import "std:sys/windows"
 
 kernel32 :: #foreign "system:Kernel32.lib"
 @(default_calling_convention = "system", private = "file")

@@ -3,13 +3,13 @@
 // A tool bar's two answers to a narrow window (src/md/features/toolbar.md): .Wrap takes more lines, each group whole, the
 // pinned group at the end of the last line; .Fold puts what does not fit in the "…" menu, as sections of menu rows.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file") WRAP_GROUPS :: 4
 @(private = "file") WRAP_TOOLS :: 2

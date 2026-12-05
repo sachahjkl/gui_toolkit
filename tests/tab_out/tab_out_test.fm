@@ -4,14 +4,14 @@
 //   odin test tests/tab_out -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module tab_out_test
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:platform"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") TAB_PX :: f32(100)
 @(private = "file") BAR_H :: f32(30)

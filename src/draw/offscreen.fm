@@ -17,7 +17,7 @@
 // Inside, everything works as in a layer (images, text, other layers). Not while a picture is recorded.
 
 #import "../render"
-#import "formula:collections"
+#import "std:collections"
 
 // Opens an offscreen target of `size` pixels. False (nothing to close): recording a picture, an empty or too large
 // size, or the renderer refused a target.

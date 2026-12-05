@@ -1,23 +1,23 @@
 #+build windows
-#module tk_desktop
+#module desktop
 
 // The Windows backend on a scratch Start menu folder and a scratch registry key (HKCU\Software\TkDesktopTest_<id>): never
 // on the real desktop. One test touches the real one, and only when TK_TEST_DESKTOP_REAL=1 is in the environment.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
 #import "../fsx"
-time :: #import "formula:temporal"
-win :: #import "formula:windows"
+time :: #import "std:temporal"
+win :: #import "std:sys/windows"
 #import "../process"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 fm_target :: #import "base:target"
-#import "formula:threads"
-#import "formula:linux"
+#import "std:threads"
+#import "std:sys/linux"
 
 // For the helper to delete the files, the folder and itself; it only ends a failing run: each of the helper's looks at the process
 // is a run of tasklist, which on a loaded machine takes seconds (the 20 s this was failed one run in ten, the helper still at work).

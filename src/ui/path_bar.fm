@@ -13,18 +13,18 @@
 // The rows are made again only when the text or the data (Path_Bar.version) change.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-mem :: #import "formula:memory"
-virtual :: #import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+mem :: #import "std:memory"
+virtual :: #import "std:os"
+#import "std:slice"
+#import "std:strings"
 #import "../fsx"
 i18n :: #import "../i18n"
 location :: #import "../location"
 lucide :: #import "../lucide"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // Children that come sooner than this show no "Reading…" row: a fast answer does not flash.
 PATH_BAR_SLOW_MS :: 300

@@ -1,17 +1,17 @@
-#module tk_toolbox
+#module toolbox
 
 // A program's build, test and check commands, from its Project and a Build_Options: the same steps in every program, on a
 // laptop and in the CI (src/md/infrastructure/build-commands.md). The program gives only its own part.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
 base :: #import "../base"
 cli :: #import "../cli"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 #import "base:target"
 
 // Where the tests' executables go, and the folder odin is given for the program's.
@@ -436,7 +436,7 @@ test_lines :: proc(o: Build_Options, names: string = "") -> [][]string {
 	lines := collections.array_alloc_make(context.temp_allocator, []string, 0)
 	if names != "" {
 		extra := collections.array_alloc_make(context.temp_allocator, string, 0)
-		collections.array_alloc_append_slice(&extra, []string{fmt.printf_alloc(context.temp_allocator, "-out:%s/test_some%s", fmt.value(BUILD_DIR), fmt.value(EXE_SUFFIX)), fmt.printf_alloc(context.temp_allocator, "-define:ODIN_TEST_NAMES=%s", fmt.value(names))})
+		collections.array_alloc_append_slice(&extra, []string{fmt.printf_alloc(context.temp_allocator, "-out:%s/test_some%s", fmt.value(BUILD_DIR), fmt.value(EXE_SUFFIX)), fmt.printf_alloc(context.temp_allocator, "-define:#config(TEST, false)_NAMES=%s", fmt.value(names))})
 		one_thread_defines(&extra)
 		collections.array_alloc_append(&lines, odin_command(o.project, "test", "", collections.array_alloc_slice(&extra)))
 		return collections.array_alloc_slice(&lines)
@@ -455,7 +455,7 @@ test_lines :: proc(o: Build_Options, names: string = "") -> [][]string {
 
 @(private = "file")
 one_thread_defines :: proc(extra: ^collections.Array(string)) {
-	collections.array_alloc_append_slice(extra, []string{"-define:ODIN_TEST_THREADS=1", "-define:ODIN_TEST_LOG_STATE_CHANGES=true"})
+	collections.array_alloc_append_slice(extra, []string{"-define:#config(TEST, false)_THREADS=1", "-define:#config(TEST, false)_LOG_STATE_CHANGES=true"})
 }
 
 // The tool's package: Build_Options.tool, else tools/<name>tool.

@@ -7,7 +7,7 @@ dxgi :: #foreign {
 	"system:gdi32.lib",
 }
 
-win32 :: #import "formula:windows"
+win32 :: #import "std:sys/windows"
 
 LUID                :: win32.LUID
 IID                 :: win32.GUID

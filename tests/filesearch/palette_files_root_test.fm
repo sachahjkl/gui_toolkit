@@ -3,15 +3,15 @@
 // palette_files_root: the source opens and closes the index of a folder itself, on chores; an answer for a folder asked
 // before, or for a source destroyed meanwhile, is closed and never taken.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 filesearch :: #import "trame:filesearch"
 #import "trame:fsx"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:memory"
+#import "std:memory"
 
 @(private = "file")
 Root_App :: struct {

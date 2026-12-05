@@ -1,10 +1,10 @@
 #module dbus
 
-#import "formula:testing"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:testing"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 framed :: proc() -> []u8 {

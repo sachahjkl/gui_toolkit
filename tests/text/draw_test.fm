@@ -1,13 +1,13 @@
 #module text_test
 
-#import "formula:os"
-#import "formula:testing"
+#import "std:os"
+#import "std:testing"
 #import "trame:testkit/unwatched"
 #import "trame:draw"
 #import "trame:font"
 #import "trame:render"
-#import "formula:memory"
-fmt :: #import "formula:format"
+#import "std:memory"
+fmt :: #import "std:format"
 
 // Pixel tests of text drawn through the draw layer on an offscreen renderer (WARP).
 

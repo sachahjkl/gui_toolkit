@@ -9,10 +9,10 @@
 // in local space (exact rounded corners, 1 px antialiasing under any transform).
 #module draw
 
-#import "formula:math"
+#import "std:math"
 #import "../font"
 #import "../render"
-#import "formula:collections"
+#import "std:collections"
 
 Color :: [4]f32
 Vec2  :: [2]f32

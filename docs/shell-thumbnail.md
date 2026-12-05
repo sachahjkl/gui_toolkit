@@ -1,6 +1,6 @@
 # shell_thumbnail: thumbnails in Windows Explorer
 
-`import shell_thumbnail "trame:shell_thumbnail"`. A program's own thumbnail provider for Explorer: Explorer shows the
+`#import "trame:shell_thumbnail"`. A program's own thumbnail provider for Explorer: Explorer shows the
 program's documents (a PDF's first page) as thumbnails that the program draws. Explorer loads a thumbnail provider
 only from an in-process COM DLL, so the program has a small DLL of its own. This package does its COM plumbing; the
 program gives the render. The reasons are in
@@ -16,10 +16,10 @@ The whole chain:
 
 ## The program's DLL package
 
-```odin
-package thumbnailer
+```formula
+#module thumbnailer
 
-import shell_thumbnail "trame:shell_thumbnail"
+#import "trame:shell_thumbnail"
 
 // The program's own CLSID: made once (any GUID generator), never changed. The install registers the same string.
 CLSID :: "{0b6a3f3e-2d1c-4b8e-9a7f-5c4d3e2f1a0b}"
@@ -41,7 +41,7 @@ DllGetClassObject :: proc "system" (rclsid, riid: ^shell_thumbnail.GUID, ppv: ^r
 DllCanUnloadNow :: proc "system" () -> shell_thumbnail.HRESULT { return shell_thumbnail.dll_can_unload_now() }
 ```
 
-Odin's runtime gives the DLL its `DllMain`, which runs the `@(init)` procedures. They run under the system's loader
+Formula's runtime gives the DLL its `DllMain`, which runs the `@(init)` procedures. They run under the system's loader
 lock: keep them to `set`. A package the DLL imports runs its own `@(init)` there too.
 
 ## What it has
@@ -62,7 +62,7 @@ lock: keep them to `set`. A package the DLL imports runs its own `@(init)` there
   larger than `DOCUMENT_MAX` is refused (`E_FAIL`).
 - `IThumbnailProvider::GetThumbnail(cx)` calls the render with `cx`, then makes a top-down 32-bit DIB section: BGRA,
   every pixel opaque on white, `WTSAT_RGB`. A failed render gives `E_FAIL`: Explorer shows the type's icon.
-- Each COM entry makes its own Odin context (`runtime.default_context()`), and frees its temporary memory after the
+- Each COM entry makes its own Formula context (`runtime.default_context()`), and frees its temporary memory after the
   call.
 
 ## The render runs on several threads

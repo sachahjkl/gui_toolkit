@@ -1,13 +1,13 @@
 #module commands_test
 
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:unicode"
-#import "formula:utf8"
+#import "std:strings"
+#import "std:testing"
+#import "std:text/unicode"
+#import "std:text/utf8"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // The fold as it was, a rune at a time (the reference of its ASCII vector path): the lower case of each rune, a rune whose
 // lower case takes another number of bytes, or a byte that is no rune, left as it is.

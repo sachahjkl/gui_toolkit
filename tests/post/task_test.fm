@@ -1,18 +1,18 @@
 #module post_test
 
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 #import "trame:font"
 #import "trame:tasks"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 #import "base:intrinsics"
-#import "formula:threads"
-fmt :: #import "formula:format"
-#import "formula:linux"
+#import "std:threads"
+fmt :: #import "std:format"
+#import "std:sys/linux"
 
 // What should come is waited for at most this.
 @(private = "file") TASK_WAIT :: 5 * time.Second

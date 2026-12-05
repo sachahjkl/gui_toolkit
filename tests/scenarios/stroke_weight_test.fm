@@ -3,12 +3,12 @@
 // A thin ring's corners, blended in linear light, weigh as in sRGB values when its backdrop is given (draw.rect's
 // `backdrop`): darker than without it on a light surface; its straight sides, whole pixels, are the same.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:draw"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file") RING :: draw.Rect{{20, 20}, {120, 80}}
 @(private = "file") SHIFT :: 140   // the second ring, beside the first

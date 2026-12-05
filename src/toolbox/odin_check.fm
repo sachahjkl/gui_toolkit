@@ -1,7 +1,7 @@
-#module tk_toolbox
+#module toolbox
 
-#import "formula:strings"
-#import "formula:collections"
+#import "std:strings"
+#import "std:collections"
 
 // `formula check <pkg> --target <target> ...`, also for another system than this one: the Windows code is
 // checked from Linux (it is not run here; a check at least sees it compile). Accepts legacy `-collection:k=v`

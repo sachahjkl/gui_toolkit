@@ -1,0 +1,411 @@
+#module trame
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+toolbox :: #import "../../src/toolbox"
+#import "std:collections"
+#import "std:memory"
+fm_target :: #import "base:target"
+
+// What a program's file ends with.
+#if fm_target.OS == .Windows {
+	EXE :: ".exe"
+} else {
+	EXE :: ""
+}
+
+// The examples, and the ones the CI builds on each system.
+EXAMPLES       :: [15]string{"hello", "fidget", "todo", "smoke", "transforms", "effects", "stream", "panes", "docking", "cursors", "markdown", "whatsnew", "showcase", "debug_panel", "designer"}
+CI_EXAMPLES_WINDOWS :: [10]string{"hello", "fidget", "todo", "smoke", "transforms", "effects", "docking", "showcase", "debug_panel", "designer"}
+CI_EXAMPLES_LINUX   :: [10]string{"hello", "smoke", "todo", "markdown", "panes", "docking", "whatsnew", "showcase", "debug_panel", "designer"}
+
+
+// The packages of the library: every folder under src/ that holds Formula files (a list written by hand forgot ten).
+library_packages :: proc(root: string) -> []string {
+	out := collections.array_alloc_make(context.temp_allocator, string, 0)
+	walk :: proc(dir, rel: string, out: ^collections.Array(string)) {
+		entries, err := os.read_directory_entries_err(context.temp_allocator, dir)
+		if err != .None { return }
+		has_fm := false
+		for e in entries {
+			if e.type == .Directory {
+				walk(e.fullpath, rel == "" ? e.name : fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(rel), fmt.value(e.name)), out)
+			} else if strings.has_suffix(e.name, ".fm") {
+				has_fm = true
+			}
+		}
+		if has_fm && rel != "" { collections.array_alloc_append(out, rel) }
+	}
+	walk(join({root, "src"}), "", &out)
+	slice.sort(collections.array_alloc_slice(&out))
+	return collections.array_alloc_slice(&out)
+}
+
+// A folder of tools/ that holds Formula files: a program, or a package the programs and tests import.
+Tool :: struct {
+	name:         string,
+	windows_only: bool,   // every file is *_windows.fm: nothing to check for another system
+}
+
+// The defines a tool needs to compile at all (a check links nothing, so any value will do).
+TOOL_DEFINES :: [1][2]string{
+	{"console_launcher", "LAUNCHER_MARK=(trame ci)"},
+}
+
+// Every tool, so that a tool nobody runs still compiles against the library of today (a list written by hand let seven rot).
+tool_packages :: proc(root: string) -> []Tool {
+	out := collections.array_alloc_make(context.temp_allocator, Tool, 0)
+	entries, err := os.read_directory_entries_err(context.temp_allocator, join({root, "tools"}))
+	if err != .None { return nil }
+	for e in entries {
+		if e.type != .Directory { continue }
+		files, _ := os.read_directory_entries_err(context.temp_allocator, e.fullpath)
+		fm, windows := 0, 0
+		for f in files {
+			if !strings.has_suffix(f.name, ".fm") { continue }
+			fm += 1
+			if strings.has_suffix(f.name, "_windows.fm") { windows += 1 }
+		}
+		if fm > 0 { collections.array_alloc_append(&out, Tool{name = e.name, windows_only = windows == fm}) }
+	}
+	slice.sort_by(collections.array_alloc_slice(&out), proc(a, b: Tool) -> bool { return a.name < b.name })
+	return collections.array_alloc_slice(&out)
+}
+
+// The defines a tool needs for `formula check`.
+tool_check_defines :: proc(name: string, allocator: Allocator = context.temp_allocator) -> []string {
+	defs := collections.array_alloc_make(allocator, string, 0)
+	for d in TOOL_DEFINES { if d[0] == name { collections.array_alloc_append(&defs, d[1]) } }
+	return collections.array_alloc_slice(&defs)
+}
+
+// build [example] [-debug] [-fast]: an example (default fidget) -> build/<example>[.exe], optimized (-o:speed), fast
+// (-o:minimal), or with debug information (Windows: the Direct3D 12 debug layer with TOOLKIT_D3D12_DEBUG), with the
+// devtools endpoint (TRAME_DEVTOOLS: tk cdp and tk screenshots drive the release builds). Windows: no console
+// (-subsystem:windows), and examples/<example>/<example>.rc as its resource when there is one. Linux: the native library
+// first (build_native).
+run_build :: proc(args: []string) -> string {
+	example := len(toolbox.plain_args(args)) > 0 ? toolbox.plain_args(args)[0] : "fidget"
+	debug := toolbox.has_flag(args, "debug")
+	fast := toolbox.has_flag(args, "fast")
+	for a in APPS { if a == example { return build_app(toolkit_root(), example, debug, minimal = fast) } }
+	known := false
+	for e in EXAMPLES { known ||= e == example }
+	all := EXAMPLES
+	if !known { return fmt.printf_alloc(context.temp_allocator, "no example nor program %s (%s, %s)", fmt.value(example), fmt.value((strings.join(context.temp_allocator, all[:], ", ") or_else "")), fmt.value("file-picker")) }
+	return build_example(toolkit_root(), example, debug, minimal = fast)
+}
+
+// `devtools`: the inspection endpoint the tools and the tests drive; a demo handed to a person goes without it.
+build_example :: proc(root, example: string, debug: bool, devtools: bool = true, minimal: bool = false) -> string {
+	return build_program(root, "examples", example, debug, devtools, minimal = minimal)
+}
+
+// The programs the toolkit ships (apps/<name>), built as an example is: file-picker, the file picker any program calls
+// (trame-file-picker, src/md/features/file-picker.md). Without the devtools endpoint unless asked: a person runs them.
+APPS :: [1]string{"file-picker"}
+
+// The executable of a program of apps/ (its folder's name, else what its users call).
+app_exe :: proc(app: string) -> string { return app == "file-picker" ? "trame-file-picker" : app }
+
+build_app :: proc(root, app: string, debug: bool, devtools: bool = false, minimal: bool = false) -> string {
+	return build_program(root, "apps", app, debug, devtools, app_exe(app), minimal = minimal)
+}
+
+// Prepares prerequisites shared across program builds (Linux: native library and libghostty-vt, which tests/vt links;
+// Windows: D3D12 Agility SDK).
+@(private = "file")
+prepare_program_prereqs :: proc(root: string) -> string {
+	_ = os.make_directory_all_err(join({root, "build"}))
+	#if fm_target.OS != .Windows {
+		if why := build_native_default(root); why != "" { return why }
+		return build_vt_lib(root, force = false)
+	} else {
+		return fetch_d3d12(join({root, "build"}))
+	}
+}
+
+// Builds Formula_Build_Options for one example or app. Caller owns returned strings under `allocator`.
+@(private = "file")
+build_program_opts :: proc(root, folder, name: string, debug, devtools, minimal: bool, exe: string = "", allocator: Allocator = context.temp_allocator) -> (opts: toolbox.Formula_Build_Options, out: string) {
+	out = fmt.printf_alloc(allocator, "%s/build/%s%s", fmt.value(root), fmt.value(exe != "" ? exe : name), fmt.value(EXE))
+	defs := collections.array_alloc_make(allocator, string, 4)
+	collections.array_alloc_append(&defs, fmt.printf_alloc(allocator, "TRAME_DEVTOOLS=%v", fmt.value(devtools)))
+	// (a program that a tool drives over the devtools endpoint runs on a CI runner, an administrator or root: its
+	// elevation must not turn the endpoint off. Never a program that ships: those have no endpoint, base.restricted)
+	if devtools { collections.array_alloc_append(&defs, "GT_ELEVATED_UNRESTRICTED=true") }
+	win_res := ""
+	#if fm_target.OS == .Windows {
+		res := fmt.printf_alloc(allocator, "%s/%s/%s/%s.res", fmt.value(root), fmt.value(folder), fmt.value(name), fmt.value(name))
+		if os.path_exists(res) { win_res = res }
+	} else {
+		// (the picker shows WebP thumbnails and previews: the native library has the part webp here; on Windows the
+		// system's thumbnailer reads WebP, and the release builds no native library there)
+		if name == "file-picker" { collections.array_alloc_append(&defs, "IMAGE_WEBP=true") }
+	}
+	opts = toolbox.Formula_Build_Options{
+		pkg              = fmt.printf_alloc(allocator, "%s/%s/%s", fmt.value(root), fmt.value(folder), fmt.value(name)),
+		out              = out,
+		root             = strings.clone_or_empty(allocator, root),
+		collections      = toolbox.toolkit_collections(root, allocator),
+		defines          = collections.array_alloc_slice(&defs),
+		release          = !debug && !minimal,
+		link_native      = fm_target.OS != .Windows,
+		link_fontconfig  = fm_target.OS != .Windows,
+		windows_gui      = fm_target.OS == .Windows,
+		windows_system32 = fm_target.OS == .Windows && !devtools,
+		windows_res      = win_res,
+	}
+	return opts, out
+}
+
+// A program of `folder` (examples, apps) -> build/<exe>[.exe] (`exe` "": its name).
+build_program :: proc(root, folder, name: string, debug: bool, devtools: bool, exe: string = "", minimal: bool = false) -> string {
+	if why := prepare_program_prereqs(root); why != "" { return why }
+	opts, out := build_program_opts(root, folder, name, debug, devtools, minimal, exe)
+	if !toolbox.formula_build_exe(opts) { return fmt.printf_alloc(context.temp_allocator, "building %s/%s failed", fmt.value(folder), fmt.value(name)) }
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "built %s\n", fmt.value(out)))
+	return ""
+}
+
+@(private = "file")
+Ci_Task :: struct {
+	ok_line:    string,
+	fail_line:  string,
+	fail_label: string,
+	cmd:        []string,
+	has_build:  bool,
+	build:      toolbox.Formula_Build_Options,
+}
+
+@(private = "file")
+Ci_Pool :: struct {
+	tasks:  []Ci_Task,
+	next:   int,
+	mu:     sync.Mutex,
+	failed: ^collections.Array(string),
+}
+
+@(private = "file")
+ci_worker :: proc(p: ^Ci_Pool) {
+	for {
+		i := sync.atomic_add(&p.next, 1)
+		if i >= len(p.tasks) { return }
+		t := p.tasks[i]
+		ok := t.has_build ? toolbox.formula_build_exe(t.build) : toolbox.run(t.cmd)
+		sync.mutex_lock(&p.mu)
+		if ok {
+			_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%v\n", fmt.value(t.ok_line)))
+		} else {
+			_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%v\n", fmt.value(t.fail_line)))
+			collections.array_alloc_append(p.failed, t.fail_label)
+		}
+		sync.mutex_unlock(&p.mu)
+		memory.allocator_free_all(context.temp_allocator)
+	}
+}
+
+@(private = "file")
+run_ci_tasks :: proc(tasks: []Ci_Task, jobs: int, failed: ^collections.Array(string)) {
+	if len(tasks) == 0 { return }
+	n := clamp(jobs, 1, len(tasks))
+	pool := Ci_Pool{tasks = tasks, failed = failed}
+	if n == 1 {
+		ci_worker(&pool)
+		return
+	}
+	workers := memory.allocator_make_slice(context.temp_allocator, ^thread.Thread, int(n))
+	for &w in workers { w = thread.create_and_start_with_poly_data(&pool, ci_worker) }
+	for w in workers { thread.join(w) }
+}
+
+// ci [-checks] [-examples] [-jobs:n]: what the CI checks on this system, every step run whatever an earlier one said,
+// then the failures. formula check of every package and of every tool under tools/ (Linux: for Linux and for Windows),
+// Windows' render, platform and host packages on the Vulkan and Direct3D 12 backends, doc_check, the CI's examples
+// built in parallel, and the tests of tools/run_tests (-checks skips local test execution; -examples builds the CI
+// examples only).
+run_ci :: proc(args: []string) -> string {
+	root := toolkit_root()
+	checks_only := toolbox.has_flag(args, "checks")
+	no_cross_checks := toolbox.has_flag(args, "no-cross-checks")
+	examples_only := toolbox.has_flag(args, "examples")
+	jobs_flag, jwhy := toolbox.int_flag(args, "jobs", 0)
+	if jwhy != "" { return jwhy }
+	jobs := jobs_flag > 0 ? jobs_flag : clamp(os.get_processor_core_count(), 1, 8)
+	cols := toolbox.toolkit_collections(root, context.allocator)
+
+	failed := collections.array_alloc_make(context.allocator, string, 0)
+	if why := prepare_program_prereqs(root); why != "" { return why }
+
+	if examples_only {
+		build_tasks := collections.array_alloc_make(context.allocator, Ci_Task, 0)
+		examples := CI_EXAMPLES_WINDOWS #if fm_target.OS == .Windows else CI_EXAMPLES_LINUX
+		for e in examples {
+			opts, out := build_program_opts(root, "examples", e, false, true, true, allocator = context.allocator)
+			collections.array_alloc_append(&build_tasks, Ci_Task{
+				ok_line = fmt.printf_alloc(context.allocator, "built %s", fmt.value(out)),
+				fail_line = fmt.printf_alloc(context.allocator, "build FAIL examples/%s", fmt.value(e)),
+				fail_label = fmt.printf_alloc(context.allocator, "building examples/%s failed", fmt.value(e)),
+				has_build = true,
+				build = opts,
+			})
+		}
+		run_ci_tasks(collections.array_alloc_slice(&build_tasks), jobs, &failed)
+		if failed.count > 0 { return fmt.printf_alloc(context.temp_allocator, "failed: %s", fmt.value((strings.join(context.temp_allocator, collections.array_alloc_slice(&failed), ", ") or_else ""))) }
+		return ""
+	}
+
+	check_tasks := collections.array_alloc_make(context.allocator, Ci_Task, 0)
+	packages := library_packages(root)
+	for p in packages {
+		target := "linux" #if fm_target.OS != .Windows else "windows"
+		collections.array_alloc_append(&check_tasks, Ci_Task{
+			ok_line = fmt.printf_alloc(context.allocator, "check ok   %s", fmt.value(p)),
+			fail_line = fmt.printf_alloc(context.allocator, "check FAIL %s", fmt.value(p)),
+			fail_label = fmt.printf_alloc(context.allocator, "check %s", fmt.value(p)),
+			cmd = toolbox.formula_check_cmd({pkg = join({root, "src", p}), target = target, collections = cols}, context.allocator),
+		})
+	}
+	// (Windows single-backend overrides, beside the default dual-backend "auto" build checked below)
+	for mode in ([2]string{"vulkan", "d3d12"}) {
+		define := fmt.printf_alloc(context.temp_allocator, "TOOLKIT_RENDER=%s", fmt.value(mode))
+		for p in ([3]string{"render", "platform", "host"}) {
+			collections.array_alloc_append(&check_tasks, Ci_Task{
+				ok_line = fmt.printf_alloc(context.allocator, "check ok   %s (windows, %s)", fmt.value(p), fmt.value(mode)),
+				fail_line = fmt.printf_alloc(context.allocator, "check FAIL %s (windows, %s)", fmt.value(p), fmt.value(mode)),
+				fail_label = fmt.printf_alloc(context.allocator, "check %s (windows, %s)", fmt.value(p), fmt.value(mode)),
+				cmd = toolbox.formula_check_cmd({pkg = join({root, "src", p}), target = "windows", collections = cols, defines = {define}}, context.allocator),
+			})
+		}
+	}
+	collections.array_alloc_append(&check_tasks, Ci_Task{
+		ok_line = "check ok   tools/shaders (windows, vulkan)",
+		fail_line = "check FAIL tools/shaders (windows, vulkan)",
+		fail_label = "check tools/shaders (windows, vulkan)",
+		cmd = toolbox.formula_check_cmd({pkg = join({root, "tools", "shaders"}), target = "windows", collections = cols, defines = {"TOOLKIT_RENDER=vulkan"}}, context.allocator),
+	})
+	#if fm_target.OS != .Windows {
+		// (the Windows code, which only a Windows job compiled before: every package checked for it from here)
+		for p in packages {
+			collections.array_alloc_append(&check_tasks, Ci_Task{
+				ok_line = fmt.printf_alloc(context.allocator, "check ok   %s (windows)", fmt.value(p)),
+				fail_line = fmt.printf_alloc(context.allocator, "check FAIL %s (windows)", fmt.value(p)),
+				fail_label = fmt.printf_alloc(context.allocator, "check %s (windows)", fmt.value(p)),
+				cmd = toolbox.formula_check_cmd({pkg = join({root, "src", p}), target = "windows", collections = cols}, context.allocator),
+			})
+		}
+	}
+	for t in tool_packages(root) {
+		path := join({root, "tools", t.name})
+		defs := tool_check_defines(t.name)
+		if !t.windows_only || fm_target.OS == .Windows {
+			collections.array_alloc_append(&check_tasks, Ci_Task{
+				ok_line = fmt.printf_alloc(context.allocator, "check ok   tools/%s", fmt.value(t.name)),
+				fail_line = fmt.printf_alloc(context.allocator, "check FAIL tools/%s", fmt.value(t.name)),
+				fail_label = fmt.printf_alloc(context.allocator, "check tools/%s", fmt.value(t.name)),
+				cmd = toolbox.formula_check_cmd({pkg = path, collections = cols, defines = defs}, context.allocator),
+			})
+		}
+		#if fm_target.OS != .Windows {
+			collections.array_alloc_append(&check_tasks, Ci_Task{
+				ok_line = fmt.printf_alloc(context.allocator, "check ok   tools/%s (windows)", fmt.value(t.name)),
+				fail_line = fmt.printf_alloc(context.allocator, "check FAIL tools/%s (windows)", fmt.value(t.name)),
+				fail_label = fmt.printf_alloc(context.allocator, "check tools/%s (windows)", fmt.value(t.name)),
+				cmd = toolbox.formula_check_cmd({pkg = path, target = "windows", collections = cols, defines = defs}, context.allocator),
+			})
+		}
+	}
+	for a in APPS {
+		// (the other system's build of a shipped program, checked from here: run_tests -check reads no apps/)
+		other := "linux" #if fm_target.OS == .Windows else "windows"
+		collections.array_alloc_append(&check_tasks, Ci_Task{
+			ok_line = fmt.printf_alloc(context.allocator, "check ok   apps/%s (%s)", fmt.value(a), fmt.value(other)),
+			fail_line = fmt.printf_alloc(context.allocator, "check FAIL apps/%s (%s)", fmt.value(a), fmt.value(other)),
+			fail_label = fmt.printf_alloc(context.allocator, "check apps/%s (%s)", fmt.value(a), fmt.value(other)),
+			cmd = toolbox.formula_check_cmd({pkg = join({root, "apps", a}), target = other, collections = cols}, context.allocator),
+		})
+	}
+	run_ci_tasks(collections.array_alloc_slice(&check_tasks), jobs, &failed)
+
+	// (a generated file as its source makes it)
+	if ttf, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, join({root, "src", "lucide", "lucide.ttf"})); err == .None {
+		icons, why := lucide_icons(ttf)
+		have, _ := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, join({root, "src", "lucide", "lucide.fm"}))
+		if why != "" || string(have) != lucide_source(icons) { collections.array_alloc_append(&failed, "src/lucide/lucide.fm is not what gen_lucide makes of lucide.ttf") }
+	}
+	// (the skills as the release and the site will publish them: a reference renamed in docs/
+	// fails here and not in the Release workflow)
+	if why := run_skills({"-check"}); why != "" { collections.array_alloc_append(&failed, fmt.printf_alloc(context.allocator, "skills: %s", fmt.value(why))) }
+	// (the renderer and app shaders as Shokado compiles them from the Bento sources on disk)
+	_ = os.make_directory_all_err(join({root, "build"}))
+	shaders_exe := join({root, "build", fmt.printf_alloc(context.temp_allocator, "shaders_tool%s", fmt.value(EXE))})
+	if !toolbox.formula_build_exe({pkg = join({root, "tools", "shaders"}), out = shaders_exe, root = root, collections = cols}, {dir = root}) {
+		collections.array_alloc_append(&failed, "build tools/shaders")
+	} else {
+		if !toolbox.run({shaders_exe, "-check"}, {dir = root}) { collections.array_alloc_append(&failed, "shaders -check") }
+		if !toolbox.run({shaders_exe, "app", "licence_card", "src/ui/licence_card.bento", "src/ui/shaders", "-check"}, {dir = root}) { collections.array_alloc_append(&failed, "shaders app licence_card -check") }
+		if !toolbox.run({shaders_exe, "app", "test", "tests/appshaders/test.bento", "tests/appshaders/shaders", "-check"}, {dir = root}) { collections.array_alloc_append(&failed, "shaders app test -check") }
+	}
+	// (the GitHub job's Documentation step: without it here, a name the docs lost passed locally and failed there)
+	if problems, why := doc_check(root, nil); why != "" {
+		collections.array_alloc_append(&failed, fmt.printf_alloc(context.allocator, "doc_check: %s", fmt.value(why)))
+	} else if len(problems) > 0 {
+		for p in problems { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%v\n", fmt.value(p))) }
+		collections.array_alloc_append(&failed, fmt.printf_alloc(context.allocator, "doc_check: %d names not found", fmt.value(len(problems))))
+	} else {
+		_ = os.write_standard_output("doc_check ok\n")
+	}
+
+	build_tasks := collections.array_alloc_make(context.allocator, Ci_Task, 0)
+	examples := CI_EXAMPLES_WINDOWS #if fm_target.OS == .Windows else CI_EXAMPLES_LINUX
+	for e in examples {
+		opts, out := build_program_opts(root, "examples", e, false, true, true, allocator = context.allocator)
+		collections.array_alloc_append(&build_tasks, Ci_Task{
+			ok_line = fmt.printf_alloc(context.allocator, "built %s", fmt.value(out)),
+			fail_line = fmt.printf_alloc(context.allocator, "build FAIL examples/%s", fmt.value(e)),
+			fail_label = fmt.printf_alloc(context.allocator, "building examples/%s failed", fmt.value(e)),
+			has_build = true,
+			build = opts,
+		})
+	}
+	for a in APPS {
+		opts, out := build_program_opts(root, "apps", a, false, false, true, app_exe(a), allocator = context.allocator)
+		collections.array_alloc_append(&build_tasks, Ci_Task{
+			ok_line = fmt.printf_alloc(context.allocator, "built %s", fmt.value(out)),
+			fail_line = fmt.printf_alloc(context.allocator, "build FAIL apps/%s", fmt.value(a)),
+			fail_label = fmt.printf_alloc(context.allocator, "building apps/%s failed", fmt.value(a)),
+			has_build = true,
+			build = opts,
+		})
+	}
+	run_ci_tasks(collections.array_alloc_slice(&build_tasks), jobs, &failed)
+
+	if !checks_only || !no_cross_checks {
+		run_tests_exe := join({root, "build", fmt.printf_alloc(context.temp_allocator, "run_tests%s", fmt.value(EXE))})
+		if !toolbox.formula_build_exe({pkg = join({root, "tools", "run_tests"}), out = run_tests_exe, root = root, collections = cols}, {dir = root}) {
+			collections.array_alloc_append(&failed, "build tools/run_tests")
+		} else {
+			jobs_arg := fmt.printf_alloc(context.temp_allocator, "-jobs:%d", fmt.value(jobs))
+			if !checks_only {
+				if !toolbox.run({run_tests_exe, jobs_arg}, {dir = root}) {
+					collections.array_alloc_append(&failed, "tools/run_tests")
+				}
+			}
+			if !no_cross_checks {
+				#if fm_target.OS != .Windows {
+					// (the Windows tests and programs, compiled for Windows from here: their own defines, nothing run)
+					if !toolbox.run({run_tests_exe, "-check:windows", jobs_arg}, {dir = root}) {
+						collections.array_alloc_append(&failed, "tools/run_tests -check:windows")
+					}
+				}
+			}
+		}
+	}
+	if failed.count > 0 { return fmt.printf_alloc(context.temp_allocator, "failed: %s", fmt.value((strings.join(context.temp_allocator, collections.array_alloc_slice(&failed), ", ") or_else ""))) }
+	_ = os.write_standard_output("ci: all passed\n")
+	return ""
+}

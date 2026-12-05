@@ -1,12 +1,12 @@
-#module tk_marks
+#module marks
 
 // The geometry of the model: boxes, the view's two ways (window pixels, picture pixels), where a shape is, what a press
 // touches, the handles.
 
-#import "formula:math"
-#import "formula:strings"
+#import "std:math"
+#import "std:strings"
 turn :: #import "../turn"
-#import "formula:collections"
+#import "std:collections"
 
 box_of :: proc(a, b: Vec) -> Box {
 	return {{min(a.x, b.x), min(a.y, b.y)}, {max(a.x, b.x), max(a.y, b.y)}}

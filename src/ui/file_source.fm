@@ -10,14 +10,14 @@
 // The paths are the source's: absolute, its separator between their parts. The helpers below read them for any
 // separator, so that a server's "/" paths are walked on Windows as they are.
 
-mem :: #import "formula:memory"
-#import "formula:strings"
+mem :: #import "std:memory"
+#import "std:strings"
 #import "../ascii"
 lucide :: #import "../lucide"
 #import "../platform"
 syntax :: #import "../syntax"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 File_Kind :: enum u8 { File, Folder }
 

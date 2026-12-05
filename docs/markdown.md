@@ -1,11 +1,11 @@
 # markdown: Markdown in a window
 
-`import "trame:markdown"`. Shows Markdown as people and models write it in a chat, a note or a reply: headings,
+`#import "trame:markdown"`. Shows Markdown as people and models write it in a chat, a note or a reply: headings,
 paragraphs, bullet and numbered lists (nested by indent), quotes, rules, tables, fenced code, and inline `**bold**`,
 `*italic*`, `` `code` ``, `~~strike~~`, `[links](https://example.org)` and bare web addresses. Each block is a `ui.rich_paragraph`
 (selectable, its links answer the pointer and the keyboard). For Markdown to HTML (a site), see `site.render_markdown`.
 
-```odin
+```formula
 doc: markdown.Doc                                   // the program keeps it: one per text shown
 cfg := markdown.View_Options{prose = my_font, link = proc(user: rawptr, url: string) { platform.open_url(url) }}
 markdown.view(&doc, "note", text, cfg)              // at each build
@@ -77,7 +77,7 @@ A program that gives `View_Options.diagrams` sees each closed ```` ```mermaid ``
 ([src/md/features/markdown-diagrams.md](../src/md/features/markdown-diagrams.md)). The block shows its text until the
 layout answers; a block still being written and a text that is no diagram stay text.
 
-```odin
+```formula
 app.diagrams = markdown.Diagrams{layout = mermaid.layout}   // kept by the program: it does not move once used
 markdown.view(&doc, "note", text, {diagrams = &app.diagrams})
 markdown.diagrams_destroy(&app.diagrams)                    // at the end; a layout still running is dropped

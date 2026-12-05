@@ -3,12 +3,12 @@
 // A group of choices is one Tab stop, the chosen one, and the arrows move the choice with the keyboard
 // (src/md/features/widget-table.md, G1): a segmented control (pills and words) and a row of tabs.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file")
 Group_Run :: struct { seg, words, tab: int, look: ui.Segmented_Look }

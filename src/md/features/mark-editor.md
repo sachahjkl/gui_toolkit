@@ -12,7 +12,7 @@ the model and the widget are the toolkit's; a program keeps its words around it 
 - **`trame:marks` (package `tk_marks`): the model, pure.** The document (the picture's size, the shapes, the selection,
   the crop, the undo steps), the view (zoom and pan), the tools and their styles, the interaction as one state machine
   (`step`), the geometry of each shape as figures, and the flattening. No window, no renderer, no font: its tests run
-  with no window. It imports `trame:undo`, `trame:ink` and `trame:paint`, all pure Odin.
+  with no window. It imports `trame:undo`, `trame:ink` and `trame:paint`, all pure Formula.
 - **`ui.Mark_Editor`: the widget.** It builds the tool bar, the canvas and the end buttons in the box the program
   gives. It turns the pointer and the keys into the model's events, draws the figures with `trame:draw`, and runs the
   flattening on the chores. A program embeds it in a panel, a view or a dialog.

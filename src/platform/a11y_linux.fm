@@ -17,11 +17,11 @@
 // (org.a11y.atspi.Socket.Embed), so a reader that walks the desktop from there does not find it.
 
 #import "base:runtime"
-#import "formula:strings"
+#import "std:strings"
 #import "../dbus"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private) ATSPI_BUS_NAME :: "org.a11y.Bus"
 @(private) ATSPI_BUS_PATH :: "/org/a11y/bus"

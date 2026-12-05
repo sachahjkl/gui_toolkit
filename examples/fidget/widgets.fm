@@ -2,10 +2,10 @@
 
 // Two widgets of this gallery's own, built from the toolkit's boxes: no other program has needed them.
 
-fmt :: #import "formula:format"
-#import "formula:math"
+fmt :: #import "std:format"
+#import "std:math"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 // Toggle chips: bit i of `mask` is chip i. They wrap onto more lines when there is not enough room. True when `mask`
 // changed this frame.

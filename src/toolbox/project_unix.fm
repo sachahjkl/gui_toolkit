@@ -1,5 +1,5 @@
 #+build !windows
-#module tk_toolbox
+#module toolbox
 
 // What an executable's file name ends with: nothing.
 EXE_SUFFIX :: ""

@@ -4,12 +4,12 @@
 //   odin test src/qr -vet
 #module qr
 
-#import "formula:hash"
-#import "formula:strings"
-#import "formula:testing"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:hash"
+#import "std:strings"
+#import "std:testing"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // The code as rows of '#' (dark) and '.' (light), each after a newline: the reference's matrices below.
 @(private = "file")

@@ -1,8 +1,8 @@
-#module tk_config
+#module config
 
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:strings"
+#import "std:collections"
+#import "std:memory"
 
 // A copy of every preference with the layer that decides it, to put them back later: a "reset to what we started with"
 // returns a running application to the preferences it had at startup, whatever was changed since (through a settings UI, a

@@ -3,14 +3,14 @@
 // The standard preferences (standard.odin): they register beside a program's own, read back as the look, and the page's
 // reset rule (a user's value that is not the default); the themes' cards from Page_Options.themes; the back bar.
 
-#import "formula:testing"
+#import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:render"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:os"
+fmt :: #import "std:format"
 
 @(private = "file")
 standard_prefs :: proc() -> config.Prefs {

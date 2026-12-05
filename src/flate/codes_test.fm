@@ -1,9 +1,9 @@
 #module flate
 
-#import "formula:testing"
-#import "formula:collections"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:testing"
+#import "std:collections"
+#import "std:os"
+fmt :: #import "std:format"
 
 // len_index and dist_index give the code whose range holds the value: every length and every distance.
 @(test)

@@ -1,14 +1,14 @@
-#module tk_site
+#module site
 
 // The colours of a code block, given when the page is made (no script in the page): the toolkit's syntax package puts
 // runs of characters in classes, and each class goes in a <span> whose class the style sheet colours: .k keyword,
 // .s string, .c comment, .f call or directive, .t type or number. A language it does not know is escaped plain. A project
 // adds its own languages (Markdown_Context.languages).
 
-#import "formula:strings"
+#import "std:strings"
 syntax :: #import "../syntax"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // A language of the code blocks (the syntax package's).
 Code_Language :: syntax.Language

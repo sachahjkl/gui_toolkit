@@ -15,7 +15,7 @@ EGL, VA-API). Each is found through the environment. So the toolkit rewrites the
 ## Decisions
 
 - **One policy, `base.isolated_env`.** From an environment it makes the isolated one:
-  - the displays go, unless they name a server that the test or the tool started itself (`GT_TEST_DISPLAY`: X11's
+  - the displays go, unless they name a server that the test or the tool started itself (`TRAME_TEST_DISPLAY`: X11's
     `DISPLAY`, or the Wayland socket's path, since a person's `wayland-1` and a session's `wayland-1` differ only by
     `XDG_RUNTIME_DIR`);
   - the session bus is the test's own (`GT_TEST_BUS`), else an address where nothing answers: always set, so the
@@ -25,13 +25,13 @@ EGL, VA-API). Each is found through the environment. So the toolkit rewrites the
     encodes in software). A setting that already narrows is kept: a test of a machine without a driver names files
     that do not exist, and an isolation that widened it would give it Mesa.
   `gpu` (a demo a person watches, `Program_Options.gpu`) keeps the drivers and still isolates the display and the bus.
-- **A test process isolates itself before its main** (`base`'s `@(init)`, when `ODIN_TEST`). `base` is in every
+- **A test process isolates itself before its main** (`base`'s `@(init)`, when `#config(TEST, false)`). `base` is in every
   test of the toolkit, whatever started it: `run_tests`, `odin test` by hand, a test's own child (`tests/no_graphics`
   starts itself again in a sway). Refused: the runner alone setting the environment of its children. A test started by
   hand, from a shell of the person's desktop, then escaped it.
 - **A tool isolates the programs it starts.** `toolbox.program_session_start` (on its own sway, which names itself in
-  `GT_TEST_DISPLAY`) and `tk`'s `start_program` (shots, theme shots, the timeline test) pass the isolated environment.
-  `tk desktop_tests` names its Xvfb, Xorg and sway in `GT_TEST_DISPLAY`, and its test binary keeps them.
+  `TRAME_TEST_DISPLAY`) and `tk`'s `start_program` (shots, theme shots, the timeline test) pass the isolated environment.
+  `tk desktop_tests` names its Xvfb, Xorg and sway in `TRAME_TEST_DISPLAY`, and its test binary keeps them.
 - **A test that needs a display or a bus starts its own**: `tk desktop_tests`, `toolbox.sway_start`, the dbus-daemons
   of `tests/notify`, `tests/taskbar` and `tests/file_request`. A bus set after the start (`setenv` in the test) is the
   test's affair: the policy runs once, before main.

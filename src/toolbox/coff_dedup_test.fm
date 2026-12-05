@@ -1,15 +1,15 @@
-#module tk_toolbox
+#module toolbox
 
-endian :: #import "formula:encoding"
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:testing"
+endian :: #import "std:encoding/base"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
 testkit :: #import "../testkit"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 @(private = "file")
 Test_Member :: struct {
@@ -336,14 +336,14 @@ coff_dedup_file_writes_a_copy :: proc(t: ^testing.T) {
 }
 
 // Which libraries: only on Windows with Feature.Vt; the program's own when it carries the crates, else the toolkit's
-// gt_native.lib when it links a Rust part (libghostty-vt alone has nothing to strip).
+// trame_native.lib when it links a Rust part (libghostty-vt alone has nothing to strip).
 @(test)
 vt_dedup_names_the_rust_libraries :: proc(t: ^testing.T) {
 	p := Project{toolkit = "ext/gui_toolkit", features = {.Mermaid}}
 	testing.expect_value(t, len(vt_dedup_libs(p, .Windows)), 0)
 	p.features += {.Vt}
 	testing.expect_value(t, len(vt_dedup_libs(p, .Linux)), 0)
-	testing.expect(t, slice.equal(vt_dedup_libs(p, .Windows), []string{"ext/gui_toolkit/" + GT_NATIVE_WINDOWS_LIB}))
+	testing.expect(t, slice.equal(vt_dedup_libs(p, .Windows), []string{"ext/gui_toolkit/" + TRAME_NATIVE_WINDOWS_LIB}))
 	p.native_carried = true
 	testing.expect_value(t, len(vt_dedup_libs(p, .Windows)), 0)
 	p.link.rust_libs = {"build/native/tower_native.lib"}
@@ -351,23 +351,23 @@ vt_dedup_names_the_rust_libraries :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(vt_dedup_libs(p, .Linux)), 0)
 }
 
-// The link names each copy made through the collection gt_vt_dedup and the define <STEM>_LIB its foreign import reads;
+// The link names each copy made through the collection trame_vt_dedup and the define <STEM>_LIB its foreign import reads;
 // a copy not made yet is not named (the original links), and nothing off Windows.
 @(test)
 vt_dedup_flags_name_the_copies :: proc(t: ^testing.T) {
-	testing.expect_value(t, vt_dedup_copy("ext/gui_toolkit/" + GT_NATIVE_WINDOWS_LIB), "build/vt_dedup/gt_native.lib")
-	testing.expect_value(t, vt_dedup_stamp_path("build/vt_dedup/gt_native.lib"), "build/vt_dedup/gt_native.stamp")
-	testing.expect_value(t, vt_dedup_define("ext/gui_toolkit/" + GT_NATIVE_WINDOWS_LIB), "GT_NATIVE_LIB")
+	testing.expect_value(t, vt_dedup_copy("ext/gui_toolkit/" + TRAME_NATIVE_WINDOWS_LIB), "build/vt_dedup/trame_native.lib")
+	testing.expect_value(t, vt_dedup_stamp_path("build/vt_dedup/trame_native.lib"), "build/vt_dedup/trame_native.stamp")
+	testing.expect_value(t, vt_dedup_define("ext/gui_toolkit/" + TRAME_NATIVE_WINDOWS_LIB), "TRAME_NATIVE_LIB")
 	testing.expect_value(t, vt_dedup_define("build/native/tower_native.lib"), "TOWER_NATIVE_LIB")
 
 	dir := testkit.temp_folder(t, "vt_dedup_flags")
 	p := Project{toolkit = "ext/gui_toolkit", features = {.Mermaid, .Vt}}
 	testing.expect_value(t, len(vt_dedup_flags(p, .Windows, dir)), 0)
-	_ = os.write_entire_file(vt_dedup_copy(GT_NATIVE_WINDOWS_LIB, dir), transmute([]byte)string("!<arch>\n"))
+	_ = os.write_entire_file(vt_dedup_copy(TRAME_NATIVE_WINDOWS_LIB, dir), transmute([]byte)string("!<arch>\n"))
 	flags := vt_dedup_flags(p, .Windows, dir)
 	want := []string{
 		fmt.printf_alloc(context.temp_allocator, "-collection:%s=%s", fmt.value(VT_DEDUP_COLLECTION), fmt.value(absolute_slashed(dir))),
-		fmt.printf_alloc(context.temp_allocator, "-define:GT_NATIVE_LIB=%s:gt_native.lib", fmt.value(VT_DEDUP_COLLECTION)),
+		fmt.printf_alloc(context.temp_allocator, "-define:TRAME_NATIVE_LIB=%s:trame_native.lib", fmt.value(VT_DEDUP_COLLECTION)),
 	}
 	testing.expect(t, slice.equal(flags, want), fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(fmt.printf_alloc(context.allocator, "[len=%d]", fmt.value(len(flags))))))
 	testing.expect_value(t, len(vt_dedup_flags(p, .Linux, dir)), 0)

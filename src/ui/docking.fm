@@ -26,15 +26,15 @@
 // Floating panels stay inside the application's window (an overlay of the dock space): a panel in a window of the system
 // would need a ui.State of its own for that window, and the content of a panel is built in the one the app builds.
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 #import "../draw"
 i18n :: #import "../i18n"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 DOCK_TAB_EM :: 2             // a stack's strip of tabs (em)
 DOCK_TAB_PAD_EM :: 0.8       // around a tab's title (em)

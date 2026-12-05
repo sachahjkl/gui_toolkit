@@ -1,7 +1,7 @@
 #module font
 
-#import "formula:math"
-#import "formula:collections"
+#import "std:math"
+#import "std:collections"
 
 // Glyph outlines for the Slug renderer: closed contours of quadratic Bézier curves in em units (1.0 = the font's em,
 // y up, the origin on the baseline at the pen). Where they come from is a provider (`Outline_Provider`): DirectWrite's

@@ -4,15 +4,15 @@
 // ask for at once is made once.
 #module text_test
 
-#import "formula:sync"
-#import "formula:testing"
-thread :: #import "formula:threads"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
 #import "trame:testkit/unwatched"
 testkit :: #import "trame:testkit"
 #import "trame:font"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 LOCK_THREADS :: 8
 LOCK_ROUNDS :: 50

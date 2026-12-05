@@ -1,6 +1,6 @@
 #module ui
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
 
 // Contrast: words that read on what is under them, whatever the colours. Colours here are linear (draw's); OKLCH is the space a colour

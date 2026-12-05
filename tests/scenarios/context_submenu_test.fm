@@ -4,12 +4,12 @@
 // toward an open submenu, keyboard Right/Enter/Left/Escape, arbitrary nesting, screen-edge left flip, and search
 // filter pulling submenu items up into level 0.
 
-#import "formula:testing"
+#import "std:testing"
 lucide :: #import "trame:lucide"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 Ctx_Run :: struct {

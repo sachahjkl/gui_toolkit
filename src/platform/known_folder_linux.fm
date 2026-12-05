@@ -6,12 +6,12 @@
 // read once per process and kept, while its path and the home are the same (src/md/features/folders.md).
 
 #import "base:runtime"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // What user-dirs.dirs said, kept for the process (heap memory): read at the first call, again when the file's path or the
 // home changed (a test points XDG_CONFIG_HOME elsewhere).

@@ -4,10 +4,10 @@
 // field of two parts (ui.parts_field); a date of three drums (a month's days follow its length); a lone drum of words.
 // Each card says the value it holds.
 
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
-#import "formula:os"
+#import "std:os"
 
 @(private = "file", rodata) MONTHS := [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
 @(private = "file", rodata) SIZES := [4]string{"Small", "Medium", "Large", "Larger"}

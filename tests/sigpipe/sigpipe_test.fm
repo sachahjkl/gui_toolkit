@@ -3,10 +3,10 @@
 //   odin test tests/sigpipe -collection:trame=src -vet
 #module sigpipe_test
 
-#import "formula:os"
-#import "formula:testing"
+#import "std:os"
+#import "std:testing"
 #import "trame:platform"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(test)
 a_write_to_a_closed_pipe_is_an_error :: proc(t: ^testing.T) {

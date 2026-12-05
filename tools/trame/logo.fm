@@ -1,0 +1,88 @@
+// The Trame logo and the icon made from it, drawn by the paint package (src/paint) on any system.
+// Mirrors brand/logo/trame.svg: three overlapping flat translucent panes in Red -> Green -> Blue on a transparent canvas.
+#module trame
+
+fmt :: #import "std:format"
+#import "std:os"
+paint :: #import "../../src/paint"
+#import "std:collections"
+#import "std:memory"
+
+// Drawn 4 times larger, then downsampled to LOGO_PIXELS (512 px).
+LOGO_SUPERSAMPLE :: 4
+LOGO_VIEWBOX :: 256.0
+
+@(private = "file")
+Logo_Pane :: struct {
+	tx, ty:     f32,
+	fill_rgb:   u32,
+	fill_alpha: f32,
+	stroke_rgb: u32,
+}
+
+@(private = "file")
+LOGO_PANES :: [3]Logo_Pane{
+	{tx = 49,  ty = 76,  fill_rgb = 0xEF4444, fill_alpha = 0.30, stroke_rgb = 0xF87171}, // Red back
+	{tx = 82,  ty = 97,  fill_rgb = 0x10B981, fill_alpha = 0.32, stroke_rgb = 0x34D399}, // Green center
+	{tx = 115, ty = 118, fill_rgb = 0x3B82F6, fill_alpha = 0.38, stroke_rgb = 0x60A5FA}, // Blue front
+}
+
+// The transparent Trame RGB layered-pane logo, LOGO_PIXELS square.
+draw_logo :: proc(allocator: Allocator = context.allocator) -> paint.Canvas {
+	S :: LOGO_SUPERSAMPLE
+	big := paint.canvas_make(LOGO_PIXELS * S, LOGO_PIXELS * S)
+	defer paint.canvas_destroy(&big)
+	view_scale := f32(LOGO_PIXELS * S) / LOGO_VIEWBOX
+	big.transform = paint.scale(paint.IDENTITY, view_scale, view_scale)
+
+	skew := paint.Matrix{xx = 0.84, yx = -0.36, xy = 0, yy = 1}
+	panes := LOGO_PANES
+	for pane in panes {
+		path: paint.Path
+		defer paint.path_destroy(&path)
+		paint.round_rect(&path, 0, 0, 110, 102, 18)
+		paint.path_transform(&path, paint.multiply(skew, {xx = 1, yy = 1, x = pane.tx, y = pane.ty}))
+
+		fill_color := paint.hex(pane.fill_rgb)
+		fill_color.a = pane.fill_alpha
+		paint.fill(&big, path, paint.solid(fill_color))
+		paint.stroke(&big, path, {width = 6}, paint.solid(paint.hex(pane.stroke_rgb)))
+	}
+	return paint.resize(big, LOGO_PIXELS, LOGO_PIXELS, .Cubic, allocator)
+}
+
+@(private = "file")
+read_logo_file :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
+	file, opened := os.file_open_handle(path, {.Read})
+	if !opened { return nil, false }
+	defer _ = os.file_close_handle(&file)
+	out := collections.array_alloc_make(allocator, u8)
+	chunk: [4096]u8
+	for {
+		n, read_ok := os.file_read_handle(&file, chunk[:])
+		if !read_ok { collections.array_alloc_destroy(&out); return nil, false }
+		if n == 0 { break }
+		if !collections.array_alloc_append_slice(&out, chunk[:n]) {
+			collections.array_alloc_destroy(&out)
+			return nil, false
+		}
+	}
+	return collections.array_alloc_slice(&out), true
+}
+
+// The logo `png` drawn at each size on a transparent canvas, as PNG files.
+icon_pngs :: proc(png: string, sizes: []int) -> (pngs: [][]byte, why: string) {
+	data, ok_read := read_logo_file(context.temp_allocator, png)
+	if !ok_read { return nil, fmt.printf_alloc(context.temp_allocator, "%s cannot be read", fmt.value(png)) }
+	logo, ok := paint.png_decode(data)
+	if !ok { return nil, fmt.printf_alloc(context.temp_allocator, "%s is not a PNG file of 8 bits", fmt.value(png)) }
+	defer paint.canvas_destroy(&logo)
+	pngs = memory.allocator_make_slice(context.allocator, []byte, len(sizes))
+	for s, i in sizes {
+		icon := paint.canvas_make(s, s)
+		paint.draw_canvas(&icon, logo, {0, 0, s, s}, {0, 0, logo.width, logo.height})
+		pngs[i] = paint.png_encode(icon)
+		paint.canvas_destroy(&icon)
+	}
+	return pngs, ""
+}

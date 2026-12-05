@@ -1,15 +1,15 @@
 #module devtools
 
-#import "formula:json"
-fmt :: #import "formula:format"
-#import "formula:slice"
-#import "formula:strings"
-time :: #import "formula:temporal"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:slice"
+#import "std:strings"
+time :: #import "std:temporal"
 #import "../draw"
 #import "../render"
 #import "../ui"
-#import "formula:memory"
-#import "formula:os"
+#import "std:memory"
+#import "std:os"
 
 // Toolkit.metrics: what the frames cost, in numbers a script can compare. "It lags" becomes a figure, without a special
 // build. The time between frames counts rests too: a program at rest draws nothing, so frameMs says how fast it was

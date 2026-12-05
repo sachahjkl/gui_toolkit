@@ -9,10 +9,10 @@
 //	ui.next({width = ui.fill()})
 //	ui.matched_label("###t", line, ranges)                  // one line, cut with "…" when it is too long
 
-#import "formula:slice"
-#import "formula:strings"
-#import "formula:collections"
-#import "formula:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:collections"
+#import "std:os"
 
 // Where each word of `query` is in `text`, in any case: every place, merged where they touch, in order. A phrase between
 // double quotes is one word, spaces and all (as config.words_match reads a query).

@@ -3,12 +3,12 @@
 // A stack of cards, one at a time: the arrows and the buttons go from one to the next, A and the middle button ask the act,
 // the count says where the card is, and a card shown anew is shown from its top.
 
-fmt :: #import "formula:format"
-#import "formula:testing"
+fmt :: #import "std:format"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 @(private = "file")
 Cards :: struct { st: ui.Card_Stack, count: int, built: int, acts: collections.Array(ui.Card_Act) }

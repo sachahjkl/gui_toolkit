@@ -5,18 +5,18 @@
 // The pictures are compared with references/<theme>_<finish>.png; TOOLKIT_TEST_UPDATE=1 writes them (review them like code).
 #module licence_card_test
 
-@(require) fmt :: #import "formula:format"   // (the pictures' names: Linux only)
-#import "formula:math"
-#import "formula:slice"
-#import "formula:testing"
+@(require) fmt :: #import "std:format"   // (the pictures' names: Linux only)
+#import "std:math"
+#import "std:slice"
+#import "std:testing"
 #import "trame:qr"
 #import "trame:render"
 #import "trame:testkit/session"
 turn :: #import "trame:turn"
 #import "trame:ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 
 @(private = "file") LOGO :: #load("../../site/img/logo.png")

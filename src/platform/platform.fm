@@ -18,10 +18,10 @@
 //   * Everything is in physical pixels. `window.dpi_scale` is dpi/96.
 #module platform
 
-#import "formula:sync"
-time :: #import "formula:temporal"
-#import "formula:collections"
-#import "formula:os"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:collections"
+#import "std:os"
 #import "base:target"
 
 @(private) DPI_BASE :: 96                  // dpi of a scale of 1 (dpi_scale is dpi / 96)

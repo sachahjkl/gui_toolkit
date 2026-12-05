@@ -11,9 +11,9 @@
 
 #import "base:runtime"
 turn :: #import "../turn"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 @(private = "file") TABLET_MANAGER_GET_TABLET_SEAT :: 0
 @(private = "file") TABLET_TOOL_SET_CURSOR :: 0

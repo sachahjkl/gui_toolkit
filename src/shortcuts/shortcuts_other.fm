@@ -1,6 +1,6 @@
 #+build !windows
 #+build !linux
-#module tk_shortcuts
+#module shortcuts
 
 #import "../platform"
 

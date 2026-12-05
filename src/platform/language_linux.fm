@@ -1,8 +1,8 @@
 #+build linux
 #module platform
 
-#import "formula:os"
-#import "formula:strings"
+#import "std:os"
+#import "std:strings"
 
 // The POSIX locale of messages: LC_ALL, else LC_MESSAGES, else LANG ("fr_FR.UTF-8" is "fr-FR"); "C" and "POSIX" are none.
 @(private)

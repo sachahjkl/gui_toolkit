@@ -27,15 +27,15 @@
 
 #import "base:intrinsics"
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:strings"
 #import "../font"
 i18n :: #import "../i18n"
 #import "../platform"
 store :: #import "../store"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // What a view is, given once when it is registered. Sizes are in ems of the owner's style.
 View_Options :: struct {

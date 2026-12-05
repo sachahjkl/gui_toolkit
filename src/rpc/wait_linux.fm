@@ -1,13 +1,13 @@
 #+build linux
-#module tk_rpc
+#module rpc
 
 // The watch's wait and the readers' reads on Linux (rpc.md, "The threads"): the watch polls the keeper's pidfd and a
 // wake pipe; the readers and the writer poll their pipe and the stop pipe, whose write end the watch closes to release
 // them from a process that left the tree.
 
-#import "formula:os"
-#import "formula:linux"
-time :: #import "formula:temporal"
+#import "std:os"
+#import "std:sys/linux"
+time :: #import "std:temporal"
 
 @(private)
 Waker :: struct {

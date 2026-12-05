@@ -1,21 +1,21 @@
 #+build linux
-#module tk_process
+#module process
 
 // The tree on Linux (process-trees.md, "Linux: a keeper per tree"). The program starts its own executable again as the
 // keeper; the keeper forks the child into a group of its own, then waits on the life pipe and on the child. Between a
 // fork and an exec only system calls run.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:io"
-#import "formula:os"
-#import "formula:strings"
-#import "formula:sync"
-#import "formula:linux"
-time :: #import "formula:temporal"
+fmt :: #import "std:format"
+#import "std:io"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/linux"
+time :: #import "std:temporal"
 base :: #import "../base"
-#import "formula:collections"
-#import "formula:memory"
+#import "std:collections"
+#import "std:memory"
 
 // The hidden argument of a keeper's process.
 @(private = "file") KEEPER_ARG :: "--gt-process-keeper"

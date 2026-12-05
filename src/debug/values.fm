@@ -5,18 +5,18 @@
 
 #import "base:intrinsics"
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
 tk_json :: #import "../json"
 i18n :: #import "../i18n"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
-#import "formula:reflect"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:reflect"
 
 // Who runs a panel's procedure, and so what each call does.
 @(private)

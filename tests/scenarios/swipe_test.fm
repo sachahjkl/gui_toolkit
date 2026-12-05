@@ -3,7 +3,7 @@
 // A swipe of the fingers on a touchpad gives one step per gesture (ui.swipe_step): a new gesture after a pause or a lift
 // gives another, a wheel's notches and a scroll up and down give none.
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:testkit/unwatched"
 #import "trame:ui"

@@ -1,6 +1,6 @@
 # The toolkit's file search engine (src/filesearch): fff-search indexes directory trees on background threads,
 # watches changes, ranks by frecency (LMDB), and matches file names with typo tolerance. A part of the one native
-# library (native/gt, feature filesearch: tools/tk build_native -features:filesearch). Versions pinned here and by
+# library (native/trame, feature filesearch: tools/trame build_native -features:filesearch). Versions pinned here and by
 # Cargo.lock; the build runs with --locked. See src/md/features/file-search.md.
 [package]
 name = "gt_filesearch"
@@ -15,5 +15,5 @@ path = "src/lib.rs"
 
 [dependencies]
 fff-search = "=0.11.1-nightly.f9760ac"
-# Force stock zlib to compile statically into libgt_native.a/gt_native.lib so programs never need system -lz.
+# Force stock zlib to compile statically into libtrame_native.a/trame_native.lib so programs never need system -lz.
 libz-sys = { version = "=1.1.33", features = ["static"] }

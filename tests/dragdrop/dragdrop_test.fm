@@ -1,10 +1,10 @@
 #module dragdrop_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 #import "base:target"
 
 @(test)

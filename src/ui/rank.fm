@@ -1,11 +1,11 @@
 #module ui
 
-@(require) virtual :: #import "formula:os"   // (rank is generic: its body is checked only where a program uses it)
-@(require) #import "formula:slice"
-@(require) #import "formula:strings"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+@(require) virtual :: #import "std:os"   // (rank is generic: its body is checked only where a program uses it)
+@(require) #import "std:slice"
+@(require) #import "std:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A filtered list, the same way everywhere: each item matched against the query, the hits kept, the best first. A picker,
 // a slash menu, a mention list and a palette differ only in how an item reads (Rank_Entry) and which matcher scores it.

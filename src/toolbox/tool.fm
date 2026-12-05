@@ -1,15 +1,15 @@
-#module tk_toolbox
+#module toolbox
 
 // A project's tool: one program, a list of commands, the same on every system and shell. tool_main reads the line, finds the
-// command and ends with its exit code; tools/tk and every program's tool use it, each with its own commands.
+// command and ends with its exit code; tools/trame and every program's tool use it, each with its own commands.
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:text/strconv"
+#import "std:strings"
 cli :: #import "../cli"
-#import "formula:collections"
+#import "std:collections"
 
 // (a command ends with a cli.Exit, as a program does; only tool_main turns it into the process's exit code)
 

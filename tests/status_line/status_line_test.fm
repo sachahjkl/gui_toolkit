@@ -3,10 +3,10 @@
 //   odin run tools/run_tests -- status_line
 #module status_line_test
 
-#import "formula:testing"
+#import "std:testing"
 #import "trame:testkit/session"
 #import "trame:ui"
-fmt :: #import "formula:format"
+fmt :: #import "std:format"
 
 @(private = "file")
 App :: struct {

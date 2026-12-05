@@ -24,7 +24,7 @@ the CSS Values `turn` unit.
    angle is named `turns`.
 2. **Trigonometry takes turns**: `trame:turn`'s `sin`, `cos`, `sincos`, `atan2` (which gives turns). They reduce the
    argument to the nearest quarter turn first, so a multiple of a quarter gives 0, 1 or -1 exactly; radians exist only
-   inside them, at the call to `core:math`.
+   inside them, at the call to `std:math`.
 3. **Degrees and radians live only at the boundaries**, converted once on the way in or out, with
    `turn.from_degrees`, `turn.to_degrees`, `turn.from_radians`, `turn.to_radians`:
    - what a system gives: a pen's tilt and twist (Windows' pointer API, Wayland's tablet protocol, X11 XInput), a

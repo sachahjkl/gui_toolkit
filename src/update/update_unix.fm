@@ -1,9 +1,9 @@
 #+build !windows
-#module tk_update
+#module update
 
-#import "formula:os"
-#import "formula:strings"
-#import "formula:posix"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/posix"
 
 // `next` (the new program, checked) takes the place of `exe`, the running one: made executable and renamed over it; the
 // running process keeps its open file.

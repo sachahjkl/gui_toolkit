@@ -1,11 +1,11 @@
-#module tk_toolbox
+#module toolbox
 
 // The symbols of a program's crash reports (trame:crash). A release has no PDB and no debug information worth shipping: its report names
 // the build (crash.build_id) and gives each frame as a module and an offset; these turn the offsets of the program's own module into
 // functions, offline, with what the build left:
 //
 //	Windows  the linker's map (link with CRASH_LINKER_FLAGS: /MAP), renamed <exe stem>-<build>.map by crash_publish_symbols after
-//	         each link, kept with the release. Read here in pure Odin: a Windows report is named on any system.
+//	         each link, kept with the release. Read here in pure Formula: a Windows report is named on any system.
 //	Linux    the executable itself, linked with --build-id (CRASH_LINKER_FLAGS); its debug information names the offsets through
 //	         addr2line (binutils). The build id in the report must be the executable's.
 //
@@ -13,15 +13,15 @@
 //	crash_publish_symbols   after a link: Windows renames the map by the build; Linux checks that the executable has a build id
 //	crash_symbolize         a report's text with the program's frames named
 
-fmt :: #import "formula:format"
-#import "formula:os"
-filepath :: #import "formula:path"
-#import "formula:slice"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
 crash :: #import "../crash"
-#import "formula:collections"
+#import "std:collections"
 
 
 @(private = "file") HEADER_READ_BYTES :: 64 * 1024

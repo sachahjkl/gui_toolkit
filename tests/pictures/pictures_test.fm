@@ -4,10 +4,10 @@
 #module pictures_test
 
 #import "base:runtime"
-base64 :: #import "formula:encoding"
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+base64 :: #import "std:encoding/base"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 image :: #import "trame:image"
 pictures :: #import "trame:pictures"
 png :: #import "trame:png"
@@ -16,9 +16,9 @@ png :: #import "trame:png"
 #import "trame:tasks"
 #import "trame:testkit/session"
 #import "trame:ui"
-#import "formula:memory"
-#import "formula:os"
-fmt :: #import "formula:format"
+#import "std:memory"
+#import "std:os"
+fmt :: #import "std:format"
 
 // A PNG file of one colour, w x h.
 @(private = "file")

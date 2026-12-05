@@ -9,14 +9,14 @@
 //	parts := [2]ui.Field_Part{{hi = 23, format = "%02d", wrap = true}, {hi = 59, format = "%02d", before = ":", wrap = true}}
 //	ui.parts_field("###alarm", parts[:], app.alarm[:])
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strconv"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:text/strconv"
+#import "std:strings"
 #import "../ascii"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // One part of a field: an integer from `lo` to `hi` by `step` (0: 1) in `format` ("": "%d"), or one of `labels`
 // (its index); `unit` after it ("h"), `before` it (":"). `wrap`: past `hi` comes `lo` (minutes), in the field and on

@@ -1,7 +1,7 @@
 #module platform
 
-#import "formula:testing"
-#import "formula:memory"
+#import "std:testing"
+#import "std:memory"
 
 // The taskbar's state machine, with no window and no system (taskbar.odin): a call that changes nothing answers false, so
 // the system is called only for a change.

@@ -1,7 +1,7 @@
 #module render
 
-@(require) #import "formula:os"
-#import "formula:testing"
+@(require) #import "std:os"
+#import "std:testing"
 #import "../platform"
 
 // Runtime gdi_presents state toggles cleanly and restores to its previous value.

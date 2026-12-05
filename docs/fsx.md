@@ -1,17 +1,17 @@
 # fsx: file helpers
 
-`import "trame:fsx"` (or the relative path of the submodule). For programs that keep data on disk: replacing a file atomically,
+`#import "trame:fsx"` (or the relative path of the submodule). For programs that keep data on disk: replacing a file atomically,
 reading part of a file while another thread replaces it, and managing directories, the same on Windows and POSIX
-(`fsx_windows.odin`, `fsx_unix.odin`).
+(`fsx_windows.fm`, `fsx_unix.fm`).
 
 The interface is platform-neutral: paths are plain strings, data is `[]byte`, a directory entry is `Dir_File`, a path's
 kind is the opaque `Path_Kind`, and a file's modification time is an opaque `i64` stamp that is only ever compared to
-another stamp. No Windows or POSIX type crosses the boundary, so another platform plugs in under `fsx_<os>.odin` without
+another stamp. No Windows or POSIX type crosses the boundary, so another platform plugs in under `fsx_<os>.fm` without
 touching the callers.
 
 ## Whole files
 
-```odin
+```formula
 data, ok := fsx.read_all(path)                   // the whole file, false when larger than max_size (default 1 TiB)
 ok = fsx.write_atomic(path, data)                // through a temporary file renamed over path: a reader sees old or new, never half
 ok = fsx.write_atomic(path, data, {flush = true})  // flush: the file and its folder on the disk when it returns
@@ -60,7 +60,7 @@ whole, the old or the new one, or not at all after a few tries.
 
 ## A file written in parts
 
-```odin
+```formula
 w: fsx.Writer
 if !fsx.writer_open(&w, path) { return }          // <path>.<pid>.<id>.part, beside path
 for chunk in chunks {
@@ -88,7 +88,7 @@ rename never crosses a disk; its name ends with `.part`, which tells a person wh
 
 ## Pieces of a file
 
-```odin
+```formula
 n, ok := fsx.read_at(path, offset, buf)          // up to len(buf) bytes from offset; short at end of file
 size, stamp, ok := fsx.stat(path)                // size and an opaque modification stamp (compare to a kept one)
 ok = fsx.write_parts(path, parts[:], flush)      // create/truncate, write the slices one after the other (private as above)
@@ -102,7 +102,7 @@ blocks a writer's rename or a deletion: a file being replaced underneath is read
 
 ## Directories
 
-```odin
+```formula
 fsx.make_dirs(dir)                                // the directory and every missing parent
 ok := fsx.private_dir(dir)                        // the same, the directory its user's alone (false: another's, a link)
 files := fsx.list_files(dir)                      // the plain files (no subdirectory, no link to one): name and size
@@ -120,8 +120,8 @@ dir := fsx.temp_dir()                              // TEMP when set, else the sy
 `read_folder` gives a `Folder_Entry` per entry ("." and ".." left out): `name` (no path), `size` (a file's; 0 for a
 folder), `modified` (Unix milliseconds, 0: unknown), `kind` (`.File`, `.Directory`, `.Link`: a symbolic link or a
 junction, not followed) and `hidden`, the system's mark. On Windows `hidden` is the `FILE_ATTRIBUTE_HIDDEN` attribute,
-read from `FindFirstFileW` / `FindNextFileW` with the rest: no call per entry (`core:os` opens each entry and drops the
-attribute). Elsewhere it is a name that starts with ".". Its error is `core:os`'s: `io.Error.Permission_Denied`,
+read from `FindFirstFileW` / `FindNextFileW` with the rest: no call per entry (`std:os` opens each entry and drops the
+attribute). Elsewhere it is a name that starts with ".". Its error is `std:os`'s: `io.Error.Permission_Denied`,
 `os.General_Error.Not_Exist`, or the system's code. It blocks: call it off the interface's thread.
 
 `private_dir` is for a folder in a place that other users share (`/tmp`). There, another user can make the name first,
@@ -150,7 +150,7 @@ only when `TEMP` changes: a call from the interface's thread waits on nothing.
 
 ## A lock between processes
 
-```odin
+```formula
 lock, got := fsx.file_lock(path, 10 * time.Second)   // Locked, Busy (another holds it at the end of the wait), Failed
 defer fsx.file_unlock(&lock)                         // a lock not held: nothing
 ```
@@ -163,7 +163,7 @@ window. `setup.adopt_earlier` holds one while it moves a program's folders.
 
 ## Folders followed
 
-```odin
+```formula
 w: fsx.Watch                                      // zero: not opened; its memory is the heap's
 fsx.watch_set(&w, folders)                         // the folders to follow from now on (any thread; kept before watch_open)
 ok := fsx.watch_open(&w)                           // false: no watcher on this system (macOS), or the system refused
@@ -184,7 +184,7 @@ folder with it ([file-browser.md](file-browser.md#sources)).
 
 ## Names
 
-```odin
+```formula
 path := fsx.path_join(dir, name)                  // name in dir, by this system's separator (temp memory by default)
 path = fsx.path_join(folder, name, source.sep)    // by a given one: a remote source's "\", or '/' for a site's relative paths
 name := fsx.safe_file_name(order, "licence")      // the characters a system refuses become "_"; the fallback when empty

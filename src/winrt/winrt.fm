@@ -5,13 +5,13 @@
 // The interface ID of a generic instance is not in any header: Windows computes it from the type's signature (a UUID
 // version 5, SHA-1, in the WinRT namespace). piid_of does the same; the signatures come from sig_* below. This part is
 // pure and runs on every system (tests/winrt checks known IDs); the calls themselves are in winrt_windows.odin.
-#module tk_winrt
+#module winrt
 
-sha1 :: #import "formula:crypto"
-fmt :: #import "formula:format"
-#import "formula:strings"
-#import "formula:memory"
-#import "formula:os"
+sha1 :: #import "std:crypto"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:memory"
+#import "std:os"
 
 GUID :: struct {
 	data1: u32,

@@ -15,13 +15,13 @@
 // program's content, and a value written there would show in the palette a frame before the page.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
 i18n :: #import "../i18n"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 Palette_Run_Level :: enum u8 { Closed, Control, Form }
 

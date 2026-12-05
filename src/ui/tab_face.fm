@@ -1,9 +1,9 @@
 #module ui
 
-#import "formula:math"
+#import "std:math"
 #import "../draw"
-#import "formula:collections"
-#import "formula:os"
+#import "std:collections"
+#import "std:os"
 
 // The face of a tab in every row of tabs (src/md/features/tabs.md, tab-styles.md): `ui.tabs`, a dock's stack, a stack of
 // views, a program's own strip. Its style and the surface it frames are the strip's (tabs_over); tab_style.odin draws

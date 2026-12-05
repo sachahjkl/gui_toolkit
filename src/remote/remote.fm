@@ -13,10 +13,10 @@
 //	if remote.answer(&x, ticket, .Ready) { use(body) }   // false: a stale answer, dropped
 //
 // The words a program shows for each state, and its Try again, are the program's. No thread: one thread owns a Remote.
-#module tk_remote
+#module remote
 
-#import "formula:strings"
-#import "formula:memory"
+#import "std:strings"
+#import "std:memory"
 
 State :: enum u8 {
 	Idle,      // nothing read, nothing on its way

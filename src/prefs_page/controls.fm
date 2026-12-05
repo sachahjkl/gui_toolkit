@@ -1,14 +1,14 @@
-#module tk_prefs_page
+#module prefs_page
 
 // The one table that gives a preference's control from its value: its storage, its value kind (config.Value_Kind), its
 // choices; never its name. The page draws every line with it (setting, setting_line); the palette's run mode reads it
 // too (palette_run.odin).
 // src/md/features/everything-palette.md, "The control comes from the value, in one table".
 
-fmt :: #import "formula:format"
-#import "formula:math"
-#import "formula:slice"
-#import "formula:strings"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:slice"
+#import "std:strings"
 #import "../ascii"
 config :: #import "../config"
 #import "../draw"
@@ -16,9 +16,9 @@ i18n :: #import "../i18n"
 lucide :: #import "../lucide"
 #import "../platform"
 #import "../ui"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // A preference's control.
 Control :: enum u8 {

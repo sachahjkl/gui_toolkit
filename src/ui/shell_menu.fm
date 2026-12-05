@@ -6,14 +6,14 @@
 // uploads Context_Item.icon bitmaps lazily to GPU textures on draw, and renders items and recursive submenus.
 
 #import "base:runtime"
-fmt :: #import "formula:format"
-#import "formula:sync"
+fmt :: #import "std:format"
+#import "std:sync"
 base :: #import "../base"
 desktop :: #import "../desktop"
 #import "../platform"
-#import "formula:collections"
-#import "formula:memory"
-#import "formula:os"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
 
 // Standard built-in verbs excluded by default in file browsers that already offer Open, Cut, Copy, Paste, Delete,
 // Rename, and Properties.

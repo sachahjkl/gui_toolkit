@@ -3,13 +3,13 @@
 // A window opened ahead (host.ahead_due): with a window there, due at once and once only; with none, the driver is made
 // on a thread first, its end wakes the loop, and then it is due.
 
-#import "formula:sync"
-#import "formula:testing"
-time :: #import "formula:temporal"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
 host :: #import "trame:host"
 #import "trame:render"
-#import "formula:os"
-#import "formula:threads"
+#import "std:os"
+#import "std:threads"
 
 @(test)
 a_window_ahead_is_due_once :: proc(t: ^testing.T) {
