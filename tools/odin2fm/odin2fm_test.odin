@@ -5641,3 +5641,165 @@ show :: proc(h: ^config.Holder) -> string {
 	testing.expectf(t, strings.contains(out, `h.items.data[0]`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `fmt.value(int(unit))`), "got:\n%s", out)
 }
+
+@(test)
+test_wave24_poly_hoist_array_len_math_const_and_string_from_ptr :: proc(t: ^testing.T) {
+	src := `package demo
+import "core:math"
+import "core:strings"
+
+names := [?]string{"Eng", "Design", "Sales"}
+
+State :: struct {
+	counts: [len(names)]int,
+}
+
+panel :: proc(build: proc(data: ^$T), data: ^T) {
+	_ = build
+	_ = data
+}
+
+calc :: proc(i: int, p: ^u8, n: int) -> (f32, string) {
+	a := -math.PI / 2 + f32(i) * math.TAU / 5
+	s := strings.string_from_ptr(p, n)
+	return a, s
+}
+`
+	imap, imap_ok := import_map_build("")
+	testing.expect(t, imap_ok)
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	out, ok := translate_source(src, "demo.odin", &opts, &stats)
+	defer delete(out)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["poly_hoist_from_proc_param"], 1)
+	testing.expect_value(t, stats.rule_counts["array_len_const_fold"], 1)
+	testing.expect_value(t, stats.rule_counts["math_untyped_const"], 2)
+	testing.expect_value(t, stats.rule_counts["strings_string_from_ptr"], 1)
+	testing.expectf(t, strings.contains(out, `panel :: proc(build: proc(data: ^T), data: ^$T)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `counts: [3]int`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `3.14159265358979323846`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `6.28318530717958647692`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `string(([^]u8)(rawptr(p))[:n])`), "got:\n%s", out)
+}
+
+@(test)
+test_wave24_tk_os_process_filepath_clean_linux_rlimit_and_json_marshal_struct :: proc(t: ^testing.T) {
+	src := `package tkdemo
+import "core:encoding/json"
+import "core:os"
+import "core:path/filepath"
+import "core:sys/linux"
+
+Entry :: struct {
+	name:  string,
+	files: []string,
+}
+
+Catalog :: struct {
+	entries: []Entry,
+}
+
+run_all :: proc(p: string, cmd: []string, entries: []Entry) -> bool {
+	cleaned, _ := filepath.clean(p, context.temp_allocator)
+	_ = cleaned
+	fi, ferr := os.stat(p, context.temp_allocator)
+	if ferr == nil && fi.mode & os.Permissions_Execute_All != {} {}
+	lim: linux.RLimit
+	if linux.getrlimit(.STACK, &lim) != nil { return false }
+	st, _, _, err := os.process_exec({command = cmd}, context.temp_allocator)
+	if err == nil && st.exited {}
+	proc_h, serr := os.process_start({command = cmd})
+	if serr != nil { return false }
+	_ = proc_h
+	bytes, merr := json.marshal(Catalog{entries = entries}, {pretty = true}, context.temp_allocator)
+	return merr == nil && len(bytes) > 0
+}
+`
+	imap, imap_ok := import_map_build("")
+	testing.expect(t, imap_ok)
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	out, ok := translate_source(src, "tkdemo.odin", &opts, &stats)
+	defer delete(out)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["filepath_clean_two_value"], 1)
+	testing.expect_value(t, stats.rule_counts["os_permissions_const"], 1)
+	testing.expect_value(t, stats.rule_counts["linux_getrlimit"], 1)
+	testing.expect_value(t, stats.rule_counts["linux_errno_nil_to_none"], 1)
+	testing.expect_value(t, stats.rule_counts["os_process_exec"], 1)
+	testing.expect_value(t, stats.rule_counts["os_process_start"], 1)
+	testing.expect_value(t, stats.rule_counts["json_marshal_struct"], 1)
+	testing.expectf(t, strings.contains(out, `filepath.normalize(&_ar, _p)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `os.Permissions{.Execute_User, .Execute_Group, .Execute_Other}`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `!= .NONE`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `os.run_process_capture_with_options`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if err == .None && st.exited`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `linux.process_fork()`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `"entries"`), "got:\n%s", out)
+}
+
+@(test)
+test_wave24_cross_pkg_forward_enum_alias :: proc(t: ^testing.T) {
+	draw_src := `package draw
+import "../render"
+Blend_Mode :: render.Blend_Mode
+`
+	render_src := `package render
+Blend_Mode :: enum u8 { Normal, Multiply }
+`
+	app_src := `package app
+import "core:fmt"
+import "gt:draw"
+
+label :: proc(i: int) -> string {
+	return fmt.tprintf("%v", draw.Blend_Mode(i))
+}
+`
+	idx: Project_Index
+	project_index_init(&idx, "/app")
+	defer project_index_destroy(&idx)
+
+	p := parser.default_parser()
+	draw_file := ast.File{src = draw_src, fullpath = "/lib/draw/effects.odin"}
+	render_file := ast.File{src = render_src, fullpath = "/lib/render/render.odin"}
+	{
+		context.allocator = context.temp_allocator
+		testing.expect(t, parser.parse_file(&p, &draw_file))
+		testing.expect(t, parser.parse_file(&p, &render_file))
+	}
+	defer free_all(context.temp_allocator)
+
+	// Index `draw` BEFORE `render` to verify `owned_strings` lifetime in `symtab_build`.
+	draw_files := [1]^ast.File{&draw_file}
+	render_files := [1]^ast.File{&render_file}
+	project_index_add_package(&idx, "/lib/draw", "draw", draw_files[:], nil, "gt")
+	project_index_add_package(&idx, "/lib/render", "render", render_files[:], nil, "gt")
+
+	imap, imap_ok := import_map_build("")
+	testing.expect(t, imap_ok)
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap, project = &idx}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	out, ok := translate_source(app_src, "/app/main.odin", &opts, &stats)
+	defer delete(out)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, `fmt.value(int(draw.Blend_Mode(i)))`), "got:\n%s", out)
+}

@@ -41,7 +41,9 @@ convert_single_file :: proc(
 	}
 	defer delete(raw)
 
-	out, ok := translate_source(string(raw), src_path, opts, stats, context.allocator)
+	local_opts := opts^ if opts != nil else Translate_Options{}
+	local_opts.dst_dir = filepath.dir(dst_path)
+	out, ok := translate_source(string(raw), src_path, &local_opts, stats, context.allocator)
 	defer delete(out)
 
 	parent := filepath.dir(dst_path)
@@ -183,7 +185,9 @@ convert_dir_recursive :: proc(
 			}
 		}
 
-		outputs, pkg_ok := translate_package_sources(inputs, opts, stats, context.allocator)
+		local_opts := opts^ if opts != nil else Translate_Options{}
+		local_opts.dst_dir = dst_dir
+		outputs, pkg_ok := translate_package_sources(inputs, &local_opts, stats, context.allocator)
 		defer {
 			for out in outputs {
 				delete(out)

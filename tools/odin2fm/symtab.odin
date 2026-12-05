@@ -1,6 +1,7 @@
 package odin2fm
 
 import "core:odin/ast"
+import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
@@ -177,6 +178,7 @@ Package_Symtab :: struct {
 	fmt_vararg_procs:    map[string]int,
 	defined_procs:       map[string]bool,
 	top_names:           map[string]bool,
+	owned_strings:       [dynamic]string,
 	uses_runtime_context: bool,
 	renames_pkg_context: bool,
 }
@@ -223,6 +225,7 @@ symtab_init :: proc(pkg: ^Package_Symtab, allocator := context.allocator) {
 	pkg.fmt_vararg_procs = make(map[string]int, 8, allocator)
 	pkg.defined_procs = make(map[string]bool, 64, allocator)
 	pkg.top_names = make(map[string]bool, 128, allocator)
+	pkg.owned_strings = make([dynamic]string, 0, 16, allocator)
 }
 
 symtab_destroy :: proc(pkg: ^Package_Symtab) {
@@ -259,6 +262,10 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 	delete(pkg.fmt_vararg_procs)
 	delete(pkg.defined_procs)
 	delete(pkg.top_names)
+	for s in pkg.owned_strings {
+		delete(s)
+	}
+	delete(pkg.owned_strings)
 }
 
 scope_stack_destroy :: proc(ss: ^Scope_Stack) {
@@ -809,16 +816,26 @@ resolve_file_import_dirs :: proc(
 		if project == nil do continue
 
 		if colon := strings.index_byte(raw_path, ':'); colon < 0 {
-			// Relative import path (e.g. "../dbus", "wm").
+			// Relative import path (e.g. "../dbus", "wm", "../../src/cdp").
 			joined, _ := filepath.join({file_dir, raw_path}, context.temp_allocator)
 			clean_dir, _ := filepath.clean(joined, context.temp_allocator)
 			if epkg, found := project.packages_by_dir[clean_dir]; found && epkg != nil {
 				out^[alias] = epkg.dir
-			} else if owned_out != nil {
-				// During Pass 0 the target package may not be indexed yet; record the clean dir string.
-				cloned := strings.clone(clean_dir)
-				append(owned_out, cloned)
-				out^[alias] = cloned
+			} else {
+				abs_found := false
+				if abs_dir, abs_err := os.get_absolute_path(clean_dir, context.temp_allocator); abs_err == nil {
+					abs_clean, _ := filepath.clean(abs_dir, context.temp_allocator)
+					if aepkg, afound := project.packages_by_dir[abs_clean]; afound && aepkg != nil {
+						out^[alias] = aepkg.dir
+						abs_found = true
+					}
+				}
+				if !abs_found && owned_out != nil {
+					// During Pass 0 the target package may not be indexed yet; record the clean dir string.
+					cloned := strings.clone(clean_dir)
+					append(owned_out, cloned)
+					out^[alias] = cloned
+				}
 			}
 		} else {
 			// Collection import path (e.g. "gt:dbus", "gt:capture/wm").
@@ -1894,7 +1911,17 @@ symtab_infer_expr :: proc(
 
 	case ^ast.Comp_Lit:
 		if e.type != nil {
-			return symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
+			ti := symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
+			if ti.kind == .Fixed_Array && ti.fixed_len == 0 {
+				if arr, is_arr := e.type.derived_expr.(^ast.Array_Type); is_arr && arr.len != nil {
+					if u, is_u := arr.len.derived_expr.(^ast.Unary_Expr); is_u && u.op.kind == .Question {
+						if exact_len, ok := compute_inferred_array_len(e.elems); ok && exact_len > 0 {
+							ti.fixed_len = exact_len
+						}
+					}
+				}
+			}
+			return ti
 		}
 		return {}
 
@@ -2051,6 +2078,12 @@ symtab_infer_expr :: proc(
 					     "process_kill", "process_close", "chdir", "change_directory", "set_working_directory", "remove",
 					     "make_directory", "make_directory_all", "rename", "copy_file", "copy_directory_all":
 						return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+					}
+				}
+				if target_dir == BUILTIN_LINUX_PKG {
+					switch se.field.name {
+					case "getrlimit", "setrlimit":
+						return Type_Info{kind = .Enum, pkg_dir = BUILTIN_LINUX_PKG, type_name = "Errno", raw_type = "linux.Errno"}
 					}
 				}
 				if target_dir == BUILTIN_VIRTUAL_PKG {
@@ -2390,6 +2423,13 @@ symtab_infer_multi_rhs :: proc(
 							out := make([]Type_Info, 2, allocator)
 							out[0] = Type_Info{pkg_dir = BUILTIN_OS_PKG, type_name = "Process", raw_type = "os.Process"}
 							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						case "process_exec":
+							out := make([]Type_Info, 4, allocator)
+							out[0] = Type_Info{type_name = "os.Process_State", raw_type = "os.Process_State"}
+							out[1] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
+							out[2] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
+							out[3] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 							return out
 						case "process_wait":
 							out := make([]Type_Info, 2, allocator)
@@ -3275,22 +3315,17 @@ file_uses_runtime_context :: proc(file: ^ast.File, file_imports: ^map[string]str
 
 symtab_build :: proc(pkg: ^Package_Symtab, files: []^ast.File, opts: ^Translate_Options = nil) {
 	file_imports_list := make([]map[string]string, len(files))
-	owned_dirs := make([dynamic]string, 0, 16)
 	defer {
 		for &m in file_imports_list {
 			delete(m)
 		}
 		delete(file_imports_list)
-		for s in owned_dirs {
-			delete(s)
-		}
-		delete(owned_dirs)
 	}
 
 	for file, i in files {
 		if file == nil do continue
 		file_imports_list[i] = make(map[string]string, len(file.imports) + 4)
-		resolve_file_import_dirs(file, pkg.project, opts, &file_imports_list[i], &owned_dirs)
+		resolve_file_import_dirs(file, pkg.project, opts, &file_imports_list[i], &pkg.owned_strings)
 	}
 
 	// Pass 1: collect structs, type aliases, top-level names, and defined procedures across all package files.
