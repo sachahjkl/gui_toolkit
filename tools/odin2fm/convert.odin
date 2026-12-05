@@ -243,6 +243,7 @@ project_index_scan_dir_recursive :: proc(
 	root_dir: string,
 	cur_dir: string,
 	opts: ^Translate_Options,
+	coll_name: string = "",
 ) {
 	entries, err := os.read_all_directory_by_path(cur_dir, context.allocator)
 	if err != nil do return
@@ -252,7 +253,7 @@ project_index_scan_dir_recursive :: proc(
 		return a.name < b.name
 	})
 
-	skip_tests := opts != nil && opts.skip_tests
+	skip_tests := len(coll_name) > 0 || (opts != nil && opts.skip_tests)
 
 	Raw_Scan_File :: struct {
 		path: string,
@@ -314,7 +315,7 @@ project_index_scan_dir_recursive :: proc(
 				if rel_err != .None {
 					rel_dir = ""
 				}
-				project_index_add_package(idx, cur_dir, rel_dir, file_ptrs[:], opts)
+				project_index_add_package(idx, cur_dir, rel_dir, file_ptrs[:], opts, coll_name)
 			}
 		}
 		free_all(context.temp_allocator)
@@ -331,14 +332,36 @@ project_index_scan_dir_recursive :: proc(
 		if entry.name == "." || entry.name == ".." || entry.type != .Directory do continue
 		child_dir, _ := filepath.join({cur_dir, entry.name}, context.allocator)
 		defer delete(child_dir)
-		project_index_scan_dir_recursive(idx, root_dir, child_dir, opts)
+		project_index_scan_dir_recursive(idx, root_dir, child_dir, opts, coll_name)
 	}
 }
 
 project_index_build :: proc(root_dir: string, opts: ^Translate_Options, allocator := context.allocator) -> Project_Index {
 	idx: Project_Index
 	project_index_init(&idx, root_dir, allocator)
-	project_index_scan_dir_recursive(&idx, root_dir, root_dir, opts)
+	if opts != nil && len(opts.collections) > 0 {
+		coll_names := make([dynamic]string, 0, len(opts.collections), context.temp_allocator)
+		for cname, cdir in opts.collections {
+			if len(cname) == 0 || len(cdir) == 0 do continue
+			clean_cdir, _ := filepath.clean(cdir, context.temp_allocator)
+			owned_cname := strings.clone(cname)
+			owned_cdir := strings.clone(clean_cdir)
+			append(&idx.owned_strings, owned_cname)
+			append(&idx.owned_strings, owned_cdir)
+			idx.collections[owned_cname] = owned_cdir
+			append(&coll_names, owned_cname)
+		}
+		slice.sort(coll_names[:])
+		for cname in coll_names {
+			cdir := idx.collections[cname]
+			if os.is_dir(cdir) {
+				project_index_scan_dir_recursive(&idx, cdir, cdir, opts, cname)
+			}
+		}
+	}
+	if len(root_dir) > 0 && os.is_dir(root_dir) {
+		project_index_scan_dir_recursive(&idx, root_dir, root_dir, opts, "")
+	}
 	return idx
 }
 

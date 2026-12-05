@@ -5398,3 +5398,246 @@ ops :: proc(root, dst, src_dir: string) -> bool {
 	testing.expectf(t, strings.contains(out, `if perr != .None`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `if ierr == .None`), "got:\n%s", out)
 }
+
+@(test)
+test_wave23_any_param_wrapping :: proc(t: ^testing.T) {
+	src := `package wave23_any
+
+import "core:fmt"
+
+State :: struct {
+	build_index: u64,
+}
+
+boxes_built :: proc(s: ^State) -> int { return int(s.build_index) }
+
+watch :: proc(label: string, value: any) { _ = label; _ = value }
+
+forward :: proc(label: string, value: any) {
+	watch(label, value)
+}
+
+view :: proc(s: ^State) {
+	watch("build", s.build_index)
+	watch("boxes", boxes_built(s))
+	watch("focus", fmt.tprintf("%x", s.build_index))
+	watch("empty", nil)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["any_param_wrap"], 4)
+	testing.expectf(t, strings.contains(out, `import "formula:reflect"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `import "formula:memory"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `watch(label, value)`), "existing any must not double-wrap:\n%s", out)
+	testing.expectf(t, strings.contains(out, `watch("build", reflect.Any{data = &(s.build_index), id = typeid_of(u64)})`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `watch("boxes", ((proc(_v: int) -> reflect.Any { _p := memory.allocator_new(context.allocator, int); _p^ = _v; return reflect.Any{data = _p, id = typeid_of(int)} })(boxes_built(s))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `watch("focus", ((proc(_v: string) -> reflect.Any { _p := memory.allocator_new(context.allocator, string); _p^ = _v; return reflect.Any{data = _p, id = typeid_of(string)} })(fmt.printf_alloc(context.allocator, "%x", fmt.value(s.build_index)))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `watch("empty", reflect.Any{})`), "got:\n%s", out)
+}
+
+@(test)
+test_wave23_intrinsics_mem_and_mem_resize :: proc(t: ^testing.T) {
+	src := `package wave23_mem
+
+import "base:intrinsics"
+import "core:mem"
+
+grow :: proc(p: rawptr, old_size, new_size: int, alloc: mem.Allocator) -> (rawptr, mem.Allocator_Error) {
+	if new_size < old_size {
+		intrinsics.mem_zero(rawptr(uintptr(p) + uintptr(new_size)), old_size - new_size)
+	}
+	np, err := mem.resize(p, old_size, new_size, 16, alloc)
+	if err != nil {
+		intrinsics.mem_copy_non_overlapping(np, p, min(old_size, new_size))
+		intrinsics.mem_copy(np, p, min(old_size, new_size))
+	}
+	return np, err
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["intrinsics_mem_copy_to_memory"], 2)
+	testing.expect_value(t, stats.rule_counts["intrinsics_mem_zero_to_memory"], 1)
+	testing.expect_value(t, stats.rule_counts["mem_resize_to_allocator_bytes"], 1)
+	testing.expectf(t, strings.contains(out, `mem.set(rawptr(uintptr(p) + uintptr(new_size)), 0, old_size - new_size)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `mem.copy_mem(np, p, min(old_size, new_size))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `mem.allocator_resize_bytes(_a, ([^]u8)(_p)[:_old], _new, _al)`), "got:\n%s", out)
+}
+
+@(test)
+test_wave23_plugins_and_sync_and_strings :: proc(t: ^testing.T) {
+	src := `package wave23_plugins
+
+import "core:fmt"
+import "core:strings"
+import "core:sync"
+import "core:sys/linux"
+import "base:intrinsics"
+
+Icon_Name :: distinct string
+
+Queue :: struct {
+	lock:     sync.Mutex,
+	came:     sync.Cond,
+	messages: [dynamic]int,
+}
+
+take :: proc(q: ^Queue, icon: Icon_Name, rel: string) -> (int, []string) {
+	sync.lock(&q.lock)
+	defer sync.unlock(&q.lock)
+	for len(q.messages) == 0 { sync.wait(&q.came, &q.lock) }
+	sync.signal(&q.came)
+	sync.broadcast(&q.came)
+	fmt.assertf(icon != "", "bad icon: %s", string(icon))
+	parts := strings.split_multi(rel, {"/", "\\"}, context.temp_allocator)
+	_ = intrinsics.syscall(linux.SYS_landlock_create_ruleset, 0, 0, 0)
+	_ = intrinsics.syscall(linux.SYS_close, 0)
+	return pop_front(&q.messages), parts
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["pop_front_dynamic_array"], 1)
+	testing.expect_value(t, stats.rule_counts["sync_cond_op"], 3)
+	testing.expect_value(t, stats.rule_counts["strings_split_multi"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_assertf"], 1)
+	testing.expect_value(t, stats.rule_counts["distinct_string_lit_cmp"], 1)
+	testing.expect_value(t, stats.rule_counts["linux_sys_const"], 2)
+	testing.expectf(t, strings.contains(out, `sync.cond_wait(&q.came, &q.lock)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `sync.cond_signal(&q.came)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `sync.cond_broadcast(&q.came)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `collections.array_alloc_pop_front_or_zero(&q.messages)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if !(string(icon) != "") { panic(fmt.printf_alloc(context.allocator, "bad icon: %s", fmt.value(string(icon)))) }`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `[]string{"/", "\\"}`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `intrinsics.syscall(uintptr(444), 0, 0, 0)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `intrinsics.syscall(linux.SYS_CLOSE, 0)`), "got:\n%s", out)
+}
+
+@(test)
+test_wave23_devtools_site_and_local_proc_order :: proc(t: ^testing.T) {
+	src := `package wave23_devtools
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:net"
+import "core:strings"
+
+Reason :: enum { No, Resize, Theme }
+
+marshal_val :: proc(v: json.Value) -> (string, bool) {
+	data, err := json.marshal(v, allocator = context.temp_allocator)
+	return string(data), err == nil
+}
+
+clone_and_destroy :: proc(p: json.Object) {
+	h := context.allocator
+	c := json.clone_value(p, h)
+	json.destroy_value(c, h)
+}
+
+enum_array_iter :: proc(sb: ^strings.Builder, sock: net.TCP_Socket) -> bool {
+	whole: [Reason]int
+	for n, why in whole {
+		fmt.sbprintf(sb, "%v:%d", why, n)
+	}
+	net.shutdown(sock, .Both)
+	return len(sb.buf) > 0 && sb.buf[len(sb.buf) - 1] != '-'
+}
+
+run_local :: proc() -> bool {
+	first :: proc() -> bool {
+		return second()
+	}
+	second :: proc() -> bool {
+		return true
+	}
+	return first()
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["json_marshal_value"], 1)
+	testing.expect_value(t, stats.rule_counts["json_clone_value"], 1)
+	testing.expect_value(t, stats.rule_counts["json_destroy_value"], 1)
+	testing.expect_value(t, stats.rule_counts["net_shutdown"], 1)
+	testing.expect_value(t, stats.rule_counts["strings_builder_buf_index"], 1)
+	testing.expect_value(t, stats.rule_counts["reorder_local_proc_decls"], 1)
+	testing.expectf(t, strings.contains(out, `json.marshal_value(v, context.allocator)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `json.clone_value(json.Value(p), h)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `json.destroy_value(h, c)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value(int(why))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `socket.shutdown(socket.TCP_Socket{handle = sock}, .Both)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `sb.data[sb.length - 1] != '-'`), "got:\n%s", out)
+	second_pos := strings.index(out, "second :: proc()")
+	first_pos := strings.index(out, "first :: proc()")
+	testing.expectf(t, second_pos >= 0 && first_pos > second_pos, "second must precede first:\n%s", out)
+}
+
+@(test)
+test_wave23_collection_index_and_enum_variant :: proc(t: ^testing.T) {
+	lib_src := `package config
+Unit :: enum { None, Px, Em }
+Holder :: struct { items: [dynamic]int }
+`
+	app_src := `package app
+import "core:fmt"
+import "gt:config"
+
+show :: proc(h: ^config.Holder) -> string {
+	unit := config.Unit.None
+	x := h.items[0]
+	return fmt.tprintf("%v:%d", unit, x)
+}
+`
+	idx: Project_Index
+	project_index_init(&idx, "/app")
+	defer project_index_destroy(&idx)
+
+	lib_file := ast.File{src = lib_src, fullpath = "/lib/config/config.odin"}
+	p := parser.default_parser()
+	{
+		context.allocator = context.temp_allocator
+		testing.expect(t, parser.parse_file(&p, &lib_file))
+	}
+	defer free_all(context.temp_allocator)
+
+	lib_files := [1]^ast.File{&lib_file}
+	project_index_add_package(&idx, "/lib/config", "config", lib_files[:], nil, "gt")
+
+	imap, imap_ok := import_map_build("")
+	testing.expect(t, imap_ok)
+	defer delete(imap)
+
+	opts := Translate_Options{
+		import_map = imap,
+		project    = &idx,
+	}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	out, ok := translate_source(app_src, "/app/main.odin", &opts, &stats)
+	defer delete(out)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, `h.items.data[0]`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value(int(unit))`), "got:\n%s", out)
+}

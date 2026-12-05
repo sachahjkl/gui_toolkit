@@ -10,7 +10,7 @@ print_usage :: proc() {
 	fmt.println("odin2fm — source-preserving Odin-to-Formula AST translator")
 	fmt.println("")
 	fmt.println("Usage:")
-	fmt.println("  odin2fm convert <src_dir_or_file> -out:<dst_dir> [-skip-tests] [-split-tests:<dir>] [-report:<file.txt>] [-import-map:<file.txt>]")
+	fmt.println("  odin2fm convert <src_dir_or_file> -out:<dst_dir> [-skip-tests] [-split-tests:<dir>] [-report:<file.txt>] [-import-map:<file.txt>] [-collection:<name>=<dir>]")
 	fmt.println("  odin2fm help")
 }
 
@@ -34,6 +34,8 @@ main :: proc() {
 	import_map_path := ""
 	skip_tests := false
 	split_tests_dir := ""
+	collections := make(map[string]string, 4)
+	defer delete(collections)
 
 	for arg in args[1:] {
 		if strings.has_prefix(arg, "-out:") {
@@ -48,6 +50,14 @@ main :: proc() {
 			import_map_path = arg[len("-import-map:"):]
 		} else if strings.has_prefix(arg, "--import-map:") {
 			import_map_path = arg[len("--import-map:"):]
+		} else if strings.has_prefix(arg, "-collection:") || strings.has_prefix(arg, "--collection:") {
+			spec := arg[len("--collection:"):] if strings.has_prefix(arg, "--collection:") else arg[len("-collection:"):]
+			eq := strings.index_byte(spec, '=')
+			if eq <= 0 || eq + 1 >= len(spec) {
+				fmt.eprintf("odin2fm: invalid collection flag '%s' (expected -collection:<name>=<dir>)\n", arg)
+				os.exit(1)
+			}
+			collections[spec[:eq]] = spec[eq + 1:]
 		} else if arg == "-skip-tests" || arg == "--skip-tests" {
 			skip_tests = true
 		} else if strings.has_prefix(arg, "-split-tests:") {
@@ -80,6 +90,7 @@ main :: proc() {
 
 	opts := Translate_Options{
 		import_map      = imap,
+		collections     = collections,
 		skip_tests      = skip_tests,
 		split_tests_dir = split_tests_dir,
 	}

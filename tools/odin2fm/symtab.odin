@@ -67,10 +67,13 @@ Container_Kind :: enum u8 {
 Type_Info :: struct {
 	kind:              Container_Kind,
 	is_ptr:            bool,
+	is_distinct:       bool,   // true for `distinct T` types
 	is_const:          bool,   // true for compile-time local `::` constants (not runtime vars)
 	is_proc_type:      bool,
 	proc_is_generic:   bool,
 	proc_cstring_mask: u64,    // bit i is set when parameter i of a proc type has type `cstring`
+	proc_any_mask:     u64,    // bit i is set when parameter i of a proc type has type `any`
+	is_enum_indexed:   bool,   // true for Fixed_Array `[Enum]T` indexed by an enum type
 	pkg_dir:           string, // canonical package directory key for cross-package types, or BUILTIN_*_PKG
 	type_name:         string, // unqualified struct/alias name or "Allocator" / "Logger"
 	raw_type:          string, // exact declared Odin type text (trimmed)
@@ -139,6 +142,7 @@ Exported_Package :: struct {
 	proc_returns:        map[string][]Type_Info,
 	poly_typeid_rets:    map[string]Poly_Typeid_Ret,
 	proc_cstring_params: map[string][]int,
+	proc_any_params:     map[string][]int,
 	generic_procs:       map[string]bool,
 	string_consts:       map[string]bool,
 	optional_ok_procs:   map[string]bool,
@@ -147,10 +151,12 @@ Exported_Package :: struct {
 }
 
 Project_Index :: struct {
-	root_dir:        string,
-	packages_by_dir: map[string]^Exported_Package,
-	packages_by_rel: map[string]^Exported_Package,
-	owned_strings:   [dynamic]string,
+	root_dir:         string,
+	collections:      map[string]string,
+	packages_by_dir:  map[string]^Exported_Package,
+	packages_by_rel:  map[string]^Exported_Package,
+	packages_by_coll: map[string]^Exported_Package,
+	owned_strings:    [dynamic]string,
 }
 
 Package_Symtab :: struct {
@@ -164,6 +170,7 @@ Package_Symtab :: struct {
 	proc_returns:        map[string][]Type_Info,
 	poly_typeid_rets:    map[string]Poly_Typeid_Ret,
 	proc_cstring_params: map[string][]int,
+	proc_any_params:     map[string][]int,
 	generic_procs:       map[string]bool,
 	string_consts:       map[string]bool,
 	optional_ok_procs:   map[string]bool,
@@ -209,6 +216,7 @@ symtab_init :: proc(pkg: ^Package_Symtab, allocator := context.allocator) {
 	pkg.proc_returns = make(map[string][]Type_Info, 64, allocator)
 	pkg.poly_typeid_rets = make(map[string]Poly_Typeid_Ret, 8, allocator)
 	pkg.proc_cstring_params = make(map[string][]int, 32, allocator)
+	pkg.proc_any_params = make(map[string][]int, 8, allocator)
 	pkg.generic_procs = make(map[string]bool, 16, allocator)
 	pkg.string_consts = make(map[string]bool, 32, allocator)
 	pkg.optional_ok_procs = make(map[string]bool, 16, allocator)
@@ -241,6 +249,10 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 		delete(idxs)
 	}
 	delete(pkg.proc_cstring_params)
+	for _, idxs in pkg.proc_any_params {
+		delete(idxs)
+	}
+	delete(pkg.proc_any_params)
 	delete(pkg.generic_procs)
 	delete(pkg.string_consts)
 	delete(pkg.optional_ok_procs)
@@ -567,8 +579,10 @@ eval_simple_int :: proc(expr: ^ast.Expr) -> (val: int, ok: bool) {
 }
 
 project_index_init :: proc(idx: ^Project_Index, root_dir: string, allocator := context.allocator) {
+	idx.collections = make(map[string]string, 8, allocator)
 	idx.packages_by_dir = make(map[string]^Exported_Package, 128, allocator)
 	idx.packages_by_rel = make(map[string]^Exported_Package, 128, allocator)
+	idx.packages_by_coll = make(map[string]^Exported_Package, 128, allocator)
 	idx.owned_strings = make([dynamic]string, 0, 512, allocator)
 	clean_root, _ := filepath.clean(root_dir, allocator)
 	append(&idx.owned_strings, clean_root)
@@ -602,14 +616,20 @@ project_index_destroy :: proc(idx: ^Project_Index) {
 			delete(idxs)
 		}
 		delete(epkg.proc_cstring_params)
+		for _, idxs in epkg.proc_any_params {
+			delete(idxs)
+		}
+		delete(epkg.proc_any_params)
 		delete(epkg.generic_procs)
 		delete(epkg.string_consts)
 		delete(epkg.optional_ok_procs)
 		delete(epkg.fmt_vararg_procs)
 		free(epkg)
 	}
+	delete(idx.collections)
 	delete(idx.packages_by_dir)
 	delete(idx.packages_by_rel)
+	delete(idx.packages_by_coll)
 	for s in idx.owned_strings {
 		delete(s)
 	}
@@ -630,9 +650,12 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 	out := Type_Info{
 		kind              = ti.kind,
 		is_ptr            = ti.is_ptr,
+		is_distinct       = ti.is_distinct,
 		is_proc_type      = ti.is_proc_type,
 		proc_is_generic   = ti.proc_is_generic,
 		proc_cstring_mask = ti.proc_cstring_mask,
+		proc_any_mask     = ti.proc_any_mask,
+		is_enum_indexed   = ti.is_enum_indexed,
 		fixed_len         = ti.fixed_len,
 	}
 	resolved_dir := ti.pkg_dir
@@ -799,16 +822,26 @@ resolve_file_import_dirs :: proc(
 			}
 		} else {
 			// Collection import path (e.g. "gt:dbus", "gt:capture/wm").
+			coll_name := raw_path[:colon]
 			sub := raw_path[colon + 1:]
 			norm_sub, _ := filepath.clean(sub, context.temp_allocator)
-			if epkg, found := project.packages_by_rel[norm_sub]; found && epkg != nil {
+			coll_key := strings.concatenate({coll_name, ":", norm_sub}, context.temp_allocator)
+			if epkg, found := project.packages_by_coll[coll_key]; found && epkg != nil {
 				out^[alias] = epkg.dir
-			} else if owned_out != nil && len(project.root_dir) > 0 {
-				joined, _ := filepath.join({project.root_dir, norm_sub}, context.temp_allocator)
-				clean_dir, _ := filepath.clean(joined, context.temp_allocator)
-				cloned := strings.clone(clean_dir)
-				append(owned_out, cloned)
-				out^[alias] = cloned
+			} else if rpkg, rfound := project.packages_by_rel[norm_sub]; rfound && rpkg != nil {
+				out^[alias] = rpkg.dir
+			} else if owned_out != nil {
+				base_root := project.root_dir
+				if coll_root, has_coll := project.collections[coll_name]; has_coll && len(coll_root) > 0 {
+					base_root = coll_root
+				}
+				if len(base_root) > 0 {
+					joined, _ := filepath.join({base_root, norm_sub}, context.temp_allocator)
+					clean_dir, _ := filepath.clean(joined, context.temp_allocator)
+					cloned := strings.clone(clean_dir)
+					append(owned_out, cloned)
+					out^[alias] = cloned
+				}
 			}
 		}
 	}
@@ -821,12 +854,24 @@ project_index_add_package :: proc(
 	rel_dir: string,
 	files: []^ast.File,
 	opts: ^Translate_Options = nil,
+	coll_name: string = "",
 ) {
 	if idx == nil || len(files) == 0 do return
 
 	clean_abs_tmp, _ := filepath.clean(abs_dir, context.temp_allocator)
-	clean_abs := project_index_own(idx, clean_abs_tmp)
 	clean_rel_tmp, _ := filepath.clean(rel_dir, context.temp_allocator)
+	if existing, exists := idx.packages_by_dir[clean_abs_tmp]; exists && existing != nil {
+		if len(clean_rel_tmp) > 0 && clean_rel_tmp != "." {
+			if len(coll_name) > 0 {
+				ckey := project_index_own(idx, strings.concatenate({coll_name, ":", clean_rel_tmp}, context.temp_allocator))
+				idx.packages_by_coll[ckey] = existing
+			} else {
+				idx.packages_by_rel[project_index_own(idx, clean_rel_tmp)] = existing
+			}
+		}
+		return
+	}
+	clean_abs := project_index_own(idx, clean_abs_tmp)
 	clean_rel := project_index_own(idx, clean_rel_tmp)
 
 	local_pkg: Package_Symtab
@@ -846,6 +891,7 @@ project_index_add_package :: proc(
 	epkg.proc_returns = make(map[string][]Type_Info, len(local_pkg.proc_returns))
 	epkg.poly_typeid_rets = make(map[string]Poly_Typeid_Ret, len(local_pkg.poly_typeid_rets))
 	epkg.proc_cstring_params = make(map[string][]int, len(local_pkg.proc_cstring_params))
+	epkg.proc_any_params = make(map[string][]int, len(local_pkg.proc_any_params))
 	epkg.generic_procs = make(map[string]bool, len(local_pkg.generic_procs))
 	epkg.string_consts = make(map[string]bool, len(local_pkg.string_consts))
 	epkg.optional_ok_procs = make(map[string]bool, len(local_pkg.optional_ok_procs))
@@ -933,6 +979,11 @@ project_index_add_package :: proc(
 		copy(eidxs, idxs)
 		epkg.proc_cstring_params[project_index_own(idx, pname)] = eidxs
 	}
+	for pname, idxs in local_pkg.proc_any_params {
+		eidxs := make([]int, len(idxs))
+		copy(eidxs, idxs)
+		epkg.proc_any_params[project_index_own(idx, pname)] = eidxs
+	}
 	for pname in local_pkg.generic_procs {
 		epkg.generic_procs[project_index_own(idx, pname)] = true
 	}
@@ -949,7 +1000,12 @@ project_index_add_package :: proc(
 
 	idx.packages_by_dir[clean_abs] = epkg
 	if len(clean_rel) > 0 && clean_rel != "." {
-		idx.packages_by_rel[clean_rel] = epkg
+		if len(coll_name) > 0 {
+			ckey := project_index_own(idx, strings.concatenate({coll_name, ":", clean_rel}, context.temp_allocator))
+			idx.packages_by_coll[ckey] = epkg
+		} else {
+			idx.packages_by_rel[clean_rel] = epkg
+		}
 	}
 }
 
@@ -1012,10 +1068,14 @@ symtab_resolve_alias :: proc(pkg: ^Package_Symtab, ti: Type_Info, ss: ^Scope_Sta
 		}
 		if ok {
 			was_ptr := cur.is_ptr
+			was_distinct := cur.is_distinct
 			cur = target
 			if was_ptr {
 				cur.is_ptr = true
 				cur.is_proc_type = false
+			}
+			if was_distinct {
+				cur.is_distinct = true
 			}
 		} else {
 			break
@@ -1122,7 +1182,9 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 		return ti
 
 	case ^ast.Distinct_Type:
-		return symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
+		ti := symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
+		ti.is_distinct = true
+		return ti
 
 	case ^ast.Helper_Type:
 		return symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
@@ -1136,6 +1198,7 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			is_proc_type      = true,
 			proc_is_generic   = e.generic,
 			proc_cstring_mask = proc_cstring_param_mask(e),
+			proc_any_mask     = proc_any_param_mask(e),
 			proc_type         = e,
 			origin_src        = src,
 		}
@@ -1176,9 +1239,19 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 	case ^ast.Array_Type:
 		kind: Container_Kind = .Slice if e.len == nil else .Fixed_Array
 		fixed_len := 0
+		is_enum_indexed := false
+		key_type := ""
+		key_expr: ^ast.Expr = nil
 		if e.len != nil {
 			if n, nok := eval_simple_int(e.len); nok && n > 0 {
 				fixed_len = n
+			} else {
+				len_ti := symtab_type_from_expr(pkg, src, e.len, ss, file_imports)
+				if len_ti.kind == .Enum {
+					is_enum_indexed = true
+					key_type = strings.trim_space(expr_src_slice(src, e.len))
+					key_expr = e.len
+				}
 			}
 		}
 		elem_pkg_dir := ""
@@ -1194,13 +1267,16 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			}
 		}
 		return Type_Info{
-			kind       = kind,
-			pkg_dir    = elem_pkg_dir,
-			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
-			elem_type  = expr_src_slice(src, e.elem),
-			fixed_len  = fixed_len,
-			elem_expr  = e.elem,
-			origin_src = src,
+			kind            = kind,
+			is_enum_indexed = is_enum_indexed,
+			pkg_dir         = elem_pkg_dir,
+			raw_type        = strings.trim_space(expr_src_slice(src, expr)),
+			elem_type       = expr_src_slice(src, e.elem),
+			key_type        = key_type,
+			fixed_len       = fixed_len,
+			elem_expr       = e.elem,
+			key_expr        = key_expr,
+			origin_src      = src,
 		}
 
 	case ^ast.Struct_Type:
@@ -1705,6 +1781,26 @@ symtab_infer_expr :: proc(
 					}
 				}
 			}
+			// Cross-package enum literal `pkg.Enum.Variant` (e.g. `config.Unit.None`).
+			if inner_se, is_ise := e.expr.derived_expr.(^ast.Selector_Expr); is_ise && inner_se.field != nil && file_imports != nil && pkg != nil && pkg.project != nil {
+				if pkg_id, is_pid := inner_se.expr.derived_expr.(^ast.Ident); is_pid && !scope_has_local(ss, pkg_id.name) {
+					if target_dir, has_dir := file_imports^[pkg_id.name]; has_dir {
+						if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
+							if _, is_enum := epkg.enums[inner_se.field.name]; is_enum {
+								raw := strings.trim_space(expr_src_slice(src, e.expr))
+								return Type_Info{kind = .Enum, pkg_dir = target_dir, type_name = inner_se.field.name, raw_type = raw}
+							}
+							if ati, aok := epkg.type_aliases[inner_se.field.name]; aok {
+								resolved := symtab_resolve_alias(pkg, ati, ss)
+								if resolved.kind == .Enum {
+									resolved.raw_type = strings.trim_space(expr_src_slice(src, e.expr))
+									return resolved
+								}
+							}
+						}
+					}
+				}
+			}
 		}
 		base_ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
 		if e.field != nil {
@@ -1809,6 +1905,7 @@ symtab_infer_expr :: proc(
 				is_proc_type      = true,
 				proc_is_generic   = e.type.generic,
 				proc_cstring_mask = proc_cstring_param_mask(e.type),
+				proc_any_mask     = proc_any_param_mask(e.type),
 				proc_type         = e.type,
 				origin_src        = src,
 			}
@@ -2969,6 +3066,83 @@ symtab_set_proc_cstring_params :: proc(pkg: ^Package_Symtab, name: string, idxs:
 }
 
 @(private = "file")
+proc_any_param_mask :: proc(pt: ^ast.Proc_Type) -> u64 {
+	if pt == nil || pt.params == nil || len(pt.params.list) == 0 do return 0
+	mask: u64 = 0
+	param_idx := 0
+	for field in pt.params.list {
+		if field == nil do continue
+		count := max(1, len(field.names))
+		is_any := false
+		if field.type != nil {
+			if id, is_id := field.type.derived_expr.(^ast.Ident); is_id && id.name == "any" {
+				is_any = true
+			}
+		} else {
+			for name_expr in field.names {
+				if id, is_id := name_expr.derived_expr.(^ast.Ident); is_id && id.name == "any" && param_idx < 64 {
+					mask |= u64(1) << u64(param_idx)
+				}
+				param_idx += 1
+			}
+			continue
+		}
+		for _ in 0..<count {
+			if is_any && param_idx < 64 {
+				mask |= u64(1) << u64(param_idx)
+			}
+			param_idx += 1
+		}
+	}
+	return mask
+}
+
+@(private = "file")
+proc_any_param_indices :: proc(pt: ^ast.Proc_Type, allocator := context.allocator) -> []int {
+	if pt == nil || pt.params == nil || len(pt.params.list) == 0 do return nil
+	idxs := make([dynamic]int, 0, 4, allocator)
+	param_idx := 0
+	for field in pt.params.list {
+		if field == nil do continue
+		count := max(1, len(field.names))
+		is_any := false
+		if field.type != nil {
+			if id, is_id := field.type.derived_expr.(^ast.Ident); is_id && id.name == "any" {
+				is_any = true
+			}
+		} else {
+			for name_expr in field.names {
+				if id, is_id := name_expr.derived_expr.(^ast.Ident); is_id && id.name == "any" {
+					append(&idxs, param_idx)
+				}
+				param_idx += 1
+			}
+			continue
+		}
+		for _ in 0..<count {
+			if is_any {
+				append(&idxs, param_idx)
+			}
+			param_idx += 1
+		}
+	}
+	if len(idxs) == 0 {
+		delete(idxs)
+		return nil
+	}
+	return idxs[:]
+}
+
+@(private = "file")
+symtab_set_proc_any_params :: proc(pkg: ^Package_Symtab, name: string, idxs: []int) {
+	if len(idxs) == 0 do return
+	if prev, has_prev := pkg.proc_any_params[name]; has_prev {
+		delete(prev)
+	}
+	pkg.proc_any_params[name] = idxs
+}
+
+@(private = "file")
 symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stmt, file_imports: ^map[string]string = nil) {
 	if stmt == nil do return
 	#partial switch s in stmt.derived_stmt {
@@ -3012,6 +3186,7 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 					rets := proc_return_types(pkg, src, pl.type, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
 					symtab_set_proc_cstring_params(pkg, id.name, proc_cstring_param_indices(pl.type))
+					symtab_set_proc_any_params(pkg, id.name, proc_any_param_indices(pl.type))
 					if pr, prok := proc_poly_typeid_return(pl.type); prok {
 						pkg.poly_typeid_rets[id.name] = pr
 					}
@@ -3033,6 +3208,7 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 					rets := proc_return_types(pkg, src, pt, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
 					symtab_set_proc_cstring_params(pkg, id.name, proc_cstring_param_indices(pt))
+					symtab_set_proc_any_params(pkg, id.name, proc_any_param_indices(pt))
 					if pr, prok := proc_poly_typeid_return(pt); prok {
 						pkg.poly_typeid_rets[id.name] = pr
 					}
