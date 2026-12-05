@@ -960,9 +960,9 @@ inject_auto_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 		if !slot.used || slot.has_import do continue
 		spec := AUTO_IMPORT_SPECS[kind]
 		if slot.alias == spec.default_name {
-			fmt.sbprintf(&lines, "import \"%s\"\n", spec.formula_path)
+			fmt.sbprintf(&lines, "#import \"%s\"\n", spec.formula_path)
 		} else {
-			fmt.sbprintf(&lines, "import %s \"%s\"\n", slot.alias, spec.formula_path)
+			fmt.sbprintf(&lines, "%s :: #import \"%s\"\n", slot.alias, spec.formula_path)
 		}
 		inc_rule(r.stats, spec.stat_key)
 		any_needed = true
@@ -1365,8 +1365,25 @@ rewrite_package_decl :: proc(r: ^Rewriter, pkg: ^ast.Package_Decl) {
 	start := pkg.token.pos.offset
 	end := start + len(pkg.token.text)
 	if start >= 0 && end <= len(r.src) && r.src[start:end] == "package" {
-		edit_replace(&r.edits, start, end, "module", 0)
+		edit_replace(&r.edits, start, end, "#module", 0)
 		inc_rule(r.stats, "package_to_module")
+	}
+}
+
+@(private = "file")
+rewrite_import_prefix :: proc(r: ^Rewriter, imp: ^ast.Import_Decl, extra_alias: string, depth: int) {
+	imp_start := imp.import_tok.pos.offset
+	imp_end := imp_start + len(imp.import_tok.text)
+	path_start := imp.relpath.pos.offset
+	alias := imp.name.text if len(imp.name.text) > 0 else extra_alias
+	if len(alias) > 0 {
+		rep := rewriter_owned(r, fmt.aprintf("%s :: #import ", alias))
+		edit_replace(&r.edits, imp_start, path_start, rep, depth)
+		if len(imp.name.text) == 0 {
+			inc_rule(r.stats, "insert_import_alias")
+		}
+	} else {
+		edit_replace(&r.edits, imp_start, imp_end, "#import", depth)
 	}
 }
 
@@ -1414,15 +1431,14 @@ rewrite_import_decl :: proc(r: ^Rewriter, imp: ^ast.Import_Decl, depth: int) {
 			edit_replace(&r.edits, path_start, path_end, new_lit, depth)
 			inc_rule(r.stats, "map_import")
 
-			// Preserve implicit Odin package alias when Formula's module folder name differs.
+			extra_alias := ""
 			if len(imp.name.text) == 0 {
 				formula_default := import_path_default_alias(entry.formula_path)
 				if entry.default_alias != formula_default && len(entry.default_alias) > 0 {
-					alias_insert := rewriter_owned(r, fmt.aprintf("%s ", entry.default_alias))
-					edit_open(&r.edits, path_start, alias_insert, depth)
-					inc_rule(r.stats, "insert_import_alias")
+					extra_alias = entry.default_alias
 				}
 			}
+			rewrite_import_prefix(r, imp, extra_alias, depth)
 			return
 		}
 	}
@@ -1431,6 +1447,7 @@ rewrite_import_decl :: proc(r: ^Rewriter, imp: ^ast.Import_Decl, depth: int) {
 		// Deferred until after body walk: dropped if all `reflect.*` calls (e.g. `reflect.enum_string`) were lowered.
 		return
 	}
+	rewrite_import_prefix(r, imp, "", depth)
 	if !import_is_native_or_local(raw_path) {
 		record_unmapped_import(r.stats, r.filename, imp.relpath.pos, raw_path)
 	}
@@ -1460,6 +1477,7 @@ finalize_reflect_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 			path_start := imp.relpath.pos.offset
 			path_end := path_start + len(imp.relpath.text)
 			edit_replace(&r.edits, path_start, path_end, "\"formula:reflect\"", 1)
+			rewrite_import_prefix(r, imp, "", 1)
 			inc_rule(r.stats, "map_import")
 		}
 	}
@@ -4239,12 +4257,21 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 
 	case ^ast.Foreign_Import_Decl:
 		rewrite_attributes(r, s.attributes[:], depth + 1)
+		fstart := s.foreign_tok.pos.offset
+		if s.name != nil && len(s.name.name) > 0 {
+			rep := rewriter_owned(r, fmt.aprintf("%s :: #foreign", s.name.name))
+			edit_replace(&r.edits, fstart, s.name.end.offset, rep, depth + 1)
+		} else {
+			iend := s.import_tok.pos.offset + len(s.import_tok.text)
+			edit_replace(&r.edits, fstart, iend, "#foreign", depth + 1)
+		}
 		for fp in s.fullpaths {
 			visit_expr(r, fp, false, false, depth + 1)
 		}
 
 	case ^ast.Foreign_Block_Decl:
 		rewrite_attributes(r, s.attributes[:], depth + 1)
+		edit_replace(&r.edits, s.tok.pos.offset, s.tok.pos.offset + len(s.tok.text), "#foreign", depth + 1)
 		visit_expr(r, s.foreign_library, false, false, depth + 1)
 		// Declarations inside a foreign block are parsed with parse_declaration in Formula (like top-level).
 		if blk, ok := s.body.derived_stmt.(^ast.Block_Stmt); ok {
@@ -4758,6 +4785,7 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		visit_stmt(r, s.else_stmt, false, depth + 1, false, true)
 
 	case ^ast.When_Stmt:
+		edit_replace(&r.edits, s.when_pos.offset, s.when_pos.offset + 4, "#if", depth + 1)
 		visit_expr(r, s.cond, false, true, depth + 1)
 		if is_top_level {
 			if blk, ok := s.body.derived_stmt.(^ast.Block_Stmt); ok {
@@ -5816,9 +5844,9 @@ emit_const_ternary_when :: proc(
 ) {
 	cond_txt := edits_apply_range(r.src, tw.cond.pos.offset, tw.cond.end.offset, &r.edits, context.temp_allocator)
 	if is_else_chain {
-		strings.write_string(b, " else when ")
+		strings.write_string(b, " else #if ")
 	} else {
-		strings.write_string(b, "when ")
+		strings.write_string(b, "#if ")
 	}
 	strings.write_string(b, cond_txt)
 	strings.write_string(b, " {\n")
@@ -6992,7 +7020,7 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 			}
 			if pkg_id.name in r.filepath_aliases && e.field.name == "SEPARATOR_STRING" {
 				tgt := use_auto_import(r, .Target)
-				rep := rewriter_owned(r, fmt.aprintf("(\"\\\\\" when %s.OS == .Windows else \"/\")", tgt))
+				rep := rewriter_owned(r, fmt.aprintf("(\"\\\\\" #if %s.OS == .Windows else \"/\")", tgt))
 				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
 				inc_rule(r.stats, "filepath_separator_string")
 				return
@@ -7955,6 +7983,7 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		}
 
 	case ^ast.Ternary_When_Expr:
+		edit_replace(&r.edits, e.op1.pos.offset, e.op1.pos.offset + len(e.op1.text), "#if", depth + 1)
 		visit_expr(r, e.x, false, false, depth + 1)
 		visit_expr(r, e.cond, false, false, depth + 1)
 		visit_expr(r, e.y, false, false, depth + 1)
@@ -10939,7 +10968,7 @@ rewrite_sys_info_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, field: string, de
 		mem := use_auto_import(r, .Memory)
 		edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
 		rep := rewriter_owned(r, fmt.aprintf(
-			"(proc(_alloc: Allocator) -> (struct {{ full: string }}, bool) {{ when %s.OS == .Linux {{ _f, _fok := %s.file_open_handle(\"/etc/os-release\", {{.Read}}); if _fok {{ defer _ = %s.file_close_handle(&_f); _buf: [4096]u8; _n, _rok := %s.file_read_handle(&_f, _buf[:]); if _rok && _n > 0 {{ _s := transmute(string)_buf[:_n]; _lines := %s.split_lines_alloc(_alloc, _s); defer %s.allocator_free_slice(_alloc, _lines); for _line in _lines {{ if %s.has_prefix(_line, \"PRETTY_NAME=\") {{ _v := %s.trim_cutset(_line[12:], \"\\\"'\"); if len(_v) > 0 do return {{full = %s.clone_or_empty(_alloc, _v)}}, true }} }} }} }}; return {{full = %s.clone_or_empty(_alloc, \"Linux\")}}, true }} else when %s.OS == .Windows {{ return {{full = %s.clone_or_empty(_alloc, \"Windows\")}}, true }} else {{ return {{full = %s.clone_or_empty(_alloc, \"Unknown\")}}, true }} }})(%s)",
+			"(proc(_alloc: Allocator) -> (struct {{ full: string }}, bool) {{ #if %s.OS == .Linux {{ _f, _fok := %s.file_open_handle(\"/etc/os-release\", {{.Read}}); if _fok {{ defer _ = %s.file_close_handle(&_f); _buf: [4096]u8; _n, _rok := %s.file_read_handle(&_f, _buf[:]); if _rok && _n > 0 {{ _s := transmute(string)_buf[:_n]; _lines := %s.split_lines_alloc(_alloc, _s); defer %s.allocator_free_slice(_alloc, _lines); for _line in _lines {{ if %s.has_prefix(_line, \"PRETTY_NAME=\") {{ _v := %s.trim_cutset(_line[12:], \"\\\"'\"); if len(_v) > 0 do return {{full = %s.clone_or_empty(_alloc, _v)}}, true }} }} }} }}; return {{full = %s.clone_or_empty(_alloc, \"Linux\")}}, true }} else #if %s.OS == .Windows {{ return {{full = %s.clone_or_empty(_alloc, \"Windows\")}}, true }} else {{ return {{full = %s.clone_or_empty(_alloc, \"Unknown\")}}, true }} }})(%s)",
 			tgt, os_alias, os_alias, os_alias, str_alias, mem, str_alias, str_alias, str_alias, str_alias, tgt, str_alias, str_alias, alloc_txt,
 		))
 		edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
@@ -12691,7 +12720,7 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 				tgt := use_auto_import(r, .Target)
 				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
 				rep := rewriter_owned(r, fmt.aprintf(
-					"(proc(_p: %s.Process, _t: %s.Duration = -1) -> (%s.Process_State, %s.Error) {{ _st, _err := %s.process_wait(_p, _t); when %s.OS == .Linux {{ if _err == .None && _st.exit_code > 128 && _st.exit_code < 192 do _st.exit_code -= 128 }}; return _st, _err }})(%s, %s)",
+					"(proc(_p: %s.Process, _t: %s.Duration = -1) -> (%s.Process_State, %s.Error) {{ _st, _err := %s.process_wait(_p, _t); #if %s.OS == .Linux {{ if _err == .None && _st.exit_code > 128 && _st.exit_code < 192 do _st.exit_code -= 128 }}; return _st, _err }})(%s, %s)",
 					pkg_id.name, temp_alias, pkg_id.name, pkg_id.name, pkg_id.name, tgt, p_txt, t_txt,
 				))
 				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
@@ -12733,7 +12762,7 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 				tgt := use_auto_import(r, .Target)
 				lin := use_auto_import(r, .Linux)
 				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
-				rep := rewriter_owned(r, fmt.aprintf("(proc() -> int {{ when %s.OS == .Linux {{ return int(%s.getuid()) }} else {{ return 0 }} }})()", tgt, lin))
+				rep := rewriter_owned(r, fmt.aprintf("(proc() -> int {{ #if %s.OS == .Linux {{ return int(%s.getuid()) }} else {{ return 0 }} }})()", tgt, lin))
 				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
 				inc_rule(r.stats, "os_get_uid")
 				return true
@@ -12743,7 +12772,7 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 				tgt := use_auto_import(r, .Target)
 				lin := use_auto_import(r, .Linux)
 				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
-				rep := rewriter_owned(r, fmt.aprintf("(proc() -> int {{ when %s.OS == .Linux {{ return int(%s.geteuid()) }} else {{ return 0 }} }})()", tgt, lin))
+				rep := rewriter_owned(r, fmt.aprintf("(proc() -> int {{ #if %s.OS == .Linux {{ return int(%s.geteuid()) }} else {{ return 0 }} }})()", tgt, lin))
 				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
 				inc_rule(r.stats, "os_get_euid")
 				return true
@@ -12780,7 +12809,7 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 				temp_alias := use_auto_import(r, .Temporal)
 				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
 				rep := rewriter_owned(r, fmt.aprintf(
-					"(proc(_p: string, _a: %s.Time, _m: %s.Time) -> %s.Error {{ when %s.OS == .Linux {{ _cp := %s.clone_to_cstring(context.allocator, _p); defer %s.allocator_free_ptr(context.allocator, (^u8)(rawptr(_cp))); _ts := [2]%s.Time_Specification{{{{seconds = _a._nsec / 1_000_000_000, nanoseconds = _a._nsec %% 1_000_000_000}}, {{seconds = _m._nsec / 1_000_000_000, nanoseconds = _m._nsec %% 1_000_000_000}}}}; _st := i64(%s.syscall(uintptr(280), uintptr(i64(%s.AT_FDCWD)), uintptr(_cp), uintptr(&_ts[0]), 0)); return .None if _st >= 0 else .IO_Error }} else {{ return .Unsupported }} }})(%s, %s, %s)",
+					"(proc(_p: string, _a: %s.Time, _m: %s.Time) -> %s.Error {{ #if %s.OS == .Linux {{ _cp := %s.clone_to_cstring(context.allocator, _p); defer %s.allocator_free_ptr(context.allocator, (^u8)(rawptr(_cp))); _ts := [2]%s.Time_Specification{{{{seconds = _a._nsec / 1_000_000_000, nanoseconds = _a._nsec %% 1_000_000_000}}, {{seconds = _m._nsec / 1_000_000_000, nanoseconds = _m._nsec %% 1_000_000_000}}}}; _st := i64(%s.syscall(uintptr(280), uintptr(i64(%s.AT_FDCWD)), uintptr(_cp), uintptr(&_ts[0]), 0)); return .None if _st >= 0 else .IO_Error }} else {{ return .Unsupported }} }})(%s, %s, %s)",
 					temp_alias, temp_alias, pkg_id.name, tgt, str_alias, mem, lin, intr, lin, p_txt, a_txt, m_txt,
 				))
 				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
@@ -13595,7 +13624,7 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 				intr := use_auto_import(r, .Intrinsics)
 				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
 				rep := rewriter_owned(r, fmt.aprintf(
-					"(proc(_s: ^%s.Sema, _dur: %s.Duration) -> bool {{ if _s == nil do return false; when %s.OS == .Windows {{ %s.mutex_lock(&_s.mutex); defer %s.mutex_unlock(&_s.mutex); if _s.count > 0 {{ _s.count -= 1; return true }}; if _dur <= 0 do return false; _start := %s.tick_now(); for _s.count <= 0 {{ _el := %s.tick_since(_start); if _el >= _dur do return false; _ = %s.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }}; _s.count -= 1; return true }} else {{ _start := %s.tick_now(); for {{ _cur := _s.count.load(.Acquire); if _cur > 0 {{ _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }}; _el := %s.tick_since(_start); if _el >= _dur do return false; when %s.OS == .Linux {{ _rem := i64(_dur - _el); _ts := %s.Time_Specification{{seconds = _rem / 1_000_000_000, nanoseconds = _rem %% 1_000_000_000}}; _ = %s.syscall(%s.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(%s.FUTEX_WAIT)), 0, uintptr(&_ts), 0, 0) }} else {{ _ = %s.futex_wait_with_timeout((^%s.Futex)(rawptr(&_s.count)), 0, _dur - _el) }} }} }} }})(%s, %s)",
+					"(proc(_s: ^%s.Sema, _dur: %s.Duration) -> bool {{ if _s == nil do return false; #if %s.OS == .Windows {{ %s.mutex_lock(&_s.mutex); defer %s.mutex_unlock(&_s.mutex); if _s.count > 0 {{ _s.count -= 1; return true }}; if _dur <= 0 do return false; _start := %s.tick_now(); for _s.count <= 0 {{ _el := %s.tick_since(_start); if _el >= _dur do return false; _ = %s.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }}; _s.count -= 1; return true }} else {{ _start := %s.tick_now(); for {{ _cur := _s.count.load(.Acquire); if _cur > 0 {{ _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }}; _el := %s.tick_since(_start); if _el >= _dur do return false; #if %s.OS == .Linux {{ _rem := i64(_dur - _el); _ts := %s.Time_Specification{{seconds = _rem / 1_000_000_000, nanoseconds = _rem %% 1_000_000_000}}; _ = %s.syscall(%s.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(%s.FUTEX_WAIT)), 0, uintptr(&_ts), 0, 0) }} else {{ _ = %s.futex_wait_with_timeout((^%s.Futex)(rawptr(&_s.count)), 0, _dur - _el) }} }} }} }})(%s, %s)",
 					pkg_id.name, temp_alias, tgt, pkg_id.name, pkg_id.name, os_alias, os_alias, pkg_id.name, os_alias, os_alias, tgt, lin, intr, lin, lin, pkg_id.name, pkg_id.name, s_txt, d_txt,
 				))
 				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
@@ -14818,7 +14847,7 @@ translate_parsed_file :: proc(
 	}
 	if r.used_libc_system {
 		helper := rewriter_owned(&r, strings.clone(
-			"\nforeign import _odin2fm_libc \"system:c\"\n@(private = \"file\")\nforeign _odin2fm_libc {\n\t@(link_name = \"system\")\n\t_odin2fm_c_system :: proc \"c\" (cmd: cstring) -> i32 ---\n}\n",
+			"\n_odin2fm_libc :: #foreign \"system:c\"\n@(private = \"file\")\n#foreign _odin2fm_libc {\n\t@(link_name = \"system\")\n\t_odin2fm_c_system :: proc \"c\" (cmd: cstring) -> i32 ---\n}\n",
 		))
 		edit_close(&r.edits, len(file.src), helper, 0)
 	}
@@ -16627,7 +16656,7 @@ rewrite_os_process_start_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias
 	str_alias := use_auto_import(r, .Strings)
 	edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
 	rep := rewriter_owned(r, fmt.aprintf(
-		"(proc(_desc: %s.Process_Desc) -> (%s.Process, %s.Error) {{ if len(_desc.command) == 0 do return {{}}, .Invalid_Command; when %s.OS == .Linux {{ _a := context.allocator; _cstr :: proc(_al: Allocator, _s: string) -> [^]u8 {{ _b := %s.allocator_make_slice(_al, u8, len(_s) + 1); if len(_s) > 0 do copy(_b[:len(_s)], transmute([]u8)_s); _b[len(_s)] = 0; return raw_data(_b) }}; _exe := _desc.command[0]; if %s.index_byte(_exe, '/') < 0 {{ _path_env := %s.get_env(_a, \"PATH\"); for _dir in %s.split_alloc(_a, _path_env, \":\") {{ if len(_dir) == 0 do continue; _cand := (%s.join(_a, []string{{_dir, _exe}}, \"/\") or_else \"\"); if %s.path_exists(_cand) {{ _exe = _cand; break }} }} }}; _argv := %s.allocator_make_slice(_a, [^]u8, len(_desc.command) + 1); for _arg, _i in _desc.command do _argv[_i] = _cstr(_a, _arg); _argv[len(_desc.command)] = nil; _env_src := _desc.env; if len(_env_src) == 0 {{ _env_src, _ = %s.environ_list(_a) }}; _envp := %s.allocator_make_slice(_a, [^]u8, len(_env_src) + 1); for _ev, _i in _env_src do _envp[_i] = _cstr(_a, _ev); _envp[len(_env_src)] = nil; _exe_c := _cstr(_a, _exe); _cwd_c: [^]u8 = len(_desc.working_dir) > 0 ? _cstr(_a, _desc.working_dir) : nil; _pid := %s.process_fork(); if _pid < 0 do return {{}}, .IO_Error; if _pid == 0 {{ if _desc.stdin != nil {{ _, _ = %s.dup2(i32(%s.fd(_desc.stdin)), 0) }}; if _desc.stdout != nil {{ _, _ = %s.dup2(i32(%s.fd(_desc.stdout)), 1) }}; if _desc.stderr != nil {{ _, _ = %s.dup2(i32(%s.fd(_desc.stderr)), 2) }}; if _cwd_c != nil && %s.working_directory_set(_cwd_c) != 0 {{ %s.process_exit(127) }}; _ = %s.process_execute(_exe_c, raw_data(_argv), raw_data(_envp)); %s.process_exit(127) }}; return %s.Process{{pid = i32(_pid), handle = rawptr(uintptr(_pid)), running = true}}, .None }} else {{ return {{}}, .Unsupported }} }})(%s)",
+		"(proc(_desc: %s.Process_Desc) -> (%s.Process, %s.Error) {{ if len(_desc.command) == 0 do return {{}}, .Invalid_Command; #if %s.OS == .Linux {{ _a := context.allocator; _cstr :: proc(_al: Allocator, _s: string) -> [^]u8 {{ _b := %s.allocator_make_slice(_al, u8, len(_s) + 1); if len(_s) > 0 do copy(_b[:len(_s)], transmute([]u8)_s); _b[len(_s)] = 0; return raw_data(_b) }}; _exe := _desc.command[0]; if %s.index_byte(_exe, '/') < 0 {{ _path_env := %s.get_env(_a, \"PATH\"); for _dir in %s.split_alloc(_a, _path_env, \":\") {{ if len(_dir) == 0 do continue; _cand := (%s.join(_a, []string{{_dir, _exe}}, \"/\") or_else \"\"); if %s.path_exists(_cand) {{ _exe = _cand; break }} }} }}; _argv := %s.allocator_make_slice(_a, [^]u8, len(_desc.command) + 1); for _arg, _i in _desc.command do _argv[_i] = _cstr(_a, _arg); _argv[len(_desc.command)] = nil; _env_src := _desc.env; if len(_env_src) == 0 {{ _env_src, _ = %s.environ_list(_a) }}; _envp := %s.allocator_make_slice(_a, [^]u8, len(_env_src) + 1); for _ev, _i in _env_src do _envp[_i] = _cstr(_a, _ev); _envp[len(_env_src)] = nil; _exe_c := _cstr(_a, _exe); _cwd_c: [^]u8 = len(_desc.working_dir) > 0 ? _cstr(_a, _desc.working_dir) : nil; _pid := %s.process_fork(); if _pid < 0 do return {{}}, .IO_Error; if _pid == 0 {{ if _desc.stdin != nil {{ _, _ = %s.dup2(i32(%s.fd(_desc.stdin)), 0) }}; if _desc.stdout != nil {{ _, _ = %s.dup2(i32(%s.fd(_desc.stdout)), 1) }}; if _desc.stderr != nil {{ _, _ = %s.dup2(i32(%s.fd(_desc.stderr)), 2) }}; if _cwd_c != nil && %s.working_directory_set(_cwd_c) != 0 {{ %s.process_exit(127) }}; _ = %s.process_execute(_exe_c, raw_data(_argv), raw_data(_envp)); %s.process_exit(127) }}; return %s.Process{{pid = i32(_pid), handle = rawptr(uintptr(_pid)), running = true}}, .None }} else {{ return {{}}, .Unsupported }} }})(%s)",
 		pkg_alias, pkg_alias, pkg_alias, target_alias, mem, str_alias, pkg_alias, str_alias, str_alias, pkg_alias, mem, pkg_alias, mem, linux_alias, linux_alias, pkg_alias, linux_alias, pkg_alias, linux_alias, pkg_alias, linux_alias, linux_alias, linux_alias, linux_alias, pkg_alias, desc_txt,
 	))
 	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)

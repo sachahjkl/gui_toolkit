@@ -3786,7 +3786,7 @@ file_os_mask :: proc(filename: string, src: string) -> OS_Mask {
 		trimmed := strings.trim_space(line)
 		if len(trimmed) == 0 do continue
 		if strings.has_prefix(trimmed, "package ") || strings.has_prefix(trimmed, "package\t") ||
-		   strings.has_prefix(trimmed, "module ") || strings.has_prefix(trimmed, "module\t") {
+		   strings.has_prefix(trimmed, "#module ") || strings.has_prefix(trimmed, "#module\t") {
 			break
 		}
 		if !strings.has_prefix(trimmed, "#+build") do continue

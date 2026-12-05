@@ -9,7 +9,8 @@ import "core:strings"
 import "core:testing"
 
 @(private = "file")
-FORMULA_BIN :: "/nix/store/dcbc4z56v9h07d4vyphxf1criqxdaffx-formula-0.5.1/bin/formula"
+FORMULA_BIN :: "/home/sacha/Projects/formula/build/fm-selfhost/stage3"
+FORMULA_LIB :: "formula=/home/sacha/Projects/formula/library"
 
 @(private = "file")
 run_translate :: proc(src: string) -> (out: string, stats: Translate_Stats, ok: bool) {
@@ -46,7 +47,7 @@ foo :: proc(a: int /* inline param comment */) -> int {
 
 	testing.expect(t, ok, "translation should succeed")
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expect(t, strings.contains(out, "module demo // trailing comment on package line"))
+	testing.expect(t, strings.contains(out, "#module demo // trailing comment on package line"))
 	testing.expect(t, strings.contains(out, "// Leading file doc comment.\n// Second line with exact indentation.\n"))
 	testing.expect(t, strings.contains(out, "#+build linux\n"))
 	testing.expect(t, !strings.contains(out, "#+vet"))
@@ -79,18 +80,18 @@ import "gt:base"
 	defer stats_destroy(&stats)
 
 	testing.expect(t, ok)
-	testing.expect(t, strings.contains(out, `import "formula:strings"`))
-	testing.expect(t, strings.contains(out, `import time "formula:temporal"`))
-	testing.expect(t, strings.contains(out, `import my_fmt "formula:format"`))
-	testing.expect(t, strings.contains(out, `import "formula:slice"`))
-	testing.expect(t, strings.contains(out, `import "formula:strconv"`))
-	testing.expect(t, strings.contains(out, `import "formula:unicode"`))
-	testing.expect(t, strings.contains(out, `import utf16 "formula:unicode"`))
-	testing.expect(t, strings.contains(out, `import bits "formula:math"`))
-	testing.expect(t, strings.contains(out, `import "base:runtime"`))
-	testing.expect(t, strings.contains(out, `import "base:intrinsics"`))
-	testing.expect(t, strings.contains(out, `import "../ascii"`))
-	testing.expect(t, strings.contains(out, `import "gt:base"`))
+	testing.expect(t, strings.contains(out, `#import "formula:strings"`))
+	testing.expect(t, strings.contains(out, `time :: #import "formula:temporal"`))
+	testing.expect(t, strings.contains(out, `my_fmt :: #import "formula:format"`))
+	testing.expect(t, strings.contains(out, `#import "formula:slice"`))
+	testing.expect(t, strings.contains(out, `#import "formula:strconv"`))
+	testing.expect(t, strings.contains(out, `#import "formula:unicode"`))
+	testing.expect(t, strings.contains(out, `utf16 :: #import "formula:unicode"`))
+	testing.expect(t, strings.contains(out, `bits :: #import "formula:math"`))
+	testing.expect(t, strings.contains(out, `#import "base:runtime"`))
+	testing.expect(t, strings.contains(out, `#import "base:intrinsics"`))
+	testing.expect(t, strings.contains(out, `#import "../ascii"`))
+	testing.expect(t, strings.contains(out, `#import "gt:base"`))
 	testing.expect_value(t, stats.unmapped_imports["vendor:vulkan"], 1)
 	testing.expect_value(t, len(stats.unmapped_imports), 1)
 }
@@ -140,7 +141,7 @@ run :: proc "stdcall" (p: rawptr, obj: ^Obj) {
 	testing.expect(t, strings.contains(out, "NUMS := [3]int{"))
 	testing.expect(t, strings.contains(out, "10, // first"))
 	testing.expect(t, strings.contains(out, "SPARSE := [5]u8{"))
-	testing.expect(t, strings.contains(out, `import "formula:collections"`))
+	testing.expect(t, strings.contains(out, `#import "formula:collections"`))
 	testing.expect(t, strings.contains(out, "m: collections.Map(string, collections.Map(int, [?]u8))"))
 	testing.expect(t, strings.contains(out, "using base: int,"))
 	testing.expect(t, strings.contains(out, "flags: u8 /* bit_field {"))
@@ -250,7 +251,7 @@ work :: proc(xs: []int, cond: bool) -> int {
 
 	state, stdout, stderr, exec_err := os.process_exec(
 		os.Process_Desc{
-			command = {FORMULA_BIN, "check", tmp_path},
+			command = {FORMULA_BIN, "--collection", FORMULA_LIB, "check", tmp_path},
 		},
 		context.allocator,
 	)
@@ -325,7 +326,7 @@ main :: proc() -> int {
 	testing.expect(t, ok, "torture translation should succeed")
 	testing.expect_value(t, stats.parse_errors, 0)
 	testing.expect(t, strings.contains(out, "// Torture test module verifying exact comment preservation"))
-	testing.expect(t, strings.contains(out, "module torture"))
+	testing.expect(t, strings.contains(out, "#module torture"))
 	testing.expect(t, strings.contains(out, "WEIGHTS := [3]i32{"))
 	testing.expect(t, strings.contains(out, "pts := [2]Point{"))
 	testing.expect(t, strings.contains(out, "for _ in 0..<2"))
@@ -342,7 +343,7 @@ main :: proc() -> int {
 
 	state, stdout, stderr, exec_err := os.process_exec(
 		os.Process_Desc{
-			command = {FORMULA_BIN, "check", tmp_path},
+			command = {FORMULA_BIN, "--collection", FORMULA_LIB, "check", tmp_path},
 		},
 		context.allocator,
 	)
@@ -467,7 +468,7 @@ work :: proc(s: ^State, sl: []int, bits: bit_set[Flag], allocator := context.all
 	ops_out := outputs[1]
 
 	// types.fm assertions
-	testing.expect(t, strings.contains(types_out, `import "formula:collections"`))
+	testing.expect(t, strings.contains(types_out, `#import "formula:collections"`))
 	testing.expect(t, strings.contains(types_out, "tags: collections.Array(string)"))
 	testing.expect(t, strings.contains(types_out, "items:     collections.Array(Item)"))
 	testing.expect(t, strings.contains(types_out, "by_id:     collections.Map(string, int)"))
@@ -476,7 +477,7 @@ work :: proc(s: ^State, sl: []int, bits: bit_set[Flag], allocator := context.all
 	testing.expect(t, strings.contains(types_out, "g_bytes: collections.Array(u8)"))
 
 	// ops.fm assertions
-	testing.expect(t, strings.contains(ops_out, `import "formula:collections"`))
+	testing.expect(t, strings.contains(ops_out, `#import "formula:collections"`))
 	testing.expect(t, strings.contains(ops_out, "allocator: Allocator = context.allocator, loc := #caller_location"))
 	testing.expect(t, strings.contains(ops_out, "a := collections.array_alloc_make(context.allocator, int, 0)"))
 	testing.expect(t, strings.contains(ops_out, "b := collections.array_alloc_make(allocator, int, 16)"))
@@ -493,7 +494,7 @@ work :: proc(s: ^State, sl: []int, bits: bit_set[Flag], allocator := context.all
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_ordered_remove(&a, 0)"))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_unordered_remove(&a, 0)"))
 	testing.expect(t, strings.contains(ops_out, `collections.map_alloc_delete_key(&m, "gone")`))
-	testing.expect(t, strings.contains(ops_out, `import "formula:memory"`))
+	testing.expect(t, strings.contains(ops_out, `#import "formula:memory"`))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_destroy(&a)"))
 	testing.expect(t, strings.contains(ops_out, "collections.map_alloc_destroy(&m)"))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_destroy(s.ptr_items)"))
@@ -535,7 +536,7 @@ f :: proc() {
 	defer delete(out1)
 	defer stats_destroy(&stats1)
 	testing.expect(t, ok1)
-	testing.expect(t, strings.contains(out1, `import fm_collections "formula:collections"`))
+	testing.expect(t, strings.contains(out1, `fm_collections :: #import "formula:collections"`))
 	testing.expect(t, strings.contains(out1, "fm_collections.array_alloc_make(context.allocator, int, 0)"))
 	testing.expect(t, strings.contains(out1, "fm_collections.array_alloc_append(&xs, 1)"))
 
@@ -700,8 +701,8 @@ work :: proc(title: string, alloc := context.allocator) {
 
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expect(t, strings.contains(out, `import "formula:collections"`))
-	testing.expect(t, strings.contains(out, `import "formula:memory"`))
+	testing.expect(t, strings.contains(out, `#import "formula:collections"`))
+	testing.expect(t, strings.contains(out, `#import "formula:memory"`))
 	testing.expect(t, strings.contains(out, "sl1 := memory.allocator_make_slice(context.allocator, u8, 16)"))
 	testing.expect(t, strings.contains(out, "sl2 := memory.allocator_make_slice(alloc, int, 32)"))
 	testing.expect(t, strings.contains(out, "p1 := memory.allocator_new(context.allocator, Record)"))
@@ -737,7 +738,7 @@ f :: proc(memory: int) {
 	defer stats_destroy(&stats)
 
 	testing.expect(t, ok)
-	testing.expect(t, strings.contains(out, `import fm_memory "formula:memory"`))
+	testing.expect(t, strings.contains(out, `fm_memory :: #import "formula:memory"`))
 	testing.expect(t, strings.contains(out, "sl := fm_memory.allocator_make_slice(context.allocator, u8, 4)"))
 	testing.expect(t, strings.contains(out, "fm_memory.allocator_free_slice(context.allocator, sl)"))
 }
@@ -920,8 +921,8 @@ run :: proc(loc: runtime.Source_Code_Location, x: u16, xf: f32, xd: f64) -> (u16
 
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expect(t, strings.contains(out, `import "formula:c"`))
-	testing.expect(t, strings.contains(out, `import "formula:os"`))
+	testing.expect(t, strings.contains(out, `#import "formula:c"`))
+	testing.expect(t, strings.contains(out, `#import "formula:os"`))
 	testing.expect(t, strings.contains(out, "loc: Source_Place"))
 	testing.expect(t, strings.contains(out, "/* temp_guard */"))
 	testing.expect(t, strings.contains(out, "h := os.heap_allocator()"))
@@ -948,7 +949,7 @@ die :: proc(x: u32) {
 	defer stats_destroy(&stats2)
 
 	testing.expect(t, ok2)
-	testing.expect(t, strings.contains(out2, `import "formula:math"`))
+	testing.expect(t, strings.contains(out2, `#import "formula:math"`))
 	testing.expect(t, strings.contains(out2, "math.bit_reverse(x)"))
 	testing.expect(t, strings.contains(out2, "os.exit_process(1)"))
 }
@@ -1019,7 +1020,7 @@ say :: proc(x: int) -> string {
 	defer stats_destroy(&stats_alias)
 
 	testing.expect(t, ok_alias)
-	testing.expect(t, strings.contains(out_alias, `import f "formula:format"`))
+	testing.expect(t, strings.contains(out_alias, `f :: #import "formula:format"`))
 	testing.expect(t, strings.contains(out_alias, `return f.printf_alloc(context.temp_allocator, "%d", f.value(x))`))
 }
 
@@ -1128,8 +1129,8 @@ work :: proc(st: ^State, v: #simd[16]u8, s: string, nums: []int, alloc := contex
 
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expect(t, strings.contains(out, `import virtual "formula:os"`))
-	testing.expect(t, strings.contains(out, `import "formula:os"`))
+	testing.expect(t, strings.contains(out, `virtual :: #import "formula:os"`))
+	testing.expect(t, strings.contains(out, `#import "formula:os"`))
 	testing.expect(t, strings.contains(out, "va:   virtual.Growing_Arena,"))
 	testing.expect(t, strings.contains(out, "vt:   virtual.Growing_Arena_Temp,"))
 	testing.expect(t, strings.contains(out, "ra:   os.Growing_Arena,"))
@@ -1174,7 +1175,7 @@ init :: proc(a: ^vmem.Arena) {
 	defer stats_destroy(&stats_vmem)
 
 	testing.expect(t, ok_vmem)
-	testing.expect(t, strings.contains(out_vmem, `import vmem "formula:os"`))
+	testing.expect(t, strings.contains(out_vmem, `vmem :: #import "formula:os"`))
 	testing.expect(t, strings.contains(out_vmem, "init :: proc(a: ^vmem.Growing_Arena)"))
 	testing.expect(t, strings.contains(out_vmem, "_ = vmem.growing_arena_init(a)"))
 	testing.expect(t, strings.contains(out_vmem, "vmem.growing_arena_destroy(a)"))
@@ -1202,12 +1203,12 @@ check_target :: proc() -> bool {
 
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expect(t, strings.contains(out, `import "base:target"`))
+	testing.expect(t, strings.contains(out, `#import "base:target"`))
 	testing.expect(t, strings.contains(out, "BLOCKING_CHECK :: bool(#config(TOOLKIT_BLOCKING_CHECK, #config(DEBUG, false)))"))
 	testing.expect(t, strings.contains(out, "DEVTOOLS :: #config(TOOLKIT_DEVTOOLS, #config(DEBUG, false) || #config(TEST, false))"))
-	testing.expect(t, strings.contains(out, "when target.OS == .Windows {\n\tSEP :: \";\"\n} else {\n\tSEP :: \":\"\n}"))
+	testing.expect(t, strings.contains(out, "#if target.OS == .Windows {\n\tSEP :: \";\"\n} else {\n\tSEP :: \":\"\n}"))
 	testing.expect(t, strings.contains(out, "IS_LE :: target.ENDIAN == .Little"))
-	testing.expect(t, strings.contains(out, "when target.OS == .Linux && target.ARCH == .amd64"))
+	testing.expect(t, strings.contains(out, "#if target.OS == .Linux && target.ARCH == .amd64"))
 	testing.expect(t, strings.contains(out, "return IS_LE && !#config(DEBUG, false)"))
 
 	// Collision-safe auto-import when a local/parameter is named `target`.
@@ -1222,7 +1223,7 @@ draw :: proc(target: int) -> bool {
 	defer stats_destroy(&stats_col)
 
 	testing.expect(t, ok_col)
-	testing.expect(t, strings.contains(out_col, `import fm_target "base:target"`))
+	testing.expect(t, strings.contains(out_col, `fm_target :: #import "base:target"`))
 	testing.expect(t, strings.contains(out_col, "return target > 0 && fm_target.OS == .Linux"))
 
 	// Reuse existing explicit `base:target` import without duplicating.
@@ -1382,17 +1383,17 @@ import "core:math/linalg"
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
 	testing.expect_value(t, len(stats.unmapped_imports), 0)
-	testing.expect(t, strings.contains(out, `import "formula:posix"`))
-	testing.expect(t, strings.contains(out, `import libc "formula:posix"`))
-	testing.expect(t, strings.contains(out, `import queue "formula:collections"`))
-	testing.expect(t, strings.contains(out, `import sha2 "formula:crypto"`))
-	testing.expect(t, strings.contains(out, `import hash "formula:crypto"`))
-	testing.expect(t, strings.contains(out, `import ed25519 "formula:crypto"`))
-	testing.expect(t, strings.contains(out, `import png "formula:image"`))
-	testing.expect(t, strings.contains(out, `import core_png "formula:image"`))
-	testing.expect(t, strings.contains(out, `import bmp "formula:image"`))
-	testing.expect(t, strings.contains(out, `import jpeg "formula:image"`))
-	testing.expect(t, strings.contains(out, `import linalg "formula:math"`))
+	testing.expect(t, strings.contains(out, `#import "formula:posix"`))
+	testing.expect(t, strings.contains(out, `libc :: #import "formula:posix"`))
+	testing.expect(t, strings.contains(out, `queue :: #import "formula:collections"`))
+	testing.expect(t, strings.contains(out, `sha2 :: #import "formula:crypto"`))
+	testing.expect(t, strings.contains(out, `hash :: #import "formula:crypto"`))
+	testing.expect(t, strings.contains(out, `ed25519 :: #import "formula:crypto"`))
+	testing.expect(t, strings.contains(out, `png :: #import "formula:image"`))
+	testing.expect(t, strings.contains(out, `core_png :: #import "formula:image"`))
+	testing.expect(t, strings.contains(out, `bmp :: #import "formula:image"`))
+	testing.expect(t, strings.contains(out, `jpeg :: #import "formula:image"`))
+	testing.expect(t, strings.contains(out, `linalg :: #import "formula:math"`))
 }
 
 @(test)
@@ -1766,9 +1767,9 @@ quick_ops :: proc(p: string, ptr: rawptr, level: runtime.Logger_Level) -> cstrin
 	testing.expect_value(t, stats.parse_errors, 0)
 
 	// Collision-safe auto-imports
-	testing.expectf(t, strings.contains(out, `import "formula:math"`), "got:\n%s", out)
-	testing.expect(t, strings.contains(out, `import "formula:os"`))
-	testing.expect(t, strings.contains(out, `import "formula:log"`))
+	testing.expectf(t, strings.contains(out, `#import "formula:math"`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, `#import "formula:os"`))
+	testing.expect(t, strings.contains(out, `#import "formula:log"`))
 
 	// f16 -> math.Float16 without touching enum member f16 / .f16
 	testing.expect(t, strings.contains(out, "Elem :: enum u8 { f16, f32 }"))
@@ -1815,9 +1816,9 @@ collide :: proc(math: int, os: int, log: int, p: string, lvl: runtime.Logger_Lev
 
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expectf(t, strings.contains(out, `import fm_math "formula:math"`), "got:\n%s", out)
-	testing.expect(t, strings.contains(out, `import fm_os "formula:os"`))
-	testing.expect(t, strings.contains(out, `import fm_log "formula:log"`))
+	testing.expectf(t, strings.contains(out, `fm_math :: #import "formula:math"`), "got:\n%s", out)
+	testing.expect(t, strings.contains(out, `fm_os :: #import "formula:os"`))
+	testing.expect(t, strings.contains(out, `fm_log :: #import "formula:log"`))
 	testing.expect(t, strings.contains(out, "lvl: fm_log.Level) -> [4]fm_math.Float16"))
 	testing.expect(t, strings.contains(out, "abs, _ := fm_os.path_abs(context.allocator, p)"))
 }
@@ -1905,7 +1906,7 @@ misc :: proc(a: ^[dynamic]int, b: ^strings.Builder, now: time.Time) -> i64 {
 
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expectf(t, strings.contains(out, `import "formula:collections"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "formula:collections"`), "got:\n%s", out)
 	testing.expect(t, strings.contains(out, "collections.array_alloc_clear(a)"))
 	testing.expect_value(t, strings.count(out, "collections.array_alloc_clear(a)"), 2)
 	testing.expect(t, strings.contains(out, "strings.allocator_builder_append_uint(b, u64(42))"))
@@ -2019,7 +2020,7 @@ use_arena :: proc(os: int, heap: mem.Allocator) {
 	testing.expect_value(t, stats.parse_errors, 0)
 
 	// Collision-safe auto-import of formula:os because param is named `os`.
-	testing.expectf(t, strings.contains(out, `import fm_os "formula:os"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fm_os :: #import "formula:os"`), "got:\n%s", out)
 	testing.expect(t, strings.contains(out, "arena: fm_os.Growing_Arena"))
 	testing.expect(t, strings.contains(out, "fm_os.growing_arena_init(&arena, 4096)"))
 	testing.expect(t, strings.contains(out, "defer fm_os.growing_arena_destroy(&arena)"))
@@ -2029,9 +2030,9 @@ use_arena :: proc(os: int, heap: mem.Allocator) {
 	testing.expect(t, strings.contains(out, "fm_os.growing_arena_init(&small)"))
 
 	// Top-level const ternary when expansion with comment preservation.
-	testing.expect(t, strings.contains(out, "when SYSTEM_RASTERIZER {\n\t@(private = \"file\") FONT_BACKEND_DEFAULT :: \"dwrite\"\n} else {\n\t@(private = \"file\") FONT_BACKEND_DEFAULT :: \"native\"\n}"))
-	testing.expect(t, strings.contains(out, "when SYSTEM_RASTERIZER {\n\tDEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, \"atlas\")\n} else {\n\tDEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, \"slug\")\n} // preserve comment"))
-	testing.expect(t, strings.contains(out, "when target.ARCH == .amd64 {\n\t@(private) ARCH_STR :: \"x86_64\"\n} else when target.ARCH == .arm64 {\n\t@(private) ARCH_STR :: \"aarch64\"\n} else {\n\t@(private) ARCH_STR :: \"\"\n}"))
+	testing.expect(t, strings.contains(out, "#if SYSTEM_RASTERIZER {\n\t@(private = \"file\") FONT_BACKEND_DEFAULT :: \"dwrite\"\n} else {\n\t@(private = \"file\") FONT_BACKEND_DEFAULT :: \"native\"\n}"))
+	testing.expect(t, strings.contains(out, "#if SYSTEM_RASTERIZER {\n\tDEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, \"atlas\")\n} else {\n\tDEFAULT_TEXT_RENDERER :: #config(FONT_TEXT_RENDERER, \"slug\")\n} // preserve comment"))
+	testing.expect(t, strings.contains(out, "#if target.ARCH == .amd64 {\n\t@(private) ARCH_STR :: \"x86_64\"\n} else #if target.ARCH == .arm64 {\n\t@(private) ARCH_STR :: \"aarch64\"\n} else {\n\t@(private) ARCH_STR :: \"\"\n}"))
 }
 
 @(test)
@@ -2255,13 +2256,13 @@ run_ops :: proc(dir: string, alloc: runtime.Allocator, opts: runtime.Logger_Opti
 	testing.expect_value(t, stats.parse_errors, 0)
 
 	// Collision-safe auto-import of formula:log because package is named `log`.
-	testing.expectf(t, strings.contains(out, `import fm_log "formula:log"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fm_log :: #import "formula:log"`), "got:\n%s", out)
 	testing.expect(t, strings.contains(out, "opts: fm_log.Options"))
 
 	// Integer ternary when constant stays Pass-1 constant; string ternary when still expands.
-	testing.expect(t, strings.contains(out, "@(private) VPP_RESERVED :: 16 when size_of(rawptr) == 8 else 19"))
+	testing.expect(t, strings.contains(out, "@(private) VPP_RESERVED :: 16 #if size_of(rawptr) == 8 else 19"))
 	testing.expect(t, strings.contains(out, "va_reserved: [VPP_RESERVED]u32,"))
-	testing.expect(t, strings.contains(out, "when size_of(rawptr) == 8 {\n\t@(private) STR_CONST :: \"a\"\n} else {\n\t@(private) STR_CONST :: \"b\"\n}"))
+	testing.expect(t, strings.contains(out, "#if size_of(rawptr) == 8 {\n\t@(private) STR_CONST :: \"a\"\n} else {\n\t@(private) STR_CONST :: \"b\"\n}"))
 
 	// os.exists and os.read_all_directory_by_path.
 	testing.expect(t, strings.contains(out, "if !os.path_exists(dir)"))
@@ -2271,7 +2272,7 @@ run_ops :: proc(dir: string, alloc: runtime.Allocator, opts: runtime.Logger_Opti
 	testing.expect(t, strings.contains(out, "e4, _ := os.read_directory_entries_err(alloc, dir)"))
 
 	// queue.* lowering.
-	testing.expect(t, strings.contains(out, `import queue "formula:collections"`))
+	testing.expect(t, strings.contains(out, `queue :: #import "formula:collections"`))
 	testing.expect(t, strings.contains(out, "queue.queue_init(&q1, context.allocator)"))
 	testing.expect(t, strings.contains(out, "queue.queue_init(&q1, context.allocator, 32)"))
 	testing.expect(t, strings.contains(out, "queue.queue_init(&q1, alloc)"))
@@ -2320,8 +2321,8 @@ work :: proc(s: ^State, a, b: int) -> int {
 	testing.expect_value(t, len(stats.unmapped_imports), 0)
 
 	testing.expect(t, !strings.contains(out, `base:builtin`))
-	testing.expect(t, strings.contains(out, `import sha1 "formula:crypto"`))
-	testing.expect(t, strings.contains(out, `import md5 "formula:crypto"`))
+	testing.expect(t, strings.contains(out, `sha1 :: #import "formula:crypto"`))
+	testing.expect(t, strings.contains(out, `md5 :: #import "formula:crypto"`))
 	testing.expect(t, !strings.contains(out, `core:odin/tokenizer`))
 	testing.expect(t, !strings.contains(out, `formula:lexer`))
 	testing.expect(t, strings.contains(out, `_ = collections.array_alloc_resize(&s.body, a)`))
@@ -2641,7 +2642,7 @@ check_target :: proc(target: runtime.Odin_OS_Type, p: string, cs: cstring, data:
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
 	// Parameter is named `target`, so base:target must auto-import as `fm_target`.
-	testing.expectf(t, strings.contains(out, `import fm_target "base:target"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fm_target :: #import "base:target"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "Systems :: bit_set[fm_target.Os]"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "target: fm_target.Os"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `t := strings.trim_cutset(p, "/")`), "got:\n%s", out)
@@ -2757,12 +2758,12 @@ Accel_Inst :: struct {
 	testing.expectf(t, !strings.contains(out, "core:sys/android"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "_ :: xlib"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "_ :: android"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `import win32 "formula:windows"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `win32 :: #import "formula:windows"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_ :: win32"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `import "base:target"`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "when target.OS == .Windows"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "when false {\n\tXlibDisplay :: xlib.Display"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "when false {\n\tANativeWindow :: android.ANativeWindow"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "base:target"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "#if target.OS == .Windows"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "#if false {\n\tXlibDisplay :: xlib.Display"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "#if false {\n\tANativeWindow :: android.ANativeWindow"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "IS_NOT_ANDROID :: true"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "IS_DEFAULT     :: true"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_pad_1: u32 /* bit_field"), "got:\n%s", out)
@@ -2797,9 +2798,9 @@ load_and_hash :: proc(name: string, row: []u8, a, b: simd.u8x16) -> (u64, simd.u
 	testing.expect_value(t, stats.rule_counts["simd_swizzle_to_intrinsics"], 1)
 	testing.expect_value(t, stats.rule_counts["auto_import_intrinsics"], 1)
 
-	testing.expectf(t, strings.contains(out, `import "formula:dynlib"`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `import xxhash "formula:hash"`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `import "base:intrinsics"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "formula:dynlib"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `xxhash :: #import "formula:hash"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "base:intrinsics"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "h := xxhash.XXH3_64_default(row)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "s := intrinsics.simd_shuffle(a, b, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "w := intrinsics.simd_shuffle(a, a, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15)"), "got:\n%s", out)
@@ -2851,7 +2852,7 @@ report :: proc(what: string, m: Mode, parts: []string, allocator := context.allo
 	testing.expect_value(t, stats.rule_counts["strings_join"], 3)
 	testing.expect_value(t, stats.rule_counts["strings_join_two_value"], 1)
 
-	testing.expectf(t, strings.contains(out, `import "formula:os"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "formula:os"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "perf: skipped (%s), mode=%v\n", fmt.value(what), fmt.value((proc "contextless" (_v: Mode) -> string { #partial switch _v { case .Fast: return "Fast"; case .Slow: return "Slow"; }; return "" })(m))))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "err: %s\n", fmt.value(what)))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_ = os.write_standard_output("done\n")`), "got:\n%s", out)
@@ -3409,7 +3410,7 @@ use_sys :: proc(fd: posix.FD, prev: posix.sigaction_t, sig: posix.Signal, path: 
 	testing.expectf(t, strings.contains(out, "if os.remove(path) == .None { _ = os.rename_err(path, to) }"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_ = os.remove_tree(path)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "threads.sleep_milliseconds(i64(5 * time.Millisecond) / 1_000_000)"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `import datetime "formula:temporal"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `datetime :: #import "formula:temporal"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if !derr { return 0 }"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 }
@@ -3570,7 +3571,7 @@ setup :: proc(s: ^Session, data: []u8, path: string, f: ^os.File) -> (runtime.Lo
 	testing.expectf(t, strings.contains(out, "defer os.growing_arena_destroy(&s.temp)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "s.ctx.temp_allocator = os.growing_arena_allocator(&s.temp)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "ta := os.growing_arena_allocator(&s.temp)"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "when !true {"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "#if !true {"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if level < .Silent { return \"ERROR\" }"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if perr != .None || img == nil || 4 != 4 || 8 != 8"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "berr: core_image.Image_Error"), "got:\n%s", out)
@@ -3872,7 +3873,7 @@ mem_ops :: proc(dst, src: [^]u8, a, b: []u8, n: int) -> bool {
 
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expectf(t, strings.contains(out, `import "formula:memory"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "formula:memory"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `fmt.printf_builder(b, "Compiler: %s %s\n", fmt.value("formula"), fmt.value("formula-0.5"))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `return ([^]u32)(raw_data(pixels))[:w * h]`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `return ([^]u8)(ptr)[:n]`), "got:\n%s", out)
@@ -3922,7 +3923,7 @@ check_it :: proc(t: ^testing.T, what: string, n: int, pos: [2]int, loc := #calle
 
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expectf(t, strings.contains(out, `import fmt "formula:format"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt :: #import "formula:format"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `xc.open_font(1, len(CURSOR_FONT_NAME), cstring(raw_data(CURSOR_FONT_NAME)))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `time.weekday(time.plain_date_from_epoch_days(time.floor_divide_i64(time.time_to_unix_nano(ts), time.NANOSECONDS_PER_DAY)))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `testing.expectf(t, n == 0, "%s: %d at %v", fmt.value(what), fmt.value(n), fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(pos[0]), fmt.value(pos[1]))), loc = loc)`), "got:\n%s", out)
@@ -4007,7 +4008,7 @@ mixed :: proc(op: Opcode) -> (string, int) {
 		testing.expect(t, all_ok)
 		testing.expect_value(t, stats.parse_errors, 0)
 		testing.expect_value(t, len(stats.unmapped_imports), 0)
-		testing.expectf(t, strings.contains(out, `import "formula:reflect"`), "expected formula:reflect mapped:\n%s", out)
+		testing.expectf(t, strings.contains(out, `#import "formula:reflect"`), "expected formula:reflect mapped:\n%s", out)
 		testing.expectf(t, strings.contains(out, `reflect.struct_field_count(Foo)`), "got:\n%s", out)
 	}
 }
@@ -4113,7 +4114,7 @@ work :: proc(p: ^Pending, ptr_names: ^[Color_Model]string, dir, from, to: string
 
 	testing.expectf(t, strings.contains(out, "Mode_Bits :: u32"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "My_Bits :: u16"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `import "formula:memory"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "formula:memory"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "mode: memory.Allocator_Mode,"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "-> ([]byte, memory.Allocator_Error)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "transmute(memory.Allocator_Proc)_p"), "got:\n%s", out)
@@ -4267,7 +4268,7 @@ serve_once :: proc(raw_path: string) -> (int, bool) {
 	testing.expect_value(t, stats.rule_counts["net_send_tcp"], 1)
 	testing.expect_value(t, stats.rule_counts["net_percent_decode"], 1)
 
-	testing.expectf(t, strings.contains(out, `import "formula:socket"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "formula:socket"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "listener: socket.Socket_Handle,"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "json.parse_value(_alloc, _data)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `"webSocketDebuggerUrl"`), "got:\n%s", out)
@@ -5261,7 +5262,7 @@ log_fmt :: proc(format: string, args: ..any) -> string {
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
 	testing.expect_value(t, len(stats.unmapped_imports), 0)
-	testing.expectf(t, strings.contains(out, `import "formula:reflect"`), "expected auto-import formula:reflect:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "formula:reflect"`), "expected auto-import formula:reflect:\n%s", out)
 	testing.expectf(t, strings.contains(out, `inspect_any :: proc(v: reflect.Any) -> string`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `ti := reflect.type_info_of(v.id)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `reflect.type_info_base(ti).variant.(reflect.Type_Info_Pointer)`), "got:\n%s", out)
@@ -5431,8 +5432,8 @@ view :: proc(s: ^State) {
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
 	testing.expect_value(t, stats.rule_counts["any_param_wrap"], 4)
-	testing.expectf(t, strings.contains(out, `import "formula:reflect"`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `import "formula:memory"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "formula:reflect"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `#import "formula:memory"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `watch(label, value)`), "existing any must not double-wrap:\n%s", out)
 	testing.expectf(t, strings.contains(out, `watch("build", reflect.Any{data = &(s.build_index), id = typeid_of(u64)})`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `watch("boxes", ((proc(_v: int) -> reflect.Any { _p := memory.allocator_new(context.allocator, int); _p^ = _v; return reflect.Any{data = _p, id = typeid_of(int)} })(boxes_built(s))))`), "got:\n%s", out)
