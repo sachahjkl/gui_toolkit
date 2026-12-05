@@ -1217,7 +1217,7 @@ REF_CSS :: `/* Made by trame site_ref. Layers over style.css and docs/docs.css. 
 .ref-badge-guide { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
 .ref-import {
   margin: 0 0 18px; padding: 10px 14px; border-radius: 8px; background: var(--surface);
-  border: 1px solid var(--line); border-left: 3px solid var(--accent); font: 13.5px/1.5 var(--mono);
+  border: 1px solid var(--line); font: 13.5px/1.5 var(--mono);
   overflow-x: auto;
 }
 .ref-import code { background: none; padding: 0; color: var(--text); font-size: 1em; }
@@ -1255,7 +1255,7 @@ REF_CSS :: `/* Made by trame site_ref. Layers over style.css and docs/docs.css. 
 .decl-src:hover { color: var(--accent) !important; text-decoration: underline; }
 .decl-sig, .ref-code {
   margin: 6px 0 10px !important; padding: 10px 14px !important; border-radius: 8px;
-  background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  background: var(--surface); border: 1px solid var(--line);
   font: 13.5px/1.55 var(--mono) !important; overflow-x: auto; white-space: pre !important;
 }
 .decl-sig code, .ref-code code { background: none; padding: 0; color: var(--text); font-size: 1em; }
@@ -1271,6 +1271,13 @@ REF_CSS :: `/* Made by trame site_ref. Layers over style.css and docs/docs.css. 
 .overload-doc p { margin: 4px 0 0 !important; font-size: 0.92rem !important; color: var(--muted) !important; }
 
 .num { text-align: right !important; font-family: var(--mono); font-size: 0.86em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.ref-page .table-box td:not(:last-child) { white-space: nowrap; }
+.ref-page .table-box td:last-child:not(:empty) { min-width: 22ch; }
+@media (max-width: 800px) {
+  .ref-page .table-box td:not(:last-child) { min-width: 0; max-width: none; white-space: nowrap; }
+  .ref-page .table-box td:last-child:not(:empty) { min-width: 22ch; max-width: 34ch; white-space: normal; }
+}
 
 .ref-toc { max-height: calc(100vh - 80px); overflow-y: auto; }
 .ref-toc-group a { font: 700 11.5px/1.3 var(--mono); text-transform: uppercase; letter-spacing: 0.05em; color: var(--soft) !important; padding-top: 8px !important; }

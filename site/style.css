@@ -204,7 +204,6 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   background: var(--bg1);
   border: 1px solid var(--rule);
-  border-left: 3px solid var(--accent);
   border-radius: 8px;
   overflow: hidden;
   margin: 0 0 44px;

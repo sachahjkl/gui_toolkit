@@ -193,5 +193,7 @@ addresses_move_between_relative_and_root :: proc(t: ^testing.T) {
 a_docs_table_keeps_its_columns_on_a_phone :: proc(t: ^testing.T) {
 	css := docs_css({})
 	defer memory.allocator_free_string(context.allocator, css)
-	testing.expect(t, strings.contains(css, "@media (max-width: 800px) { .doc-article .table-box th, .doc-article .table-box td { width: min(26ch, 70vw); } }"))
+	testing.expect(t, strings.contains(css, ".doc-article .table-box :not(pre) > code, .doc-article .table-box code { white-space: nowrap; overflow-wrap: normal; word-break: normal; }"))
+	testing.expect(t, strings.contains(css, ".doc-article .table-box table { width: max-content; min-width: 100%; }"))
+	testing.expect(t, !strings.contains(css, "border-left: 3px solid var(--accent)"))
 }
