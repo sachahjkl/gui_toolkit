@@ -4010,3 +4010,278 @@ mixed :: proc(op: Opcode) -> (string, int) {
 		testing.expectf(t, strings.contains(out, `reflect.struct_field_count(Foo)`), "got:\n%s", out)
 	}
 }
+
+@(test)
+test_wave17_fsx_mem_alloc_os_slice_allocator :: proc(t: ^testing.T) {
+	src := `package wave17_core
+
+import "base:intrinsics"
+import "base:runtime"
+import "core:fmt"
+import "core:os"
+import "core:slice"
+import "core:sys/posix"
+
+Mode_Bits :: intrinsics.type_bit_set_underlying_type(posix.mode_t)
+My_Flag :: enum { A, B }
+My_Flags :: bit_set[My_Flag; u16]
+My_Bits :: intrinsics.type_bit_set_underlying_type(My_Flags)
+
+Color_Model :: enum { Rgb, Hsl }
+COLOR_NAMES := [Color_Model]string{.Rgb = "RGB", .Hsl = "HSL"}
+
+Pending :: struct {
+	output: ^os.File,
+	path:   string,
+}
+
+RT :: struct {
+	allocator:  runtime.Allocator,
+	heap_bytes: i64,
+}
+
+rt_alloc_proc :: proc(
+	allocator_data: rawptr,
+	mode: runtime.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	location := #caller_location,
+) -> ([]byte, runtime.Allocator_Error) {
+	rt := cast(^RT)allocator_data
+	res, err := rt.allocator.procedure(rt.allocator.data, mode, size, alignment, old_memory, old_size, location)
+	if err == nil {
+		#partial switch mode {
+		case .Alloc, .Alloc_Non_Zeroed:
+			rt.heap_bytes += i64(size)
+		case .Free:
+			rt.heap_bytes -= i64(old_size)
+		}
+	}
+	return res, err
+}
+
+work :: proc(p: ^Pending, ptr_names: ^[Color_Model]string, dir, from, to: string, a: runtime.Allocator) -> string {
+	block, merr := runtime.mem_alloc(64, 16, a)
+	if merr != nil { return "oom" }
+	_ = block
+	block2, merr2 := runtime.mem_alloc(32)
+	if merr2 != nil { return "oom2" }
+	_ = block2
+	nz, nz_err := runtime.mem_alloc_non_zeroed(128, 8, a)
+	if nz_err != nil { return "nz" }
+	_ = nz
+
+	if derr := os.make_directory_all(dir); derr != nil && derr != .Exist {
+		return fmt.tprintf("mkdir %s: %v", dir, derr)
+	}
+	_ = os.make_directory_all(dir, os.Permissions_Default_Dir)
+
+	if cerr := os.copy_file(to, from); cerr != nil {
+		return fmt.tprintf("copy %s: %v", from, cerr)
+	}
+
+	out_handle, _ := os.read_entire_file(p.output, a)
+	out_path, _ := os.read_entire_file(p.path, a)
+	_ = out_handle
+	_ = out_path
+
+	s1 := slice.enumerated_array(&COLOR_NAMES)
+	s2 := slice.enumerated_array(ptr_names)
+	_ = s1
+	_ = s2
+	return ""
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["intrinsics_type_bit_set_underlying_type"], 2)
+	testing.expect_value(t, stats.rule_counts["runtime_mem_alloc"], 2)
+	testing.expect_value(t, stats.rule_counts["runtime_mem_alloc_non_zeroed"], 1)
+	testing.expect_value(t, stats.rule_counts["os_make_directory_all_err"], 2)
+	testing.expect_value(t, stats.rule_counts["slice_enumerated_array"], 2)
+	testing.expect_value(t, stats.rule_counts["runtime_allocator_mode_to_memory"], 1)
+	testing.expect_value(t, stats.rule_counts["runtime_allocator_error_to_memory"], 1)
+	testing.expect_value(t, stats.rule_counts["allocator_procedure_call"], 1)
+	testing.expect_value(t, stats.rule_counts["os_read_entire_file_handle"], 1)
+	testing.expect_value(t, stats.rule_counts["os_read_entire_file"], 1)
+
+	testing.expectf(t, strings.contains(out, "Mode_Bits :: u32"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "My_Bits :: u16"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `import "formula:memory"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "mode: memory.Allocator_Mode,"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "-> ([]byte, memory.Allocator_Error)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "transmute(memory.Allocator_Proc)_p"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if err == .None {"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "case .Allocate, .Allocate_Non_Zeroed:"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "block, merr := memory.allocator_allocate_bytes_err(a, 64, 16)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if merr != .None { return \"oom\" }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "block2, merr2 := memory.allocator_allocate_bytes_err(context.allocator, 32, 8)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "nz, nz_err := memory.allocator_allocate_bytes_non_zeroed(a, 128, 8)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if !nz_err { return \"nz\" }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if derr := os.make_directory_all_err(dir); derr != .None && derr != .Exist"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "fmt.value(int(derr))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_ = os.make_directory_all_err(dir)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if cerr := os.copy_file(to, from); cerr != .None"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "fmt.value(int(cerr))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "(proc(allocator: Allocator, f: ^os.File) -> ([]u8, os.Error)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "(proc(allocator: Allocator, path: string) -> ([]u8, os.Error)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "s1 := (COLOR_NAMES)[:]"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "s2 := (ptr_names)^[:]"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave17_bit_set_fmt_cross_package :: proc(t: ^testing.T) {
+	tmp_root := "/tmp/odin2fm_test_w17_bitset"
+	ui_dir := "/tmp/odin2fm_test_w17_bitset/ui"
+	sess_dir := "/tmp/odin2fm_test_w17_bitset/session"
+	out_dir := "/tmp/odin2fm_test_w17_bitset_out"
+	_ = os.remove_all(tmp_root)
+	_ = os.remove_all(out_dir)
+	defer {
+		_ = os.remove_all(tmp_root)
+		_ = os.remove_all(out_dir)
+	}
+	testing.expect(t, os.make_directory_all(ui_dir) == nil)
+	testing.expect(t, os.make_directory_all(sess_dir) == nil)
+
+	ui_src := `package ui
+
+Box_Flag :: enum { Clickable, Focusable }
+Box_Flags :: bit_set[Box_Flag; u64]
+
+Box :: struct {
+	name:  string,
+	flags: Box_Flags,
+}
+`
+	sess_src := `package session
+
+import "core:fmt"
+import "core:strings"
+import ui "../ui"
+
+write_box :: proc(sb: ^strings.Builder, b: ^ui.Box) {
+	fmt.sbprintf(sb, "%q %v\n", b.name, b.flags)
+}
+`
+	testing.expect(t, os.write_entire_file("/tmp/odin2fm_test_w17_bitset/ui/types.odin", transmute([]u8)ui_src) == nil)
+	testing.expect(t, os.write_entire_file("/tmp/odin2fm_test_w17_bitset/session/input.odin", transmute([]u8)sess_src) == nil)
+
+	imap, _ := import_map_build("")
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	ok := convert_path(tmp_root, out_dir, &opts, &stats)
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["fmt_value_bit_set"], 1)
+
+	raw_out, read_err := os.read_entire_file("/tmp/odin2fm_test_w17_bitset_out/session/input.fm", context.allocator)
+	testing.expect(t, read_err == nil)
+	defer delete(raw_out)
+	out := string(raw_out)
+	testing.expectf(t, strings.contains(out, "fmt.value(u64(b.flags))"), "got:\n%s", out)
+}
+
+@(test)
+test_wave17_json_marshal_unmarshal_and_net_tcp :: proc(t: ^testing.T) {
+	src := `package wave17_net_json
+
+import "core:encoding/json"
+import "core:net"
+import "core:time"
+
+Server :: struct {
+	listener: net.TCP_Socket,
+	port:     int,
+}
+
+targets :: proc(body: string, n: f64, label: string) -> (string, string, bool) {
+	Listed :: struct {
+		webSocketDebuggerUrl, devtoolsFrontendUrl: string,
+	}
+	listed: []Listed
+	if json.unmarshal(transmute([]byte)body, &listed, allocator = context.temp_allocator) != nil { return "", "", false }
+	num_data, nerr := json.marshal(n, allocator = context.temp_allocator)
+	num_str := nerr == nil ? string(num_data) : "null"
+	str_data, _ := json.marshal(label, {}, context.temp_allocator)
+	return num_str, string(str_data), len(listed) > 0
+}
+
+serve_once :: proc(raw_path: string) -> (int, bool) {
+	dec, dec_ok := net.percent_decode(raw_path, context.temp_allocator)
+	if !dec_ok { return 0, false }
+	_ = dec
+
+	listener, err := net.listen_tcp({address = net.IP4_Loopback, port = 0})
+	if err != nil { return 0, false }
+	defer net.close(listener)
+
+	at, bound := net.bound_endpoint(listener)
+	if bound != nil { return 0, false }
+
+	if wake, derr := net.dial_tcp_from_endpoint(net.Endpoint{address = net.IP4_Loopback, port = at.port}); derr == nil {
+		net.close(wake)
+	}
+
+	client, _, aerr := net.accept_tcp(listener)
+	if aerr != nil { return 0, false }
+	defer net.close(client)
+	_ = net.set_option(client, .Receive_Timeout, 5 * time.Second)
+	buf: [64]byte
+	n, rerr := net.recv_tcp(client, buf[:])
+	if rerr != nil || n == 0 { return 0, false }
+	if _, serr := net.send_tcp(client, buf[:n]); serr != nil { return 0, false }
+	return at.port, true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["json_unmarshal_slice_struct"], 1)
+	testing.expect_value(t, stats.rule_counts["json_marshal_float"], 1)
+	testing.expect_value(t, stats.rule_counts["json_marshal_string"], 1)
+	testing.expect_value(t, stats.rule_counts["net_tcp_socket_to_socket_handle"], 1)
+	testing.expect_value(t, stats.rule_counts["net_endpoint_type"], 1)
+	testing.expect_value(t, stats.rule_counts["net_ip_const"], 2)
+	testing.expect_value(t, stats.rule_counts["net_listen_tcp"], 1)
+	testing.expect_value(t, stats.rule_counts["net_bound_endpoint"], 1)
+	testing.expect_value(t, stats.rule_counts["net_dial_tcp"], 1)
+	testing.expect_value(t, stats.rule_counts["net_accept_tcp"], 1)
+	testing.expect_value(t, stats.rule_counts["net_close"], 3)
+	testing.expect_value(t, stats.rule_counts["net_set_option_timeout"], 1)
+	testing.expect_value(t, stats.rule_counts["net_recv_tcp"], 1)
+	testing.expect_value(t, stats.rule_counts["net_send_tcp"], 1)
+	testing.expect_value(t, stats.rule_counts["net_percent_decode"], 1)
+
+	testing.expectf(t, strings.contains(out, `import "formula:socket"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "listener: socket.Socket_Handle,"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "json.parse_value(_alloc, _data)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `"webSocketDebuggerUrl"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `"devtoolsFrontendUrl"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, ").kind != .None { return"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "nerr.kind == .None ? string(num_data)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if err != .None { return 0, false }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if bound != .None { return 0, false }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "derr == .None"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if aerr != .None { return 0, false }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if rerr != .None || n == 0"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "serr != .None"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "socket.tcp_set_timeout_ms(socket.Tcp_Stream{handle = client}, i32(i64(5 * time.Second) / 1_000_000))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "socket.tcp_read(socket.Tcp_Stream{handle = client}, buf[:])"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "socket.tcp_write(socket.Tcp_Stream{handle = client}, buf[:n])"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "net.percent_decode(_buf, _s)"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}

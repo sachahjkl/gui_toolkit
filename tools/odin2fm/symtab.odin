@@ -19,6 +19,7 @@ BUILTIN_IMAGE_BMP_PKG  :: "formula:image/bmp"
 BUILTIN_IMAGE_JPEG_PKG :: "formula:image/jpeg"
 BUILTIN_LINUX_PKG      :: "formula:linux"
 BUILTIN_DIFF_PKG       :: "core:diff"
+BUILTIN_NET_PKG        :: "formula:net"
 
 Container_Kind :: enum u8 {
 	Other = 0,
@@ -35,6 +36,7 @@ Container_Kind :: enum u8 {
 	Json_Parse_Error,
 	Enum,
 	Bool_Ok,
+	Bit_Set,
 }
 
 Type_Info :: struct {
@@ -103,6 +105,7 @@ Package_Symtab :: struct {
 Scope_Frame :: struct {
 	vars:             map[string]Type_Info,
 	type_aliases:     map[string]Type_Info,
+	structs:          map[string]Struct_Info,
 	is_proc_boundary: bool,
 }
 
@@ -153,6 +156,11 @@ scope_stack_destroy :: proc(ss: ^Scope_Stack) {
 	for &f in ss.frames {
 		delete(f.vars)
 		delete(f.type_aliases)
+		for _, &si in f.structs {
+			delete(si.fields)
+			delete(si.using_types)
+		}
+		delete(f.structs)
 	}
 	delete(ss.frames)
 }
@@ -169,6 +177,11 @@ scope_pop :: proc(ss: ^Scope_Stack) {
 	last := pop(&ss.frames)
 	delete(last.vars)
 	delete(last.type_aliases)
+	for _, &si in last.structs {
+		delete(si.fields)
+		delete(si.using_types)
+	}
+	delete(last.structs)
 }
 
 scope_set :: proc(ss: ^Scope_Stack, name: string, ti: Type_Info) {
@@ -211,6 +224,55 @@ scope_lookup_type_alias :: proc(ss: ^Scope_Stack, name: string) -> (ti: Type_Inf
 		}
 	}
 	return {}, false
+}
+
+scope_set_struct :: proc(ss: ^Scope_Stack, name: string, si: Struct_Info) {
+	if ss == nil || len(ss.frames) == 0 || len(name) == 0 || name == "_" do return
+	frame := &ss.frames[len(ss.frames) - 1]
+	if frame.structs == nil {
+		frame.structs = make(map[string]Struct_Info, 4)
+	}
+	if prev, has_prev := &frame.structs[name]; has_prev {
+		delete(prev.fields)
+		delete(prev.using_types)
+	}
+	frame.structs[name] = si
+}
+
+scope_lookup_struct :: proc(ss: ^Scope_Stack, name: string) -> (si: ^Struct_Info, ok: bool) {
+	if ss == nil || len(name) == 0 do return nil, false
+	for i := len(ss.frames) - 1; i >= 0; i -= 1 {
+		if found_si, found := &ss.frames[i].structs[name]; found {
+			return found_si, true
+		}
+		if ss.frames[i].is_proc_boundary {
+			break
+		}
+	}
+	return nil, false
+}
+
+symtab_lookup_struct_info :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, struct_name: string, pkg_dir := "") -> (si: ^Struct_Info, ok: bool) {
+	if len(struct_name) == 0 do return nil, false
+	if len(pkg_dir) > 0 {
+		if pkg != nil && pkg.project != nil {
+			if epkg, found := pkg.project.packages_by_dir[pkg_dir]; found && epkg != nil {
+				if esi, sfound := &epkg.structs[struct_name]; sfound {
+					return esi, true
+				}
+			}
+		}
+		return nil, false
+	}
+	if lsi, lok := scope_lookup_struct(ss, struct_name); lok {
+		return lsi, true
+	}
+	if pkg != nil {
+		if psi, pfound := &pkg.structs[struct_name]; pfound {
+			return psi, true
+		}
+	}
+	return nil, false
 }
 
 scope_lookup :: proc(ss: ^Scope_Stack, name: string) -> (ti: Type_Info, ok: bool) {
@@ -364,7 +426,8 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 		   resolved_dir == BUILTIN_DATETIME_PKG || resolved_dir == BUILTIN_RUNTIME_PKG ||
 		   resolved_dir == BUILTIN_IMAGE_PKG || resolved_dir == BUILTIN_IMAGE_PNG_PKG ||
 		   resolved_dir == BUILTIN_IMAGE_BMP_PKG || resolved_dir == BUILTIN_IMAGE_JPEG_PKG ||
-		   resolved_dir == BUILTIN_LINUX_PKG || resolved_dir == BUILTIN_DIFF_PKG {
+		   resolved_dir == BUILTIN_LINUX_PKG || resolved_dir == BUILTIN_DIFF_PKG ||
+		   resolved_dir == BUILTIN_NET_PKG {
 			out.pkg_dir = resolved_dir
 		} else {
 			out.pkg_dir = project_index_own(idx, resolved_dir)
@@ -449,6 +512,9 @@ resolve_file_import_dirs :: proc(
 			continue
 		case "core:diff":
 			out^[alias] = BUILTIN_DIFF_PKG
+			continue
+		case "core:net", "formula:net":
+			out^[alias] = BUILTIN_NET_PKG
 			continue
 		}
 
@@ -796,7 +862,19 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			origin_src = src,
 		}
 
-	case ^ast.Bit_Set_Type, ^ast.Typeid_Type:
+	case ^ast.Bit_Set_Type:
+		under := ""
+		if e.underlying != nil {
+			under = strings.trim_space(expr_src_slice(src, e.underlying))
+		}
+		return Type_Info{
+			kind       = .Bit_Set,
+			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
+			elem_type  = under,
+			origin_src = src,
+		}
+
+	case ^ast.Typeid_Type:
 		return Type_Info{
 			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
 			origin_src = src,
@@ -828,6 +906,10 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			switch e.field.name {
 			case "Allocator":
 				return Type_Info{type_name = "Allocator", raw_type = "Allocator"}
+			case "Allocator_Mode":
+				return Type_Info{kind = .Enum, type_name = "Allocator_Mode", raw_type = raw}
+			case "Allocator_Error":
+				return Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = raw}
 			case "Logger":
 				return Type_Info{type_name = "Logger", raw_type = "Logger"}
 			case "Context":
@@ -878,6 +960,18 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				if target_dir == BUILTIN_OS_PKG {
 					return Type_Info{pkg_dir = BUILTIN_OS_PKG, type_name = "Process", raw_type = raw}
 				}
+			case "File":
+				if target_dir == BUILTIN_OS_PKG {
+					return Type_Info{pkg_dir = BUILTIN_OS_PKG, type_name = "File", raw_type = raw}
+				}
+			case "TCP_Socket":
+				if target_dir == BUILTIN_NET_PKG {
+					return Type_Info{pkg_dir = BUILTIN_NET_PKG, type_name = "TCP_Socket", raw_type = raw}
+				}
+			case "Endpoint":
+				if target_dir == BUILTIN_NET_PKG {
+					return Type_Info{pkg_dir = BUILTIN_NET_PKG, type_name = "Endpoint", raw_type = raw}
+				}
 			case "Odin_OS_Type", "Odin_Arch_Type", "Odin_Endian_Type":
 				return Type_Info{kind = .Enum, raw_type = raw}
 			}
@@ -891,7 +985,7 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				}
 				if target_dir != BUILTIN_JSON_PKG && target_dir != BUILTIN_BUILTIN_PKG &&
 				   target_dir != BUILTIN_OS_PKG && target_dir != BUILTIN_BASE64_PKG &&
-				   target_dir != BUILTIN_DIFF_PKG {
+				   target_dir != BUILTIN_DIFF_PKG && target_dir != BUILTIN_NET_PKG {
 					ti := Type_Info{pkg_dir = target_dir, type_name = e.field.name, raw_type = raw}
 					return symtab_resolve_alias(pkg, ti, ss)
 				}
@@ -1114,12 +1208,17 @@ symtab_infer_expr :: proc(
 				return Type_Info{type_name = "Allocator", raw_type = "Allocator"}
 			}
 		}
-		if e.field != nil && file_imports != nil && pkg != nil && pkg.project != nil {
+		if e.field != nil && file_imports != nil {
 			if pkg_id, is_pkg := e.expr.derived_expr.(^ast.Ident); is_pkg && !scope_has_local(ss, pkg_id.name) {
 				if target_dir, has_dir := file_imports^[pkg_id.name]; has_dir {
-					if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
-						if gti, gok := epkg.globals[e.field.name]; gok {
-							return symtab_resolve_alias(pkg, gti, ss)
+					if target_dir == BUILTIN_OS_PKG && (e.field.name == "stdin" || e.field.name == "stdout" || e.field.name == "stderr") {
+						return Type_Info{is_ptr = true, pkg_dir = BUILTIN_OS_PKG, type_name = "File", raw_type = "^os.File"}
+					}
+					if pkg != nil && pkg.project != nil {
+						if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
+							if gti, gok := epkg.globals[e.field.name]; gok {
+								return symtab_resolve_alias(pkg, gti, ss)
+							}
 						}
 					}
 				}
@@ -1162,7 +1261,7 @@ symtab_infer_expr :: proc(
 				return symtab_elem_type(pkg, base_ti, file_imports)
 			}
 			return {}
-		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object, .Json_Array, .Json_Parse_Error, .Enum, .Bool_Ok:
+		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object, .Json_Array, .Json_Parse_Error, .Enum, .Bool_Ok, .Bit_Set:
 			return {}
 		}
 
@@ -1299,12 +1398,19 @@ symtab_infer_expr :: proc(
 				if target_dir == BUILTIN_OS_PKG {
 					switch se.field.name {
 					case "write_entire_file", "rename", "remove_all",
-					     "make_directory", "make_directory_all", "set_env", "unset_env":
+					     "make_directory", "set_env", "unset_env":
 						return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 					case "close", "sync", "flush", "chmod", "symlink", "link", "truncate",
-					     "process_kill", "process_close", "chdir", "change_directory", "remove":
+					     "process_kill", "process_close", "chdir", "change_directory", "remove",
+					     "make_directory_all", "copy_file":
 						return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 					}
+				}
+				if target_dir == BUILTIN_JSON_PKG && se.field.name == "unmarshal" {
+					return Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = "json.Parse_Error"}
+				}
+				if target_dir == BUILTIN_NET_PKG && se.field.name == "set_option" {
+					return Type_Info{kind = .Enum, type_name = "socket.Socket_Error", raw_type = "socket.Socket_Error"}
 				}
 				if target_dir == BUILTIN_RUNTIME_PKG && se.field.name == "arena_init" {
 					return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
@@ -1454,7 +1560,25 @@ symtab_infer_multi_rhs :: proc(
 						out[1] = Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = "json.Parse_Error"}
 						return out
 					}
-					if target_dir == BUILTIN_OS_PKG && (se.field.name == "read_entire_file" || se.field.name == "read_entire_file_from_path") {
+					if is_json_pkg && se.field.name == "marshal" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
+						out[1] = Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = "json.Parse_Error"}
+						return out
+					}
+					if target_dir == BUILTIN_RUNTIME_PKG && se.field.name == "mem_alloc" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
+						out[1] = Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
+						return out
+					}
+					if target_dir == BUILTIN_RUNTIME_PKG && se.field.name == "mem_alloc_non_zeroed" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
+						out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
+						return out
+					}
+					if target_dir == BUILTIN_OS_PKG && (se.field.name == "read_entire_file" || se.field.name == "read_entire_file_from_path" || se.field.name == "read_entire_file_from_file") {
 						out := make([]Type_Info, 2, allocator)
 						out[0] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
 						out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
@@ -1555,6 +1679,36 @@ symtab_infer_multi_rhs :: proc(
 						out[1] = Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
 						return out
 					}
+					if target_dir == BUILTIN_NET_PKG {
+						switch se.field.name {
+						case "listen_tcp", "dial_tcp_from_endpoint", "dial_tcp":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{pkg_dir = BUILTIN_NET_PKG, type_name = "TCP_Socket", raw_type = "socket.Socket_Handle"}
+							out[1] = Type_Info{kind = .Enum, type_name = "socket.Socket_Error", raw_type = "socket.Socket_Error"}
+							return out
+						case "accept_tcp":
+							out := make([]Type_Info, 3, allocator)
+							out[0] = Type_Info{pkg_dir = BUILTIN_NET_PKG, type_name = "TCP_Socket", raw_type = "socket.Socket_Handle"}
+							out[1] = Type_Info{pkg_dir = BUILTIN_NET_PKG, type_name = "Endpoint", raw_type = "net.Endpoint"}
+							out[2] = Type_Info{kind = .Enum, type_name = "socket.Socket_Error", raw_type = "socket.Socket_Error"}
+							return out
+						case "bound_endpoint":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{pkg_dir = BUILTIN_NET_PKG, type_name = "Endpoint", raw_type = "net.Endpoint"}
+							out[1] = Type_Info{kind = .Enum, type_name = "socket.Socket_Error", raw_type = "socket.Socket_Error"}
+							return out
+						case "recv_tcp", "send_tcp":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{type_name = "int", raw_type = "int"}
+							out[1] = Type_Info{kind = .Enum, type_name = "socket.Socket_Error", raw_type = "socket.Socket_Error"}
+							return out
+						case "percent_decode":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
+							out[1] = Type_Info{type_name = "bool", raw_type = "bool"}
+							return out
+						}
+					}
 					if len(target_dir) > 0 && pkg != nil && pkg.project != nil {
 						if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
 							if rets, rok := epkg.proc_returns[se.field.name]; rok && len(rets) > 0 {
@@ -1566,6 +1720,15 @@ symtab_infer_multi_rhs :: proc(
 							}
 						}
 					}
+				}
+			}
+			if se, is_se := call.expr.derived_expr.(^ast.Selector_Expr); is_se && se.field != nil && se.field.name == "procedure" {
+				recv_ti := symtab_infer_expr(pkg, ss, src, se.expr, file_globals, file_imports)
+				if recv_ti.type_name == "Allocator" {
+					out := make([]Type_Info, 2, allocator)
+					out[0] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
+					out[1] = Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
+					return out
 				}
 			}
 			callee_ti := symtab_infer_expr(pkg, ss, src, call.expr, file_globals, file_imports)
@@ -1622,7 +1785,6 @@ symtab_is_allocator_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: st
 	return false
 }
 
-@(private = "file")
 extract_struct_info :: proc(pkg: ^Package_Symtab, src: string, st: ^ast.Struct_Type, file_imports: ^map[string]string = nil) -> Struct_Info {
 	si := Struct_Info{
 		fields      = make(map[string]Type_Info, 16),
