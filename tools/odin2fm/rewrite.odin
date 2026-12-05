@@ -1533,6 +1533,417 @@ rewrite_single_attribute :: proc(r: ^Rewriter, attr: ^ast.Attribute, depth: int)
 }
 
 @(private = "file")
+Deferred_Attr_Kind :: enum u8 {
+	None,
+	Deferred_None,
+	Deferred_In,
+	Deferred_Out,
+	Deferred_In_Out,
+	Deferred_In_By_Ptr,
+}
+
+@(private = "file")
+Deferred_Proc_Info :: struct {
+	kind:        Deferred_Attr_Kind,
+	callee_expr: ^ast.Expr,
+	proc_lit:    ^ast.Proc_Lit,
+	name_ident:  ^ast.Ident,
+}
+
+@(private = "file")
+deferred_attr_kind_of :: proc(name: string) -> Deferred_Attr_Kind {
+	switch name {
+	case "deferred_none":      return .Deferred_None
+	case "deferred_in":        return .Deferred_In
+	case "deferred_out":       return .Deferred_Out
+	case "deferred_in_out":    return .Deferred_In_Out
+	case "deferred_in_by_ptr": return .Deferred_In_By_Ptr
+	}
+	return .None
+}
+
+@(private = "file")
+extract_deferred_proc_attr :: proc(vd: ^ast.Value_Decl, is_top_level: bool) -> (info: Deferred_Proc_Info, ok: bool) {
+	if !is_top_level || vd == nil || vd.is_mutable || vd.type != nil do return {}, false
+	if len(vd.names) != 1 || len(vd.values) != 1 || len(vd.attributes) == 0 do return {}, false
+	nid, is_id := vd.names[0].derived_expr.(^ast.Ident)
+	if !is_id || nid.name == "_" do return {}, false
+	pl, is_pl := unwrap_parens(vd.values[0]).derived_expr.(^ast.Proc_Lit)
+	if !is_pl || pl.type == nil || pl.body == nil do return {}, false
+
+	for attr in vd.attributes {
+		if attr == nil do continue
+		for elem in attr.elems {
+			if elem == nil do continue
+			fv, is_fv := elem.derived_expr.(^ast.Field_Value)
+			if !is_fv || fv.field == nil || fv.value == nil do continue
+			fid, is_fid := fv.field.derived_expr.(^ast.Ident)
+			if !is_fid do continue
+			dk := deferred_attr_kind_of(fid.name)
+			if dk != .None {
+				return Deferred_Proc_Info{
+					kind        = dk,
+					callee_expr = fv.value,
+					proc_lit    = pl,
+					name_ident  = nid,
+				}, true
+			}
+		}
+	}
+	return {}, false
+}
+
+// Lowers a top-level procedure carrying Odin's `@(deferred_*)` attribute into a Formula `#expand`
+// wrapper (preserving the original name, visibility, parameters, and returns) plus a file-private
+// `__<name>_impl` holding the original body so internal returns/defers remain intact.
+@(private = "file")
+lower_deferred_proc_decl :: proc(r: ^Rewriter, vd: ^ast.Value_Decl, info: Deferred_Proc_Info, depth: int) {
+	visit_expr(r, info.callee_expr, false, false, depth + 2)
+	callee_txt := strings.trim_space(edits_apply_range(r.src, info.callee_expr.pos.offset, info.callee_expr.end.offset, &r.edits, context.temp_allocator))
+
+	Param_Forward :: struct {
+		name:        string,
+		is_variadic: bool,
+	}
+	params := make([dynamic]Param_Forward, 0, 8, context.temp_allocator)
+	synth_param_idx := 0
+	if info.proc_lit.type.params != nil {
+		for field in info.proc_lit.type.params.list {
+			if field == nil do continue
+			is_var := false
+			if field.type != nil {
+				_, is_var = field.type.derived_expr.(^ast.Ellipsis)
+			}
+			has_names := len(field.names) > 0 && (field.type != nil || field.default_value != nil)
+			if has_names {
+				for raw_name_expr in field.names {
+					if raw_name_expr == nil do continue
+					name_expr := raw_name_expr
+					if pt_expr, is_pt := name_expr.derived_expr.(^ast.Poly_Type); is_pt && pt_expr.type != nil {
+						name_expr = pt_expr.type
+					}
+					if id, is_id := name_expr.derived_expr.(^ast.Ident); is_id && id.name == "_" {
+						syn := rewriter_owned(r, fmt.aprintf("__deferred_p%d", synth_param_idx))
+						synth_param_idx += 1
+						// Odin's parser synthesizes an `Ident("_")` at `field.type.pos` for unnamed parameters (`proc(int, ^T)`).
+						// Only replace in place when the source actually has an explicit `_` before the type.
+						is_explicit_blank := id.pos.offset >= 0 && id.end.offset <= len(r.src) && r.src[id.pos.offset:id.end.offset] == "_" && (field.type == nil || id.end.offset <= field.type.pos.offset)
+						if is_explicit_blank {
+							edit_discard_range(&r.edits, id.pos.offset, id.end.offset)
+							edit_replace(&r.edits, id.pos.offset, id.end.offset, syn, depth + 2)
+						} else if field.type != nil {
+							prefix := rewriter_owned(r, fmt.aprintf("%s: ", syn))
+							edit_open(&r.edits, field.type.pos.offset, prefix, depth + 1)
+						}
+						append(&params, Param_Forward{name = syn, is_variadic = is_var})
+					} else {
+						pname := strings.trim_space(edits_apply_range(r.src, name_expr.pos.offset, name_expr.end.offset, &r.edits, context.temp_allocator))
+						append(&params, Param_Forward{name = pname, is_variadic = is_var})
+					}
+				}
+			} else if field.type != nil {
+				syn := rewriter_owned(r, fmt.aprintf("__deferred_p%d", synth_param_idx))
+				synth_param_idx += 1
+				prefix := rewriter_owned(r, fmt.aprintf("%s: ", syn))
+				edit_open(&r.edits, field.type.pos.offset, prefix, depth + 1)
+				append(&params, Param_Forward{name = syn, is_variadic = is_var})
+			} else {
+				for type_expr in field.names {
+					if type_expr == nil do continue
+					_, expr_var := type_expr.derived_expr.(^ast.Ellipsis)
+					syn := rewriter_owned(r, fmt.aprintf("__deferred_p%d", synth_param_idx))
+					synth_param_idx += 1
+					prefix := rewriter_owned(r, fmt.aprintf("%s: ", syn))
+					edit_open(&r.edits, type_expr.pos.offset, prefix, depth + 1)
+					append(&params, Param_Forward{name = syn, is_variadic = expr_var})
+				}
+			}
+		}
+	}
+
+	ret_count := 0
+	all_named_returns := true
+	named_returns := make([dynamic]string, 0, 4, context.temp_allocator)
+	if info.proc_lit.type.results != nil && len(info.proc_lit.type.results.list) > 0 {
+		for field in info.proc_lit.type.results.list {
+			if field == nil do continue
+			has_names := len(field.names) > 0 && (field.type != nil || field.default_value != nil)
+			if has_names {
+				for name_expr in field.names {
+					if name_expr == nil do continue
+					ret_count += 1
+					if id, is_id := name_expr.derived_expr.(^ast.Ident); is_id && id.name == "_" {
+						all_named_returns = false
+					} else {
+						rname := strings.trim_space(edits_apply_range(r.src, name_expr.pos.offset, name_expr.end.offset, &r.edits, context.temp_allocator))
+						if len(rname) == 0 || rname == "_" {
+							all_named_returns = false
+						} else {
+							append(&named_returns, rname)
+						}
+					}
+				}
+			} else {
+				all_named_returns = false
+				ret_count += max(1, len(field.names))
+			}
+		}
+	}
+	if ret_count == 0 {
+		all_named_returns = false
+	}
+
+	ret_vars := make([dynamic]string, 0, ret_count, context.temp_allocator)
+	if ret_count > 0 {
+		if all_named_returns {
+			for rname in named_returns {
+				append(&ret_vars, rname)
+			}
+		} else {
+			for i := 0; i < ret_count; i += 1 {
+				append(&ret_vars, fmt.tprintf("__deferred_r%d", i))
+			}
+		}
+	}
+
+	pt := info.proc_lit.type
+	sig_end := pt.end.offset
+	if pt.tags != {} {
+		if pt.results != nil && pt.results.end.offset > 0 {
+			sig_end = pt.results.end.offset
+		} else if pt.params != nil && pt.params.close.offset > 0 {
+			sig_end = pt.params.close.offset + 1
+		}
+	}
+	if pt.results != nil && pt.results.close.offset > pt.results.open.offset {
+		if pt.results.close.offset + 1 > sig_end {
+			sig_end = pt.results.close.offset + 1
+		}
+	} else if pt.results == nil && pt.params != nil && pt.params.close.offset > pt.params.open.offset {
+		if pt.params.close.offset + 1 > sig_end {
+			sig_end = pt.params.close.offset + 1
+		}
+	}
+	if len(info.proc_lit.where_clauses) > 0 {
+		last_wc := info.proc_lit.where_clauses[len(info.proc_lit.where_clauses) - 1]
+		if last_wc != nil && last_wc.end.offset > sig_end {
+			sig_end = last_wc.end.offset
+		}
+	}
+	sig_txt := strings.trim_space(edits_apply_range(r.src, pt.pos.offset, sig_end, &r.edits, context.temp_allocator))
+
+	orig_name := strings.trim_space(edits_apply_range(r.src, info.name_ident.pos.offset, info.name_ident.end.offset, &r.edits, context.temp_allocator))
+	impl_name := rewriter_owned(r, fmt.aprintf("__%s_impl", orig_name))
+	edit_discard_range(&r.edits, info.name_ident.pos.offset, info.name_ident.end.offset)
+	edit_replace(&r.edits, info.name_ident.pos.offset, info.name_ident.end.offset, impl_name, depth)
+
+	kept_attrs := make([dynamic]string, 0, 4, context.temp_allocator)
+	first_attr: ^ast.Attribute
+	for attr in vd.attributes {
+		if attr == nil do continue
+		if first_attr == nil || attr.pos.offset < first_attr.pos.offset {
+			first_attr = attr
+		}
+		for elem in attr.elems {
+			if elem == nil do continue
+			#partial switch e in elem.derived_expr {
+			case ^ast.Ident:
+				if e.name == "require_results" {
+					inc_rule(r.stats, "attr_strip_require_results_on_expand")
+				} else if is_formula_builtin_attr(e.name) {
+					append(&kept_attrs, e.name)
+					inc_rule(r.stats, fmt.tprintf("attr_keep_%s", e.name))
+				} else {
+					inc_rule(r.stats, "attr_strip_unknown")
+					record_flag(r.stats, r.filename, e.pos, "stripped_attribute", e.name)
+				}
+			case ^ast.Field_Value:
+				key_name := ""
+				if id, ok := e.field.derived_expr.(^ast.Ident); ok {
+					key_name = id.name
+				}
+				if deferred_attr_kind_of(key_name) != .None {
+					// Lowered into an #expand wrapper below.
+				} else if key_name == "private" {
+					if lit, ok := e.value.derived_expr.(^ast.Basic_Lit); ok {
+						val := unquote_string(lit.tok.text)
+						if val == "package" {
+							append(&kept_attrs, "private")
+							inc_rule(r.stats, "attr_private_package_to_private")
+						} else {
+							append(&kept_attrs, r.src[elem.pos.offset:elem.end.offset])
+							inc_rule(r.stats, "attr_keep_private_file")
+						}
+					} else {
+						append(&kept_attrs, r.src[elem.pos.offset:elem.end.offset])
+					}
+				} else if key_name == "default_calling_convention" {
+					if lit, ok := e.value.derived_expr.(^ast.Basic_Lit); ok {
+						val := unquote_string(lit.tok.text)
+						if val == "stdcall" {
+							append(&kept_attrs, `default_calling_convention = "win64"`)
+							inc_rule(r.stats, "calling_conv_stdcall_to_win64")
+						} else {
+							append(&kept_attrs, r.src[elem.pos.offset:elem.end.offset])
+							inc_rule(r.stats, "attr_keep_default_cc")
+						}
+					} else {
+						append(&kept_attrs, r.src[elem.pos.offset:elem.end.offset])
+					}
+				} else if is_formula_kept_kv_attr(key_name) {
+					append(&kept_attrs, r.src[elem.pos.offset:elem.end.offset])
+					inc_rule(r.stats, "attr_keep_kv")
+				} else {
+					inc_rule(r.stats, "attr_strip_odin_kv")
+					record_flag(r.stats, r.filename, elem.pos, "stripped_attribute", key_name)
+				}
+			case:
+				inc_rule(r.stats, "attr_strip_expr")
+				record_flag(r.stats, r.filename, elem.pos, "stripped_attribute", r.src[elem.pos.offset:elem.end.offset])
+			}
+		}
+	}
+	if first_attr == nil do return
+
+	ls, _ := line_span_at(r.src, first_attr.pos.offset)
+	indent := r.src[ls:first_attr.pos.offset]
+	for i := 0; i < len(indent); i += 1 {
+		if indent[i] != ' ' && indent[i] != '\t' {
+			indent = ""
+			break
+		}
+	}
+
+	b := strings.builder_make(context.temp_allocator)
+	if len(kept_attrs) > 0 {
+		strings.write_string(&b, "@(")
+		for item, idx in kept_attrs {
+			if idx > 0 do strings.write_string(&b, ", ")
+			strings.write_string(&b, item)
+		}
+		strings.write_string(&b, ")\n")
+		strings.write_string(&b, indent)
+	}
+	strings.write_string(&b, orig_name)
+	strings.write_string(&b, " :: ")
+	strings.write_string(&b, sig_txt)
+	strings.write_string(&b, " #expand {\n")
+
+	strings.write_string(&b, indent)
+	strings.write_byte(&b, '\t')
+	if ret_count > 0 {
+		for rv, idx in ret_vars {
+			if idx > 0 do strings.write_string(&b, ", ")
+			strings.write_string(&b, rv)
+		}
+		if all_named_returns {
+			strings.write_string(&b, " = ")
+		} else {
+			strings.write_string(&b, " := ")
+		}
+	}
+	strings.write_string(&b, impl_name)
+	strings.write_byte(&b, '(')
+	for p, idx in params {
+		if idx > 0 do strings.write_string(&b, ", ")
+		if p.is_variadic do strings.write_string(&b, "..")
+		strings.write_string(&b, p.name)
+	}
+	strings.write_string(&b, ")\n")
+
+	strings.write_string(&b, indent)
+	strings.write_string(&b, "\tdefer ")
+	strings.write_string(&b, callee_txt)
+	strings.write_byte(&b, '(')
+	defer_arg_count := 0
+	switch info.kind {
+	case .None, .Deferred_None:
+		// No arguments.
+	case .Deferred_In:
+		for p in params {
+			if defer_arg_count > 0 do strings.write_string(&b, ", ")
+			if p.is_variadic do strings.write_string(&b, "..")
+			strings.write_string(&b, p.name)
+			defer_arg_count += 1
+		}
+	case .Deferred_Out:
+		for rv in ret_vars {
+			if defer_arg_count > 0 do strings.write_string(&b, ", ")
+			strings.write_string(&b, rv)
+			defer_arg_count += 1
+		}
+	case .Deferred_In_Out:
+		for p in params {
+			if defer_arg_count > 0 do strings.write_string(&b, ", ")
+			if p.is_variadic do strings.write_string(&b, "..")
+			strings.write_string(&b, p.name)
+			defer_arg_count += 1
+		}
+		for rv in ret_vars {
+			if defer_arg_count > 0 do strings.write_string(&b, ", ")
+			strings.write_string(&b, rv)
+			defer_arg_count += 1
+		}
+	case .Deferred_In_By_Ptr:
+		for p in params {
+			if defer_arg_count > 0 do strings.write_string(&b, ", ")
+			strings.write_byte(&b, '&')
+			strings.write_string(&b, p.name)
+			defer_arg_count += 1
+		}
+	}
+	strings.write_string(&b, ")\n")
+
+	if ret_count > 0 {
+		strings.write_string(&b, indent)
+		strings.write_string(&b, "\treturn")
+		if !all_named_returns {
+			strings.write_byte(&b, ' ')
+			for rv, idx in ret_vars {
+				if idx > 0 do strings.write_string(&b, ", ")
+				strings.write_string(&b, rv)
+			}
+		}
+		strings.write_byte(&b, '\n')
+	}
+
+	strings.write_string(&b, indent)
+	strings.write_string(&b, "}\n\n")
+	strings.write_string(&b, indent)
+	strings.write_string(&b, `@(private = "file")`)
+
+	for attr in vd.attributes {
+		if attr == nil do continue
+		edit_discard_range(&r.edits, attr.pos.offset, attr.end.offset)
+	}
+	rep := rewriter_owned(r, strings.clone(strings.to_string(b)))
+	edit_replace(&r.edits, first_attr.pos.offset, first_attr.end.offset, rep, depth)
+
+	for attr in vd.attributes {
+		if attr == nil || attr == first_attr do continue
+		a_start := attr.pos.offset
+		a_end := attr.end.offset
+		a_ls, a_le := line_span_at(r.src, a_start)
+		only_ws_before := len(strings.trim_space(r.src[a_ls:a_start])) == 0
+		after_end := a_le
+		if after_end > 0 && r.src[after_end - 1] == '\n' do after_end -= 1
+		only_ws_after := a_end <= after_end && len(strings.trim_space(r.src[a_end:after_end])) == 0
+		if only_ws_before && only_ws_after {
+			edit_replace(&r.edits, a_ls, a_le, "", depth)
+		} else {
+			if a_start > first_attr.end.offset && (r.src[a_start - 1] == ' ' || r.src[a_start - 1] == '\t') {
+				a_start -= 1
+			} else if a_end < len(r.src) && (r.src[a_end] == ' ' || r.src[a_end] == '\t') {
+				a_end += 1
+			}
+			edit_replace(&r.edits, a_start, a_end, "", depth)
+		}
+	}
+
+	inc_rule(r.stats, "lower_deferred_proc")
+}
+
+@(private = "file")
 rewrite_calling_convention :: proc(r: ^Rewriter, pt: ^ast.Proc_Type, depth: int) {
 	if pt == nil do return
 	cc, is_str := pt.calling_convention.(string)
@@ -3618,8 +4029,13 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 		}
 
 	case ^ast.Value_Decl:
-		rewrite_attributes(r, s.attributes[:], depth + 1)
-		visit_value_decl(r, s, is_top_level, in_control_header, depth)
+		if deferred_info, has_def := extract_deferred_proc_attr(s, is_top_level); has_def {
+			visit_value_decl(r, s, is_top_level, in_control_header, depth)
+			lower_deferred_proc_decl(r, s, deferred_info, depth)
+		} else {
+			rewrite_attributes(r, s.attributes[:], depth + 1)
+			visit_value_decl(r, s, is_top_level, in_control_header, depth)
+		}
 
 	case ^ast.Expr_Stmt:
 		visit_expr(r, s.expr, false, in_control_header, depth + 1, true)
@@ -8671,7 +9087,44 @@ emit_fmt_scalar_field_arg :: proc(r: ^Rewriter, b: ^strings.Builder, pkg_alias: 
 }
 
 @(private = "file")
-emit_fmt_value_arg :: proc(r: ^Rewriter, b: ^strings.Builder, pkg_alias: string, expr: ^ast.Expr, is_spread: bool) {
+extract_printf_verbs :: proc(pat_txt: string, allocator := context.temp_allocator) -> []u8 {
+	verbs := make([dynamic]u8, 0, 8, allocator)
+	i := 0
+	for i < len(pat_txt) {
+		if pat_txt[i] != '%' {
+			i += 1
+			continue
+		}
+		if i + 1 < len(pat_txt) && pat_txt[i + 1] == '%' {
+			i += 2
+			continue
+		}
+		i += 1
+		// Skip flags, width, precision (`-`, `+`, ` `, `#`, `0`..`9`, `.`, `*`).
+		for i < len(pat_txt) {
+			c := pat_txt[i]
+			if c == '*' {
+				append(&verbs, u8('d'))
+				i += 1
+				continue
+			}
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+				append(&verbs, c)
+				i += 1
+				break
+			}
+			if c == '-' || c == '+' || c == ' ' || c == '#' || c == '.' || (c >= '0' && c <= '9') {
+				i += 1
+				continue
+			}
+			break
+		}
+	}
+	return verbs[:]
+}
+
+@(private = "file")
+emit_fmt_value_arg :: proc(r: ^Rewriter, b: ^strings.Builder, pkg_alias: string, expr: ^ast.Expr, is_spread: bool, verb: u8 = 0) {
 	val_txt := edits_apply_range(r.src, expr.pos.offset, expr.end.offset, &r.edits, context.temp_allocator)
 	if is_spread {
 		fmt.sbprintf(b, ", ..%s", val_txt)
@@ -8683,6 +9136,18 @@ emit_fmt_value_arg :: proc(r: ^Rewriter, b: ^strings.Builder, pkg_alias: string,
 		fmt.sbprintf(b, ", %s.value(int(%s.kind))", pkg_alias, base_txt)
 		inc_rule(r.stats, "fmt_value_json_parse_error")
 	} else if va_ti.kind == .Enum && !va_ti.is_ptr {
+		want_name := verb == 0 || verb == 'v' || verb == 's' || verb == 'q' || verb == 'w'
+		if want_name {
+			if variants, type_str, ok := lookup_enum_info(r, va_ti); ok && len(variants) > 0 {
+				fmt.sbprintf(b, ", %s.value((proc \"contextless\" (_v: %s) -> string {{ #partial switch _v {{", pkg_alias, type_str)
+				for vname in variants {
+					fmt.sbprintf(b, " case .%s: return %q;", vname, vname)
+				}
+				fmt.sbprintf(b, " }}; return \"\" }})(%s))", val_txt)
+				inc_rule(r.stats, "fmt_value_enum")
+				return
+			}
+		}
 		fmt.sbprintf(b, ", %s.value(int(%s))", pkg_alias, val_txt)
 		inc_rule(r.stats, "fmt_value_enum")
 	} else if va_ti.kind == .Bit_Set && !va_ti.is_ptr {
@@ -9242,6 +9707,16 @@ rewrite_fmt_printf_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: stri
 	}
 
 	pat_txt := edits_apply_range(r.src, pat_expr.pos.offset, pat_expr.end.offset, &r.edits, context.temp_allocator)
+	// Odin `fmt.*printf` escapes literal braces as `{{` / `}}`, while Formula `format.printf` emits braces literally.
+	pat_verbs: []u8
+	if lit, is_lit := unwrap_parens(pat_expr).derived.(^ast.Basic_Lit); is_lit && lit.tok.kind == .String {
+		pat_verbs = extract_printf_verbs(pat_txt, context.temp_allocator)
+		if strings.contains(pat_txt, "{{") || strings.contains(pat_txt, "}}") {
+			unesc, _ := strings.replace_all(pat_txt, "{{", "{", context.temp_allocator)
+			unesc, _ = strings.replace_all(unesc, "}}", "}", context.temp_allocator)
+			pat_txt = unesc
+		}
+	}
 	wrap_nl := false
 	if add_newline {
 		if nl_pat, nl_ok := append_newline_to_double_quoted_lit(pat_expr, pat_txt); nl_ok {
@@ -9261,8 +9736,9 @@ rewrite_fmt_printf_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: stri
 			fmt.sbprintf(&b, "%s.printf_alloc(context.allocator, \"%%s\\n\", %s.value(", pkg_alias, pkg_alias)
 		}
 		fmt.sbprintf(&b, "%s.printf_alloc(context.allocator, %s", pkg_alias, pat_txt)
-		for va in varargs {
-			emit_fmt_value_arg(r, &b, pkg_alias, va.expr, va.is_spread)
+		for va, vi in varargs {
+			verb := pat_verbs[vi] if vi < len(pat_verbs) else u8(0)
+			emit_fmt_value_arg(r, &b, pkg_alias, va.expr, va.is_spread, verb)
 		}
 		strings.write_byte(&b, ')')
 		if wrap_nl {
@@ -9310,8 +9786,9 @@ rewrite_fmt_printf_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: stri
 			inc_rule(r.stats, "fmt_ctprintf")
 		case .Printf, .Printfln, .Eprintf, .Eprintfln:
 		}
-		for va in varargs {
-			emit_fmt_value_arg(r, &b, pkg_alias, va.expr, va.is_spread)
+		for va, vi in varargs {
+			verb := pat_verbs[vi] if vi < len(pat_verbs) else u8(0)
+			emit_fmt_value_arg(r, &b, pkg_alias, va.expr, va.is_spread, verb)
 		}
 		strings.write_byte(&b, ')')
 		if wrap_nl {

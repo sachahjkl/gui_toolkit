@@ -2696,7 +2696,7 @@ dump :: proc(text: string, g: Gradient, sb: ^strings.Builder, mode: u8) -> strin
 	testing.expect_value(t, stats.rule_counts["for_in_dynamic_array_rvalue"], 1)
 
 	testing.expectf(t, strings.contains(out, `fmt.printf_alloc(context.allocator, "not JSON: %v", fmt.value(int(err.kind)))`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `fmt.printf_builder(sb, "%v %v", fmt.value(int(g.kind)), fmt.value(int(Gradient_Kind(mode))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_builder(sb, "%v %v", fmt.value((proc "contextless" (_v: Gradient_Kind) -> string { #partial switch _v { case .Linear: return "Linear"; case .Radial: return "Radial"; }; return "" })(g.kind)), fmt.value((proc "contextless" (_v: Gradient_Kind) -> string { #partial switch _v { case .Linear: return "Linear"; case .Radial: return "Radial"; }; return "" })(Gradient_Kind(mode))))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_ra_0 := make_items(); for x in collections.array_alloc_slice(&_ra_0)"), "got:\n%s", out)
 }
 
@@ -2852,12 +2852,12 @@ report :: proc(what: string, m: Mode, parts: []string, allocator := context.allo
 	testing.expect_value(t, stats.rule_counts["strings_join_two_value"], 1)
 
 	testing.expectf(t, strings.contains(out, `import "formula:os"`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "perf: skipped (%s), mode=%v\n", fmt.value(what), fmt.value(int(m))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "perf: skipped (%s), mode=%v\n", fmt.value(what), fmt.value((proc "contextless" (_v: Mode) -> string { #partial switch _v { case .Fast: return "Fast"; case .Slow: return "Slow"; }; return "" })(m))))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "err: %s\n", fmt.value(what)))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_ = os.write_standard_output("done\n")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_ = os.write_standard_error("failed\n")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_ = os.write_standard_output(what)`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v", fmt.value(what), fmt.value(int(m))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v", fmt.value(what), fmt.value((proc "contextless" (_v: Mode) -> string { #partial switch _v { case .Fast: return "Fast"; case .Slow: return "Slow"; }; return "" })(m))))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `a := (strings.join(allocator, parts, "+") or_else "")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `b := (strings.join(context.allocator, []string{a, what}, "\n") or_else "")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `c := (strings.join(context.allocator, parts, ",") or_else "")`), "got:\n%s", out)
@@ -3729,10 +3729,10 @@ run_all :: proc(
 	testing.expectf(t, strings.contains(out, `rep2 := strings.repeat_alloc(context.allocator, "x", n)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `s1 := fmt.printf_alloc(allocator, "%s", fmt.value(path))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `s2 := fmt.printf_alloc(context.allocator, "%v", fmt.value(n + 1))`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `s3 := fmt.printf_alloc(context.allocator, "%v", fmt.value(int(outcome)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s3 := fmt.printf_alloc(context.allocator, "%v", fmt.value((proc "contextless" (_v: Outcome) -> string { #partial switch _v { case .None: return "None"; case .Done: return "Done"; case .Failed: return "Failed"; }; return "" })(outcome)))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(win_size[0]), fmt.value(win_size[1])))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `fmt.value(int(target.OS))`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `fmt.printf_builder(&sb, "%v %v", fmt.value(int(outcome)), fmt.value(n))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_builder(&sb, "%v %v", fmt.value((proc "contextless" (_v: Outcome) -> string { #partial switch _v { case .None: return "None"; case .Done: return "Done"; case .Failed: return "Failed"; }; return "" })(outcome)), fmt.value(n))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `lfds := [2]linux.Poll_Fd{{fd = fd, events = {.IN}}, {fd = fd, events = {.OUT}}}`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `if .IN in lfds[0].revents`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `pfds := [1]posix.pollfd{{fd = pfd, events = posix.POLLIN}}`), "got:\n%s", out)
@@ -4660,7 +4660,7 @@ exercise :: proc(p: ^Preload, a, b: ^Item, ok: bool, bound: time.Duration, name:
 	testing.expectf(t, strings.contains(out, `log.warning(fmt.printf_alloc(context.allocator, "slow %v", fmt.value(i64(bound))))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "mem.bytes_compare(([^]u8)(a)[:int(size_of(Item))], ([^]u8)(b)[:int(size_of(Item))])"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "([^]u8)(a)[:size_of((a)^)]"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "fmt.value(int(st))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value((proc "contextless" (_v: State) -> string {`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "fmt.value(string(name))"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "fmt.value(i64(bound))"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "fmt.value(math.f16_to_f32(h[0]))"), "got:\n%s", out)
@@ -4725,7 +4725,7 @@ exercise :: proc(rec: map[string]string, a, b: []string, fi: os.File_Info, mode:
 	testing.expectf(t, strings.contains(out, "collections.Map(string, string)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "utf8.decode_rune_string"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "utf8.decode_last_rune_string"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "fmt.value(int(x))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value((proc "contextless" (_v: Outcome) -> string { #partial switch _v { case .None: return "None"; case .Ok: return "Ok"; }; return "" })(x))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "(transmute(u32)(mode) & linux.S_IFMT) == u32(0o120000)"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 }
@@ -5582,7 +5582,7 @@ run_local :: proc() -> bool {
 	testing.expectf(t, strings.contains(out, `json.marshal_value(v, context.allocator)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `json.clone_value(json.Value(p), h)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `json.destroy_value(h, c)`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `fmt.value(int(why))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value((proc "contextless" (_v: Reason) -> string { #partial switch _v { case .No: return "No"; case .Resize: return "Resize"; case .Theme: return "Theme"; }; return "" })(why))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `socket.shutdown(socket.TCP_Socket{handle = sock}, .Both)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `sb.data[sb.length - 1] != '-'`), "got:\n%s", out)
 	second_pos := strings.index(out, "second :: proc()")
@@ -5639,7 +5639,7 @@ show :: proc(h: ^config.Holder) -> string {
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
 	testing.expectf(t, strings.contains(out, `h.items.data[0]`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `fmt.value(int(unit))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value((proc "contextless" (_v: config.Unit) -> string { #partial switch _v { case .None: return "None"; case .Px: return "Px"; case .Em: return "Em"; }; return "" })(unit))`), "got:\n%s", out)
 }
 
 @(test)
@@ -5801,5 +5801,263 @@ label :: proc(i: int) -> string {
 
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expectf(t, strings.contains(out, `fmt.value(int(draw.Blend_Mode(i)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value((proc "contextless" (_v: draw.Blend_Mode) -> string { #partial switch _v { case .Normal: return "Normal"; case .Multiply: return "Multiply"; }; return "" })(draw.Blend_Mode(i)))`), "got:\n%s", out)
+}
+
+@(test)
+test_wave25_deferred_proc_attributes :: proc(t: ^testing.T) {
+	src := `package demo
+
+import "gt:ui"
+
+Box_Flags :: distinct u32
+Cross_Align :: enum { Start, Center }
+Pass :: struct {}
+Renderer :: struct {}
+Surface :: struct {}
+Cell_Range :: struct {}
+Cell_Row :: struct {}
+Cell_Row_Options :: struct {}
+Dock :: struct {}
+Lazy :: struct {}
+
+@(require_results, deferred_none = ui.pop_parent)
+row :: proc(cross := Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool {
+	return true
+}
+
+@(deferred_in = surface_use)
+surface_scope :: proc(r: ^Renderer, s: ^Surface) {
+	surface_use(r, s)
+}
+
+@(require_results, deferred_in = well_end)
+well :: proc(id: string, edge := true) -> bool {
+	return edge
+}
+
+@(private, require_results, deferred_out = row_end)
+sub_row :: proc(p: ^Pass, label, id: string) -> bool {
+	return true
+}
+
+@(deferred_out = cell_row_end)
+cell_row :: proc(id: string, st: ^Cell_Row, count: int, o: Cell_Row_Options) -> (cells: Cell_Range, ok: bool) {
+	return {}, true
+}
+
+@(deferred_out = lazy_end)
+lazy_begin :: proc(all := false) -> (lz: ^Lazy) {
+	return nil
+}
+
+@(require_results, deferred_in_out = dock_panel_end)
+dock_panel :: proc(d: ^Dock, panel: u32) -> bool {
+	return true
+}
+
+@(private = "file", deferred_in_by_ptr = finish_ptr)
+begin_ptr :: proc(a: int, b: string) -> (int, bool) {
+	return a, true
+}
+
+@(deferred_none = pop_tags)
+tags :: proc(names: ..string) -> bool {
+	return len(names) > 0
+}
+
+@(deferred_in = tags_end)
+tags_in :: proc(names: ..string) {
+	_ = names
+}
+
+@(private = "file")
+@(deferred_out = mixed_end)
+// comment between attribute and proc
+mixed_ret :: proc(_: int, _: ^Pass) -> (first: int, _: bool) {
+	return 1, true
+}
+
+@(deferred_in = anon_end)
+anon_params :: proc(int, ^Pass) -> bool {
+	return true
+}
+`
+	imap, imap_ok := import_map_build("")
+	testing.expect(t, imap_ok)
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	out, ok := translate_source(src, "deferred_demo.odin", &opts, &stats)
+	defer delete(out)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["lower_deferred_proc"], 12)
+	testing.expect_value(t, stats.flagged_counts["stripped_attribute"], 0)
+
+	// 1. deferred_none with qualified callee + defaults + stripped require_results
+	testing.expectf(t, strings.contains(out,
+`row :: proc(cross := Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool #expand {
+	__deferred_r0 := __row_impl(cross, flags, id)
+	defer ui.pop_parent()
+	return __deferred_r0
+}
+
+@(private = "file")
+__row_impl :: proc(cross := Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool {`), "row mismatch:\n%s", out)
+
+	// 2. deferred_in with void return
+	testing.expectf(t, strings.contains(out,
+`surface_scope :: proc(r: ^Renderer, s: ^Surface) #expand {
+	__surface_scope_impl(r, s)
+	defer surface_use(r, s)
+}
+
+@(private = "file")
+__surface_scope_impl :: proc(r: ^Renderer, s: ^Surface) {`), "surface_scope mismatch:\n%s", out)
+
+	// 3. deferred_in with non-void return and default param
+	testing.expectf(t, strings.contains(out,
+`well :: proc(id: string, edge: bool = true) -> bool #expand {
+	__deferred_r0 := __well_impl(id, edge)
+	defer well_end(id, edge)
+	return __deferred_r0
+}
+
+@(private = "file")
+__well_impl :: proc(id: string, edge: bool = true) -> bool {`), "well mismatch:\n%s", out)
+
+	// 4. deferred_out with @(private) + grouped parameters
+	testing.expectf(t, strings.contains(out,
+`@(private)
+sub_row :: proc(p: ^Pass, label, id: string) -> bool #expand {
+	__deferred_r0 := __sub_row_impl(p, label, id)
+	defer row_end(__deferred_r0)
+	return __deferred_r0
+}
+
+@(private = "file")
+__sub_row_impl :: proc(p: ^Pass, label, id: string) -> bool {`), "sub_row mismatch:\n%s", out)
+
+	// 5. deferred_out with multi named returns
+	testing.expectf(t, strings.contains(out,
+`cell_row :: proc(id: string, st: ^Cell_Row, count: int, o: Cell_Row_Options) -> (cells: Cell_Range, ok: bool) #expand {
+	cells, ok = __cell_row_impl(id, st, count, o)
+	defer cell_row_end(cells, ok)
+	return
+}
+
+@(private = "file")
+__cell_row_impl :: proc(id: string, st: ^Cell_Row, count: int, o: Cell_Row_Options) -> (cells: Cell_Range, ok: bool) {`), "cell_row mismatch:\n%s", out)
+
+	// 6. deferred_out with single named return
+	testing.expectf(t, strings.contains(out,
+`lazy_begin :: proc(all: bool = false) -> (lz: ^Lazy) #expand {
+	lz = __lazy_begin_impl(all)
+	defer lazy_end(lz)
+	return
+}
+
+@(private = "file")
+__lazy_begin_impl :: proc(all: bool = false) -> (lz: ^Lazy) {`), "lazy_begin mismatch:\n%s", out)
+
+	// 7. deferred_in_out
+	testing.expectf(t, strings.contains(out,
+`dock_panel :: proc(d: ^Dock, panel: u32) -> bool #expand {
+	__deferred_r0 := __dock_panel_impl(d, panel)
+	defer dock_panel_end(d, panel, __deferred_r0)
+	return __deferred_r0
+}
+
+@(private = "file")
+__dock_panel_impl :: proc(d: ^Dock, panel: u32) -> bool {`), "dock_panel mismatch:\n%s", out)
+
+	// 8. deferred_in_by_ptr with @(private = "file") + multi unnamed returns
+	testing.expectf(t, strings.contains(out,
+`@(private = "file")
+begin_ptr :: proc(a: int, b: string) -> (int, bool) #expand {
+	__deferred_r0, __deferred_r1 := __begin_ptr_impl(a, b)
+	defer finish_ptr(&a, &b)
+	return __deferred_r0, __deferred_r1
+}
+
+@(private = "file")
+__begin_ptr_impl :: proc(a: int, b: string) -> (int, bool) {`), "begin_ptr mismatch:\n%s", out)
+
+	// 9. variadic parameter forwarding
+	testing.expectf(t, strings.contains(out,
+`tags :: proc(names: ..string) -> bool #expand {
+	__deferred_r0 := __tags_impl(..names)
+	defer pop_tags()
+	return __deferred_r0
+}
+
+@(private = "file")
+__tags_impl :: proc(names: ..string) -> bool {`), "tags mismatch:\n%s", out)
+
+	testing.expectf(t, strings.contains(out,
+`tags_in :: proc(names: ..string) #expand {
+	__tags_in_impl(..names)
+	defer tags_end(..names)
+}
+
+@(private = "file")
+__tags_in_impl :: proc(names: ..string) {`), "tags_in mismatch:\n%s", out)
+
+	// 10. separate attribute lines + comment between + blank params + mixed/blank returns
+	testing.expectf(t, strings.contains(out,
+`@(private = "file")
+mixed_ret :: proc(__deferred_p0: int, __deferred_p1: ^Pass) -> (first: int, _: bool) #expand {
+	__deferred_r0, __deferred_r1 := __mixed_ret_impl(__deferred_p0, __deferred_p1)
+	defer mixed_end(__deferred_r0, __deferred_r1)
+	return __deferred_r0, __deferred_r1
+}
+
+@(private = "file")
+// comment between attribute and proc
+__mixed_ret_impl :: proc(__deferred_p0: int, __deferred_p1: ^Pass) -> (first: int, _: bool) {`), "mixed_ret mismatch:\n%s", out)
+
+	// 11. completely unnamed parameters
+	testing.expectf(t, strings.contains(out,
+`anon_params :: proc(__deferred_p0: int, __deferred_p1: ^Pass) -> bool #expand {
+	__deferred_r0 := __anon_params_impl(__deferred_p0, __deferred_p1)
+	defer anon_end(__deferred_p0, __deferred_p1)
+	return __deferred_r0
+}
+
+@(private = "file")
+__anon_params_impl :: proc(__deferred_p0: int, __deferred_p1: ^Pass) -> bool {`), "anon_params mismatch:\n%s", out)
+}
+
+@(test)
+test_wave25_fmt_printf_brace_unescape :: proc(t: ^testing.T) {
+	src := `package fmt_brace
+
+import "core:fmt"
+import "core:strings"
+
+f :: proc(b: ^strings.Builder, buf: []u8, id: int) {
+	fmt.sbprintf(b, ` + "`" + `{{"id":%d,"ok":true}}` + "`" + `, id)
+	_ = fmt.bprintf(buf, "[{{\"x\":%d}}]", id)
+	_ = fmt.tprintf("{{%s}}", "hi")
+	fmt.printf("plain %d", id)
+	_ = fmt.tprintf("%d %v", Kind.Beta, Kind.Alpha)
+}
+`
+	src = strings.concatenate({"package fmt_brace\nKind :: enum { Alpha, Beta }\n", src[len("package fmt_brace\n"):]}, context.temp_allocator)
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, "`{\"id\":%d,\"ok\":true}`"), "sbprintf raw string mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `"[{\"x\":%d}]"`), "bprintf quoted string mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `"{%s}"`), "tprintf brace mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `"plain %d"`), "plain printf mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value(int(Kind.Beta))`), "int verb on enum mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `case .Alpha: return "Alpha"; case .Beta: return "Beta";`), "v verb on enum mismatch:\n%s", out)
 }
