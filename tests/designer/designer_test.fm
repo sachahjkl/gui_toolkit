@@ -10,6 +10,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
 #import "trame:designer"
+flowgraph :: #import "trame:flowgraph"
 #import "trame:fsx"
 #import "trame:tasks"
 #import "trame:ui"
@@ -516,8 +517,12 @@ blueprint_templates_and_component_insert_duplicate_reorder_delete :: proc(t: ^te
 @(test)
 blueprint_viewport_theme_and_formula_codegen :: proc(t: ^testing.T) {
 	sess: designer.Blueprint_Session
-	designer.blueprint_session_init(&sess, .Dashboard, .Desktop, true)
+	designer.blueprint_session_init(&sess, .Dashboard, .Desktop, true, "Graphite", .Machined, 1.0)
 	defer designer.blueprint_session_destroy(&sess)
+
+	testing.expect(t, sess.doc.theme_name == "Graphite", "default theme is Graphite")
+	testing.expect(t, sess.doc.finish == .Machined, "default finish is Machined")
+	testing.expect(t, sess.doc.rounding == 1.0, "default rounding is 1.0")
 
 	testing.expect(t, designer.blueprint_viewport_width(.Desktop) == 1280, "Desktop preset is 1280 px")
 	testing.expect(t, designer.blueprint_viewport_width(.Tablet) == 820, "Tablet preset is 820 px")
@@ -527,9 +532,18 @@ blueprint_viewport_theme_and_formula_codegen :: proc(t: ^testing.T) {
 	sess.doc.viewport = .Mobile
 	sess.doc.zoom = 1.25
 	sess.doc.dark_mode = false
+	_ = designer.blueprint_set_theme_name(&sess.doc, "Tokyo Night", sess.allocator)
+	sess.doc.finish = .Edged
+	sess.doc.rounding = 0.0
 
-	// Edit selected node label and insert rich controls with explicit Width & Height sizing to verify Formula codegen.
+	// Edit selected Primary_Button with real Trame Intent, Button_Face, and inherited radius (-1).
 	_ = designer.blueprint_set_label(&sess.doc, sess.doc.selected_id, "Launch App", sess.allocator)
+	if cta := designer.blueprint_find(&sess.doc, sess.doc.selected_id); cta != nil {
+		testing.expect(t, cta.radius < 0, "default node radius inherits theme rounding (-1)")
+		cta.intent = .Success
+		cta.face = .Ghost
+	}
+
 	in_id := designer.blueprint_session_insert(&sess, .Input)
 	_ = designer.blueprint_set_label(&sess.doc, in_id, "API Endpoint", sess.allocator)
 	_ = designer.blueprint_set_placeholder(&sess.doc, in_id, "https://api.example.com", sess.allocator)
@@ -538,10 +552,13 @@ blueprint_viewport_theme_and_formula_codegen :: proc(t: ^testing.T) {
 		inp.width_value = 320
 		inp.height_mode = .Px
 		inp.height_value = 42
+		inp.radius = 12
 	}
 
 	sw_id := designer.blueprint_session_insert(&sess, .Switch)
 	_ = designer.blueprint_set_label(&sess.doc, sw_id, "Auto deploy", sess.allocator)
+	rad_id := designer.blueprint_session_insert(&sess, .Radio)
+	_ = designer.blueprint_set_options(&sess.doc, rad_id, "Fit, Fill, Stretch", sess.allocator)
 	sl_id := designer.blueprint_session_insert(&sess, .Slider)
 	if sl := designer.blueprint_find(&sess.doc, sl_id); sl != nil {
 		sl.min_value = 10
@@ -566,31 +583,47 @@ blueprint_viewport_theme_and_formula_codegen :: proc(t: ^testing.T) {
 	_ = designer.blueprint_set_options(&sess.doc, bc_id, "Home, Projects, Trame", sess.allocator)
 	chk_id := designer.blueprint_session_insert(&sess, .Checkbox)
 	_ = chk_id
+	sp_id := designer.blueprint_session_insert(&sess, .Spinner)
+	_ = sp_id
+	kbd_id := designer.blueprint_session_insert(&sess, .Kbd)
+	_ = designer.blueprint_set_options(&sess.doc, kbd_id, "Ctrl, Shift, P", sess.allocator)
+	bd_id := designer.blueprint_session_insert(&sess, .Badge)
+	if bd := designer.blueprint_find(&sess.doc, bd_id); bd != nil {
+		bd.hue = .Rose
+	}
 
 	code := designer.blueprint_emit_formula(&sess.doc, context.allocator)
 	defer memory.allocator_free_string(context.allocator, code)
 
 	testing.expect(t, strings.contains(code, "#module designed_view"), "codegen emits #module header")
 	testing.expect(t, strings.contains(code, `#import "trame:ui"`), "codegen imports trame:ui")
+	testing.expect(t, strings.contains(code, `VIEW_THEME :: ui.Theme_Choice{name = "Tokyo Night", mode = .Light, finish = .Edged, glow = 1}`), "codegen emits VIEW_THEME with theme, mode, and finish")
+	testing.expect(t, strings.contains(code, "VIEW_ROUNDING :: f32(0)"), "codegen emits VIEW_ROUNDING")
 	testing.expect(t, strings.contains(code, "View_State :: struct"), "codegen emits View_State for interactive fields")
 	testing.expect(t, strings.contains(code, "build_view :: proc(st: ^View_State)"), "codegen emits build_view proc")
 	testing.expect(t, strings.contains(code, "Mobile 390"), "codegen records active viewport preset")
 	testing.expect(t, strings.contains(code, `"Launch App"`), "codegen reflects live label edit")
+	testing.expect(t, strings.contains(code, "intent = .Success, face = .Ghost"), "codegen emits native Intent and Button_Face")
+	testing.expect(t, strings.contains(code, "ui.card("), "codegen emits native ui.card")
 	testing.expect(t, strings.contains(code, "ui.line_edit("), "codegen emits ui.line_edit")
 	testing.expect(t, strings.contains(code, "ui.px(math.round(320 * sc))"), "codegen emits explicit Px width")
 	testing.expect(t, strings.contains(code, "ui.px(math.round(42 * sc))"), "codegen emits explicit Px height")
+	testing.expect(t, strings.contains(code, "radius = math.round(12 * sc)"), "codegen emits custom radius override")
 	testing.expect(t, strings.contains(code, "ui.px(math.round(140 * sc))"), "codegen emits explicit Text_Area height")
 	testing.expect(t, strings.contains(code, `placeholder = "https://api.example.com"`), "codegen emits placeholder option")
 	testing.expect(t, strings.contains(code, "ui.text_edit("), "codegen emits ui.text_edit for Text_Area")
 	testing.expect(t, strings.contains(code, "ui.checkbox("), "codegen emits ui.checkbox")
 	testing.expect(t, strings.contains(code, "ui.toggle("), "codegen emits ui.toggle for Switch")
+	testing.expect(t, strings.contains(code, "ui.radio("), "codegen emits ui.radio for Radio")
 	testing.expect(t, strings.contains(code, "ui.slider("), "codegen emits ui.slider for Slider")
 	testing.expect(t, strings.contains(code, "ui.number("), "codegen emits ui.number for Stepper")
 	testing.expect(t, strings.contains(code, "ui.dropdown("), "codegen emits ui.dropdown")
 	testing.expect(t, strings.contains(code, "ui.segmented("), "codegen emits ui.segmented")
 	testing.expect(t, strings.contains(code, "ui.tabs("), "codegen emits ui.tabs")
 	testing.expect(t, strings.contains(code, "ui.progress("), "codegen emits ui.progress")
-	testing.expect(t, strings.contains(code, "ui.pill("), "codegen emits ui.pill for badges")
+	testing.expect(t, strings.contains(code, "ui.spinner("), "codegen emits ui.spinner")
+	testing.expect(t, strings.contains(code, `ui.kbd("Ctrl")`), "codegen emits ui.kbd")
+	testing.expect(t, strings.contains(code, "ui.soft_pair(ui.hue_color(.Rose))"), "codegen emits ui.soft_pair(ui.hue_color(.Rose))")
 	testing.expect(t, !strings.contains(code, "ui.em(2)"), "codegen never hardcodes ui.em(2)")
 }
 
@@ -670,17 +703,20 @@ blueprint_branching_undo_fork_jump_and_prune :: proc(t: ^testing.T) {
 	testing.expect(t, sess.history.current == alpha_hist && sess.doc.nodes.count == base_nodes + 1, "ALPHA state restored")
 
 	sess.doc.viewport = .Mobile
+	_ = designer.blueprint_set_theme_name(&sess.doc, "Nord", sess.allocator)
+	sess.doc.finish = .Edged
+	sess.doc.rounding = 0.0
 	p_id := designer.blueprint_insert(&sess.doc, .Primary_Button, sess.allocator)
 	_ = designer.blueprint_set_label(&sess.doc, p_id, "Ship Mobile", sess.allocator)
 	mobile_hist := designer.blueprint_session_commit(&sess, "Mobile Ship", "Branch B")
 
 	testing.expect(t, designer.blueprint_session_history_count(&sess) == 4, "all 4 history nodes retained across fork")
 	testing.expect(t, designer.blueprint_session_history_branches(&sess) == 2, "fork creates 2 distinct branches")
-	testing.expect(t, sess.doc.viewport == .Mobile, "Branch B active viewport is Mobile")
+	testing.expect(t, sess.doc.viewport == .Mobile && sess.doc.theme_name == "Nord" && sess.doc.finish == .Edged && sess.doc.rounding == 0.0, "Branch B appearance stored")
 
-	// Jump back to Branch A (Rollback) and verify exact components and Desktop viewport restore.
+	// Jump back to Branch A (Rollback) and verify exact components and Graphite + Machined appearance restore.
 	testing.expect(t, designer.blueprint_session_jump(&sess, rollback_hist), "jump to Branch A leaf")
-	testing.expect(t, sess.doc.viewport == .Desktop, "Branch A Desktop viewport restored")
+	testing.expect(t, sess.doc.viewport == .Desktop && sess.doc.theme_name == "Graphite" && sess.doc.finish == .Machined && sess.doc.rounding == 1.0, "Branch A Graphite + Machined appearance restored")
 	restored := designer.blueprint_find(&sess.doc, d_id)
 	testing.expect(t, restored != nil && restored.label == "Rollback" && restored.kind == .Button, "Branch A Rollback button restored")
 	testing.expect(t, restored.label != "Ship Mobile", "Branch B label absent on Branch A")
@@ -691,4 +727,178 @@ blueprint_branching_undo_fork_jump_and_prune :: proc(t: ^testing.T) {
 	testing.expect(t, designer.blueprint_session_prune(&sess, mobile_hist), "prune inactive Branch B succeeds")
 	testing.expect(t, designer.blueprint_session_history_count(&sess) == 3, "3 history nodes remain after prune")
 	testing.expect(t, designer.blueprint_session_history_branches(&sess) == 1, "1 branch remains after prune")
+}
+
+@(test)
+actions_catalog_integrity_and_template_starters :: proc(t: ^testing.T) {
+	testing.expect(t, len(designer.ACTION_CATALOG.kinds) == 4, "4 typed port kinds defined")
+	testing.expect(t, len(designer.ACTION_CATALOG.nodes) == designer.ACTION_NODE_COUNT, "all 18 action node kinds defined")
+	testing.expect(t, designer.ACTION_NODE_COUNT == 18, "ACTION_NODE_COUNT is 18")
+
+	triggers, state_ui, feedback, logic := 0, 0, 0, 0
+	for def, i in designer.ACTION_CATALOG.nodes {
+		testing.expect(t, def.name != "" && def.title != "" && def.icon != "", "every catalog node has name, title, icon")
+		switch def.group {
+		case "Triggers":   triggers += 1
+		case "State & UI": state_ui += 1
+		case "Feedback":   feedback += 1
+		case "Logic":      logic += 1
+		}
+		for p in def.inputs {
+			testing.expect(t, int(p.kind) < len(designer.ACTION_CATALOG.kinds), "input port kind in range")
+		}
+		for p in def.outputs {
+			testing.expect(t, int(p.kind) < len(designer.ACTION_CATALOG.kinds), "output port kind in range")
+		}
+		_ = i
+	}
+	testing.expect(t, triggers == 4 && state_ui == 6 && feedback == 5 && logic == 3, "4 Triggers, 6 State & UI, 5 Feedback, 3 Logic")
+
+	// Every starter template creates a non-empty, wired workflow graph.
+	tpls := [4]designer.Template_Kind{.Dashboard, .App_Shell, .Settings, .Dialog}
+	for tpl in tpls {
+		sess: designer.Blueprint_Session
+		designer.blueprint_session_init(&sess, tpl)
+		testing.expect(t, sess.doc.actions.nodes.count >= 4, "starter template populates action nodes")
+		testing.expect(t, sess.doc.actions.links.count >= 3, "starter template populates action links")
+		designer.blueprint_session_destroy(&sess)
+	}
+}
+
+@(test)
+actions_graph_clone_undo_and_label_rename_sync :: proc(t: ^testing.T) {
+	sess: designer.Blueprint_Session
+	designer.blueprint_session_init(&sess, .Dashboard)
+	defer designer.blueprint_session_destroy(&sess)
+
+	base_nodes := sess.doc.actions.nodes.count
+	base_links := sess.doc.actions.links.count
+	cta_id := sess.doc.selected_id
+
+	// Renaming "Send" to "Ship v1.0" updates wired action target strings automatically.
+	testing.expect(t, designer.blueprint_set_label(&sess.doc, cta_id, "Ship v1.0", sess.allocator), "rename Send -> Ship v1.0")
+	found_renamed := false
+	for &an in sess.doc.actions.nodes.data[:sess.doc.actions.nodes.count] {
+		if designer.Action_Node_Kind(an.kind) == .On_Click && flowgraph.param_text(&designer.ACTION_CATALOG, &an, "target") == "Ship v1.0" {
+			found_renamed = true
+		}
+	}
+	testing.expect(t, found_renamed, "On_Click target updated automatically on widget rename")
+	_ = designer.blueprint_session_commit(&sess, "Rename CTA", "Ship v1.0")
+
+	// Add and link a Call_Proc node, commit to undo tree, then undo & redo.
+	ctx := context
+	ctx.allocator = sess.allocator
+	new_id: u64
+	push_context ctx {
+		new_id = flowgraph.node_add(&sess.doc.actions, &designer.ACTION_CATALOG, int(designer.Action_Node_Kind.Call_Proc), {760, 0})
+		testing.expect(t, new_id > 0, "added Call_Proc node")
+		_, linked := flowgraph.link(&sess.doc.actions, &designer.ACTION_CATALOG, {sess.doc.actions.nodes.data[0].id, 0, new_id, 0})
+		testing.expect(t, linked, "linked trigger -> Call_Proc")
+	}
+	_ = designer.blueprint_session_commit(&sess, "Add Call Proc", "Actions")
+	testing.expect(t, sess.doc.actions.nodes.count == base_nodes + 1 && sess.doc.actions.links.count == base_links + 1, "action graph edit committed")
+
+	// Undo restores prior action graph snapshot cleanly.
+	testing.expect(t, designer.blueprint_session_undo(&sess), "undo action graph edit")
+	testing.expect(t, sess.doc.actions.nodes.count == base_nodes && sess.doc.actions.links.count == base_links, "action graph restored by undo")
+
+	// Redo brings Call_Proc node and link back.
+	testing.expect(t, designer.blueprint_session_redo(&sess), "redo action graph edit")
+	testing.expect(t, sess.doc.actions.nodes.count == base_nodes + 1 && sess.doc.actions.links.count == base_links + 1, "action graph restored by redo")
+}
+
+@(test)
+actions_live_trigger_execution_and_branching :: proc(t: ^testing.T) {
+	// 1. Dashboard On_Click ("Send") -> Set_Intent + Set_Text + Show_Toast + Log_Message.
+	sess: designer.Blueprint_Session
+	designer.blueprint_session_init(&sess, .Dashboard)
+	defer designer.blueprint_session_destroy(&sess)
+
+	cta_id := sess.doc.selected_id
+	badge_id := designer.action_resolve_target(&sess.doc, "green", .Set_Text)
+	testing.expect(t, badge_id > 0, "resolved header green badge")
+
+	r1 := designer.action_graph_trigger(&sess.doc, .On_Click, cta_id, {}, sess.allocator, context.allocator)
+	defer designer.action_run_result_destroy(&r1)
+	testing.expect(t, r1.fired && r1.mutated, "Dashboard On_Click fires and mutates blueprint")
+
+	cta := designer.blueprint_find(&sess.doc, cta_id)
+	badge := designer.blueprint_find(&sess.doc, badge_id)
+	testing.expect(t, cta != nil && cta.intent == .Success, "Set_Intent updated CTA to .Success")
+	testing.expect(t, badge != nil && badge.label == "SHIPPED", "Set_Text updated badge to SHIPPED")
+
+	got_toast, got_log := false, false
+	for ef in r1.effects.data[:r1.effects.count] {
+		if ef.kind == .Toast && ef.toast_kind == .Good && ef.title == "Release shipped" { got_toast = true }
+		if ef.kind == .Log && ef.text == "Release shipped" { got_log = true }
+	}
+	testing.expect(t, got_toast && got_log, "Show_Toast and Log_Message effects emitted")
+
+	// 2. Dashboard On_Change ("Quality") -> Format_Text ("Quality: {value}%") -> Log_Message.
+	qual_id := designer.action_resolve_target(&sess.doc, "Quality", .On_Change)
+	testing.expect(t, qual_id > 0, "resolved Quality stepper")
+	r2 := designer.action_graph_trigger(&sess.doc, .On_Change, qual_id, {number = 95}, sess.allocator, context.allocator)
+	defer designer.action_run_result_destroy(&r2)
+	testing.expect(t, r2.fired, "On_Change fires")
+	got_fmt := false
+	for ef in r2.effects.data[:r2.effects.count] {
+		if ef.kind == .Log && ef.text == "Quality: 95%" { got_fmt = true }
+	}
+	testing.expect(t, got_fmt, "Format_Text piped formatted value into Log_Message")
+
+	// 3. Dialog If_Condition branching: true takes `then` and skips `else`; false takes `else` and skips `then`.
+	dlg: designer.Blueprint_Session
+	designer.blueprint_session_init(&dlg, .Dialog)
+	defer designer.blueprint_session_destroy(&dlg)
+
+	chk_id := designer.action_resolve_target(&dlg.doc, "Include standalone entry point", .On_Toggle)
+	ready_id := designer.action_resolve_target(&dlg.doc, "ready", .Set_Text)
+	testing.expect(t, chk_id > 0 && ready_id > 0, "resolved Dialog toggle and badge")
+
+	rt := designer.action_graph_trigger(&dlg.doc, .On_Toggle, chk_id, {flag = true}, dlg.allocator, context.allocator)
+	defer designer.action_run_result_destroy(&rt)
+	testing.expect(t, rt.fired, "Dialog On_Toggle true fires")
+	testing.expect(t, designer.blueprint_find(&dlg.doc, ready_id).label == "standalone", "then branch sets ready -> standalone")
+	has_skipped := false
+	for tr in rt.traces.data[:rt.traces.count] {
+		if tr.state == .Skipped { has_skipped = true }
+	}
+	testing.expect(t, has_skipped, "untaken else branch marked .Skipped")
+
+	rf := designer.action_graph_trigger(&dlg.doc, .On_Toggle, chk_id, {flag = false}, dlg.allocator, context.allocator)
+	defer designer.action_run_result_destroy(&rf)
+	testing.expect(t, rf.fired, "Dialog On_Toggle false fires")
+	testing.expect(t, designer.blueprint_find(&dlg.doc, ready_id).label == "module", "else branch sets standalone -> module")
+}
+
+@(test)
+actions_formula_codegen_emits_idiomatic_handlers :: proc(t: ^testing.T) {
+	sess: designer.Blueprint_Session
+	designer.blueprint_session_init(&sess, .Dashboard)
+	defer designer.blueprint_session_destroy(&sess)
+
+	code := designer.blueprint_emit_formula(&sess.doc, context.allocator)
+	defer memory.allocator_free_string(context.allocator, code)
+
+	testing.expect(t, strings.contains(code, `fmt :: #import "std:format"`), "codegen imports std:format for Format_Text")
+	testing.expect(t, strings.contains(code, `log :: #import "trame:log"`), "codegen imports trame:log for Log_Message")
+	testing.expect(t, strings.contains(code, "announcer: ui.Announcer,"), "codegen adds announcer field for Show_Toast")
+	testing.expect(t, strings.contains(code, ").clicked {"), "codegen wraps wired button in if ui.button(...).clicked")
+	testing.expect(t, strings.contains(code, `ui.announce(&st.announcer, .Good, "Release shipped"`), "codegen emits ui.announce for Show_Toast")
+	testing.expect(t, strings.contains(code, `log.info("Release shipped")`), "codegen emits log.info for Log_Message")
+	testing.expect(t, strings.contains(code, "if ui.number("), "codegen wraps wired Stepper in if ui.number(...)")
+	testing.expect(t, strings.contains(code, `fmt.printf_alloc(context.temp_allocator, "Quality: %.0f%%"`), "codegen emits fmt.printf_alloc for Format_Text")
+
+	// Also verify Dialog If_Condition + Copy_Clipboard codegen.
+	dlg: designer.Blueprint_Session
+	designer.blueprint_session_init(&dlg, .Dialog)
+	defer designer.blueprint_session_destroy(&dlg)
+	dcode := designer.blueprint_emit_formula(&dlg.doc, context.allocator)
+	defer memory.allocator_free_string(context.allocator, dcode)
+
+	testing.expect(t, strings.contains(dcode, `platform :: #import "trame:platform"`), "Dialog codegen imports trame:platform")
+	testing.expect(t, strings.contains(dcode, `platform.set_clipboard(st.win, "#module designed_view")`), "Dialog codegen emits platform.set_clipboard")
+	testing.expect(t, strings.contains(dcode, "if ui.checkbox("), "Dialog codegen wraps wired checkbox")
+	testing.expect(t, strings.contains(dcode, "} else {"), "Dialog codegen emits if/else for If_Condition")
 }

@@ -516,3 +516,4 @@ render/vk_core.fm STAGE_VERTEX_FRAGMENT const  # Vulkan shader stage flags table
 render/vk_core.fm STAGE_FRAGMENT const  # Vulkan shader stage flags table (fragment)
 render/vk_core.fm STAGE_VERTEX const  # Vulkan shader stage flags table (vertex)
 ui/licence_card_back.fm SEAL_INK const  # tint colour of the licence card back seal
+designer/actions.fm ACTION_CATALOG const  # the designer actions workflow catalog, read only

@@ -7,6 +7,7 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 #import "../ui"
+flowgraph :: #import "../flowgraph"
 undo :: #import "../undo"
 
 // Component types available in the Live Designer palette.
@@ -26,7 +27,9 @@ Node_Kind :: enum u8 {
 	Text_Area,
 	Checkbox,
 	Switch,
+	Radio,
 	Slider,
+	Range,
 	Stepper,
 	Dropdown,
 	Segmented,
@@ -35,6 +38,8 @@ Node_Kind :: enum u8 {
 	Text,
 	Badge,
 	Progress,
+	Spinner,
+	Kbd,
 	Stat,
 	Alert,
 	// Navigation
@@ -47,15 +52,6 @@ Palette_Category :: enum u8 {
 	Controls,
 	Display,
 	Navigation,
-}
-
-Node_Variant :: enum u8 {
-	Neutral,
-	Primary,
-	Accent,
-	Success,
-	Warning,
-	Danger,
 }
 
 Node_Align :: enum u8 {
@@ -87,6 +83,8 @@ Template_Kind :: enum u8 {
 	Dialog,
 }
 
+// Per-node styling uses Trame's native Intent, Button_Face, and Hue types.
+// `radius < 0` inherits the document's global rounding setting; `>= 0` overrides corners in logical pixels.
 Blueprint_Node :: struct {
 	id:             i32,
 	parent_id:      i32,
@@ -95,7 +93,9 @@ Blueprint_Node :: struct {
 	placeholder:    string,
 	secondary_text: string,
 	options:        string,
-	variant:        Node_Variant,
+	intent:         ui.Intent,
+	face:           ui.Button_Face,
+	hue:            ui.Hue,
 	align:          Node_Align,
 	width_mode:     Size_Mode,
 	width_value:    f32,
@@ -123,7 +123,11 @@ Blueprint :: struct {
 	viewport:    Viewport_Preset,
 	zoom:        f32,
 	dark_mode:   bool,
+	theme_name:  string,
+	finish:      ui.Finish,
+	rounding:    f32,
 	template:    Template_Kind,
+	actions:     flowgraph.Graph,
 	serial:      u64,
 }
 
@@ -149,9 +153,9 @@ blueprint_kind_category :: proc(kind: Node_Kind) -> Palette_Category {
 	switch kind {
 	case .Root, .Column, .Row, .Card, .Grid, .Spacer, .Divider:
 		return .Layout
-	case .Button, .Primary_Button, .Input, .Text_Area, .Checkbox, .Switch, .Slider, .Stepper, .Dropdown, .Segmented:
+	case .Button, .Primary_Button, .Input, .Text_Area, .Checkbox, .Switch, .Radio, .Slider, .Range, .Stepper, .Dropdown, .Segmented:
 		return .Controls
-	case .Heading, .Text, .Badge, .Progress, .Stat, .Alert:
+	case .Heading, .Text, .Badge, .Progress, .Spinner, .Kbd, .Stat, .Alert:
 		return .Display
 	case .Tabs, .Breadcrumb:
 		return .Navigation
@@ -161,12 +165,12 @@ blueprint_kind_category :: proc(kind: Node_Kind) -> Palette_Category {
 
 blueprint_category_label :: proc(cat: Palette_Category) -> string {
 	switch cat {
-	case .Layout:     return "LAYOUT"
-	case .Controls:   return "CONTROLS"
-	case .Display:    return "DISPLAY"
-	case .Navigation: return "NAVIGATION"
+	case .Layout:     return "Layout"
+	case .Controls:   return "Controls"
+	case .Display:    return "Display"
+	case .Navigation: return "Navigation"
 	}
-	return "LAYOUT"
+	return "Layout"
 }
 
 // Human-readable name for a component kind.
@@ -185,14 +189,18 @@ blueprint_kind_label :: proc(kind: Node_Kind) -> string {
 	case .Text_Area:      return "Text Area"
 	case .Checkbox:       return "Checkbox"
 	case .Switch:         return "Switch"
+	case .Radio:          return "Radio"
 	case .Slider:         return "Slider"
-	case .Stepper:        return "Stepper"
+	case .Range:          return "Range"
+	case .Stepper:        return "Number"
 	case .Dropdown:       return "Dropdown"
 	case .Segmented:      return "Segmented"
 	case .Heading:        return "Heading"
 	case .Text:           return "Text"
 	case .Badge:          return "Badge"
 	case .Progress:       return "Progress"
+	case .Spinner:        return "Spinner"
+	case .Kbd:            return "Key Cap"
 	case .Stat:           return "Stat"
 	case .Alert:          return "Alert"
 	case .Tabs:           return "Tabs"
@@ -252,16 +260,51 @@ blueprint_template_label :: proc(tpl: Template_Kind) -> string {
 	return "Dashboard"
 }
 
-blueprint_variant_label :: proc(v: Node_Variant) -> string {
-	switch v {
+blueprint_intent_label :: proc(it: ui.Intent) -> string {
+	switch it {
 	case .Neutral: return "Neutral"
 	case .Primary: return "Primary"
-	case .Accent:  return "Accent"
+	case .Info:    return "Info"
 	case .Success: return "Success"
 	case .Warning: return "Warning"
 	case .Danger:  return "Danger"
 	}
 	return "Neutral"
+}
+
+blueprint_face_label :: proc(f: ui.Button_Face) -> string {
+	switch f {
+	case .Raised:  return "Raised"
+	case .Ghost:   return "Ghost"
+	case .Toggled: return "Toggled"
+	case .Link:    return "Link"
+	case .Row:     return "Row"
+	}
+	return "Raised"
+}
+
+blueprint_hue_label :: proc(h: ui.Hue) -> string {
+	switch h {
+	case .Accent: return "Accent"
+	case .Blue:   return "Blue"
+	case .Purple: return "Purple"
+	case .Green:  return "Green"
+	case .Yellow: return "Yellow"
+	case .Red:    return "Red"
+	case .Cyan:   return "Cyan"
+	case .Rose:   return "Rose"
+	}
+	return "Accent"
+}
+
+blueprint_finish_label :: proc(f: ui.Finish) -> string {
+	switch f {
+	case .Flat:     return "Flat"
+	case .Gradient: return "Gradient"
+	case .Machined: return "Machined"
+	case .Edged:    return "Edged"
+	}
+	return "Machined"
 }
 
 // Splits a comma-separated option list into trimmed non-empty strings.
@@ -293,10 +336,16 @@ free_node_strings :: proc(n: ^Blueprint_Node, allocator: Allocator) {
 blueprint_destroy :: proc(doc: ^Blueprint, allocator: Allocator) {
 	if doc == nil do return
 	if len(doc.name) > 0 do memory.allocator_free_string(allocator, doc.name)
+	if len(doc.theme_name) > 0 do memory.allocator_free_string(allocator, doc.theme_name)
 	for &n in collections.array_alloc_slice(&doc.nodes) {
 		free_node_strings(&n, allocator)
 	}
 	collections.array_alloc_destroy(&doc.nodes)
+	ctx := context
+	ctx.allocator = allocator
+	push_context ctx {
+		flowgraph.graph_destroy(&doc.actions)
+	}
 	doc^ = {}
 }
 
@@ -310,7 +359,11 @@ blueprint_clone :: proc(src: ^Blueprint, allocator: Allocator) -> Blueprint {
 		viewport    = src.viewport,
 		zoom        = src.zoom,
 		dark_mode   = src.dark_mode,
+		theme_name  = strings.clone_or_empty(allocator, src.theme_name),
+		finish      = src.finish,
+		rounding    = src.rounding,
 		template    = src.template,
+		actions     = flowgraph.graph_clone(src.actions, allocator),
 		serial      = src.serial,
 	}
 	for n in collections.array_alloc_slice(&src.nodes) {
@@ -363,16 +416,18 @@ blueprint_default_node :: proc(kind: Node_Kind, parent_id: i32, id: i32, allocat
 		id             = id,
 		parent_id      = parent_id,
 		kind           = kind,
-		variant        = .Neutral,
+		intent         = .Neutral,
+		face           = .Raised,
+		hue            = .Accent,
 		align          = .Start,
 		width_mode     = .Fill,
 		width_value    = 220,
 		height_mode    = .Auto,
-		height_value   = 36,
+		height_value   = 28,
 		font_size      = 0,
 		padding        = 0,
 		gap            = 10,
-		radius         = 8,
+		radius         = -1, // inherit global theme rounding by default
 		columns        = 2,
 		checked        = false,
 		enabled        = true,
@@ -385,93 +440,89 @@ blueprint_default_node :: proc(kind: Node_Kind, parent_id: i32, id: i32, allocat
 	switch kind {
 	case .Root:
 		n.label = strings.clone_or_empty(allocator, "Screen")
-		n.padding = 24
-		n.gap = 16
-		n.radius = 12
+		n.padding = 20
+		n.gap = 14
 	case .Column:
 		n.label = strings.clone_or_empty(allocator, "Column")
-		n.padding = 0
 		n.gap = 10
 	case .Row:
 		n.label = strings.clone_or_empty(allocator, "Row")
-		n.padding = 0
-		n.gap = 12
+		n.gap = 8
 	case .Card:
-		n.label = strings.clone_or_empty(allocator, "Card")
-		n.padding = 18
-		n.gap = 12
-		n.radius = 10
+		n.label = strings.clone_or_empty(allocator, "Panel")
+		n.padding = 14
+		n.gap = 10
 	case .Grid:
 		n.label = strings.clone_or_empty(allocator, "Grid")
-		n.padding = 0
 		n.gap = 12
 		n.columns = 2
 	case .Spacer:
 		n.label = strings.clone_or_empty(allocator, "Spacer")
 		n.height_mode = .Px
-		n.height_value = 16
+		n.height_value = 12
 	case .Divider:
 		n.label = strings.clone_or_empty(allocator, "Divider")
-		n.height_mode = .Px
-		n.height_value = 1
+		n.height_mode = .Auto
 	case .Button:
 		n.label = strings.clone_or_empty(allocator, "Action")
 		n.width_mode = .Auto
-		n.height_mode = .Em
-		n.height_value = 2.2
+		n.height_mode = .Auto
+		n.face = .Raised
 	case .Primary_Button:
-		n.label = strings.clone_or_empty(allocator, "Continue")
-		n.variant = .Primary
+		n.label = strings.clone_or_empty(allocator, "Send")
+		n.intent = .Primary
+		n.face = .Raised
 		n.width_mode = .Auto
-		n.height_mode = .Em
-		n.height_value = 2.2
+		n.height_mode = .Auto
 	case .Input:
-		n.label = strings.clone_or_empty(allocator, "Field Label")
+		n.label = strings.clone_or_empty(allocator, "Field")
 		n.placeholder = strings.clone_or_empty(allocator, "Enter value...")
-		n.height_mode = .Em
-		n.height_value = 2.2
+		n.height_mode = .Auto
 	case .Text_Area:
 		n.label = strings.clone_or_empty(allocator, "Notes")
 		n.placeholder = strings.clone_or_empty(allocator, "Write multi-line details...")
 		n.height_mode = .Px
-		n.height_value = 112
+		n.height_value = 96
 	case .Checkbox:
-		n.label = strings.clone_or_empty(allocator, "Enable option")
+		n.label = strings.clone_or_empty(allocator, "Round the corners")
 		n.width_mode = .Auto
 		n.checked = true
 	case .Switch:
-		n.label = strings.clone_or_empty(allocator, "Live updates")
+		n.label = strings.clone_or_empty(allocator, "Keep the metadata")
 		n.checked = true
+	case .Radio:
+		n.label = strings.clone_or_empty(allocator, "Sizing")
+		n.options = strings.clone_or_empty(allocator, "Fit, Fill, Stretch")
+		n.selected_index = 1
+		n.width_mode = .Auto
 	case .Slider:
-		n.label = strings.clone_or_empty(allocator, "Opacity")
-		n.height_mode = .Em
-		n.height_value = 2.0
-		n.value = 72
+		n.label = strings.clone_or_empty(allocator, "Volume")
+		n.value = 64
 		n.min_value = 0
 		n.max_value = 100
 		n.step = 1
+	case .Range:
+		n.label = strings.clone_or_empty(allocator, "Hours")
+		n.value = 9
+		n.min_value = 0
+		n.max_value = 24
+		n.step = 1
+		n.selected_index = 17
 	case .Stepper:
-		n.label = strings.clone_or_empty(allocator, "Workers")
-		n.width_mode = .Auto
-		n.height_mode = .Em
-		n.height_value = 2.2
-		n.value = 4
+		n.label = strings.clone_or_empty(allocator, "Quality")
+		n.value = 82
 		n.min_value = 1
-		n.max_value = 32
+		n.max_value = 100
 		n.step = 1
 	case .Dropdown:
 		n.label = strings.clone_or_empty(allocator, "Profile")
 		n.options = strings.clone_or_empty(allocator, "Auto, Balanced, Performance")
 		n.selected_index = 1
-		n.height_mode = .Em
-		n.height_value = 2.2
 	case .Segmented:
-		n.label = strings.clone_or_empty(allocator, "Range")
-		n.options = strings.clone_or_empty(allocator, "Day, Week, Month")
-		n.selected_index = 1
+		n.label = strings.clone_or_empty(allocator, "Format")
+		n.options = strings.clone_or_empty(allocator, "PNG, JPEG, WebP")
+		n.selected_index = 2
 		n.width_mode = .Auto
-		n.height_mode = .Em
-		n.height_value = 2.2
 	case .Heading:
 		n.label = strings.clone_or_empty(allocator, "Section Heading")
 		n.font_size = 18
@@ -479,38 +530,40 @@ blueprint_default_node :: proc(kind: Node_Kind, parent_id: i32, id: i32, allocat
 		n.label = strings.clone_or_empty(allocator, "Clear supporting copy with immediate-mode layout.")
 		n.font_size = 13
 	case .Badge:
-		n.label = strings.clone_or_empty(allocator, "STATUS")
-		n.variant = .Accent
+		n.label = strings.clone_or_empty(allocator, "green")
+		n.hue = .Green
 		n.width_mode = .Auto
-		n.radius = 6
 	case .Progress:
-		n.label = strings.clone_or_empty(allocator, "Upload progress")
-		n.variant = .Primary
+		n.label = strings.clone_or_empty(allocator, "Rollout")
+		n.intent = .Primary
 		n.height_mode = .Px
-		n.height_value = 8
-		n.value = 68
+		n.height_value = 7
+		n.value = 62
 		n.min_value = 0
 		n.max_value = 100
 		n.step = 1
+	case .Spinner:
+		n.label = strings.clone_or_empty(allocator, "Encoding 3 of 8")
+		n.width_mode = .Auto
+	case .Kbd:
+		n.label = strings.clone_or_empty(allocator, "Shortcut")
+		n.options = strings.clone_or_empty(allocator, "Ctrl, Shift, P")
+		n.width_mode = .Auto
 	case .Stat:
 		n.label = strings.clone_or_empty(allocator, "0.8 ms")
-		n.secondary_text = strings.clone_or_empty(allocator, "Frame time · -12%")
-		n.variant = .Accent
-		n.padding = 16
-		n.radius = 10
-		n.font_size = 24
-	case .Alert:
-		n.label = strings.clone_or_empty(allocator, "Checks passed")
-		n.secondary_text = strings.clone_or_empty(allocator, "Signed release manifest verified cleanly.")
-		n.variant = .Success
+		n.secondary_text = strings.clone_or_empty(allocator, "Frame time")
+		n.hue = .Cyan
 		n.padding = 14
-		n.radius = 10
+		n.font_size = 22
+	case .Alert:
+		n.label = strings.clone_or_empty(allocator, "Every service answers")
+		n.secondary_text = strings.clone_or_empty(allocator, "Signed release manifest verified cleanly.")
+		n.hue = .Green
+		n.padding = 12
 	case .Tabs:
 		n.label = strings.clone_or_empty(allocator, "Sections")
 		n.options = strings.clone_or_empty(allocator, "Overview, Analytics, Billing")
 		n.selected_index = 0
-		n.height_mode = .Em
-		n.height_value = 2.2
 	case .Breadcrumb:
 		n.label = strings.clone_or_empty(allocator, "Path")
 		n.options = strings.clone_or_empty(allocator, "Workspace, Trame, Designer")
@@ -519,12 +572,25 @@ blueprint_default_node :: proc(kind: Node_Kind, parent_id: i32, id: i32, allocat
 	return n
 }
 
-// Replaces `node.label` safely with a heap-owned copy.
-blueprint_set_label :: proc(doc: ^Blueprint, id: i32, text: string, allocator: Allocator) -> bool {
+// Replaces `doc.theme_name` safely with a heap-owned copy.
+blueprint_set_theme_name :: proc(doc: ^Blueprint, name: string, allocator: Allocator) -> bool {
+	if doc == nil || doc.theme_name == name do return false
+	if len(doc.theme_name) > 0 do memory.allocator_free_string(allocator, doc.theme_name)
+	doc.theme_name = strings.clone_or_empty(allocator, name)
+	doc.serial += 1
+	return true
+}
+
+// Replaces `node.label` safely with a heap-owned copy and optionally keeps wired Action targets synced.
+blueprint_set_label :: proc(doc: ^Blueprint, id: i32, text: string, allocator: Allocator, sync_actions: bool = true) -> bool {
 	n := blueprint_find(doc, id)
 	if n == nil || n.label == text do return false
+	old_label := strings.clone_or_empty(context.temp_allocator, n.label)
 	if len(n.label) > 0 do memory.allocator_free_string(allocator, n.label)
 	n.label = strings.clone_or_empty(allocator, text)
+	if sync_actions {
+		action_graph_rename_target(doc, id, old_label, text, allocator)
+	}
 	doc.serial += 1
 	return true
 }
@@ -570,7 +636,9 @@ bp_add :: proc(
 	placeholder: string = "",
 	secondary_text: string = "",
 	options: string = "",
-	variant: Maybe(Node_Variant) = nil,
+	intent: Maybe(ui.Intent) = nil,
+	face: Maybe(ui.Button_Face) = nil,
+	hue: Maybe(ui.Hue) = nil,
 	align: Node_Align = .Start,
 	width_mode: Maybe(Size_Mode) = nil,
 	width_value: f32 = -1,
@@ -579,7 +647,7 @@ bp_add :: proc(
 	font_size: f32 = -1,
 	padding: f32 = -1,
 	gap: f32 = -1,
-	radius: f32 = -1,
+	radius: Maybe(f32) = nil,
 	columns: i32 = 0,
 	checked: Maybe(bool) = nil,
 	enabled: bool = true,
@@ -608,7 +676,9 @@ bp_add :: proc(
 		if len(n.options) > 0 do memory.allocator_free_string(allocator, n.options)
 		n.options = strings.clone_or_empty(allocator, options)
 	}
-	if v, ok := variant.?; ok do n.variant = v
+	if it, ok := intent.?; ok do n.intent = it
+	if fc, ok := face.?; ok do n.face = fc
+	if hu, ok := hue.?; ok do n.hue = hu
 	n.align = align
 	if wm, ok := width_mode.?; ok do n.width_mode = wm
 	if width_value >= 0 do n.width_value = width_value
@@ -617,7 +687,7 @@ bp_add :: proc(
 	if font_size >= 0 do n.font_size = font_size
 	if padding >= 0 do n.padding = padding
 	if gap >= 0 do n.gap = gap
-	if radius >= 0 do n.radius = radius
+	if rad, ok := radius.?; ok do n.radius = rad
 	if columns > 0 do n.columns = columns
 	if c, ok := checked.?; ok do n.checked = c
 	n.enabled = enabled
@@ -632,108 +702,145 @@ bp_add :: proc(
 }
 
 // Builds one of the four starter templates into a fresh `Blueprint`.
-blueprint_make_template :: proc(tpl: Template_Kind, allocator: Allocator, viewport: Viewport_Preset = .Desktop, zoom: f32 = 1.0, dark_mode: bool = true) -> Blueprint {
+blueprint_make_template :: proc(
+	tpl: Template_Kind,
+	allocator: Allocator,
+	viewport: Viewport_Preset = .Desktop,
+	zoom: f32 = 1.0,
+	dark_mode: bool = true,
+	theme_name: string = "Graphite",
+	finish: ui.Finish = .Machined,
+	rounding: f32 = 1.0,
+) -> Blueprint {
 	doc := Blueprint{
 		name        = strings.clone_or_empty(allocator, blueprint_template_label(tpl)),
-		nodes       = collections.array_alloc_make(allocator, Blueprint_Node, 20),
+		nodes       = collections.array_alloc_make(allocator, Blueprint_Node, 24),
 		next_id     = 1,
 		selected_id = 1,
 		viewport    = viewport,
 		zoom        = zoom,
 		dark_mode   = dark_mode,
+		theme_name  = strings.clone_or_empty(allocator, theme_name != "" ? theme_name : "Graphite"),
+		finish      = finish,
+		rounding    = clamp(rounding, 0, 2),
 		template    = tpl,
 		serial      = 1,
 	}
 
 	switch tpl {
 	case .Dashboard:
-		root := bp_add(&doc, 0, .Root, "Dashboard", allocator, padding = 24, gap = 16, radius = 12)
-		hdr := bp_add(&doc, root, .Row, "Header Row", allocator, gap = 12)
-		_ = bp_add(&doc, hdr, .Heading, "Telemetry Overview", allocator, width_mode = .Auto, font_size = 19)
-		_ = bp_add(&doc, hdr, .Badge, "LIVE", allocator, variant = .Success, width_mode = .Auto, radius = 6)
+		root := bp_add(&doc, 0, .Root, "Dashboard", allocator, padding = 20, gap = 14)
+
+		// Header row: title, hue soft-pair badge, ghost + raised primary actions.
+		hdr := bp_add(&doc, root, .Row, "Header Row", allocator, gap = 8)
+		_ = bp_add(&doc, hdr, .Heading, "Release Overview", allocator, width_mode = .Auto, font_size = 19)
+		_ = bp_add(&doc, hdr, .Badge, "green", allocator, hue = .Green, width_mode = .Auto)
 		_ = bp_add(&doc, hdr, .Spacer, "Spacer", allocator)
-		cta := bp_add(&doc, hdr, .Primary_Button, "Deploy Release", allocator, variant = .Primary, width_mode = .Auto, height_mode = .Em, height_value = 2.3)
+		_ = bp_add(&doc, hdr, .Button, "Dry Run", allocator, intent = .Neutral, face = .Ghost, width_mode = .Auto)
+		cta := bp_add(&doc, hdr, .Primary_Button, "Send", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
 
-		_ = bp_add(&doc, root, .Alert, "Pipeline healthy", allocator, secondary_text = "Damaged-rect GPU pass active with Slug text and zero dropped frames.", variant = .Success)
+		// Intent buttons card (sister layout to showcase_intents.webp).
+		btns_card := bp_add(&doc, root, .Card, "Intents and Faces", allocator, padding = 14, gap = 10)
+		btn_row := bp_add(&doc, btns_card, .Row, "Raised Intents", allocator, gap = 8)
+		_ = bp_add(&doc, btn_row, .Button, "Neutral", allocator, intent = .Neutral, face = .Raised, width_mode = .Auto)
+		_ = bp_add(&doc, btn_row, .Primary_Button, "Primary", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
+		_ = bp_add(&doc, btn_row, .Button, "Details", allocator, intent = .Info, face = .Raised, width_mode = .Auto)
+		_ = bp_add(&doc, btn_row, .Button, "Save", allocator, intent = .Success, face = .Raised, width_mode = .Auto)
+		_ = bp_add(&doc, btn_row, .Button, "Stop", allocator, intent = .Warning, face = .Raised, width_mode = .Auto)
+		_ = bp_add(&doc, btn_row, .Button, "Delete", allocator, intent = .Danger, face = .Raised, width_mode = .Auto)
 
-		kpis := bp_add(&doc, root, .Grid, "KPI Grid", allocator, gap = 14, columns = 2)
-		_ = bp_add(&doc, kpis, .Stat, "0.8 ms", allocator, secondary_text = "FRAME TIME · -14% vs baseline", variant = .Accent, padding = 16, radius = 10, font_size = 24)
-		_ = bp_add(&doc, kpis, .Stat, "0.0 %", allocator, secondary_text = "IDLE CPU · event-driven wake", variant = .Success, padding = 16, radius = 10, font_size = 24)
+		pills_row := bp_add(&doc, btns_card, .Row, "Hue Soft Pairs", allocator, gap = 6)
+		_ = bp_add(&doc, pills_row, .Badge, "accent", allocator, hue = .Accent, width_mode = .Auto)
+		_ = bp_add(&doc, pills_row, .Badge, "blue", allocator, hue = .Blue, width_mode = .Auto)
+		_ = bp_add(&doc, pills_row, .Badge, "purple", allocator, hue = .Purple, width_mode = .Auto)
+		_ = bp_add(&doc, pills_row, .Badge, "green", allocator, hue = .Green, width_mode = .Auto)
+		_ = bp_add(&doc, pills_row, .Badge, "yellow", allocator, hue = .Yellow, width_mode = .Auto)
+		_ = bp_add(&doc, pills_row, .Badge, "red", allocator, hue = .Red, width_mode = .Auto)
+		_ = bp_add(&doc, pills_row, .Badge, "cyan", allocator, hue = .Cyan, width_mode = .Auto)
+		_ = bp_add(&doc, pills_row, .Badge, "rose", allocator, hue = .Rose, width_mode = .Auto)
 
-		panel := bp_add(&doc, root, .Card, "Release Panel", allocator, padding = 18, gap = 12, radius = 10)
-		_ = bp_add(&doc, panel, .Heading, "Quick Release", allocator, font_size = 16)
-		_ = bp_add(&doc, panel, .Progress, "Rollout completion", allocator, variant = .Primary, height_mode = .Px, height_value = 8, value = 78)
-		_ = bp_add(&doc, panel, .Input, "Version Tag", allocator, placeholder = "v0.9.4", height_mode = .Em, height_value = 2.3)
-		_ = bp_add(&doc, panel, .Switch, "Verify Minisign checksums", allocator, checked = true)
-		actions := bp_add(&doc, panel, .Row, "Action Row", allocator, gap = 10)
-		_ = bp_add(&doc, actions, .Primary_Button, "Publish", allocator, variant = .Primary, width_mode = .Auto, height_mode = .Em, height_value = 2.3)
-		_ = bp_add(&doc, actions, .Button, "Dry Run", allocator, variant = .Neutral, width_mode = .Auto, height_mode = .Em, height_value = 2.3)
+		// Two-column showcase-grade cards: Export Controls | Options & Progress.
+		grid := bp_add(&doc, root, .Grid, "Controls Grid", allocator, gap = 12, columns = 2)
+
+		export_card := bp_add(&doc, grid, .Card, "Export", allocator, padding = 14, gap = 10)
+		_ = bp_add(&doc, export_card, .Stepper, "Quality", allocator, value = 82, min_value = 1, max_value = 100, step = 1)
+		_ = bp_add(&doc, export_card, .Segmented, "Format", allocator, options = "PNG, JPEG, WebP", selected_index = 2, width_mode = .Auto)
+		_ = bp_add(&doc, export_card, .Input, "Output", allocator, placeholder = "harbour-at-dusk.webp")
+
+		opts_card := bp_add(&doc, grid, .Card, "Options", allocator, padding = 14, gap = 10)
+		_ = bp_add(&doc, opts_card, .Switch, "Open the folder after", allocator, checked = true)
+		_ = bp_add(&doc, opts_card, .Switch, "Keep the metadata", allocator, checked = false)
+		_ = bp_add(&doc, opts_card, .Checkbox, "Round the corners", allocator, width_mode = .Auto, checked = true)
+		_ = bp_add(&doc, opts_card, .Radio, "Fit Mode", allocator, options = "Fit, Fill, Stretch", selected_index = 1, width_mode = .Auto)
+		_ = bp_add(&doc, opts_card, .Progress, "Encoding 3 of 8", allocator, intent = .Primary, height_mode = .Px, height_value = 7, value = 62)
+
 		doc.selected_id = cta
 
 	case .App_Shell:
-		root := bp_add(&doc, 0, .Root, "App Shell", allocator, padding = 20, gap = 14, radius = 12)
-		bar := bp_add(&doc, root, .Row, "Top Bar", allocator, gap = 10)
+		root := bp_add(&doc, 0, .Root, "App Shell", allocator, padding = 18, gap = 12)
+		bar := bp_add(&doc, root, .Row, "Top Bar", allocator, gap = 8)
 		_ = bp_add(&doc, bar, .Breadcrumb, "Path", allocator, options = "Workspace, Trame, Designer", selected_index = 2, width_mode = .Auto)
 		_ = bp_add(&doc, bar, .Spacer, "Spacer", allocator)
-		_ = bp_add(&doc, bar, .Button, "Share", allocator, width_mode = .Auto)
-		_ = bp_add(&doc, bar, .Primary_Button, "New File", allocator, variant = .Primary, width_mode = .Auto)
+		_ = bp_add(&doc, bar, .Kbd, "Search Key", allocator, options = "Ctrl, K", width_mode = .Auto)
+		_ = bp_add(&doc, bar, .Button, "Share", allocator, face = .Ghost, width_mode = .Auto)
+		_ = bp_add(&doc, bar, .Primary_Button, "New File", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
 
 		_ = bp_add(&doc, root, .Tabs, "Workspace Tabs", allocator, options = "Overview, Components, Builds", selected_index = 0)
 
-		body := bp_add(&doc, root, .Row, "Split Body", allocator, gap = 16)
-		nav := bp_add(&doc, body, .Card, "Sidebar", allocator, width_mode = .Px, width_value = 186, padding = 14, gap = 8, radius = 10)
-		_ = bp_add(&doc, nav, .Badge, "NATIVE", allocator, variant = .Accent, width_mode = .Auto)
-		_ = bp_add(&doc, nav, .Button, "Overview", allocator, variant = .Primary, width_mode = .Fill)
-		_ = bp_add(&doc, nav, .Button, "Documents", allocator, width_mode = .Fill)
-		_ = bp_add(&doc, nav, .Button, "History", allocator, width_mode = .Fill)
+		body := bp_add(&doc, root, .Row, "Split Body", allocator, gap = 12)
+		nav := bp_add(&doc, body, .Card, "Navigation", allocator, width_mode = .Px, width_value = 176, padding = 12, gap = 6)
+		_ = bp_add(&doc, nav, .Badge, "native", allocator, hue = .Cyan, width_mode = .Auto)
+		_ = bp_add(&doc, nav, .Button, "Overview", allocator, intent = .Primary, face = .Toggled, width_mode = .Fill)
+		_ = bp_add(&doc, nav, .Button, "Documents", allocator, face = .Ghost, width_mode = .Fill)
+		_ = bp_add(&doc, nav, .Button, "History", allocator, face = .Ghost, width_mode = .Fill)
 
-		main_card := bp_add(&doc, body, .Card, "Main View", allocator, padding = 18, gap = 12, radius = 10)
-		_ = bp_add(&doc, main_card, .Heading, "Active Project", allocator, font_size = 18)
+		main_card := bp_add(&doc, body, .Card, "Active Project", allocator, padding = 14, gap = 10)
 		_ = bp_add(&doc, main_card, .Text, "Plain Formula procedures rebuild layout each frame while focus and scroll persist by key.", allocator)
 		_ = bp_add(&doc, main_card, .Input, "Quick Filter", allocator, placeholder = "Filter modules...")
-		row := bp_add(&doc, main_card, .Row, "Footer Row", allocator, gap = 10)
-		_ = bp_add(&doc, row, .Primary_Button, "Open", allocator, variant = .Primary, width_mode = .Auto)
-		_ = bp_add(&doc, row, .Button, "Inspect", allocator, width_mode = .Auto)
+		row := bp_add(&doc, main_card, .Row, "Footer Row", allocator, gap = 8)
+		_ = bp_add(&doc, row, .Primary_Button, "Open", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
+		_ = bp_add(&doc, row, .Button, "Inspect", allocator, intent = .Info, face = .Ghost, width_mode = .Auto)
 		doc.selected_id = main_card
 
 	case .Settings:
-		root := bp_add(&doc, 0, .Root, "Settings", allocator, padding = 24, gap = 16, radius = 12)
-		_ = bp_add(&doc, root, .Heading, "Preferences", allocator, font_size = 20)
+		root := bp_add(&doc, 0, .Root, "Settings", allocator, padding = 20, gap = 14)
+		_ = bp_add(&doc, root, .Heading, "Preferences", allocator, font_size = 19)
 		_ = bp_add(&doc, root, .Tabs, "Settings Sections", allocator, options = "Appearance, Performance, Updates", selected_index = 0)
 
-		c1 := bp_add(&doc, root, .Card, "Appearance", allocator, padding = 18, gap = 12, radius = 10)
-		_ = bp_add(&doc, c1, .Segmented, "Density", allocator, options = "Compact, Balanced, Relaxed", selected_index = 1, width_mode = .Fill)
-		_ = bp_add(&doc, c1, .Dropdown, "Theme Family", allocator, options = "Midnight, Ember, Glacier, Nord", selected_index = 0)
+		c1 := bp_add(&doc, root, .Card, "Appearance", allocator, padding = 14, gap = 10)
+		_ = bp_add(&doc, c1, .Segmented, "Finish", allocator, options = "Machined, Edged, Flat", selected_index = 0, width_mode = .Auto)
+		_ = bp_add(&doc, c1, .Dropdown, "Theme", allocator, options = "Graphite, Midnight, Tokyo Night, Nord", selected_index = 0)
 		_ = bp_add(&doc, c1, .Slider, "Interface Scale", allocator, value = 100, min_value = 75, max_value = 150, step = 5)
 		_ = bp_add(&doc, c1, .Switch, "Follow system light and dark mode", allocator, checked = true)
 		_ = bp_add(&doc, c1, .Switch, "Reduce motion animations", allocator, checked = false)
 
-		c2 := bp_add(&doc, root, .Card, "Worker Pool", allocator, padding = 18, gap = 12, radius = 10)
+		c2 := bp_add(&doc, root, .Card, "Worker Pool", allocator, padding = 14, gap = 10)
 		_ = bp_add(&doc, c2, .Stepper, "Background Threads", allocator, value = 4, min_value = 1, max_value = 16, step = 1)
 		_ = bp_add(&doc, c2, .Checkbox, "Verify signed release manifests", allocator, width_mode = .Auto, checked = true)
-		row := bp_add(&doc, c2, .Row, "Save Row", allocator, gap = 10)
-		_ = bp_add(&doc, row, .Primary_Button, "Save Changes", allocator, variant = .Primary, width_mode = .Auto)
-		_ = bp_add(&doc, row, .Button, "Reset Defaults", allocator, variant = .Danger, width_mode = .Auto)
+		row := bp_add(&doc, c2, .Row, "Save Row", allocator, gap = 8)
+		_ = bp_add(&doc, row, .Primary_Button, "Save", allocator, intent = .Success, face = .Raised, width_mode = .Auto)
+		_ = bp_add(&doc, row, .Button, "Reset Defaults", allocator, intent = .Danger, face = .Link, width_mode = .Auto)
 		doc.selected_id = c1
 
 	case .Dialog:
-		root := bp_add(&doc, 0, .Root, "Dialog", allocator, padding = 24, gap = 16, radius = 12)
-		dlg := bp_add(&doc, root, .Card, "Export Dialog", allocator, align = .Center, width_mode = .Px, width_value = 460, padding = 22, gap = 14, radius = 12)
-		top := bp_add(&doc, dlg, .Row, "Title Row", allocator, gap = 10)
-		_ = bp_add(&doc, top, .Heading, "Export Formula Module", allocator, width_mode = .Auto, font_size = 18)
+		root := bp_add(&doc, 0, .Root, "Dialog", allocator, padding = 20, gap = 14)
+		dlg := bp_add(&doc, root, .Card, "Export Formula Module", allocator, align = .Center, width_mode = .Px, width_value = 440, padding = 18, gap = 12)
+		top := bp_add(&doc, dlg, .Row, "Status Row", allocator, gap = 8)
+		_ = bp_add(&doc, top, .Badge, "ready", allocator, hue = .Green, width_mode = .Auto)
 		_ = bp_add(&doc, top, .Spacer, "Spacer", allocator)
-		_ = bp_add(&doc, top, .Badge, "READY", allocator, variant = .Success, width_mode = .Auto, radius = 6)
-		_ = bp_add(&doc, dlg, .Alert, "Atomic off-thread export", allocator, secondary_text = "Writes generated trame:ui source without blocking the interface thread.", variant = .Accent)
+		_ = bp_add(&doc, top, .Kbd, "Shortcut", allocator, options = "Ctrl, E", width_mode = .Auto)
+		_ = bp_add(&doc, dlg, .Alert, "Atomic off-thread export", allocator, secondary_text = "Writes generated trame:ui source without blocking the interface thread.", hue = .Blue)
 		_ = bp_add(&doc, dlg, .Input, "Module Name", allocator, placeholder = "designed_view")
-		_ = bp_add(&doc, dlg, .Text_Area, "Header Comment", allocator, placeholder = "Optional license or usage note...", height_mode = .Px, height_value = 84)
-		_ = bp_add(&doc, dlg, .Checkbox, "Include standalone main entry point", allocator, width_mode = .Auto, checked = true)
+		_ = bp_add(&doc, dlg, .Text_Area, "Header Comment", allocator, placeholder = "Optional usage note...", height_mode = .Px, height_value = 76)
+		_ = bp_add(&doc, dlg, .Checkbox, "Include standalone entry point", allocator, width_mode = .Auto, checked = true)
 		_ = bp_add(&doc, dlg, .Divider, "Divider", allocator)
-		btns := bp_add(&doc, dlg, .Row, "Dialog Buttons", allocator, gap = 10)
+		btns := bp_add(&doc, dlg, .Row, "Dialog Buttons", allocator, gap = 8)
 		_ = bp_add(&doc, btns, .Spacer, "Spacer", allocator)
-		_ = bp_add(&doc, btns, .Button, "Cancel", allocator, width_mode = .Auto)
-		_ = bp_add(&doc, btns, .Primary_Button, "Export .fm", allocator, variant = .Primary, width_mode = .Auto)
+		_ = bp_add(&doc, btns, .Button, "Cancel", allocator, intent = .Neutral, face = .Ghost, width_mode = .Auto)
+		_ = bp_add(&doc, btns, .Primary_Button, "Export .fm", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
 		doc.selected_id = dlg
 	}
+	action_graph_populate_template(&doc, tpl, allocator)
 	return doc
 }
 
@@ -904,10 +1011,18 @@ blueprint_free_heap :: proc(bp: ^Blueprint) {
 }
 
 // Initializes a Live Designer blueprint session with starter template `tpl` as its history root.
-blueprint_session_init :: proc(s: ^Blueprint_Session, tpl: Template_Kind = .Dashboard, viewport: Viewport_Preset = .Desktop, dark_mode: bool = true) {
+blueprint_session_init :: proc(
+	s: ^Blueprint_Session,
+	tpl: Template_Kind = .Dashboard,
+	viewport: Viewport_Preset = .Desktop,
+	dark_mode: bool = true,
+	theme_name: string = "Graphite",
+	finish: ui.Finish = .Machined,
+	rounding: f32 = 1.0,
+) {
 	a := os.heap_allocator()
 	s^ = {allocator = a}
-	s.doc = blueprint_make_template(tpl, a, viewport, 1.0, dark_mode)
+	s.doc = blueprint_make_template(tpl, a, viewport, 1.0, dark_mode, theme_name, finish, rounding)
 	undo.tree_init(&s.history, blueprint_clone(&s.doc, a), blueprint_template_label(tpl), "Initial layout", a)
 }
 
@@ -926,15 +1041,18 @@ blueprint_session_commit :: proc(s: ^Blueprint_Session, label: string, detail: s
 	return undo.tree_commit(&s.history, blueprint_clone(&s.doc, s.allocator), label, detail, BLUEPRINT_UNDO_LIMIT, blueprint_free_heap)
 }
 
-// Switches to starter template `tpl` and commits a new history node.
+// Switches to starter template `tpl` while preserving viewport, zoom, and Trame appearance, and commits a history node.
 blueprint_session_apply_template :: proc(s: ^Blueprint_Session, tpl: Template_Kind) -> i32 {
 	if s == nil do return undo.NO_NODE
 	vp := s.doc.viewport
 	zm := s.doc.zoom
 	dm := s.doc.dark_mode
+	tn := strings.clone_or_empty(context.temp_allocator, s.doc.theme_name)
+	fn := s.doc.finish
+	rd := s.doc.rounding
 	ser := s.doc.serial + 1
 	blueprint_destroy(&s.doc, s.allocator)
-	s.doc = blueprint_make_template(tpl, s.allocator, vp, zm, dm)
+	s.doc = blueprint_make_template(tpl, s.allocator, vp, zm, dm, tn, fn, rd)
 	s.doc.serial = ser
 	return blueprint_session_commit(s, fmt.printf_alloc(context.temp_allocator, "Template: %s", fmt.value(blueprint_template_label(tpl))), "starter layout")
 }
