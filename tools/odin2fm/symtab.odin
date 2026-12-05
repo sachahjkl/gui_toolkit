@@ -25,6 +25,9 @@ BUILTIN_FMT_PKG        :: "formula:format"
 BUILTIN_SYNC_PKG       :: "formula:sync"
 BUILTIN_TIME_PKG       :: "formula:temporal"
 BUILTIN_VULKAN_PKG     :: "vendor:vulkan"
+BUILTIN_REFLECT_PKG    :: "formula:reflect"
+BUILTIN_MEM_PKG        :: "formula:memory"
+BUILTIN_VIRTUAL_PKG    :: "core:mem/virtual"
 
 OS_Tag :: enum u8 {
 	Linux,
@@ -140,6 +143,7 @@ Exported_Package :: struct {
 	string_consts:       map[string]bool,
 	optional_ok_procs:   map[string]bool,
 	fmt_vararg_procs:    map[string]int,
+	renames_pkg_context: bool,
 }
 
 Project_Index :: struct {
@@ -166,6 +170,8 @@ Package_Symtab :: struct {
 	fmt_vararg_procs:    map[string]int,
 	defined_procs:       map[string]bool,
 	top_names:           map[string]bool,
+	uses_runtime_context: bool,
+	renames_pkg_context: bool,
 }
 
 Scope_Frame :: struct {
@@ -660,7 +666,9 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 		   resolved_dir == BUILTIN_LINUX_PKG || resolved_dir == BUILTIN_DIFF_PKG ||
 		   resolved_dir == BUILTIN_NET_PKG || resolved_dir == BUILTIN_IO_PKG ||
 		   resolved_dir == BUILTIN_FMT_PKG || resolved_dir == BUILTIN_SYNC_PKG ||
-		   resolved_dir == BUILTIN_TIME_PKG || resolved_dir == BUILTIN_VULKAN_PKG {
+		   resolved_dir == BUILTIN_TIME_PKG || resolved_dir == BUILTIN_VULKAN_PKG ||
+		   resolved_dir == BUILTIN_REFLECT_PKG || resolved_dir == BUILTIN_MEM_PKG ||
+		   resolved_dir == BUILTIN_VIRTUAL_PKG {
 			out.pkg_dir = resolved_dir
 		} else {
 			out.pkg_dir = project_index_own(idx, resolved_dir)
@@ -763,6 +771,15 @@ resolve_file_import_dirs :: proc(
 			continue
 		case "vendor:vulkan":
 			out^[alias] = BUILTIN_VULKAN_PKG
+			continue
+		case "core:reflect", "formula:reflect":
+			out^[alias] = BUILTIN_REFLECT_PKG
+			continue
+		case "core:mem", "formula:memory":
+			out^[alias] = BUILTIN_MEM_PKG
+			continue
+		case "core:mem/virtual":
+			out^[alias] = BUILTIN_VIRTUAL_PKG
 			continue
 		}
 
@@ -928,6 +945,7 @@ project_index_add_package :: proc(
 	for pname, va_idx in local_pkg.fmt_vararg_procs {
 		epkg.fmt_vararg_procs[project_index_own(idx, pname)] = va_idx
 	}
+	epkg.renames_pkg_context = local_pkg.renames_pkg_context
 
 	idx.packages_by_dir[clean_abs] = epkg
 	if len(clean_rel) > 0 && clean_rel != "." {
@@ -1226,6 +1244,7 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 
 	case ^ast.Typeid_Type:
 		return Type_Info{
+			type_name  = "typeid",
 			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
 			origin_src = src,
 		}
@@ -1263,7 +1282,17 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			case "Logger":
 				return Type_Info{type_name = "Logger", raw_type = "Logger"}
 			case "Context":
-				return Type_Info{type_name = "Context", raw_type = "Context"}
+				if target_dir == BUILTIN_RUNTIME_PKG {
+					return Type_Info{type_name = "Context", raw_type = "Context"}
+				}
+			case "Dynamic_Arena":
+				if target_dir == BUILTIN_MEM_PKG {
+					return Type_Info{pkg_dir = BUILTIN_MEM_PKG, type_name = "Dynamic_Arena", raw_type = raw}
+				}
+			case "Type_Info":
+				if target_dir == BUILTIN_RUNTIME_PKG || target_dir == BUILTIN_REFLECT_PKG {
+					return Type_Info{pkg_dir = BUILTIN_REFLECT_PKG, type_name = "Type_Info", raw_type = raw}
+				}
 			case "Logger_Level":
 				return Type_Info{kind = .Enum, type_name = "log.Level", raw_type = raw}
 			case "Builder", "Allocator_Builder":
@@ -1682,6 +1711,9 @@ symtab_infer_expr :: proc(
 			if base_ti.kind == .Source_Place && (e.field.name == "file_path" || e.field.name == "file" || e.field.name == "procedure") {
 				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 			}
+			if e.field.name == "id" && (base_ti.type_name == "any" || (base_ti.pkg_dir == BUILTIN_REFLECT_PKG && base_ti.type_name == "Type_Info")) {
+				return Type_Info{type_name = "typeid", raw_type = "typeid"}
+			}
 			if base_ti.kind == .Fixed_Array && base_ti.fixed_len > 0 && len(e.field.name) >= 2 && len(e.field.name) <= 4 {
 				if _, sw_len, is_sw := parse_multi_swizzle(e.field.name, base_ti.fixed_len); is_sw {
 					return Type_Info{
@@ -1823,6 +1855,9 @@ symtab_infer_expr :: proc(
 			if id.name == "rawptr" {
 				return Type_Info{type_name = "rawptr", raw_type = "rawptr"}
 			}
+			if id.name == "type_info_of" {
+				return Type_Info{is_ptr = true, pkg_dir = BUILTIN_REFLECT_PKG, type_name = "Type_Info", raw_type = "^reflect.Type_Info"}
+			}
 			if id.name == "reserve" || id.name == "reserve_soa" {
 				return Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
 			}
@@ -1916,10 +1951,35 @@ symtab_infer_expr :: proc(
 					     "set_env", "unset_env":
 						return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 					case "close", "sync", "flush", "chmod", "symlink", "link", "truncate",
-					     "process_kill", "process_close", "chdir", "change_directory", "remove",
-					     "make_directory", "make_directory_all", "rename", "copy_file":
+					     "process_kill", "process_close", "chdir", "change_directory", "set_working_directory", "remove",
+					     "make_directory", "make_directory_all", "rename", "copy_file", "copy_directory_all":
 						return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 					}
+				}
+				if target_dir == BUILTIN_VIRTUAL_PKG {
+					switch se.field.name {
+					case "commit", "decommit", "protect":
+						return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+					}
+				}
+				if target_dir == BUILTIN_REFLECT_PKG {
+					switch se.field.name {
+					case "type_info_of", "type_info_base":
+						return Type_Info{is_ptr = true, pkg_dir = BUILTIN_REFLECT_PKG, type_name = "Type_Info", raw_type = "^reflect.Type_Info"}
+					case "enum_field_names":
+						return Type_Info{kind = .Slice, elem_type = "string", raw_type = "[]string"}
+					case "enum_field_values":
+						return Type_Info{kind = .Slice, elem_type = "reflect.Type_Info_Enum_Value", raw_type = "[]reflect.Type_Info_Enum_Value"}
+					case "struct_field_count":
+						return Type_Info{type_name = "int", raw_type = "int"}
+					case "struct_field_at":
+						return Type_Info{pkg_dir = BUILTIN_REFLECT_PKG, type_name = "Struct_Field", raw_type = "reflect.Struct_Field"}
+					case "is_struct":
+						return Type_Info{type_name = "bool", raw_type = "bool"}
+					}
+				}
+				if target_dir == BUILTIN_RUNTIME_PKG && se.field.name == "type_info_base" {
+					return Type_Info{is_ptr = true, pkg_dir = BUILTIN_REFLECT_PKG, type_name = "Type_Info", raw_type = "^reflect.Type_Info"}
 				}
 				if target_dir == BUILTIN_JSON_PKG && se.field.name == "unmarshal" {
 					return Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = "json.Parse_Error"}
@@ -2189,9 +2249,24 @@ symtab_infer_multi_rhs :: proc(
 						switch se.field.name {
 						case "read_link", "temp_directory", "temp_dir", "get_working_directory", "get_executable_path",
 						     "user_home_dir", "user_config_dir", "user_cache_dir", "get_absolute_path",
-						     "make_directory_temp":
+						     "make_directory_temp", "walker_error":
 							out := make([]Type_Info, 2, allocator)
 							out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
+							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						case "walker_walk":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{pkg_dir = BUILTIN_OS_PKG, type_name = "File_Info", raw_type = "os.File_Info"}
+							out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
+							return out
+						case "process_list":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{kind = .Slice, elem_type = "int", raw_type = "[]int"}
+							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						case "process_info_by_pid":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{pkg_dir = BUILTIN_OS_PKG, type_name = "Process_Info", raw_type = "os.Process_Info"}
 							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 							return out
 						case "open", "create":
@@ -2236,6 +2311,24 @@ symtab_infer_multi_rhs :: proc(
 							out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 							return out
 						}
+					}
+					if target_dir == BUILTIN_VIRTUAL_PKG && se.field.name == "reserve" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{kind = .Slice, elem_type = "u8", raw_type = "[]u8"}
+						out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+						return out
+					}
+					if target_dir == BUILTIN_MEM_PKG && se.field.name == "alloc" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{type_name = "rawptr", raw_type = "rawptr"}
+						out[1] = Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
+						return out
+					}
+					if target_dir == BUILTIN_REFLECT_PKG && se.field.name == "struct_tag_lookup" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
+						out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
+						return out
 					}
 					if (target_dir == BUILTIN_IMAGE_PKG || target_dir == BUILTIN_IMAGE_PNG_PKG ||
 					    target_dir == BUILTIN_IMAGE_BMP_PKG || target_dir == BUILTIN_IMAGE_JPEG_PKG) &&
@@ -2965,6 +3058,45 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 	}
 }
 
+@(private = "file")
+file_uses_runtime_context :: proc(file: ^ast.File, file_imports: ^map[string]string) -> bool {
+	if file == nil || file_imports == nil do return false
+	has_runtime := false
+	for _, dir in file_imports^ {
+		if dir == BUILTIN_RUNTIME_PKG {
+			has_runtime = true
+			break
+		}
+	}
+	if !has_runtime do return false
+
+	State :: struct {
+		file_imports: ^map[string]string,
+		found:        bool,
+	}
+	state := State{file_imports = file_imports}
+	visit_fn :: proc(visitor: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
+		if node == nil do return nil
+		st := (^State)(visitor.data)
+		if st.found do return nil
+		if se, is_se := node.derived.(^ast.Selector_Expr); is_se && se.field != nil && se.field.name == "Context" {
+			if pkg_id, is_pkg := se.expr.derived_expr.(^ast.Ident); is_pkg {
+				if dir, ok := st.file_imports^[pkg_id.name]; ok && dir == BUILTIN_RUNTIME_PKG {
+					st.found = true
+					return nil
+				}
+			}
+		}
+		return visitor
+	}
+	v := ast.Visitor{visit = visit_fn, data = &state}
+	for decl in file.decls {
+		if state.found do break
+		ast.walk(&v, decl)
+	}
+	return state.found
+}
+
 symtab_build :: proc(pkg: ^Package_Symtab, files: []^ast.File, opts: ^Translate_Options = nil) {
 	file_imports_list := make([]map[string]string, len(files))
 	owned_dirs := make([dynamic]string, 0, 16)
@@ -2991,6 +3123,12 @@ symtab_build :: proc(pkg: ^Package_Symtab, files: []^ast.File, opts: ^Translate_
 		for decl in file.decls {
 			symtab_scan_stmt_pass1(pkg, file.src, decl, &file_imports_list[i])
 		}
+		if !pkg.uses_runtime_context && file_uses_runtime_context(file, &file_imports_list[i]) {
+			pkg.uses_runtime_context = true
+		}
+	}
+	if pkg.uses_runtime_context && ("Context" in pkg.structs || "Context" in pkg.type_aliases) {
+		pkg.renames_pkg_context = true
 	}
 
 	// Pass 2: resolve globals and procedure return types using the complete package type table.

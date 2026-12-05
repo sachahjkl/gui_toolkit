@@ -3989,7 +3989,7 @@ mixed :: proc(op: Opcode) -> (string, int) {
 		testing.expectf(t, !strings.contains(out, `alias_push`), "duplicate enum value should be deduplicated:\n%s", out)
 	}
 
-	// Case 2: unlowered reflect.* remains -> import "core:reflect" is preserved and flagged.
+	// Case 2: unlowered reflect.* remains -> import "core:reflect" maps to "formula:reflect".
 	{
 		stats: Translate_Stats
 		stats_init(&stats)
@@ -4006,8 +4006,8 @@ mixed :: proc(op: Opcode) -> (string, int) {
 		out := outs[1]
 		testing.expect(t, all_ok)
 		testing.expect_value(t, stats.parse_errors, 0)
-		testing.expect(t, len(stats.unmapped_imports) == 1)
-		testing.expectf(t, strings.contains(out, `import "core:reflect"`), "expected core:reflect preserved:\n%s", out)
+		testing.expect_value(t, len(stats.unmapped_imports), 0)
+		testing.expectf(t, strings.contains(out, `import "formula:reflect"`), "expected formula:reflect mapped:\n%s", out)
 		testing.expectf(t, strings.contains(out, `reflect.struct_field_count(Foo)`), "got:\n%s", out)
 	}
 }
@@ -5217,4 +5217,184 @@ scan_idents :: proc(text: string) -> int {
 	testing.expectf(t, strings.contains(out, `_odin_tok_init(&t, text, "a.odin")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "tok := _odin_tok_scan(&t)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_Odin_Token :: struct"), "got:\n%s", out)
+}
+
+@(test)
+test_wave22_reflect_type_info_and_any :: proc(t: ^testing.T) {
+	// File without core:reflect import: auto-imports formula:reflect for Type_Info, type_info_of, and standalone any.
+	src := `package wave22_reflect
+
+import "base:runtime"
+import "core:fmt"
+
+Point :: struct {
+	x, y: f32,
+}
+
+inspect_any :: proc(v: any) -> string {
+	any_flag := false
+	_ = any_flag
+	ti := type_info_of(v.id)
+	if ptr, ok := runtime.type_info_base(ti).variant.(runtime.Type_Info_Pointer); ok && ptr.elem != nil {
+		return fmt.tprint(any{v.data, ti.id})
+	}
+	if _, ok := ti.variant.(runtime.Type_Info_Slice); ok {
+		s := (^runtime.Raw_Slice)(v.data)
+		return fmt.tprintf("%d", s.len)
+	}
+	return fmt.tprint(ti.id)
+}
+
+inspect_generic :: proc(p: ^$T, id: typeid) -> (^runtime.Type_Info, ^runtime.Type_Info, ^runtime.Type_Info, ^runtime.Type_Info) {
+	_ = p
+	return type_info_of(T), type_info_of(f32), type_info_of([]Point), type_info_of(id)
+}
+
+log_fmt :: proc(format: string, args: ..any) -> string {
+	return fmt.tprintf(format, ..args)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, len(stats.unmapped_imports), 0)
+	testing.expectf(t, strings.contains(out, `import "formula:reflect"`), "expected auto-import formula:reflect:\n%s", out)
+	testing.expectf(t, strings.contains(out, `inspect_any :: proc(v: reflect.Any) -> string`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `ti := reflect.type_info_of(v.id)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `reflect.type_info_base(ti).variant.(reflect.Type_Info_Pointer)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value((reflect.Any{v.data, ti.id}).data)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s := (^_Raw_Slice)(v.data)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_Raw_Slice :: struct`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value(transmute(u64)(ti.id))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `reflect.type_info_of(typeid_of(T)), reflect.type_info_of(typeid_of(f32)), reflect.type_info_of(typeid_of([]Point)), reflect.type_info_of(id)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `log_fmt :: proc(format: string, args: ..fmt.Value) -> string`), "vararg ..any must stay fmt.Value:\n%s", out)
+}
+
+@(test)
+test_wave22_js_vmem_context_arena_and_mem_alloc :: proc(t: ^testing.T) {
+	src := `package wave22_js
+
+import "base:runtime"
+import "core:mem"
+import vmem "core:mem/virtual"
+
+Context :: struct {
+	id: int,
+}
+
+Runtime :: struct {
+	caller_context: runtime.Context,
+	contexts:       [dynamic]^Context,
+	scratch:        mem.Dynamic_Arena,
+}
+
+runtime_ctx :: proc(rt: ^Runtime) -> runtime.Context {
+	return rt.caller_context
+}
+
+open_ctx :: proc(rt: ^Runtime, size: int) -> ^Context {
+	rt.contexts = make([dynamic]^Context, context.allocator)
+	data, err := vmem.reserve(uint(size))
+	if err != nil || data == nil { return nil }
+	if vmem.commit(raw_data(data), uint(size)) != nil {
+		vmem.release(raw_data(data), uint(size))
+		return nil
+	}
+	p, aerr := mem.alloc(size, 16, context.allocator)
+	if aerr != nil || p == nil { return nil }
+	return new(Context, context.allocator)
+}
+
+arena_ops :: proc(rt: ^Runtime, a: ^mem.Dynamic_Arena) -> int {
+	s := &rt.scratch
+	mem.dynamic_arena_reset(s)
+	for len(s.unused_blocks) > 1 {
+		mem.free(pop(&s.unused_blocks), s.block_allocator)
+	}
+	n := len(a.used_blocks) + len(a.unused_blocks)
+	if a.current_block != nil { n += 1 }
+	return n * a.block_size
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["rename_pkg_context"], 1)
+	testing.expect_value(t, stats.rule_counts["virtual_vmem_to_os"], 3)
+	testing.expect_value(t, stats.rule_counts["mem_alloc_to_allocator_bytes"], 1)
+	testing.expect_value(t, stats.rule_counts["strip_dynamic_arena_unused_blocks_loop"], 1)
+	testing.expect_value(t, stats.rule_counts["dynamic_arena_used_blocks_len"], 1)
+	testing.expect_value(t, stats.rule_counts["dynamic_arena_unused_blocks_len"], 1)
+	testing.expect_value(t, stats.rule_counts["dynamic_arena_current_block"], 1)
+	testing.expectf(t, strings.contains(out, `_Pkg_Context :: struct`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `caller_context: Context,`), "prelude Context preserved:\n%s", out)
+	testing.expectf(t, strings.contains(out, `runtime_ctx :: proc(rt: ^Runtime) -> Context`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `open_ctx :: proc(rt: ^Runtime, size: int) -> ^_Pkg_Context`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `collections.array_alloc_make(context.allocator, ^_Pkg_Context, 0)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `mem.allocator_new(context.allocator, _Pkg_Context)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `data, err := vmem.vmem_reserve(uint(size))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if err != .None || data == nil`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if vmem.vmem_commit(raw_data(data), uint(size)) != .None`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `vmem.vmem_release(raw_data(data), uint(size))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `mem.allocator_allocate_bytes_err(_a, _sz, _al)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if aerr != .None || p == nil`), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, `unused_blocks`), "unused_blocks must be lowered:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if a.current != nil`), "got:\n%s", out)
+}
+
+@(test)
+test_wave22_toolbox_and_site_os_errors :: proc(t: ^testing.T) {
+	src := `package wave22_os
+
+import "core:fmt"
+import "core:os"
+
+ops :: proc(root, dst, src_dir: string) -> bool {
+	if os.set_working_directory(root) != nil { return false }
+	abs, err := os.get_absolute_path(root, context.temp_allocator)
+	if err != nil { fmt.eprintfln("abs: %v", err); return false }
+	if cerr := os.copy_directory_all(dst, src_dir); cerr != nil {
+		fmt.eprintfln("copy: %v", cerr)
+		return false
+	}
+	w: os.Walker
+	os.walker_init_path(&w, abs)
+	defer os.walker_destroy(&w)
+	for info in os.walker_walk(&w) {
+		if path, werr := os.walker_error(&w); werr != nil {
+			fmt.eprintfln("walk %s: %v", path, werr)
+			return false
+		}
+		_ = info
+	}
+	pids, perr := os.process_list(context.temp_allocator)
+	if perr != nil { return false }
+	for pid in pids {
+		info, ierr := os.process_info_by_pid(pid, {.Command_Line}, context.temp_allocator)
+		if ierr == nil { _ = info }
+	}
+	return true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, `if os.set_working_directory(root) != .None`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if err != .None { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "abs: %v\n", fmt.value(int(err))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if cerr := os.copy_directory_all(dst, src_dir); cerr != .None`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value(int(cerr))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `w = os.walker_create_path(abs)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `werr != .None`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value(int(werr))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if perr != .None`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if ierr == .None`), "got:\n%s", out)
 }

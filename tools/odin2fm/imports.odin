@@ -65,6 +65,7 @@ BUILTIN_IMPORT_MAPPINGS := [?]Import_Mapping{
 	{"core:math/linalg",     "formula:math",        "linalg"},
 	{"core:c",               "formula:c",           "c"},
 	{"core:c/libc",          "formula:posix",       "libc"},
+	{"core:reflect",         "formula:reflect",     "reflect"},
 }
 
 import_path_default_alias :: proc(path: string) -> string {
