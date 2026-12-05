@@ -135,9 +135,16 @@ main :: proc() {
 	toolbox.tool_main("trame", collections.array_alloc_slice(&commands))
 }
 
-// The toolkit's checkout: two folders above this file.
+// The toolkit's checkout: absolute path with forward slashes (commands pass it into child working directories).
 toolkit_root :: proc() -> string {
-	return join({"tools/trame", "..", ".."})
+	cwd, _ := os.get_working_directory(context.temp_allocator)
+	if found, ok := toolbox.project_root(cwd, "src/ui/version.fm"); ok {
+		norm, _ := strings.replace_all(context.temp_allocator, found, "\\", "/")
+		return norm
+	}
+	abs, _ := os.path_abs(context.temp_allocator, ".")
+	norm, _ := strings.replace_all(context.temp_allocator, abs, "\\", "/")
+	return norm
 }
 
 join :: proc(parts: []string) -> string {

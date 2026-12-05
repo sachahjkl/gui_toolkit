@@ -14,13 +14,13 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/formula-dist
-        key: formula-windows-x64-4741aa92cc5db115d95d4a3059a8140050f4da30
+        key: formula-windows-x64-24c8346d71dbfab65ff078c67006ed383a6bb1fe
 
     - name: Bootstrap Formula from pinned commit (on cache miss)
       if: steps.cache-formula.outputs.cache-hit != 'true'
       shell: pwsh
       env:
-        FORMULA_REV: 4741aa92cc5db115d95d4a3059a8140050f4da30
+        FORMULA_REV: 24c8346d71dbfab65ff078c67006ed383a6bb1fe
       run: |
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'

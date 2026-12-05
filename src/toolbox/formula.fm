@@ -106,14 +106,15 @@ Formula_Build_Plan :: struct {
 }
 
 @(private = "file")
-WINDOWS_SYSTEM_LIBS :: [27]string{
+WINDOWS_SYSTEM_LIBS :: [36]string{
 	"kernel32.lib", "user32.lib", "gdi32.lib", "shell32.lib",
 	"ole32.lib", "oleaut32.lib", "advapi32.lib", "comdlg32.lib",
-	"dwmapi.lib", "uxtheme.lib", "imm32.lib", "winmm.lib",
-	"ws2_32.lib", "bcrypt.lib", "ntdll.lib", "shlwapi.lib",
-	"d3d12.lib", "dxgi.lib", "dwrite.lib", "d2d1.lib", "dcomp.lib",
+	"comctl32.lib", "dwmapi.lib", "uxtheme.lib", "imm32.lib", "winmm.lib",
+	"ws2_32.lib", "bcrypt.lib", "ntdll.lib", "shlwapi.lib", "shcore.lib",
+	"d3d11.lib", "d3d12.lib", "dxgi.lib", "dwrite.lib", "d2d1.lib", "dcomp.lib",
 	"winhttp.lib", "crypt32.lib", "mpr.lib", "userenv.lib",
-	"runtimeobject.lib", "propsys.lib",
+	"runtimeobject.lib", "propsys.lib", "dbghelp.lib", "psapi.lib",
+	"rpcrt4.lib", "secur32.lib", "synchronization.lib", "uiautomationcore.lib",
 }
 
 // Computes the compile and link commands for building an executable with Formula.
