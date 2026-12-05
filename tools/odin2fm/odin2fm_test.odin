@@ -1,5 +1,8 @@
 package odin2fm
 
+import "core:odin/ast"
+import "core:odin/parser"
+import "core:odin/tokenizer"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -3390,7 +3393,6 @@ use_sys :: proc(fd: posix.FD, prev: posix.sigaction_t, sig: posix.Signal, path: 
 	testing.expect_value(t, stats.rule_counts["time_to_unix_nanoseconds"], 2)
 	testing.expect_value(t, stats.rule_counts["datetime_components_to_datetime"], 1)
 	testing.expect_value(t, stats.rule_counts["time_datetime_to_time"], 1)
-	testing.expect_value(t, stats.rule_counts["os_remove_to_remove_file"], 1)
 	testing.expect_value(t, stats.rule_counts["os_rename_to_rename_file"], 1)
 	testing.expect_value(t, stats.rule_counts["os_remove_all_to_remove_tree"], 1)
 
@@ -3403,7 +3405,7 @@ use_sys :: proc(fd: posix.FD, prev: posix.sigaction_t, sig: posix.Signal, path: 
 	testing.expectf(t, strings.contains(out, `(transmute(proc "c" (posix.Signal))(h))(sig)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if rerr != .None || to == \"\""), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_ = terr == .None ? td : \"\""), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "if os.remove_file(path) { _ = os.rename_file(path, to) }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if os.remove(path) == .None { _ = os.rename_file(path, to) }"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_ = os.remove_tree(path)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "threads.sleep_milliseconds(i64(5 * time.Millisecond) / 1_000_000)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `import datetime "formula:temporal"`), "got:\n%s", out)
@@ -3584,5 +3586,246 @@ setup :: proc(s: ^Session, data: []u8, path: string, f: ^os.File) -> (runtime.Lo
 	testing.expectf(t, strings.contains(out, "if abs, aerr := os.path_abs(context.allocator, path); aerr"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "lg := Logger{procedure = transmute(rawptr)my_log, data = s}"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "al := Allocator{procedure = transmute(rawptr)my_alloc, data = s}"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave15_lowering_rules :: proc(t: ^testing.T) {
+	src := `package wave15_a
+
+import "base:runtime"
+import cdiff "core:diff"
+import "core:encoding/hex"
+import "core:fmt"
+import "core:image"
+import "core:image/jpeg"
+import "core:os"
+import "core:strings"
+import si "core:sys/info"
+import "core:sys/linux"
+import "core:sys/posix"
+
+Outcome :: enum u8 { None, Done, Failed }
+
+Stream :: struct {
+	impl:      rawptr,
+	allocator: runtime.Allocator,
+}
+
+Tree :: struct {
+	process: os.Process,
+}
+
+@(private = "file")
+u16le :: proc(b: []u8, at: int) -> u16 { return u16(b[at]) | u16(b[at + 1]) << 8 }
+@(private = "file")
+u32le :: proc(b: []u8, at: int) -> u32 { return u32(u16le(b, at)) | u32(u16le(b, at + 2)) << 16 }
+
+run_all :: proc(
+	path: string,
+	digest: []u8,
+	n: int,
+	win_size: [2]int,
+	outcome: Outcome,
+	s: ^Stream,
+	tr: ^Tree,
+	fd: linux.Fd,
+	pfd: posix.FD,
+	a, b: []string,
+	allocator := context.allocator,
+) -> (ok: bool) {
+	// 1. os.remove returns os.Error
+	rerr := os.remove(path)
+	if rerr != nil && rerr != .Not_Exist { return false }
+
+	// 3. hex.encode / hex.decode
+	h1 := string(hex.encode(digest, allocator))
+	h2 := string(hex.encode(digest))
+	dec, dok := hex.decode(digest, allocator)
+	_ = h1; _ = h2; _ = dec; _ = dok
+
+	// 4. strings.repeat
+	rep1 := strings.repeat("\u2022", n, context.temp_allocator)
+	rep2 := strings.repeat("x", n)
+	_ = rep1; _ = rep2
+
+	// 5. fmt.aprint / fmt.tprint / fmt.sbprint + fixed array + ODIN_OS
+	s1 := fmt.aprint(path, allocator = allocator)
+	s2 := fmt.tprint(n + 1)
+	s3 := fmt.tprint(outcome)
+	s4 := fmt.tprintf("window (%v) os=%v", win_size, ODIN_OS)
+	sb := strings.builder_make(context.temp_allocator)
+	fmt.sbprint(&sb, outcome, n)
+	_ = s1; _ = s2; _ = s3; _ = s4
+
+	// 6. linux.Poll_Fd vs posix.pollfd in the same file
+	lfds := [2]linux.Poll_Fd{{fd = fd, events = {.IN}}, {fd = fd, events = {.OUT}}}
+	if .IN in lfds[0].revents { _ = lfds }
+	pfds := [1]posix.pollfd{{fd = pfd, events = {.IN}}}
+	if .IN in pfds[0].revents { _ = pfds }
+
+	// 7. jpeg.load_from_bytes
+	jimg, jerr := jpeg.load_from_bytes(digest, {}, allocator)
+	defer image.destroy(jimg, allocator)
+	if jerr != nil { return false }
+
+	// 8a. core:diff inline
+	d, derr := cdiff.diff(a, b, context.temp_allocator, context.temp_allocator)
+	if derr != nil || d.n < 0 { return false }
+
+	// 8b. core:sys/info inline
+	if ver, vok := si.os_version(context.allocator); vok {
+		_ = ver.full
+		si.destroy_os_version(ver, context.allocator)
+	}
+
+	// 9a. proc shadowing builtin endian type
+	v16 := u16le(digest, 0)
+	v32 := u32le(digest, 0)
+	_ = v16; _ = v32
+
+	// 9b. free on rawptr
+	if s.impl != nil { free(s.impl, s.allocator) }
+
+	// 9c. os.Process.handle read & write
+	h := tr.process.handle
+	tr.process.handle = h
+	return true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, len(stats.unmapped_imports), 0)
+	testing.expect_value(t, stats.rule_counts["os_remove_to_remove_file"], 0)
+	testing.expect_value(t, stats.rule_counts["hex_encode"], 2)
+	testing.expect_value(t, stats.rule_counts["hex_decode"], 1)
+	testing.expect_value(t, stats.rule_counts["strings_repeat_alloc"], 2)
+	testing.expect_value(t, stats.rule_counts["fmt_aprint"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_tprint"], 2)
+	testing.expect_value(t, stats.rule_counts["fmt_sbprint"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_value_fixed_array"], 1)
+	testing.expect_value(t, stats.rule_counts["posix_pollfd_events_mask"], 1)
+	testing.expect_value(t, stats.rule_counts["posix_pollfd_revents_in"], 1)
+	testing.expect_value(t, stats.rule_counts["image_jpeg_load_from_bytes"], 1)
+	testing.expect_value(t, stats.rule_counts["strip_inlined_stdlib_import"], 2)
+	testing.expect_value(t, stats.rule_counts["diff_inline"], 1)
+	testing.expect_value(t, stats.rule_counts["sys_info_os_version"], 1)
+	testing.expect_value(t, stats.rule_counts["sys_info_destroy_os_version"], 1)
+	testing.expect_value(t, stats.rule_counts["rename_builtin_shadow_proc"], 2)
+	testing.expect_value(t, stats.rule_counts["free_rawptr"], 1)
+	testing.expect_value(t, stats.rule_counts["os_process_handle_read"], 1)
+	testing.expect_value(t, stats.rule_counts["os_process_handle_write"], 1)
+
+	testing.expectf(t, strings.contains(out, "rerr := os.remove(path)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if rerr != .None && rerr != .Not_Exist"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "hex.hex_encode(_dst, _src)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "hex.hex_decode(_dst, _src)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `rep1 := strings.repeat_alloc(context.allocator, "\u2022", n)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `rep2 := strings.repeat_alloc(context.allocator, "x", n)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s1 := fmt.printf_alloc(allocator, "%s", fmt.value(path))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s2 := fmt.printf_alloc(context.allocator, "%v", fmt.value(n + 1))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s3 := fmt.printf_alloc(context.allocator, "%v", fmt.value(int(outcome)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(win_size[0]), fmt.value(win_size[1])))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value(int(target.OS))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_builder(&sb, "%v %v", fmt.value(int(outcome)), fmt.value(n))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `lfds := [2]linux.Poll_Fd{{fd = fd, events = {.IN}}, {fd = fd, events = {.OUT}}}`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if .IN in lfds[0].revents`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `pfds := [1]posix.pollfd{{fd = pfd, events = posix.POLLIN}}`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if ((pfds[0].revents & posix.POLLIN) != 0)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `jpeg.jpeg_decode(&_arena, _data)`), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, `"core:diff"`), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, `"core:sys/info"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `if derr != .None || d.n < 0`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `memory.allocator_free_string(context.allocator, (ver).full)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_fn_u16le :: proc`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `v16 := _fn_u16le(digest, 0)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `v32 := _fn_u32le(digest, 0)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `memory.allocator_free_ptr(s.allocator, (^u8)(s.impl))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `h := uintptr(tr.process.handle)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `tr.process.handle = rawptr(uintptr(h))`), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave15_for_ref_cross_pkg_and_delete :: proc(t: ^testing.T) {
+	crash_src := `package tk_crash
+
+Frame :: struct {
+	offset: u64,
+	symbol: string,
+}
+
+Thread :: struct {
+	id:     u64,
+	frames: [dynamic]Frame,
+}
+
+Report :: struct {
+	threads: [dynamic]Thread,
+}
+
+report_parse :: proc(text: string) -> (r: Report, ok: bool) { return {}, true }
+`
+	caller_src := `package tk_toolbox
+
+import crash "../crash"
+
+Ring :: struct {
+	buffers: [2][dynamic]u8,
+}
+
+walk :: proc(text: string, ring: ^Ring) -> int {
+	r, ok := crash.report_parse(text)
+	if !ok { return 0 }
+	count := 0
+	for &t in r.threads {
+		for &f, i in t.frames {
+			if i >= 0 && f.symbol == "" {
+				f.symbol = "named"
+				count += 1
+			}
+		}
+	}
+	for &b in ring.buffers { delete(b) }
+	return count
+}
+`
+	imap, _ := import_map_build("")
+	defer delete(imap)
+
+	idx: Project_Index
+	project_index_init(&idx, "/proj/src")
+	defer project_index_destroy(&idx)
+
+	opts := Translate_Options{import_map = imap, project = &idx}
+	p := parser.default_parser()
+	p.err = proc(pos: tokenizer.Pos, msg: string, args: ..any) {}
+	p.warn = proc(pos: tokenizer.Pos, msg: string, args: ..any) {}
+
+	crash_file := ast.File{src = crash_src, fullpath = "/proj/src/crash/report.odin"}
+	{
+		context.allocator = context.temp_allocator
+		testing.expect(t, parser.parse_file(&p, &crash_file))
+	}
+	defer free_all(context.temp_allocator)
+	crash_ptrs := [1]^ast.File{&crash_file}
+	project_index_add_package(&idx, "/proj/src/crash", "crash", crash_ptrs[:], &opts)
+
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	out, ok := translate_source(caller_src, "/proj/src/toolbox/symbolize.odin", &opts, &stats)
+	defer delete(out)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, "for &t in collections.array_alloc_slice(&r.threads)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "for &f, i in collections.array_alloc_slice(&t.frames)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "for &b in ring.buffers { collections.array_alloc_destroy(&b) }"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 }

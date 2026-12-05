@@ -17,6 +17,8 @@ BUILTIN_IMAGE_PKG      :: "formula:image"
 BUILTIN_IMAGE_PNG_PKG  :: "formula:image/png"
 BUILTIN_IMAGE_BMP_PKG  :: "formula:image/bmp"
 BUILTIN_IMAGE_JPEG_PKG :: "formula:image/jpeg"
+BUILTIN_LINUX_PKG      :: "formula:linux"
+BUILTIN_DIFF_PKG       :: "core:diff"
 
 Container_Kind :: enum u8 {
 	Other = 0,
@@ -322,9 +324,25 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 		fixed_len    = ti.fixed_len,
 	}
 	resolved_dir := ti.pkg_dir
-	if len(resolved_dir) == 0 && len(ti.type_name) > 0 && local_pkg != nil {
-		if ti.type_name in local_pkg.structs || ti.type_name in local_pkg.type_aliases {
+	if len(resolved_dir) == 0 && local_pkg != nil {
+		if len(ti.type_name) > 0 && (ti.type_name in local_pkg.structs || ti.type_name in local_pkg.type_aliases) {
 			resolved_dir = pkg_dir
+		} else if len(ti.elem_type) > 0 {
+			ebase := strings.trim_space(ti.elem_type)
+			if strings.has_prefix(ebase, "^") && !strings.has_prefix(ebase, "[^]") {
+				ebase = strings.trim_space(ebase[1:])
+			}
+			if ebase in local_pkg.structs || ebase in local_pkg.type_aliases {
+				resolved_dir = pkg_dir
+			}
+		} else if len(ti.val_type) > 0 {
+			vbase := strings.trim_space(ti.val_type)
+			if strings.has_prefix(vbase, "^") && !strings.has_prefix(vbase, "[^]") {
+				vbase = strings.trim_space(vbase[1:])
+			}
+			if vbase in local_pkg.structs || vbase in local_pkg.type_aliases {
+				resolved_dir = pkg_dir
+			}
 		}
 	}
 	if len(resolved_dir) > 0 {
@@ -332,7 +350,8 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 		   resolved_dir == BUILTIN_OS_PKG || resolved_dir == BUILTIN_BASE64_PKG || resolved_dir == BUILTIN_FILEPATH_PKG ||
 		   resolved_dir == BUILTIN_DATETIME_PKG || resolved_dir == BUILTIN_RUNTIME_PKG ||
 		   resolved_dir == BUILTIN_IMAGE_PKG || resolved_dir == BUILTIN_IMAGE_PNG_PKG ||
-		   resolved_dir == BUILTIN_IMAGE_BMP_PKG || resolved_dir == BUILTIN_IMAGE_JPEG_PKG {
+		   resolved_dir == BUILTIN_IMAGE_BMP_PKG || resolved_dir == BUILTIN_IMAGE_JPEG_PKG ||
+		   resolved_dir == BUILTIN_LINUX_PKG || resolved_dir == BUILTIN_DIFF_PKG {
 			out.pkg_dir = resolved_dir
 		} else {
 			out.pkg_dir = project_index_own(idx, resolved_dir)
@@ -411,6 +430,12 @@ resolve_file_import_dirs :: proc(
 			continue
 		case "core:image/jpeg":
 			out^[alias] = BUILTIN_IMAGE_JPEG_PKG
+			continue
+		case "core:sys/linux", "formula:linux":
+			out^[alias] = BUILTIN_LINUX_PKG
+			continue
+		case "core:diff":
+			out^[alias] = BUILTIN_DIFF_PKG
 			continue
 		}
 
@@ -680,8 +705,21 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 		}
 
 	case ^ast.Dynamic_Array_Type:
+		elem_pkg_dir := ""
+		if e.elem != nil && file_imports != nil {
+			inner := e.elem
+			if pt, is_pt := inner.derived_expr.(^ast.Pointer_Type); is_pt && pt.elem != nil {
+				inner = pt.elem
+			}
+			if se, is_se := inner.derived_expr.(^ast.Selector_Expr); is_se && se.field != nil {
+				if pid, is_pid := se.expr.derived_expr.(^ast.Ident); is_pid {
+					elem_pkg_dir = file_imports^[pid.name]
+				}
+			}
+		}
 		return Type_Info{
 			kind       = .Dynamic_Array,
+			pkg_dir    = elem_pkg_dir,
 			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
 			elem_type  = expr_src_slice(src, e.elem),
 			elem_expr  = e.elem,
@@ -707,8 +745,21 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				fixed_len = n
 			}
 		}
+		elem_pkg_dir := ""
+		if e.elem != nil && file_imports != nil {
+			inner := e.elem
+			if pt, is_pt := inner.derived_expr.(^ast.Pointer_Type); is_pt && pt.elem != nil {
+				inner = pt.elem
+			}
+			if se, is_se := inner.derived_expr.(^ast.Selector_Expr); is_se && se.field != nil {
+				if pid, is_pid := se.expr.derived_expr.(^ast.Ident); is_pid {
+					elem_pkg_dir = file_imports^[pid.name]
+				}
+			}
+		}
 		return Type_Info{
 			kind       = kind,
+			pkg_dir    = elem_pkg_dir,
 			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
 			elem_type  = expr_src_slice(src, e.elem),
 			fixed_len  = fixed_len,
@@ -801,6 +852,10 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				}
 			case "Encoding_Error":
 				return Type_Info{kind = .Enum, type_name = "Encoding_Error", raw_type = raw}
+			case "Process":
+				if target_dir == BUILTIN_OS_PKG {
+					return Type_Info{pkg_dir = BUILTIN_OS_PKG, type_name = "Process", raw_type = raw}
+				}
 			case "Odin_OS_Type", "Odin_Arch_Type", "Odin_Endian_Type":
 				return Type_Info{kind = .Enum, raw_type = raw}
 			}
@@ -809,13 +864,19 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				if target_dir == BUILTIN_POSIX_PKG {
 					return Type_Info{pkg_dir = BUILTIN_POSIX_PKG, type_name = e.field.name, raw_type = raw}
 				}
+				if target_dir == BUILTIN_LINUX_PKG {
+					return Type_Info{pkg_dir = BUILTIN_LINUX_PKG, type_name = e.field.name, raw_type = raw}
+				}
 				if target_dir != BUILTIN_JSON_PKG && target_dir != BUILTIN_BUILTIN_PKG &&
-				   target_dir != BUILTIN_OS_PKG && target_dir != BUILTIN_BASE64_PKG {
+				   target_dir != BUILTIN_OS_PKG && target_dir != BUILTIN_BASE64_PKG &&
+				   target_dir != BUILTIN_DIFF_PKG {
 					ti := Type_Info{pkg_dir = target_dir, type_name = e.field.name, raw_type = raw}
 					return symtab_resolve_alias(pkg, ti, ss)
 				}
 			} else if pkg_name == "posix" {
 				return Type_Info{pkg_dir = BUILTIN_POSIX_PKG, type_name = e.field.name, raw_type = raw}
+			} else if pkg_name == "linux" {
+				return Type_Info{pkg_dir = BUILTIN_LINUX_PKG, type_name = e.field.name, raw_type = raw}
 			}
 		}
 		return Type_Info{raw_type = raw}
@@ -851,12 +912,54 @@ symtab_elem_type :: proc(pkg: ^Package_Symtab, ti: Type_Info, file_imports: ^map
 	if elem == "string" {
 		return Type_Info{kind = .String, is_ptr = is_ptr, type_name = "string", raw_type = ti.elem_type}
 	}
-	if len(ti.pkg_dir) > 0 && pkg != nil && pkg.project != nil {
-		if epkg, found := pkg.project.packages_by_dir[ti.pkg_dir]; found && epkg != nil {
-			if elem in epkg.structs || elem in epkg.type_aliases {
-				eti := Type_Info{pkg_dir = ti.pkg_dir, type_name = elem, is_ptr = is_ptr, raw_type = ti.elem_type}
+	if strings.has_prefix(elem, "[dynamic]") {
+		return Type_Info{
+			kind      = .Dynamic_Array,
+			is_ptr    = is_ptr,
+			pkg_dir   = ti.pkg_dir,
+			elem_type = strings.trim_space(elem[len("[dynamic]"):]),
+			raw_type  = ti.elem_type,
+		}
+	}
+	if strings.has_prefix(elem, "[]") {
+		return Type_Info{
+			kind      = .Slice,
+			is_ptr    = is_ptr,
+			pkg_dir   = ti.pkg_dir,
+			elem_type = strings.trim_space(elem[2:]),
+			raw_type  = ti.elem_type,
+		}
+	}
+	if dot := strings.index_byte(elem, '.'); dot > 0 {
+		mod_alias := strings.trim_space(elem[:dot])
+		tname := strings.trim_space(elem[dot + 1:])
+		if file_imports != nil {
+			if tdir, ok := file_imports^[mod_alias]; ok && len(tdir) > 0 {
+				eti := Type_Info{pkg_dir = tdir, type_name = tname, is_ptr = is_ptr, raw_type = ti.elem_type}
 				return symtab_resolve_alias(pkg, eti)
 			}
+		}
+		if len(ti.pkg_dir) > 0 {
+			eti := Type_Info{pkg_dir = ti.pkg_dir, type_name = tname, is_ptr = is_ptr, raw_type = ti.elem_type}
+			return symtab_resolve_alias(pkg, eti)
+		}
+	}
+	if len(ti.pkg_dir) > 0 {
+		if ti.pkg_dir == BUILTIN_POSIX_PKG || ti.pkg_dir == BUILTIN_LINUX_PKG {
+			return Type_Info{pkg_dir = ti.pkg_dir, type_name = elem, is_ptr = is_ptr, raw_type = ti.elem_type}
+		}
+		if pkg != nil && pkg.project != nil {
+			if epkg, found := pkg.project.packages_by_dir[ti.pkg_dir]; found && epkg != nil {
+				if elem in epkg.structs || elem in epkg.type_aliases {
+					eti := Type_Info{pkg_dir = ti.pkg_dir, type_name = elem, is_ptr = is_ptr, raw_type = ti.elem_type}
+					return symtab_resolve_alias(pkg, eti)
+				}
+			}
+		}
+	} else if pkg != nil {
+		if elem in pkg.structs || elem in pkg.type_aliases {
+			eti := Type_Info{type_name = elem, is_ptr = is_ptr, raw_type = ti.elem_type}
+			return symtab_resolve_alias(pkg, eti)
 		}
 	}
 	return {}
@@ -948,6 +1051,9 @@ symtab_infer_expr :: proc(
 			if ti, ok := pkg.globals[e.name]; ok {
 				return symtab_resolve_alias(pkg, ti, ss)
 			}
+		}
+		if e.name == "ODIN_OS" || e.name == "ODIN_ARCH" || e.name == "ODIN_ENDIAN" {
+			return Type_Info{kind = .Enum, raw_type = e.name}
 		}
 		return {}
 
@@ -1167,11 +1273,11 @@ symtab_infer_expr :: proc(
 				}
 				if target_dir == BUILTIN_OS_PKG {
 					switch se.field.name {
-					case "write_entire_file", "remove", "rename", "remove_all",
+					case "write_entire_file", "rename", "remove_all",
 					     "make_directory", "make_directory_all", "set_env", "unset_env":
 						return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 					case "close", "sync", "flush", "chmod", "symlink", "link", "truncate",
-					     "process_kill", "process_close", "chdir", "change_directory":
+					     "process_kill", "process_close", "chdir", "change_directory", "remove":
 						return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 					}
 				}
@@ -1359,7 +1465,7 @@ symtab_infer_multi_rhs :: proc(
 							return out
 						case "process_start":
 							out := make([]Type_Info, 2, allocator)
-							out[0] = Type_Info{type_name = "os.Process", raw_type = "os.Process"}
+							out[0] = Type_Info{pkg_dir = BUILTIN_OS_PKG, type_name = "Process", raw_type = "os.Process"}
 							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 							return out
 						case "process_wait":
@@ -1416,6 +1522,12 @@ symtab_infer_multi_rhs :: proc(
 						out := make([]Type_Info, 2, allocator)
 						out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 						out[1] = Type_Info{kind = .Enum, type_name = "Encoding_Error", raw_type = "Encoding_Error"}
+						return out
+					}
+					if target_dir == BUILTIN_DIFF_PKG && se.field.name == "diff" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{type_name = "Diff_Result", raw_type = "Diff_Result"}
+						out[1] = Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
 						return out
 					}
 					if len(target_dir) > 0 && pkg != nil && pkg.project != nil {
