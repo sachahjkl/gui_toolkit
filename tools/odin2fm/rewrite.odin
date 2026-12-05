@@ -1664,10 +1664,15 @@ visit_field_list :: proc(r: ^Rewriter, fl: ^ast.Field_List, is_struct_fields: bo
 			}
 		}
 
-		// If a struct field uses `using bits: bit_field u8 { ... }`, strip `using` because
-		// Formula lowers the field type to the backing integer type (`u8`).
+		// If a struct field uses `using bits: bit_field u8 { ... }` (or a named `bit_field` type),
+		// strip `using` because Formula lowers the field type to the backing integer type (`u8`).
 		if is_struct_fields && .Using in field.flags && field.type != nil {
-			if _, is_bf := field.type.derived_expr.(^ast.Bit_Field_Type); is_bf {
+			_, is_bf := field.type.derived_expr.(^ast.Bit_Field_Type)
+			if !is_bf {
+				fti := type_from_expr(r, field.type)
+				is_bf = fti.kind == .Bit_Field
+			}
+			if is_bf {
 				if strip_token_in_span(r, prefix_lo, prefix_hi, "using", depth) {
 					inc_rule(r.stats, "strip_using_on_bit_field")
 				}
@@ -1822,7 +1827,7 @@ bind_range_vars :: proc(r: ^Rewriter, vals: []^ast.Expr, container_ti: Type_Info
 				scope_set(&r.scopes, name1, Type_Info{type_name = "int", raw_type = "int"})
 			}
 		}
-	case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Array, .Json_Parse_Error, .Bool_Ok, .Bit_Set, .Other:
+	case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Array, .Json_Parse_Error, .Bool_Ok, .Bit_Set, .Union, .Bit_Field, .Other:
 		// Register names with empty Type_Info so shadowing of outer locals/globals is still tracked.
 		for v in vals {
 			name, _ := extract_ident_and_ref(v)
@@ -2665,13 +2670,13 @@ cstring_indices_to_mask :: proc(idxs: []int) -> u64 {
 }
 
 @(private = "file")
-lookup_call_cstring_mask :: proc(r: ^Rewriter, callee: ^ast.Expr) -> u64 {
-	if callee == nil || r.pkg == nil do return 0
+lookup_call_cstring_mask :: proc(r: ^Rewriter, callee: ^ast.Expr) -> (mask: u64, is_generic: bool) {
+	if callee == nil || r.pkg == nil do return 0, false
 	#partial switch e in callee.derived_expr {
 	case ^ast.Ident:
 		if !scope_has_local(&r.scopes, e.name) {
 			if idxs, ok := r.pkg.proc_cstring_params[e.name]; ok {
-				return cstring_indices_to_mask(idxs)
+				return cstring_indices_to_mask(idxs), e.name in r.pkg.generic_procs
 			}
 		}
 	case ^ast.Selector_Expr:
@@ -2681,15 +2686,15 @@ lookup_call_cstring_mask :: proc(r: ^Rewriter, callee: ^ast.Expr) -> u64 {
 					if target_dir == BUILTIN_VULKAN_PKG {
 						switch e.field.name {
 						case "EnumerateInstanceExtensionProperties":
-							return u64(1) << 0
+							return u64(1) << 0, false
 						case "EnumerateDeviceExtensionProperties":
-							return u64(1) << 1
+							return u64(1) << 1, false
 						}
 					}
 					if r.pkg.project != nil {
 						if epkg, found := r.pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
 							if idxs, ok := epkg.proc_cstring_params[e.field.name]; ok {
-								return cstring_indices_to_mask(idxs)
+								return cstring_indices_to_mask(idxs), e.field.name in epkg.generic_procs
 							}
 						}
 					}
@@ -2698,7 +2703,7 @@ lookup_call_cstring_mask :: proc(r: ^Rewriter, callee: ^ast.Expr) -> u64 {
 		}
 	}
 	ti := infer_expr(r, callee)
-	return ti.proc_cstring_mask
+	return ti.proc_cstring_mask, ti.proc_is_generic
 }
 
 @(private = "file")
@@ -3321,6 +3326,10 @@ visit_stmt :: proc(r: ^Rewriter, stmt: ^ast.Stmt, is_top_level: bool, depth: int
 					return
 				}
 			}
+		}
+		// Lower bit-field writes (`s.pinned = true`, `c.kind = .string`, `s.flags |= STR_NUMBER`).
+		if try_rewrite_bit_field_assign(r, s, in_control_header, depth) {
+			return
 		}
 		// Handle `p.handle = expr` and `p.pid = expr` on `os.Process`
 		// (Formula's `os.Process.handle` is `rawptr`, `pid` is `i32`; Odin's are `uintptr` and `int`).
@@ -4093,7 +4102,7 @@ visit_value_decl :: proc(r: ^Rewriter, vd: ^ast.Value_Decl, is_top_level: bool, 
 			} else if map_ti.kind == .Json_Object {
 				rewrite_json_object_index(r, idx, map_ti, true, depth)
 				if id0, ok0 := vd.names[0].derived_expr.(^ast.Ident); ok0 {
-					scope_set(&r.scopes, id0.name, {})
+					scope_set(&r.scopes, id0.name, Type_Info{kind = .Union, type_name = "json.Value", raw_type = "json.Value"})
 				}
 				if id1, ok1 := vd.names[1].derived_expr.(^ast.Ident); ok1 {
 					scope_set(&r.scopes, id1.name, {})
@@ -4303,6 +4312,9 @@ visit_value_decl :: proc(r: ^Rewriter, vd: ^ast.Value_Decl, is_top_level: bool, 
 					if !vd.is_mutable && vd.type == nil && i < len(vd.values) && is_type_decl_rhs(vd.values[i]) {
 						if st, is_st := vd.values[i].derived_expr.(^ast.Struct_Type); is_st {
 							scope_set_struct(&r.scopes, id.name, extract_struct_info(r.pkg, r.src, st, &r.import_pkg_dirs))
+						} else if bft, is_bft := vd.values[i].derived_expr.(^ast.Bit_Field_Type); is_bft {
+							scope_set_bit_field(&r.scopes, id.name, extract_bit_field_info(r.pkg, r.src, bft, &r.import_pkg_dirs))
+							scope_set_type_alias(&r.scopes, id.name, Type_Info{kind = .Bit_Field, type_name = id.name, raw_type = id.name, origin_src = r.src})
 						} else {
 							scope_set_type_alias(&r.scopes, id.name, type_from_expr(r, vd.values[i]))
 						}
@@ -4804,6 +4816,9 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		eff_ti := cl_ti
 		if e.type == nil && !type_info_is_known(eff_ti) {
 			eff_ti = r.enclosing_comp_elem_ti
+		}
+		if try_rewrite_bit_field_comp_lit(r, e, eff_ti, depth) {
+			return
 		}
 		is_linux_pollfd := (eff_ti.pkg_dir == BUILTIN_LINUX_PKG && eff_ti.type_name == "Poll_Fd") ||
 		                   strings.has_suffix(eff_ti.raw_type, "Poll_Fd")
@@ -5602,6 +5617,18 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 					return
 				}
 			}
+			if !in_type_pos {
+				if bf_access, is_bf := lookup_bit_field_access(r, e); is_bf {
+					visit_expr(r, e.expr, false, false, depth + 1)
+					base_txt := postfix_base_text(r, e.expr)
+					backing_txt := bit_field_backing_expr(base_txt, bf_access.backing_field)
+					rep := rewriter_owned(r, format_bit_field_read(bf_access.member, backing_txt))
+					edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "bit_field_read")
+					return
+				}
+			}
 			if !in_type_pos && (e.field.name == "len" || e.field.name == "cap") {
 				base_ti := infer_expr(r, e.expr)
 				if base_ti.pkg_dir == BUILTIN_RUNTIME_PKG && base_ti.type_name == "Raw_Dynamic_Array" {
@@ -5887,7 +5914,7 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				is_type_query_builtin = true
 			}
 		}
-		cstring_mask := lookup_call_cstring_mask(r, e.expr)
+		cstring_mask, callee_is_generic := lookup_call_cstring_mask(r, e.expr)
 		fmt_va_idx, has_fmt_va := lookup_fmt_vararg_proc(r, e.expr)
 		fmt_val_open := ""
 		for arg, arg_idx in e.args {
@@ -5902,6 +5929,12 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 					edit_open(&r.edits, val_expr.pos.offset, "cstring(raw_data(", depth + 1)
 					edit_close(&r.edits, val_expr.end.offset, "))", depth + 1)
 					inc_rule(r.stats, "cstring_const_arg_cast")
+				} else if callee_is_generic && val_expr != nil {
+					if bl, is_bl := unwrap_parens(val_expr).derived_expr.(^ast.Basic_Lit); is_bl && bl.tok.kind == .String {
+						edit_open(&r.edits, val_expr.pos.offset, "cstring(", depth + 1)
+						edit_close(&r.edits, val_expr.end.offset, ")", depth + 1)
+						inc_rule(r.stats, "cstring_poly_lit_arg_cast")
+					}
 				}
 			}
 			if has_fmt_va && !arg_in_type && arg_idx >= fmt_va_idx {
@@ -7046,10 +7079,10 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 			return true
 		}
 
-	case "pop":
+	case "pop", "pop_soa":
 		if len(e.args) != 1 do return false
 		ti := infer_expr(r, e.args[0])
-		if ti.kind == .Dynamic_Array || ti.kind == .Other {
+		if ti.kind == .Dynamic_Array || ti.kind == .Other || bname == "pop_soa" {
 			visit_expr(r, e.args[0], false, false, depth + 1)
 			coll := use_auto_import(r, .Collections)
 			callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_pop_or_zero", coll))
@@ -7058,10 +7091,10 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 			return true
 		}
 
-	case "pop_safe":
+	case "pop_safe", "pop_safe_soa":
 		if len(e.args) != 1 do return false
 		ti := infer_expr(r, e.args[0])
-		if ti.kind == .Dynamic_Array || ti.kind == .Other {
+		if ti.kind == .Dynamic_Array || ti.kind == .Other || bname == "pop_safe_soa" {
 			visit_expr(r, e.args[0], false, false, depth + 1)
 			coll := use_auto_import(r, .Collections)
 			callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_pop", coll))
@@ -7070,7 +7103,7 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 			return true
 		}
 
-	case "inject_at", "inject_at_elem":
+	case "inject_at", "inject_at_elem", "inject_at_soa":
 		if len(e.args) != 3 do return false
 		is_spread := e.ellipsis.kind == .Ellipsis
 		slice_expr := e.args[2]
@@ -7111,7 +7144,7 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 		inc_rule(r.stats, "inject_at_dynamic_array")
 		return true
 
-	case "ordered_remove":
+	case "ordered_remove", "ordered_remove_soa":
 		if len(e.args) != 2 do return false
 		visit_expr(r, e.args[0], false, false, depth + 1)
 		visit_expr(r, e.args[1], false, false, depth + 1)
@@ -7121,7 +7154,7 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 		inc_rule(r.stats, "ordered_remove_dynamic_array")
 		return true
 
-	case "unordered_remove":
+	case "unordered_remove", "unordered_remove_soa":
 		if len(e.args) != 2 do return false
 		visit_expr(r, e.args[0], false, false, depth + 1)
 		visit_expr(r, e.args[1], false, false, depth + 1)
@@ -7131,10 +7164,10 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 		inc_rule(r.stats, "unordered_remove_dynamic_array")
 		return true
 
-	case "remove_range":
+	case "remove_range", "remove_range_soa":
 		if len(e.args) != 3 do return false
 		ti := infer_expr(r, e.args[0])
-		if ti.kind == .Dynamic_Array {
+		if ti.kind == .Dynamic_Array || bname == "remove_range_soa" {
 			for arg in e.args {
 				visit_expr(r, arg, false, false, depth + 1)
 			}
@@ -7556,6 +7589,46 @@ append_newline_to_double_quoted_lit :: proc(expr: ^ast.Expr, rendered: string) -
 }
 
 @(private = "file")
+is_fmt_scalar_field :: proc(ti: Type_Info) -> bool {
+	if ti.is_ptr do return false
+	#partial switch ti.kind {
+	case .String, .Enum, .Bit_Set, .Json_Parse_Error:
+		return true
+	case .Slice:
+		return strings.trim_space(ti.elem_type) == "u8" || strings.trim_space(ti.raw_type) == "[]u8"
+	case .Other:
+		if ti.pkg_dir == BUILTIN_TIME_PKG && ti.type_name == "Duration" do return true
+		name := ti.type_name if len(ti.type_name) > 0 else strings.trim_space(ti.raw_type)
+		switch name {
+		case "bool", "int", "uint", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
+		     "uintptr", "f16", "f32", "f64", "rune", "cstring", "rawptr":
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+emit_fmt_scalar_field_arg :: proc(r: ^Rewriter, b: ^strings.Builder, pkg_alias: string, field_expr_txt: string, fti: Type_Info) {
+	if fti.kind == .Json_Parse_Error {
+		fmt.sbprintf(b, ", %s.value(int(%s.kind))", pkg_alias, field_expr_txt)
+	} else if fti.kind == .Enum {
+		fmt.sbprintf(b, ", %s.value(int(%s))", pkg_alias, field_expr_txt)
+	} else if fti.kind == .Bit_Set {
+		fmt.sbprintf(b, ", %s.value(u64(%s))", pkg_alias, field_expr_txt)
+	} else if fti.pkg_dir == BUILTIN_TIME_PKG && fti.type_name == "Duration" {
+		fmt.sbprintf(b, ", %s.value(i64(%s))", pkg_alias, field_expr_txt)
+	} else if fti.type_name == "f16" || fti.raw_type == "f16" {
+		math_alias := use_auto_import(r, .Math)
+		fmt.sbprintf(b, ", %s.value(%s.f16_to_f32(%s))", pkg_alias, math_alias, field_expr_txt)
+	} else if fti.type_name == "cstring" || fti.raw_type == "cstring" {
+		fmt.sbprintf(b, ", %s.value(string(%s))", pkg_alias, field_expr_txt)
+	} else {
+		fmt.sbprintf(b, ", %s.value(%s)", pkg_alias, field_expr_txt)
+	}
+}
+
+@(private = "file")
 emit_fmt_value_arg :: proc(r: ^Rewriter, b: ^strings.Builder, pkg_alias: string, expr: ^ast.Expr, is_spread: bool) {
 	val_txt := edits_apply_range(r.src, expr.pos.offset, expr.end.offset, &r.edits, context.temp_allocator)
 	if is_spread {
@@ -7601,6 +7674,59 @@ emit_fmt_value_arg :: proc(r: ^Rewriter, b: ^strings.Builder, pkg_alias: string,
 		}
 		strings.write_string(b, "))")
 		inc_rule(r.stats, "fmt_value_fixed_array")
+	} else if va_ti.kind == .Fixed_Array && !va_ti.is_ptr {
+		fmt.sbprintf(b, ", %s.value(%s.printf_alloc(context.allocator, \"[len=%%d]\", %s.value(len(%s))))", pkg_alias, pkg_alias, pkg_alias, val_txt)
+		inc_rule(r.stats, "fmt_value_fixed_array_len")
+	} else if va_ti.kind == .Slice && !va_ti.is_ptr && strings.trim_space(va_ti.elem_type) != "u8" && strings.trim_space(va_ti.raw_type) != "[]u8" {
+		fmt.sbprintf(b, ", %s.value(%s.printf_alloc(context.allocator, \"[len=%%d]\", %s.value(len(%s))))", pkg_alias, pkg_alias, pkg_alias, val_txt)
+		inc_rule(r.stats, "fmt_value_slice")
+	} else if va_ti.kind == .Dynamic_Array && !va_ti.is_ptr {
+		base_txt := postfix_base_text(r, expr)
+		fmt.sbprintf(b, ", %s.value(%s.printf_alloc(context.allocator, \"[len=%%d]\", %s.value(%s.count)))", pkg_alias, pkg_alias, pkg_alias, base_txt)
+		inc_rule(r.stats, "fmt_value_dynamic_array")
+	} else if va_ti.kind == .Union && !va_ti.is_ptr {
+		label := va_ti.type_name if len(va_ti.type_name) > 0 else "union"
+		fmt.sbprintf(b, ", %s.value(\"<%s>\")", pkg_alias, label)
+		inc_rule(r.stats, "fmt_value_union")
+	} else if !va_ti.is_ptr && len(va_ti.type_name) > 0 {
+		if si, sok := symtab_lookup_struct_info(r.pkg, &r.scopes, va_ti.type_name, va_ti.pkg_dir); sok && si != nil {
+			can_expand := is_pure_swizzle_base(expr) && len(si.field_order) >= 1 && len(si.field_order) <= 4 && len(si.using_types) == 0 && len(si.bit_fields) == 0
+			if can_expand {
+				for fname in si.field_order {
+					fti, has_f := si.fields[fname]
+					if !has_f {
+						can_expand = false
+						break
+					}
+					rfti := symtab_resolve_alias(r.pkg, fti, &r.scopes)
+					if !is_fmt_scalar_field(rfti) {
+						can_expand = false
+						break
+					}
+				}
+			}
+			if can_expand {
+				base_txt := postfix_base_text(r, expr)
+				fmt.sbprintf(b, ", %s.value(%s.printf_alloc(context.allocator, \"{{", pkg_alias, pkg_alias)
+				for fname, fi in si.field_order {
+					if fi > 0 do strings.write_string(b, ", ")
+					fmt.sbprintf(b, "%s=%%v", fname)
+				}
+				strings.write_string(b, "}\"")
+				for fname in si.field_order {
+					fti := symtab_resolve_alias(r.pkg, si.fields[fname], &r.scopes)
+					field_expr_txt := fmt.tprintf("%s.%s", base_txt, fname)
+					emit_fmt_scalar_field_arg(r, b, pkg_alias, field_expr_txt, fti)
+				}
+				strings.write_string(b, "))")
+				inc_rule(r.stats, "fmt_value_struct_fields")
+			} else {
+				fmt.sbprintf(b, ", %s.value(\"<%s>\")", pkg_alias, va_ti.type_name)
+				inc_rule(r.stats, "fmt_value_struct")
+			}
+		} else {
+			fmt.sbprintf(b, ", %s.value(%s)", pkg_alias, val_txt)
+		}
 	} else {
 		fmt.sbprintf(b, ", %s.value(%s)", pkg_alias, val_txt)
 	}
@@ -10187,8 +10313,15 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 		case "rename":
 			if len(e.args) == 2 {
 				for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
-				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "rename_file", depth)
-				inc_rule(r.stats, "os_rename_to_rename_file")
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "rename_err", depth)
+				inc_rule(r.stats, "os_rename_err")
+				return true
+			}
+		case "make_directory":
+			if len(e.args) == 1 || len(e.args) == 2 {
+				for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+				edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "make_directory_err", depth)
+				inc_rule(r.stats, "os_make_directory_err")
 				return true
 			}
 		case "remove_all":
@@ -11688,6 +11821,305 @@ rewrite_log_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: string, fie
 	rep := rewriter_owned(r, strings.clone(strings.to_string(b)))
 	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
 	inc_rule(r.stats, "log_fmt_call")
+	return true
+}
+
+@(private = "file")
+lookup_bit_field_access :: proc(r: ^Rewriter, se: ^ast.Selector_Expr) -> (access: Bit_Field_Access, ok: bool) {
+	if se == nil || se.field == nil || se.expr == nil do return {}, false
+	// Package selector (e.g. `pkg.foo`) is never a bit_field member access.
+	if pid, is_pid := se.expr.derived_expr.(^ast.Ident); is_pid && !scope_has_local(&r.scopes, pid.name) {
+		if pid.name in r.import_pkg_dirs {
+			return {}, false
+		}
+	}
+	base_ti := infer_expr(r, se.expr)
+	return symtab_lookup_bit_field_access(r.pkg, &r.scopes, base_ti, se.field.name)
+}
+
+@(private = "file")
+bit_field_mask :: proc(width: int) -> u64 {
+	if width >= 64 do return max(u64)
+	if width <= 0 do return 0
+	return (u64(1) << u64(width)) - 1
+}
+
+@(private = "file")
+bit_field_is_bool :: proc(m: Bit_Field_Member) -> bool {
+	return m.field_type.raw_type == "bool" || m.field_type.type_name == "bool"
+}
+
+@(private = "file")
+bit_field_backing_expr :: proc(base_txt: string, backing_field: string) -> string {
+	if len(backing_field) > 0 {
+		return fmt.tprintf("%s.%s", base_txt, backing_field)
+	}
+	return base_txt
+}
+
+@(private = "file")
+bit_field_value_text :: proc(m: Bit_Field_Member, val_expr: ^ast.Expr, val_txt: string) -> string {
+	if m.field_type.kind == .Enum && val_expr != nil {
+		if isel, is_isel := unwrap_parens(val_expr).derived_expr.(^ast.Implicit_Selector_Expr); is_isel && isel.field != nil {
+			ename := m.field_type.raw_type if len(m.field_type.raw_type) > 0 else m.field_type.type_name
+			if len(ename) > 0 {
+				return fmt.tprintf("%s.%s", ename, isel.field.name)
+			}
+		}
+	}
+	return val_txt
+}
+
+@(private = "file")
+format_bit_field_read :: proc(m: Bit_Field_Member, backing_txt: string) -> string {
+	mask := bit_field_mask(m.bit_width)
+	shifted := backing_txt if m.bit_offset == 0 else fmt.tprintf("(%s >> %d)", backing_txt, m.bit_offset)
+	if bit_field_is_bool(m) {
+		return fmt.aprintf("((%s & %d) != 0)", shifted, mask)
+	}
+	ft := m.field_type.raw_type if len(m.field_type.raw_type) > 0 else m.backing_type
+	return fmt.aprintf("%s(%s & %d)", ft, shifted, mask)
+}
+
+@(private = "file")
+format_bit_field_term :: proc(m: Bit_Field_Member, val_expr: ^ast.Expr, val_txt: string) -> string {
+	bt := m.backing_type
+	mask := bit_field_mask(m.bit_width)
+	vtxt := strings.trim_space(bit_field_value_text(m, val_expr, val_txt))
+	if bit_field_is_bool(m) {
+		if vtxt == "true" {
+			return fmt.tprintf("%s(1)", bt) if m.bit_offset == 0 else fmt.tprintf("(%s(1) << %d)", bt, m.bit_offset)
+		}
+		if vtxt == "false" {
+			return fmt.tprintf("%s(0)", bt)
+		}
+		return fmt.tprintf("%s((%s) ? 1 : 0)", bt, vtxt) if m.bit_offset == 0 else fmt.tprintf("(%s((%s) ? 1 : 0) << %d)", bt, vtxt, m.bit_offset)
+	}
+	masked := fmt.tprintf("(%s(%s) & %d)", bt, vtxt, mask)
+	return masked if m.bit_offset == 0 else fmt.tprintf("(%s << %d)", masked, m.bit_offset)
+}
+
+@(private = "file")
+try_rewrite_bit_field_assign :: proc(r: ^Rewriter, s: ^ast.Assign_Stmt, in_control_header: bool, depth: int) -> bool {
+	if s == nil || len(s.lhs) == 0 || len(s.lhs) != len(s.rhs) do return false
+	any_bf := false
+	for lhs in s.lhs {
+		if se, is_se := lhs.derived_expr.(^ast.Selector_Expr); is_se {
+			if _, ok := lookup_bit_field_access(r, se); ok {
+				any_bf = true
+				break
+			}
+		}
+	}
+	if !any_bf do return false
+
+	b := strings.builder_make(context.temp_allocator)
+	for lhs, idx in s.lhs {
+		if idx > 0 do strings.write_string(&b, "; ")
+		rhs := s.rhs[idx]
+		se, is_se := lhs.derived_expr.(^ast.Selector_Expr)
+		bf_access: Bit_Field_Access
+		is_bf := false
+		if is_se {
+			bf_access, is_bf = lookup_bit_field_access(r, se)
+		}
+		if !is_bf {
+			visit_expr(r, lhs, false, in_control_header, depth + 1)
+			visit_expr(r, rhs, false, in_control_header, depth + 1)
+			lhs_txt := edits_apply_range(r.src, lhs.pos.offset, lhs.end.offset, &r.edits, context.temp_allocator)
+			rhs_txt := edits_apply_range(r.src, rhs.pos.offset, rhs.end.offset, &r.edits, context.temp_allocator)
+			fmt.sbprintf(&b, "%s %s %s", lhs_txt, s.op.text, rhs_txt)
+			continue
+		}
+
+		visit_expr(r, se.expr, false, in_control_header, depth + 1)
+		visit_expr(r, rhs, false, in_control_header, depth + 1)
+		base_txt := postfix_base_text(r, se.expr)
+		backing_txt := bit_field_backing_expr(base_txt, bf_access.backing_field)
+		rhs_raw := strings.trim_space(edits_apply_range(r.src, rhs.pos.offset, rhs.end.offset, &r.edits, context.temp_allocator))
+		m := bf_access.member
+		bt := m.backing_type
+		mask := bit_field_mask(m.bit_width)
+		off := m.bit_offset
+		clear_mask := fmt.tprintf("~%s(%d)", bt, mask) if off == 0 else fmt.tprintf("~%s(%d << %d)", bt, mask, off)
+		pure_base := is_pure_swizzle_base(se.expr)
+
+		#partial switch s.op.kind {
+		case .Eq:
+			if bit_field_is_bool(m) {
+				if rhs_raw == "true" {
+					bit_lit := fmt.tprintf("%s(1)", bt) if off == 0 else fmt.tprintf("%s(1 << %d)", bt, off)
+					fmt.sbprintf(&b, "%s |= %s", backing_txt, bit_lit)
+				} else if rhs_raw == "false" {
+					fmt.sbprintf(&b, "%s &= %s", backing_txt, clear_mask)
+				} else if pure_base {
+					term := format_bit_field_term(m, rhs, rhs_raw)
+					fmt.sbprintf(&b, "%s = (%s & %s) | %s", backing_txt, backing_txt, clear_mask, term)
+				} else {
+					term := format_bit_field_term(m, nil, "_v")
+					fmt.sbprintf(&b, "(proc(_bf: ^%s, _v: bool) {{ _bf^ = (_bf^ & %s) | %s }})(&%s, %s)", bt, clear_mask, term, backing_txt, rhs_raw)
+				}
+			} else {
+				term := format_bit_field_term(m, rhs, rhs_raw)
+				if pure_base {
+					fmt.sbprintf(&b, "%s = (%s & %s) | %s", backing_txt, backing_txt, clear_mask, term)
+				} else {
+					fmt.sbprintf(&b, "(proc(_bf: ^%s) {{ _bf^ = (_bf^ & %s) | %s }})(&%s)", bt, clear_mask, term, backing_txt)
+				}
+			}
+		case .Or_Eq:
+			term := format_bit_field_term(m, rhs, rhs_raw)
+			fmt.sbprintf(&b, "%s |= %s", backing_txt, term)
+		case .And_Eq:
+			term := format_bit_field_term(m, rhs, rhs_raw)
+			fmt.sbprintf(&b, "%s &= (%s | %s)", backing_txt, clear_mask, term)
+		case .Xor_Eq:
+			term := format_bit_field_term(m, rhs, rhs_raw)
+			fmt.sbprintf(&b, "%s ~= %s", backing_txt, term)
+		case:
+			op_str := s.op.text[:max(1, len(s.op.text) - 1)]
+			shifted := "_bf^" if off == 0 else fmt.tprintf("(_bf^ >> %d)", off)
+			cur_val := fmt.tprintf("(%s & %d)", shifted, mask)
+			upd := fmt.tprintf("((%s %s %s(%s)) & %d)", cur_val, op_str, bt, rhs_raw, mask)
+			placed := upd if off == 0 else fmt.tprintf("(%s << %d)", upd, off)
+			fmt.sbprintf(&b, "(proc(_bf: ^%s) {{ _bf^ = (_bf^ & %s) | %s }})(&%s)", bt, clear_mask, placed, backing_txt)
+		}
+	}
+
+	edit_discard_range(&r.edits, s.pos.offset, s.end.offset)
+	rep := rewriter_owned(r, strings.clone(strings.to_string(b)))
+	edit_replace(&r.edits, s.pos.offset, s.end.offset, rep, depth)
+	inc_rule(r.stats, "bit_field_write")
+	return true
+}
+
+@(private = "file")
+try_rewrite_bit_field_comp_lit :: proc(r: ^Rewriter, e: ^ast.Comp_Lit, eff_ti: Type_Info, depth: int) -> bool {
+	if e == nil do return false
+	// Case A: direct bit_field compound literal `Flags{a = true, b = 3}` -> `u8(...)`.
+	if eff_ti.kind == .Bit_Field {
+		bfi: ^Bit_Field_Info
+		ok := false
+		if len(eff_ti.elem_type) > 0 && len(eff_ti.type_name) > 0 {
+			if si, sok := symtab_lookup_struct_info(r.pkg, &r.scopes, eff_ti.type_name, eff_ti.pkg_dir); sok && si != nil {
+				bfi, ok = &si.bit_fields[eff_ti.elem_type]
+			}
+		} else if len(eff_ti.type_name) > 0 {
+			bfi, ok = symtab_lookup_bit_field_info(r.pkg, &r.scopes, eff_ti.type_name, eff_ti.pkg_dir)
+		}
+		if !ok || bfi == nil || len(bfi.backing_type) == 0 do return false
+
+		terms := make([dynamic]string, 0, len(e.elems), context.temp_allocator)
+		for elem in e.elems {
+			fv, is_fv := elem.derived_expr.(^ast.Field_Value)
+			if !is_fv do return false
+			fid, is_fid := fv.field.derived_expr.(^ast.Ident)
+			if !is_fid do return false
+			m, mok := bfi.members[fid.name]
+			if !mok do return false
+			m.field_type = symtab_resolve_alias(r.pkg, m.field_type, &r.scopes)
+			visit_expr(r, fv.value, false, false, depth + 2)
+			vtxt := edits_apply_range(r.src, fv.value.pos.offset, fv.value.end.offset, &r.edits, context.temp_allocator)
+			append(&terms, format_bit_field_term(m, fv.value, vtxt))
+		}
+		b := strings.builder_make(context.temp_allocator)
+		if len(terms) == 0 {
+			fmt.sbprintf(&b, "%s(0)", bfi.backing_type)
+		} else {
+			fmt.sbprintf(&b, "%s(", bfi.backing_type)
+			for t, ti in terms {
+				if ti > 0 do strings.write_string(&b, " | ")
+				strings.write_string(&b, t)
+			}
+			strings.write_byte(&b, ')')
+		}
+		edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+		rep := rewriter_owned(r, strings.clone(strings.to_string(b)))
+		edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+		inc_rule(r.stats, "bit_field_comp_lit")
+		return true
+	}
+
+	// Case B: struct compound literal initializing promoted `using` bit_field fields (`Cell{size = 16, pinned = true}`).
+	if eff_ti.kind != .Other || eff_ti.is_ptr || len(eff_ti.type_name) == 0 || len(e.elems) == 0 do return false
+	has_bf_field := false
+	for elem in e.elems {
+		if fv, is_fv := elem.derived_expr.(^ast.Field_Value); is_fv {
+			if fid, is_fid := fv.field.derived_expr.(^ast.Ident); is_fid {
+				if bfa, bok := symtab_lookup_bit_field_access(r.pkg, &r.scopes, eff_ti, fid.name); bok && len(bfa.backing_field) > 0 {
+					has_bf_field = true
+					break
+				}
+			}
+		}
+	}
+	if !has_bf_field do return false
+
+	Group :: struct {
+		backing_field: string,
+		backing_type:  string,
+		terms:         [dynamic]string,
+	}
+	groups := make([dynamic]Group, 0, 2, context.temp_allocator)
+	regular_parts := make([dynamic]string, 0, len(e.elems), context.temp_allocator)
+
+	for elem in e.elems {
+		if fv, is_fv := elem.derived_expr.(^ast.Field_Value); is_fv {
+			if fid, is_fid := fv.field.derived_expr.(^ast.Ident); is_fid {
+				if bfa, bok := symtab_lookup_bit_field_access(r.pkg, &r.scopes, eff_ti, fid.name); bok && len(bfa.backing_field) > 0 {
+					visit_expr(r, fv.value, false, false, depth + 2)
+					vtxt := edits_apply_range(r.src, fv.value.pos.offset, fv.value.end.offset, &r.edits, context.temp_allocator)
+					term := format_bit_field_term(bfa.member, fv.value, vtxt)
+					g_idx := -1
+					for g, gi in groups {
+						if g.backing_field == bfa.backing_field {
+							g_idx = gi
+							break
+						}
+					}
+					if g_idx < 0 {
+						append(&groups, Group{
+							backing_field = bfa.backing_field,
+							backing_type  = bfa.member.backing_type,
+							terms         = make([dynamic]string, 0, 4, context.temp_allocator),
+						})
+						g_idx = len(groups) - 1
+					}
+					append(&groups[g_idx].terms, term)
+					continue
+				}
+			}
+		}
+		visit_expr(r, elem, false, false, depth + 1)
+		append(&regular_parts, edits_apply_range(r.src, elem.pos.offset, elem.end.offset, &r.edits, context.temp_allocator))
+	}
+
+	b := strings.builder_make(context.temp_allocator)
+	if e.type != nil {
+		strings.write_string(&b, edits_apply_range(r.src, e.type.pos.offset, e.type.end.offset, &r.edits, context.temp_allocator))
+	}
+	strings.write_byte(&b, '{')
+	wrote := false
+	for part in regular_parts {
+		if wrote do strings.write_string(&b, ", ")
+		strings.write_string(&b, part)
+		wrote = true
+	}
+	for g in groups {
+		if wrote do strings.write_string(&b, ", ")
+		fmt.sbprintf(&b, "%s = %s(", g.backing_field, g.backing_type)
+		for t, ti in g.terms {
+			if ti > 0 do strings.write_string(&b, " | ")
+			strings.write_string(&b, t)
+		}
+		strings.write_byte(&b, ')')
+		wrote = true
+	}
+	strings.write_byte(&b, '}')
+	edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+	rep := rewriter_owned(r, strings.clone(strings.to_string(b)))
+	edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+	inc_rule(r.stats, "bit_field_struct_comp_lit")
 	return true
 }
 

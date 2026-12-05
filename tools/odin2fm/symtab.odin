@@ -57,12 +57,15 @@ Container_Kind :: enum u8 {
 	Enum,
 	Bool_Ok,
 	Bit_Set,
+	Union,
+	Bit_Field,
 }
 
 Type_Info :: struct {
 	kind:              Container_Kind,
 	is_ptr:            bool,
 	is_proc_type:      bool,
+	proc_is_generic:   bool,
 	proc_cstring_mask: u64,    // bit i is set when parameter i of a proc type has type `cstring`
 	pkg_dir:           string, // canonical package directory key for cross-package types, or BUILTIN_*_PKG
 	type_name:         string, // unqualified struct/alias name or "Allocator" / "Logger"
@@ -82,20 +85,56 @@ type_info_is_known :: proc(ti: Type_Info) -> bool {
 	return ti.kind != .Other || len(ti.type_name) > 0 || len(ti.raw_type) > 0
 }
 
+Bit_Field_Member :: struct {
+	name:         string,
+	bit_offset:   int,
+	bit_width:    int,
+	field_type:   Type_Info,
+	backing_type: string,
+}
+
+Bit_Field_Info :: struct {
+	backing_type: string,
+	members:      map[string]Bit_Field_Member,
+}
+
+Bit_Field_Access :: struct {
+	member:        Bit_Field_Member,
+	backing_field: string, // empty when base itself is the bit_field value
+}
+
+Struct_Using_Field :: struct {
+	field_name: string,
+	type_name:  string,
+	pkg_dir:    string,
+}
+
 Struct_Info :: struct {
-	fields:      map[string]Type_Info,
-	using_types: [dynamic]string,
+	fields:           map[string]Type_Info,
+	field_order:      [dynamic]string,
+	using_types:      [dynamic]string,
+	using_fields:     [dynamic]Struct_Using_Field,
+	bit_fields:       map[string]Bit_Field_Info,
+	using_bit_fields: [dynamic]string,
+}
+
+Poly_Typeid_Ret :: struct {
+	param_idx: int,
+	is_ptr:    bool,
 }
 
 // AST-free package summary retained across the whole project for cross-package type lookups.
 Exported_Package :: struct {
 	dir:                 string,
 	structs:             map[string]Struct_Info,
+	bit_fields:          map[string]Bit_Field_Info,
 	type_aliases:        map[string]Type_Info,
 	enums:               map[string][]string,
 	globals:             map[string]Type_Info,
 	proc_returns:        map[string][]Type_Info,
+	poly_typeid_rets:    map[string]Poly_Typeid_Ret,
 	proc_cstring_params: map[string][]int,
+	generic_procs:       map[string]bool,
 	string_consts:       map[string]bool,
 	optional_ok_procs:   map[string]bool,
 	fmt_vararg_procs:    map[string]int,
@@ -112,11 +151,14 @@ Package_Symtab :: struct {
 	project:             ^Project_Index,
 	pkg_dir:             string,
 	structs:             map[string]Struct_Info,
+	bit_fields:          map[string]Bit_Field_Info,
 	type_aliases:        map[string]Type_Info,
 	enums:               map[string][]string,
 	globals:             map[string]Type_Info,
 	proc_returns:        map[string][]Type_Info,
+	poly_typeid_rets:    map[string]Poly_Typeid_Ret,
 	proc_cstring_params: map[string][]int,
+	generic_procs:       map[string]bool,
 	string_consts:       map[string]bool,
 	optional_ok_procs:   map[string]bool,
 	fmt_vararg_procs:    map[string]int,
@@ -128,6 +170,7 @@ Scope_Frame :: struct {
 	vars:             map[string]Type_Info,
 	type_aliases:     map[string]Type_Info,
 	structs:          map[string]Struct_Info,
+	bit_fields:       map[string]Bit_Field_Info,
 	is_proc_boundary: bool,
 }
 
@@ -135,13 +178,29 @@ Scope_Stack :: struct {
 	frames: [dynamic]Scope_Frame,
 }
 
+@(private = "file")
+struct_info_destroy :: proc(si: ^Struct_Info) {
+	delete(si.fields)
+	delete(si.field_order)
+	delete(si.using_types)
+	delete(si.using_fields)
+	for _, &bfi in si.bit_fields {
+		delete(bfi.members)
+	}
+	delete(si.bit_fields)
+	delete(si.using_bit_fields)
+}
+
 symtab_init :: proc(pkg: ^Package_Symtab, allocator := context.allocator) {
 	pkg.structs = make(map[string]Struct_Info, 64, allocator)
+	pkg.bit_fields = make(map[string]Bit_Field_Info, 8, allocator)
 	pkg.type_aliases = make(map[string]Type_Info, 32, allocator)
 	pkg.enums = make(map[string][]string, 16, allocator)
 	pkg.globals = make(map[string]Type_Info, 64, allocator)
 	pkg.proc_returns = make(map[string][]Type_Info, 64, allocator)
+	pkg.poly_typeid_rets = make(map[string]Poly_Typeid_Ret, 8, allocator)
 	pkg.proc_cstring_params = make(map[string][]int, 32, allocator)
+	pkg.generic_procs = make(map[string]bool, 16, allocator)
 	pkg.string_consts = make(map[string]bool, 32, allocator)
 	pkg.optional_ok_procs = make(map[string]bool, 16, allocator)
 	pkg.fmt_vararg_procs = make(map[string]int, 8, allocator)
@@ -151,10 +210,13 @@ symtab_init :: proc(pkg: ^Package_Symtab, allocator := context.allocator) {
 
 symtab_destroy :: proc(pkg: ^Package_Symtab) {
 	for _, &si in pkg.structs {
-		delete(si.fields)
-		delete(si.using_types)
+		struct_info_destroy(&si)
 	}
 	delete(pkg.structs)
+	for _, &bfi in pkg.bit_fields {
+		delete(bfi.members)
+	}
+	delete(pkg.bit_fields)
 	delete(pkg.type_aliases)
 	for _, variants in pkg.enums {
 		delete(variants)
@@ -165,10 +227,12 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 		delete(rets)
 	}
 	delete(pkg.proc_returns)
+	delete(pkg.poly_typeid_rets)
 	for _, idxs in pkg.proc_cstring_params {
 		delete(idxs)
 	}
 	delete(pkg.proc_cstring_params)
+	delete(pkg.generic_procs)
 	delete(pkg.string_consts)
 	delete(pkg.optional_ok_procs)
 	delete(pkg.fmt_vararg_procs)
@@ -181,10 +245,13 @@ scope_stack_destroy :: proc(ss: ^Scope_Stack) {
 		delete(f.vars)
 		delete(f.type_aliases)
 		for _, &si in f.structs {
-			delete(si.fields)
-			delete(si.using_types)
+			struct_info_destroy(&si)
 		}
 		delete(f.structs)
+		for _, &bfi in f.bit_fields {
+			delete(bfi.members)
+		}
+		delete(f.bit_fields)
 	}
 	delete(ss.frames)
 }
@@ -202,10 +269,13 @@ scope_pop :: proc(ss: ^Scope_Stack) {
 	delete(last.vars)
 	delete(last.type_aliases)
 	for _, &si in last.structs {
-		delete(si.fields)
-		delete(si.using_types)
+		struct_info_destroy(&si)
 	}
 	delete(last.structs)
+	for _, &bfi in last.bit_fields {
+		delete(bfi.members)
+	}
+	delete(last.bit_fields)
 }
 
 scope_set :: proc(ss: ^Scope_Stack, name: string, ti: Type_Info) {
@@ -257,10 +327,122 @@ scope_set_struct :: proc(ss: ^Scope_Stack, name: string, si: Struct_Info) {
 		frame.structs = make(map[string]Struct_Info, 4)
 	}
 	if prev, has_prev := &frame.structs[name]; has_prev {
-		delete(prev.fields)
-		delete(prev.using_types)
+		struct_info_destroy(prev)
 	}
 	frame.structs[name] = si
+}
+
+scope_set_bit_field :: proc(ss: ^Scope_Stack, name: string, bfi: Bit_Field_Info) {
+	if ss == nil || len(ss.frames) == 0 || len(name) == 0 || name == "_" do return
+	frame := &ss.frames[len(ss.frames) - 1]
+	if frame.bit_fields == nil {
+		frame.bit_fields = make(map[string]Bit_Field_Info, 4)
+	}
+	if prev, has_prev := &frame.bit_fields[name]; has_prev {
+		delete(prev.members)
+	}
+	frame.bit_fields[name] = bfi
+}
+
+scope_lookup_bit_field :: proc(ss: ^Scope_Stack, name: string) -> (bfi: ^Bit_Field_Info, ok: bool) {
+	if ss == nil || len(name) == 0 do return nil, false
+	for i := len(ss.frames) - 1; i >= 0; i -= 1 {
+		if found_bf, found := &ss.frames[i].bit_fields[name]; found {
+			return found_bf, true
+		}
+		if ss.frames[i].is_proc_boundary {
+			break
+		}
+	}
+	return nil, false
+}
+
+symtab_lookup_bit_field_info :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, type_name: string, pkg_dir := "") -> (bfi: ^Bit_Field_Info, ok: bool) {
+	if len(type_name) == 0 do return nil, false
+	if len(pkg_dir) > 0 {
+		if pkg != nil && pkg.project != nil {
+			if epkg, found := pkg.project.packages_by_dir[pkg_dir]; found && epkg != nil {
+				if ebf, bfound := &epkg.bit_fields[type_name]; bfound {
+					return ebf, true
+				}
+			}
+		}
+		return nil, false
+	}
+	if lbf, lok := scope_lookup_bit_field(ss, type_name); lok {
+		return lbf, true
+	}
+	if pkg != nil {
+		if pbf, pfound := &pkg.bit_fields[type_name]; pfound {
+			return pbf, true
+		}
+	}
+	return nil, false
+}
+
+symtab_lookup_bit_field_access :: proc(
+	pkg: ^Package_Symtab,
+	ss: ^Scope_Stack,
+	base_ti: Type_Info,
+	field_name: string,
+	depth := 0,
+) -> (access: Bit_Field_Access, ok: bool) {
+	if len(field_name) == 0 || depth > 6 do return {}, false
+	// Case 1: base itself is a bit_field value (either named `Flags` or inline struct field `s.bf`).
+	if base_ti.kind == .Bit_Field {
+		if len(base_ti.elem_type) > 0 && len(base_ti.type_name) > 0 {
+			if si, sok := symtab_lookup_struct_info(pkg, ss, base_ti.type_name, base_ti.pkg_dir); sok && si != nil {
+				if bfi, bok := si.bit_fields[base_ti.elem_type]; bok {
+					if m, mok := bfi.members[field_name]; mok {
+						m.field_type = symtab_resolve_alias(pkg, m.field_type, ss)
+						return Bit_Field_Access{member = m, backing_field = ""}, true
+					}
+				}
+			}
+		}
+		if bfi, bok := symtab_lookup_bit_field_info(pkg, ss, base_ti.type_name, base_ti.pkg_dir); bok && bfi != nil {
+			if m, mok := bfi.members[field_name]; mok {
+				m.field_type = symtab_resolve_alias(pkg, m.field_type, ss)
+				return Bit_Field_Access{member = m, backing_field = ""}, true
+			}
+		}
+		return {}, false
+	}
+	// Case 2: base is a struct (or pointer to struct) with a `using` bit_field (direct or transitive).
+	if len(base_ti.type_name) == 0 do return {}, false
+	si, sok := symtab_lookup_struct_info(pkg, ss, base_ti.type_name, base_ti.pkg_dir)
+	if !sok || si == nil do return {}, false
+	for bf_name in si.using_bit_fields {
+		if bfi, bok := si.bit_fields[bf_name]; bok {
+			if m, mok := bfi.members[field_name]; mok {
+				m.field_type = symtab_resolve_alias(pkg, m.field_type, ss)
+				return Bit_Field_Access{member = m, backing_field = bf_name}, true
+			}
+		}
+	}
+	for uf in si.using_fields {
+		uf_pkg := uf.pkg_dir if len(uf.pkg_dir) > 0 else base_ti.pkg_dir
+		if bfi, bok := symtab_lookup_bit_field_info(pkg, ss, uf.type_name, uf_pkg); bok && bfi != nil {
+			if m, mok := bfi.members[field_name]; mok {
+				m.field_type = symtab_resolve_alias(pkg, m.field_type, ss)
+				return Bit_Field_Access{member = m, backing_field = uf.field_name}, true
+			}
+		}
+	}
+	for emb in si.using_types {
+		if emb == base_ti.type_name do continue
+		emb_pkg := base_ti.pkg_dir
+		for uf in si.using_fields {
+			if uf.type_name == emb && len(uf.pkg_dir) > 0 {
+				emb_pkg = uf.pkg_dir
+				break
+			}
+		}
+		if sub, sub_ok := symtab_lookup_bit_field_access(pkg, ss, Type_Info{pkg_dir = emb_pkg, type_name = emb}, field_name, depth + 1); sub_ok {
+			return sub, true
+		}
+	}
+	return {}, false
 }
 
 scope_lookup_struct :: proc(ss: ^Scope_Stack, name: string) -> (si: ^Struct_Info, ok: bool) {
@@ -374,10 +556,13 @@ project_index_destroy :: proc(idx: ^Project_Index) {
 	for _, epkg in idx.packages_by_dir {
 		if epkg == nil do continue
 		for _, &si in epkg.structs {
-			delete(si.fields)
-			delete(si.using_types)
+			struct_info_destroy(&si)
 		}
 		delete(epkg.structs)
+		for _, &bfi in epkg.bit_fields {
+			delete(bfi.members)
+		}
+		delete(epkg.bit_fields)
 		delete(epkg.type_aliases)
 		for _, variants in epkg.enums {
 			delete(variants)
@@ -388,10 +573,12 @@ project_index_destroy :: proc(idx: ^Project_Index) {
 			delete(rets)
 		}
 		delete(epkg.proc_returns)
+		delete(epkg.poly_typeid_rets)
 		for _, idxs in epkg.proc_cstring_params {
 			delete(idxs)
 		}
 		delete(epkg.proc_cstring_params)
+		delete(epkg.generic_procs)
 		delete(epkg.string_consts)
 		delete(epkg.optional_ok_procs)
 		delete(epkg.fmt_vararg_procs)
@@ -420,6 +607,7 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 		kind              = ti.kind,
 		is_ptr            = ti.is_ptr,
 		is_proc_type      = ti.is_proc_type,
+		proc_is_generic   = ti.proc_is_generic,
 		proc_cstring_mask = ti.proc_cstring_mask,
 		fixed_len         = ti.fixed_len,
 	}
@@ -616,27 +804,71 @@ project_index_add_package :: proc(
 	epkg := new(Exported_Package)
 	epkg.dir = clean_abs
 	epkg.structs = make(map[string]Struct_Info, len(local_pkg.structs))
+	epkg.bit_fields = make(map[string]Bit_Field_Info, len(local_pkg.bit_fields))
 	epkg.type_aliases = make(map[string]Type_Info, len(local_pkg.type_aliases))
 	epkg.enums = make(map[string][]string, len(local_pkg.enums))
 	epkg.globals = make(map[string]Type_Info, len(local_pkg.globals))
 	epkg.proc_returns = make(map[string][]Type_Info, len(local_pkg.proc_returns))
+	epkg.poly_typeid_rets = make(map[string]Poly_Typeid_Ret, len(local_pkg.poly_typeid_rets))
 	epkg.proc_cstring_params = make(map[string][]int, len(local_pkg.proc_cstring_params))
+	epkg.generic_procs = make(map[string]bool, len(local_pkg.generic_procs))
 	epkg.string_consts = make(map[string]bool, len(local_pkg.string_consts))
 	epkg.optional_ok_procs = make(map[string]bool, len(local_pkg.optional_ok_procs))
 	epkg.fmt_vararg_procs = make(map[string]int, len(local_pkg.fmt_vararg_procs))
 
+	export_bf :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, clean_abs: string, bfi: Bit_Field_Info) -> Bit_Field_Info {
+		ebfi := Bit_Field_Info{
+			backing_type = project_index_own(idx, bfi.backing_type),
+			members      = make(map[string]Bit_Field_Member, len(bfi.members)),
+		}
+		for mname, m in bfi.members {
+			own_mname := project_index_own(idx, mname)
+			ebfi.members[own_mname] = Bit_Field_Member{
+				name         = own_mname,
+				bit_offset   = m.bit_offset,
+				bit_width    = m.bit_width,
+				field_type   = export_type_info(idx, local_pkg, clean_abs, m.field_type),
+				backing_type = ebfi.backing_type,
+			}
+		}
+		return ebfi
+	}
+
 	for sname, si in local_pkg.structs {
 		esi := Struct_Info{
-			fields      = make(map[string]Type_Info, len(si.fields)),
-			using_types = make([dynamic]string, 0, len(si.using_types)),
+			fields           = make(map[string]Type_Info, len(si.fields)),
+			field_order      = make([dynamic]string, 0, len(si.field_order)),
+			using_types      = make([dynamic]string, 0, len(si.using_types)),
+			using_fields     = make([dynamic]Struct_Using_Field, 0, len(si.using_fields)),
+			bit_fields       = make(map[string]Bit_Field_Info, len(si.bit_fields)),
+			using_bit_fields = make([dynamic]string, 0, len(si.using_bit_fields)),
 		}
 		for fname, fti in si.fields {
 			esi.fields[project_index_own(idx, fname)] = export_type_info(idx, &local_pkg, clean_abs, fti)
 		}
+		for fname in si.field_order {
+			append(&esi.field_order, project_index_own(idx, fname))
+		}
 		for emb in si.using_types {
 			append(&esi.using_types, project_index_own(idx, emb))
 		}
+		for uf in si.using_fields {
+			append(&esi.using_fields, Struct_Using_Field{
+				field_name = project_index_own(idx, uf.field_name),
+				type_name  = project_index_own(idx, uf.type_name),
+				pkg_dir    = project_index_own(idx, uf.pkg_dir),
+			})
+		}
+		for bfname, bfi in si.bit_fields {
+			esi.bit_fields[project_index_own(idx, bfname)] = export_bf(idx, &local_pkg, clean_abs, bfi)
+		}
+		for ubf in si.using_bit_fields {
+			append(&esi.using_bit_fields, project_index_own(idx, ubf))
+		}
 		epkg.structs[project_index_own(idx, sname)] = esi
+	}
+	for bfname, bfi in local_pkg.bit_fields {
+		epkg.bit_fields[project_index_own(idx, bfname)] = export_bf(idx, &local_pkg, clean_abs, bfi)
 	}
 	for aname, ati in local_pkg.type_aliases {
 		epkg.type_aliases[project_index_own(idx, aname)] = export_type_info(idx, &local_pkg, clean_abs, ati)
@@ -658,10 +890,16 @@ project_index_add_package :: proc(
 		}
 		epkg.proc_returns[project_index_own(idx, pname)] = erets
 	}
+	for pname, pr in local_pkg.poly_typeid_rets {
+		epkg.poly_typeid_rets[project_index_own(idx, pname)] = pr
+	}
 	for pname, idxs in local_pkg.proc_cstring_params {
 		eidxs := make([]int, len(idxs))
 		copy(eidxs, idxs)
 		epkg.proc_cstring_params[project_index_own(idx, pname)] = eidxs
+	}
+	for pname in local_pkg.generic_procs {
+		epkg.generic_procs[project_index_own(idx, pname)] = true
 	}
 	for cname in local_pkg.string_consts {
 		epkg.string_consts[project_index_own(idx, cname)] = true
@@ -816,6 +1054,11 @@ symtab_lookup_struct_field :: proc(pkg: ^Package_Symtab, struct_name: string, fi
 	if strings.has_prefix(struct_name, "posix.") {
 		return symtab_lookup_builtin_posix_field(struct_name, field_name)
 	}
+	if depth == 0 {
+		if bfa, bf_ok := symtab_lookup_bit_field_access(pkg, ss, Type_Info{pkg_dir = pkg_dir, type_name = struct_name}, field_name); bf_ok {
+			return bfa.member.field_type, true
+		}
+	}
 	return {}, false
 }
 
@@ -855,6 +1098,7 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 		return Type_Info{
 			raw_type          = strings.trim_space(expr_src_slice(src, expr)),
 			is_proc_type      = true,
+			proc_is_generic   = e.generic,
 			proc_cstring_mask = proc_cstring_param_mask(e),
 			proc_type         = e,
 			origin_src        = src,
@@ -930,6 +1174,20 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			origin_src = src,
 		}
 
+	case ^ast.Union_Type:
+		return Type_Info{
+			kind       = .Union,
+			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
+			origin_src = src,
+		}
+
+	case ^ast.Bit_Field_Type:
+		return Type_Info{
+			kind       = .Bit_Field,
+			raw_type   = strings.trim_space(expr_src_slice(src, e.backing_type)) if e.backing_type != nil else "",
+			origin_src = src,
+		}
+
 	case ^ast.Bit_Set_Type:
 		under := ""
 		if e.underlying != nil {
@@ -997,6 +1255,10 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			case "Array":
 				if is_json_pkg {
 					return Type_Info{kind = .Json_Array, type_name = "json.Array", raw_type = raw}
+				}
+			case "Value":
+				if is_json_pkg {
+					return Type_Info{kind = .Union, type_name = "json.Value", raw_type = raw}
 				}
 			case "Image":
 				if target_dir == BUILTIN_IMAGE_PKG || target_dir == BUILTIN_IMAGE_PNG_PKG ||
@@ -1408,7 +1670,23 @@ symtab_infer_expr :: proc(
 					}
 				}
 			}
+			if base_ti.kind == .Bit_Field {
+				if bfa, bf_ok := symtab_lookup_bit_field_access(pkg, ss, base_ti, e.field.name); bf_ok {
+					return bfa.member.field_type
+				}
+			}
 			if len(base_ti.type_name) > 0 {
+				if si, sok := symtab_lookup_struct_info(pkg, ss, base_ti.type_name, base_ti.pkg_dir); sok && si != nil {
+					if bfi, bok := si.bit_fields[e.field.name]; bok {
+						return Type_Info{
+							kind      = .Bit_Field,
+							pkg_dir   = base_ti.pkg_dir,
+							type_name = base_ti.type_name,
+							elem_type = e.field.name,
+							raw_type  = bfi.backing_type,
+						}
+					}
+				}
 				if fti, ok := symtab_lookup_struct_field(pkg, base_ti.type_name, e.field.name, base_ti.pkg_dir, 0, ss); ok {
 					return fti
 				}
@@ -1424,12 +1702,14 @@ symtab_infer_expr :: proc(
 		case .Map:
 			_, val_ti := symtab_map_kv_types(pkg, base_ti)
 			return val_ti
+		case .Json_Object, .Json_Array:
+			return Type_Info{kind = .Union, type_name = "json.Value", raw_type = "json.Value"}
 		case .Other:
 			if base_ti.is_ptr && (base_ti.elem_expr != nil || len(base_ti.elem_type) > 0) {
 				return symtab_elem_type(pkg, base_ti, file_imports)
 			}
 			return {}
-		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Object, .Json_Array, .Json_Parse_Error, .Enum, .Bool_Ok, .Bit_Set:
+		case .String, .Source_Place, .Tick, .RW_Mutex, .Json_Parse_Error, .Enum, .Bool_Ok, .Bit_Set, .Union, .Bit_Field:
 			return {}
 		}
 
@@ -1460,6 +1740,7 @@ symtab_infer_expr :: proc(
 			return Type_Info{
 				raw_type          = strings.trim_space(expr_src_slice(src, e.type)),
 				is_proc_type      = true,
+				proc_is_generic   = e.type.generic,
 				proc_cstring_mask = proc_cstring_param_mask(e.type),
 				proc_type         = e.type,
 				origin_src        = src,
@@ -1521,13 +1802,26 @@ symtab_infer_expr :: proc(
 				ti.raw_type = ""
 				return ti
 			}
-			if (id.name == "pop" || id.name == "pop_safe") && len(e.args) == 1 {
+			if (id.name == "pop" || id.name == "pop_safe" || id.name == "pop_soa" || id.name == "pop_safe_soa") && len(e.args) == 1 {
 				arr_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals, file_imports)
 				if arr_ti.kind == .Dynamic_Array {
 					return symtab_elem_type(pkg, arr_ti, file_imports)
 				}
 			}
 			if pkg != nil {
+				if pr, prok := pkg.poly_typeid_rets[id.name]; prok && pr.param_idx >= 0 && pr.param_idx < len(e.args) {
+					arg_expr := e.args[pr.param_idx]
+					if fv, is_fv := arg_expr.derived_expr.(^ast.Field_Value); is_fv {
+						arg_expr = fv.value
+					}
+					ti := symtab_type_from_expr(pkg, src, arg_expr, ss, file_imports)
+					if pr.is_ptr {
+						ti.is_ptr = true
+						ti.is_proc_type = false
+						ti.raw_type = ""
+					}
+					return ti
+				}
 				if rets, rok := pkg.proc_returns[id.name]; rok && len(rets) > 0 {
 					return symtab_resolve_alias(pkg, rets[0], ss)
 				}
@@ -1566,7 +1860,7 @@ symtab_infer_expr :: proc(
 							ti.raw_type = ""
 							return ti
 						}
-					case "pop", "pop_safe":
+					case "pop", "pop_safe", "pop_soa", "pop_safe_soa":
 						if len(e.args) == 1 {
 							arr_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals, file_imports)
 							if arr_ti.kind == .Dynamic_Array {
@@ -1577,12 +1871,12 @@ symtab_infer_expr :: proc(
 				}
 				if target_dir == BUILTIN_OS_PKG {
 					switch se.field.name {
-					case "write_entire_file", "rename", "remove_all",
-					     "make_directory", "set_env", "unset_env":
+					case "write_entire_file", "remove_all",
+					     "set_env", "unset_env":
 						return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 					case "close", "sync", "flush", "chmod", "symlink", "link", "truncate",
 					     "process_kill", "process_close", "chdir", "change_directory", "remove",
-					     "make_directory_all", "copy_file":
+					     "make_directory", "make_directory_all", "rename", "copy_file":
 						return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 					}
 				}
@@ -1643,6 +1937,19 @@ symtab_infer_expr :: proc(
 				}
 				if len(target_dir) > 0 && pkg != nil && pkg.project != nil {
 					if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
+						if pr, prok := epkg.poly_typeid_rets[se.field.name]; prok && pr.param_idx >= 0 && pr.param_idx < len(e.args) {
+							arg_expr := e.args[pr.param_idx]
+							if fv, is_fv := arg_expr.derived_expr.(^ast.Field_Value); is_fv {
+								arg_expr = fv.value
+							}
+							ti := symtab_type_from_expr(pkg, src, arg_expr, ss, file_imports)
+							if pr.is_ptr {
+								ti.is_ptr = true
+								ti.is_proc_type = false
+								ti.raw_type = ""
+							}
+							return ti
+						}
 						if rets, rok := epkg.proc_returns[se.field.name]; rok && len(rets) > 0 {
 							return symtab_resolve_alias(pkg, rets[0], ss)
 						}
@@ -1735,6 +2042,22 @@ symtab_infer_multi_rhs :: proc(
 	}
 
 	if cur != nil {
+		if idx, is_idx := cur.derived_expr.(^ast.Index_Expr); is_idx {
+			base_ti := symtab_infer_expr(pkg, ss, src, idx.expr, file_globals, file_imports)
+			if base_ti.kind == .Json_Object {
+				out := make([]Type_Info, 2, allocator)
+				out[0] = Type_Info{kind = .Union, type_name = "json.Value", raw_type = "json.Value"}
+				out[1] = Type_Info{type_name = "bool", raw_type = "bool"}
+				return out
+			}
+			if base_ti.kind == .Map {
+				_, val_ti := symtab_map_kv_types(pkg, base_ti)
+				out := make([]Type_Info, 2, allocator)
+				out[0] = val_ti
+				out[1] = Type_Info{type_name = "bool", raw_type = "bool"}
+				return out
+			}
+		}
 		if call, is_call := cur.derived_expr.(^ast.Call_Expr); is_call {
 			if id, is_id := call.expr.derived_expr.(^ast.Ident); is_id && pkg != nil {
 				if id.name == "make" && len(call.args) >= 1 {
@@ -1779,7 +2102,7 @@ symtab_infer_multi_rhs :: proc(
 					is_json_pkg := target_dir == BUILTIN_JSON_PKG || strings.contains(pkg_id.name, "json")
 					if is_json_pkg && (se.field.name == "parse" || se.field.name == "parse_string" || se.field.name == "parse_value") {
 						out := make([]Type_Info, 2, allocator)
-						out[0] = Type_Info{type_name = "json.Value", raw_type = "json.Value"}
+						out[0] = Type_Info{kind = .Union, type_name = "json.Value", raw_type = "json.Value"}
 						out[1] = Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = "json.Parse_Error"}
 						return out
 					}
@@ -2033,22 +2356,116 @@ symtab_is_allocator_expr :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: st
 	return false
 }
 
+extract_bit_field_info :: proc(pkg: ^Package_Symtab, src: string, bf: ^ast.Bit_Field_Type, file_imports: ^map[string]string = nil) -> Bit_Field_Info {
+	bfi := Bit_Field_Info{
+		members = make(map[string]Bit_Field_Member, len(bf.fields) if bf != nil else 4),
+	}
+	if bf == nil do return bfi
+	bfi.backing_type = strings.trim_space(expr_src_slice(src, bf.backing_type))
+	cur_offset := 0
+	for field in bf.fields {
+		if field == nil || field.bit_size == nil do break
+		width, wok := eval_simple_int(field.bit_size)
+		if !wok || width <= 0 do break
+		if field.name != nil {
+			if id, ok := field.name.derived_expr.(^ast.Ident); ok && id.name != "_" {
+				fti := symtab_type_from_expr(pkg, src, field.type, nil, file_imports)
+				bfi.members[id.name] = Bit_Field_Member{
+					name         = id.name,
+					bit_offset   = cur_offset,
+					bit_width    = width,
+					field_type   = fti,
+					backing_type = bfi.backing_type,
+				}
+			}
+		}
+		cur_offset += width
+	}
+	return bfi
+}
+
+@(private = "file")
+clone_bit_field_info :: proc(bfi: Bit_Field_Info) -> Bit_Field_Info {
+	out := Bit_Field_Info{
+		backing_type = bfi.backing_type,
+		members      = make(map[string]Bit_Field_Member, len(bfi.members)),
+	}
+	for k, v in bfi.members {
+		out.members[k] = v
+	}
+	return out
+}
+
 extract_struct_info :: proc(pkg: ^Package_Symtab, src: string, st: ^ast.Struct_Type, file_imports: ^map[string]string = nil) -> Struct_Info {
 	si := Struct_Info{
-		fields      = make(map[string]Type_Info, 16),
-		using_types = make([dynamic]string, 0, 2),
+		fields           = make(map[string]Type_Info, 16),
+		field_order      = make([dynamic]string, 0, 16),
+		using_types      = make([dynamic]string, 0, 2),
+		using_fields     = make([dynamic]Struct_Using_Field, 0, 2),
+		bit_fields       = make(map[string]Bit_Field_Info, 2),
+		using_bit_fields = make([dynamic]string, 0, 2),
 	}
 	if st == nil || st.fields == nil do return si
+	pad_names := [8]string{"_", "_pad_1", "_pad_2", "_pad_3", "_pad_4", "_pad_5", "_pad_6", "_pad_7"}
+	blank_count := 0
 	for field in st.fields.list {
 		if field == nil || field.type == nil do continue
-		fti := symtab_type_from_expr(pkg, src, field.type, nil, file_imports)
 		is_embedded := .Using in field.flags || .Subtype in field.flags
+		if bft, is_bft := field.type.derived_expr.(^ast.Bit_Field_Type); is_bft {
+			bfi := extract_bit_field_info(pkg, src, bft, file_imports)
+			assigned := false
+			for name_expr in field.names {
+				if id, ok := name_expr.derived_expr.(^ast.Ident); ok {
+					fname := id.name
+					if fname == "_" {
+						if blank_count < len(pad_names) {
+							fname = pad_names[blank_count]
+						}
+						blank_count += 1
+					}
+					if prev, has_prev := &si.bit_fields[fname]; has_prev {
+						delete(prev.members)
+					}
+					si.bit_fields[fname] = clone_bit_field_info(bfi) if assigned else bfi
+					assigned = true
+					if is_embedded {
+						append(&si.using_bit_fields, fname)
+					}
+					if !(fname in si.fields) {
+						append(&si.field_order, fname)
+					}
+					si.fields[fname] = Type_Info{kind = .Bit_Field, type_name = fname, raw_type = bfi.backing_type}
+				}
+			}
+			if !assigned {
+				delete(bfi.members)
+			}
+			continue
+		}
+		fti := symtab_type_from_expr(pkg, src, field.type, nil, file_imports)
 		if is_embedded && len(fti.type_name) > 0 {
 			append(&si.using_types, fti.type_name)
 		}
 		for name_expr in field.names {
 			if id, ok := name_expr.derived_expr.(^ast.Ident); ok {
-				si.fields[id.name] = fti
+				fname := id.name
+				if fname == "_" {
+					if blank_count < len(pad_names) {
+						fname = pad_names[blank_count]
+					}
+					blank_count += 1
+				}
+				if !(fname in si.fields) {
+					append(&si.field_order, fname)
+				}
+				si.fields[fname] = fti
+				if is_embedded && len(fti.type_name) > 0 {
+					append(&si.using_fields, Struct_Using_Field{
+						field_name = fname,
+						type_name  = fti.type_name,
+						pkg_dir    = fti.pkg_dir,
+					})
+				}
 			}
 		}
 	}
@@ -2153,15 +2570,48 @@ symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 					if existing, has := &pkg.structs[id.name]; has {
 						// Merge fields across platform-specific files (e.g. *_linux.odin and *_windows.odin).
 						for fname, fti in new_si.fields {
+							if !(fname in existing.fields) {
+								append(&existing.field_order, fname)
+							}
 							existing.fields[fname] = fti
 						}
 						for emb in new_si.using_types {
 							append(&existing.using_types, emb)
 						}
-						delete(new_si.fields)
-						delete(new_si.using_types)
+						for uf in new_si.using_fields {
+							append(&existing.using_fields, uf)
+						}
+						for bfname, bfi in new_si.bit_fields {
+							if prev_bf, has_bf := &existing.bit_fields[bfname]; has_bf {
+								delete(prev_bf.members)
+							}
+							existing.bit_fields[bfname] = bfi
+						}
+						clear(&new_si.bit_fields)
+						for ubf in new_si.using_bit_fields {
+							append(&existing.using_bit_fields, ubf)
+						}
+						struct_info_destroy(&new_si)
 					} else {
 						pkg.structs[id.name] = new_si
+					}
+				case ^ast.Union_Type:
+					pkg.type_aliases[id.name] = Type_Info{
+						kind       = .Union,
+						type_name  = id.name,
+						raw_type   = id.name,
+						origin_src = src,
+					}
+				case ^ast.Bit_Field_Type:
+					if prev_bf, has_bf := &pkg.bit_fields[id.name]; has_bf {
+						delete(prev_bf.members)
+					}
+					pkg.bit_fields[id.name] = extract_bit_field_info(pkg, src, v, file_imports)
+					pkg.type_aliases[id.name] = Type_Info{
+						kind       = .Bit_Field,
+						type_name  = id.name,
+						raw_type   = id.name,
+						origin_src = src,
 					}
 				case ^ast.Enum_Type:
 					pkg.type_aliases[id.name] = Type_Info{
@@ -2239,6 +2689,48 @@ proc_return_types :: proc(pkg: ^Package_Symtab, src: string, pt: ^ast.Proc_Type,
 		return nil
 	}
 	return slots[:]
+}
+
+@(private = "file")
+proc_poly_typeid_return :: proc(pt: ^ast.Proc_Type) -> (ret: Poly_Typeid_Ret, ok: bool) {
+	if pt == nil || !pt.generic || pt.params == nil || pt.results == nil || len(pt.results.list) == 0 do return {}, false
+	first_res := pt.results.list[0]
+	if first_res == nil do return {}, false
+	res_expr := first_res.type
+	if res_expr == nil && len(first_res.names) > 0 {
+		res_expr = first_res.names[0]
+	}
+	if res_expr == nil do return {}, false
+	is_ptr := false
+	if pe, is_pe := res_expr.derived_expr.(^ast.Pointer_Type); is_pe && pe.elem != nil {
+		is_ptr = true
+		res_expr = pe.elem
+	}
+	ret_id, is_ret_id := res_expr.derived_expr.(^ast.Ident)
+	if !is_ret_id do return {}, false
+
+	param_idx := 0
+	for field in pt.params.list {
+		if field == nil do continue
+		is_typeid := field.type != nil
+		if is_typeid {
+			_, is_typeid = field.type.derived_expr.(^ast.Typeid_Type)
+		}
+		for name_expr in field.names {
+			if is_typeid && name_expr != nil {
+				if poly, is_poly := name_expr.derived_expr.(^ast.Poly_Type); is_poly && poly.type != nil {
+					if poly.type.name == ret_id.name {
+						return Poly_Typeid_Ret{param_idx = param_idx, is_ptr = is_ptr}, true
+					}
+				}
+			}
+			param_idx += 1
+		}
+		if len(field.names) == 0 {
+			param_idx += 1
+		}
+	}
+	return {}, false
 }
 
 @(private = "file")
@@ -2371,6 +2863,12 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 					rets := proc_return_types(pkg, src, pl.type, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
 					symtab_set_proc_cstring_params(pkg, id.name, proc_cstring_param_indices(pl.type))
+					if pr, prok := proc_poly_typeid_return(pl.type); prok {
+						pkg.poly_typeid_rets[id.name] = pr
+					}
+					if pl.type != nil && pl.type.generic {
+						pkg.generic_procs[id.name] = true
+					}
 					if pl.type != nil && .Optional_Ok in pl.type.tags && len(rets) == 2 {
 						pkg.optional_ok_procs[id.name] = true
 					}
@@ -2386,6 +2884,12 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 					rets := proc_return_types(pkg, src, pt, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
 					symtab_set_proc_cstring_params(pkg, id.name, proc_cstring_param_indices(pt))
+					if pr, prok := proc_poly_typeid_return(pt); prok {
+						pkg.poly_typeid_rets[id.name] = pr
+					}
+					if pt.generic {
+						pkg.generic_procs[id.name] = true
+					}
 					if .Optional_Ok in pt.tags && len(rets) == 2 {
 						pkg.optional_ok_procs[id.name] = true
 					}

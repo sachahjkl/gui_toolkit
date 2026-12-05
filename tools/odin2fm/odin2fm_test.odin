@@ -3393,7 +3393,7 @@ use_sys :: proc(fd: posix.FD, prev: posix.sigaction_t, sig: posix.Signal, path: 
 	testing.expect_value(t, stats.rule_counts["time_to_unix_nanoseconds"], 2)
 	testing.expect_value(t, stats.rule_counts["datetime_components_to_datetime"], 1)
 	testing.expect_value(t, stats.rule_counts["time_datetime_to_time"], 1)
-	testing.expect_value(t, stats.rule_counts["os_rename_to_rename_file"], 1)
+	testing.expect_value(t, stats.rule_counts["os_rename_err"], 1)
 	testing.expect_value(t, stats.rule_counts["os_remove_all_to_remove_tree"], 1)
 
 	testing.expectf(t, strings.contains(out, `a, b := (proc "contextless" (_v: int, _ok: bool) -> int { return _v })(read_be16(d, 0)), (proc "contextless" (_v: int, _ok: bool) -> int { return _v })(read_be16(d, 2))`), "got:\n%s", out)
@@ -3405,7 +3405,7 @@ use_sys :: proc(fd: posix.FD, prev: posix.sigaction_t, sig: posix.Signal, path: 
 	testing.expectf(t, strings.contains(out, `(transmute(proc "c" (posix.Signal))(h))(sig)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if rerr != .None || to == \"\""), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_ = terr == .None ? td : \"\""), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "if os.remove(path) == .None { _ = os.rename_file(path, to) }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if os.remove(path) == .None { _ = os.rename_err(path, to) }"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_ = os.remove_tree(path)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "threads.sleep_milliseconds(i64(5 * time.Millisecond) / 1_000_000)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `import datetime "formula:temporal"`), "got:\n%s", out)
@@ -4727,4 +4727,230 @@ exercise :: proc(rec: map[string]string, a, b: []string, fi: os.File_Info, mode:
 	testing.expectf(t, strings.contains(out, "fmt.value(int(x))"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "(transmute(u32)(mode) & linux.S_IFMT) == u32(0o120000)"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave20_fmt_value_struct_slice_and_union :: proc(t: ^testing.T) {
+	src := `package wave20_fmt
+
+import "core:encoding/json"
+import "core:fmt"
+
+Damage_Rect :: struct {
+	x0, y0, x1, y1: i32,
+}
+
+Big_Struct :: struct {
+	a, b, c, d, e: int,
+}
+
+Payload :: union {
+	int,
+	string,
+}
+
+Holder :: struct {
+	rects: [16]Damage_Rect,
+}
+
+report :: proc(h: ^Holder, which: int, b: []u8, pids: []int, dyn: [dynamic]int, big: Big_Struct, pay: Payload, root: json.Object) -> string {
+	s1 := fmt.tprintf("bytes=%v rect=%v pids=%v dyn=%v big=%v pay=%v", b, h.rects[which], pids, dyn, big, pay)
+	if e, has := root["error"]; has {
+		return fmt.tprintf("%s err=%v", s1, e)
+	}
+	return s1
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["fmt_value_struct_fields"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_value_slice"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_value_dynamic_array"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_value_struct"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_value_union"], 2)
+	testing.expectf(t, strings.contains(out, "fmt.value(b)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_alloc(context.allocator, "{x0=%v, y0=%v, x1=%v, y1=%v}", fmt.value(h.rects[which].x0), fmt.value(h.rects[which].y0), fmt.value(h.rects[which].x1), fmt.value(h.rects[which].y1))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_alloc(context.allocator, "[len=%d]", fmt.value(len(pids)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_alloc(context.allocator, "[len=%d]", fmt.value(dyn.count))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value("<Big_Struct>")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value("<Payload>")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value("<json.Value>")`), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave20_soa_removes_and_os_make_dir_rename_err :: proc(t: ^testing.T) {
+	src := `package wave20_ui
+
+import "core:os"
+
+Panel :: struct { id: u32, node: i32 }
+
+Dock :: struct {
+	panels: #soa[dynamic]Panel,
+}
+
+take_err :: proc(e: os.Error) {}
+
+run_ops :: proc(d: ^Dock, dir, src, dst: string) -> os.Error {
+	ordered_remove_soa(&d.panels, 0)
+	unordered_remove_soa(&d.panels, 1)
+	inject_at_soa(&d.panels, 0, Panel{id = 7})
+	last := pop_soa(&d.panels)
+	prev, ok := pop_safe_soa(&d.panels)
+	remove_range_soa(&d.panels, 0, 1)
+	_ = last; _ = prev; _ = ok
+
+	if err := os.make_directory(dir); err != nil {
+		take_err(err)
+		return err
+	}
+	if err := os.rename(src, dst); err != nil {
+		take_err(err)
+		return err
+	}
+	if os.rename(dst, src) == nil {
+		return nil
+	}
+	return nil
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["ordered_remove_dynamic_array"], 1)
+	testing.expect_value(t, stats.rule_counts["unordered_remove_dynamic_array"], 1)
+	testing.expect_value(t, stats.rule_counts["inject_at_dynamic_array"], 1)
+	testing.expect_value(t, stats.rule_counts["pop_dynamic_array"], 1)
+	testing.expect_value(t, stats.rule_counts["pop_safe_dynamic_array"], 1)
+	testing.expect_value(t, stats.rule_counts["remove_range_dynamic_array"], 1)
+	testing.expect_value(t, stats.rule_counts["os_make_directory_err"], 1)
+	testing.expect_value(t, stats.rule_counts["os_rename_err"], 2)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_ordered_remove(&d.panels, 0)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_unordered_remove(&d.panels, 1)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_inject_at(&d.panels, 0, Panel{id = 7})"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_pop_or_zero(&d.panels)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_pop(&d.panels)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_remove_range(&d.panels, 0, 1)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if err := os.make_directory_err(dir); err != .None"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if err := os.rename_err(src, dst); err != .None"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if os.rename_err(dst, src) == .None"), "got:\n%s", out)
+}
+
+@(test)
+test_wave20_bit_field_read_write_using_and_comp_lit :: proc(t: ^testing.T) {
+	src := `package wave20_bf
+
+Cell_Kind :: enum u8 {
+	string,
+	object,
+}
+
+Flags :: bit_field u8 {
+	a:   bool | 1,
+	val: u8 | 3,
+}
+
+Cell :: struct {
+	size:     u32,
+	using gc: bit_field u8 {
+		kind:   Cell_Kind | 4,
+		pinned: bool | 1,
+		in_ext: bool | 1,
+		flags:  u8 | 2,
+	},
+}
+
+Object :: struct {
+	using cell: Cell,
+	using bits: bit_field u8 {
+		extensible:     bool | 1,
+		is_constructor: bool | 1,
+	},
+}
+
+Named_Holder :: struct {
+	using f: Flags,
+	raw:     bit_field u16 { lo: u8 | 8, hi: u8 | 8 },
+}
+
+cell_new :: proc($T: typeid, kind: Cell_Kind) -> ^T {
+	c: ^Cell = nil
+	c.kind = kind
+	return cast(^T)c
+}
+
+as_obj :: proc(p: rawptr) -> ^Object { return cast(^Object)p }
+
+use_bf :: proc(p: rawptr, target: ^Object, nh: ^Named_Holder) -> bool {
+	o := cell_new(Object, .object)
+	o.pinned = true
+	o.in_ext = false
+	o.kind = .string
+	o.is_constructor = target.is_constructor
+	o.extensible = true
+	as_obj(p).flags |= 1
+
+	f := Flags{a = true, val = 5}
+	_ = f.a && f.val == 5
+	c := Cell{size = 16, kind = .object, pinned = true}
+	_ = c.size
+
+	nh.a = true
+	nh.raw.hi = 7
+	return o.pinned && o.kind == .string && !o.in_ext && o.flags & 1 != 0 && nh.raw.hi == 7
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect(t, stats.rule_counts["bit_field_read"] >= 7)
+	testing.expect(t, stats.rule_counts["bit_field_write"] >= 8)
+	testing.expect_value(t, stats.rule_counts["bit_field_comp_lit"], 1)
+	testing.expect_value(t, stats.rule_counts["bit_field_struct_comp_lit"], 1)
+	testing.expectf(t, strings.contains(out, "c.gc = (c.gc & ~u8(15)) | (u8(kind) & 15)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "o.gc |= u8(1 << 4)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "o.gc &= ~u8(1 << 5)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "o.gc = (o.gc & ~u8(15)) | (u8(Cell_Kind.string) & 15)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "o.bits = (o.bits & ~u8(1 << 1)) | (u8((((((target.bits >> 1) & 1) != 0)) ? 1 : 0)) << 1)") || strings.contains(out, "o.bits = (o.bits & ~u8(1 << 1)) | (u8(((((target.bits >> 1) & 1) != 0)) ? 1 : 0) << 1)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "o.bits |= u8(1)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "as_obj(p).gc |= ((u8(1) & 3) << 6)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "f := u8(u8(1) | ((u8(5) & 7) << 1))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "c := Cell{size = 16, gc = u8((u8(Cell_Kind.object) & 15) | (u8(1) << 4))}"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "nh.f |= u8(1)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "nh.raw = (nh.raw & ~u16(255 << 8)) | ((u16(7) & 255) << 8)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "Cell_Kind(o.gc & 15) == .string"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "using f: Flags"), "should strip using on named bit_field:\n%s", out)
+}
+
+@(test)
+test_wave20_polymorphic_proc_cstring_literal_arg :: proc(t: ^testing.T) {
+	src := `package wave20_svg
+
+load :: proc(h: rawptr, fn: ^proc "c" (rawptr)) -> bool {
+	sym :: proc(h: rawptr, name: cstring, to: ^$T) -> bool {
+		_ = h; _ = name; _ = to
+		return true
+	}
+	return sym(h, "rsvg_handle_new_from_data", fn)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["cstring_poly_lit_arg_cast"], 1)
+	testing.expectf(t, strings.contains(out, `return sym(h, cstring("rsvg_handle_new_from_data"), fn)`), "got:\n%s", out)
 }
