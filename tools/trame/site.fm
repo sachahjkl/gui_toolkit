@@ -34,8 +34,8 @@ SITE_META :: tk_site.Meta{
 	ld_type     = "SoftwareSourceCode",
 	card_title  = "Trame",
 	card_size   = 150,
-	card_logo   = 168,
-	card_font   = `"Segoe UI Variable Display", "Segoe UI", sans-serif`,
+	card_logo   = 200,
+	card_font   = `"Segoe UI Variable Display", "Segoe UI", "Liberation Sans", sans-serif`,
 }
 
 // What the home's structured data says besides its names.
