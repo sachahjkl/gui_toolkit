@@ -1,7 +1,7 @@
 # Rich clipboard (`platform.clipboard_*`)
 
-Plain text stays `get_clipboard` / `set_clipboard`. The rest (`src/platform/clipboard.odin`; Windows in
-`clipboard_win32.odin`, Linux in `clipboard_linux.odin` (Wayland and X11), other systems in `clipboard_stub.odin`: nothing there, nothing written):
+Plain text stays `get_clipboard` / `set_clipboard`. The rest (`src/platform/clipboard.fm`; Windows in
+`clipboard_win32.fm`, Linux in `clipboard_linux.fm` (Wayland and X11), other systems in `clipboard_stub.fm`: nothing there, nothing written):
 
 ```odin
 // Copy a selection of a chat message: text and markup, one owner
@@ -57,7 +57,7 @@ for e in events {
 ### A widget's paste: text, files or an image (`ui.paste_request`)
 
 A widget does not read the events itself: it asks with `ui.paste_request` and takes one answer with `ui.paste_answer`
-(`src/ui/paste.odin`, the design in [src/md/features/paste.md](../src/md/features/paste.md)).
+(`src/ui/paste.fm`, the design in [src/md/features/paste.md](../src/md/features/paste.md)).
 
 ```odin
 // a chat composer: its editor takes the text, the program the files and the image
@@ -192,8 +192,8 @@ Tests: `tests/clipboard` (conversions only: the user's clipboard is never touche
 `clipboard_pick_mime`, a JPEG, a BMP and a PNG through `clipboard_image_decode`, the GNOME list and the cut flags).
 `tests/scenarios` sets files, cut and copied, on an offscreen window and reads `clipboard_files_cut` back, and asks with
 `clipboard_request`: no answer in the call, one per request at the next poll, none after. `tests/scenarios`
-(`text_edit_test.odin`) pastes into a line edit and an editor (nothing in the build of Ctrl+V, the text after the answer,
+(`text_edit_test.fm`) pastes into a line edit and an editor (nothing in the build of Ctrl+V, the text after the answer,
 one undo step) and drops an answer for a field that lost the focus; `tests/keyboard` pastes from a `clipboard_get`.
-`tests/scenarios` (`paste_test.odin`) pastes files (cut), text over an image, an image-only clipboard into an editor
+`tests/scenarios` (`paste_test.fm`) pastes files (cut), text over an image, an image-only clipboard into an editor
 (nothing for it, the image for the program) and an image decoded on the chores; `tests/linux_desktop` reads another
 program's `text/uri-list` as files.

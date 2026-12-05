@@ -1,4 +1,4 @@
-# Menus (`src/ui/popups.odin`)
+# Menus (`src/ui/popups.fm`)
 
 A menu is a floating panel of rows, named by its `id` as a widget is, opened at a point or under a rect
 (`menu_open(id, at)`), and built while it is open:

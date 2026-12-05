@@ -1,8 +1,8 @@
 # Notification area icon (`platform.tray_*`)
 
 An icon in the notification area (the "system tray") with a tooltip, a menu and notifications. The API is the
-toolkit's (`src/platform/tray.odin`); Windows implements it with `Shell_NotifyIconW` version 4 (`tray_win32.odin`), Linux with StatusNotifierItem and
-`org.freedesktop.Notifications` over D-Bus (`tray_linux.odin`); other systems answer "not supported" (`tray_stub.odin`: `tray_create` returns nil, the other calls do nothing).
+toolkit's (`src/platform/tray.fm`); Windows implements it with `Shell_NotifyIconW` version 4 (`tray_win32.fm`), Linux with StatusNotifierItem and
+`org.freedesktop.Notifications` over D-Bus (`tray_linux.fm`); other systems answer "not supported" (`tray_stub.fm`: `tray_create` returns nil, the other calls do nothing).
 
 ```odin
 tray := platform.tray_create(app.win, #load("chat.png"), "Chat")
@@ -58,5 +58,5 @@ id per window identifies it.
 Tests: `tests/tray` (the translation of the notifications, the calls to the shell through `tray_test_hook`, two icons on
 one window, a shell restart, menus, the native menu of a model read back with `GetMenuItemInfoW`, icons from pixels): no icon appears, `tray_inject` sends the shell's notifications
 through the window procedure. `tray_menu_build(items, &ids)` makes the native popup menu of a model (Windows: the
-caller destroys it; command n is the item `ids[n - 1]`) without showing it. `tests/hotkey/tray_shortcut_test.odin`
+caller destroys it; command n is the item `ids[n - 1]`) without showing it. `tests/hotkey/tray_shortcut_test.fm`
 tests the shortcut in both forms, on every system.

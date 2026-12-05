@@ -1,0 +1,222 @@
+#+build linux
+// gt:pty on Linux: a child that sees a terminal of the size given, a resize it sees, a stop that ends its whole tree,
+// and a command that does not exist, which leaves nothing open.
+//   odin run tools/run_tests -- pty
+#module pty_test
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strconv"
+#import "formula:strings"
+#import "formula:sync"
+#import "formula:linux"
+#import "formula:testing"
+thread :: #import "formula:threads"
+time :: #import "formula:temporal"
+#import "gt:pty"
+#import "formula:collections"
+#import "formula:memory"
+
+@(private = "file") BOUND :: 30 * time.Second
+@(private = "file") END_BOUND_MS :: 15_000
+
+// What a reader thread read so far, and whether read returned its end.
+@(private = "file")
+Reader :: struct {
+	p:     ^pty.Pty,
+	lock:  sync.Mutex,
+	cond:  sync.Cond,
+	text:  collections.Array(u8),
+	ended: bool,
+	th:    ^thread.Thread,
+}
+
+@(private = "file")
+reader_start :: proc(p: ^pty.Pty) -> ^Reader {
+	r := memory.allocator_new(context.allocator, Reader)
+	r.p = p
+	r.th = thread.create_and_start_with_poly_data(r, proc(r: ^Reader) {
+		buf: [4096]u8
+		for {
+			n, err := pty.read(r.p, buf[:])
+			sync.mutex_lock(&r.lock)
+			if n > 0 { collections.array_alloc_append_slice(&r.text, buf[:n]) }
+			if n <= 0 || err != .None { r.ended = true }
+			ended := r.ended
+			sync.mutex_unlock(&r.lock)
+			sync.cond_broadcast(&r.cond)
+			if ended { return }
+		}
+	})
+	return r
+}
+
+// Waits until the output holds `needle` (or, needle "", until read's end), BOUND at most.
+@(private = "file")
+reader_wait :: proc(r: ^Reader, needle: string) -> bool {
+	deadline := os.tick_now()
+	sync.mutex_lock(&r.lock)
+	defer sync.mutex_unlock(&r.lock)
+	for {
+		if needle == "" ? r.ended : strings.contains(string(collections.array_alloc_slice(&r.text)), needle) { return true }
+		if needle != "" && r.ended { return false }
+		left := BOUND - os.tick_since(deadline)
+		if left <= 0 { return false }
+		_ = sync.cond_wait_with_timeout(&r.cond, &r.lock, left)
+	}
+}
+
+@(private = "file")
+reader_text :: proc(r: ^Reader) -> string {
+	sync.mutex_lock(&r.lock)
+	defer sync.mutex_unlock(&r.lock)
+	return strings.clone_or_empty(context.temp_allocator, string(collections.array_alloc_slice(&r.text)))
+}
+
+// Stops the child (the read returns), joins the reader, releases all.
+@(private = "file")
+finish :: proc(p: ^pty.Pty, r: ^Reader) {
+	pty.stop(p)
+	thread.join(r.th)
+	thread.destroy(r.th)
+	collections.array_alloc_destroy(&r.text)
+	memory.allocator_free_ptr(context.allocator, r)
+	pty.destroy(p)
+}
+
+@(test)
+the_child_sees_a_terminal_of_the_size_given :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 2 * BOUND)
+	p, err := pty.start({command = {"sh", "-c", `stty size; tty; printf "ok\n"`}, cols = 100, rows = 30})
+	if !testing.expect(t, err == .None && p != nil, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(int(err)))) { return }
+	r := reader_start(p)
+	defer finish(p, r)
+	testing.expect(t, reader_wait(r, "ok"), "the child's ok")
+	text := reader_text(r)
+	testing.expectf(t, strings.contains(text, "30 100"), "the size in %q", fmt.value(text))
+	testing.expectf(t, strings.contains(text, "/dev/pts/"), "the terminal in %q", fmt.value(text))
+	testing.expectf(t, !strings.contains(text, "not a tty"), "a terminal in %q", fmt.value(text))
+	testing.expect(t, reader_wait(r, ""), "read's end once the child ended")
+	exited, code := pty.wait(p, END_BOUND_MS)
+	testing.expect(t, exited && code == 0, fmt.printf_alloc(context.temp_allocator, "%v %v", fmt.value(exited), fmt.value(code)))
+}
+
+@(test)
+a_resize_reaches_the_child :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 2 * BOUND)
+	p, err := pty.start({command = {"sh"}, cols = 80, rows = 24})
+	if !testing.expect(t, err == .None && p != nil, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(int(err)))) { return }
+	r := reader_start(p)
+	defer finish(p, r)
+	testing.expect(t, pty.resize(p, 120, 40) == .None, "resize")
+	_, werr := pty.write(p, transmute([]u8)string("stty size\n"))
+	testing.expect(t, werr == .None, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(int(werr))))
+	testing.expectf(t, reader_wait(r, "40 120"), "the new size in %q", fmt.value(reader_text(r)))
+	_, werr = pty.write(p, transmute([]u8)string("exit 3\n"))
+	testing.expect(t, werr == .None, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(int(werr))))
+	testing.expect(t, reader_wait(r, ""), "read's end once the shell left")
+	exited, code := pty.wait(p, END_BOUND_MS)
+	testing.expect(t, exited && code == 3, fmt.printf_alloc(context.temp_allocator, "%v %v", fmt.value(exited), fmt.value(code)))
+}
+
+@(test)
+stop_ends_the_childs_tree :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 2 * BOUND)
+	p, err := pty.start({command = {"sh", "-c", `sleep 30 & echo "bg $!."; wait`}, cols = 80, rows = 24})
+	if !testing.expect(t, err == .None && p != nil, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(int(err)))) { return }
+	r := reader_start(p)
+	defer finish(p, r)
+	if !testing.expect(t, reader_wait(r, "."), "the sleeper's pid") { return }
+	text := reader_text(r)
+	at := strings.index_string(text, "bg ")
+	end := strings.index_byte(text[at:], '.')
+	sleeper, ok := strconv.parse_int(text[at + 3:at + end])
+	if !testing.expectf(t, ok, "a pid in %q", fmt.value(text)) { return }
+	child := p.tree.pid
+	pty.stop(p)
+	exited, _ := pty.wait(p, 0)
+	testing.expect(t, exited, "the child ended within stop's bound")
+	testing.expect(t, ends_within(child, END_BOUND_MS), "the child gone")
+	testing.expect(t, ends_within(sleeper, END_BOUND_MS), "the background sleep gone")
+	testing.expectf(t, group_members(child) == 0, "nothing left in group %d", fmt.value(child))
+	testing.expect(t, reader_wait(r, ""), "stop wakes the read")
+}
+
+// tty and stty answer without a controlling terminal, and a shell takes the terminal it opens: sleep opens nothing,
+// so only the start can have given it one.
+@(test)
+the_terminal_is_the_childs_controlling_one :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 2 * BOUND)
+	p, err := pty.start({command = {"sleep", "30"}, cols = 80, rows = 24})
+	if !testing.expect(t, err == .None && p != nil, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(int(err)))) { return }
+	defer pty.destroy(p)
+	session, terminal := session_of(p.tree.pid)
+	testing.expect_value(t, session, p.tree.pid)
+	testing.expectf(t, terminal != 0, "a controlling terminal (tty_nr %d)", fmt.value(terminal))
+}
+
+@(test)
+a_command_that_does_not_exist_leaves_nothing_open :: proc(t: ^testing.T) {
+	before := open_descriptors()
+	p, err := pty.start({command = {"gt-pty-test-no-such-command"}, cols = 80, rows = 24})
+	testing.expect(t, err != .None && p == nil, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(int(err))))
+	testing.expect_value(t, open_descriptors(), before)
+}
+
+// Whether the process `pid` has ended (a zombie has), or ends within `ms`: its pidfd is readable then.
+@(private = "file")
+ends_within :: proc(pid: int, ms: i32) -> bool {
+	fd, err := linux.pidfd_open(linux.Pid(pid), {})
+	if err == .ESRCH { return true }
+	if err != .NONE { return false }
+	defer linux.close(i32(fd))
+	fds := [1]linux.Poll_Fd{{fd = i32(fd), events = {.IN}}}
+	for {
+		n, e := linux.poll(fds[:], ms)
+		if e == .EINTR { continue }
+		return e == .NONE && n == 1
+	}
+}
+
+// The processes of group `pgid` that still run (zombies left out: they have ended).
+@(private = "file")
+group_members :: proc(pgid: int) -> (count: int) {
+	f, err := os.open("/proc")
+	if err != .None { return -1 }
+	defer os.close(f)
+	entries, _ := os.read_directory_entries_err(context.temp_allocator, fmt.printf_alloc(os.heap_allocator(), "/proc/self/fd/%d", fmt.value((f).fd)))
+	for e in entries {
+		if _, is_pid := strconv.parse_int(e.name); !is_pid { continue }
+		stat, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "/proc/%s/stat", fmt.value(e.name)))
+		if rerr != .None { continue }
+		text := string(stat)
+		// (after the name: state, ppid, pgrp)
+		fields := strings.fields_alloc(context.temp_allocator, text[strings.last_index_byte(text, ')') + 1:])
+		if len(fields) < 3 || fields[0] == "Z" { continue }
+		if g, _ := strconv.parse_int(fields[2]); g == pgid { count += 1 }
+	}
+	return
+}
+
+// The session of process `pid` and its controlling terminal's device (0: none).
+@(private = "file")
+session_of :: proc(pid: int) -> (session, terminal: int) {
+	stat, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "/proc/%d/stat", fmt.value(pid)))
+	if err != .None { return -1, 0 }
+	text := string(stat)
+	// (after the name: state, ppid, pgrp, session, tty_nr)
+	fields := strings.fields_alloc(context.temp_allocator, text[strings.last_index_byte(text, ')') + 1:])
+	if len(fields) < 5 { return -1, 0 }
+	session, _ = strconv.parse_int(fields[3])
+	terminal, _ = strconv.parse_int(fields[4])
+	return
+}
+
+@(private = "file")
+open_descriptors :: proc() -> int {
+	f, err := os.open("/proc/self/fd")
+	if err != .None { return -1 }
+	defer os.close(f)
+	entries, _ := os.read_directory_entries_err(context.temp_allocator, fmt.printf_alloc(os.heap_allocator(), "/proc/self/fd/%d", fmt.value((f).fd)))
+	return len(entries)
+}

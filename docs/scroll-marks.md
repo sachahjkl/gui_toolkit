@@ -22,8 +22,8 @@ track, at the height where its item stands in the content. The marks and the bar
   it. A character typed while the marks have the keyboard opens it with that character. Its matches are ticks on the same
   bar, over the marks. To search only the marked items, the program gives the find a scope that keeps them.
 
-`src/ui/scroll_marks.odin` (the bar's part is in `src/ui/scrollbar.odin`); the scenario test is
-`tests/scenarios/scroll_marks_test.odin`.
+`src/ui/scroll_marks.fm` (the bar's part is in `src/ui/scrollbar.fm`); the scenario test is
+`tests/scenarios/scroll_marks_test.fm`.
 
 ## Use
 

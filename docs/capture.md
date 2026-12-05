@@ -58,7 +58,7 @@ if ok { o := output_by_id(outs, output) }
 
 `pointer_from_buffer(pos, size, turn, place)` is the pure part: a point of a buffer of `size` physical pixels, shown
 turned as `turn` says, on an output at `place`. The buffer once upright covers `place` exactly, so the scale is the
-ratio of the two. `tests/capture/capture_pointer_test.odin` checks it against `frame_from_buffer` for the eight turns.
+ratio of the two. `tests/capture/capture_pointer_test.fm` checks it against `frame_from_buffer` for the eight turns.
 
 ## The pointer in a picture
 
@@ -81,7 +81,7 @@ d, _ := capture.desktop(s)           // the pointer is in it where cursor_suppor
 | Windows, a window | yes: Windows.Graphics.Capture's `IsCursorCaptureEnabled` (Windows 10 2004 and later; before, the system always draws it) |
 
 `patch_clip(size, at, patch)` is the pure part of the Windows drawing: the part of a patch put at `at` that a picture of
-`size` holds. `tests/capture/capture_cursor_test.odin` checks it, the table of backends, and the session's choice.
+`size` holds. `tests/capture/capture_cursor_test.fm` checks it, the table of backends, and the session's choice.
 
 ## Streams
 
@@ -127,7 +127,7 @@ capture.stream_close(st)
 The portal backend has no stream: the ScreenCast portal hands a PipeWire stream, which needs libpipewire and is not
 written. On X11 there is no MIT-SHM nor XDamage yet: a still screen costs one read and one comparison per interval.
 
-The pure parts are public and tested on every system (`tests/capture/capture_stream_test.odin`): `Stream_Pacer` (when
+The pure parts are public and tested on every system (`tests/capture/capture_stream_test.fm`): `Stream_Pacer` (when
 the next capture may start, each frame's timestamp), `Frame_Ring` (the two buffers) and `crop_into` / `crop_size` (a
 region cut into a buffer of the caller's).
 
@@ -157,8 +157,8 @@ workspaces). Elsewhere `windows_have_rects` is false: a window is picked from a 
 
 ## Windows
 
-The Windows backend of `capture` (`src/capture/capture_windows.odin`, `capture_wgc_windows.odin`). Its pure parts are
-in `layout.odin` and `win32_rules.odin`, and `tests/capture` checks them on every system.
+The Windows backend of `capture` (`src/capture/capture_windows.fm`, `capture_wgc_windows.fm`). Its pure parts are
+in `layout.fm` and `win32_rules.fm`, and `tests/capture` checks them on every system.
 
 ### The session's thread
 

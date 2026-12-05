@@ -93,7 +93,7 @@ reads into a result of its own, then posts it (`ui.post`) or swaps it in under a
 **A pool of no thread** (`threads = 0`) runs work at once on the thread that adds it, and timed work when `pump(p)` says,
 by `Pool_Options.clock` (`poke(p)` after the test moves it): a test drives it in its own order and by its own clock.
 
-Tests: `src/tasks/tasks_test.odin` (order, urgent and newest first, the test's clock, a job's merged asks, a held pool
-that grows then shrinks, a stop that hands back what waits), `tests/post/task_test.odin` (a task's result on the
+Tests: `src/tasks/tasks_test.fm` (order, urgent and newest first, the test's clock, a job's merged asks, a held pool
+that grows then shrinks, a stop that hands back what waits), `tests/post/task_test.fm` (a task's result on the
 interface's thread; a task that ends after its State is destroyed; two apps in turn, each stops the chores, the
 second's task answers; a chore that asks for more during the stop is refused).

@@ -427,13 +427,13 @@ await notes.add({ title: "milk" });   // needs "app:notes.write"
 
 ## Adding a call to the API
 
-The calls are declared in `src/plugin_api/api.odin` (`gt:plugin_api`). A call is the struct of its arguments and one
+The calls are declared in `src/plugin_api/api.fm` (`gt:plugin_api`). A call is the struct of its arguments and one
 entry of `DECLARATIONS`: its module, its JavaScript name, its result, the capability it needs and the level that added
-it. The one bridge (`src/plugin_api/bridge.odin`) converts the arguments, checks the capability, then calls the host's
+it. The one bridge (`src/plugin_api/bridge.fm`) converts the arguments, checks the capability, then calls the host's
 implementation.
 
 ```odin
-// api.odin
+// api.fm
 // Shows a message to the person.
 Toast_Show :: struct {
 	text:    string,

@@ -37,7 +37,7 @@ twice :: proc(ctx: ^js.Context, this: js.Value, args: []js.Value, magic: i32) ->
 }
 ```
 
-The calls of `src/js/embed.odin`:
+The calls of `src/js/embed.fm`:
 
 | Call | What it does |
 |---|---|
@@ -152,7 +152,7 @@ toolkit runs `gt:js` natively.
 - `tools/js_parse_judge`: the front-end's judge. `emit` and `emit-module` write the serialized bytecode of a file;
   `batch` and `diff-batch` compare a folder with a reference compiler's output; `decode` disassembles; `speed` and
   `prof` measure; `fuzz` mutates sources.
-- `odin run tools/tk -- gen_js_unicode [-force]`: makes `src/js/unicode/tables_generated.odin` from the pinned Unicode
+- `odin run tools/tk -- gen_js_unicode [-force]`: makes `src/js/unicode/tables_generated.fm` from the pinned Unicode
   Character Database (`tools/js_unicode_gen`). The tables are committed: a build needs no network.
 - The judge also profiles on Windows (`JSRT_PROF=1 js_judge eval f.js`, built with `-debug`), counts the heap by kind of cell
   (`JSRT_MEMPROF=1`), and fuzzes (`js_judge fuzz <dir>` mutates serialized bytecode; `fuzzsrc <dir>` mutates source

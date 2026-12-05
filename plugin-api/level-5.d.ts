@@ -1,4 +1,4 @@
-// The module "gt" of a plugin, level 5. Made by `odin run tools/tk -- plugin_api` from src/plugin_api/api.odin: do not edit.
+// The module "gt" of a plugin, level 5. Made by `odin run tools/tk -- plugin_api` from src/plugin_api/api.fm: do not edit.
 declare module "gt" {
 	/** How a toast looks. */
 	export type Toast_Kind = "info" | "good" | "warn" | "bad";

@@ -14,7 +14,7 @@ default; `Settings.backend` still picks either one for a `State` (read by `init`
 `text_backends` test and `tools/text_bench` compare them in one process. On Windows, without
 `-define:FONT_BACKEND=native`, asking for `native` gives `dwrite`. `font.backend(s)` tells which one a `State` uses; `font.backend_available(b)` whether this build has it.
 
-## The interface (`src/font/backend.odin`)
+## The interface (`src/font/backend.fm`)
 
 `Text_Backend` is a table of procedures, all callable from any thread at once:
 
@@ -33,10 +33,10 @@ default; `Settings.backend` still picks either one for a `State` (read by `init`
 
 `System_Fonts` is the platform's: `fallback` (faces for characters no cascade entry has) and `families` (installed
 families, `font.system_families`). On Windows it is DirectWrite whatever the backend (`IDWriteFontFallback`,
-the system collection); on Linux fontconfig, on macOS CoreText, elsewhere nothing (`system_other.odin`).
+the system collection); on Linux fontconfig, on macOS CoreText, elsewhere nothing (`system_other.fm`).
 
 Faces are always opened by the platform first: DirectWrite's face is what the atlas rasterizes (hinted coverage) and
-Direct2D draws in color. The native backend then opens the same bytes (`native_source_windows.odin`: the memory of a
+Direct2D draws in color. The native backend then opens the same bytes (`native_source_windows.fm`: the memory of a
 web font, or the path of a system font file through `IDWriteLocalFontFileLoader`, plus the face index and the axis
 values of a variable instance). With `native`, text is shaped, measured, broken and outlined (Slug) by the library;
 gray glyph bitmaps of the atlas and color glyphs still come from DirectWrite / Direct2D or the COLR interpreter.
@@ -76,17 +76,17 @@ library's `rust_eh_personality` renamed so it links next to other Rust static li
 ## Platforms
 
 `odin check src/font -no-entry-point` passes for Windows, Linux and macOS, with either define. What only Windows has is in
-`*_windows.odin` (DirectWrite faces and analyzers, Direct2D color glyphs, the color glyph thread, gray glyph bitmaps).
-`font_other.odin` is the platform part elsewhere: faces from files and memory opened by the native backend, the
+`*_windows.fm` (DirectWrite faces and analyzers, Direct2D color glyphs, the color glyph thread, gray glyph bitmaps).
+`font_other.fm` is the platform part elsewhere: faces from files and memory opened by the native backend, the
 system's fonts from the platform's font service, no bitmap rasterizer (text is drawn by Slug from the backend's outlines),
 no COLR color glyphs yet.
 
 | Platform | Font service | `load_system` | fallback | `system_families` (monospace) |
 |---|---|---|---|---|
 | Windows | DirectWrite | system collection | IDWriteFontFallback | collection (the regular face's `IDWriteFont1::IsMonospacedFont`) |
-| Linux | fontconfig (`font_system_linux.odin`) | FcFontMatch after the configuration's substitutions (the family must match) | best match whose charset has the character | FcFontList (`spacing` dual, mono or charcell) |
-| macOS | CoreText (`font_system_darwin.odin`) | CTFontCreateWithName + symbolic traits (bold, italic) | CTFontCreateForString | CTFontManagerCopyAvailableFontFamilyNames (none marked) |
-| others | none (`system_other.odin`) | fails | none | empty |
+| Linux | fontconfig (`font_system_linux.fm`) | FcFontMatch after the configuration's substitutions (the family must match) | best match whose charset has the character | FcFontList (`spacing` dual, mono or charcell) |
+| macOS | CoreText (`font_system_darwin.fm`) | CTFontCreateWithName + symbolic traits (bold, italic) | CTFontCreateForString | CTFontManagerCopyAvailableFontFamilyNames (none marked) |
+| others | none (`system_other.fm`) | fails | none | empty |
 
 The Linux service runs in the CI and on real desktops. The macOS one is written against the documented C API and has
 never run on a Mac. A face of a macOS collection (.ttc) is found by its PostScript name

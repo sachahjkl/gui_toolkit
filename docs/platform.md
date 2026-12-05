@@ -2,7 +2,7 @@
 
 The `platform` package is the toolkit's window, input, clipboard, cursors and desktop services, behind **one neutral
 API** (no system types in the public signatures). Each system has a backend chosen at build time by file suffix
-(`*_win32.odin` for Windows, `*_linux.odin` for Linux), and the pure, shared logic (clipboard conversions, HTML-format
+(`*_win32.fm` for Windows, `*_linux.fm` for Linux), and the pure, shared logic (clipboard conversions, HTML-format
 headers, drag helpers, dialog filters, the chrome hit test, cursor shapes) lives in files with no suffix.
 
 A program written against this API — the toolkit's `ui` and `render`, and an application such as Wren — does not name
@@ -10,9 +10,9 @@ Win32 or Wayland. It opens a window, polls events, draws, and asks for services,
 
 | Backend | Window / input | Clipboard | Dialogs | Cursors | DPI | Decorations |
 |---|---|---|---|---|---|---|
-| Windows (`*_win32.odin`) | Win32 messages | OLE + CF_* | IFileDialog | IDC_* / drawn | per-monitor v2 | DWM + integrated title |
-| Linux Wayland (`window_wl_linux.odin`) | xdg-shell + wl_seat (xkbcommon) | wl_data_device | portal / zenity / kdialog | wp_cursor_shape_v1, else libwayland-cursor | wp_fractional_scale_v1 with wp_viewporter, else the wl_output integer scale | zxdg-decoration, or the app's integrated title |
-| Linux X11 (`window_x11_linux.odin`) | XCB + xkbcommon | CLIPBOARD selection | portal / zenity / kdialog | libxcb-cursor, else the server's cursor font; custom images through RENDER | Xft.dpi | Motif hints |
+| Windows (`*_win32.fm`) | Win32 messages | OLE + CF_* | IFileDialog | IDC_* / drawn | per-monitor v2 | DWM + integrated title |
+| Linux Wayland (`window_wl_linux.fm`) | xdg-shell + wl_seat (xkbcommon) | wl_data_device | portal / zenity / kdialog | wp_cursor_shape_v1, else libwayland-cursor | wp_fractional_scale_v1 with wp_viewporter, else the wl_output integer scale | zxdg-decoration, or the app's integrated title |
+| Linux X11 (`window_x11_linux.fm`) | XCB + xkbcommon | CLIPBOARD selection | portal / zenity / kdialog | libxcb-cursor, else the server's cursor font; custom images through RENDER | Xft.dpi | Motif hints |
 
 ## The neutral types (what a backend fills, what the app reads)
 
@@ -87,7 +87,7 @@ immediately when uncovered. AltGr on European Windows keyboard layouts is filter
 ("DP-2", "\\\\.\\DISPLAY1"). Wayland says it with `wl_surface.enter`, after the window's first picture; two monitors of the
 same size are told apart by it, where a window's size cannot. "" before then, and on X11.
 
-**An offscreen window's machine** (`virtual.odin`) — `virtual_screen_set`, `virtual_screen`: the screen `monitor_size` and `display_info` answer for it; its input comes through `inject_event`, its cursor is `w.cursor`, its clipboard the process's store: nothing of the machine it runs on is read or written.
+**An offscreen window's machine** (`virtual.fm`) — `virtual_screen_set`, `virtual_screen`: the screen `monitor_size` and `display_info` answer for it; its input comes through `inject_event`, its cursor is `w.cursor`, its clipboard the process's store: nothing of the machine it runs on is read or written.
 
 **Loop** — `poll_events` (re-entrancy safe; drops what the last call returned, keeps what came since), `wait_event`,
 `wait_handle` (waits on a handle while taking input; `render.wait_frame_slot` uses it for the frame-latency object), `take_paint_request`, `take_wake`, `pump_stats`, `wake`,
@@ -108,7 +108,7 @@ X11 the RandR monitor under the window's middle, Wayland the outputs the surface
 highest rate when it is on several, the first output's before it is on any. A frame after a rest takes one refresh of
 that rate as its dt (`host`) when the renderer measures none (a server without the answers below).
 
-**Vblank timing** (`vblank.odin`) — `vblank_timing(handles)` says what the display server said of a window's pictures
+**Vblank timing** (`vblank.fm`) — `vblank_timing(handles)` says what the display server said of a window's pictures
 (`Vblank_Timing`): the vblank the last one shown reached the screen at (on `core:time`'s tick clock), the output's
 refresh counter there, the period (the server's, else measured), the lead (how long before a vblank a present must be
 made to be shown at it, learned), and the pictures shown and discarded. The renderer calls `vblank_ask` just before each
@@ -125,7 +125,7 @@ a window that presents faster than the screen has some by design. `vblank_presen
 `cursor_render`, `shown_cursor`, `cursor_handle_of`, `custom_cursor_create` / `_release` / `_valid` / `_stats` /
 `_info`, `cursors_destroy`.
 
-**Text clipboard** — `get_clipboard`, `set_clipboard`. **Rich clipboard** (`clipboard.odin`) —
+**Text clipboard** — `get_clipboard`, `set_clipboard`. **Rich clipboard** (`clipboard.fm`) —
 `clipboard_request` (a read that does not wait: a `Clipboard_Data` event answers it), `clipboard_set` / `_get_image` /
 `_get_html` / `_get_files` / `_formats` / `_sequence` / `_watch` / `_changed`.
 
@@ -136,7 +136,7 @@ nowhere: xdg-open, an application of "Open with" (`desktop.open_with`).
 
 **System** — `user_dir`, `session_runtime_dir`, `system_font_path`, `os_animations_enabled`, `app_icon_rgba`.
 
-**A program's folders** (`user_dir.odin`) — `user_dir(kind, program)` is where a program keeps what it keeps, one folder of its own
+**A program's folders** (`user_dir.fm`) — `user_dir(kind, program)` is where a program keeps what it keeps, one folder of its own
 per kind, the same call on every system (`program` ""; the folder every program's is in). Nothing is made: the program makes it
 when it writes there. `program` is its vendor's folder, then its own: `APP_FOLDER :: "FromentSoftware" +
 platform.USER_DIR_SEPARATOR + "Papier"` (src/md/features/folders.md). `user_dirs_move(from, to)` moves a program's
@@ -167,20 +167,20 @@ D-Bus) use. On Linux it is `$XDG_RUNTIME_DIR` when that is absolute, else `/run/
 user closed to the others. `ok` is false when the session has none (Windows, a Linux session without a login manager).
 A program that looks for gvfs's mounts reads `<dir>/gvfs` only when `ok` is true.
 
-**Network interfaces** (`net_interfaces.odin`) — `interface_addresses()` lists every IPv4 and IPv6 address of every
+**Network interfaces** (`net_interfaces.fm`) — `interface_addresses()` lists every IPv4 and IPv6 address of every
 interface, IPv4 first (`Interface_Address`: the interface's name, the family, the address and the netmask in network
 order, `up`, `loopback`); `interface_addresses_destroy` frees the list. core:net's `IP4_Address` is `addr[:4]`, its
 `IP6_Address` is `transmute([8]u16be)addr`. Linux: the C library's `getifaddrs`. Elsewhere: an empty list for now.
 
 **Devices** — `input_devices`, `touch_max_points`.
 
-**Hotkeys** (`hotkey.odin`) — `hotkey_register(w, id, hk)`, `hotkey_unregister`: a combination the system gives the
+**Hotkeys** (`hotkey.fm`) — `hotkey_register(w, id, hk)`, `hotkey_unregister`: a combination the system gives the
 window wherever the keyboard is, as a `Hotkey` event whose `hotkey` is the id. `hotkey_parse("Ctrl+Shift+V")` and
 `hotkey_text` read and write their text (Ctrl, Shift, Alt, Win, then a letter, a digit, F1 to F12, a named key, or a
 single character for a key Key does not name: `Hotkey.char`, the key that types it on the user's layout, "Ctrl+Shift+ù").
 That text is English, for a file. `key_english(key)` gives a key's name in English whatever the language in use
 (`Page Up`, `Enter`, `Num +`): `key_text`'s words before their translation, which a file a person also reads keeps
-(`ui.binding_store_text`). `key_text` (`key_text.odin`) gives the text a person reads, in the language in use, of a
+(`ui.binding_store_text`). `key_text` (`key_text.fm`) gives the text a person reads, in the language in use, of a
 `Key`, a `Hotkey` or keys written in English ("Maj+Impr. écran" in French): [commands.md](commands.md#a-keys-text).
 `ui.hotkey_field` records one from the keys pressed (a click, then the keys): a key Key does not name comes as a
 `Key_Press` with its character (`Event.char`).
@@ -197,14 +197,14 @@ read one wheel message as one step. Windows: `SendInput` (`MOUSEEVENTF_WHEEL`, `
 lets a client drive the seat's pointer, only the RemoteDesktop portal (libei), which asks the person each session.
 `0` notches sends nothing: the answer says whether the wheel can be turned there.
 
-**Taskbar button** (`taskbar.odin`): [Taskbar button](#taskbar-button).
+**Taskbar button** (`taskbar.fm`): [Taskbar button](#taskbar-button).
 
-**Drag and drop** (`dragdrop.odin`), **tray** (`tray.odin`), **accessibility** (`a11y.odin`): optional; a backend that
+**Drag and drop** (`dragdrop.fm`), **tray** (`tray.fm`), **accessibility** (`a11y.fm`): optional; a backend that
 has none keeps the shared stubs (neither Windows nor Linux), which answer "not supported".
 
 ## Taskbar button
 
-A window says three things on its button in the task bar or the dock (`taskbar.odin`; the reasons:
+A window says three things on its button in the task bar or the dock (`taskbar.fm`; the reasons:
 [src/md/features/taskbar.md](../src/md/features/taskbar.md)). Each call sets one part and answers whether it changed: a call
 with the values the button shows already asks nothing of the system, so a program calls it where its state changes, or
 at each build. Nothing waits: Windows' calls are messages to Explorer, Linux's is a D-Bus signal.
@@ -294,7 +294,7 @@ done, user)` does that on the chores and calls `done(user, result)` at a later b
   `system_title_available(w)` says whether the system can draw the title bar (Windows, X11, a Wayland compositor with
   zxdg-decoration): where it can, a program offers the choice (a preference "the system's title bar") and switches at
   any time with `set_integrated_title`; `ui.window_buttons` draws nothing while the title bar is the system's.
-- **An integrated title bar's frame on Linux** (`frame_linux.odin`). Windows moves, resizes and maximizes a window from
+- **An integrated title bar's frame on Linux** (`frame_linux.fm`). Windows moves, resizes and maximizes a window from
   its hit test; Wayland and X11 leave that to the client. A left press on the caption becomes the compositor's move
   (`xdg_toplevel.move`, X11 `_NET_WM_MOVERESIZE`), on a band along any of the four sides its resize, a double click on
   the caption maximizes or restores, a right click there opens the compositor's window menu (Wayland), and the pointer
@@ -360,7 +360,7 @@ moves, shows and hides with it, and lets input through.
 
 The platform package exposes these handles for the renderer through `native_surface_handles(w)`; `render.init` takes a neutral handle instead of a `win.HWND` so the same call opens the renderer on
 every system. The present mode (`Vsync`: FIFO, a mailbox on Wayland; `Tearing`: IMMEDIATE, where the surface offers it), resize, DPI
-and capture (`src/render/capture.odin`) are the Vulkan backend's (`vk_window.odin`), whatever the window's system.
+and capture (`src/render/capture.fm`) are the Vulkan backend's (`vk_window.fm`), whatever the window's system.
 
 ## Linux desktop services
 
@@ -371,11 +371,11 @@ sane fallback (or a no-op) when its desktop piece is absent, so a bare session s
 
 ### Rich clipboard (cross-process)
 
-The clipboard owner is complete on both backends. **Wayland** (`clipboard_wl_linux.odin`): a full `wl_data_source`
+The clipboard owner is complete on both backends. **Wayland** (`clipboard_wl_linux.fm`): a full `wl_data_source`
 offers every flavour the store holds (text, HTML, `text/uri-list`, `image/png` through the toolkit's codec: [png.md](png.md)), its `send` callback writes the bytes to the
 fd the compositor hands over, `cancelled` releases it, and `set_selection` uses the last input serial; reading a
 flavour another client owns dups a pipe, calls `wl_data_offer.receive`, and reads it. There is no **primary**
-(middle-click) selection on Wayland (on X11 a copy owns `PRIMARY` too). **X11** (`clipboard_x11_linux.odin`): `SelectionRequest` serves `TARGETS`,
+(middle-click) selection on Wayland (on X11 a copy owns `PRIMARY` too). **X11** (`clipboard_x11_linux.fm`): `SelectionRequest` serves `TARGETS`,
 `TIMESTAMP`, `MULTIPLE` and the MIME targets, with **INCR** for a payload too large for one property (a pasted image);
 reading follows an INCR hand-off. `clipboard_set` / `clipboard_get_image` / `_get_html` / `_get_files` read a foreign
 owner over the selection transport, in the best type it offers (an image as PNG, JPEG or BMP; files as `text/uri-list` or
@@ -383,25 +383,25 @@ GNOME's list: [clipboard.md](clipboard.md)).
 
 ### Drag and drop
 
-`dragdrop_linux.odin` keeps the window's `Dnd_State` and the API; the transports are **Wayland `wl_data_device`**
-(`dragdrop_wl_linux.odin`: enter / motion / drop, the offered MIME types, `set_actions`, and a `wl_data_source` for the
-source side) and **X11 XDND v5** (`dragdrop_x11_linux.odin`: `XdndAware`, the Enter / Position / Status / Drop / Leave
+`dragdrop_linux.fm` keeps the window's `Dnd_State` and the API; the transports are **Wayland `wl_data_device`**
+(`dragdrop_wl_linux.fm`: enter / motion / drop, the offered MIME types, `set_actions`, and a `wl_data_source` for the
+source side) and **X11 XDND v5** (`dragdrop_x11_linux.fm`: `XdndAware`, the Enter / Position / Status / Drop / Leave
 / Finished client messages, the data read over `XdndSelection`). The public API is the Win32 one: `drop_target_enable`,
 `drop_data`, `drop_set_effect`, `drag_start`, `drop_inject`, `drag_script`.
 
 ### Tray icon and notifications
 
-`tray_linux.odin` implements the **StatusNotifierItem** specification over D-Bus: it exports an item object, serves its
+`tray_linux.fm` implements the **StatusNotifierItem** specification over D-Bus: it exports an item object, serves its
 properties (icon as an ARGB pixmap, title, tooltip, menu), registers with the `StatusNotifierWatcher`, and turns the
 host's Activate / SecondaryActivate / ContextMenu into `Tray_Event`s. The menu is a **`com.canonical.dbusmenu`** tree
-(`dbusmenu_linux.odin`: `GetLayout`, `Event`). `tray_notify` shows its notification through `notify_linux.odin`;
-the results become `Notify_*` events of the icon. Same public API as `tray_win32.odin`.
+(`dbusmenu_linux.fm`: `GetLayout`, `Event`). `tray_notify` shows its notification through `notify_linux.fm`;
+the results become `Notify_*` events of the icon. Same public API as `tray_win32.fm`.
 
-`notify_linux.odin` shows system notifications through **`org.freedesktop.Notifications`**: `Notify` with the
+`notify_linux.fm` shows system notifications through **`org.freedesktop.Notifications`**: `Notify` with the
 `desktop-entry`, `urgency` and `image-data` hints; `ActionInvoked`, `NotificationClosed` and `ActivationToken` become
 `Notification_*` events of the window ([notifications.md](notifications.md)).
 
-`notify_windows.odin` shows **toast notifications** through the Windows Runtime. Every WinRT call of the notifications
+`notify_windows.fm` shows **toast notifications** through the Windows Runtime. Every WinRT call of the notifications
 runs on one notification thread of the process (multithreaded apartment), which owns the notifiers and the toasts. The
 window's thread gives it jobs and gives the ids. The answer of `notify_async` and the toasts' `Activated`, `Dismissed`
 and `Failed` events come back in one queue: `NOTIFY_MESSAGE` to the window, and `done` and the `Notification_*` events
@@ -409,34 +409,34 @@ are made on the window's thread.
 
 ### Dialogs, shell and live theme
 
-`portal_linux.odin` adds the **XDG portals**: `org.freedesktop.portal.FileChooser` (OpenFile / SaveFile / a folder,
+`portal_linux.fm` adds the **XDG portals**: `org.freedesktop.portal.FileChooser` (OpenFile / SaveFile / a folder,
 filters, multiple, suggested name; the result arrives on a `Response` signal), `org.freedesktop.portal.OpenURI`
 (`open_url`, except `file:` URIs which `OpenURI` forbids; `open_path` and `reveal_in_folder` use `xdg-open`), and `org.freedesktop.portal.Settings` for **live light / dark** — `dark_mode_preferred`
 reads `org.freedesktop.appearance color-scheme` and `watch_color_scheme(cb)` fires `cb` on the `SettingChanged` signal.
-`dialogs_linux.odin` tries the portal first, then zenity / kdialog; `theme_linux.odin` falls back to the GTK settings.
+`dialogs_linux.fm` tries the portal first, then zenity / kdialog; `theme_linux.fm` falls back to the GTK settings.
 
 ### Accessibility, IME, and the smaller services
 
-- **Accessibility** (`a11y_linux.odin`): a minimal **AT-SPI 2** bridge over D-Bus (the a11y bus address from
+- **Accessibility** (`a11y_linux.fm`): a minimal **AT-SPI 2** bridge over D-Bus (the a11y bus address from
   `org.a11y.Bus.GetAddress`), exposing the window's tree (roles, names, states, bounds) and the `Action` interface's
   Invoke / Focus from the toolkit's neutral `A11y_Update`. Nothing is built while no assistive technology connects.
-- **IME** (`ime.odin` + `ime_wl_linux.odin`): **Wayland `zwp_text_input_v3`** commits text as `.Text` events (the same
+- **IME** (`ime.fm` + `ime_wl_linux.fm`): **Wayland `zwp_text_input_v3`** commits text as `.Text` events (the same
   path as a typed key) and exposes the preedit through `ime_preedit`; `ime_set_cursor_rect` places the candidate
-  window. What the protocol sends is pending until its `done`: `Ime_Compose` (`ime.odin`, pure: `tests/ime`) keeps it and makes
+  window. What the protocol sends is pending until its `done`: `Ime_Compose` (`ime.fm`, pure: `tests/ime`) keeps it and makes
   the events (Backspace presses for the text replaced, `.Text` for the text committed) and the preedit;
   `ime_cursor_rect_logical` turns the caret's rectangle into the compositor's units. On **X11**, text comes from the key and the modifiers through libxkbcommon as `.Text`:
   no input method, and no dead keys or Compose sequences (Known gaps).
-- **Smaller services** (`services_linux.odin`): `idle_inhibit` / `idle_uninhibit` keep the screen awake through
+- **Smaller services** (`services_linux.fm`): `idle_inhibit` / `idle_uninhibit` keep the screen awake through
   `org.freedesktop.ScreenSaver`.
-- **Recent documents** (`recent_files.odin`): `add_recent_file(path, mime = "")` adds a file to the system's recent
+- **Recent documents** (`recent_files.fm`): `add_recent_file(path, mime = "")` adds a file to the system's recent
   documents. Linux appends it to the freedesktop `recently-used.xbel`, with its MIME type (`""`: guessed from the
   extension). Windows calls `SHAddToRecentDocs` (`SHARD_PATHW`): the file goes to the user's Recent folder and to the
   jump list of the program that the type's ProgID names (gt:desktop's Documents part writes that ProgID with the
   program's AppUserModelID). Other systems: nothing. It writes a file or calls the shell: call it from a worker, never
   from the interface's thread (`base.blocking` says so in a debug build).
-- **Cursors** (`cursors_wl_linux.odin`): Wayland names a shape to the compositor through `wp_cursor_shape_v1`, so the
+- **Cursors** (`cursors_wl_linux.fm`): Wayland names a shape to the compositor through `wp_cursor_shape_v1`, so the
   pointer matches the user's theme with no pixel upload.
-- **Pens** (`tablet_wl_linux.odin`, `tablet_tool.odin`): Wayland's tablet protocol (`zwp_tablet_manager_v2`, version 1)
+- **Pens** (`tablet_wl_linux.fm`, `tablet_tool.fm`): Wayland's tablet protocol (`zwp_tablet_manager_v2`, version 1)
   gives a tablet's pens as `Pointer_*` events with their pressure, tilt and eraser, and their emulated `Mouse_*`
   ([dragdrop.md](dragdrop.md), "Fingers and pens"). A seat with no tablet announces no tool.
 

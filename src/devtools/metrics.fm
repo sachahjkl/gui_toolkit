@@ -1,0 +1,129 @@
+#module devtools
+
+#import "formula:json"
+fmt :: #import "formula:format"
+#import "formula:slice"
+#import "formula:strings"
+time :: #import "formula:temporal"
+#import "../draw"
+#import "../render"
+#import "../ui"
+#import "formula:memory"
+#import "formula:os"
+
+// Toolkit.metrics: what the frames cost, in numbers a script can compare. "It lags" becomes a figure, without a special
+// build. The time between frames counts rests too: a program at rest draws nothing, so frameMs says how fast it was
+// drawing only while it was kept busy; buildMs and layoutMs are the work whatever the pace. The latency input -> screen
+// needs a build with -define:RENDER_PROBE=true (the probe writes in the present path): null otherwise.
+
+@(private)
+METRIC_RING :: 240
+
+@(private)
+Metric_Sample :: struct {
+	frame, build, layout, total: f32,
+	at:          f64,   // ui.now_ms, when the frame after this build began
+	build_index: u64,
+	whole:       draw.Damage_Whole,   // why this frame was drawn whole (No: only its damage region was drawn)
+	px_drawn:    int,                 // pixels rasterized, with partial redraw on (0 when it is off)
+	px_window:   int,
+}
+
+// Each frame: the last build's numbers, once.
+@(private)
+metrics_sample :: proc(srv: ^Server, s: ^ui.State) {
+	if s.build_index == srv.sample_build { return }
+	srv.sample_build = s.build_index
+	now := os.tick_now()
+	m := ui.build_metrics(s)
+	frame := srv.sample_at != {} ? f32(time.duration_milliseconds(os.tick_diff(srv.sample_at, now))) : 0
+	srv.sample_at = now
+	// (the damage of this state's window: the renderer's own is that of the window it drew last)
+	st := ui.damage_stats(s)
+	x := Metric_Sample{frame, f32(m.build_ms), f32(m.layout_ms), f32(m.total_ms), ui.now_ms(), s.build_index, st.whole, 0, 0}
+	if ui.partial_redraw(s) { x.px_drawn, x.px_window = st.px_drawn, st.px_window }
+	srv.samples[srv.sampled % METRIC_RING] = x
+	srv.sampled += 1
+}
+
+@(private)
+metrics_write :: proc(sb: ^strings.Allocator_Builder, srv: ^Server, s: ^ui.State, r: ^render.Renderer, p: json.Object) {
+	n := min(srv.sampled, METRIC_RING)
+	stat :: proc(sb: ^strings.Allocator_Builder, name: string, samples: []Metric_Sample, field: int) {
+		v := memory.allocator_make_slice(context.temp_allocator, f32, len(samples))
+		for x, i in samples {
+			switch field {
+			case 0: v[i] = x.frame
+			case 1: v[i] = x.build
+			case 2: v[i] = x.layout
+			case 3: v[i] = x.total
+			}
+		}
+		slice.sort(v)
+		at :: proc(v: []f32, q: f32) -> f32 { return len(v) > 0 ? v[min(int(f32(len(v)) * q), len(v) - 1)] : 0 }
+		fmt.printf_builder(sb, `,"%s":{"p50":%.2f,"p95":%.2f,"max":%.2f}`, fmt.value(name), fmt.value(at(v, 0.5)), fmt.value(at(v, 0.95)), fmt.value(at(v, 1)))
+	}
+	nodes, ax_ms := ui.a11y_cost(s)
+	m := ui.build_metrics(s)
+	fmt.printf_builder(sb, `{"build":%d,"frames":%d,"boxes":%d,"lazyBuilt":%d,"animating":%v,"axNodes":%d,"axMs":%.2f`, fmt.value(s.build_index), fmt.value(n), fmt.value(ui.boxes_built(s)), fmt.value(m.lazy_built), fmt.value(ui.needs_frame(s)), fmt.value(nodes), fmt.value(ax_ms))
+	stat(sb, "frameMs", srv.samples[:n], 0)
+	stat(sb, "buildMs", srv.samples[:n], 1)
+	stat(sb, "layoutMs", srv.samples[:n], 2)
+	stat(sb, "totalMs", srv.samples[:n], 3)
+	damage_write(sb, srv.samples[:n])
+	#if render.RENDER_PROBE {
+		if r != nil {
+			if !render.latency_probe_on(r) { render.set_latency_probe(r, true) }   // (from the first asking on)
+			l := render.latency_summary(r)
+			fmt.printf_builder(sb, `,"latencyMs":{"samples":%d,"p50":%.2f,"p95":%.2f,"max":%.2f}`, fmt.value(l.samples), fmt.value(l.total.p50), fmt.value(l.total.p95), fmt.value(l.total.max))
+		}
+	} else {
+		strings.allocator_builder_append_string(sb, `,"latencyMs":null`)
+	}
+	strings.allocator_builder_append_string(sb, "}")
+	if bool_of((json.object_get(&p, "reset") or_else nil)) {
+		srv.sampled = 0
+		srv.sample_at = {}
+		#if render.RENDER_PROBE { if r != nil { render.latency_reset(r) } }
+	}
+}
+
+// "damage": with partial redraw on (ui.set_partial_redraw), the frames drawn only where they changed, why the others
+// were whole, and the share of the window's pixels drawn; null when it is off.
+@(private)
+damage_write :: proc(sb: ^strings.Allocator_Builder, samples: []Metric_Sample) {
+	partial, drawn, window: int
+	whole: [draw.Damage_Whole]int
+	for x in samples {
+		if x.px_window == 0 { continue }
+		if x.whole == .No { partial += 1 } else { whole[x.whole] += 1 }
+		drawn += x.px_drawn
+		window += x.px_window
+	}
+	if window == 0 { strings.allocator_builder_append_string(sb, `,"damage":null`); return }
+	fmt.printf_builder(sb, `,"damage":{"partial":%d,"drawnShare":%.4f,"whole":{`, fmt.value(partial), fmt.value(f64(drawn) / f64(window)))
+	first := true
+	for n, why in whole {
+		if why == .No || n == 0 { continue }
+		fmt.printf_builder(sb, `%s"%v":%d`, fmt.value(first ? "" : ","), fmt.value(int(why)), fmt.value(n))
+		first = false
+	}
+	strings.allocator_builder_append_string(sb, "}}")
+}
+
+// Toolkit.frames {after?}: the frames still in the ring, one by one, after build `after`; `now` on the same clock as their
+// `t` and the recorder's. A timeline pulls these while it records: the ring holds a few seconds of a busy program.
+@(private)
+frames_write :: proc(sb: ^strings.Allocator_Builder, srv: ^Server, p: json.Object) {
+	after := u64(num((json.object_get(&p, "after") or_else nil)))
+	fmt.printf_builder(sb, `{"now":%.3f,"frames":[`, fmt.value(ui.now_ms()))
+	first := true
+	for i in max(srv.sampled - METRIC_RING, 0) ..< srv.sampled {
+		x := srv.samples[i % METRIC_RING]
+		if x.build_index <= after { continue }
+		if !first { strings.allocator_builder_append_byte(sb, ',') }
+		first = false
+		fmt.printf_builder(sb, `{"build":%d,"t":%.3f,"frameMs":%.3f,"buildMs":%.3f,"layoutMs":%.3f,"totalMs":%.3f}`, fmt.value(x.build_index), fmt.value(x.at), fmt.value(x.frame), fmt.value(x.build), fmt.value(x.layout), fmt.value(x.total))
+	}
+	strings.allocator_builder_append_string(sb, "]}")
+}

@@ -1,0 +1,64 @@
+#module debug
+
+// The panels for the tools (the devtools' Toolkit.debugPanels, debugSet, debugPress): the same procedures in the List
+// and Apply passes, on the interface thread before the frame's build. The paths are the window's.
+
+fmt :: #import "formula:format"
+#import "formula:strings"
+#import "../ui"
+#import "formula:collections"
+#import "formula:memory"
+#import "formula:os"
+
+// Writes the panels of `s`'s window and what they hold, as JSON: `{"panels":[{"name":"Soldier","items":[{"path":
+// "Soldier/Transform/position","kind":"vector","value":[0,1.5,0], ...}, ...]}]}`. Kinds: number, vector, bool, choice,
+// text, color, watch, plot, act. A window without the surface has the View panel (attach).
+list :: proc(s: ^ui.State, sb: ^strings.Allocator_Builder) {
+	#if ENABLED {
+		sf := attach(s)
+		strings.allocator_builder_append_string(sb, `{"panels":[`)
+		if sf != nil {
+			for p, i in collections.array_alloc_slice(&sf.panels) {
+				if i > 0 { strings.allocator_builder_append_byte(sb, ',') }
+				fmt.printf_builder(sb, `{"name":%s,"items":[`, fmt.value(quoted(p.name)))
+				pass := Pass{kind = .List, surface = sf, sb = sb}
+				pass_run(&pass, p)
+				strings.allocator_builder_append_string(sb, "]}")
+			}
+		}
+		strings.allocator_builder_append_string(sb, "]}")
+	} else {
+		strings.allocator_builder_append_string(sb, `{"panels":[]}`)
+	}
+}
+
+// Sets the value at `path` from `text` (a number, "1, 2, 3" for a vector, true or false, an enum's name, a string,
+// "#rrggbbaa" or four numbers for a colour), held to its bounds and its step. "": done (the program's code under the
+// call ran); else why not.
+set :: proc(s: ^ui.State, path, text: string) -> (err: string) {
+	#if ENABLED { return apply(s, path, text, false) } else { return "no debug panels in this build" }
+}
+
+// Presses the act at `path`: its code runs now. "": done; else why not.
+press :: proc(s: ^ui.State, path: string) -> (err: string) {
+	#if ENABLED { return apply(s, path, "", true) } else { return "no debug panels in this build" }
+}
+
+@(private)
+apply :: proc(s: ^ui.State, path, text: string, press: bool) -> string {
+	sf := attach(s)
+	if sf == nil { return "no debug surface on this window" }
+	at := strings.index_byte(path, '/')
+	if at <= 0 || at == len(path) - 1 { return fmt.printf_alloc(context.temp_allocator, "a path is a panel and a label: %q", fmt.value(path)) }
+	name := path[:at]
+	for p in collections.array_alloc_slice(&sf.panels) {
+		if p.name != name { continue }
+		pass := Pass{kind = .Apply, surface = sf, target = path_root(path), text = text, press = press}
+		pass_run(&pass, p)
+		if !pass.found { return fmt.printf_alloc(context.temp_allocator, "no %q in the panel %q", fmt.value(path[at + 1:]), fmt.value(name)) }
+		return pass.err
+	}
+	names := memory.allocator_make_slice(context.temp_allocator, string, sf.panels.count)
+	for p, i in collections.array_alloc_slice(&sf.panels) { names[i] = p.name }
+	return fmt.printf_alloc(context.temp_allocator, "no panel %q (known: %s)", fmt.value(name), fmt.value((strings.join(context.temp_allocator, names, ", ") or_else "")))
+}

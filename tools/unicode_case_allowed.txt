@@ -1,55 +1,55 @@
-# The calls of strings.to_lower, to_upper, equal_fold and unicode.to_lower, to_upper that are meant to fold by Unicode (the Kelvin
-# sign U+212A is 'k' to them, the long s U+017F 's'): tests/unicode_case fails on any other in the toolkit's .odin files (names and
+# The calls of strings.to_lower, to_upper, to_lower_alloc, to_upper_alloc, equal_fold and unicode.to_lower, to_upper that are meant to fold by Unicode (the Kelvin
+# sign U+212A is 'k' to them, the long s U+017F 's'): tests/unicode_case fails on any other in the toolkit's .fm files (names and
 # protocols are ASCII: ascii.lower, ascii.equal_fold...) and on an entry here that matches no line.
 # "<path> <code>  # why": the line of <path> that holds <code>.
-src/config/search.odin query = strings.to_lower(  # user text: the settings' search
-src/config/search.odin t := strings.to_lower(title  # user text: a page's title in the settings' search
-src/config/search.odin q := strings.to_lower(query  # user text: a search's query (words_match)
-src/config/search.odin low[i] = strings.to_lower(f  # user text: the fields a search looks in (words_match)
-src/config/titles.odin strings.write_rune(&sb, unicode.to_upper(r))  # display text: a title's capital
-src/config/titles.odin case "kb", "mb", "gb": return strings.to_upper(w  # display text: a word of a title in capitals
-src/config/titles.odin case "d3d", "d3d11", "d3d12": return strings.to_upper(w  # display text: a word of a title in capitals
-src/config/titles.odin case "ws", "wss": return strings.to_upper(w  # display text: a word of a title in capitals
-src/desktop/system_windows.odin return strings.equal_fold(long_path(normalize_slashes(a))  # a Windows path (the file system folds by Unicode)
-src/desktop/install_windows.odin { return strings.equal_fold(a, b) }  # a Windows path (the file system folds by Unicode)
-src/base/trust_windows.odin strings.equal_fold(s[:len(prefix)], prefix)  # a Windows path (the file system folds by Unicode)
-src/base/trust_test_windows.odin strings.to_upper(strings.concatenate  # a Windows path in another case
-src/process/running_windows.odin return strings.equal_fold(a, b)  # a Windows path of an executable (the file system folds by Unicode)
-src/desktop/integration_windows.odin registered_mine := registered_ok && strings.equal_fold(registered  # a registry key's path (the registry folds by Unicode)
-src/desktop/integration_windows.odin ok && strings.equal_fold(registered, l.capabilities)  # a registry key's path (the registry folds by Unicode)
-src/desktop/integration_test_windows.odin strings.to_upper(dir  # a Windows path in another case
-src/desktop/integration_test_windows.odin strings.count(strings.to_lower(v  # a Windows path in another case
-src/devtools/ax.odin name := strings.to_lower(name_of  # user text: an accessible name looked for, as the interface shows it
-src/devtools/ax.odin have := strings.to_lower(ax_name_of(u, i)  # user text: an accessible name looked for, as the interface shows it
-src/devtools/devtools.odin ltext := strings.to_lower(text  # user text: the text of a box looked for, as the interface shows it
-src/devtools/devtools.odin strings.contains(strings.to_lower(ui.box_text(b)  # user text: the text of a box looked for
-src/devtools/dom.odin strings.contains(strings.to_lower(text, context.temp_allocator), query)  # user text: the Elements panel's search
-src/devtools/dom.odin dom_search(srv, s, s.root, strings.to_lower(str(p["query"])  # user text: the Elements panel's search
-src/ui/table.odin append(&d.search, strings.to_lower(search  # user text: what a table's filter looks in
-src/ui/table.odin q := strings.to_lower(query  # user text: a table's filter
-src/ui/keymap.odin return strings.to_lower(strings.trim_space(text)  # user text: an alias a person types in the palette
-src/ui/file_picker_view.odin strings.to_upper(text, context.temp_allocator)  # display text: a heading of the file browser's places, in capitals
-examples/fidget/pages_data.odin query := strings.to_lower(ui.line_edit_string(&app.filter)  # user text: the table's filter
-examples/fidget/pages_data.odin name := strings.to_lower(row_name(&r)  # user text: the table's filter
-examples/fidget/pages_data.odin strings.contains(strings.to_lower(dept_names[r.dept]  # user text: the table's filter
-examples/todo/main.odin strings.contains(strings.to_lower(t.title, context.temp_allocator), strings.to_lower(query  # user text: the todo list's search
-src/site/html.odin return strings.to_lower(dotted  # display text: a heading's class and a menu label in lower case, as JavaScript's toLowerCase made them
-src/instance/instance.odin when PATHS_FOLD_CASE { p = strings.to_lower(p  # a Windows path (the file system folds by Unicode)
-src/instance/instance.odin return strings.equal_fold(x, y)  # Windows paths (identities are often paths; the file system folds by Unicode)
-src/platform/dialogs.odin strings.equal_fold(name[len(name) - len(ext):], ext)  # a file name against a dialog's filter, as the system's dialog matches it
-src/platform/dialogs.odin } else if strings.equal_fold(p, name) {  # a file name against a dialog's filter, as the system's dialog matches it
-src/ui/box_find.odin lower := strings.to_lower(text  # user text: the words of a box a film or a test looks for, as the interface shows them
-src/ui/box_find.odin strings.contains(strings.to_lower(box_text(b)  # user text: the text of a box a film or a test looks for
-tools/tk/main.odin !strings.equal_fold(fi.name, name)  # a file name on Windows (the file system folds by Unicode)
-src/ui/find.odin fold :: proc(r: rune, match_case: bool) -> rune { return match_case ? r : unicode.to_lower(r) }  # user text: find in a view
-src/ui/fuzzy.odin l := unicode.to_lower(r)  # user text: the fuzzy match of what is typed
-tests/commands/fuzzy_fold_test.odin l := unicode.to_lower(r)  # user text: the fuzzy match's fold a rune at a time, the reference of its ASCII path
-src/ui/list.odin strings.has_prefix(strings.to_lower(label[  # user text: a list's type-ahead
-src/ui/list.odin utf8.encode_rune(unicode.to_lower(r))  # user text: a list's type-ahead
-src/prefs_page/prefs_page.odin strings.to_upper(heading  # display text: a page's title above its matches, in capitals
-src/prefs_page/prefs_page.odin return strings.to_upper(s[:end]  # display text: a page's first letter in the settings' rail
-src/desktop/icons_windows.odin {"folder:", strings.to_lower(path  # a path: Windows folds a file's name by Unicode (one icon's key per folder)
-src/desktop/icons_windows.odin {"file:", strings.to_lower(path  # a path: Windows folds a file's name by Unicode (one icon's key per file)
-src/platform/platform_win32.odin unicode_lower :: proc(r: rune) -> rune { return unicode.to_lower(  # a key's character on the user's layout (MapVirtualKeyW gives a letter in capitals): user text
-src/ui/sections.odin strings.to_upper(title, context.temp_allocator)  # display text: a section's title in capitals
-src/ui/licence_card.odin return strings.to_upper(text, context.temp_allocator)  # display text: the licence card's small capitals (an edition, a label)
+src/config/search.fm query = strings.to_lower_alloc(context.temp_allocator,  # user text: the settings' search
+src/config/search.fm t := strings.to_lower_alloc(context.temp_allocator, title  # user text: a page's title in the settings' search
+src/config/search.fm q := strings.to_lower_alloc(context.temp_allocator, query  # user text: a search's query (words_match)
+src/config/search.fm low[i] = strings.to_lower_alloc(context.temp_allocator, f  # user text: the fields a search looks in (words_match)
+src/config/titles.fm strings.allocator_builder_append_rune(&sb, u32(unicode.to_upper(r)))  # display text: a title's capital
+src/config/titles.fm case "kb", "mb", "gb": return strings.to_upper_alloc(context.temp_allocator, w  # display text: a word of a title in capitals
+src/config/titles.fm case "d3d", "d3d11", "d3d12": return strings.to_upper_alloc(context.temp_allocator, w  # display text: a word of a title in capitals
+src/config/titles.fm case "ws", "wss": return strings.to_upper_alloc(context.temp_allocator, w  # display text: a word of a title in capitals
+src/desktop/system_windows.fm return strings.equal_fold(long_path(normalize_slashes(a))  # a Windows path (the file system folds by Unicode)
+src/desktop/install_windows.fm { return strings.equal_fold(a, b) }  # a Windows path (the file system folds by Unicode)
+src/base/trust_windows.fm strings.equal_fold(s[:len(prefix)], prefix)  # a Windows path (the file system folds by Unicode)
+src/base/trust_test_windows.fm strings.to_upper_alloc(context.temp_allocator, (strings.concatenate  # a Windows path in another case
+src/process/running_windows.fm return strings.equal_fold(a, b)  # a Windows path of an executable (the file system folds by Unicode)
+src/desktop/integration_windows.fm registered_mine := registered_ok && strings.equal_fold(registered  # a registry key's path (the registry folds by Unicode)
+src/desktop/integration_windows.fm ok && strings.equal_fold(registered, l.capabilities)  # a registry key's path (the registry folds by Unicode)
+src/desktop/integration_test_windows.fm strings.to_upper_alloc(context.temp_allocator, dir  # a Windows path in another case
+src/desktop/integration_test_windows.fm strings.count(strings.to_lower_alloc(context.temp_allocator, v  # a Windows path in another case
+src/devtools/ax.fm name := strings.to_lower_alloc(context.temp_allocator, name_of  # user text: an accessible name looked for, as the interface shows it
+src/devtools/ax.fm have := strings.to_lower_alloc(context.temp_allocator, ax_name_of(u, i)  # user text: an accessible name looked for, as the interface shows it
+src/devtools/devtools.fm ltext := strings.to_lower_alloc(context.temp_allocator, text  # user text: the text of a box looked for, as the interface shows it
+src/devtools/devtools.fm strings.contains(strings.to_lower_alloc(context.temp_allocator, ui.box_text(b)  # user text: the text of a box looked for
+src/devtools/dom.fm strings.contains(strings.to_lower_alloc(context.temp_allocator, text), query)  # user text: the Elements panel's search
+src/devtools/dom.fm dom_search(srv, s, s.root, strings.to_lower_alloc(context.temp_allocator, str(  # user text: the Elements panel's search
+src/ui/table.fm collections.array_alloc_append(&d.search, strings.to_lower_alloc(  # user text: what a table's filter looks in
+src/ui/table.fm q := strings.to_lower_alloc(context.temp_allocator, query  # user text: a table's filter
+src/ui/keymap.fm return strings.to_lower_alloc(context.temp_allocator, strings.trim_space(text)  # user text: an alias a person types in the palette
+src/ui/file_picker_view.fm strings.to_upper_alloc(context.temp_allocator, text)  # display text: a heading of the file browser's places, in capitals
+examples/fidget/pages_data.fm query := strings.to_lower_alloc(context.temp_allocator, ui.line_edit_string(&app.filter)  # user text: the table's filter
+examples/fidget/pages_data.fm name := strings.to_lower_alloc(context.temp_allocator, row_name(&r)  # user text: the table's filter
+examples/fidget/pages_data.fm strings.contains(strings.to_lower_alloc(context.temp_allocator, dept_names[r.dept]  # user text: the table's filter
+examples/todo/main.fm strings.contains(strings.to_lower_alloc(context.temp_allocator, t.title), strings.to_lower_alloc(context.temp_allocator, query  # user text: the todo list's search
+src/site/html.fm return strings.to_lower_alloc(context.temp_allocator, dotted  # display text: a heading's class and a menu label in lower case, as JavaScript's toLowerCase made them
+src/instance/instance.fm #if PATHS_FOLD_CASE { p = strings.to_lower_alloc(context.temp_allocator, p  # a Windows path (the file system folds by Unicode)
+src/instance/instance.fm return strings.equal_fold(x, y)  # Windows paths (identities are often paths; the file system folds by Unicode)
+src/platform/dialogs.fm strings.equal_fold(name[len(name) - len(ext):], ext)  # a file name against a dialog's filter, as the system's dialog matches it
+src/platform/dialogs.fm } else if strings.equal_fold(p, name) {  # a file name against a dialog's filter, as the system's dialog matches it
+src/ui/box_find.fm lower := strings.to_lower_alloc(context.temp_allocator, text  # user text: the words of a box a film or a test looks for, as the interface shows them
+src/ui/box_find.fm strings.contains(strings.to_lower_alloc(context.temp_allocator, box_text(b)  # user text: the text of a box a film or a test looks for
+tools/tk/main.fm !strings.equal_fold(fi.name, name)  # a file name on Windows (the file system folds by Unicode)
+src/ui/find.fm fold :: proc(r: rune, match_case: bool) -> rune { return match_case ? r : unicode.to_lower(r) }  # user text: find in a view
+src/ui/fuzzy.fm l := unicode.to_lower(r)  # user text: the fuzzy match of what is typed
+tests/commands/fuzzy_fold_test.fm l := unicode.to_lower(r)  # user text: the fuzzy match's fold a rune at a time, the reference of its ASCII path
+src/ui/list.fm strings.has_prefix(strings.to_lower_alloc(context.temp_allocator, label[  # user text: a list's type-ahead
+src/ui/list.fm utf8.encode_rune(unicode.to_lower(r))  # user text: a list's type-ahead
+src/prefs_page/prefs_page.fm strings.to_upper_alloc(context.temp_allocator, heading  # display text: a page's title above its matches, in capitals
+src/prefs_page/prefs_page.fm return strings.to_upper_alloc(context.temp_allocator, s[:end]  # display text: a page's first letter in the settings' rail
+src/desktop/icons_windows.fm {"folder:", strings.to_lower_alloc(context.temp_allocator, path  # a path: Windows folds a file's name by Unicode (one icon's key per folder)
+src/desktop/icons_windows.fm {"file:", strings.to_lower_alloc(context.temp_allocator, path  # a path: Windows folds a file's name by Unicode (one icon's key per file)
+src/platform/platform_win32.fm unicode_lower :: proc(r: rune) -> rune { return unicode.to_lower(  # a key's character on the user's layout (MapVirtualKeyW gives a letter in capitals): user text
+src/ui/sections.fm strings.to_upper_alloc(context.temp_allocator, title)  # display text: a section's title in capitals
+src/ui/licence_card.fm return strings.to_upper_alloc(context.temp_allocator, text)  # display text: the licence card's small capitals (an edition, a label)

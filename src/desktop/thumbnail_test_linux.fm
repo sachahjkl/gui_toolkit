@@ -1,0 +1,170 @@
+#+build linux
+#module tk_desktop
+
+fmt :: #import "formula:format"
+virtual :: #import "formula:os"
+#import "formula:os"
+#import "formula:strings"
+#import "formula:testing"
+time :: #import "formula:temporal"
+#import "../png"
+#import "formula:collections"
+#import "formula:memory"
+#import "base:target"
+#import "base:intrinsics"
+#import "formula:linux"
+
+// The test's own data directory (a MIME database: PDF and text; a thumbnailer of PDF files that copies a red picture of
+// 300 x 200 to its output) and cache, under a temporary folder named `tag` (tests run side by side). Never the person's.
+@(private = "file")
+thumbs_make :: proc(t: ^testing.T, tag: string) -> (roots: Xdg_Roots, cache, base: string) {
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	base = fmt.printf_alloc(context.temp_allocator, "%s/tk_thumbs_%d_%s", fmt.value(tmp), fmt.value(os.get_pid()), fmt.value(tag))
+	_ = os.remove_tree(base)
+	_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/data/mime", fmt.value(base)))
+	_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/data/thumbnailers", fmt.value(base)))
+	write :: proc(t: ^testing.T, path: string, data: []u8) { testing.expect(t, os.write_entire_file(path, data), path) }
+	write(t, fmt.printf_alloc(context.temp_allocator, "%s/data/mime/globs2", fmt.value(base)), transmute([]u8)string("50:application/pdf:*.pdf\n50:text/plain:*.txt\n"))
+	write(t, fmt.printf_alloc(context.temp_allocator, "%s/page.png", fmt.value(base)), red_png(300, 200))
+	page := fmt.printf_alloc(context.temp_allocator, "%s/page.png", fmt.value(base))
+	write(t, fmt.printf_alloc(context.temp_allocator, "%s/data/thumbnailers/fake.thumbnailer", fmt.value(base)), transmute([]u8)fmt.printf_alloc(context.temp_allocator, "[Thumbnailer Entry]\nTryExec=cp\nExec=cp %s %%o\nMimeType=application/pdf;\n", fmt.value(escape_value(quote_exec_argument(page)))))
+	write(t, fmt.printf_alloc(context.temp_allocator, "%s/doc.pdf", fmt.value(base)), transmute([]u8)string("%PDF-1.4 not really\n"))
+	write(t, fmt.printf_alloc(context.temp_allocator, "%s/notes.txt", fmt.value(base)), transmute([]u8)string("notes\n"))
+	d := memory.allocator_make_slice(context.temp_allocator, string, 1)
+	d[0] = fmt.printf_alloc(context.temp_allocator, "%s/data", fmt.value(base))
+	return {data = d}, fmt.printf_alloc(context.temp_allocator, "%s/cache", fmt.value(base)), base
+}
+
+@(private = "file")
+red_png :: proc(w, h: int) -> []u8 {
+	px := memory.allocator_make_slice(context.temp_allocator, u8, w * h * 4)
+	for i := 0; i < len(px); i += 4 { px[i], px[i + 3] = 255, 255 }
+	return png.encode(px, w, h, .Fast, context.temp_allocator)
+}
+
+// A file's URI and the name of its thumbnails as the standard and GLib make them (the standard's own example first).
+@(test)
+the_name_of_a_thumbnail :: proc(t: ^testing.T) {
+	testing.expect_value(t, thumbnail_name(thumbnail_uri("/home/jens/photos/me.png")), "c6ee772d9e49320e97ec29a7eb5b1697.png")
+	testing.expect_value(t, thumbnail_uri("/tmp/a b#c/é!$&()=@.pdf"), "file:///tmp/a%20b%23c/%C3%A9!$&()=@.pdf")
+	testing.expect_value(t, thumbnail_folder(1), 0)
+	testing.expect_value(t, thumbnail_folder(128), 0)
+	testing.expect_value(t, thumbnail_folder(129), 1)
+	testing.expect_value(t, thumbnail_folder(512), 2)
+	testing.expect_value(t, thumbnail_folder(4096), 3)
+}
+
+// A thumbnailer's Exec line for one file, and the lines refused.
+@(test)
+a_thumbnailer_command :: proc(t: ^testing.T) {
+	args, ok := thumbnailer_command(`tool -s %s %u "100%%" %i %o`, "/a b.pdf", "file:///a%20b.pdf", "/c/out.png", 256)
+	testing.expect(t, ok)
+	testing.expect_value(t, (strings.join(context.temp_allocator, args, "|") or_else ""), "tool|-s|256|file:///a%20b.pdf|100%|/a b.pdf|/c/out.png")
+	for bad in ([]string{`sh -c "tool %i"`, "tool %f", "tool 100%", ""}) {
+		_, refused := thumbnailer_command(bad, "/a", "file:///a", "/o", 128)
+		testing.expectf(t, !refused, "%q is refused", fmt.value(bad))
+	}
+}
+
+// End to end: nothing cached; the thumbnailer of the type makes one, kept in the cache with the standard's keys and read
+// from there after; a file changed is not given its old one; a thumbnailer that fails leaves a failure that keeps it
+// from being run again for that file; a type with no thumbnailer has none.
+@(test)
+a_thumbnail_made_cached_and_failed :: proc(t: ^testing.T) {
+	if _, found := find_on_path("cp"); !found {
+		_ = os.write_standard_output("thumbnails: cp is not on the PATH: the end-to-end check is skipped\n")
+		return
+	}
+	roots, cache, base := thumbs_make(t, "made")
+	defer os.remove_tree(base)
+	pdf := fmt.printf_alloc(context.temp_allocator, "%s/doc.pdf", fmt.value(base))
+	src, sok := thumbnail_source(pdf)
+	testing.expect(t, sok, "the PDF is a file")
+
+	_, cached := thumbnail_in(roots, cache, pdf, 128, .Cached, context.allocator)
+	testing.expect(t, !cached, "nothing cached yet")
+	th, ok := thumbnail_in(roots, cache, pdf, 128, .Make, context.allocator)
+	defer thumbnail_destroy(&th)
+	testing.expect(t, ok, "made by the thumbnailer")
+	testing.expect_value(t, th.size, [2]int{128, 85})
+	if ok { testing.expectf(t, th.rgba[0] > 250 && th.rgba[1] < 5 && th.rgba[3] > 250, "red: %v", fmt.value(th.rgba[:4])) }
+
+	// in the cache, with its keys
+	kept, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/thumbnails/normal/%s", fmt.value(cache), fmt.value(src.name)))
+	testing.expect(t, rerr == .None, "in the normal folder")
+	testing.expect(t, thumbnail_valid(kept, src.uri, src.mtime), "its URI and date")
+	keys, _ := png.texts(kept)
+	found_software, found_size := false, false
+	for k in keys {
+		if k.keyword == "Software" { found_software = k.text == THUMBNAIL_SOFTWARE }
+		if k.keyword == "Thumb::Size" { found_size = k.text == src.size }
+	}
+	testing.expect(t, found_software && found_size, "Software and Thumb::Size")
+
+	// read from the cache: the thumbnailer cannot run any more (its picture is gone)
+	testing.expect(t, os.remove(fmt.printf_alloc(context.temp_allocator, "%s/page.png", fmt.value(base))) == .None)
+	again, aok := thumbnail_in(roots, cache, pdf, 100, .Cached, context.allocator)
+	defer thumbnail_destroy(&again)
+	testing.expect(t, aok, "from the cache")
+	testing.expect_value(t, again.size, [2]int{100, 66})   // (reduced to the size asked)
+
+	// the file changed: its old thumbnail is not it; the thumbnailer fails: a failure is kept
+	later := time.time_add(time.now(), 10 * time.Second)
+	testing.expect(t, (proc(_p: string, _a: time.Time, _m: time.Time) -> os.Error { #if target.OS == .Linux { _cp := strings.clone_to_cstring(context.allocator, _p); defer memory.allocator_free_ptr(context.allocator, (^u8)(rawptr(_cp))); _ts := [2]linux.Time_Specification{{seconds = _a._nsec / 1_000_000_000, nanoseconds = _a._nsec % 1_000_000_000}, {seconds = _m._nsec / 1_000_000_000, nanoseconds = _m._nsec % 1_000_000_000}}; _st := i64(intrinsics.syscall(uintptr(280), uintptr(i64(linux.AT_FDCWD)), uintptr(_cp), uintptr(&_ts[0]), 0)); return .None if _st >= 0 else .IO_Error } else { return .Unsupported } })(pdf, later, later) == .None)
+	_, stale := thumbnail_in(roots, cache, pdf, 128, .Cached, context.allocator)
+	testing.expect(t, !stale, "a changed file's old thumbnail is not given")
+	_, failed := thumbnail_in(roots, cache, pdf, 128, .Make, context.allocator)
+	testing.expect(t, !failed, "the thumbnailer failed")
+	now, _ := thumbnail_source(pdf)
+	fail, ferr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/thumbnails/fail/%s/%s", fmt.value(cache), fmt.value(THUMBNAIL_SOFTWARE), fmt.value(now.name)))
+	testing.expect(t, ferr == .None && thumbnail_valid(fail, now.uri, now.mtime), "the failure is kept")
+	// (the thumbnailer could work again: the failure still stops it for this file and date)
+	testing.expect(t, os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/page.png", fmt.value(base)), red_png(300, 200)))
+	_, retried := thumbnail_in(roots, cache, pdf, 128, .Make, context.allocator)
+	testing.expect(t, !retried, "not run again")
+
+	// a type with no thumbnailer: none, and no failure written
+	txt := fmt.printf_alloc(context.temp_allocator, "%s/notes.txt", fmt.value(base))
+	_, none := thumbnail_in(roots, cache, txt, 128, .Make, context.allocator)
+	testing.expect(t, !none, "no thumbnailer for text")
+	ts, _ := thumbnail_source(txt)
+	testing.expect(t, !os.path_exists(fmt.printf_alloc(context.temp_allocator, "%s/thumbnails/fail/%s/%s", fmt.value(cache), fmt.value(THUMBNAIL_SOFTWARE), fmt.value(ts.name))), "no failure for a type with no thumbnailer")
+}
+
+// A program's own picture kept in the cache: in the largest folder it fills, reduced to it, then given back.
+@(test)
+a_thumbnail_stored :: proc(t: ^testing.T) {
+	_, cache, base := thumbs_make(t, "stored")
+	defer os.remove_tree(base)
+	txt := fmt.printf_alloc(context.temp_allocator, "%s/notes.txt", fmt.value(base))
+	px := memory.allocator_make_slice(context.temp_allocator, u8, 600 * 300 * 4)
+	for i := 0; i < len(px); i += 4 { px[i + 1], px[i + 3] = 255, 255 }
+	testing.expect(t, thumbnail_store_in(cache, txt, px, 600, 300), "stored")
+	src, _ := thumbnail_source(txt)
+	testing.expect(t, os.path_exists(fmt.printf_alloc(context.temp_allocator, "%s/thumbnails/x-large/%s", fmt.value(cache), fmt.value(src.name))), "in x-large (512 pixels)")
+	th, ok := thumbnail_in({}, cache, txt, 256, .Cached, context.allocator)
+	defer thumbnail_destroy(&th)
+	testing.expect(t, ok, "read back from the larger folder")
+	testing.expect_value(t, th.size, [2]int{256, 128})
+	if ok { testing.expectf(t, th.rgba[1] > 250, "green: %v", fmt.value(th.rgba[:4])) }
+	testing.expect(t, !thumbnail_store_in(cache, "relative/path.txt", px, 600, 300), "not an absolute path")
+}
+
+// The thumbnailers are read once, and again when their folder changes; one whose program is not installed is none.
+@(test)
+the_thumbnailers_are_cached :: proc(t: ^testing.T) {
+	roots, _, base := thumbs_make(t, "cache")
+	defer os.remove_tree(base)
+	testing.expect(t, os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/data/thumbnailers/missing.thumbnailer", fmt.value(base)), transmute([]u8)("[Thumbnailer Entry]\nTryExec=/nonexistent/tool\nExec=/nonexistent/tool %i %o\nMimeType=text/plain;\n")))
+	c: Thumbnailer_Cache
+	defer virtual.growing_arena_destroy(&c.arena)
+	cp_here := false
+	if _, found := find_on_path("cp"); found { cp_here = true }
+	testing.expect_value(t, len(thumbnailers_get(&c, roots)), cp_here ? 1 : 0)
+	_ = thumbnailers_get(&c, roots)
+	testing.expect_value(t, c.reads, 1)
+	testing.expect(t, os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/data/thumbnailers/abs.thumbnailer", fmt.value(base)), transmute([]u8)(fmt.printf_alloc(context.temp_allocator, "[Thumbnailer Entry]\nExec=%s %%i %%o\nMimeType=text/plain;\n", fmt.value(escape_value(quote_exec_argument(os.args[0])))))))
+	list := thumbnailers_get(&c, roots)
+	testing.expect_value(t, c.reads, 2)
+	testing.expect_value(t, len(list), cp_here ? 2 : 1)
+}

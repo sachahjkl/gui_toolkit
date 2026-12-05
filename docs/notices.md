@@ -127,5 +127,5 @@ button's tooltip or description. A tool of a tool bar has both as fields (`Toolb
 
 ## Tests
 
-`odin run tools/run_tests -- notices` tests the log. `tests/scenarios/badge_test.odin` tests `ui.badge`,
-`tests/scenarios/toolbar_faces_test.odin` `ui.badge_dot`.
+`odin run tools/run_tests -- notices` tests the log. `tests/scenarios/badge_test.fm` tests `ui.badge`,
+`tests/scenarios/toolbar_faces_test.fm` `ui.badge_dot`.

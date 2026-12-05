@@ -20,7 +20,7 @@ User text (a search, type-ahead) folds by Unicode with `strings.to_lower`; `test
 
 `lower_run` and `index_any_byte` read 16 bytes at a time (one SSE2 or NEON register, `core:simd`), then one by one. A set
 of more than `INDEX_ANY_SET_MAX` (8) bytes is looked for one byte at a time. The results are those of the scalar loops,
-byte for byte (`src/ascii/ascii_test.odin`).
+byte for byte (`src/ascii/ascii_test.fm`).
 
 ```odin
 // a JSON string literal: the runs with nothing to escape are copied whole

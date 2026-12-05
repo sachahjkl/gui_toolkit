@@ -5,9 +5,9 @@ mips and video have shaders of their own. It has two backends behind one interfa
 
 | Backend | `TOOLKIT_RENDER` | Systems | Files |
 |---|---|---|---|
-| Direct3D 12 + Vulkan fallback | `auto` (default on Windows) | Windows (Direct3D 12 when SM 6.9 is available, else Vulkan at runtime) | `d12_*.odin`, `dcomp.odin`, `vk_*.odin` |
-| Direct3D 12 only | `d3d12` (Windows override) | Windows | `d12_*.odin`, `dcomp.odin` |
-| Vulkan 1.3 only | `vulkan` (only backend off Windows; Windows override) | Linux (Wayland and X11 windows), Windows (Win32 windows, opaque), offscreen renderers | `vk_*.odin` |
+| Direct3D 12 + Vulkan fallback | `auto` (default on Windows) | Windows (Direct3D 12 when SM 6.9 is available, else Vulkan at runtime) | `d12_*.fm`, `dcomp.fm`, `vk_*.fm` |
+| Direct3D 12 only | `d3d12` (Windows override) | Windows | `d12_*.fm`, `dcomp.fm` |
+| Vulkan 1.3 only | `vulkan` (only backend off Windows; Windows override) | Linux (Wayland and X11 windows), Windows (Win32 windows, opaque), offscreen renderers | `vk_*.fm` |
 
 On a non-Windows target `TOOLKIT_RENDER=d3d12` and `auto` are ignored and the Vulkan backend is used: the Direct3D files are
 built behind `when HAS_D3D12` (and `#+build windows`), so they contribute nothing to a Linux build. `HAS_VULKAN` and
@@ -154,7 +154,7 @@ next frame. A Direct3D swap chain survives a hide (both do nothing). `host.host_
 second when `Window.shown_again` changed.
 
 Everything else — `frame_begin` / `frame_submit` / `frame_end`, textures, pooled targets, capture
-(`src/render/capture.odin`), the blend space, `set_max_frame_latency`, resize, DPI — is the same call on every system; each
+(`src/render/capture.fm`), the blend space, `set_max_frame_latency`, resize, DPI — is the same call on every system; each
 dispatches to its backend through `HAS_VULKAN` / `HAS_D3D12` and `Renderer.backend`.
 
 `render.adapter_info(&r)` says what draws the frames, for a report of slowness: the adapter's `name`, the graphics `api`
@@ -228,7 +228,7 @@ frame, never the process. `gt:draw` makes no instance of a rectangle or an image
   statistics (shown / missed refreshes). Vulkan has no frame-latency object: the present mode paces frames at the
   vblank, and `frame_begin` acquires the next swap chain image. The statistics come from the
   display server (Wayland's `wp_presentation`, X11's Present: [platform.md](platform.md), "Vblank timing"); without its
-  answers they stay off. Tearing (`set_present_mode`) maps to Vulkan's `IMMEDIATE` where the surface offers it. Both backends take the decision from `render.present_call(mode, tearing_ok, interval, vsync)`: the sync interval (0: at once), the tearing flag (only with no wait, only where the system and the swap chain allow it) and the mode the frame is presented in; `src/render/present_test.odin` checks it as data.
+  answers they stay off. Tearing (`set_present_mode`) maps to Vulkan's `IMMEDIATE` where the surface offers it. Both backends take the decision from `render.present_call(mode, tearing_ok, interval, vsync)`: the sync interval (0: at once), the tearing flag (only with no wait, only where the system and the swap chain allow it) and the mode the frame is presented in; `src/render/present_test.fm` checks it as data.
 - **Translucency.** A translucent window (`transparent`) goes through DirectComposition on Windows (premultiplied
   alpha). On Linux the compositor blends the alpha surface directly — there is no extra effect to turn on. The frame's
   clear decides whether the alpha is read: a frame cleared with an alpha of 1 (`render.frame_begin`, an opaque theme's
@@ -236,7 +236,7 @@ frame, never the process. `gt:draw` makes no instance of a rectangle or an image
   surface offers it), so nothing behind the window can show through it; a clear of alpha < 1 (a translucent theme, an overlay) keeps
   premultiplied alpha. The renderer changes mode by itself when the clear does (a theme switch): nothing to call.
   See [src/md/infrastructure/window-alpha.md](../src/md/infrastructure/window-alpha.md).
-- **The 2D canvas** (`canvas.odin`) is Direct3D only for now; `render.canvas_supported` reports `false` on the Vulkan
+- **The 2D canvas** (`canvas.fm`) is Direct3D only for now; `render.canvas_supported` reports `false` on the Vulkan
   backend and the canvas procedures are no-ops there.
 - **Device loss / recovery** exists on both (`render.recover`); on Vulkan it makes a new device and keeps the
   windows' surfaces (the instance's).
@@ -245,7 +245,7 @@ frame, never the process. `gt:draw` makes no instance of a rectangle or an image
 
 When only a small part of the window changed since the last frame (a blinking caret, a hovered control, a progress bar,
 a video, a local CSS animation), the renderer can rasterize only the changed rectangles instead of the whole
-window. The application marks the changed boxes between `frame_begin` and `frame_submit` (`src/render/damage.odin`):
+window. The application marks the changed boxes between `frame_begin` and `frame_submit` (`src/render/damage.fm`):
 
 ```
 render.set_partial_redraw(r, true)         // or draw.set_partial_redraw(c, true)
@@ -292,13 +292,13 @@ region covers and the pixels of the whole frame, and whether a region is in effe
 
 ### How each backend presents a partial frame
 
-* **Direct3D 12 / DXGI** (`src/render/d12_window.odin`, `src/render/present.odin`): the swap chain uses `FLIP_SEQUENTIAL`
+* **Direct3D 12 / DXGI** (`src/render/d12_window.fm`, `src/render/present.fm`): the swap chain uses `FLIP_SEQUENTIAL`
   and presents through `IDXGISwapChain1::Present1`. A window draws into a **frame image kept across frames**; a partial
   frame draws only its rectangles there. `frame_end` draws the frame image into the back buffer and passes the dirty
   rectangles in `DXGI_PRESENT_PARAMETERS.pDirtyRects`; DWM composes only them. A frame with no damage skips
   `Present1` and the back-buffer copy. `render.present_damage_last(r)` reports the damage handed to (or skipped by) the
   last `frame_end`.
-* **Vulkan** (`src/render/vk_window.odin`): a window draws into a frame image of its own, kept across frames; a partial frame
+* **Vulkan** (`src/render/vk_window.fm`): a window draws into a frame image of its own, kept across frames; a partial frame
   draws only its rectangles there. `frame_end` draws the frame image into the swap chain's image and presents it with the
   region (`VkPresentRegionsKHR`, where the device offers `VK_KHR_incremental_present`): the compositor composes only it
   (`render.present_regions_supported`, `render.present_rects_sent`). A frame with no damage presents nothing. Why:
@@ -316,7 +316,7 @@ region covers and the pixels of the whole frame, and whether a region is in effe
 
 ## Adding another backend
 
-A new backend implements the dispatch set in `api.odin` (`HAS_VULKAN` / `HAS_D3D12`, `Backend`)
+A new backend implements the dispatch set in `api.fm` (`HAS_VULKAN` / `HAS_D3D12`, `Backend`)
 (`<prefix>_init`, `_init_offscreen`, `_set_blend_space`, `_frame_begin` / `_submit` / `_end`, the texture and heap
-procedures, `_recover`). The shared types and the backend-agnostic procedures in `render.odin`, `filter.odin`,
-`damage.odin`, `present.odin`, `capture.odin` do not change.
+procedures, `_recover`). The shared types and the backend-agnostic procedures in `render.fm`, `filter.fm`,
+`damage.fm`, `present.fm`, `capture.fm` do not change.

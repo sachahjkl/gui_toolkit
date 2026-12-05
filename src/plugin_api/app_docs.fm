@@ -1,0 +1,189 @@
+#module tk_plugin_api
+
+// What a plugin's author reads of a program's module "app" (plugins.md, "As built: a program's own module"): its
+// `app.d.ts` and its reference page, made from the declaration by reflection. The pieces are the ones `tk plugin_api`
+// writes the module "gt" with (plugin_api/dts). A field's doc is its tag's `doc:"…"`; a call's and an event's are
+// their declaration's. A program's tool writes both files (toolbox.generated_files).
+
+#import "base:runtime"
+fmt :: #import "formula:format"
+#import "formula:reflect"
+#import "formula:strings"
+dts :: #import "dts"
+#import "formula:collections"
+#import "formula:os"
+
+// The declarations of the module "app" for TypeScript: `declare module "app"` with its types, a const per group and
+// an `on` per event. Temp memory.
+app_module_dts :: proc(m: ^App_Module) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	fmt.printf_builder(&b, "// The module \"app\" of %s, level %d. Made from its declaration by plugin_api.app_module_dts: do not edit.\n", fmt.value(m.name), fmt.value(m.level))
+	strings.allocator_builder_append_string(&b, "declare module \"app\" {\n")
+	for ti in app_types(m) {
+		name := type_name(ti)
+		#partial switch info in reflect.type_info_base(ti).variant {
+		case reflect.Type_Info_Enum:
+			fmt.printf_builder(&b, "\texport type %s =", fmt.value(name))
+			for n, i in reflect.enum_field_names(ti.id) { fmt.printf_builder(&b, "%s \"%s\"", fmt.value(i == 0 ? "" : " |"), fmt.value(n)) }
+			strings.allocator_builder_append_string(&b, ";\n\n")
+		case reflect.Type_Info_Struct:
+			fmt.printf_builder(&b, "\texport interface %s {\n", fmt.value(name))
+			for k in 0 ..< int(info.field_count) {
+				dts.doc(&b, "\t\t", tag_doc(info.tags[k]))
+				fmt.printf_builder(&b, "\t\t%s%s: %s;\n", fmt.value(info.names[k]), fmt.value(tag_optional(info.tags[k]) ? "?" : ""), fmt.value(type_ts(info.types[k])))
+			}
+			strings.allocator_builder_append_string(&b, "\t}\n\n")
+		}
+	}
+	for group in app_groups(m) {
+		fmt.printf_builder(&b, "\texport const %s: {\n", fmt.value(group))
+		for c in m.calls {
+			if !strings.has_prefix(c.name, group) || c.name[len(group)] != '.' { continue }
+			dts.doc(&b, "\t\t", call_doc(c))
+			args := reflect.type_info_of(c.arguments)
+			fmt.printf_builder(&b, "\t\t%s(args%s: %s): Promise<%s>;\n", fmt.value(c.name[len(group) + 1:]), fmt.value(all_optional(args) ? "?" : ""), fmt.value(type_ts(args)), fmt.value(type_ts(reflect.type_info_of(c.result))))
+		}
+		strings.allocator_builder_append_string(&b, "\t};\n\n")
+	}
+	for e in m.events {
+		dts.doc(&b, "\t", event_doc(e))
+		fmt.printf_builder(&b, "\texport function on(event: \"%s\", handler: (payload: %s) => void | Promise<void>): void;\n", fmt.value(e.name), fmt.value(type_ts(reflect.type_info_of(e.payload))))
+	}
+	strings.allocator_builder_append_string(&b, "}\n")
+	return strings.allocator_builder_to_string(&b)
+}
+
+// The reference page of the module "app": its calls, its events, its permissions and its types. Temp memory.
+app_module_markdown :: proc(m: ^App_Module) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	fmt.printf_builder(&b, "# The module \"app\" of %s\n\n", fmt.value(m.name))
+	fmt.printf_builder(&b, "Level %d. A plugin imports it as `import { ... } from \"app\"`, and says `\"app\": %d` in its manifest when it needs this level. Made from %s's declaration by `plugin_api.app_module_markdown`: do not edit.\n\n", fmt.value(m.level), fmt.value(m.level), fmt.value(m.name))
+	strings.allocator_builder_append_string(&b, "Every call takes one object and returns a promise. A call without its grant rejects with `PermissionError`.\n")
+	if len(m.calls) > 0 { strings.allocator_builder_append_string(&b, "\n## Calls\n") }
+	for c in m.calls {
+		args := reflect.type_info_of(c.arguments)
+		fmt.printf_builder(&b, "\n### `%s(args%s)`\n\n", fmt.value(c.name), fmt.value(all_optional(args) ? "?" : ""))
+		if c.doc != "" { fmt.printf_builder(&b, "%s\n\n", fmt.value(c.doc)) }
+		fmt.printf_builder(&b, "Permission: %s. Its argument: `%s`. Its result: `%s`.\n", fmt.value(c.permission == "" ? "none" : fmt.printf_alloc(context.temp_allocator, "`%s`", fmt.value(c.permission))), fmt.value(type_ts(args)), fmt.value(type_ts(reflect.type_info_of(c.result))))
+	}
+	if len(m.events) > 0 { strings.allocator_builder_append_string(&b, "\n## Events\n") }
+	for e in m.events {
+		fmt.printf_builder(&b, "\n### `%s`\n\n", fmt.value(e.name))
+		if e.doc != "" { fmt.printf_builder(&b, "%s\n\n", fmt.value(e.doc)) }
+		fmt.printf_builder(&b, "`app.on(\"%s\", (payload) => ...)`. Permission: %s. Its payload: `%s`.\n", fmt.value(e.name), fmt.value(e.permission == "" ? "none" : fmt.printf_alloc(context.temp_allocator, "`%s`", fmt.value(e.permission))), fmt.value(type_ts(reflect.type_info_of(e.payload))))
+	}
+	if len(m.permissions) > 0 {
+		strings.allocator_builder_append_string(&b, "\n## Permissions\n\nA word of the manifest's `permissions`, and what the grant dialog says of it.\n\n| Word | |\n|---|---|\n")
+		for p in m.permissions { fmt.printf_builder(&b, "| `%s` | %s |\n", fmt.value(p.word), fmt.value(dts.cell(p.words))) }
+	}
+	types := app_types(m)
+	if len(types) > 0 { strings.allocator_builder_append_string(&b, "\n## Types\n") }
+	for ti in types {
+		fmt.printf_builder(&b, "\n### `%s`\n\n", fmt.value(type_name(ti)))
+		#partial switch info in reflect.type_info_base(ti).variant {
+		case reflect.Type_Info_Enum:
+			quoted := collections.array_alloc_make(context.temp_allocator, string, 0)
+			for n in reflect.enum_field_names(ti.id) { collections.array_alloc_append(&quoted, fmt.printf_alloc(context.temp_allocator, "`\"%s\"`", fmt.value(n))) }
+			fmt.printf_builder(&b, "One of %s.\n", fmt.value((strings.join(context.temp_allocator, collections.array_alloc_slice(&quoted), ", ") or_else "")))
+		case reflect.Type_Info_Struct:
+			if info.field_count == 0 { strings.allocator_builder_append_string(&b, "No field.\n"); continue }
+			dts.field_head(&b, "Field")
+			for k in 0 ..< int(info.field_count) { dts.field_row(&b, info.names[k], type_ts(info.types[k]), tag_optional(info.tags[k]), tag_doc(info.tags[k])) }
+		}
+	}
+	return strings.allocator_builder_to_string(&b)
+}
+
+// The named structs and enums the module's calls and events reach, each once, in the order they are first met (each
+// call's argument then its result, then each event's payload; a struct before the types of its fields).
+@(private = "file")
+app_types :: proc(m: ^App_Module) -> []^reflect.Type_Info {
+	out := collections.array_alloc_make(context.temp_allocator, ^reflect.Type_Info, 0)
+	visit :: proc(out: ^collections.Array(^reflect.Type_Info), ti: ^reflect.Type_Info) {
+		#partial switch info in reflect.type_info_base(ti).variant {
+		case reflect.Type_Info_Slice:
+			visit(out, info.elem)
+		case reflect.Type_Info_Enum, reflect.Type_Info_Struct:
+			if _, named := ti.variant.(reflect.Type_Info_Named); !named { return }
+			for t in collections.array_alloc_slice(out) { if t.id == ti.id { return } }
+			collections.array_alloc_append(out, ti)
+			if s, is_struct := info.(reflect.Type_Info_Struct); is_struct {
+				for k in 0 ..< int(s.field_count) { visit(out, s.types[k]) }
+			}
+		}
+	}
+	for c in m.calls {
+		visit(&out, reflect.type_info_of(c.arguments))
+		visit(&out, reflect.type_info_of(c.result))
+	}
+	for e in m.events { visit(&out, reflect.type_info_of(e.payload)) }
+	return collections.array_alloc_slice(&out)
+}
+
+// The groups of the calls ("notes"), in the order of their first call.
+@(private = "file")
+app_groups :: proc(m: ^App_Module) -> []string {
+	out := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for c in m.calls {
+		g := c.name[:strings.index_byte(c.name, '.')]
+		known := false
+		for o in collections.array_alloc_slice(&out) { known ||= o == g }
+		if !known { collections.array_alloc_append(&out, g) }
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+// A type as TypeScript writes it: a named struct or enum by its name, a slice as `T[]`, a primitive as dts says.
+@(private = "file")
+type_ts :: proc(ti: ^reflect.Type_Info) -> string {
+	#partial switch info in reflect.type_info_base(ti).variant {
+	case reflect.Type_Info_Slice:
+		return fmt.printf_alloc(context.temp_allocator, "%s[]", fmt.value(type_ts(info.elem)))
+	case reflect.Type_Info_Struct, reflect.Type_Info_Enum:
+		if _, named := ti.variant.(reflect.Type_Info_Named); named { return type_name(ti) }
+		return "unknown"
+	}
+	// (a primitive, or a distinct one: its base's name, "string", "int", "f64")
+	ts, ok := dts.primitive(fmt.printf_alloc(context.temp_allocator, "%v", fmt.value((proc "contextless" (_id: typeid) -> string { switch _id { case typeid_of(bool): return "bool"; case typeid_of(string): return "string"; case typeid_of(cstring): return "cstring"; case typeid_of(rune): return "rune"; case typeid_of(rawptr): return "rawptr"; case typeid_of(int): return "int"; case typeid_of(uint): return "uint"; case typeid_of(uintptr): return "uintptr"; case typeid_of(i8): return "i8"; case typeid_of(i16): return "i16"; case typeid_of(i32): return "i32"; case typeid_of(i64): return "i64"; case typeid_of(u8): return "u8"; case typeid_of(u16): return "u16"; case typeid_of(u32): return "u32"; case typeid_of(u64): return "u64"; case typeid_of(f32): return "f32"; case typeid_of(f64): return "f64"; }; return "typeid" })(reflect.type_info_base(ti).id))))
+	return ok ? ts : "unknown"
+}
+
+@(private = "file")
+type_name :: proc(ti: ^reflect.Type_Info) -> string {
+	if n, named := ti.variant.(reflect.Type_Info_Named); named { return n.name }
+	return fmt.printf_alloc(context.temp_allocator, "%v", fmt.value((proc "contextless" (_id: typeid) -> string { switch _id { case typeid_of(bool): return "bool"; case typeid_of(string): return "string"; case typeid_of(cstring): return "cstring"; case typeid_of(rune): return "rune"; case typeid_of(rawptr): return "rawptr"; case typeid_of(int): return "int"; case typeid_of(uint): return "uint"; case typeid_of(uintptr): return "uintptr"; case typeid_of(i8): return "i8"; case typeid_of(i16): return "i16"; case typeid_of(i32): return "i32"; case typeid_of(i64): return "i64"; case typeid_of(u8): return "u8"; case typeid_of(u16): return "u16"; case typeid_of(u32): return "u32"; case typeid_of(u64): return "u64"; case typeid_of(f32): return "f32"; case typeid_of(f64): return "f64"; }; return "typeid" })(ti.id)))
+}
+
+// Whether every field of a struct is optional: its call may be made with no argument.
+@(private = "file")
+all_optional :: proc(ti: ^reflect.Type_Info) -> bool {
+	s, ok := reflect.type_info_base(ti).variant.(reflect.Type_Info_Struct)
+	if !ok { return false }
+	for k in 0 ..< int(s.field_count) { if !tag_optional(s.tags[k]) { return false } }
+	return true
+}
+
+@(private = "file")
+tag_optional :: proc(tag: string) -> bool { return strings.contains(tag, "optional") }
+
+// A field's doc: its tag's `doc:"…"` ("": none).
+@(private = "file")
+tag_doc :: proc(tag: string) -> string {
+	at := strings.index_string(tag, `doc:"`)
+	if at < 0 { return "" }
+	rest := tag[at + len(`doc:"`):]
+	end := strings.index_byte(rest, '"')
+	return end < 0 ? rest : rest[:end]
+}
+
+@(private = "file")
+call_doc :: proc(c: App_Call) -> string {
+	if c.permission == "" { return c.doc }
+	return strings.trim_space(fmt.printf_alloc(context.temp_allocator, "%s (needs the permission %s)", fmt.value(c.doc), fmt.value(c.permission)))
+}
+
+@(private = "file")
+event_doc :: proc(e: App_Event) -> string {
+	if e.permission == "" { return e.doc }
+	return strings.trim_space(fmt.printf_alloc(context.temp_allocator, "%s (heard with the permission %s)", fmt.value(e.doc), fmt.value(e.permission)))
+}

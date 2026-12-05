@@ -1,0 +1,186 @@
+#module tk_process
+
+// Children: one started (start), one run to its end with its output (run), a pipe for a child (pipe). Starting a
+// process is not safe from two threads at once. Linux's fork copies the memory while another thread can hold a lock the
+// child then needs. Windows' CreateProcess gives the child every inheritable handle of the process, a pipe end made for
+// another child too, and that child's reader then never sees its end. So every start holds one lock of the package, and
+// only around the spawn: a child that runs for minutes never holds up another start. The intent:
+// src/md/features/child-processes.md.
+
+#import "base:runtime"
+fmt :: #import "formula:format"
+#import "formula:io"
+#import "formula:os"
+#import "formula:sync"
+thread :: #import "formula:threads"
+base :: #import "../base"
+#import "formula:collections"
+#import "formula:memory"
+#import "base:target"
+#import "formula:temporal"
+
+@(private) start_lock: sync.Mutex
+
+// What run gives a child besides its command.
+Run_Options :: struct {
+	dir:   string,     // its working folder ("": this process's)
+	env:   []string,   // its whole environment, "NAME=value" (nil: this process's)
+	input: string,     // written to its standard input, which then closes ("": an empty input)
+}
+
+// What a child said and how it ended.
+Ran :: struct {
+	started: bool,    // it started (false: stderr says why)
+	ok:     bool,     // it started and exited with 0
+	code:   int,      // its exit code; -1 when it did not start or did not exit
+	stdout: string,   // what it wrote on its standard output
+	stderr: string,   // what it wrote on its standard error; when it did not start, why
+}
+
+// Starts a child, the lock held around the spawn only. The ends of desc.stdin, stdout and stderr are inherited by this
+// child alone (Windows: they are inheritable during the spawn, then as they were). A bare name is found in the absolute
+// folders of PATH (Windows: with PATHEXT), never in the current folder; Windows runs a .bat or .cmd script through
+// cmd.exe with quoting it cannot misread, and gives the child no console window (process-trees.md). A blocking call:
+// never on the interface's thread.
+// A process with more rights than its user's files (base.restricted: elevated, or a machine copy) starts only a program
+// by its full path in a folder that only an administrator writes: else io.Error.Permission_Denied, and nothing runs.
+start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (p: os.Process, err: os.Error) {
+	base.blocking("process.start", loc)
+	// (the spawn's copies of the command and of the environment: freed here, as os.process_start did. A worker that
+	// starts children for hours never frees its temp memory itself)
+	/* temp_guard */
+	if len(desc.command) == 0 { return {}, os.General_Error.Invalid_Command }
+	if !base.may_start(desc.command[0]) {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "process.start: %s refused: %s\n", fmt.value(desc.command[0]), fmt.value(base.restricted_reason())))
+		return {}, os.Error.Permission_Denied
+	}
+	resolved, found := resolve(desc.command[0], desc.env)
+	if !found { return {}, os.General_Error.Not_Exist }
+	ends := [3]^os.File{desc.stdin, desc.stdout, desc.stderr}
+	sync.mutex_lock(&start_lock)
+	defer sync.mutex_unlock(&start_lock)
+	before := ends_inherit(ends)
+	p, err = spawn(desc, resolved)
+	ends_restore(ends, before)
+	return
+}
+
+// A pipe whose two ends no child inherits until start gives one of them to a child (os.pipe's are inheritable on
+// Windows: any child started meanwhile took them). Made under the start's lock, so no start sees it half made.
+pipe :: proc() -> (r, w: ^os.File, err: os.Error) {
+	sync.mutex_lock(&start_lock)
+	defer sync.mutex_unlock(&start_lock)
+	r, w, err = os.pipe()
+	if err != .None { return }
+	not_inherited(r)
+	not_inherited(w)
+	return
+}
+
+// Runs `command` and waits for its end: its output in `allocator`, its exit code. Its standard output and error are read
+// at once, each on its own (a child that fills one never waits for the other to be read), and `o.input` is written on a
+// thread of its own (a child may answer before it reads all of it). A blocking call: never on the interface's thread.
+run :: proc(command: []string, o: Run_Options = Run_Options{}, allocator: Allocator = context.allocator, loc := #caller_location) -> (r: Ran) {
+	base.blocking("process.run", loc)
+	r.code = -1
+	if len(command) == 0 {
+		r.stderr = fmt.printf_alloc(allocator, "%s", fmt.value("no command"))
+		return
+	}
+	out_r, out_w, e1 := pipe()
+	if e1 != .None {
+		r.stderr = fmt.printf_alloc(allocator, "%s cannot start: no pipe (%v)", fmt.value(command[0]), fmt.value(int(e1)))
+		return
+	}
+	err_r, err_w, e2 := pipe()
+	if e2 != .None {
+		os.close(out_r); os.close(out_w)
+		r.stderr = fmt.printf_alloc(allocator, "%s cannot start: no pipe (%v)", fmt.value(command[0]), fmt.value(int(e2)))
+		return
+	}
+	in_r, in_w: ^os.File
+	if o.input != "" {
+		e3: os.Error
+		in_r, in_w, e3 = pipe()
+		if e3 != .None {
+			os.close(out_r); os.close(out_w); os.close(err_r); os.close(err_w)
+			r.stderr = fmt.printf_alloc(allocator, "%s cannot start: no pipe (%v)", fmt.value(command[0]), fmt.value(int(e3)))
+			return
+		}
+		// (a child that ends before it read its input: the write fails, the process goes on)
+		broken_pipe_ignore()
+	}
+	child, serr := start({command = command, working_dir = o.dir, env = o.env, stdin = in_r, stdout = out_w, stderr = err_w})
+	// (the child's ends are the child's: this process sees the end of its output when the child's ends go)
+	if in_r != nil { os.close(in_r) }
+	os.close(out_w)
+	os.close(err_w)
+	if serr != .None {
+		if in_w != nil { os.close(in_w) }
+		os.close(out_r); os.close(err_r)
+		r.stderr = fmt.printf_alloc(allocator, "%s cannot start: %v", fmt.value(command[0]), fmt.value(int(serr)))
+		return
+	}
+
+	r.started = true
+	Input :: struct { file: ^os.File, text: string }
+	writer: ^thread.Thread
+	if in_w != nil {
+		writer = thread.create_and_start_with_poly_data(Input{in_w, o.input}, proc(i: Input) {
+			_, _ = os.write_string(i.file, i.text)
+			os.close(i.file)
+		})
+		if writer == nil {
+			_, _ = os.write_string(in_w, o.input)   // (no thread to be had: a child that reads all of it first still works)
+			os.close(in_w)
+		}
+	}
+	Errors :: struct { file: ^os.File, bytes: collections.Array(u8) }
+	errors := memory.allocator_new(context.allocator, Errors)
+	errors^ = {file = err_r}
+	reader := thread.create_and_start_with_poly_data(errors, proc(e: ^Errors) { read_to_end(e.file, &e.bytes) })
+	out := collections.array_alloc_make(allocator, u8, 0)
+	read_to_end(out_r, &out)
+	if reader == nil {
+		read_to_end(err_r, &errors.bytes)
+	} else {
+		thread.join(reader)
+		thread.destroy(reader)
+	}
+	if writer != nil { thread.join(writer); thread.destroy(writer) }
+	os.close(out_r)
+	os.close(err_r)
+	r.stdout = string(collections.array_alloc_slice(&out))
+	r.stderr = string(clone_bytes(collections.array_alloc_slice(&errors.bytes), allocator))
+	collections.array_alloc_destroy(&errors.bytes)
+	memory.allocator_free_ptr(context.allocator, errors)
+
+	state, werr := (proc(_p: os.Process, _t: temporal.Duration = -1) -> (os.Process_State, os.Error) { _st, _err := os.process_wait(_p, _t); #if target.OS == .Linux { if _err == .None && _st.exit_code > 128 && _st.exit_code < 192 do _st.exit_code -= 128 }; return _st, _err })(child, -1)
+	if werr == .None && state.exited { r.code = state.exit_code }
+	r.ok = werr == .None && state.exited && state.exit_code == 0
+	return
+}
+
+// Frees what run gave.
+ran_destroy :: proc(r: ^Ran, allocator: Allocator = context.allocator) {
+	memory.allocator_free_string(allocator, r.stdout)
+	memory.allocator_free_string(allocator, r.stderr)
+	r^ = {}
+}
+
+@(private = "file")
+read_to_end :: proc(f: ^os.File, into: ^collections.Array(u8)) {
+	buf: [4096]u8
+	for {
+		n, err := os.read(f, buf[:])
+		if n > 0 { collections.array_alloc_append_slice(into, buf[:n]) }
+		if err != .None || n <= 0 { return }
+	}
+}
+
+@(private = "file")
+clone_bytes :: proc(b: []u8, allocator: Allocator = context.allocator) -> []u8 {
+	out := memory.allocator_make_slice(allocator, u8, len(b))
+	copy(out, b)
+	return out
+}

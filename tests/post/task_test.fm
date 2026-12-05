@@ -1,0 +1,185 @@
+#module post_test
+
+#import "formula:sync"
+#import "formula:testing"
+time :: #import "formula:temporal"
+#import "gt:font"
+#import "gt:tasks"
+#import "gt:ui"
+#import "formula:memory"
+#import "formula:os"
+#import "base:target"
+#import "base:intrinsics"
+#import "formula:threads"
+fmt :: #import "formula:format"
+#import "formula:linux"
+
+// What should come is waited for at most this.
+@(private = "file") TASK_WAIT :: 5 * time.Second
+
+@(private = "file")
+Task_Run :: struct {
+	fonts:   font.State,
+	theme:   ui.Theme,
+	s:       ui.State,
+	gate:    sync.Sema,   // the work waits for one post
+	worked:  sync.Sema,   // posted when the work ended
+	thread:  int,         // the work's thread
+	done:    int,         // done ran (on the interface's thread)
+	lost:    int,         // (atomic)
+}
+
+@(private = "file")
+work :: proc(d: rawptr) {
+	r := (^Task_Run)(d)
+	sync.sema_wait(&r.gate)
+	r.thread = sync.current_thread_id()
+	sync.sema_post(&r.worked)
+}
+
+@(private = "file") done :: proc(d: rawptr, word: u64) { (^Task_Run)(d).done += 1 }
+@(private = "file") lost :: proc(d: rawptr) { sync.atomic_add(&(^Task_Run)(d).lost, 1) }
+
+// The work runs off the interface's thread; done runs on it, at the drain of the posts, once.
+@(test)
+a_task_works_elsewhere_and_comes_back :: proc(t: ^testing.T) {
+	r := memory.allocator_new(context.allocator, Task_Run)
+	defer memory.allocator_free_ptr(context.allocator, r)
+	font.init(&r.fonts)
+	defer font.destroy(&r.fonts)
+	ui.init(&r.s, &r.fonts, &r.theme)
+	defer ui.destroy(&r.s)
+	ui.task(&r.s, work, done, r, lost)
+	sync.sema_post(&r.gate)
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := os.tick_now(); for _s.count <= 0 { _el := os.tick_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := os.tick_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := os.tick_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&r.worked, TASK_WAIT), "the work ran")
+	testing.expect(t, r.thread != sync.current_thread_id(), "on another thread")
+	began := os.tick_now()
+	for r.done == 0 && os.tick_since(began) < TASK_WAIT {
+		ui.drain_posts(&r.s)
+		threads.sleep_milliseconds(i64(time.Millisecond) / 1_000_000)
+	}
+	testing.expect_value(t, r.done, 1)
+	testing.expect_value(t, sync.atomic_load(&r.lost), 0)
+}
+
+// The State is destroyed while the work runs: done never runs (no State freed is touched), lost gets the data.
+@(test)
+a_task_that_ends_after_its_state_is_lost :: proc(t: ^testing.T) {
+	r := memory.allocator_new(context.allocator, Task_Run)
+	defer memory.allocator_free_ptr(context.allocator, r)
+	font.init(&r.fonts)
+	defer font.destroy(&r.fonts)
+	ui.init(&r.s, &r.fonts, &r.theme)
+	ui.task(&r.s, work, done, r, lost)
+	ui.destroy(&r.s)
+	sync.sema_post(&r.gate)
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := os.tick_now(); for _s.count <= 0 { _el := os.tick_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := os.tick_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := os.tick_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&r.worked, TASK_WAIT), "the work ran")
+	began := os.tick_now()
+	for sync.atomic_load(&r.lost) == 0 && os.tick_since(began) < TASK_WAIT { threads.sleep_milliseconds(i64(time.Millisecond) / 1_000_000) }
+	testing.expect_value(t, sync.atomic_load(&r.lost), 1)
+	testing.expect_value(t, r.done, 0)
+}
+
+// The answer is queued, and the State is destroyed before a build runs it: done never runs, lost gets the data (it
+// leaked: the queue dropped the answer with nothing to free it).
+@(test)
+a_task_whose_answer_waits_when_its_state_goes_is_lost :: proc(t: ^testing.T) {
+	r := memory.allocator_new(context.allocator, Task_Run)
+	defer memory.allocator_free_ptr(context.allocator, r)
+	font.init(&r.fonts)
+	defer font.destroy(&r.fonts)
+	ui.init(&r.s, &r.fonts, &r.theme)
+	ui.task(&r.s, work, done, r, lost)
+	sync.sema_post(&r.gate)
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := os.tick_now(); for _s.count <= 0 { _el := os.tick_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := os.tick_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := os.tick_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&r.worked, TASK_WAIT), "the work ran")
+	began := os.tick_now()
+	for !ui.posts_pending(&r.s) && os.tick_since(began) < TASK_WAIT { threads.sleep_milliseconds(i64(time.Millisecond) / 1_000_000) }
+	testing.expect(t, ui.posts_pending(&r.s), "the answer is queued")
+	ui.destroy(&r.s)
+	testing.expect_value(t, sync.atomic_load(&r.lost), 1)
+	testing.expect_value(t, r.done, 0)
+}
+
+// Two apps in turn in one process (a program's tests, a second window after the first closed): the first ends as a
+// program ends, its chores stopped; the second's task still answers. The chores once stopped for good, every later
+// ui.task, ui.open and file dialog of the process never answered.
+@(test)
+a_task_after_an_app_that_stopped_the_chores_answers :: proc(t: ^testing.T) {
+	for app in 0 ..< 2 {
+		r := memory.allocator_new(context.allocator, Task_Run)
+		font.init(&r.fonts)
+		ui.init(&r.s, &r.fonts, &r.theme)
+		ui.task(&r.s, work, done, r, lost)
+		sync.sema_post(&r.gate)
+		testing.expectf(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := os.tick_now(); for _s.count <= 0 { _el := os.tick_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := os.tick_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := os.tick_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&r.worked, TASK_WAIT), "app %d: the work ran", fmt.value(app))
+		began := os.tick_now()
+		for r.done == 0 && os.tick_since(began) < TASK_WAIT {
+			ui.drain_posts(&r.s)
+			threads.sleep_milliseconds(i64(time.Millisecond) / 1_000_000)
+		}
+		testing.expectf(t, r.done == 1, "app %d: its task answered", fmt.value(app))
+		testing.expect_value(t, sync.atomic_load(&r.lost), 0)
+		// (as a program's end: the chores stopped, then the State destroyed)
+		testing.expect(t, ui.chores_stop())
+		ui.destroy(&r.s)
+		font.destroy(&r.fonts)
+		memory.allocator_free_ptr(context.allocator, r)
+	}
+}
+
+// A chore still running when the program stops the chores asks for one more (a plugin's channel, a chain of reads): it
+// is refused, as a task after the end; the stop does not start a pool whose work then runs after the program ended.
+// Once the stop is over, the next use starts a pool again.
+@(test)
+a_chore_that_asks_for_more_while_the_chores_stop_is_refused :: proc(t: ^testing.T) {
+	Drain :: struct {
+		pool:    ^tasks.Pool,   // the pool the first chore ran on
+		began:   sync.Sema,
+		added:   bool,          // what tasks.add answered the chore
+		asked:   bool,          // the chore saw the stop begin
+		late:    int,           // the second chore ran (atomic)
+	}
+	d := memory.allocator_new(context.allocator, Drain)
+	defer memory.allocator_free_ptr(context.allocator, d)
+	d.pool = ui.chores()
+	first :: proc(data: rawptr) {
+		d := (^Drain)(data)
+		sync.sema_post(&d.began)
+		// (the stop has begun: the pool says so)
+		began := os.tick_now()
+		for !sync.atomic_load(&d.pool.stopping) && os.tick_since(began) < TASK_WAIT { threads.sleep_milliseconds(i64(time.Millisecond) / 1_000_000) }
+		d.asked = sync.atomic_load(&d.pool.stopping)
+		d.added = tasks.add(ui.chores(), proc(data: rawptr) { sync.atomic_add(&(^Drain)(data).late, 1) }, d)
+	}
+	testing.expect(t, tasks.add(d.pool, first, d))
+	testing.expect(t, (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := os.tick_now(); for _s.count <= 0 { _el := os.tick_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := os.tick_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := os.tick_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&d.began, TASK_WAIT), "the first chore runs")
+	testing.expect(t, ui.chores_stop(), "the stop ends within its bound")
+	testing.expect(t, d.asked, "the chore asked during the stop")
+	testing.expect(t, !d.added, "refused during the stop")
+	// (a pool started by that ask runs it at once: give it the time to show)
+	next := ui.chores()
+	testing.expect(t, next != d.pool, "a new pool after the stop")
+	testing.expect(t, tasks.wait_rest(next, TASK_WAIT))
+	testing.expect_value(t, sync.atomic_load(&d.late), 0)
+	testing.expect(t, ui.chores_stop())
+}
+
+// A thread of the program's own holds a link: its post runs at a drain while the State lives; once the State is
+// destroyed, a post through the link is lost (lost runs at once), and the link is still released without a crash.
+@(test)
+a_link_posts_while_its_state_lives_and_is_lost_after :: proc(t: ^testing.T) {
+	r := memory.allocator_new(context.allocator, Task_Run)
+	defer memory.allocator_free_ptr(context.allocator, r)
+	font.init(&r.fonts)
+	defer font.destroy(&r.fonts)
+	ui.init(&r.s, &r.fonts, &r.theme)
+	link := ui.task_link(&r.s)
+	ui.task_link_post(link, done, r, lost)
+	ui.drain_posts(&r.s)
+	testing.expect_value(t, r.done, 1)
+	ui.destroy(&r.s)
+	ui.task_link_post(link, done, r, lost)
+	testing.expect_value(t, sync.atomic_load(&r.lost), 1)
+	testing.expect_value(t, r.done, 1)
+	ui.task_link_release(link)
+}

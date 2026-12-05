@@ -10,7 +10,7 @@ draw.text(dc, icons, size, pos, color, lucide.SEARCH)
 ```
 
 The `prefs_page` icons of the pages (`Page_Info.icon`), the buttons of a toolbar, a menu's icons: any text drawn in that
-face. One set for every program of the toolkit. Every icon of the font has its constant: `src/lucide/lucide.odin` is
+face. One set for every program of the toolkit. Every icon of the font has its constant: `src/lucide/lucide.fm` is
 generated from `lucide.ttf` by `odin run tools/tk -- gen_lucide`, a constant per glyph, UPPER_SNAKE of the glyph's name
 in the font (`arrow-up-down` is `ARROW_UP_DOWN`; a name that starts with a digit takes an `N`). Do not edit it: a newer
 font, then the command again. The names are the font's own, which are older than lucide.dev's for a few icons
@@ -37,7 +37,7 @@ do not change, and one whose icon the font does not hold draws nothing.
 `toolbox.lucide_subset(project)` writes that font at `build/lucide_subset.ttf` in the project (`LUCIDE_SUBSET_FILE`)
 and returns its absolute path. It holds the icons named in the Odin sources of the program (`Project.src`) and of the
 toolkit's `src` (the widgets' own): every `<alias>.NAME` of a file that imports the lucide package as `<alias>`
-(`tk_lucide` without an alias), the names mapped to their characters through `src/lucide/lucide.odin`
+(`tk_lucide` without an alias), the names mapped to their characters through `src/lucide/lucide.fm`
 (`toolbox.lucide_names_used(dirs)`, `toolbox.lucide_codes(source, names)`). An icon reached any other way (its
 character written out, `""`) is not seen: name it by its constant. `toolbox.font_subset(data, codes)` makes the
 font: the glyphs of the characters, `.notdef` and the parts of a composite glyph, the outlines and advances unchanged,

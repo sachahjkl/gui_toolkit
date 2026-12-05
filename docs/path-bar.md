@@ -1,9 +1,9 @@
-# The path bar (`src/ui/path_bar.odin`)
+# The path bar (`src/ui/path_bar.fm`)
 
 A folder's path in one bar: at rest a breadcrumb whose parts a click walks; clicked on its empty part, an address field
 with a dropdown of what can come next, searched by fuzzy matching. The file browser has one; any screen that shows a
 place in a tree of folders can use it (a server's folders, a project's tree). It knows nothing of files: a path is a
-text with a separator, read by the helpers of `file_source.odin` (`file_path_root`, `file_path_parts`, ...).
+text with a separator, read by the helpers of `file_source.fm` (`file_path_root`, `file_path_parts`, ...).
 
 ```
  ┌──────────────────────────────────────────────────────┐

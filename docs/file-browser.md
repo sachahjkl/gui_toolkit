@@ -1,4 +1,4 @@
-# The file picker (`src/ui/file_picker*.odin`, `src/ui/file_dialog.odin`, `src/ui/file_source.odin`, `src/ui/file_local.odin`)
+# The file picker (`src/ui/file_picker*.fm`, `src/ui/file_dialog.fm`, `src/ui/file_source.fm`, `src/ui/file_local.fm`)
 
 One file picker for every program, drawn by the toolkit with its own widgets: open one or more files, choose a folder,
 save under a name. It reads its folders through a *source*: the computer's own files (the toolkit's local source), or
@@ -97,7 +97,7 @@ if ev.selection_changed { show_details(app, ui.file_picker_selected(&app.picker)
   and a drag select a rectangle; Escape gives the selection there was back. The view is remembered with the dialog's
   `remember_id`, in its memory file too (the last field of its line: the step's name, `table_zoom_key`).
 - **Places**, at the left: what the source gives (local: Home, Desktop, Documents, Downloads, Pictures, Music, Videos
-  that exist, then the drives on Windows, `/` elsewhere: read once per State on the chores, `file_local.odin`), then the
+  that exist, then the drives on Windows, `/` elsewhere: read once per State on the chores, `file_local.fm`), then the
   program's own places (`File_Dialog.places`: for ocn, the folders of the latest sessions), then the recent folders of
   this `remember_id`. The deepest place that holds the folder shown is marked.
 - **The list**: a sortable table (`ui.Table`): Name, Size, Modified, Kind; folders first in every order
@@ -286,7 +286,7 @@ most; a newer find, another folder, the toggle off or the dialog closing stops i
 told on `timefmt.local_offset_minutes()`, the toolkit's one reading of the local time's offset. A program's own source answers from where its data comes (ocn: its requests to the server, whose answers already
 come on the interface's thread).
 
-`examples/showcase/files.odin` is a whole source in memory, one table of folders and files that answers each call at
+`examples/showcase/files.fm` is a whole source in memory, one table of folders and files that answers each call at
 once: a start for a program's own source.
 
 ### Thumbnails
@@ -325,7 +325,7 @@ the size it knows). `file_thumbnail_decodes(name)` says whether the toolkit deco
 neither reads nor writes the system's cache and never runs its thumbnailer (a test, a program headless). It reads the
 disk and may wait for a thumbnailer: call it off the interface's thread.
 
-The picker keeps them in a `Thumb_Cache` (`src/ui/thumbnails.odin`), which any view of items can use:
+The picker keeps them in a `Thumb_Cache` (`src/ui/thumbnails.fm`), which any view of items can use:
 
 | Procedure | |
 |---|---|

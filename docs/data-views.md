@@ -3,7 +3,7 @@
 What a monitor or a list of records shows: values over time and their graphs, a bar of how full something is, a
 sortable table, and a filter that takes what the user types anywhere in the window. All are in the `ui` package.
 
-## Values over time (`src/ui/line_graph.odin`)
+## Values over time (`src/ui/line_graph.fm`)
 
 `Value_History(N)` keeps the last `N` values pushed, oldest first. It allocates nothing.
 
@@ -53,9 +53,9 @@ ui.next({width = ui.fill(), height = ui.px(max(3, em * 0.25))})
 ui.meter_bar("###memory", used_share, 0.9)
 ```
 
-Tests: `tests/status/line_graph_test.odin`.
+Tests: `tests/status/line_graph_test.fm`.
 
-## Sortable tables (`src/ui/table.odin`)
+## Sortable tables (`src/ui/table.fm`)
 
 A table has two layers. A program that builds its own rows (groups, tinted cells) uses the first; a table of texts uses
 both.
@@ -95,7 +95,7 @@ direction. A program saves it and reads it back.
 | `label_tip(text)` | a label outside a table that does the same: its whole text in a tooltip when it is cut (widgets.md) |
 | `text_shown(text)` | a text with a zero-width space between two `#`: a `##` would end the shown part of an id |
 
-### More than one row (`src/ui/item_selection.odin`, `src/ui/list.odin`)
+### More than one row (`src/ui/item_selection.fm`, `src/ui/list.fm`)
 
 Every list (`list`, `vlist`, the rows a program builds with `list_row`, a `Table`'s rows) keeps its selection in an
 `Item_Selection` (`List_State.selection`, its fields promoted): `sel`, the active row (the cursor), and with `multi` the
@@ -144,7 +144,7 @@ A program that builds its own grid or list (a grid of thumbnails, where Up goes 
 | `item_selection_rekey(sel, old_id, new_id)` | a row's identity changed (a row unfolded whose id carries its height): its selection, base place and anchor follow |
 | `item_rows_id`, `item_rows_selectable`, `item_rows_next`, `item_rows_find` | the rows: an identity, whether a row can be selected, the next one that can, the row of an identity |
 
-### A long list's cost (`src/ui/vlist.odin`)
+### A long list's cost (`src/ui/vlist.fm`)
 
 A `vlist` builds the rows in view only. The rows' heights are in a Fenwick tree, so a build does no pass over the rows
 unless the ids change. With n rows:
@@ -243,7 +243,7 @@ A name edited in place (a rename): while `Table.editing`, the row of identity `T
 cell's text (or its card's name, in every view), what `Table.edit(t, row)` builds: a `line_edit` the caller owns, which
 takes the keyboard and reads Enter itself. The caller ends it (`editing = false`); the file browser's Rename does so.
 
-### A table's views (`src/ui/table_views.odin`)
+### A table's views (`src/ui/table_views.fm`)
 
 The same rows show in four views: `Details` (the header and the columns), `List` (the first column alone), `Columns`
 (the names column by column, scrolled sideways) and `Grid` (cards: a picture, the name, a weak line). `Table.zoom` is one
@@ -307,7 +307,7 @@ once: `changed(user, row, now_selected)` is called for each row the band puts in
 does, at the press (the selection there was cleared, without Ctrl), during the drag, on a deferred click, and at Escape.
 A table's band is `Table.band`.
 
-## Type to filter (`src/ui/type_to_field.odin`)
+## Type to filter (`src/ui/type_to_field.fm`)
 
 `type_to_field(field)` gives the keyboard to one field (a filter, a search box) when a printable character was typed in
 this build and no text field has the keyboard. The field takes the character in the same build. Called before the
@@ -372,7 +372,7 @@ ui.match_runs(text, ranges, style, &runs)    // the same as runs, for a rich_par
 
 ## Sections, tiles, stacked bars, title strips
 
-Pieces of a dense dashboard (`sections.odin`). `hue(.Cyan)` is a hue of the theme shown (`Hue`: accent, blue, purple,
+Pieces of a dense dashboard (`sections.fm`). `hue(.Cyan)` is a hue of the theme shown (`Hue`: accent, blue, purple,
 green, yellow, red, cyan, rose), for what a program colours by meaning.
 
 ```odin
@@ -391,7 +391,7 @@ if ui.title_strip("###boot", "Boot") { open = false }
 
 In the machined and edged finishes a tile, a part and the strip are lit along their top and shaded along their bottom.
 
-## A stack of cards (`src/ui/card_stack.odin`)
+## A stack of cards (`src/ui/card_stack.fm`)
 
 A queue the person goes through one item at a time, each read whole (what they missed, what waits for a review):
 `if ui.card_stack("###cards", &st, count, opts) { build the card st.at }`. The card has the room left, and scrolls; under
@@ -401,7 +401,7 @@ the card keeps them). After the stack, `st.act` says what was asked: `.Previous`
 `.Settle` is the program's act on the card at `st.at` (an entry that stays in the list: the program moves `st.at` on). A
 card shown anew is shown from its top. With no card (`count` 0) nothing is built in it, and its buttons are off.
 
-## An empty view (`src/ui/empty_state.odin`)
+## An empty view (`src/ui/empty_state.fm`)
 
 `ui.empty_state(id, {icon, title, note, actions})` is what a view shows when it has nothing to show: an empty folder, a
 filter that hides every row, a search with no result. It fills its parent and puts in its middle an icon in the weak colour,

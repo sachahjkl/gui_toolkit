@@ -226,7 +226,7 @@ the blend with what is already drawn. `push_layer(dc, bounds, alpha)` is `push_e
   further. Results are stored as `render.set_filter_precision` says: `.Half` (fp16, the default) or `.Unorm8`
   (sRGB-encoded 8 bits, as browsers keep them: half the memory and bandwidth).
 
-**Kept results** (`src/draw/layer_cache.odin`). Give a layer `cache_id` (its identity), `cache_key` (a signature of what
+**Kept results** (`src/draw/layer_cache.fm`). Give a layer `cache_id` (its identity), `cache_key` (a signature of what
 you draw in it) and `cache_anchor` (the screen point its content moves with): once the same key came two frames in a
 row, the filtered result is kept, and while the key, the filters run by passes, the transform's linear part, the
 anchor's fraction and the bounds relative to the anchor stay the same, `push_effects` returns false (skip the
@@ -247,7 +247,7 @@ box that scrolls, at each build, from the last layout: a fade at the edge that h
 wide Markdown table). Its fourth argument, `hold` (same order), is a band at each edge, before the fade, where the content
 does not show at all: a strip's arrow button lies over it (`Box.edge_hold`, [strip.md](strip.md)).
 
-**GPU profile** (`src/render/gpu_profile.odin`): `render.set_gpu_profile(r, true)` puts a timestamp after each step of
+**GPU profile** (`src/render/gpu_profile.fm`): `render.set_gpu_profile(r, true)` puts a timestamp after each step of
 `frame_submit` (a run of draw calls into one target, a clear, a copy, a filter pass); `render.gpu_profile(r)` gives,
 a few frames later, the time, count, pixels written and estimated traffic of each kind of step
 (`Gpu_Step`), the render targets bound and the slowest steps. `detail = true` times every draw call (batch, instance
@@ -627,7 +627,7 @@ nothing: a drag image keeps the frames of the drag partial.
 
 When only a small part of the window changed since the last frame (a caret, a hovered control, a progress bar, a video,
 a local animation), the renderer can repaint only the changed rectangles instead of the whole window. The
-application marks the changed boxes each frame; `draw` forwards them to the renderer (`src/render/damage.odin`):
+application marks the changed boxes each frame; `draw` forwards them to the renderer (`src/render/damage.fm`):
 
 ```odin
 draw.set_partial_redraw(dc, true)        // turn it on (off: the whole window every frame, the default)
@@ -652,7 +652,7 @@ or the region will clip the fringe. Correctness is checked by `draw.set_damage_v
 
 ### Automatic damage
 
-A program that does not want to track its changes lets `draw` find them (`src/draw/damage_auto.odin`). It labels what it
+A program that does not want to track its changes lets `draw` find them (`src/draw/damage_auto.fm`). It labels what it
 draws with spans, and keeps one `draw.Damage_Memory` per window:
 
 ```odin

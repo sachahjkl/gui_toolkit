@@ -1,0 +1,397 @@
+#module tk_plugins
+
+// A plugin's plugin.json: what the folder's chore reads, before any JavaScript runs (plugins.md, decision 5).
+
+#import "formula:json"
+fmt :: #import "formula:format"
+#import "formula:math"
+#import "formula:strings"
+#import "../ascii"
+config :: #import "../config"
+tk_json :: #import "../json"
+lucide :: #import "../lucide"
+plugin_api :: #import "../plugin_api"
+#import "../ui"
+#import "formula:collections"
+#import "formula:memory"
+#import "formula:os"
+
+MANIFEST_FILE :: "plugin.json"
+// The most a manifest may weigh: it is read whole, at each start.
+MANIFEST_MAX_BYTES :: 256 * 1024
+// The longest id of a plugin or of a command.
+ID_MAX_BYTES :: 64
+
+// A command a manifest declares: its id in the plugin, and what the palette shows.
+Command_Decl :: struct {
+	id:    string,
+	label: string,
+	group: string,
+	icon:  string,
+	tags:  []string,
+}
+
+// Where a view first opens (the manifest's "place"): the four presentations of views.md.
+View_Place :: enum u8 {
+	Internal,   // "internal" (the default): a window inside the program's window
+	Dialog,     // "dialog": over the window, modal
+	Panel,      // "panel": docked at the right of the window
+	Window,     // "window": a window of the system
+}
+
+VIEW_PLACE_NAMES :: [View_Place]string{.Internal = "internal", .Dialog = "dialog", .Panel = "panel", .Window = "window"}
+
+// A view a manifest declares.
+View_Decl :: struct {
+	id:    string,
+	title: string,
+	icon:  string,
+	place: View_Place,
+}
+
+// A setting a manifest declares: a preference of the program, plugins.<plugin id>.<id> (config.Def's fields).
+Setting_Decl :: struct {
+	id:          string,
+	title:       string,
+	description: string,
+	kind:        config.Kind,
+	default:     config.Value,   // its `s` owned
+	min, max:    f64,
+	bounded:     bool,
+	choices:     []string,
+}
+
+SETTING_KIND_NAMES :: [config.Kind]string{.Bool = "bool", .Int = "int", .Float = "float", .String = "string"}
+
+// A manifest, read. Its strings are owned (manifest_destroy).
+Manifest :: struct {
+	id:       string,
+	name:     string,
+	version:  string,
+	api:      int,
+	main:     string,
+	program:  string,   // "": any program
+	commands: []Command_Decl,
+	views:    []View_Decl,
+	settings: []Setting_Decl,
+	permissions: []string,   // what it asks, each in its one form (permission_parse)
+	app:      int,           // the level of the program's module "app" it needs (0: none said)
+	palette:  []Palette_Decl,   // its palette sources (palette_sources.odin)
+	menus:    []Menu_Decl,      // its commands in the program's menus (menus.odin)
+	toolbar:  []Toolbar_Decl,   // its commands in the program's tool bar
+	l10n:     []L10n_Text,      // its own words in other languages (l10n.odin)
+}
+
+// A palette source a manifest declares: its id, its label (the palette's "reading…" row, its hint), its prefix.
+Palette_Decl :: struct {
+	id:     string,
+	label:  string,
+	prefix: ui.Palette_Prefix,   // .None: the plain search only
+}
+
+// A command of the plugin's in a menu of the program: the program's place's name ("file", "item").
+Menu_Decl :: struct {
+	command: string,   // the plugin's command id
+	place:   string,   // the manifest's "where": the program's place (Host_Options.menu_places)
+}
+
+// A command of the plugin's in the program's tool bar, its icon (a Lucide name; "": the command's).
+Toolbar_Decl :: struct {
+	command: string,
+	icon:    string,
+}
+
+// One of the manifest's words in a language: the "l10n" object's.
+L10n_Text :: struct {
+	language:    string,   // "fr", "fr-ca" (in lower case)
+	text:        string,   // the manifest's English
+	translation: string,
+}
+
+manifest_destroy :: proc(m: ^Manifest) {
+	memory.allocator_free_string(context.allocator, m.id); memory.allocator_free_string(context.allocator, m.name); memory.allocator_free_string(context.allocator, m.version); memory.allocator_free_string(context.allocator, m.main); memory.allocator_free_string(context.allocator, m.program)
+	for c in m.commands {
+		memory.allocator_free_string(context.allocator, c.id); memory.allocator_free_string(context.allocator, c.label); memory.allocator_free_string(context.allocator, c.group); memory.allocator_free_string(context.allocator, c.icon)
+		for t in c.tags { memory.allocator_free_string(context.allocator, t) }
+		memory.allocator_free_slice(context.allocator, c.tags)
+	}
+	memory.allocator_free_slice(context.allocator, m.commands)
+	for v in m.views { memory.allocator_free_string(context.allocator, v.id); memory.allocator_free_string(context.allocator, v.title); memory.allocator_free_string(context.allocator, v.icon) }
+	memory.allocator_free_slice(context.allocator, m.views)
+	for s in m.settings {
+		memory.allocator_free_string(context.allocator, s.id); memory.allocator_free_string(context.allocator, s.title); memory.allocator_free_string(context.allocator, s.description); memory.allocator_free_string(context.allocator, s.default.s)
+		for c in s.choices { memory.allocator_free_string(context.allocator, c) }
+		memory.allocator_free_slice(context.allocator, s.choices)
+	}
+	memory.allocator_free_slice(context.allocator, m.settings)
+	for p in m.permissions { memory.allocator_free_string(context.allocator, p) }
+	memory.allocator_free_slice(context.allocator, m.permissions)
+	for d in m.palette { memory.allocator_free_string(context.allocator, d.id); memory.allocator_free_string(context.allocator, d.label) }
+	memory.allocator_free_slice(context.allocator, m.palette)
+	for d in m.menus { memory.allocator_free_string(context.allocator, d.command); memory.allocator_free_string(context.allocator, d.place) }
+	memory.allocator_free_slice(context.allocator, m.menus)
+	for d in m.toolbar { memory.allocator_free_string(context.allocator, d.command); memory.allocator_free_string(context.allocator, d.icon) }
+	memory.allocator_free_slice(context.allocator, m.toolbar)
+	for t in m.l10n { memory.allocator_free_string(context.allocator, t.language); memory.allocator_free_string(context.allocator, t.text); memory.allocator_free_string(context.allocator, t.translation) }
+	memory.allocator_free_slice(context.allocator, m.l10n)
+	m^ = {}
+}
+
+// The manifest's view `id` (nil: none).
+manifest_view :: proc(m: ^Manifest, id: string) -> ^View_Decl {
+	for &v in m.views { if v.id == id { return &v } }
+	return nil
+}
+
+// Whether `s` is an id: lower case ASCII letters, digits, '_' and '-' (a command's alphabet, ui.Command.id), and '.'
+// when `dots` (a command's id may have them; a plugin's may not: `plugin.<id>.<command>` is split at its dots).
+id_valid :: proc(s: string, dots: bool) -> bool {
+	if s == "" || len(s) > ID_MAX_BYTES { return false }
+	for c in transmute([]u8)s {
+		switch c {
+		case 'a' ..= 'z', '0' ..= '9', '_', '-':
+		case '.': if !dots { return false }
+		case: return false
+		}
+	}
+	return true
+}
+
+// Reads a manifest's text. `refused`: why the plugin cannot load ("": none), in words for the Plugins page. A plugin
+// refused keeps what was read of it (its id and name, when they are good), for the page to name it. `program`: the
+// program's id (Host_Options.program_id); a manifest that names another program is refused. `app`: the program's own
+// module (Host_Options.app; nil: none): a manifest that needs a level of it the program does not give, or asks for a
+// permission word it does not declare, is refused.
+manifest_parse :: proc(text: string, program: string, app: ^App_Module = nil, allocator: Allocator = context.allocator) -> (m: Manifest, refused: string) {
+	_ctx_0 := context; _ctx_0.allocator = allocator; context = _ctx_0
+	v, err := json.parse_value(context.temp_allocator, transmute([]u8)(text))
+	if err.kind != .None { return {}, fmt.printf_alloc(context.allocator, "plugin.json is not JSON (%v)", fmt.value(int(err.kind))) }
+	if _, is_ := v.(json.Object); !is_ { return {}, strings.clone_or_empty(context.allocator, "plugin.json is not an object") }
+
+	m.id = strings.clone_or_empty(context.allocator, tk_json.text(v, "id"))
+	m.name = strings.clone_or_empty(context.allocator, tk_json.text(v, "name", default = m.id))
+	m.version = strings.clone_or_empty(context.allocator, tk_json.text(v, "version"))
+	m.main = strings.clone_or_empty(context.allocator, tk_json.text(v, "main", default = "main.js"))
+	m.program = strings.clone_or_empty(context.allocator, tk_json.text(v, "program"))
+	if !id_valid(m.id, false) {
+		return m, fmt.printf_alloc(context.allocator, "its id \"%s\" is not an id (lower case letters, digits, '_' and '-')", fmt.value(m.id))
+	}
+	api := tk_json.number(v, "api", default = -1)
+	if api != math.floor(api) || api < 1 {
+		return m, strings.clone_or_empty(context.allocator, "it does not say the level of the API it was written for (\"api\")")
+	}
+	m.api = int(api)
+	if m.api > plugin_api.PLUGIN_API_LEVEL {
+		return m, fmt.printf_alloc(context.allocator, "it needs level %d of the API; this program has level %d", fmt.value(m.api), fmt.value(plugin_api.PLUGIN_API_LEVEL))
+	}
+	if m.api < plugin_api.PLUGIN_API_OLDEST {
+		return m, fmt.printf_alloc(context.allocator, "it was written for level %d of the API; this program gives levels %d to %d", fmt.value(m.api), fmt.value(plugin_api.PLUGIN_API_OLDEST), fmt.value(plugin_api.PLUGIN_API_LEVEL))
+	}
+	if m.program != "" && m.program != program {
+		return m, fmt.printf_alloc(context.allocator, "it is a plugin of %s", fmt.value(m.program))
+	}
+	if !main_valid(m.main) {
+		return m, fmt.printf_alloc(context.allocator, "its main file \"%s\" is not a file of its folder", fmt.value(m.main))
+	}
+	cmds := tk_json.array(v, "commands")
+	list := collections.array_alloc_make(context.allocator, Command_Decl, cmds.count)
+	for c in json.array_slice(&cmds) {
+		id := tk_json.text(c, "id")
+		d := Command_Decl{
+			id = strings.clone_or_empty(context.allocator, id),
+			label = strings.clone_or_empty(context.allocator, tk_json.text(c, "label", default = id)),
+			group = strings.clone_or_empty(context.allocator, tk_json.text(c, "group", default = m.name)),
+			icon = strings.clone_or_empty(context.allocator, tk_json.text(c, "icon")),
+		}
+		tags := tk_json.array(c, "tags")
+		d.tags = memory.allocator_make_slice(context.allocator, string, tags.count)
+		for t, k in json.array_slice(&tags) { d.tags[k] = strings.clone_or_empty(context.allocator, tk_json.text(t)) }
+		collections.array_alloc_append(&list, d)
+		if !id_valid(d.id, true) {
+			m.commands = collections.array_alloc_slice(&list)
+			return m, fmt.printf_alloc(context.allocator, "its command id \"%s\" is not an id", fmt.value(d.id))
+		}
+		for o in collections.array_alloc_slice(&list)[:list.count - 1] {
+			if o.id == d.id {
+				m.commands = collections.array_alloc_slice(&list)
+				return m, fmt.printf_alloc(context.allocator, "it declares the command \"%s\" twice", fmt.value(d.id))
+			}
+		}
+	}
+	m.commands = collections.array_alloc_slice(&list)
+	decls := tk_json.array(v, "views")
+	views := collections.array_alloc_make(context.allocator, View_Decl, decls.count)
+	for d in json.array_slice(&decls) {
+		id := tk_json.text(d, "id")
+		place_name := tk_json.text(d, "place", default = "internal")
+		vd := View_Decl{id = strings.clone_or_empty(context.allocator, id), title = strings.clone_or_empty(context.allocator, tk_json.text(d, "title", default = m.name)), icon = strings.clone_or_empty(context.allocator, tk_json.text(d, "icon"))}
+		known := false
+		place_names := VIEW_PLACE_NAMES
+		for name, place in place_names {
+			if name == place_name { vd.place = place; known = true }
+		}
+		collections.array_alloc_append(&views, vd)
+		m.views = collections.array_alloc_slice(&views)   // (each time: what was read is the manifest's, refused or not, and manifest_destroy frees it)
+		if !id_valid(id, false) { return m, fmt.printf_alloc(context.allocator, "its view id \"%s\" is not an id", fmt.value(id)) }
+		if !known { return m, fmt.printf_alloc(context.allocator, "its view \"%s\" opens in \"%s\", not in internal, dialog, panel or window", fmt.value(id), fmt.value(place_name)) }
+		for o in collections.array_alloc_slice(&views)[:views.count - 1] {
+			if o.id == id { return m, fmt.printf_alloc(context.allocator, "it declares the view \"%s\" twice", fmt.value(id)) }
+		}
+	}
+	if why := settings_parse(&m, v); why != "" { return m, why }
+	words := tk_json.array(v, "permissions")
+	perms := collections.array_alloc_make(context.allocator, string, words.count)
+	for w in json.array_slice(&words) {
+		word := tk_json.text(w)
+		_, normal, ok := permission_parse(word, context.allocator)
+		if !ok {
+			m.permissions = collections.array_alloc_slice(&perms)
+			return m, fmt.printf_alloc(context.allocator, "it asks for \"%s\", which is no permission", fmt.value(word))
+		}
+		known := false
+		for p in collections.array_alloc_slice(&perms) { known ||= p == normal }
+		if known { memory.allocator_free_string(context.allocator, normal); continue }
+		if strings.has_prefix(normal, "app:") && plugin_api.app_permission_words(app, normal) == "" {
+			memory.allocator_free_string(context.allocator, normal)
+			m.permissions = collections.array_alloc_slice(&perms)
+			if app == nil { return m, fmt.printf_alloc(context.allocator, "it asks for \"%s\", but this program gives no module \"app\"", fmt.value(word)) }
+			return m, fmt.printf_alloc(context.allocator, "it asks for \"%s\", which %s's module \"app\" does not have", fmt.value(word), fmt.value(app.name))
+		}
+		collections.array_alloc_append(&perms, normal)
+	}
+	m.permissions = collections.array_alloc_slice(&perms)
+	// (the level of the program's module it needs: the program's own, beside the API's)
+	need := tk_json.number(v, "app", default = 0)
+	if need != math.floor(need) || need < 0 { return m, strings.clone_or_empty(context.allocator, "its \"app\" is not the level of the program's module it needs") }
+	m.app = int(need)
+	if m.app > 0 {
+		if app == nil { return m, fmt.printf_alloc(context.allocator, "it needs level %d of a program's module \"app\"; this program gives none", fmt.value(m.app)) }
+		if m.app > app.level { return m, fmt.printf_alloc(context.allocator, "it needs level %d of %s's module \"app\"; this program gives level %d", fmt.value(m.app), fmt.value(app.name), fmt.value(app.level)) }
+	}
+	if why := contributions_parse(&m, v); why != "" { return m, why }
+	return m, ""
+}
+
+// The manifest's palette sources, menus, tool bar and languages (slice 7). Each part is the manifest's as soon as it
+// is read, refused or not: manifest_destroy frees it.
+@(private)
+contributions_parse :: proc(m: ^Manifest, v: json.Value) -> string {
+	has_command :: proc(m: ^Manifest, id: string) -> bool {
+		for c in m.commands { if c.id == id { return true } }
+		return false
+	}
+	sources := collections.array_alloc_make(context.allocator, Palette_Decl, 0)
+	defer m.palette = collections.array_alloc_slice(&sources)
+	_ra_0 := tk_json.array(v, "palette"); for d in json.array_slice(&_ra_0) {
+		id := tk_json.text(d, "id")
+		mark := tk_json.text(d, "prefix")
+		// (the palette's own table: a prefix means the same in every program; commands, settings and secrets are the
+		// program's alone)
+		prefix: ui.Palette_Prefix
+		switch mark {
+		case "":  prefix = .None
+		case "@": prefix = .Go_To
+		case "#": prefix = .Choose
+		case "/": prefix = .Paths
+		case ">", ":", "$":
+			return fmt.printf_alloc(context.allocator, "its palette source \"%s\" takes the prefix \"%s\", which is the program's own (one of @, # or /, or none)", fmt.value(id), fmt.value(mark))
+		case:
+			return fmt.printf_alloc(context.allocator, "its palette source \"%s\" has the prefix \"%s\", which is no prefix of the palette (one of @, # or /, or none)", fmt.value(id), fmt.value(mark))
+		}
+		collections.array_alloc_append(&sources, Palette_Decl{id = strings.clone_or_empty(context.allocator, id), label = strings.clone_or_empty(context.allocator, tk_json.text(d, "label", default = m.name)), prefix = prefix})
+		if !id_valid(id, false) { return fmt.printf_alloc(context.allocator, "its palette source id \"%s\" is not an id", fmt.value(id)) }
+		for o in collections.array_alloc_slice(&sources)[:sources.count - 1] { if o.id == id { return fmt.printf_alloc(context.allocator, "it declares the palette source \"%s\" twice", fmt.value(id)) } }
+	}
+	menus := collections.array_alloc_make(context.allocator, Menu_Decl, 0)
+	defer m.menus = collections.array_alloc_slice(&menus)
+	_ra_1 := tk_json.array(v, "menus"); for d in json.array_slice(&_ra_1) {
+		// (the manifest's key is "where"; Odin keeps the word for itself)
+		command, place := tk_json.text(d, "command"), tk_json.text(d, "where")
+		collections.array_alloc_append(&menus, Menu_Decl{command = strings.clone_or_empty(context.allocator, command), place = strings.clone_or_empty(context.allocator, place)})
+		if !has_command(m, command) { return fmt.printf_alloc(context.allocator, "its menu entry names \"%s\", which is none of its commands", fmt.value(command)) }
+		if place == "" { return fmt.printf_alloc(context.allocator, "its menu entry of \"%s\" says no \"where\"", fmt.value(command)) }
+	}
+	tools := collections.array_alloc_make(context.allocator, Toolbar_Decl, 0)
+	defer m.toolbar = collections.array_alloc_slice(&tools)
+	_ra_2 := tk_json.array(v, "toolbar"); for d in json.array_slice(&_ra_2) {
+		command, icon := tk_json.text(d, "command"), tk_json.text(d, "icon")
+		collections.array_alloc_append(&tools, Toolbar_Decl{command = strings.clone_or_empty(context.allocator, command), icon = strings.clone_or_empty(context.allocator, icon)})
+		if !has_command(m, command) { return fmt.printf_alloc(context.allocator, "its tool bar entry names \"%s\", which is none of its commands", fmt.value(command)) }
+		// (a tool shows its icon alone: one the font does not have would be an empty button)
+		if icon != "" {
+			if _, known := lucide.glyph_of(icon); !known { return fmt.printf_alloc(context.allocator, "its tool bar entry of \"%s\" has the icon \"%s\", which is no Lucide icon", fmt.value(command), fmt.value(icon)) }
+		}
+	}
+	texts := collections.array_alloc_make(context.allocator, L10n_Text, 0)
+	defer m.l10n = collections.array_alloc_slice(&texts)
+	for _me0 in tk_json.object(v, "l10n").entries { if _me0.state != .Occupied do continue; language := _me0.key; words := _me0.value;
+		table, is_object := words.(json.Object)
+		if !is_object { return fmt.printf_alloc(context.allocator, "its l10n's \"%s\" is not an object of texts", fmt.value(language)) }
+		for _me1 in table.entries { if _me1.state != .Occupied do continue; text := _me1.key; translation := _me1.value;
+			t, is_text := translation.(json.String)
+			if !is_text { return fmt.printf_alloc(context.allocator, "its l10n's \"%s\" translates \"%s\" with something that is not a text", fmt.value(language), fmt.value(text)) }
+			collections.array_alloc_append(&texts, L10n_Text{language = ascii.lower(language, context.allocator), text = strings.clone_or_empty(context.allocator, text), translation = strings.clone_or_empty(context.allocator, string(t))})
+		}
+	}
+	return ""
+}
+
+// The manifest's "settings". `why`: the first that is not a setting.
+@(private)
+settings_parse :: proc(m: ^Manifest, v: json.Value) -> (why: string) {
+	decls := tk_json.array(v, "settings")
+	list := collections.array_alloc_make(context.allocator, Setting_Decl, decls.count)
+	defer m.settings = collections.array_alloc_slice(&list)
+	kind_names := SETTING_KIND_NAMES
+	for d in json.array_slice(&decls) {
+		id := tk_json.text(d, "id")
+		s := Setting_Decl{
+			id = strings.clone_or_empty(context.allocator, id), title = strings.clone_or_empty(context.allocator, tk_json.text(d, "title")),
+			description = strings.clone_or_empty(context.allocator, tk_json.text(d, "description")),
+		}
+		kind_name := tk_json.text(d, "kind")
+		known := false
+		for name, k in kind_names { if name == kind_name { s.kind = k; known = true } }
+		switch s.kind {
+		case .Bool:   s.default.b = tk_json.boolean(d, "default")
+		case .Int:    s.default.i = tk_json.integer(d, "default")
+		case .Float:  s.default.f = tk_json.number(d, "default")
+		case .String: s.default.s = strings.clone_or_empty(context.allocator, tk_json.text(d, "default"))
+		}
+		if tk_json.has(d, "min") && tk_json.has(d, "max") {
+			s.bounded, s.min, s.max = true, tk_json.number(d, "min"), tk_json.number(d, "max")
+		}
+		choices := tk_json.array(d, "choices")
+		s.choices = memory.allocator_make_slice(context.allocator, string, choices.count)
+		for c, k in json.array_slice(&choices) { s.choices[k] = strings.clone_or_empty(context.allocator, tk_json.text(c)) }
+		collections.array_alloc_append(&list, s)
+		if !id_valid(id, false) { return fmt.printf_alloc(context.allocator, "its setting id \"%s\" is not an id", fmt.value(id)) }
+		if !known { return fmt.printf_alloc(context.allocator, "its setting \"%s\" is of kind \"%s\", not bool, int, float or string", fmt.value(id), fmt.value(kind_name)) }
+		if s.bounded && s.min > s.max { return fmt.printf_alloc(context.allocator, "its setting \"%s\" has a min above its max", fmt.value(id)) }
+		// (the registry takes a definition as a program's own, checked by its author: a plugin's is checked here)
+		if s.bounded && (s.kind == .Int || s.kind == .Float) {
+			n := s.kind == .Int ? f64(s.default.i) : s.default.f
+			if n < s.min || n > s.max { return fmt.printf_alloc(context.allocator, "its setting \"%s\" has a default out of its bounds", fmt.value(id)) }
+		}
+		if len(s.choices) > 0 {
+			if s.kind != .String { return fmt.printf_alloc(context.allocator, "its setting \"%s\" has choices and is not a string", fmt.value(id)) }
+			found := false
+			for c in s.choices { found ||= c == s.default.s }
+			if !found { return fmt.printf_alloc(context.allocator, "its setting \"%s\" has a default that is not one of its choices", fmt.value(id)) }
+		}
+		for o in collections.array_alloc_slice(&list)[:list.count - 1] {
+			if o.id == id { return fmt.printf_alloc(context.allocator, "it declares the setting \"%s\" twice", fmt.value(id)) }
+		}
+	}
+	return ""
+}
+
+// A main file: a relative path inside the folder, ending in .js or .mjs.
+@(private)
+main_valid :: proc(path: string) -> bool {
+	if path == "" || strings.has_prefix(path, "/") || strings.contains(path, "\\") || strings.contains(path, ":") { return false }
+	for part in strings.split_alloc(context.temp_allocator, path, "/") {
+		if part == ".." || part == "" { return false }
+	}
+	return strings.has_suffix(path, ".js") || strings.has_suffix(path, ".mjs")
+}

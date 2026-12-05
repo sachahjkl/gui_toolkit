@@ -2,7 +2,7 @@
 
 A Cloudflare Worker (TypeScript, no runtime dependency) that turns a paid Paddle transaction into a program's licence: it
 verifies the `Paddle-Signature` of the webhook, reads the customer from the Paddle API, signs the licence (Ed25519, the
-format of the toolkit's `src/licence/licence.odin`), keeps it in KV, mails it with Cloudflare Email Service (the
+format of the toolkit's `src/licence/licence.fm`), keeps it in KV, mails it with Cloudflare Email Service (the
 `send_email` binding) and serves it to the thank-you page.
 
 One codebase, **one deploy per product**: everything that names a program is a setting of its file
@@ -73,7 +73,7 @@ node --test "test/*.test.ts"        # no network
 ```
 
 They run with a sample product (`test/fixtures/sample-product.json`), whose constants are those of the Odin package's
-tests (`src/licence/licence_test.odin`): `cross.test.ts` checks that the Worker signs the very texts the Odin package
+tests (`src/licence/licence_test.fm`): `cross.test.ts` checks that the Worker signs the very texts the Odin package
 signs, and, when Odin is there, runs the sample product's tool (`test/sample_tool`) on what the Worker made
 (`SAMPLE_TOOL=<built tool>` names one already built).
 

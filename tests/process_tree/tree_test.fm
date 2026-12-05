@@ -1,0 +1,186 @@
+// gt:process's trees: a child and its grandchild end with the tree, with its child's end, and with the program that
+// started them, even when that program is killed. The processes are this test program, started again with MODE_ENV
+// set: its @(init) acts before the test runner starts (a package of tests/, as process_start: an @(init) in a test file
+// of src would run in every program).
+//   odin run tools/run_tests -- process_tree
+#module process_tree_test
+
+#import "base:runtime"
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strconv"
+#import "formula:strings"
+#import "formula:testing"
+thread :: #import "formula:threads"
+time :: #import "formula:temporal"
+#import "gt:process"
+#import "formula:collections"
+#import "base:target"
+
+@(private = "file") MODE_ENV :: "GT_PROCESS_TREE_TEST"
+@(private = "file") BOUND :: 60 * time.Second
+@(private = "file") END_BOUND :: 15 * time.Second
+@(private = "file") IDLE :: time.Hour
+
+// "parent": starts a tree whose child is "child" on its own standard output, then idles.
+// "child" / "child_exit:<code>": starts a grandchild ("idle"), writes "<own pid> <grandchild's pid>\n", then idles or
+// exits with the code. "idle": waits to be ended.
+@(init)
+@(private = "file")
+child_main :: proc "contextless" () {
+	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	mode, is_child := os.lookup_env(context.temp_allocator, MODE_ENV)
+	if !is_child { return }
+	switch {
+	case mode == "parent":
+		t, err := process.tree_start({command = {process.executable_path(), "child"}, env = mode_env("child"), stdout = os.stdout})
+		if err != .None { os.exit_process(3) }
+		_ = t
+		idle()
+	case mode == "child" || strings.has_prefix(mode, "child_exit:"):
+		g, err := process.start({command = {process.executable_path()}, env = mode_env("idle")})
+		if err != .None { os.exit_process(4) }
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%d %d\n", fmt.value(os.get_pid()), fmt.value(int(g.pid))))
+		if colon := strings.index_byte(mode, ':'); colon >= 0 {
+			n, _ := strconv.parse_int(mode[colon + 1:])
+			os.exit_process(n)
+		}
+		idle()
+	case mode == "idle":
+		idle()
+	}
+	os.exit_process(5)
+}
+
+@(private = "file")
+idle :: proc() -> ! {
+	for { thread.sleep_milliseconds(i64(IDLE) / 1_000_000) }
+}
+
+@(private = "file")
+mode_env :: proc(mode: string) -> []string {
+	parent, _ := os.environ_list(context.temp_allocator)
+	env := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for e in parent { if !strings.has_prefix(e, MODE_ENV + "=") { collections.array_alloc_append(&env, e) } }
+	collections.array_alloc_append(&env, fmt.printf_alloc(context.temp_allocator, "%s=%s", fmt.value(MODE_ENV), fmt.value(mode)))
+	return collections.array_alloc_slice(&env)
+}
+
+// The two pids a "child" writes on its first line.
+@(private = "file")
+read_pids :: proc(f: ^os.File) -> (child, grandchild: int, ok: bool) {
+	line := collections.array_alloc_make(context.temp_allocator, u8, 0)
+	b: [1]u8
+	for {
+		n, err := os.read(f, b[:])
+		if err != .None || n <= 0 { return }
+		if b[0] == '\n' { break }
+		collections.array_alloc_append(&line, b[0])
+	}
+	text := string(collections.array_alloc_slice(&line))
+	space := strings.index_byte(text, ' ')
+	if space < 0 { return }
+	x, ok1 := strconv.parse_int(text[:space])
+	y, ok2 := strconv.parse_int(text[space + 1:])
+	return x, y, ok1 && ok2
+}
+
+// The test kills the program that started the tree (SIGKILL on Linux, TerminateProcess on Windows): the tree's child
+// and the child's own child end.
+@(test)
+a_tree_ends_when_its_program_is_killed :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, BOUND)
+	r, w, perr := process.pipe()
+	if !testing.expect(t, perr == .None, "a pipe") { return }
+	parent, err := process.start({command = {process.executable_path()}, env = mode_env("parent"), stdout = w})
+	os.close(w)
+	if !testing.expect(t, err == .None, "the parent starts") { os.close(r); return }
+	child, grandchild, ok := read_pids(r)
+	os.close(r)
+	if !testing.expect(t, ok, "the child says its pids") { _ = os.process_kill(parent); return }
+	testing.expect(t, alive(child) && alive(grandchild), "both run")
+	_ = os.process_kill(parent)
+	_, _ = (proc(_p: os.Process, _t: time.Duration = -1) -> (os.Process_State, os.Error) { _st, _err := os.process_wait(_p, _t); #if target.OS == .Linux { if _err == .None && _st.exit_code > 128 && _st.exit_code < 192 do _st.exit_code -= 128 }; return _st, _err })(parent, END_BOUND)
+	testing.expect(t, ends_within(child, END_BOUND), "the child ends with its program")
+	testing.expect(t, ends_within(grandchild, END_BOUND), "the grandchild ends with its program")
+}
+
+// A tree killed: the child and the grandchild end, and the end is the kill.
+@(test)
+a_tree_killed_ends_whole :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, BOUND)
+	r, w, _ := process.pipe()
+	tree, err := process.tree_start({command = {process.executable_path()}, env = mode_env("child"), stdout = w})
+	os.close(w)
+	if !testing.expect(t, err == .None, "the tree starts") { os.close(r); return }
+	defer process.tree_close(&tree)
+	child, grandchild, ok := read_pids(r)
+	os.close(r)
+	if !testing.expect(t, ok) { return }
+	testing.expect_value(t, child, tree.pid)
+	_, ended := process.tree_wait(&tree, 0)
+	testing.expect(t, !ended, "it runs")
+	process.tree_kill(&tree)
+	end, done := process.tree_wait(&tree, END_BOUND)
+	testing.expect(t, done, "it ends")
+	#if target.OS == .Linux { testing.expect(t, end.signaled && end.code == 9, "killed") } else { testing.expect(t, !end.signaled) }
+	testing.expect(t, ends_within(grandchild, END_BOUND), "the grandchild ends with it")
+}
+
+// The child exits with a code: the tree says the code, and the grandchild it left running is ended.
+@(test)
+a_tree_ends_with_its_child :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, BOUND)
+	r, w, _ := process.pipe()
+	tree, err := process.tree_start({command = {process.executable_path()}, env = mode_env("child_exit:7"), stdout = w})
+	os.close(w)
+	if !testing.expect(t, err == .None, "the tree starts") { os.close(r); return }
+	defer process.tree_close(&tree)
+	_, grandchild, ok := read_pids(r)
+	os.close(r)
+	if !testing.expect(t, ok) { return }
+	end, done := process.tree_wait(&tree, END_BOUND)
+	testing.expect(t, done && !end.signaled && end.code == 7, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(fmt.printf_alloc(context.allocator, "{signaled=%v, code=%v}", fmt.value(end.signaled), fmt.value(end.code)))))
+	testing.expect(t, ends_within(grandchild, END_BOUND), "what it left running ends")
+}
+
+// A tree started from a thread that ends at once lives on: the end of a thread is not the program's (Linux's
+// PR_SET_PDEATHSIG follows the thread that forked; the keeper's fork is its own).
+@(test)
+a_tree_outlives_the_thread_that_started_it :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, BOUND)
+	Start :: struct { env: []string, tree: process.Tree, err: os.Error }
+	s := Start{env = mode_env("idle")}
+	th := thread.create_and_start_with_poly_data(&s, proc(s: ^Start) {
+		s.tree, s.err = process.tree_start({command = {process.executable_path()}, env = s.env})
+	})
+	thread.join(th)
+	thread.destroy(th)
+	if !testing.expect(t, s.err == .None, "the tree starts") { return }
+	defer process.tree_close(&s.tree)
+	_, ended := process.tree_wait(&s.tree, 0)
+	testing.expect(t, !ended, "it runs after its thread ended")
+	testing.expect(t, alive(s.tree.pid))
+	testing.expect(t, process.tree_signal(&s.tree, .Terminate), "a signal goes")
+	end, done := process.tree_wait(&s.tree, END_BOUND)
+	testing.expect(t, done, "it ends")
+	#if target.OS == .Linux { testing.expect(t, end.signaled && end.code == 15, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(fmt.printf_alloc(context.allocator, "{signaled=%v, code=%v}", fmt.value(end.signaled), fmt.value(end.code))))) } else { testing.expect(t, !end.signaled) }
+}
+
+// A command that cannot start: an error, and no tree.
+@(test)
+a_tree_that_cannot_start_says_so :: proc(t: ^testing.T) {
+	_, err := process.tree_start({command = {"no-such-program-gt-tree"}})
+	testing.expect(t, err != .None)
+	_, err2 := process.tree_start({command = {}})
+	testing.expect(t, err2 != .None)
+	#if target.OS == .Linux {
+		// (a file that is there but cannot run: the exec's error comes back from the keeper's child)
+		dir, _ := os.make_directory_temp("", "gt-tree-*", context.temp_allocator)
+		defer os.remove_tree(dir)
+		path := fmt.printf_alloc(context.temp_allocator, "%s/not-executable", fmt.value(dir))
+		_ = os.write_entire_file(path, transmute([]u8)string("#!/bin/sh\n"))
+		_, err3 := process.tree_start({command = {path}})
+		testing.expect(t, err3 != .None, "a file without the right to run")
+	}
+}

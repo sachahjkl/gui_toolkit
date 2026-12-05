@@ -1,0 +1,129 @@
+#+build windows
+#module fsx
+
+// Windows: a change notification per folder (names, sizes, times; not its subfolders), waited for with an event that
+// ends a wait when the folders to watch change or the program ends. A wait takes 64 handles at most: the first 63
+// folders are watched.
+
+#import "base:runtime"
+#import "formula:strings"
+win :: #import "formula:windows"
+time :: #import "formula:temporal"
+#import "formula:collections"
+#import "formula:memory"
+#import "formula:os"
+
+@(private = "file")
+WATCH_MAX_FOLDERS :: 63
+@(private = "file")
+NOTIFY_FILTER :: win.FILE_NOTIFY_CHANGE_FILE_NAME | win.FILE_NOTIFY_CHANGE_DIR_NAME | win.FILE_NOTIFY_CHANGE_SIZE | win.FILE_NOTIFY_CHANGE_LAST_WRITE | win.FILE_NOTIFY_CHANGE_ATTRIBUTES
+
+@(private)
+Watch_Native :: struct {
+	wake:    win.HANDLE,
+	handles: collections.Array(win.HANDLE),   // the waiting thread's
+	paths:   collections.Array(string),       // the folder of each handle (heap)
+}
+
+@(private)
+watch_open_native :: proc(w: ^Watch) -> bool {
+	w.native.wake = win.CreateEventW(nil, false, false, nil)
+	if w.native.wake == nil { return false }
+	a := os.heap_allocator()
+	w.native.handles = collections.array_alloc_make(a, win.HANDLE, 0)
+	w.native.paths = collections.array_alloc_make(a, string, 0)
+	return true
+}
+
+@(private)
+watch_close_native :: proc(w: ^Watch) {
+	a := os.heap_allocator()
+	for h in collections.array_alloc_slice(&w.native.handles) { win.FindCloseChangeNotification(h) }
+	collections.array_alloc_destroy(&w.native.handles)
+	for p in collections.array_alloc_slice(&w.native.paths) { memory.allocator_free_string(a, p) }
+	collections.array_alloc_destroy(&w.native.paths)
+	win.CloseHandle(w.native.wake)
+}
+
+@(private)
+watch_wake_native :: proc(w: ^Watch) { win.SetEvent(w.native.wake) }
+
+// The notification of handle `i` closed and forgotten.
+@(private = "file")
+drop :: proc(n: ^Watch_Native, i: int) {
+	win.FindCloseChangeNotification(n.handles.data[i])
+	memory.allocator_free_string(os.heap_allocator(), n.paths.data[i])
+	collections.array_alloc_unordered_remove(&n.handles, i)
+	collections.array_alloc_unordered_remove(&n.paths, i)
+}
+
+// The notifications of the wanted folders, the others closed. A folder still wanted keeps its notification: closed and
+// opened again, a change in the gap was lost. added: the folders watched from now on (temp memory).
+@(private = "file")
+apply :: proc(w: ^Watch, wanted: []string) -> (added: []string) {
+	n := &w.native
+	a := os.heap_allocator()
+	keep := collections.map_alloc_make(context.temp_allocator, string, bool, len(wanted))
+	for p in wanted { collections.map_alloc_set(&keep, p, true) }
+	for i := n.handles.count - 1; i >= 0; i -= 1 {
+		if !collections.map_alloc_has(&keep, n.paths.data[i]) || win.GetFileAttributesW(win.utf8_to_wstring(n.paths.data[i], context.temp_allocator)) == win.INVALID_FILE_ATTRIBUTES {
+			drop(n, i)
+		}
+	}
+	have := collections.map_alloc_make(context.temp_allocator, string, bool, n.paths.count)
+	for p in collections.array_alloc_slice(&n.paths) { collections.map_alloc_set(&have, p, true) }
+	out := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for p in wanted {
+		if collections.map_alloc_has(&have, p) { continue }
+		if n.handles.count == WATCH_MAX_FOLDERS { break }
+		h := win.FindFirstChangeNotificationW((^u16)(rawptr(win.utf8_to_wstring(p, context.temp_allocator))), false, NOTIFY_FILTER)
+		if h == win.INVALID_HANDLE_VALUE { continue }
+		collections.array_alloc_append(&n.handles, h)
+		collections.array_alloc_append(&n.paths, strings.clone_or_empty(a, p))
+		collections.map_alloc_set(&have, p, true)
+		collections.array_alloc_append(&out, p)
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+// Waits until a watched folder changes: their paths, as watch_set gave them (`allocator`). closed: watch_stop was
+// called, or the system failed; the thread ends its loop.
+watch_wait :: proc(w: ^Watch, allocator: Allocator = context.temp_allocator) -> (changed: []string, closed: bool) {
+	n := &w.native
+	found := collections.map_alloc_make(context.temp_allocator, string, bool, 8)
+	first: time.Tick
+	for {
+		if wanted, now, closing := watch_take_wanted(w); closing {
+			return nil, true
+		} else if now {
+			// (a folder newly watched is told: what changed between its caller's reading and this watch is read again)
+			had := found.count
+			for p in apply(w, wanted) { if !collections.map_alloc_has(&found, p) { collections.map_alloc_set(&found, strings.clone_or_empty(context.temp_allocator, p), true) } }
+			if had == 0 && found.count > 0 { first = os.tick_now() }
+		}
+		timeout: win.DWORD = win.INFINITE
+		if found.count > 0 {
+			waited := time.duration_milliseconds(os.tick_since(first))
+			if waited >= WATCH_MAX_MS { break }
+			timeout = win.DWORD(min(WATCH_QUIET_MS, WATCH_MAX_MS - waited))
+		}
+		all := memory.allocator_make_slice(context.temp_allocator, win.HANDLE, n.handles.count + 1)
+		all[0] = n.wake
+		copy(all[1:], collections.array_alloc_slice(&n.handles))
+		r := win.WaitForMultipleObjects(win.DWORD(len(all)), raw_data(all), false, timeout)
+		if r == win.WAIT_TIMEOUT { break }
+		at := int(r - win.WAIT_OBJECT_0)
+		if at < 0 || at >= len(all) { return nil, true }
+		if at == 0 { continue }   // (woken: the wanted folders or the end)
+		if found.count == 0 { first = os.tick_now() }
+		i := at - 1
+		p := n.paths.data[i]
+		if !collections.map_alloc_has(&found, p) { collections.map_alloc_set(&found, strings.clone_or_empty(context.temp_allocator, p), true) }
+		// (the folder went, or waits to go while this notification holds it: forgotten, so the next watch_set of its
+		// path, a folder made again there, watches it again instead of keeping a dead notification, as inotify's IGNORED)
+		if win.GetFileAttributesW(win.utf8_to_wstring(p, context.temp_allocator)) == win.INVALID_FILE_ATTRIBUTES || !win.FindNextChangeNotification(n.handles.data[i]) {
+			drop(&w.native, i)
+		}
+	}
+	return watch_found_list(found, allocator), false
+}

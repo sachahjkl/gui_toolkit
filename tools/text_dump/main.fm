@@ -1,0 +1,23 @@
+// Writes everything the font package says about the corpus of tools/text_corpus to a file (or stdout), for a diff
+// between two builds (the same backend before and after a change: nothing may move).
+//   odin run tools/text_dump -vet -out:build/text_dump.exe -- out.txt
+#module text_dump
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "../../src/font"
+corpus :: #import "../text_corpus"
+#import "formula:memory"
+
+main :: proc() {
+	s := memory.allocator_new(context.allocator, font.State)
+	font.init(s)
+	defer { font.destroy(s); memory.allocator_free_ptr(context.allocator, s) }
+	if !s.ok { _ = os.write_standard_error("text_dump: the font backend did not start\n"); os.exit_process(1) }
+	out := corpus.dump(s)
+	if len(os.args) > 1 {
+		if err := os.write_entire_file(os.args[1], transmute([]byte)out); !err { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v\n", fmt.value("text_dump: cannot write"), fmt.value(os.args[1]))); os.exit_process(1) }
+	} else {
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%v", fmt.value(out)))
+	}
+}

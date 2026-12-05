@@ -48,7 +48,7 @@ footer, a `hero` section (its `h1`, its logo `img.mark`, its `.actions` and `p.s
 a `download` section, a `features` section of `article.card` items, a `nav#nav`.
 
 The pages were first made by JavaScript and were compared with these byte for byte. The parts that read text say which regular
-expression they match, with what JavaScript gives its whitespace, `.`, UTF-16 lengths and `$` in a replacement (`html.odin`).
+expression they match, with what JavaScript gives its whitespace, `.`, UTF-16 lengths and `$` in a replacement (`html.fm`).
 
 ## The nav and the footer
 
@@ -243,6 +243,6 @@ toolbox.tool_main("classeurtool", {..., site.command({meta = site_meta(), pages 
 
 ## Tests
 
-`src/site/site_test.odin` (the changelog, the classic links, what a page says when shared), `check_test.odin` (the files the
-server gives and refuses, the links and anchors, the browser's port file), `markdown_test.odin` (the Markdown and the colours of
-code), `images_test.odin` (a page pointed at its pictures in WebP), `docs_test.odin` (a documentation site made end to end in a scratch folder, checked again, its links read back).
+`src/site/site_test.fm` (the changelog, the classic links, what a page says when shared), `check_test.fm` (the files the
+server gives and refuses, the links and anchors, the browser's port file), `markdown_test.fm` (the Markdown and the colours of
+code), `images_test.fm` (a page pointed at its pictures in WebP), `docs_test.fm` (a documentation site made end to end in a scratch folder, checked again, its links read back).

@@ -1,8 +1,8 @@
 # System notifications
 
-`src/platform/notify.odin`: a program shows a desktop notification with no icon in the notification area. Linux uses
-`org.freedesktop.Notifications` on the session bus (`notify_linux.odin`); Windows uses toast notifications through the
-Windows Runtime (`notify_windows.odin`, with the [winrt](winrt.md) package). On other systems `notify_supported` is
+`src/platform/notify.fm`: a program shows a desktop notification with no icon in the notification area. Linux uses
+`org.freedesktop.Notifications` on the session bus (`notify_linux.fm`); Windows uses toast notifications through the
+Windows Runtime (`notify_windows.fm`, with the [winrt](winrt.md) package). On other systems `notify_supported` is
 false. `tray_notify` ([tray.md](tray.md)) shows a notification from a tray icon; on Linux it uses the same code.
 
 ```odin

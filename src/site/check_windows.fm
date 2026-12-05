@@ -1,0 +1,9 @@
+#+build windows
+#module tk_site
+
+fmt :: #import "formula:format"
+#import "formula:os"
+
+// A process ended by its number (os.process_open does not ask for the right to end what it opens).
+@(private)
+site_kill :: proc(pid: int) { run_quiet({"taskkill", "/F", "/PID", fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(pid))}) }

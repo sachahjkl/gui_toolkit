@@ -1,0 +1,497 @@
+// The GIF encoder, read back by a small GIF decoder of its own (below): the header, the loop extension and the trailer;
+// frames of at most 256 colours come back pixel for pixel, whole or as changed rectangles; an unchanged frame costs
+// nothing (its delay goes to the frame before) and a small change a few bytes; the changed rectangle is the exact
+// bounding box wherever the change is in a row (the vector and the scalar parts of the search); odd sizes; strides;
+// long inputs (clear codes); many colours (median cut, the fixed table, dithering) come back close; a writer gets the
+// same bytes.
+//   odin test tests/gif -collection:gt=src -vet
+#module gif_test
+
+rand :: #import "formula:random"
+#import "formula:testing"
+#import "gt:gif"
+#import "formula:collections"
+#import "formula:memory"
+#import "formula:os"
+fmt :: #import "formula:format"
+
+////////////////////////////////
+// A GIF decoder: what a browser shows after each frame
+
+@(private = "file")
+Shown :: struct {
+	rgb:         []u8,      // the canvas after the frame, width * height * 3
+	delay:       int,
+	x, y, w, h:  int,       // the frame's rectangle
+	transparent: int,       // -1: none
+	disposal:    int,
+	local_table: bool,
+}
+
+@(private = "file")
+Decoded :: struct {
+	width, height: int,
+	loop_count:    int,      // -1: no NETSCAPE2.0 extension
+	global_table:  bool,
+	frames:        collections.Array(Shown),
+}
+
+@(private = "file")
+Reader :: struct { data: []u8, at: int, ok: bool }
+
+@(private = "file")
+byte_of :: proc(r: ^Reader) -> int {
+	if r.at >= len(r.data) { r.ok = false; return 0 }
+	r.at += 1
+	return int(r.data[r.at - 1])
+}
+
+@(private = "file")
+u16_of :: proc(r: ^Reader) -> int { return byte_of(r) | byte_of(r) << 8 }
+
+@(private = "file")
+sub_blocks :: proc(r: ^Reader) -> []u8 {
+	out := collections.array_alloc_make(context.temp_allocator, u8, 0)
+	for r.ok {
+		n := byte_of(r)
+		if n == 0 { break }
+		if r.at + n > len(r.data) { r.ok = false; break }
+		collections.array_alloc_append_slice(&out, r.data[r.at:][:n])
+		r.at += n
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+// GIF's LZW, the decoder's side: `count` indices exactly, then the end code.
+@(private = "file")
+lzw_decode :: proc(data: []u8, min_size, count: int) -> (out: []u8, ok: bool) {
+	if min_size < 2 || min_size > 8 { return }
+	clear := 1 << uint(min_size)
+	end := clear + 1
+	prefix: [4096]int
+	suffix: [4096]u8
+	first: [4096]u8
+	for i in 0 ..< clear { prefix[i], suffix[i], first[i] = -1, u8(i), u8(i) }
+	result := collections.array_alloc_make(context.temp_allocator, u8, count)
+	width, next, old := uint(min_size + 1), end + 1, -1
+	bits: u64
+	have: uint
+	at := 0
+	stack: [4096]u8
+	emit :: proc(result: ^collections.Array(u8), stack: ^[4096]u8, prefix: ^[4096]int, suffix: ^[4096]u8, code: int) {
+		n := 0
+		for c := code; c >= 0; c = prefix[c] { stack[n] = suffix[c]; n += 1 }
+		for i := n - 1; i >= 0; i -= 1 { collections.array_alloc_append(result, stack[i]) }
+	}
+	for {
+		for have < width {
+			if at >= len(data) { return }
+			bits |= u64(data[at]) << have
+			at += 1
+			have += 8
+		}
+		code := int(bits & (1 << width - 1))
+		bits >>= width
+		have -= width
+		if code == clear {
+			width, next, old = uint(min_size + 1), end + 1, -1
+			continue
+		}
+		if code == end { break }
+		if old < 0 {
+			if code >= clear { return }
+			emit(&result, &stack, &prefix, &suffix, code)
+			old = code
+			continue
+		}
+		f: u8
+		switch {
+		case code < next:
+			f = first[code]
+			emit(&result, &stack, &prefix, &suffix, code)
+			if next < 4096 { prefix[next], suffix[next], first[next] = old, f, first[old] }
+		case code == next && next < 4096:
+			f = first[old]
+			prefix[next], suffix[next], first[next] = old, f, first[old]
+			emit(&result, &stack, &prefix, &suffix, code)
+		case:
+			return
+		}
+		if next < 4096 {
+			next += 1
+			if next == 1 << width && width < 12 { width += 1 }
+		}
+		old = code
+	}
+	if result.count != count { return }
+	if at != len(data) { return }   // (nothing but padding bits after the end code)
+	return collections.array_alloc_slice(&result), true
+}
+
+@(private = "file")
+decode :: proc(data: []u8) -> (d: Decoded, ok: bool) {
+	r := Reader{data = data, ok = true}
+	if len(data) < 13 || string(data[:6]) != "GIF89a" { return }
+	r.at = 6
+	d.width, d.height = u16_of(&r), u16_of(&r)
+	packed := byte_of(&r)
+	byte_of(&r)
+	byte_of(&r)
+	d.loop_count = -1
+	global: []u8
+	if packed & 0x80 != 0 {
+		d.global_table = true
+		n := 3 << uint(packed & 7 + 1)
+		if r.at + n > len(data) { return }
+		global = data[r.at:][:n]
+		r.at += n
+	}
+	d.frames = collections.array_alloc_make(context.temp_allocator, Shown, 0)
+	canvas := memory.allocator_make_slice(context.temp_allocator, u8, d.width * d.height * 3)
+	delay, transparent, disposal := 0, -1, 0
+	for r.ok {
+		switch byte_of(&r) {
+		case 0x21:
+			switch byte_of(&r) {
+			case 0xF9:
+				if byte_of(&r) != 4 { return }
+				p := byte_of(&r)
+				delay = u16_of(&r)
+				t := byte_of(&r)
+				transparent = p & 1 != 0 ? t : -1
+				disposal = p >> 2 & 7
+				if byte_of(&r) != 0 { return }
+			case 0xFF:
+				if byte_of(&r) != 11 || r.at + 11 > len(data) { return }
+				id := string(data[r.at:][:11])
+				r.at += 11
+				blocks := sub_blocks(&r)
+				if id == "NETSCAPE2.0" {
+					if len(blocks) != 3 || blocks[0] != 1 { return }
+					d.loop_count = int(blocks[1]) | int(blocks[2]) << 8
+				}
+			case:
+				sub_blocks(&r)
+			}
+		case 0x2C:
+			s := Shown{delay = delay, transparent = transparent, disposal = disposal}
+			s.x, s.y, s.w, s.h = u16_of(&r), u16_of(&r), u16_of(&r), u16_of(&r)
+			p := byte_of(&r)
+			table := global
+			if p & 0x80 != 0 {
+				s.local_table = true
+				n := 3 << uint(p & 7 + 1)
+				if r.at + n > len(data) { return }
+				table = data[r.at:][:n]
+				r.at += n
+			}
+			if table == nil || s.x + s.w > d.width || s.y + s.h > d.height || s.w == 0 || s.h == 0 { return }
+			min_size := byte_of(&r)
+			indices, decoded := lzw_decode(sub_blocks(&r), min_size, s.w * s.h)
+			if !decoded || !r.ok { return }
+			for y in 0 ..< s.h {
+				for x in 0 ..< s.w {
+					i := int(indices[y * s.w + x])
+					if i == transparent { continue }
+					if i * 3 + 3 > len(table) { return }
+					copy(canvas[((s.y + y) * d.width + s.x + x) * 3:][:3], table[i * 3:][:3])
+				}
+			}
+			s.rgb = memory.allocator_make_slice(context.temp_allocator, u8, len(canvas))
+			copy(s.rgb, canvas)
+			collections.array_alloc_append(&d.frames, s)
+			delay, transparent, disposal = 0, -1, 0
+		case 0x3B:
+			return d, r.ok && r.at == len(data)
+		case:
+			return
+		}
+	}
+	return
+}
+
+////////////////////////////////
+// Frames
+
+@(private = "file")
+Picture :: struct { w, h: int, bgra: []u8 }
+
+@(private = "file")
+picture :: proc(w, h: int) -> Picture {
+	p := Picture{w, h, memory.allocator_make_slice(context.temp_allocator, u8, w * h * 4)}
+	for i in 0 ..< w * h { p.bgra[i * 4 + 3] = 255 }
+	return p
+}
+
+@(private = "file")
+clone :: proc(p: Picture) -> Picture {
+	q := Picture{p.w, p.h, memory.allocator_make_slice(context.temp_allocator, u8, len(p.bgra))}
+	copy(q.bgra, p.bgra)
+	return q
+}
+
+@(private = "file")
+set :: proc(p: Picture, x, y: int, rgb: u32) {
+	i := (y * p.w + x) * 4
+	p.bgra[i], p.bgra[i + 1], p.bgra[i + 2], p.bgra[i + 3] = u8(rgb), u8(rgb >> 8), u8(rgb >> 16), 255
+}
+
+// Whether the canvas shows the picture exactly.
+@(private = "file")
+same :: proc(p: Picture, rgb: []u8) -> bool {
+	for i in 0 ..< p.w * p.h {
+		if rgb[i * 3] != p.bgra[i * 4 + 2] || rgb[i * 3 + 1] != p.bgra[i * 4 + 1] || rgb[i * 3 + 2] != p.bgra[i * 4] { return false }
+	}
+	return true
+}
+
+@(private = "file")
+encode :: proc(t: ^testing.T, frames: []Picture, delays: []int = nil, o: gif.Encoder_Options = gif.Encoder_Options{}, loop_count: int = 0) -> []u8 {
+	e: gif.Encoder
+	testing.expect(t, gif.begin(&e, frames[0].w, frames[0].h, loop_count, o, allocator = context.temp_allocator))
+	for f, i in frames {
+		testing.expect(t, gif.add_frame(&e, f.bgra, 0, delays == nil ? 10 : delays[i]))
+	}
+	data, ok := gif.end(&e)
+	testing.expect(t, ok)
+	return data
+}
+
+// A sequence of frames that each change a few rectangles, with colours from a set of `colors`.
+@(private = "file")
+sequence :: proc(w, h, count, colors: int, seed: u64) -> []Picture {
+	gen := rand.random_from_seed(seed)
+	set_of := memory.allocator_make_slice(context.temp_allocator, u32, colors)
+	for &c in set_of { c = rand.next_u32(&gen) & 0xFFFFFF }
+	frames := memory.allocator_make_slice(context.temp_allocator, Picture, count)
+	frames[0] = picture(w, h)
+	for y in 0 ..< h {
+		for x in 0 ..< w { set(frames[0], x, y, set_of[(x / 3 + y / 2) % colors]) }
+	}
+	for k in 1 ..< count {
+		frames[k] = clone(frames[k - 1])
+		for _ in 0 ..< 1 + int(rand.next_bounded_u64(&gen, u64(3))) {
+			rx, ry := int(rand.next_bounded_u64(&gen, u64(w))), int(rand.next_bounded_u64(&gen, u64(h)))
+			rw, rh := 1 + int(rand.next_bounded_u64(&gen, u64(w - rx))), 1 + int(rand.next_bounded_u64(&gen, u64(h - ry)))
+			for y in ry ..< ry + rh {
+				for x in rx ..< rx + rw {
+					if int(rand.next_bounded_u64(&gen, u64(4))) != 0 { set(frames[k], x, y, set_of[int(rand.next_bounded_u64(&gen, u64(colors)))]) }
+				}
+			}
+		}
+	}
+	return frames
+}
+
+@(private = "file")
+expect_round_trip :: proc(t: ^testing.T, frames: []Picture, o: gif.Encoder_Options = gif.Encoder_Options{}, label: string = "") {
+	data := encode(t, frames, nil, o)
+	d, ok := decode(data)
+	if !testing.expectf(t, ok, "%s: the file does not decode", fmt.value(label)) { return }
+	testing.expectf(t, d.width == frames[0].w && d.height == frames[0].h, "%s: %d x %d", fmt.value(label), fmt.value(d.width), fmt.value(d.height))
+	// (an unchanged frame is merged into the one before: compare each shown frame with the last input it stands for)
+	k := 0
+	for f, i in frames {
+		if i > 0 && string(f.bgra) == string(frames[i - 1].bgra) && !o.full_frames { continue }
+		if !testing.expectf(t, k < d.frames.count, "%s: frame %d is missing", fmt.value(label), fmt.value(i)) { return }
+		testing.expectf(t, same(f, d.frames.data[k].rgb), "%s: frame %d differs", fmt.value(label), fmt.value(i))
+		testing.expectf(t, d.frames.data[k].disposal == 1, "%s: frame %d: disposal %d", fmt.value(label), fmt.value(i), fmt.value(d.frames.data[k].disposal))
+		k += 1
+	}
+	testing.expectf(t, k == d.frames.count, "%s: %d frames shown, want %d", fmt.value(label), fmt.value(d.frames.count), fmt.value(k))
+}
+
+////////////////////////////////
+// Tests
+
+@(test)
+header_loop_and_trailer :: proc(t: ^testing.T) {
+	defer memory.allocator_free_all(context.temp_allocator)
+	p := picture(4, 3)
+	for loop in ([3]int{0, 3, -1}) {
+		data := encode(t, []Picture{p}, nil, {}, loop)
+		testing.expect(t, string(data[:6]) == "GIF89a")
+		testing.expect(t, data[6] == 4 && data[7] == 0 && data[8] == 3 && data[9] == 0)
+		testing.expect(t, data[len(data) - 1] == 0x3B)
+		d, ok := decode(data)
+		testing.expectf(t, ok && d.loop_count == loop && d.frames.count == 1, "loop %d: %v, loop %d", fmt.value(loop), fmt.value(ok), fmt.value(d.loop_count))
+		testing.expect(t, !d.global_table && d.frames.data[0].local_table)
+	}
+	fixed := encode(t, []Picture{p}, nil, {quantizer = .Fixed})
+	d, ok := decode(fixed)
+	testing.expect(t, ok && d.global_table && !d.frames.data[0].local_table)
+}
+
+@(test)
+frames_round_trip :: proc(t: ^testing.T) {
+	defer memory.allocator_free_all(context.temp_allocator)
+	for colors in ([6]int{1, 2, 5, 16, 100, 255}) {
+		frames := sequence(61, 37, 12, colors, u64(colors))
+		expect_round_trip(t, frames, {}, "differences")
+		expect_round_trip(t, frames, {full_frames = true}, "full frames")
+	}
+	// 256 colours in a first frame (no transparency there), with clear codes on the way: 300 x 300 indices at random
+	frames := []Picture{picture(300, 300)}
+	gen := rand.random_from_seed(7)
+	for y in 0 ..< 300 {
+		for x in 0 ..< 300 { set(frames[0], x, y, u32(int(rand.next_bounded_u64(&gen, u64(256)))) * 0x010101) }
+	}
+	expect_round_trip(t, frames, {}, "256 colours")
+	runs := []Picture{picture(1000, 400)}   // (long strings: the codes reach 12 bits and the table fills)
+	for y in 0 ..< 400 {
+		for x in 0 ..< 1000 { set(runs[0], x, y, u32((x / 7 + y) % 9) * 0x1F0F07) }
+	}
+	expect_round_trip(t, runs, {}, "runs")
+}
+
+@(test)
+odd_sizes :: proc(t: ^testing.T) {
+	defer memory.allocator_free_all(context.temp_allocator)
+	for size in ([6][2]int{{1, 1}, {7, 3}, {3, 7}, {2000, 2}, {2, 600}, {17, 1}}) {
+		frames := sequence(size.x, size.y, 6, 9, u64(size.x * 1000 + size.y))
+		expect_round_trip(t, frames, {}, "odd size")
+		expect_round_trip(t, frames, {full_frames = true}, "odd size, whole")
+	}
+}
+
+@(test)
+unchanged_frame_costs_nothing :: proc(t: ^testing.T) {
+	defer memory.allocator_free_all(context.temp_allocator)
+	frames := sequence(320, 200, 1, 40, 3)
+	one := encode(t, []Picture{frames[0]}, []int{7})
+	two := encode(t, []Picture{frames[0], frames[0], frames[0]}, []int{7, 20, 30})
+	testing.expectf(t, len(two) == len(one), "%d bytes, then %d with two unchanged frames", fmt.value(len(one)), fmt.value(len(two)))
+	d, ok := decode(two)
+	testing.expect(t, ok && d.frames.count == 1 && d.frames.data[0].delay == 57)
+	// a delay past what a frame holds: one transparent pixel carries the rest
+	long := encode(t, []Picture{frames[0], frames[0]}, []int{60000, 60000})
+	testing.expectf(t, len(long) - len(one) <= 32, "%d bytes for an unchanged frame", fmt.value(len(long) - len(one)))
+	d, ok = decode(long)
+	testing.expect(t, ok && d.frames.count == 2 && d.frames.data[1].w == 1 && d.frames.data[1].h == 1 && d.frames.data[1].delay == 60000)
+	testing.expect(t, same(frames[0], d.frames.data[1].rgb))
+}
+
+@(test)
+small_change_small_frame :: proc(t: ^testing.T) {
+	defer memory.allocator_free_all(context.temp_allocator)
+	a := sequence(640, 480, 1, 200, 5)[0]
+	b := clone(a)
+	for y in 100 ..< 103 { for x in 200 ..< 203 { set(b, x, y, 0xFFFFFF) } }
+	one := encode(t, []Picture{a})
+	two := encode(t, []Picture{a, b})
+	testing.expectf(t, len(two) - len(one) < 64, "a 3 x 3 change costs %d bytes", fmt.value(len(two) - len(one)))
+	d, ok := decode(two)
+	testing.expect(t, ok && d.frames.count == 2)
+	f := d.frames.data[1]
+	testing.expectf(t, f.x == 200 && f.y == 100 && f.w == 3 && f.h == 3, "rectangle %d %d %d %d", fmt.value(f.x), fmt.value(f.y), fmt.value(f.w), fmt.value(f.h))
+	testing.expect(t, same(b, f.rgb))
+}
+
+// A change at each column of rows of several widths (a register of 4 pixels, its tail) gives exactly that rectangle.
+@(test)
+changed_rectangle_is_exact :: proc(t: ^testing.T) {
+	defer memory.allocator_free_all(context.temp_allocator)
+	for w in ([7]int{1, 3, 4, 5, 8, 13, 37}) {
+		base := picture(w, 5)
+		for x in 0 ..< w {
+			for x2 in x ..< w {
+				b := clone(base)
+				set(b, x, 1, 0xFF0000)
+				set(b, x2, 3, 0x00FF00)
+				d, ok := decode(encode(t, []Picture{base, b}))
+				if !testing.expectf(t, ok && d.frames.count == 2, "width %d, %d..%d", fmt.value(w), fmt.value(x), fmt.value(x2)) { continue }
+				f := d.frames.data[1]
+				testing.expectf(t, f.x == x && f.w == x2 - x + 1 && f.y == 1 && f.h == 3, "width %d, %d..%d: %d %d %d %d", fmt.value(w), fmt.value(x), fmt.value(x2), fmt.value(f.x), fmt.value(f.y), fmt.value(f.w), fmt.value(f.h))
+				testing.expect(t, same(b, f.rgb))
+			}
+		}
+	}
+}
+
+@(test)
+stride_and_bad_input :: proc(t: ^testing.T) {
+	defer memory.allocator_free_all(context.temp_allocator)
+	frames := sequence(9, 4, 3, 7, 11)
+	// (each frame differs from the one before: an unchanged frame is folded into the last one's delay, as it should)
+	for k in 1 ..< len(frames) { set(frames[k], k, 0, 0x101010 * u32(k + 1)) }
+	e: gif.Encoder
+	testing.expect(t, gif.begin(&e, 9, 4, allocator = context.temp_allocator))
+	stride := 9 * 4 + 12
+	for f in frames {
+		padded := memory.allocator_make_slice(context.temp_allocator, u8, int(stride * 4))
+		for &b in padded { b = 0xA5 }
+		for y in 0 ..< 4 { copy(padded[y * stride:][:9 * 4], f.bgra[y * 9 * 4:][:9 * 4]) }
+		testing.expect(t, gif.add_frame(&e, padded[:stride * 3 + 9 * 4], stride, 5))
+	}
+	testing.expect(t, !gif.add_frame(&e, frames[0].bgra[:9 * 4 * 4 - 1]))   // (one byte short)
+	data, ok := gif.end(&e)
+	d, decoded := decode(data)
+	testing.expectf(t, ok && decoded && d.frames.count == 3, "ok %v decoded %v frames %d", fmt.value(ok), fmt.value(decoded), fmt.value(d.frames.count))
+	for f, i in frames { testing.expect(t, same(f, d.frames.data[i].rgb)) }
+
+	testing.expect(t, !gif.begin(&e, 0, 4))
+	testing.expect(t, !gif.begin(&e, 70000, 4))
+	testing.expect(t, gif.begin(&e, 2, 2, allocator = context.temp_allocator))
+	_, ok = gif.end(&e)
+	testing.expect(t, !ok)   // (no frame)
+}
+
+@(test)
+many_colours_come_close :: proc(t: ^testing.T) {
+	defer memory.allocator_free_all(context.temp_allocator)
+	p := picture(256, 64)
+	for y in 0 ..< 64 {
+		for x in 0 ..< 256 { set(p, x, y, u32(x) << 16 | u32(y * 4) << 8 | u32(255 - x)) }
+	}
+	for options in ([4]gif.Encoder_Options{{}, {quantizer = .Fixed}, {dither = true}, {quantizer = .Fixed, dither = true}}) {
+		d, ok := decode(encode(t, []Picture{p}, nil, options))
+		if !testing.expectf(t, ok && d.frames.count == 1, "%v", fmt.value(fmt.printf_alloc(context.allocator, "{quantizer=%v, dither=%v, full_frames=%v}", fmt.value(int(options.quantizer)), fmt.value(options.dither), fmt.value(options.full_frames)))) { continue }
+		total, worst := 0, 0
+		for i in 0 ..< p.w * p.h {
+			for c in 0 ..< 3 {
+				e := abs(int(d.frames.data[0].rgb[i * 3 + c]) - int(p.bgra[i * 4 + 2 - c]))
+				total += e
+				worst = max(worst, e)
+			}
+		}
+		mean := f64(total) / f64(p.w * p.h * 3)
+		// (the fixed table's steps are 42 to 51; dithering adds its pattern to every pixel)
+		limit := options.quantizer == .Fixed ? 16.0 : 6.0
+		if options.dither { limit += 6 }
+		testing.expectf(t, mean < limit, "%v: mean error %.2f", fmt.value(fmt.printf_alloc(context.allocator, "{quantizer=%v, dither=%v, full_frames=%v}", fmt.value(int(options.quantizer)), fmt.value(options.dither), fmt.value(options.full_frames))), fmt.value(mean))
+		if !options.dither { testing.expectf(t, worst <= (options.quantizer == .Fixed ? 56 : 40), "%v: worst error %d", fmt.value(fmt.printf_alloc(context.allocator, "{quantizer=%v, dither=%v, full_frames=%v}", fmt.value(int(options.quantizer)), fmt.value(options.dither), fmt.value(options.full_frames))), fmt.value(worst)) }
+	}
+}
+
+@(private = "file")
+Sink :: struct { bytes: collections.Array(u8), calls: int, fail_at: int }
+
+@(test)
+writer_gets_the_same_bytes :: proc(t: ^testing.T) {
+	defer memory.allocator_free_all(context.temp_allocator)
+	frames := sequence(50, 30, 8, 20, 13)
+	frames[4] = frames[3]   // (an unchanged frame: held and merged before the writer sees it)
+	whole := encode(t, frames)
+	sink := Sink{bytes = collections.array_alloc_make(context.temp_allocator, u8, 0)}
+	write :: proc(user: rawptr, data: []u8) -> bool {
+		s := (^Sink)(user)
+		s.calls += 1
+		if s.calls == s.fail_at { return false }
+		collections.array_alloc_append_slice(&s.bytes, data)
+		return true
+	}
+	e: gif.Encoder
+	testing.expect(t, gif.begin(&e, 50, 30, 0, {}, write, &sink, context.temp_allocator))
+	for f in frames { testing.expect(t, gif.add_frame(&e, f.bgra, 0, 10)) }
+	data, ok := gif.end(&e)
+	testing.expect(t, ok && data == nil)
+	testing.expectf(t, string(collections.array_alloc_slice(&sink.bytes)) == string(whole), "%d bytes streamed, %d in memory", fmt.value(sink.bytes.count), fmt.value(len(whole)))
+	testing.expect(t, sink.calls > 2)
+
+	failing := Sink{bytes = collections.array_alloc_make(context.temp_allocator, u8, 0), fail_at = 3}
+	testing.expect(t, gif.begin(&e, 50, 30, 0, {}, write, &failing, context.temp_allocator))
+	refused := false
+	for f in frames { if !gif.add_frame(&e, f.bgra, 0, 10) { refused = true } }
+	_, ok = gif.end(&e)
+	testing.expect(t, refused && !ok)
+}

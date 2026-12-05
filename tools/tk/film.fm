@@ -1,0 +1,34 @@
+#module tk
+
+fmt :: #import "formula:format"
+#import "formula:os"
+toolbox :: #import "../../src/toolbox"
+#import "formula:collections"
+#import "base:target"
+
+// film [name...] [-out:dir] [-list]: tools/film built (optimized, the native text backend first on Linux), then run from the
+// checkout with the same arguments: each film named (none: all) -> <dir>/<name>.mp4, default build/films. It needs ffmpeg
+// on the PATH; NVENC when the machine has it (src/md/features/film.md).
+run_film :: proc(args: []string) -> string {
+	root := toolkit_root()
+	#if target.OS != .Windows {
+		if why := build_native_default(root); why != "" { return why }
+	}
+	exe := join({root, "build", fmt.printf_alloc(context.temp_allocator, "film_tool%s", fmt.value(EXE))})
+	_ = os.make_directory_all_err(join({root, "build"}))
+	if !toolbox.formula_build_exe({
+		pkg             = join({root, "tools", "film"}),
+		out             = exe,
+		root            = root,
+		collections     = toolbox.toolkit_collections(root),
+		release         = true,
+		link_native     = target.OS != .Windows,
+		link_fontconfig = target.OS != .Windows,
+	}) { return "building tools/film failed" }
+	// (its names and flags as given: tools/film checks them)
+	run := collections.array_alloc_make(context.temp_allocator, string, 0)
+	collections.array_alloc_append(&run, exe)
+	collections.array_alloc_append_slice(&run, args)
+	if !toolbox.run(collections.array_alloc_slice(&run), {dir = root}) { return "a film failed" }
+	return ""
+}

@@ -1,0 +1,128 @@
+#module tk
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strings"
+time :: #import "formula:temporal"
+archive :: #import "../../src/archive"
+flate :: #import "../../src/flate"
+toolbox :: #import "../../src/toolbox"
+#import "formula:collections"
+#import "base:target"
+
+FILE_PICKER_OUT_DEFAULT :: "build/release"
+
+// The portal's files of the Linux archive: where the person's portal finds the backend, and how the session bus starts
+// it (apps/file-picker/README.md says where each goes).
+@(private = "file") FILE_PICKER_PORTAL_FILE :: "share/xdg-desktop-portal/portals/gtfilepicker.portal"
+@(private = "file") FILE_PICKER_SERVICE_FILE :: "share/dbus-1/services/org.freedesktop.impl.portal.desktop.gtfilepicker.service"
+
+// file_picker_package [-out:dir]: gt-file-picker built as `tk build file-picker` builds it, packed for this system:
+// Windows: <dir>/gt-file-picker-windows-x64.zip (the exe, its README); Linux: <dir>/gt-file-picker-linux-x64.tar.gz (the
+// binary in bin/, its README, the portal's files in share/). The Linux binary's interpreter is set to the system's
+// (/lib64/ld-linux-x86-64.so.2) and its run path removed: a build in nix develop names the Nix store's.
+run_file_picker_package :: proc(args: []string) -> string {
+	root := toolkit_root()
+	out := toolbox.flag_value(args, "out", join({root, FILE_PICKER_OUT_DEFAULT}))
+	_ = os.make_directory_all_err(out)
+	if why := build_app(root, "file-picker", false); why != "" { return why }
+	exe_name := fmt.printf_alloc(context.temp_allocator, "gt-file-picker%s", fmt.value(EXE))
+	exe_path := join({root, "build", exe_name})
+	readme, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, join({root, "apps", "file-picker", "README.md"}))
+	if rerr != .None { return fmt.printf_alloc(context.temp_allocator, "apps/file-picker/README.md cannot be read: %v", fmt.value(int(rerr))) }
+	#if target.OS == .Windows {
+		exe, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, exe_path)
+		if err != .None { return fmt.printf_alloc(context.temp_allocator, "build/%s cannot be read: %v", fmt.value(exe_name), fmt.value(int(err))) }
+		zip := join({out, "gt-file-picker-windows-x64.zip"})
+		w: archive.Zip_Writer
+		archive.zip_begin(&w, zip)
+		archive.zip_add(&w, exe_name, exe, mode = 0o755)
+		archive.zip_add(&w, "README.md", readme)
+		if zerr := archive.zip_end(&w); zerr != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written: %v", fmt.value(zip), fmt.value((proc "contextless" (_v: archive.Error) -> string { #partial switch _v { case .None: return "None"; case .Unreadable: return "Unreadable"; case .Not_An_Archive: return "Not_An_Archive"; case .Bad_Data: return "Bad_Data"; case .Unsupported: return "Unsupported"; case .Not_Found: return "Not_Found"; case .Too_Large: return "Too_Large"; case .Unsafe_Name: return "Unsafe_Name"; }; return "" })(zerr))) }
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "packed %s\n", fmt.value(zip)))
+		return ""
+	} else {
+		// (a copy: build/gt-file-picker stays runnable in the shell it was built in)
+		shipped := join({root, "build", "gt-file-picker.release"})
+		_ = os.remove(shipped)
+		if err := os.copy_file(shipped, exe_path); err != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be copied: %v", fmt.value(exe_path), fmt.value(int(err))) }
+		if !toolbox.run({"patchelf", "--set-interpreter", "/lib64/ld-linux-x86-64.so.2", "--remove-rpath", shipped}) {
+			return "patchelf failed (nix develop has it)"
+		}
+		exe, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, shipped)
+		if err != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be read: %v", fmt.value(shipped), fmt.value(int(err))) }
+		portal_dir := join({root, "apps", "file-picker", "portal"})
+		portal, perr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, join({portal_dir, "gtfilepicker.portal"}))
+		if perr != .None { return fmt.printf_alloc(context.temp_allocator, "the .portal file cannot be read: %v", fmt.value(int(perr))) }
+		service, serr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, join({portal_dir, "org.freedesktop.impl.portal.desktop.gtfilepicker.service"}))
+		if serr != .None { return fmt.printf_alloc(context.temp_allocator, "the D-Bus service file cannot be read: %v", fmt.value(int(serr))) }
+		TOP :: "gt-file-picker"
+		files := []Tar_File{
+			{name = TOP + "/bin/gt-file-picker", data = exe, mode = 0o755},
+			{name = TOP + "/README.md", data = readme, mode = 0o644},
+			{name = TOP + "/" + FILE_PICKER_PORTAL_FILE, data = portal, mode = 0o644},
+			{name = TOP + "/" + FILE_PICKER_SERVICE_FILE, data = service, mode = 0o644},
+		}
+		tar := tar_bytes(files, time.time_unix_seconds(time.now()))
+		path := join({out, "gt-file-picker-linux-x64.tar.gz"})
+		if werr := os.write_entire_file(path, flate.deflate(.Gzip, tar, context.temp_allocator)); !werr {
+			return fmt.printf_alloc(context.temp_allocator, "%s cannot be written: %v", fmt.value(path), fmt.value(werr))
+		}
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "packed %s\n", fmt.value(path)))
+		for f in files { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "  %-72s %9d bytes\n", fmt.value(f.name), fmt.value(len(f.data)))) }
+		return ""
+	}
+}
+
+// A file of a tar archive.
+@(private = "file")
+Tar_File :: struct {
+	name: string,   // its path in the archive, with '/' (at most 100 bytes: the ustar name field)
+	data: []u8,
+	mode: int,
+}
+
+// A ustar archive of `files` (its folders implied by their paths, as tar extracts them), dated `mtime`. Temporary memory.
+@(private = "file")
+tar_bytes :: proc(files: []Tar_File, mtime: i64) -> []u8 {
+	BLOCK :: 512
+	out := collections.array_alloc_make(context.temp_allocator, u8, 0)
+	for f in files {
+		assert(len(f.name) <= 100, "a tar name over 100 bytes")
+		h: [BLOCK]u8
+		copy(h[0:100], f.name)
+		octal :: proc(field: []u8, v: i64) {
+			// (the digits, right aligned, then a NUL)
+			s := fmt.printf_alloc(context.temp_allocator, "%0*o", fmt.value(len(field) - 1), fmt.value(v))
+			copy(field, s)
+			field[len(field) - 1] = 0
+		}
+		octal(h[100:108], i64(f.mode))
+		octal(h[108:116], 0)   // uid
+		octal(h[116:124], 0)   // gid
+		octal(h[124:136], i64(len(f.data)))
+		octal(h[136:148], mtime)
+		for i in 148 ..< 156 { h[i] = ' ' }   // (the checksum's field counts as spaces)
+		h[156] = '0'                          // a regular file
+		copy(h[257:263], "ustar\x00")
+		copy(h[263:265], "00")
+		sum := 0
+		for b in h { sum += int(b) }
+		s := fmt.printf_alloc(context.temp_allocator, "%06o", fmt.value(sum))
+		copy(h[148:154], s)
+		h[154] = 0
+		h[155] = ' '
+		collections.array_alloc_append_slice(&out, h[:])
+		collections.array_alloc_append_slice(&out, f.data)
+		for out.count % BLOCK != 0 { collections.array_alloc_append(&out, 0) }
+	}
+	// (two empty blocks end the archive)
+	for _ in 0 ..< 2 * BLOCK { collections.array_alloc_append(&out, 0) }
+	return collections.array_alloc_slice(&out)
+}
+
+// (each branch's imports: a build compiles one branch of the `when`)
+_ :: archive
+_ :: strings
+_ :: time
+_ :: flate

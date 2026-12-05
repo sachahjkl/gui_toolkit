@@ -1,0 +1,51 @@
+#module tk_toolbox
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strings"
+#import "formula:collections"
+
+// The ECMAScript test suite, at the commit QuickJS-ng 0.17.0 runs (its submodule), as a GitHub archive.
+TEST262_COMMIT :: "5ef1e5723be95296f36afb0386676fed0205869c"
+TEST262_SHA256 :: "d67ff29d7bcee3493f38b3ef54db068ea5ad6d5a67b67b3f505dfee581dd3879"
+// QuickJS-ng's release source, unpatched: only its runner's configuration is used (which features run, which tests it
+// fails). One pin for every runner of the suite, so that they judge against the same reference.
+TEST262_QJS_VERSION :: "0.17.0"
+TEST262_QJS_SHA256 :: "559bc4c420475e55c7ab4510adbc562f55d7524d75e8e89d79ce4bb02f5687d9"
+// The files of QuickJS-ng's source that a run reads beside the suite.
+TEST262_CONF_FILES :: [3]string{"test262.conf", "test262-fast.conf", "test262_errors.txt"}
+
+// What a test262 run reads, in `dir`, each kept when it is as pinned: `dir`/test262 (the suite, stamped by its COMMIT
+// file), `dir`/test262.conf, test262-fast.conf and test262_errors.txt (QuickJS-ng's). The archives and QuickJS-ng's
+// source stay in `dir` between runs. Returns "" when all is there, else why not.
+test262_fetch :: proc(dir: string, log: string = "") -> (why: string) {
+	if os.make_directory_all_err(dir) != .None && !os.is_dir(dir) { return fmt.printf_alloc(context.temp_allocator, "%s cannot be made", fmt.value(dir)) }
+	tar := system_program("tar")
+	suite := fmt.printf_alloc(context.temp_allocator, "%s/test262", fmt.value(dir))
+	stamp := fmt.printf_alloc(context.temp_allocator, "%s/COMMIT", fmt.value(suite))
+	known, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, stamp)
+	if err != .None || strings.trim_space(string(known)) != TEST262_COMMIT {
+		tarball := fmt.printf_alloc(context.temp_allocator, "%s/test262-%s.tar.gz", fmt.value(dir), fmt.value(TEST262_COMMIT))
+		if why = download_pinned(fmt.printf_alloc(context.temp_allocator, "https://codeload.github.com/tc39/test262/tar.gz/%s", fmt.value(TEST262_COMMIT)), tarball, TEST262_SHA256, log); why != "" { return why }
+		_ = os.remove_tree(suite)
+		if !run({tar, "-xzf", tarball, "-C", dir}, {log = log}) { return fmt.printf_alloc(context.temp_allocator, "%s not unpacked", fmt.value(tarball)) }
+		if os.rename_err(fmt.printf_alloc(context.temp_allocator, "%s/test262-%s", fmt.value(dir), fmt.value(TEST262_COMMIT)), suite) != .None { return "the test262 archive has not its usual folder" }
+		// (written last: an unpacking cut short is fetched again)
+		if !os.write_entire_file(stamp, transmute([]u8)(TEST262_COMMIT)) { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(stamp)) }
+	}
+	source := fmt.printf_alloc(context.temp_allocator, "%s/quickjs-%s", fmt.value(dir), fmt.value(TEST262_QJS_VERSION))
+	if !os.path_exists(fmt.printf_alloc(context.temp_allocator, "%s/run-test262.c", fmt.value(source))) {
+		tarball := fmt.printf_alloc(context.temp_allocator, "%s/quickjs-ng-v%s.tar.gz", fmt.value(dir), fmt.value(TEST262_QJS_VERSION))
+		if why = download_pinned(fmt.printf_alloc(context.temp_allocator, "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v%s.tar.gz", fmt.value(TEST262_QJS_VERSION)), tarball, TEST262_QJS_SHA256, log); why != "" { return why }
+		if !run({tar, "-xzf", tarball, "-C", dir}, {log = log}) { return fmt.printf_alloc(context.temp_allocator, "%s not unpacked", fmt.value(tarball)) }
+	}
+	for f in TEST262_CONF_FILES {
+		data, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(source), fmt.value(f)))
+		if rerr != .None { return fmt.printf_alloc(context.temp_allocator, "no %s in %s", fmt.value(f), fmt.value(source)) }
+		// (written only when it differs: two runs at once, Wren's interpreter and its JIT, read it while the other fetches)
+		to := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(dir), fmt.value(f))
+		if have, herr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, to); herr == .None && string(have) == string(data) { continue }
+		if !os.write_entire_file(to, data) { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(to)) }
+	}
+	return ""
+}

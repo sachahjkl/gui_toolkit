@@ -1,0 +1,68 @@
+#+build linux
+#module tk_instance
+
+fmt :: #import "formula:format"
+#import "formula:strings"
+#import "formula:linux"
+#import "formula:testing"
+time :: #import "formula:temporal"
+#import "formula:collections"
+#import "formula:os"
+
+// Options that give no wait wait WAIT_MS_DEFAULT; a name nobody owns is not running, and asks to quit go nowhere, at once:
+// no owner is no socket, and the default wait is for an owner that starts or closes.
+@(test)
+no_wait_given_is_the_default_and_nobody_answers_at_once :: proc(t: ^testing.T) {
+	testing.expect_value(t, wait_of({}), WAIT_MS_DEFAULT)
+	testing.expect_value(t, wait_of({wait_ms = 5}), 5)
+	testing.expect_value(t, wait_of({wait_ms = -1}), 0)   // (once)
+	o := Instance_Options{name = fmt.printf_alloc(context.temp_allocator, "tk_instance_nobody_%d", fmt.value((time.now())._nsec))}
+	start := os.tick_now()
+	testing.expect(t, !running(o), "nobody owns it")
+	testing.expect(t, !quit(o), "nobody takes the quit")
+	testing.expectf(t, os.tick_since(start) < time.Duration(WAIT_MS_DEFAULT) * time.Millisecond, "no owner, no wait: %v", fmt.value(i64(os.tick_since(start))))
+}
+
+// A listener nobody serves, whose backlog is full: a blocking connect would wait there for ever.
+@(test)
+a_full_backlog_does_not_hold_a_start :: proc(t: ^testing.T) {
+	name := fmt.printf_alloc(context.temp_allocator, "tk_instance_backlog_%d", fmt.value((time.now())._nsec))
+	path := path_of(name, ".sock")
+	addr, ok := address_of(path)
+	testing.expect(t, ok)
+	listener, err := linux.socket(.UNIX, .STREAM, {.CLOEXEC}, .HOPOPT)
+	testing.expect_value(t, err, linux.Errno.NONE)
+	defer linux.close(listener)
+	testing.expect_value(t, linux.bind(listener, &addr), linux.Errno.NONE)
+	defer linux.unlink(strings.clone_to_cstring(context.temp_allocator, path))
+	testing.expect_value(t, linux.listen(listener, 0), linux.Errno.NONE)
+	full := collections.array_alloc_make(context.temp_allocator, i32, 0)
+	defer for s in collections.array_alloc_slice(&full) { linux.close(s) }
+	for {
+		s, serr := linux.socket(.UNIX, .STREAM, {.CLOEXEC, .NONBLOCK}, .HOPOPT)
+		testing.expect_value(t, serr, linux.Errno.NONE)
+		collections.array_alloc_append(&full, s)
+		if linux.connect(s, &addr) != .NONE { break }
+	}
+	testing.expect_value(t, forward_once(name, "", nil, FORWARD_MIN_MS), Reply.No_Window)
+}
+
+// The runtime directory is used only when it is this user's alone: another user could have made it first, in /tmp.
+@(test)
+a_directory_others_can_reach_is_not_used :: proc(t: ^testing.T) {
+	base := fmt.printf_alloc(context.temp_allocator, "/tmp/tk_instance_test_%d", fmt.value((time.now())._nsec))
+	dir := strings.clone_to_cstring(context.temp_allocator, base)
+	testing.expect(t, !dir_is_ours(dir), "absent")
+	linux.mkdir(dir, {.IRUSR, .IWUSR, .IXUSR})
+	defer (proc "contextless" (_p: cstring) -> linux.Errno { _s := linux.directory_remove(([^]u8)(_p)); return linux.Errno(-_s) if _s < 0 else .NONE })(dir)
+	testing.expect(t, dir_is_ours(dir), "this user's alone")
+	(proc "contextless" (_p: cstring, _m: linux.Mode) -> linux.Errno { _s := linux.file_mode_set(([^]u8)(_p), transmute(u32)_m); return linux.Errno(-_s) if _s < 0 else .NONE })(dir, {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP})
+	testing.expect(t, !dir_is_ours(dir), "the group can reach it")
+	(proc "contextless" (_p: cstring, _m: linux.Mode) -> linux.Errno { _s := linux.file_mode_set(([^]u8)(_p), transmute(u32)_m); return linux.Errno(-_s) if _s < 0 else .NONE })(dir, {.IRUSR, .IWUSR, .IXUSR, .IWOTH})
+	testing.expect(t, !dir_is_ours(dir), "others can write to it")
+	(proc "contextless" (_p: cstring, _m: linux.Mode) -> linux.Errno { _s := linux.file_mode_set(([^]u8)(_p), transmute(u32)_m); return linux.Errno(-_s) if _s < 0 else .NONE })(dir, {.IRUSR, .IWUSR, .IXUSR})
+	link := strings.clone_to_cstring(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s_link", fmt.value(base)))
+	(proc "contextless" (_t: cstring, _l: cstring) -> linux.Errno { _s := linux.file_symlink(([^]u8)(_t), ([^]u8)(_l)); return linux.Errno(-_s) if _s < 0 else .NONE })(dir, link)
+	defer linux.unlink(link)
+	testing.expect(t, !dir_is_ours(link), "a link is not the directory")
+}

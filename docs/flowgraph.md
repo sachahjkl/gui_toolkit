@@ -179,7 +179,7 @@ events := ui.node_graph("###flow", &app.view, app.flow.nodes[:], app.flow.links[
   chosen is the kind; off at its `max_count`, and with `from` (`Graph_Dropped_Link.from`) off without a port that fits.
   Then `flowgraph.node_add_linked(g, cat, kind, at, {from.node, from.port, flowgraph.Side(from.side)})`.
 
-![The same graph and its inspector in Glacier's light version, edged (examples/showcase, graph.odin: a whole program of this)](screenshots/showcase_graph_light.webp)
+![The same graph and its inspector in Glacier's light version, edged (examples/showcase, graph.fm: a whole program of this)](screenshots/showcase_graph_light.webp)
 
 ### node_inspector
 
@@ -212,5 +212,5 @@ own (after the file is written). `node_inspector_destroy` frees it.
 `src/flowgraph` tests the edits (a loop refused, the kinds of a link, `max_count`, `min_count`, the action ports), a run
 (the order of the links, fan-out, a branch, a failure, a node cancelled, the conditions between nodes, a dry run, the
 values freed at their last release, the table of `node_step`) and the file (a round trip of every type of parameter,
-what a text gets wrong, the keys of a format). `tests/scenarios/node_inspector_test.odin` drives the inspector, a graph
+what a text gets wrong, the keys of a format). `tests/scenarios/node_inspector_test.fm` drives the inspector, a graph
 linked through the widget, and the palette.

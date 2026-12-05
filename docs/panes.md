@@ -1,4 +1,4 @@
-# Splitter, panes, accordion, reorderable lists (`src/ui/split.odin`, `src/ui/panes.odin`, `src/ui/reorder.odin`)
+# Splitter, panes, accordion, reorderable lists (`src/ui/split.fm`, `src/ui/panes.fm`, `src/ui/reorder.fm`)
 
 ## `ui.splitter`
 
@@ -51,7 +51,7 @@ still folding: the content is clipped to the animated height (`ACCORDION_RATE`, 
 are off), and nothing is built once it is folded. No frame at rest. The header is a Tab stop: Enter or Space toggle it.
 The open state is the app's (`open` is flipped on a click).
 
-## A list reordered by dragging (`src/ui/reorder.odin`)
+## A list reordered by dragging (`src/ui/reorder.fm`)
 
 Tabs along a strip, rows in a sidebar, cards in a column: items `pitch` apart along X or Y, which the user drags to
 another place while the others slide out of the way. The geometry is pure and independent of the axis:
@@ -107,7 +107,7 @@ Example: `examples/panes` (`tk build panes`). Tests: `tests/panes` (dragging wit
 handle, double click, keys, no Tab stop, the animated height, the keyboard, what is drawn; the reorder geometry and a
 drag through a build).
 
-## Panes the user folds and places (`src/ui/panes.odin`)
+## Panes the user folds and places (`src/ui/panes.fm`)
 
 Panels the user drags into stacks of tabs, splits and floating panels: [docking.md](docking.md) (its splits use `pane_split`).
 
@@ -153,13 +153,13 @@ if r.size > 0 {
 - No frame at rest: nothing animates.
 
 A program's side panes are views now ([views.md](views.md), "Panels"): `examples/panes` shows them. `pane_split` stays
-for a split inside a program's own layout. Tests: `tests/panes/pane_split_test.odin` (from the minimum to all but the other side's,
+for a split inside a program's own layout. Tests: `tests/panes/pane_split_test.fm` (from the minimum to all but the other side's,
 folding by a drag, a double click, Enter and the button, the strip's click and pull, the keyboard, the save callback,
 the text, the place, what the strip draws).
 
 ## A side panel that folds
 
-`src/ui/side_panel.odin`. One mechanism for every side panel beside a content that folds to a rail: the views' side zones, the settings'
+`src/ui/side_panel.fm`. One mechanism for every side panel beside a content that folds to a rail: the views' side zones, the settings'
 sidebar, a program's own split (a list beside its preview). Its intent: `src/md/features/side-panels.md`.
 
 **The rule.** Open at its width, the panel folds when it leaves the content less than the content's least; it opens again
@@ -201,5 +201,5 @@ if ui.column(.Start, {.Fits_Width}, "###preview") { preview(app) }
   measure cross back. A room of 0 (the first frame) changes nothing.
 - A restart keeps both bits: in a window of the same size the choice holds; on the other side of the threshold the
   first measure is a crossing.
-- Tests: `tests/views/side_fold_test.odin` (the machine), `tests/views/panel_test.odin` (the side zones),
-  `tests/prefs_page/sidebar_rail_test.odin` (the settings' rail).
+- Tests: `tests/views/side_fold_test.fm` (the machine), `tests/views/panel_test.fm` (the side zones),
+  `tests/prefs_page/sidebar_rail_test.fm` (the settings' rail).

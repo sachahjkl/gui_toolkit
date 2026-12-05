@@ -1,0 +1,83 @@
+#module tk_toolbox
+
+// A program's flake and its toolkit. `nix run github:owner/program` fetches the program as a tarball, which holds no
+// submodule: the package builds from a flake input `gui_toolkit` (flake = false) pinned to a commit instead of from
+// ext/gui_toolkit. That commit is said twice, by the submodule and by flake.lock; the check holds them equal, so the
+// package Nix builds is the program the tool builds. A program whose flake.lock has no `gui_toolkit` node is not
+// checked. docs/toolbox.md, "The flake's toolkit".
+
+#import "formula:json"
+fmt :: #import "formula:format"
+#import "formula:os"
+filepath :: #import "formula:path"
+#import "formula:strings"
+#import "formula:collections"
+
+// The flake input that carries the toolkit, and the lock file.
+FLAKE_TOOLKIT_INPUT :: "gui_toolkit"
+FLAKE_LOCK :: "flake.lock"
+
+// The commit flake.lock pins the toolkit to; ok false when it pins none (no such node, or not a lock file).
+flake_toolkit_pin :: proc(lock: string) -> (rev: string, ok: bool) {
+	v, err := json.parse_value(context.temp_allocator, transmute([]u8)(lock))
+	if err.kind != .None { return }
+	root := v.(json.Object) or_return
+	nodes := (json.object_get(&root, "nodes") or_else nil).(json.Object) or_return
+	node := (json.object_get(&nodes, FLAKE_TOOLKIT_INPUT) or_else nil).(json.Object) or_return
+	locked := (json.object_get(&node, "locked") or_else nil).(json.Object) or_return
+	rev = (json.object_get(&locked, "rev") or_else nil).(json.String) or_return
+	return rev, rev != ""
+}
+
+// The commit checked out in the git checkout at `dir` (a submodule's `.git` is a file that names its git folder; its
+// HEAD is a commit, or a branch read from its refs).
+checkout_head :: proc(dir: string) -> (rev: string, ok: bool) {
+	git := fmt.printf_alloc(context.temp_allocator, "%s/.git", fmt.value(dir))
+	if (proc(_p: string) -> bool { return os.path_exists(_p) && !os.is_directory(_p) })(git) {
+		text, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, git)
+		if err != .None { return }
+		line := strings.trim_space(string(text))
+		if !strings.has_prefix(line, "gitdir:") { return }
+		to := strings.trim_space(line[len("gitdir:"):])
+		git = filepath.is_absolute(to) ? to : fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(dir), fmt.value(to))
+	}
+	head, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/HEAD", fmt.value(git)))
+	if err != .None { return }
+	h := strings.trim_space(string(head))
+	if !strings.has_prefix(h, "ref:") { return h, len(h) == 40 }
+	ref := strings.trim_space(h[len("ref:"):])
+	if r, e := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(git), fmt.value(ref))); e == .None {
+		return strings.trim_space(string(r)), true
+	}
+	packed, e := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/packed-refs", fmt.value(git)))
+	if e != .None { return }
+	rest := string(packed)
+	for l in strings.split_lines_iterator(&rest) {
+		if space := strings.index_byte(l, ' '); space > 0 && l[space + 1:] == ref { return l[:space], true }
+	}
+	return
+}
+
+// Why the pin and the checkout differ ("": they agree). `head` "" : the checkout cannot be read.
+flake_toolkit_says :: proc(pin, head: string) -> string {
+	if head == "" { return "the toolkit's checkout has no commit to compare with flake.lock" }
+	if pin == head { return "" }
+	return fmt.printf_alloc(context.temp_allocator, "flake.lock pins %s at %s, the submodule is at %s: set the input's url to github:sachahjkl/gui_toolkit/%s in flake.nix, then nix flake lock", fmt.value(FLAKE_TOOLKIT_INPUT), fmt.value(pin[:min(8, len(pin))]), fmt.value(head[:min(8, len(head))]), fmt.value(head))
+}
+
+// The check of a program in `root`: its flake.lock's toolkit is its submodule's commit. A program that pins none,
+// or a tool pointed at another checkout ($GT), passes.
+flake_toolkit_check :: proc(p: Project, root: string = ".") -> bool {
+	lock, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(root), fmt.value(FLAKE_LOCK)))
+	if err != .None { return true }
+	pin, pinned := flake_toolkit_pin(string(lock))
+	if !pinned { return true }
+	if p.toolkit == "" && os.get_env(context.temp_allocator, TOOLKIT_ENV) != "" { return true }
+	dir := toolkit_dir(p)
+	head, _ := checkout_head(filepath.is_absolute(dir) ? dir : fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(root), fmt.value(dir)))
+	if why := flake_toolkit_says(pin, head); why != "" {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "check: %s\n", fmt.value(why)))
+		return false
+	}
+	return true
+}

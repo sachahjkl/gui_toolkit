@@ -1,4 +1,4 @@
-# The font picker (`src/ui/font_picker.odin`)
+# The font picker (`src/ui/font_picker.fm`)
 
 A button that shows the family in use, drawn in that family, and opens a wide list of the system's families under a
 search field. "Default" heads the list: the family the program draws in when none is chosen, named ("Paper Mono
@@ -60,7 +60,7 @@ ui.font_families_destroy(&app.families)
   read (once), `font_families_face` gives each row's face, and `font_families_ask(&families)`, once per build after the
   rows, loads the faces they asked for on a chore.
 
-## Features (`src/ui/font_features.odin`)
+## Features (`src/ui/font_features.fm`)
 
 `font_features_button` places a compact `Features (N)` button beside a font picker. When the face exposes
 user-toggleable OpenType features (`font.face_features`), the button opens a popover grouped by category (Stylistic
@@ -90,7 +90,7 @@ ui.font_features_destroy(&app.mono_features)
 - `font_features_active(facts, list) -> int`: counts shown non-default-on features enabled by `list` (the `N` in
   `Features (N)`).
 
-## The text faces (`src/ui/text_faces.odin`)
+## The text faces (`src/ui/text_faces.fm`)
 
 A program has three text faces: the interface's, the monospace one and the reading one (`ui.Text_Face`: `Interface`,
 `Mono`, `Prose`). Each is the program's own until the person chooses a family for it; the toolkit then loads that

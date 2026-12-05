@@ -1,0 +1,132 @@
+#+build linux
+#module tk_toolbox
+
+// The sway session of sway.odin, on Linux.
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strings"
+time :: #import "formula:temporal"
+base :: #import "../base"
+tk_process :: #import "../process"
+#import "formula:collections"
+#import "formula:memory"
+#import "base:target"
+#import "formula:threads"
+
+// Starts sway in `dir` (made anew) and waits, at most `o.wait`, until it answers on its socket. why: "" when it runs;
+// else what failed (sway_stop still cleans up).
+sway_start :: proc(s: ^Sway, dir: string, o: Sway_Options = Sway_Options{}) -> (why: string) {
+	// (the folder need not exist yet: get_absolute_path resolves only what exists)
+	absolute := dir
+	if !strings.has_prefix(dir, "/") {
+		cwd, _ := os.get_working_directory(context.temp_allocator)
+		absolute = fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(cwd), fmt.value(dir))
+	}
+	if absolute == "" || absolute == "/" { return "sway_start: no folder" }
+	s.dir = strings.clone_or_empty(context.allocator, absolute)
+	_ = os.remove_tree(s.dir)
+	s.runtime = strings.clone_or_empty(context.allocator, fmt.printf_alloc(context.temp_allocator, "%s/run", fmt.value(s.dir)))
+	if os.make_directory_all_err(s.runtime) != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be made", fmt.value(s.runtime)) }
+	_ = os.chmod(s.runtime, {.Read_User, .Write_User, .Execute_User})   // (a runtime directory is the user's alone)
+	homes := collections.array_alloc_make(context.temp_allocator, string, 0)
+	if o.homes { collections.array_alloc_append_slice(&homes, []string{"config", "data", "state"}) }
+	if o.cache { collections.array_alloc_append(&homes, "cache") }
+	for h in collections.array_alloc_slice(&homes) {
+		if os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(s.dir), fmt.value(h))) != .None { return fmt.printf_alloc(context.temp_allocator, "%s/%s cannot be made", fmt.value(s.dir), fmt.value(h)) }
+	}
+	conf := fmt.printf_alloc(context.temp_allocator, "%s/sway.conf", fmt.value(s.dir))
+	if !os.write_entire_file(conf, transmute([]u8)(sway_config(o))) { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(conf)) }
+
+	sway_env := env_with({"WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "SWAYSOCK", "XDG_CURRENT_DESKTOP"},
+		fmt.printf_alloc(context.temp_allocator, "XDG_RUNTIME_DIR=%s", fmt.value(s.runtime)), "WLR_BACKENDS=headless", fmt.printf_alloc(context.temp_allocator, "WLR_RENDERER=%s", fmt.value(o.renderer != "" ? o.renderer : "pixman")),
+		"WLR_LIBINPUT_NO_DEVICES=1", "WLR_HEADLESS_OUTPUTS=1")
+	log, lerr := os.open(fmt.printf_alloc(context.temp_allocator, "%s/sway.log", fmt.value(s.dir)), {.Write, .Create, .Trunc})
+	if lerr != .None { return "sway's log cannot be written" }
+	p, serr := start_group({"sway", "--unsupported-gpu", "-c", conf}, sway_env, log)
+	os.close(log)
+	if serr != .None { return "sway does not start (is it on the PATH? nix develop has it)" }
+	s.process, s.up = p, true
+
+	wait := o.wait > 0 ? o.wait : SWAY_WAIT
+	deadline := time.tick_add(os.tick_now(), wait)
+	for s.display == "" || s.ipc == "" {
+		if fis, err := os.read_directory_entries_err(context.temp_allocator, s.runtime); err == .None {
+			for fi in fis {
+				if s.display == "" && strings.has_prefix(fi.name, "wayland-") && !strings.has_suffix(fi.name, ".lock") { s.display = strings.clone_or_empty(context.allocator, fi.name) }
+				if s.ipc == "" && strings.has_prefix(fi.name, "sway-ipc.") { s.ipc = strings.clone_or_empty(context.allocator, fi.fullpath) }
+			}
+		}
+		if s.display != "" && s.ipc != "" { break }
+		if _, ended := (proc(_p: os.Process, _t: time.Duration = -1) -> (os.Process_State, os.Error) { _st, _err := os.process_wait(_p, _t); #if target.OS == .Linux { if _err == .None && _st.exit_code > 128 && _st.exit_code < 192 do _st.exit_code -= 128 }; return _st, _err })(s.process, 0); ended == .None {
+			group_ended(s.process)
+			s.up = false
+			return fmt.printf_alloc(context.temp_allocator, "sway ended (%s/sway.log)", fmt.value(s.dir))
+		}
+		if os.tick_diff(os.tick_now(), deadline) <= 0 { return fmt.printf_alloc(context.temp_allocator, "sway made no Wayland socket in %v (%s/sway.log)", fmt.value(i64(wait)), fmt.value(s.dir)) }
+		threads.sleep_milliseconds(i64(SWAY_POLL) / 1_000_000)
+	}
+
+	extra := collections.array_alloc_make(context.temp_allocator, string, 0)
+	collections.array_alloc_append_slice(&extra, []string{fmt.printf_alloc(context.temp_allocator, "XDG_RUNTIME_DIR=%s", fmt.value(s.runtime)), fmt.printf_alloc(context.temp_allocator, "WAYLAND_DISPLAY=%s", fmt.value(s.display)), fmt.printf_alloc(context.temp_allocator, "SWAYSOCK=%s", fmt.value(s.ipc))})
+	// (the session's own server: an isolated program keeps this display, base.isolated_env)
+	collections.array_alloc_append(&extra, fmt.printf_alloc(context.temp_allocator, "%s=%s/%s", fmt.value(base.ISOLATION_DISPLAY_ENV), fmt.value(s.runtime), fmt.value(s.display)))
+	if o.homes {
+		// (HOME is the session's folder: what a program puts under it, an install in ~/.local/opt, stays there, not in
+		// the person's home; and the folders above are under it, so a path a program shows reads "~/config/...", with
+		// no path of the machine in a picture)
+		collections.array_alloc_append_slice(&extra, []string{fmt.printf_alloc(context.temp_allocator, "HOME=%s", fmt.value(s.dir)), fmt.printf_alloc(context.temp_allocator, "XDG_CONFIG_HOME=%s/config", fmt.value(s.dir)), fmt.printf_alloc(context.temp_allocator, "XDG_DATA_HOME=%s/data", fmt.value(s.dir)), fmt.printf_alloc(context.temp_allocator, "XDG_STATE_HOME=%s/state", fmt.value(s.dir))})
+	}
+	if o.cache { collections.array_alloc_append(&extra, fmt.printf_alloc(context.temp_allocator, "XDG_CACHE_HOME=%s/cache", fmt.value(s.dir))) }
+	env := env_with({"DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP"}, ..collections.array_alloc_slice(&extra))
+	s.env = memory.allocator_make_slice(context.allocator, string, len(env))
+	for e, i in env { s.env[i] = strings.clone_or_empty(context.allocator, e) }
+
+	// (the socket is there before sway reads its config: it answers once its outputs are made)
+	for {
+		if tk_process.run({"swaymsg", "-t", "get_outputs"}, {env = s.env}, context.temp_allocator).ok { return "" }
+		if os.tick_diff(os.tick_now(), deadline) <= 0 { return fmt.printf_alloc(context.temp_allocator, "sway does not answer in %v (%s/sway.log)", fmt.value(i64(wait)), fmt.value(s.dir)) }
+		threads.sleep_milliseconds(i64(SWAY_POLL) / 1_000_000)
+	}
+}
+
+// Starts `command` in the session, in a group of its own, with the session's environment and `env` ("NAME=value", over
+// it); its output in `log` ("": <dir>/<program>.log). sway_wait waits for its end and its exit code; sway_stop stops it.
+sway_program :: proc(s: ^Sway, command: []string, env: []string = nil, log: string = "") -> (p: os.Process, why: string) {
+	if !s.up || len(command) == 0 { return {}, "no session" }
+	path := log != "" ? log : fmt.printf_alloc(context.temp_allocator, "%s/%s.log", fmt.value(s.dir), fmt.value(strings.trim_suffix(command[0][strings.last_index_byte(command[0], '/') + 1:], ".exe")))
+	f, err := os.open(path, {.Write, .Create, .Trunc})
+	if err != .None { return {}, fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(path)) }
+	defer os.close(f)
+	perr: os.Error
+	p, perr = start_group(command, env_merge(s.env, nil, env), f)
+	if perr != .None { return {}, fmt.printf_alloc(context.temp_allocator, "%s does not start", fmt.value(command[0])) }
+	collections.array_alloc_append(&s.programs, p)
+	return p, ""
+}
+
+// Waits at most `limit` for a program of the session to end (a quit asked). ended: it did, `state` says how, and what it
+// left in its group is killed; else sway_stop stops it.
+sway_wait :: proc(s: ^Sway, p: os.Process, limit: time.Duration) -> (state: os.Process_State, ended: bool) {
+	st, err := (proc(_p: os.Process, _t: time.Duration = -1) -> (os.Process_State, os.Error) { _st, _err := os.process_wait(_p, _t); #if target.OS == .Linux { if _err == .None && _st.exit_code > 128 && _st.exit_code < 192 do _st.exit_code -= 128 }; return _st, _err })(p, limit)
+	if err != .None { return st, false }
+	group_ended(p)
+	for q, i in collections.array_alloc_slice(&s.programs) {
+		if int(q.pid) == int(p.pid) { collections.array_alloc_unordered_remove(&s.programs, i); break }
+	}
+	return st, true
+}
+
+// Stops the programs of the session, then sway, each with all it started; frees what sway_start kept.
+sway_stop :: proc(s: ^Sway) {
+	for p in collections.array_alloc_slice(&s.programs) { stop_group(p) }
+	collections.array_alloc_destroy(&s.programs)
+	if s.up { stop_group(s.process) }
+	for e in s.env { memory.allocator_free_string(context.allocator, e) }
+	memory.allocator_free_slice(context.allocator, s.env)
+	memory.allocator_free_string(context.allocator, s.dir)
+	memory.allocator_free_string(context.allocator, s.runtime)
+	memory.allocator_free_string(context.allocator, s.display)
+	memory.allocator_free_string(context.allocator, s.ipc)
+	s^ = {}
+}

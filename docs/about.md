@@ -1,6 +1,6 @@
 # About modal
 
-`ui.about_modal` (`src/ui/about.odin`) shows a standard About dialog for any program built with `gui_toolkit`. The
+`ui.about_modal` (`src/ui/about.fm`) shows a standard About dialog for any program built with `gui_toolkit`. The
 intent is [src/md/features/about-modal.md](../src/md/features/about-modal.md).
 
 ## Usage

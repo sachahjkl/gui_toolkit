@@ -1,0 +1,7 @@
+#+build !windows
+#module jsrt_judge
+
+js :: #import "../../src/js"
+
+// No crash report off Windows: a crash ends the replay with the system's own message.
+fuzz_crash_report_install :: proc(rt: ^js.Runtime) {}

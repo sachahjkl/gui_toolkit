@@ -1,0 +1,92 @@
+#module tk_plugins
+
+// A plugin's lazy lists in its process (lazy_list.odin is the program's side): a `list` node's `row` function is kept
+// with the render's handlers (by "<key>\x1frow"); an ask of the program calls it for each row of the range, writes
+// the rows as one display list (plugin_api.list_write_rows) and sends it back with the ask. The handlers of a row's
+// nodes are kept by the list until the program lets go of the row.
+
+fmt :: #import "formula:format"
+#import "formula:strings"
+js :: #import "../js"
+plugin_api :: #import "../plugin_api"
+#import "formula:collections"
+#import "formula:memory"
+#import "formula:os"
+
+// A lazy list's rows' handlers, by "<node key>\x1f<event>" (keys owned, values retained).
+@(private)
+Run_Rows :: struct {
+	handlers: collections.Map(string, js.Value),
+}
+
+// An ask of the program (a turn: the rows' handlers run, if any, in turns of their own later).
+@(private)
+rows_message :: proc(r: ^Run, m: Message) {
+	rv := run_view(r, m.view)
+	if rv == nil || !rv.open { return }
+	// (no such list in the last render: the ask was made for one that is gone, the program drops it too)
+	f, ok := collections.map_alloc_get(&rv.handlers, handler_key(m.key, "row"))
+	if !ok { return }
+	a := m.rows
+	if a.from < 0 || a.to <= a.from || a.to - a.from > plugin_api.ROWS_MAX_PER_ASK { return }
+	rl := collections.map_alloc_get(&rv.lists, m.key) or_else nil
+	if rl == nil {
+		rl = memory.allocator_new(context.allocator, Run_Rows)
+		collections.map_alloc_set(&rv.lists, strings.clone_or_empty(context.allocator, m.key), rl)
+	}
+	rows_release(r.rt, rl, m.key, a.keep_from, a.keep_to)
+	s := Render_Sink{run = r, rv = rv, rt = r.rt, handlers = collections.map_alloc_make(context.allocator, string, js.Value, 0)}
+	list, good := plugin_api.list_write_rows(r.ctx, f, m.key, a.from, a.to, render_sink(&s))
+	if !good {
+		handlers_release(r.rt, &s.handlers)
+		collections.map_alloc_destroy(&s.handlers)
+		exception(r)
+		if r.ended { return }
+		// (rows that threw are answered empty: asked again, they would throw again at each bound)
+		event_post(r.p, r.serial, .Rows, title = m.view, text = m.key, rows = a)
+		return
+	}
+	for p in collections.array_alloc_slice(&list.problems) { log_write(r.p, fmt.printf_alloc(context.temp_allocator, "its view %s, its list %s: %s", fmt.value(m.view), fmt.value(m.key), fmt.value(p))) }
+	for _me0 in s.handlers.entries { if _me0.state != .Occupied do continue; k := _me0.key; fn := _me0.value;
+		if old, had := collections.map_alloc_get(&rl.handlers, k); had {
+			js.release(r.rt, old)
+			collections.map_alloc_set(&rl.handlers, k, fn)
+			memory.allocator_free_string(context.allocator, k)
+		} else {
+			collections.map_alloc_set(&rl.handlers, k, fn)
+		}
+	}
+	collections.map_alloc_destroy(&s.handlers)
+	event_post(r.p, r.serial, .Rows, title = m.view, text = m.key, list = list, rows = a)
+}
+
+// The handlers of the rows the program no longer keeps (out of `keep_from ..< keep_to`).
+@(private)
+rows_release :: proc(rt: ^js.Runtime, rl: ^Run_Rows, list_key: string, keep_from, keep_to: int) {
+	prefix := (strings.concatenate(context.temp_allocator, []string{list_key, "~"}) or_else "")
+	gone := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for _me0 in rl.handlers.entries { if _me0.state != .Occupied do continue; k := _me0.key;
+		i, ok := row_of_key(k, prefix)
+		if !ok || i < keep_from || i >= keep_to { collections.array_alloc_append(&gone, k) }
+	}
+	for k in collections.array_alloc_slice(&gone) {
+		js.release(rt, collections.map_alloc_get_or_zero(&rl.handlers, k))
+		collections.map_alloc_delete_key(&rl.handlers, k)
+		memory.allocator_free_string(context.allocator, k)
+	}
+}
+
+// After a render: the lists it no longer has, and their rows' handlers, let go of.
+@(private)
+rows_forget :: proc(r: ^Run, rv: ^Run_View) {
+	gone := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for _me0 in rv.lists.entries { if _me0.state != .Occupied do continue; k := _me0.key; if !collections.map_alloc_has(&rv.handlers, handler_key(k, "row")) { collections.array_alloc_append(&gone, k) } }
+	for k in collections.array_alloc_slice(&gone) {
+		rl := collections.map_alloc_get_or_zero(&rv.lists, k)
+		collections.map_alloc_delete_key(&rv.lists, k)
+		handlers_release(r.rt, &rl.handlers)
+		collections.map_alloc_destroy(&rl.handlers)
+		memory.allocator_free_ptr(context.allocator, rl)
+		memory.allocator_free_string(context.allocator, k)
+	}
+}

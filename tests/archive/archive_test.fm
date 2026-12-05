@@ -1,0 +1,199 @@
+// The archive package (src/archive): a zip's index (a stored entry, a deflated one, a folder named only by its file),
+// a tar's and a gzipped tar's (a GNU long name), their files read back, a name that would leave its folder refused.
+//   odin test tests/archive -collection:gt=src -vet
+#module archive_test
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:slice"
+#import "formula:strings"
+#import "formula:testing"
+archive :: #import "gt:archive"
+flate :: #import "gt:flate"
+#import "gt:testkit"
+#import "formula:collections"
+#import "formula:memory"
+
+@(private = "file")
+le16 :: proc(b: ^collections.Array(u8), v: int) { collections.array_alloc_append_slice(b, []u8{u8(v), u8(v >> 8)}) }
+@(private = "file")
+le32 :: proc(b: ^collections.Array(u8), v: int) { le16(b, v); le16(b, v >> 16) }
+
+@(private = "file")
+Zip_File :: struct { name: string, data: string, deflate: bool }
+
+// A zip of `files`, as a zip writer makes one: local headers and data, the central directory, its end.
+@(private = "file")
+make_zip :: proc(files: []Zip_File) -> []u8 {
+	b := collections.array_alloc_make(context.temp_allocator, u8, 0)
+	central := collections.array_alloc_make(context.temp_allocator, u8, 0)
+	for f in files {
+		packed := transmute([]u8)f.data
+		if f.deflate { packed = flate.deflate(.Raw, transmute([]u8)f.data, context.temp_allocator) }
+		at := b.count
+		le32(&b, 0x04034b50); le16(&b, 20); le16(&b, 0); le16(&b, f.deflate ? 8 : 0)
+		le16(&b, 0); le16(&b, 0x5a21)   // (time, date: 2025-01-01)
+		le32(&b, 0); le32(&b, len(packed)); le32(&b, len(f.data)); le16(&b, len(f.name)); le16(&b, 0)
+		collections.array_alloc_append_slice(&b, transmute([]u8)f.name)
+		collections.array_alloc_append_slice(&b, packed)
+		le32(&central, 0x02014b50); le16(&central, 20); le16(&central, 20); le16(&central, 0); le16(&central, f.deflate ? 8 : 0)
+		le16(&central, 0); le16(&central, 0x5a21)
+		le32(&central, 0); le32(&central, len(packed)); le32(&central, len(f.data)); le16(&central, len(f.name)); le16(&central, 0); le16(&central, 0)
+		le16(&central, 0); le16(&central, 0); le32(&central, 0); le32(&central, at)
+		collections.array_alloc_append_slice(&central, transmute([]u8)f.name)
+	}
+	cd_at := b.count
+	collections.array_alloc_append_slice(&b, collections.array_alloc_slice(&central))
+	le32(&b, 0x06054b50); le16(&b, 0); le16(&b, 0); le16(&b, len(files)); le16(&b, len(files))
+	le32(&b, central.count); le32(&b, cd_at); le16(&b, 0)
+	return collections.array_alloc_slice(&b)
+}
+
+// A tar header block (ustar) for `name`, of `size` bytes, of `kind`.
+@(private = "file")
+tar_header :: proc(b: ^collections.Array(u8), name: string, size: int, kind: u8) {
+	h: [512]u8
+	copy(h[0:100], name)
+	copy(h[100:108], "0000644\x00")
+	copy(h[124:136], fmt.printf_alloc(context.temp_allocator, "%011o\x00", fmt.value(size)))
+	copy(h[136:148], fmt.printf_alloc(context.temp_allocator, "%011o\x00", fmt.value(1735689600)))   // (2025-01-01)
+	h[156] = kind
+	copy(h[257:263], "ustar\x00")
+	copy(h[263:265], "00")
+	for i in 148 ..< 156 { h[i] = ' ' }
+	sum := 0
+	for x in h { sum += int(x) }
+	copy(h[148:156], fmt.printf_alloc(context.temp_allocator, "%06o\x00 ", fmt.value(sum)))
+	collections.array_alloc_append_slice(b, h[:])
+}
+
+@(private = "file")
+tar_data :: proc(b: ^collections.Array(u8), data: string) {
+	collections.array_alloc_append_slice(b, transmute([]u8)data)
+	for b.count % 512 != 0 { collections.array_alloc_append(b, 0) }
+}
+
+@(private = "file")
+LONG :: "a folder with a name longer than a hundred letters, as GNU tar writes it in an entry of its own before the file/notes.txt"
+
+@(private = "file")
+make_tar :: proc() -> []u8 {
+	b := collections.array_alloc_make(context.temp_allocator, u8, 0)
+	tar_header(&b, "x/", 0, '5')
+	tar_header(&b, "x/c.txt", 4, '0'); tar_data(&b, "tar!")
+	tar_header(&b, "././@LongLink", len(LONG) + 1, 'L'); tar_data(&b, (strings.concatenate(context.temp_allocator, []string{LONG, "\x00"}) or_else ""))
+	tar_header(&b, "short", 5, '0'); tar_data(&b, "long!")
+	for _ in 0 ..< 1024 { collections.array_alloc_append(&b, 0) }
+	return collections.array_alloc_slice(&b)
+}
+
+@(private = "file")
+names :: proc(list: []archive.Entry) -> string {
+	n := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for e in list { collections.array_alloc_append(&n, e.dir ? (strings.concatenate(context.temp_allocator, []string{e.name, "/"}) or_else "") : e.name) }
+	slice.sort(collections.array_alloc_slice(&n))
+	return (strings.join(context.temp_allocator, collections.array_alloc_slice(&n), " ") or_else "")
+}
+
+@(test)
+a_zip_is_listed_and_read :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t)
+	path := fmt.printf_alloc(context.temp_allocator, "%s/a.zip", fmt.value(dir))
+	files := []Zip_File{{"a.txt", "hello", false}, {"dir/b.txt", strings.repeat_alloc(context.temp_allocator, "deflated ", 50), true}}
+	testing.expect(t, os.write_entire_file(path, make_zip(files)))
+	idx, err := archive.open(path)
+	defer archive.index_destroy(&idx)
+	testing.expect_value(t, err, archive.Error.None)
+	top := collections.array_alloc_make(context.temp_allocator, archive.Entry, 0)
+	archive.children(&idx, "", &top)
+	testing.expect_value(t, names(collections.array_alloc_slice(&top)), "a.txt dir/")
+	inside := collections.array_alloc_make(context.temp_allocator, archive.Entry, 0)
+	archive.children(&idx, "dir", &inside)
+	testing.expect_value(t, names(collections.array_alloc_slice(&inside)), "dir/b.txt")
+	a, aerr := archive.read(&idx, "a.txt", allocator = context.temp_allocator)
+	testing.expect(t, aerr == .None && string(a) == "hello", "stored")
+	b, berr := archive.read(&idx, "dir/b.txt", allocator = context.temp_allocator)
+	testing.expect(t, berr == .None && string(b) == files[1].data, "deflated")
+	testing.expect(t, inside.data[0].mtime > 0, "its date")
+	out := fmt.printf_alloc(context.temp_allocator, "%s/out/b.txt", fmt.value(dir))
+	testing.expect_value(t, archive.extract(&idx, "dir/b.txt", out), archive.Error.None)
+	got, _ := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, out)
+	testing.expect_value(t, string(got), files[1].data)
+	_, nerr := archive.read(&idx, "nope.txt")
+	testing.expect_value(t, nerr, archive.Error.Not_Found)
+}
+
+// The day-one break of a carried zip: offsets written relative to the zip's own start instead of the file's. A host of
+// odd length before it, a file that deflates and one that does not (stored), read back through open_as.
+@(test)
+a_zip_written_after_a_program_reads_back_from_the_whole_file :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t)
+	host := fmt.printf_alloc(context.temp_allocator, "%s/host", fmt.value(dir))
+	testing.expect(t, os.write_entire_file(host, transmute([]u8)strings.repeat_alloc(context.temp_allocator, "\x7fELF host bytes ", 999)))
+	noise := memory.allocator_make_slice(context.temp_allocator, u8, 4096)
+	for &b, i in noise { b = u8((i * 7919 + i / 3) ~ (i >> 2)) }   // (barely compressible: stored)
+	text := strings.repeat_alloc(context.temp_allocator, "the working man's tools ", 200)
+	path := fmt.printf_alloc(context.temp_allocator, "%s/bundle.exe", fmt.value(dir))
+	w: archive.Zip_Writer
+	testing.expect_value(t, archive.zip_begin(&w, path, after = host), archive.Error.None)
+	testing.expect_value(t, archive.zip_add(&w, "a/text.txt", transmute([]u8)text), archive.Error.None)
+	testing.expect_value(t, archive.zip_add(&w, "a/noise.bin", noise, mode = 0o755), archive.Error.None)
+	testing.expect_value(t, archive.zip_end(&w), archive.Error.None)
+
+	_, by_name := archive.open(path)
+	testing.expect_value(t, by_name, archive.Error.Not_An_Archive)   // (".exe" names no archive)
+	idx, err := archive.open_as(path, .Zip)
+	defer archive.index_destroy(&idx)
+	testing.expect_value(t, err, archive.Error.None)
+	testing.expect_value(t, idx.entries.count, 2)
+	got, gerr := archive.read(&idx, "a/text.txt", allocator = context.temp_allocator)
+	testing.expect(t, gerr == .None && string(got) == text, "the deflated file")
+	testing.expect(t, archive.find(&idx, "a/text.txt").packed < i64(len(text)), "deflated")
+	raw, rerr := archive.read(&idx, "a/noise.bin", allocator = context.temp_allocator)
+	testing.expect(t, rerr == .None && slice.equal(raw, noise), "the stored file")
+	whole, _ := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, path)
+	testing.expect(t, strings.has_prefix(string(whole), "\x7fELF host bytes "), "the program's bytes first, as they were")
+
+	bad: archive.Zip_Writer
+	archive.zip_begin(&bad, fmt.printf_alloc(context.temp_allocator, "%s/bad.zip", fmt.value(dir)))
+	testing.expect_value(t, archive.zip_add(&bad, "../out", noise), archive.Error.Unsafe_Name)
+	testing.expect_value(t, archive.zip_end(&bad), archive.Error.Unsafe_Name)
+}
+
+@(test)
+a_tar_and_a_gzipped_tar_are_listed_and_read :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t)
+	plain := make_tar()
+	for name in ([]string{"b.tar", "b.tar.gz"}) {
+		path := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(dir), fmt.value(name))
+		data := strings.has_suffix(name, ".gz") ? flate.deflate(.Gzip, plain, context.temp_allocator) : plain
+		testing.expect(t, os.write_entire_file(path, data))
+		idx, err := archive.open(path)
+		defer archive.index_destroy(&idx)
+		testing.expect_value(t, err, archive.Error.None)
+		top := collections.array_alloc_make(context.temp_allocator, archive.Entry, 0)
+		archive.children(&idx, "", &top)
+		testing.expectf(t, names(collections.array_alloc_slice(&top)) == "a folder with a name longer than a hundred letters, as GNU tar writes it in an entry of its own before the file/ x/", "%s: %s", fmt.value(name), fmt.value(names(collections.array_alloc_slice(&top))))
+		c, cerr := archive.read(&idx, "x/c.txt", allocator = context.temp_allocator)
+		testing.expectf(t, cerr == .None && string(c) == "tar!", "%s: %v %q", fmt.value(name), fmt.value((proc "contextless" (_v: archive.Error) -> string { #partial switch _v { case .None: return "None"; case .Unreadable: return "Unreadable"; case .Not_An_Archive: return "Not_An_Archive"; case .Bad_Data: return "Bad_Data"; case .Unsupported: return "Unsupported"; case .Not_Found: return "Not_Found"; case .Too_Large: return "Too_Large"; case .Unsafe_Name: return "Unsafe_Name"; }; return "" })(cerr)), fmt.value(string(c)))
+		l, lerr := archive.read(&idx, LONG, allocator = context.temp_allocator)
+		testing.expectf(t, lerr == .None && string(l) == "long!", "%s: the long name: %v", fmt.value(name), fmt.value((proc "contextless" (_v: archive.Error) -> string { #partial switch _v { case .None: return "None"; case .Unreadable: return "Unreadable"; case .Not_An_Archive: return "Not_An_Archive"; case .Bad_Data: return "Bad_Data"; case .Unsupported: return "Unsupported"; case .Not_Found: return "Not_Found"; case .Too_Large: return "Too_Large"; case .Unsafe_Name: return "Unsafe_Name"; }; return "" })(lerr)))
+	}
+}
+
+@(test)
+a_name_out_of_its_folder_is_refused :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t)
+	path := fmt.printf_alloc(context.temp_allocator, "%s/evil.zip", fmt.value(dir))
+	testing.expect(t, os.write_entire_file(path, make_zip({{"../evil.txt", "no", false}, {"ok/../../up.txt", "no", false}, {"C:/x.txt", "no", false}, {"fine.txt", "yes", false}})))
+	idx, _ := archive.open(path)
+	defer archive.index_destroy(&idx)
+	// (left out of the index: not listed, not taken out)
+	top := collections.array_alloc_make(context.temp_allocator, archive.Entry, 0)
+	archive.children(&idx, "", &top)
+	testing.expect_value(t, names(collections.array_alloc_slice(&top)), "fine.txt")
+	testing.expect_value(t, archive.extract(&idx, "../evil.txt", fmt.printf_alloc(context.temp_allocator, "%s/out/evil.txt", fmt.value(dir))), archive.Error.Unsafe_Name)
+	testing.expect_value(t, archive.extract(&idx, "ok/../../up.txt", fmt.printf_alloc(context.temp_allocator, "%s/out/up.txt", fmt.value(dir))), archive.Error.Unsafe_Name)
+	_, kerr := archive.open(fmt.printf_alloc(context.temp_allocator, "%s/not.txt", fmt.value(dir)))
+	testing.expect_value(t, kerr, archive.Error.Not_An_Archive)
+}

@@ -1,0 +1,58 @@
+#module tk
+
+fmt :: #import "formula:format"
+#import "formula:os"
+toolbox :: #import "../../src/toolbox"
+release :: #import "../../src/release"
+#import "formula:memory"
+#import "base:target"
+
+// Publishes a version of gui_toolkit, on Windows or Linux (CONTRIBUTING.md, "Publishing a version"), from a clean checkout:
+// any branch, a worktree or a detached HEAD. The version is "patch", "minor", "major" (the next after the last tag on
+// origin) or an exact x.y.z. release.publish fetches origin, merges master in when HEAD lacks some of it and takes the number, then:
+//   1. tools/changelog assembles the fragments of changelog.d into the version's CHANGELOG.md section, and writes the version in
+//      ui/version.odin and the README's badge;
+//   2. on Windows, the About picture (docs/screenshots/about.png shows the version) is taken again from fidget; elsewhere it stays;
+//   3. that is committed as "<version>: <summary>" and tagged v<version> (annotated: signed tags need it);
+//   4. unless -no-push: master and the tag are pushed at once (atomic); when origin moved meanwhile, it starts again with the
+//      next number. Then the GitHub release is made with the section as its notes (gh).
+// -no-push stops after the tag, to look at the commit (`git tag -d v<version>` and `git reset --hard HEAD~1` undo it).
+Release_Job :: struct {
+	root:      string,
+	changelog: string,
+	summary:   string,
+}
+
+run_release :: proc(args: []string) -> string {
+	job := Release_Job{root = toolkit_root(), summary = toolbox.flag_value(args, "summary")}
+	job.changelog = join({job.root, "build", "changelog.exe" #if target.OS == .Windows else "changelog"})
+	if !toolbox.formula_build_exe({pkg = join({job.root, "tools", "changelog"}), out = job.changelog, root = job.root, collections = toolbox.toolkit_collections(job.root)}) { return "building tools/changelog failed" }
+	if !toolbox.run({job.changelog, "-check"}, {dir = job.root}) { return "changelog.d has fragments to fix first" }
+
+	version, why := release.publish({dir = job.root, asked = toolbox.plain_args(args)[0], write = release_write, user = &job, no_push = toolbox.has_flag(args, "no-push")})
+	if why != "" { return why }
+	tag := fmt.printf_alloc(context.temp_allocator, "v%s", fmt.value(version))
+	if toolbox.has_flag(args, "no-push") { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "committed and tagged %s (not pushed)\n", fmt.value(tag))); return "" }
+
+	notes := join({job.root, "build", fmt.printf_alloc(context.temp_allocator, "gui_toolkit-%s-notes.md", fmt.value(version))})
+	if !toolbox.run({job.changelog, "-section", fmt.printf_alloc(context.temp_allocator, "-version:%s", fmt.value(version)), fmt.printf_alloc(context.temp_allocator, "-out:%s", fmt.value(notes))}, {dir = job.root}) { return "reading the CHANGELOG section failed" }
+	defer os.remove(notes)
+	if !toolbox.run({"gh", "release", "create", tag, "--title", fmt.printf_alloc(context.temp_allocator, "gui_toolkit %s", fmt.value(version)), "--notes-file", notes, "--verify-tag", "--latest"}, {dir = job.root}) { return "gh release create failed" }
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "released %s\n", fmt.value(tag)))
+	return ""
+}
+
+@(private = "file")
+release_write :: proc(version: string, user: rawptr) -> (paths: []string, subject: string, why: string) {
+	job := (^Release_Job)(user)
+	if !toolbox.run({job.changelog, "-assemble", fmt.printf_alloc(context.temp_allocator, "-version:%s", fmt.value(version))}, {dir = job.root}) { return nil, "", "assembling the CHANGELOG failed" }
+	if !toolbox.run({job.changelog, "-check", fmt.printf_alloc(context.temp_allocator, "-release:%s", fmt.value(version))}, {dir = job.root}) { return nil, "", "the release is not consistent" }
+	#if target.OS == .Windows {
+		if shot := screenshots(job.root, {build = true, only = {"about"}, width = SHOTS_WIDTH}); shot != "" { return nil, "", fmt.printf_alloc(context.temp_allocator, "the About picture failed: %s", fmt.value(shot)) }
+	} else {
+		_ = os.write_standard_output("tk release: the About picture is taken on Windows (fidget): it stays as it is\n")
+	}
+	paths = memory.allocator_make_slice(context.temp_allocator, string, 5)
+	copy(paths, []string{"CHANGELOG.md", "changelog.d", "src/ui/version.fm", "README.md", "docs/screenshots/about.png"})
+	return paths, job.summary != "" ? fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(version), fmt.value(job.summary)) : version, ""
+}

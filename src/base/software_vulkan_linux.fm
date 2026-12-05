@@ -1,0 +1,21 @@
+#+build linux
+#module gt_base
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strings"
+#import "formula:collections"
+
+// Where Vulkan's loader looks for drivers, in its order: each folder of XDG_DATA_DIRS (Mesa's package off NixOS, a
+// development shell's), then NixOS's drivers and the system's. In temp memory.
+@(private)
+software_vulkan_folders :: proc() -> []string {
+	out := collections.array_alloc_make(context.temp_allocator, string, 0)
+	data, _ := os.lookup_env(context.temp_allocator, "XDG_DATA_DIRS")
+	if data == "" { data = "/usr/local/share:/usr/share" }
+	for d in strings.split_alloc(context.temp_allocator, data, ":") {
+		if d != "" { collections.array_alloc_append(&out, fmt.printf_alloc(context.temp_allocator, "%s/vulkan/icd.d", fmt.value(d))) }
+	}
+	collections.array_alloc_append_slice(&out, []string{"/run/opengl-driver/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d"})
+	return collections.array_alloc_slice(&out)
+}

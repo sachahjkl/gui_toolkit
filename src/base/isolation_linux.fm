@@ -1,0 +1,59 @@
+#+build linux
+#module gt_base
+
+@(require) #import "base:runtime"   // (the init's, in a test build only)
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strings"
+#import "formula:collections"
+#import "formula:memory"
+
+// A test process isolates itself before its main: whatever started it (run_tests, odin test by hand, a test's own child),
+// it reaches neither the person's desktop nor their bus nor their graphics card (isolation.odin).
+@(init, private = "file")
+isolation_init :: proc "contextless" () {
+	#if #config(TEST, false) {
+		context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+		defer memory.allocator_free_all(context.temp_allocator)
+		isolate_process()
+	}
+}
+
+// Applies isolated_env to this process's own environment: what its later connections and its children read.
+isolate_process :: proc() {
+	before, err := os.environ_list(context.temp_allocator)
+	if !err { return }
+	after := isolated_env(before)
+	name :: proc(e: string) -> string { eq := strings.index_byte(e, '='); return eq > 0 ? e[:eq] : e }
+	next: for b in before {
+		for a in after { if name(a) == name(b) { continue next } }
+		_ = os.unset_env(name(b))
+	}
+	for a in after {
+		eq := strings.index_byte(a, '=')
+		if eq <= 0 { continue }
+		if v, _ := os.lookup_env(context.temp_allocator, a[:eq]); v != a[eq + 1:] { _ = os.set_env(a[:eq], a[eq + 1:]) }
+	}
+}
+
+@(private)
+isolation_exists :: proc(path: string) -> bool { return os.path_exists(path) }
+
+// Mesa's EGL vendor file (50_mesa.json): `given` (TOOLKIT_TEST_MESA_EGL, the dev shell's) when it is one, else the first in
+// libglvnd's folders (`dirs`, __EGL_VENDOR_LIBRARY_DIRS, then XDG_DATA_DIRS's, NixOS's and the system's). In temp memory.
+mesa_egl_vendor :: proc(given, dirs, data_dirs: string) -> (path: string, ok: bool) {
+	if given != "" && isolation_is_mesa_egl(given) && os.path_exists(given) { return given, true }
+	folders := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for d in strings.split_alloc(context.temp_allocator, dirs, ":") { if d != "" { collections.array_alloc_append(&folders, d) } }
+	data := data_dirs != "" ? data_dirs : "/usr/local/share:/usr/share"
+	for d in strings.split_alloc(context.temp_allocator, data, ":") { if d != "" { collections.array_alloc_append(&folders, fmt.printf_alloc(context.temp_allocator, "%s/glvnd/egl_vendor.d", fmt.value(d))) } }
+	collections.array_alloc_append_slice(&folders, []string{"/run/opengl-driver/share/glvnd/egl_vendor.d", "/etc/glvnd/egl_vendor.d", "/usr/share/glvnd/egl_vendor.d"})
+	for folder in collections.array_alloc_slice(&folders) {
+		entries, rerr := os.read_directory_entries_err(context.temp_allocator, folder)
+		if rerr != .None { continue }
+		for e in entries {
+			if e.type != .Directory && isolation_is_mesa_egl(e.name) { return strings.clone_or_empty(context.temp_allocator, e.fullpath), true }
+		}
+	}
+	return "", false
+}

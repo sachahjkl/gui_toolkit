@@ -1,0 +1,46 @@
+#module markdown_test
+
+// Link words (src/md/features/link-words.md): a program's own words, by their prefix, are links in plain text, in
+// Markdown and alone in inline code; not inside another word; the word is its own target. (The prefixes are the
+// process's: this binary sets them once, here.)
+
+#import "formula:testing"
+#import "gt:markdown"
+#import "gt:ui"
+#import "formula:collections"
+#import "formula:os"
+fmt :: #import "formula:format"
+
+@(test)
+a_program_s_words_are_links :: proc(t: ^testing.T) {
+	ui.link_words_set({"zzq_"})
+	links :: proc(runs: []ui.Rich_Run) -> collections.Array(string) {
+		out := collections.array_alloc_make(context.temp_allocator, string, 0)
+		for r in runs { if r.link != "" { collections.array_alloc_append(&out, r.link) } }
+		return out
+	}
+	Case :: struct { text: string, want: []string }
+	plain := []Case{
+		{"open zzq_A1b2 now.", {"zzq_A1b2"}},
+		{"(zzq_x_9), then https://a.b and zzq_y", {"zzq_x_9", "https://a.b", "zzq_y"}},
+		{"xzzq_no zzq_ zzq", {}},
+	}
+	for c in plain {
+		runs := collections.array_alloc_make(context.temp_allocator, ui.Rich_Run, 0)
+		ui.rich_links(c.text, {}, &runs)
+		got := links(collections.array_alloc_slice(&runs))
+		testing.expectf(t, got.count == len(c.want), "%q: %v, wanted %v", fmt.value(c.text), fmt.value(fmt.printf_alloc(context.allocator, "[len=%d]", fmt.value(len(collections.array_alloc_slice(&got))))), fmt.value(fmt.printf_alloc(context.allocator, "[len=%d]", fmt.value(len(c.want)))))
+		for w, i in c.want { if i < got.count { testing.expect_value(t, got.data[i], w) } }
+	}
+	md := []Case{
+		{"the **session** zzq_abc ended", {"zzq_abc"}},
+		{"see `zzq_def` and `zzq_ x` and ``", {"zzq_def"}},
+	}
+	for c in md {
+		runs := collections.array_alloc_make(context.temp_allocator, ui.Rich_Run, 0)
+		markdown.inline_runs(c.text, {}, &runs)
+		got := links(collections.array_alloc_slice(&runs))
+		testing.expectf(t, got.count == len(c.want), "%q: %v, wanted %v", fmt.value(c.text), fmt.value(fmt.printf_alloc(context.allocator, "[len=%d]", fmt.value(len(collections.array_alloc_slice(&got))))), fmt.value(fmt.printf_alloc(context.allocator, "[len=%d]", fmt.value(len(c.want)))))
+		for w, i in c.want { if i < got.count { testing.expect_value(t, got.data[i], w) } }
+	}
+}

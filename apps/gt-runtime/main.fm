@@ -1,0 +1,26 @@
+// gt-runtime: one plugin run as an application (app/app.odin says what it is).
+//
+//   gt-runtime <folder>       a plugin's folder (its plugin.json and its files)
+//   gt-runtime <main.js>      a lone file: its manifest is implied (its name, one view "main")
+#module gt_runtime
+
+fmt :: #import "formula:format"
+#import "formula:os"
+host :: #import "gt:host"
+#import "gt:platform"
+runtime_app :: #import "app"
+
+main :: proc() {
+	if len(os.args) < 2 || os.args[1] == "--help" || os.args[1] == "-h" {
+		_ = os.write_standard_error("gt-runtime <folder or main.js>: runs one plugin as an application\n")
+		os.exit_process(len(os.args) < 2 ? 2 : 0)
+	}
+	app := runtime_app.open({path = os.args[1]})
+	if app == nil { os.exit_process(1) }
+	defer runtime_app.close(app)
+	platform.show_window(app.main.win)
+	for !platform.is_closed(app.main.win) {
+		host.hosts_wait({&app.main})
+		runtime_app.frame(app)
+	}
+}

@@ -9,9 +9,9 @@ The pieces, one per concern:
 | Piece | Where | What it does |
 |---|---|---|
 | `gt:licence` (package `tk_licence`) | `src/licence` | the key's format, its check, its store in the user's folder (the program) |
-| the tool's commands | `src/toolbox/licence.odin` | the key pair, a licence issued by hand, a check, the Paddle catalogue, the Worker's secrets |
+| the tool's commands | `src/toolbox/licence.fm` | the key pair, a licence issued by hand, a check, the Paddle catalogue, the Worker's secrets |
 | the Worker | `licence-worker/` | a Cloudflare Worker: Paddle's webhook to a signed licence, kept, mailed, shown. One deploy per product |
-| the pages | `src/site/licence.odin` | the pricing page's buy block, the thank-you page, six template pages |
+| the pages | `src/site/licence.fm` | the pricing page's buy block, the thank-you page, six template pages |
 | the secrets | the program's `secrets/` | the private key and Paddle's keys, encrypted with sops |
 
 The flow of a purchase: the pricing page opens Paddle's checkout; Paddle reports the paid transaction to the Worker; the
@@ -218,7 +218,7 @@ Its routes: `POST /paddle/webhook`, `GET /licence?txn=` (the thank-you page), `G
 one Durable Object: a webhook delivered twice issues one licence and sends one mail. The buyer's name and address are
 removed after `PII_RETENTION_DAYS`.
 
-Its tests run with a sample product whose constants are those of `src/licence/licence_test.odin`: the Worker signs the very
+Its tests run with a sample product whose constants are those of `src/licence/licence_test.fm`: the Worker signs the very
 texts the Odin package signs for the same fields, with and without years of updates, and Wren's settings give Wren's
 licences.
 
@@ -308,7 +308,7 @@ questions), the refunds (Paddle handles them, the statutory withdrawal, the effe
 payments, software and licenses, consumer disputes). Every page has
 a bar with the program's name and a foot with the home, the shop's pages in the order of the site's footer (`SHOP_LINKS`),
 GitHub (`Shop.repository`) and the seller. Its title is "Pricing · name": the nav's word ([site.md](site.md), "The nav and
-the footer"). A program gives its `Shop` as `Meta.shop`, and `build_changelog` writes the pages. Their style is `LICENCE_CSS` (`src/site/licence_css.odin`),
+the footer"). A program gives its `Shop` as `Meta.shop`, and `build_changelog` writes the pages. Their style is `LICENCE_CSS` (`src/site/licence_css.fm`),
 put in each page's head by `{{shop_css}}`: it brings no colour of its own and reads the site's custom properties (`--text`,
 `--muted` or `--weak`, `--soft` or `--faint`, `--surface` or `--bg2`, `--surface-2` or `--bg3`, `--line-2` or `--line`,
 `--accent`, `--accent-ink`), so each program keeps its accent and its light theme, and writes no CSS for these pages. A site

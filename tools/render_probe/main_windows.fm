@@ -1,0 +1,84 @@
+#+build windows
+// Draws a few primitives with the offscreen renderer and writes the pixels as a PPM; prints timings. For bringing up and
+// comparing a render backend:
+//   odin run tools/render_probe -define:TOOLKIT_RENDER=vulkan -- build/probe_vulkan.ppm [software]
+#module main
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strings"
+time :: #import "formula:temporal"
+thread :: #import "formula:threads"
+#import "base:runtime"
+win :: #import "formula:windows"
+#import "../../src/draw"
+#import "../../src/font"
+#import "../../src/render"
+
+veh :: proc "system" (info: ^win.EXCEPTION_POINTERS) -> win.LONG {
+	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "exception 0x%X at %v\n", fmt.value(info.ExceptionRecord.ExceptionCode), fmt.value(info.ExceptionRecord.ExceptionAddress)))
+	return win.EXCEPTION_CONTINUE_SEARCH
+}
+
+main :: proc() {
+	if len(os.args) > 5 { win.AddVectoredExceptionHandler(0, veh) }
+	if len(os.args) > 4 {
+		th := thread.create_and_start(proc() { run() })
+		thread.join(th)
+		return
+	}
+	run()
+}
+
+run :: proc() {
+	out := len(os.args) > 1 ? os.args[1] : "build/probe.ppm"
+	software := len(os.args) > 2 && os.args[2] == "software"
+	t0 := os.tick_now()
+	r: render.Renderer
+	fonts: font.State
+	dc: draw.Context
+	size := [2]int{320, 200}
+	_ = os.write_standard_error("-- init_offscreen\n")
+	if !render.init_offscreen(&r, size, software = software, space = .Srgb) { _ = os.write_standard_error("probe: init_offscreen failed\n"); os.exit_process(1) }
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "backend %s, adapter %s, init %.1f ms\n", fmt.value(render.backend_name()), fmt.value(render.adapter_description(&r)), fmt.value(time.duration_milliseconds(os.tick_since(t0)))))
+	_ = os.write_standard_error("-- font/draw init\n")
+	font.init(&fonts)
+	draw.init(&dc, &r, &fonts)
+	id, ok, _ := font.load_system_or_embedded(&fonts, "C:/Windows/Fonts/segoeui.ttf", font.FALLBACK_UI_DATA)
+	if !ok { _ = os.write_standard_error("probe: font\n"); os.exit_process(1) }
+	render.set_gpu_profile(&r, true)
+	for i in 0 ..< 12 {
+		t1 := os.tick_now()
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v\n", fmt.value("-- frame"), fmt.value(i)))
+		draw.begin_frame(&dc, {f32(size.x), f32(size.y)})
+		render.frame_begin(&r, {1, 1, 1, 1})
+		draw.rect(&dc, {{10, 10}, {150, 90}}, draw.hex(0x3366ccff), 12)
+		draw.rect(&dc, {{10, 10}, {150, 90}}, draw.hex(0x000000ff), 12, 2)
+		a, b := draw.hex(0xff5533ff), draw.hex(0x33ff99ff)
+		draw.rect_corners(&dc, {{170, 10}, {300, 90}}, {a, b, a, b}, {20, 20, 20, 20})
+		draw.rect(&dc, {{20, 110}, {200, 170}}, draw.srgb(0, 0, 0, 0.5), 10, 0, 8)
+		draw.text(&dc, id, 20, {24, 130}, draw.hex(0x101010ff), "Hello, probe 123")
+		if len(os.args) > 3 {
+			draw.box_shadow(&dc, {{210, 110}, {290, 170}}, {10, 10, 10, 10}, 5, {0, 0, 0, 1}, {{206, 106}, {266, 166}}, {10, 10, 10, 10})
+			draw.inset_shadow(&dc, {{210, 110}, {290, 170}}, {14, 14, 14, 14}, {{230, 120}, {270, 160}}, {6, 6, 6, 6}, 4, {0, 0, 0, 1})
+		}
+		draw.end_frame(&dc)
+		render.frame_end(&r)
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "frame %d: %.2f ms\n", fmt.value(i), fmt.value(time.duration_milliseconds(os.tick_since(t1)))))
+	}
+	if prof, have := render.gpu_profile(&r); have { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "gpu %.4f ms (profile frame %d): draw %.4f, upload %.4f, copy %.4f\n", fmt.value(render.gpu_ms(&r)), fmt.value(prof.frame), fmt.value(prof.steps[.Draw_Frame].ms), fmt.value(prof.steps[.Upload].ms), fmt.value(prof.steps[.Copy].ms))) } else { _ = os.write_standard_output("no gpu profile\n") }
+	px := render.read_pixels(&r)
+	sb: strings.Allocator_Builder
+	fmt.printf_builder(&sb, "P6\n%d %d\n255\n", fmt.value(size.x), fmt.value(size.y))
+	for i in 0 ..< size.x * size.y { strings.allocator_builder_append_byte(&sb, px[i * 4]); strings.allocator_builder_append_byte(&sb, px[i * 4 + 1]); strings.allocator_builder_append_byte(&sb, px[i * 4 + 2]) }
+	_ = os.write_entire_file(out, strings.allocator_builder_to_bytes(&sb))
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "wrote %s; sample (30,30) = %v, (200,50) = %v\n", fmt.value(out), fmt.value(px[(30 * size.x + 30) * 4:][:4]), fmt.value(px[(50 * size.x + 200) * 4:][:4])))
+	_ = os.write_standard_error("-- draw.destroy\n")
+	draw.destroy(&dc)
+	_ = os.write_standard_error("-- font.destroy\n")
+	font.destroy(&fonts)
+	_ = os.write_standard_error("-- render.destroy\n")
+	render.destroy(&r)
+	_ = os.write_standard_error("-- done\n")
+}

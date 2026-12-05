@@ -1,0 +1,11 @@
+#+build linux
+#module process_start_test
+
+#import "formula:os"
+#import "formula:linux"
+
+// Clears close-on-exec on `f`, as a library that opens without O_CLOEXEC leaves a descriptor.
+@(private)
+make_inheritable :: proc(f: ^os.File) -> bool {
+	return linux.fcntl(i32(os.fd(f)), linux.F_SETFD, i32(0)) == .NONE
+}

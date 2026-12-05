@@ -1,0 +1,175 @@
+#module main
+
+fmt :: #import "formula:format"
+#import "formula:os"
+filepath :: #import "formula:path"
+#import "formula:slice"
+#import "formula:strings"
+time :: #import "formula:temporal"
+fsx :: #import "../../src/fsx"
+#import "../../src/render"
+toolbox :: #import "../../src/toolbox"
+tk :: #import "../tk"
+#import "formula:collections"
+
+// The modules an entry file imports (compiled first, linked with it).
+IMPORTS := [render.Bento_File][]render.Bento_File{
+	.Rect   = {},
+	.Slug   = {.Rect},
+	.Frame  = {.Rect, .Slug},
+	.Filter = {},
+	.Mip    = {},
+	.Video  = {},
+	.Canvas = {},
+	.App    = {.Rect},   // and the program's `app` (write_app)
+}
+
+// Shokado's tools in a per-process temp folder under build/tmp: `work`, where every module's bytecode is written as
+// <module>.sbc, what imports find along -i.
+Compiler :: struct {
+	using tools: tk.Shokado,
+	work:        string,
+}
+
+compiler_make :: proc(root: string, shokado: tk.Shokado, name: string) -> Compiler {
+	// Per-process unique folder so concurrent runs never clobber each other's .sbc / out.* files.
+	unique := fmt.printf_alloc(context.temp_allocator, "%s-%d-%d", fmt.value(name), fmt.value(os.get_pid()), fmt.value(os.tick_now().nanoseconds))
+	work, _ := strings.join(context.temp_allocator, []string{root, "build", "tmp", unique}, "/")
+	if err := os.make_directory_all_err(work); err != .None && err != .Exist { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v %v\n", fmt.value("shaders: cannot make"), fmt.value(work), fmt.value(int(err)))); os.exit_process(1) }
+	return {shokado, work}
+}
+
+compiler_destroy :: proc(c: Compiler) {
+	_ = os.remove_tree(c.work)
+}
+
+compiler_run :: proc(c: Compiler, args: ..string) {
+	if !toolbox.run(args, {dir = c.work}) {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "shaders: %s failed\n", fmt.value((strings.join(context.temp_allocator, args, " ") or_else ""))))
+		os.exit_process(1)
+	}
+}
+
+// Reads a renderer Bento source from disk so a prebuilt shaders tool never compiles stale #load text.
+read_bento_file :: proc(root, rel_name: string) -> string {
+	path, _ := strings.join(context.temp_allocator, []string{root, "src", "render", rel_name}, "/")
+	data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, path)
+	if err != .None { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v %v\n", fmt.value("shaders: cannot read"), fmt.value(path), fmt.value(int(err)))); os.exit_process(1) }
+	return string(data)
+}
+
+// Compiles `source` (its text written into the work folder as <name>.bento, so that what is compiled is what is hashed) to
+// <out>.sbc.
+compile :: proc(c: Compiler, name, text, out: string) {
+	src, _ := strings.join(context.temp_allocator, []string{c.work, fmt.printf_alloc(context.temp_allocator, "%s.bento", fmt.value(name))}, "/")
+	if err := os.write_entire_file(src, transmute([]u8)text); !err { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v %v\n", fmt.value("shaders: cannot write"), fmt.value(src), fmt.value(err))); os.exit_process(1) }
+	compiler_run(c, c.compiler, "-i", c.work, "-i", filepath.parent(c.std), src, "-o", fmt.printf_alloc(context.temp_allocator, "%s.sbc", fmt.value(out)))
+}
+
+// Links <entry_file>.sbc with `modules` and the standard library into linked.sbc.
+link :: proc(c: Compiler, entry_file: string, modules: []string) {
+	args := collections.array_alloc_make(context.temp_allocator, string, 0)
+	collections.array_alloc_append_slice(&args, []string{c.linker, "-o", "linked.sbc", fmt.printf_alloc(context.temp_allocator, "%s.sbc", fmt.value(entry_file))})
+	for m in modules { collections.array_alloc_append(&args, fmt.printf_alloc(context.temp_allocator, "%s.sbc", fmt.value(m))) }
+	collections.array_alloc_append(&args, c.std)
+	compiler_run(c, ..collections.array_alloc_slice(&args))
+}
+
+// An entry point of linked.sbc as SPIR-V (Vulkan 1.3) and DXIL, using the exact skd-llc flags recorded in the hashes.
+generate :: proc(c: Compiler, entry: string) -> (spirv, dxil: []u8) {
+	run_target :: proc(c: Compiler, flags: []string, entry, out: string) {
+		args := collections.array_alloc_make(context.temp_allocator, string, len(flags) + 5)
+		collections.array_alloc_append_slice(&args, []string{c.generator, "linked.sbc"})
+		collections.array_alloc_append_slice(&args, flags)
+		collections.array_alloc_append_slice(&args, []string{fmt.printf_alloc(context.temp_allocator, "--entry=%s", fmt.value(entry)), "-o", out})
+		compiler_run(c, ..collections.array_alloc_slice(&args))
+	}
+	run_target(c, render.SHOKADO_SPIRV_FLAGS, entry, "out.spv")
+	run_target(c, render.SHOKADO_DXIL_FLAGS, entry, "out.dxil")
+	read :: proc(c: Compiler, name: string) -> []u8 {
+		path, _ := strings.join(context.temp_allocator, []string{c.work, name}, "/")
+		data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, path)
+		if err != .None || len(data) == 0 { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v\n", fmt.value("shaders: no"), fmt.value(path))); os.exit_process(1) }
+		return data
+	}
+	return read(c, "out.spv"), read(c, "out.dxil")
+}
+
+// Writes `data` to `path` atomically when it differs (`check`: only says so). 1 when it differed.
+write_if_stale :: proc(path: string, data: []u8, check: bool) -> int {
+	old, _ := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, path)
+	if slice.equal(old, data) { return 0 }
+	if check { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%s is stale\n", fmt.value(path))); return 1 }
+	if err := os.make_directory_all_err(filepath.parent(path)); err != .None && err != .Exist { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v %v\n", fmt.value("shaders: cannot make dir for"), fmt.value(path), fmt.value(int(err)))); os.exit_process(1) }
+	if !fsx.write_atomic(path, data) { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v\n", fmt.value("shaders: cannot write"), fmt.value(path))); os.exit_process(1) }
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%s written (%d bytes)\n", fmt.value(path), fmt.value(len(data))))
+	return 1
+}
+
+// Compiles a library module and its imported modules first so compilation never depends on enum order.
+compile_module_tree :: proc(c: Compiler, texts: ^[render.Bento_File]string, compiled: ^[render.Bento_File]bool, f: render.Bento_File) {
+	if compiled[f] { return }
+	for dep in IMPORTS[f] { compile_module_tree(c, texts, compiled, dep) }
+	d := render.BENTO[f]
+	compile(c, d.module, texts[f], d.module)
+	compiled[f] = true
+}
+
+// The renderer's blobs (render.SHADER_ENTRIES) and bento.sha256. The blobs that differ.
+write_renderer :: proc(root: string, shokado: tk.Shokado, check: bool) -> (stale: int) {
+	c := compiler_make(root, shokado, "bento")
+	defer compiler_destroy(c)
+	shaders_dir, _ := strings.join(context.temp_allocator, []string{root, "src", "render", "shaders"}, "/")
+
+	// Read every Bento source from disk once so compiled blobs and bento.sha256 always reflect current files.
+	texts: [render.Bento_File]string
+	for d, f in render.BENTO { texts[f] = read_bento_file(root, d.path) }
+
+	// Pass 1: compile all library modules in dependency order, independent of Bento_File enum order.
+	compiled: [render.Bento_File]bool
+	for d, f in render.BENTO {
+		if d.module != "" { compile_module_tree(c, &texts, &compiled, f) }
+	}
+
+	// Pass 2: compile, link, and emit every entry-point file.
+	for d, f in render.BENTO {
+		if f == .App || d.module != "" { continue }   // (.App is linked with a program's module in write_app)
+		name := strings.trim_suffix(d.path, ".bento")
+		compile(c, name, texts[f], name)
+		modules := collections.array_alloc_make(context.temp_allocator, string, 0)
+		for m in IMPORTS[f] { collections.array_alloc_append(&modules, render.BENTO[m].module) }
+		link(c, name, collections.array_alloc_slice(&modules))
+		for e in render.SHADER_ENTRIES {
+			if e.file != f { continue }
+			spirv, dxil := generate(c, string(e.name))
+			spv_path, _ := strings.join(context.temp_allocator, []string{shaders_dir, fmt.printf_alloc(context.temp_allocator, "%s.spv", fmt.value(e.blob))}, "/")
+			dxil_path, _ := strings.join(context.temp_allocator, []string{shaders_dir, fmt.printf_alloc(context.temp_allocator, "%s.dxil", fmt.value(e.blob))}, "/")
+			stale += write_if_stale(spv_path, spirv, check) + write_if_stale(dxil_path, dxil, check)
+		}
+	}
+	hash_path, _ := strings.join(context.temp_allocator, []string{shaders_dir, "bento.sha256"}, "/")
+	stale += write_if_stale(hash_path, transmute([]u8)render.bento_hash_sources(texts, context.temp_allocator), check)
+	if stale == 0 { _ = os.write_standard_output("the Bento blobs are up to date\n") }
+	return
+}
+
+// An application shader: the program's module `app` (file), compiled against rect.bento and linked with app.bento's ps_app,
+// into <dir>/<name>.spv, .dxil and .sha256. The files that differ.
+write_app :: proc(root: string, shokado: tk.Shokado, name, file, dir: string, check: bool) -> (stale: int) {
+	text, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, file)
+	if err != .None { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v\n", fmt.value("shaders: cannot read"), fmt.value(file))); os.exit_process(1) }
+	rect_text := read_bento_file(root, render.BENTO[.Rect].path)
+	app_entry_text := read_bento_file(root, render.BENTO[.App].path)
+	c := compiler_make(root, shokado, fmt.printf_alloc(context.temp_allocator, "app_%s", fmt.value(name)))
+	defer compiler_destroy(c)
+	compile(c, "rect", rect_text, "rect")
+	compile(c, "app_module", string(text), "app")
+	compile(c, "app_entry", app_entry_text, "app_entry")
+	link(c, "app_entry", {"app", "rect"})
+	spirv, dxil := generate(c, render.APP_PS_ENTRY)
+	out :: proc(dir, name, ext: string) -> string { p, _ := strings.join(context.temp_allocator, []string{dir, fmt.printf_alloc(context.temp_allocator, "%s.%s", fmt.value(name), fmt.value(ext))}, "/"); return p }
+	stale += write_if_stale(out(dir, name, "spv"), spirv, check)
+	stale += write_if_stale(out(dir, name, "dxil"), dxil, check)
+	stale += write_if_stale(out(dir, name, "sha256"), transmute([]u8)render.app_module_hash_sources(rect_text, app_entry_text, string(text), context.temp_allocator), check)
+	return
+}

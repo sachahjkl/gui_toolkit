@@ -51,7 +51,7 @@ odin run <toolkit>/tools/shaders -- app foil path/foil.bento path/shaders       
 odin run <toolkit>/tools/shaders -- app foil path/foil.bento path/shaders -check   # exit code 1 when stale
 ```
 
-and load the three files and your source with `#load` (the toolkit's own licence card does: `src/ui/licence_card_kept.odin`). `create_app_shader` compares the SHA-256 of the sources (`render.app_module_hash`: Shokado's version, `rect.bento`, `app.bento` and your module) with the one in `foil.sha256`: a blob built from other sources is refused with a message, never drawn. Shokado comes from the toolkit's flake (`nix develop`) or `tools/tk fetch_shokado` (tools/shaders fetches it when it is missing); a program that only embeds blobs does not need it. The vertex shader is the renderer's (`vs_main`).
+and load the three files and your source with `#load` (the toolkit's own licence card does: `src/ui/licence_card_kept.fm`). `create_app_shader` compares the SHA-256 of the sources (`render.app_module_hash`: Shokado's version, `rect.bento`, `app.bento` and your module) with the one in `foil.sha256`: a blob built from other sources is refused with a message, never drawn. Shokado comes from the toolkit's flake (`nix develop`) or `tools/tk fetch_shokado` (tools/shaders fetches it when it is missing); a program that only embeds blobs does not need it. The vertex shader is the renderer's (`vs_main`).
 
 ## Data textures
 

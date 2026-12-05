@@ -1,9 +1,9 @@
 {
-  # The toolkit's development on Linux: the pinned Odin, Shokado for the shaders, Rust for the native library,
+  # The toolkit's development on Linux: the pinned Formula compiler, Shokado for the shaders, Rust for the native library,
   # the libraries the examples open, and what tk desktop_tests starts (Xvfb, openbox, Xorg's dummy driver, sway).
-  #   nix develop                          then: odin run tools/tk -- ci (or build, desktop_tests, release)
+  #   nix develop                          then: ./build.sh ... or ./build/tk ci (or build, desktop_tests, release)
   # git and gh are the system's (gh with its own login).
-  description = "gui_toolkit: a fast, native, immediate-mode GUI toolkit in Odin";
+  description = "A fast, native, immediate-mode GUI toolkit";
 
   # The binary cache that the CI fills: nix run and nix develop download what it already built.
   nixConfig = {
@@ -13,6 +13,10 @@
 
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
+    formula = {
+      url = "github:sachahjkl/formula/e4a60e3136d3299c2d0188bcb32691ed054b5e16";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     git-hooks = {
       url = "https://flakehub.com/f/cachix/git-hooks.nix/0.1";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -21,6 +25,7 @@
 
   outputs = {
     nixpkgs,
+    formula,
     git-hooks,
     ...
   }: let
@@ -28,24 +33,8 @@
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    # The compiler the toolkit is written for (README: dev-2026-11a). It is statically linked: nothing to patch.
-    odin = pkgs.stdenv.mkDerivation {
-      pname = "odin";
-      version = "dev-2026-11a";
-      src = pkgs.fetchurl {
-        url = "https://github.com/odin-lang/Odin/releases/download/dev-2026-11a/odin-linux-amd64-dev-2026-11a.tar.gz";
-        sha256 = "65c9f6e97d6f8a30930e151f270ce5aeaa98fe8b2ba49fe067394e2af04f7618";
-      };
-      nativeBuildInputs = [pkgs.makeWrapper];
-      dontBuild = true;
-      dontStrip = true;
-      dontPatchELF = true;
-      installPhase = ''
-        mkdir -p $out/lib/odin $out/bin
-        cp -r . $out/lib/odin
-        makeWrapper $out/lib/odin/odin $out/bin/odin --set-default ODIN_ROOT $out/lib/odin/ --prefix PATH : ${lib.makeBinPath [pkgs.clang pkgs.lld]}
-      '';
-    };
+    # The pinned self-hosted Formula compiler and its standard library (`share/formula/library`).
+    formulaPkg = formula.packages.${system}.default;
 
     # Shokado, the shader compiler (src/md/infrastructure/shaders.md): bto-c, skd-link and skd-llc on PATH, and the standard
     # library's bytecode in share/shokado (the shell's SHOKADO_STD). One C library with no dependencies, built from its source
@@ -245,7 +234,8 @@
     };
   in {
     packages.${system} = {
-      inherit odin shokado native zig vt;
+      formula = formulaPkg;
+      inherit shokado native zig vt;
       native-rust = nativeRust;
       # the fonts the tests find, whatever the machine has (CI: FONTCONFIG_FILE=$(nix build .#test-fonts ...)): the text and
       # the color glyphs' tests look for these
@@ -260,7 +250,7 @@
       # (libwebp: cwebp, which tk screenshots and tk site_build make the site's pictures light with)
       # (patchelf: tk file_picker_package gives the Linux release's binary the system's interpreter)
       # (unzip: tk fetch_shokado and tk fetch_d3d12 unpack pinned zip archives)
-      packages = [odin shokado] ++ (with pkgs; [cargo rustc dbus curl libwebp patchelf unzip]) ++ desktops ++ preCommitCheck.enabledPackages;
+      packages = [formulaPkg shokado] ++ (with pkgs; [clang lld cargo rustc dbus curl libwebp patchelf unzip]) ++ desktops ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       # (nix develop clears LD_LIBRARY_PATH when it is an attribute)
       shellHook =

@@ -1,0 +1,85 @@
+// The renderer's shaders, compiled ahead of time (src/md/infrastructure/shaders.md): the Bento (render/*.bento) by Shokado,
+// on every system, into one SPIR-V and one DXIL blob per entry point (render/shaders/<entry>.spv, .dxil) and
+// render/shaders/bento.sha256 (render.bento_hash): bento.odin.
+//   odin run tools/shaders            write what differs from the sources
+//   odin run tools/shaders -- -check  only compare (exit code 1 when something is stale)
+//   odin run tools/shaders -- app <name> <file.bento> <dir> [-check]
+//                                     an application shader (the program's module `app`, docs/shaders.md): <dir>/<name>.spv and
+//                                     <name>.dxil (ps_app) and <name>.sha256 (render.app_module_hash of its source)
+// tests/shaders fails until the blobs are written again after a source changed.
+#module main
+
+fmt :: #import "formula:format"
+#import "formula:os"
+filepath :: #import "formula:path"
+#import "formula:strings"
+tk :: #import "../tk"
+#import "formula:collections"
+
+main :: proc() {
+	// Parse and validate arguments before resolving Shokado so bad flags fail fast without downloading or overwriting blobs.
+	is_app := len(os.args) > 1 && os.args[1] == "app"
+	name, file, dir: string
+	check: bool
+	if is_app {
+		name, file, dir, check = app_args()
+	} else {
+		check = renderer_args()
+	}
+	root := toolkit_root()
+	shokado, why := tk.shokado_find(root)
+	if why != "" {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v\n", fmt.value("shaders:"), fmt.value(why)))
+		os.exit_process(1)
+	}
+	if is_app {
+		stale := write_app(root, shokado, name, file, dir, check)
+		if stale == 0 { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%s up to date\n", fmt.value(name))) }
+		if check && stale > 0 { os.exit_process(1) }
+		return
+	}
+	stale := write_renderer(root, shokado, check)
+	if check && stale > 0 { os.exit_process(1) }
+	if !check && stale > 0 { _ = os.write_standard_output("(the written files are embedded when the toolkit is built again: run this once more to see them up to date)\n") }
+}
+
+usage :: proc() -> ! {
+	_ = os.write_standard_error("usage: odin run tools/shaders [-- -check]\n")
+	_ = os.write_standard_error("       odin run tools/shaders -- app <name> <file.bento> <dir> [-check]\n")
+	os.exit_process(2)
+}
+
+renderer_args :: proc() -> (check: bool) {
+	if len(os.args) == 1 { return false }
+	if len(os.args) == 2 && os.args[1] == "-check" { return true }
+	_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "shaders: unrecognized argument(s): %s\n", fmt.value((strings.join(context.temp_allocator, os.args[1:], " ") or_else ""))))
+	usage(); return
+}
+
+toolkit_root :: proc() -> string {
+	joined, _ := strings.join(context.temp_allocator, []string{filepath.parent(#file), "..", ".."}, "/")
+	root, _ := os.path_abs(context.temp_allocator, joined)
+	return root
+}
+
+// The arguments of `app`: <name> <file.bento> <dir> [-check], the paths made absolute.
+app_args :: proc() -> (name, file, dir: string, check: bool) {
+	pos: collections.Array(string)
+	for a in os.args[2:] {
+		if a == "-check" {
+			check = true
+		} else if strings.has_prefix(a, "-") {
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "shaders: unrecognized flag: %s\n", fmt.value(a)))
+			usage()
+		} else {
+			collections.array_alloc_append(&pos, a)
+		}
+	}
+	if pos.count != 3 {
+		usage()
+	}
+	name = strings.clone_or_empty(context.temp_allocator, pos.data[0])
+	file, _ = os.path_abs(context.temp_allocator, pos.data[1])
+	dir, _ = os.path_abs(context.temp_allocator, pos.data[2])
+	return
+}

@@ -2,8 +2,8 @@
 
 A person looks for a word in a view: a conversation, a log, a document, a settings page. The toolkit has one find per
 window, over one view, with its bar at the view's top right, inside it, left of its scroll bar. The reasons are in
-[src/md/features/find-in-view.md](../src/md/features/find-in-view.md); the code is `src/ui/find.odin` and
-`src/ui/find_bar.odin`; the scenario tests are `tests/scenarios/find_test.odin`.
+[src/md/features/find-in-view.md](../src/md/features/find-in-view.md); the code is `src/ui/find.fm` and
+`src/ui/find_bar.fm`; the scenario tests are `tests/scenarios/find_test.fm`.
 
 The bar has:
 

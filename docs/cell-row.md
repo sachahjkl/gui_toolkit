@@ -54,7 +54,7 @@ by. A program may set `scroll` and `free` itself (a "show the chosen one" comman
 
 ## Tests
 
-`tests/scenarios/cell_row_test.odin`: of 10 000 cells 600 pixels show, 10 to 12 are built; the chosen one is in the
+`tests/scenarios/cell_row_test.fm`: of 10 000 cells 600 pixels show, 10 to 12 are built; the chosen one is in the
 middle; the wheel moves the row toward its end and it stays; a click on a cell, made the chosen one, brings it to the
 middle; three cells start at the left. A built cell says its place and the count; a focused cell wheeled out of view
 keeps the focus.

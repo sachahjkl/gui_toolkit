@@ -1,7 +1,7 @@
 # Buttons, numbers and small widgets
 
-The widgets a program asks for most, in `src/ui/widgets.odin` and `src/ui/widgets_ext.odin`: the buttons, the numbers one
-sets, and small marks (a spinner, a dot, a label that shows what it cuts), and the stepper of a long work. Every widget takes a stable `id` (key.odin)
+The widgets a program asks for most, in `src/ui/widgets.fm` and `src/ui/widgets_ext.fm`: the buttons, the numbers one
+sets, and small marks (a spinner, a dot, a label that shows what it cuts), and the stepper of a long work. Every widget takes a stable `id` (key.fm)
 and keeps its value in the caller's variables.
 
 ## Buttons
@@ -14,7 +14,7 @@ One procedure:
 button :: proc(id: string, text := "", icon := "", o := Button_Options{}) -> Signal
 ```
 
-`id` is its id (key.odin: `"save"` or `"###save"`); what it shows is `text`, its words, and `icon`, a glyph of
+`id` is its id (key.fm: `"save"` or `"###save"`); what it shows is `text`, its words, and `icon`, a glyph of
 `o.icon_font` (0: `State.icon_font`; `lucide_icons()` for Lucide's), in `o.icon_color` when given (a glyph that shows a
 mode by its colour), else the words' colour. Changing them keeps its state. What the call asks
 for decides how it is laid out:
@@ -403,7 +403,7 @@ if ui.tabs_over(.Underline, {ground = editor_bg}) {      // its style and the su
   box's border colour). `dock_content_inset()`: where the first tab's words start, for a panel lined up with them.
 - `tab_title_width(words)`: the words' width, giving way down to `TAB_TITLE_LEAST_EM` before the strip scrolls.
 
-## Tool bars (`src/ui/toolbar.odin`)
+## Tool bars (`src/ui/toolbar.fm`)
 
 `if ui.toolbar(id, o) { ... }` is a bar of groups; `if ui.toolbar_group(id, o) { ... }` is one group; the group's block
 declares its items, each once. The program chooses what happens when the window is too narrow, `o.overflow`:
@@ -732,7 +732,7 @@ if ui.swap("###update", downloading ? "bar" : "button") {
 
 ![An installer's list of horizontal steppers, a release as a vertical one, labels above, right to left, compact (examples/showcase --scene=steppers)](screenshots/showcase_steppers.webp)
 
-`ui.stepper` shows the stages of a long work as nodes joined by connectors (`src/ui/stepper.odin`; its design:
+`ui.stepper` shows the stages of a long work as nodes joined by connectors (`src/ui/stepper.fm`; its design:
 [src/md/features/stepper.md](../src/md/features/stepper.md)). The program gives the states at each build; the stepper
 animates each change.
 
@@ -796,7 +796,7 @@ pointer (`hovered`, -1: none).
 ![A duration field with its drums open, a time of day, a date of three drums, a lone drum of words (examples/showcase --scene=wheels)](screenshots/showcase_wheels.webp)
 
 A value of a few parts (a duration, a time of day, a date) is a field: each part is typed or stepped on its own, and a
-click opens the parts' drums below it (`src/ui/parts_field.odin`, `src/ui/wheel_picker.odin`; their design:
+click opens the parts' drums below it (`src/ui/parts_field.fm`, `src/ui/wheel_picker.fm`; their design:
 [src/md/features/wheel-picker.md](../src/md/features/wheel-picker.md)).
 
 ```odin

@@ -1,0 +1,640 @@
+// Package config: a typed preference registry (an about:config for any application).
+//
+// Every tunable is a named, typed, documented preference with a default, optional bounds or a list of choices, and a
+// layered source (default < user file < command line < policy). Subsystems declare their preferences next to the code that
+// uses them (`Def` tables in each package's settings file), the application registers them all, and the registry then
+// provides:
+//
+//   * validated changes (type, range, choices, locks) from a settings UI, the command line (--pref name=value), the
+//     profile file and an enterprise policy file;
+//   * change notification by name prefix, so a running application applies a new value without a restart when the
+//     subsystem supports it (`restart` marks the ones that do not);
+//   * persistence of user changes only (defaults are never written), atomically.
+//
+// Reads never go through string lookups on hot paths: callers copy the values they need into a plain Settings struct and
+// refresh it from an observer.
+//
+// The package name is `tk_config` (the directory is `config`, imported as `toolkit:config`): an application that keeps a
+// thin `config` alias package of its own — as Wren does, so its many callers write `config.Prefs`, `config.register`,
+// etc. unchanged — needs the two package names to differ, because Odin package names are unique within a build. Import it
+// as `config` if you have no such alias.
+#module tk_config
+
+#import "base:runtime"
+fmt :: #import "formula:format"
+#import "formula:math"
+#import "formula:os"
+#import "formula:slice"
+#import "formula:strconv"
+filepath :: #import "formula:path"
+#import "formula:strings"
+#import "../ascii"
+#import "../fsx"
+base :: #import "../base"
+i18n :: #import "../i18n"
+#import "formula:collections"
+#import "formula:memory"
+
+Kind :: enum u8 { Bool, Int, Float, String }
+
+Value :: struct {
+	b: bool,
+	i: i64,
+	f: f64,
+	s: string,   // owned by the registry
+}
+
+Def :: struct {
+	// dotted, lower case: "appearance.text.gamma". The segments but the last are its groups (path_of): the group
+	// "appearance", in it "appearance.text"; a settings page shows them as headings (group_title)
+	name:        string,
+	title:       string,      // what a settings page calls it ("": made from the name, title_of); English, shown translated
+	description: string,      // English, shown translated (description_of)
+	// the program's name when `description` says it: the description is then a format, its %s (or %[0]s) this name
+	// (description_of). A literal, or as long-lived as the registry
+	program:     string,
+	kind:        Kind,
+	default:     Value,       // `s` must be a literal or otherwise outlive the registry
+	min, max:    f64,         // Int / Float bounds, only when `bounded`
+	bounded:     bool,
+	choices:     []string,    // String: the allowed values (empty = free text)
+	choice_labels: []string,  // how each of choices reads, in their order (nil: the value, its first letter upper case)
+	// what the value is (a family, a colour, a size...), apart from how it is stored: it chooses its control and what
+	// is typed in it, and checks what it can (value_kind.odin)
+	value_kind:  Value_Kind,
+	unit:        Unit,        // a measure's unit, one of its kind's (UNITS; .None: the kind's first)
+	restart:     bool,        // takes effect at the next start
+	advanced:    bool,        // a technical setting: shown, folded under an "Advanced" part of its group, found by a search
+	hidden:      bool,        // the program's state, no setting (a layout, a last choice): no settings page shows it, nor an export
+	// other words a search finds it by, that its name, title and description do not say ("colours", "dark" for a theme)
+	tags:        []string,
+}
+
+Source :: enum u8 { Default, User, Command_Line, Policy }
+
+Entry :: struct {
+	def:    Def,
+	value:  Value,
+	source: Source, // the layer that decides the value; .Policy locks it (is_locked)
+	// the user layer's value (text, owned) while a higher layer (command line, policy) decides the effective one: it is
+	// what the profile file keeps, so a run with --pref or under a policy does not erase it
+	user_text: string,
+	has_user:  bool,
+}
+
+Ref :: distinct int
+NO_REF :: Ref(-1)
+
+Observer :: struct {
+	prefix: string,   // owned
+	fn:     proc(user: rawptr, name: string, p: ^Prefs),
+	user:   rawptr,
+	drop:   proc(user: rawptr, allocator: Allocator),   // optional: frees `user` on unwatch or prefs_destroy
+	id:     int,
+}
+
+Prefs :: struct {
+	entries:   collections.Array(Entry),
+	index:     collections.Map(string, int),
+	pending:   collections.Map(string, Pending),   // values read before their definition was registered
+	observers: collections.Array(Observer),
+	next_observer: int,
+	version:   u64,                  // bumped on every change
+	// bumped on every change of the user's layer that its file does not have: a change under a higher layer counts,
+	// reading a file does not. A program keeps the value it last wrote (export) and saves when it differs, so a
+	// write done on another thread needs no flag that the loop and the writer would share.
+	user_version: u64,
+	groups:    collections.Map(string, Group),     // titles of the groups, by path (title_register); keys owned
+	allocator: Allocator,
+}
+
+@(private)
+Pending :: struct {
+	value: [Source]string,   // owned; one slot per layer so none is lost when several arrive before registration
+	has:   [Source]bool,
+}
+
+Set_Error :: enum u8 {
+	None,
+	Unknown,
+	Locked,
+	Bad_Type,      // the text does not parse as the preference's type
+	Out_Of_Range,
+	Not_A_Choice,
+}
+
+set_error_text :: proc(e: Set_Error) -> string {
+	switch e {
+	case .None: return ""
+	case .Unknown: return i18n.tr("unknown preference")
+	case .Locked: return i18n.tr("set by policy or on the command line for this run")
+	case .Bad_Type: return i18n.tr("not a valid value for this type")
+	case .Out_Of_Range: return i18n.tr("out of range")
+	case .Not_A_Choice: return i18n.tr("not one of the allowed values")
+	}
+	return ""
+}
+
+prefs_make :: proc(allocator: Allocator = context.allocator) -> Prefs {
+	return Prefs{
+		entries = collections.array_alloc_make(allocator, Entry, 0), index = collections.map_alloc_make(allocator, string, int, 0),
+		pending = collections.map_alloc_make(allocator, string, Pending, 0), observers = collections.array_alloc_make(allocator, Observer, 0),
+		groups = collections.map_alloc_make(allocator, string, Group, 0), allocator = allocator,
+	}
+}
+
+prefs_destroy :: proc(p: ^Prefs) {
+	a := p.allocator
+	for &e in collections.array_alloc_slice(&p.entries) { memory.allocator_free_string(a, e.value.s); memory.allocator_free_string(a, e.user_text) }
+	collections.array_alloc_destroy(&p.entries)
+	collections.map_alloc_destroy(&p.index)
+	for _me0 in p.pending.entries { if _me0.state != .Occupied do continue; k := _me0.key; v := _me0.value; memory.allocator_free_string(a, k); for s in v.value { memory.allocator_free_string(a, s) } }
+	collections.map_alloc_destroy(&p.pending)
+	for o in collections.array_alloc_slice(&p.observers) {
+		memory.allocator_free_string(a, o.prefix)
+		if o.drop != nil { o.drop(o.user, a) }
+	}
+	collections.array_alloc_destroy(&p.observers)
+	for _me1 in p.groups.entries { if _me1.state != .Occupied do continue; k := _me1.key; g := _me1.value; memory.allocator_free_string(a, k); memory.allocator_free_string(a, g.title) }
+	collections.map_alloc_destroy(&p.groups)
+	p^ = {}
+}
+
+////////////////////////////////
+// Registration
+
+// Adds definitions. Registering a name again with the same kind is a no-op; a different kind is a programming error.
+// `refused`: how many values waiting for these definitions they do not accept. The default stays; a user's value is kept
+// for the profile file all the same, as is one load_file refuses: another version may take it.
+register :: proc(p: ^Prefs, defs: []Def) -> (refused: int) {
+	for d in defs {
+		if i, exists := collections.map_alloc_get(&p.index, d.name); exists {
+			assert(p.entries.data[i].def.kind == d.kind, "preference registered twice with different kinds")
+			continue
+		}
+		value_kind_check(d)
+		e := Entry{def = d, value = d.default}
+		e.value.s = strings.clone_or_empty(p.allocator, d.default.s)
+		idx := p.entries.count
+		collections.array_alloc_append(&p.entries, e)
+		collections.map_alloc_set(&p.index, e.def.name, idx)
+		// a value waiting for this definition (profile file or command line read before registration)
+		if pv, found := collections.map_alloc_get(&p.pending, d.name); found {
+			key, _ := collections.map_alloc_delete_key_kv(&p.pending, d.name)
+			memory.allocator_free_string(p.allocator, key)
+			// (the file has these values, or not, as it had when they came)
+			user_version := p.user_version
+			layers := [3]Source{.User, .Command_Line, .Policy}
+			for src in layers {
+				if pv.has[src] {
+					err := set_from_string(p, d.name, pv.value[src], src)
+					if err != .None && err != .Locked {
+						refused += 1
+						if src == .User { keep_user_text(p, &p.entries.data[idx], pv.value[src]) }
+					}
+				}
+				memory.allocator_free_string(p.allocator, pv.value[src])
+			}
+			p.user_version = user_version
+		}
+	}
+	return
+}
+
+ref_of :: proc(p: ^Prefs, name: string) -> Ref {
+	if i, ok := collections.map_alloc_get(&p.index, name); ok { return Ref(i) }
+	return NO_REF
+}
+
+entry :: proc(p: ^Prefs, r: Ref) -> ^Entry { return &p.entries.data[int(r)] }
+
+// Registered names, sorted (for about:config).
+sorted_names :: proc(p: ^Prefs, allocator: Allocator = context.temp_allocator) -> []string {
+	names := collections.array_alloc_make(allocator, string, 0)
+	for e in collections.array_alloc_slice(&p.entries) { collections.array_alloc_append(&names, e.def.name) }
+	slice.sort(collections.array_alloc_slice(&names))
+	return collections.array_alloc_slice(&names)
+}
+
+////////////////////////////////
+// Reads, by name. An unknown name or a kind mismatch is a programming error: it asserts (and a release build without
+// asserts would fail the bounds check). A hot path does not look a name up: it copies the values it needs into a plain
+// Settings struct and refreshes it from an observer (watch).
+
+bool_of :: proc(p: ^Prefs, name: string) -> bool { return value_of(p, name, .Bool).b }
+int_of :: proc(p: ^Prefs, name: string) -> i64 { return value_of(p, name, .Int).i }
+float_of :: proc(p: ^Prefs, name: string) -> f64 { return value_of(p, name, .Float).f }
+string_of :: proc(p: ^Prefs, name: string) -> string { return value_of(p, name, .String).s }
+
+@(private)
+value_of :: proc(p: ^Prefs, name: string, kind: Kind) -> Value {
+	r := ref_of(p, name)
+	assert(r != NO_REF && p.entries.data[int(r)].def.kind == kind)
+	return p.entries.data[int(r)].value
+}
+
+////////////////////////////////
+// Writes
+
+// Parses `text` according to the preference's storage and value kind: an Int accepts `_` separators; a measure its
+// kind's suffixes (measure_parse: "4 MiB", "300 ms"); a text kind is checked (text_check: a colour, an address...). A
+// Size, a Duration and a Fraction are never below 0, a Fraction never above 1.
+parse_value :: proc(d: Def, text: string) -> (v: Value, err: Set_Error) {
+	t := strings.trim_space(text)
+	switch d.kind {
+	case .Bool:
+		switch ascii.lower(t) {
+		case "true", "1", "yes", "on":  v.b = true
+		case "false", "0", "no", "off": v.b = false
+		case: return {}, .Bad_Type
+		}
+	case .Int:
+		if is_measure(d.value_kind) {
+			f, ok := measure_parse(d, t)
+			if !ok { return {}, .Bad_Type }
+			f = math.round(f)
+			if f >= INT_LIMIT || f <= -INT_LIMIT { return {}, .Out_Of_Range }
+			v.i = i64(f)
+		} else {
+			s, _ := strings.replace_all(context.temp_allocator, t, "_", "")
+			n, ok := strconv.parse_i64(s, 10)
+			if !ok { return {}, .Bad_Type }
+			v.i = n
+		}
+		if !in_kind_range(d, f64(v.i)) || (d.bounded && (f64(v.i) < d.min || f64(v.i) > d.max)) { return {}, .Out_Of_Range }
+	case .Float:
+		f: f64
+		ok: bool
+		if is_measure(d.value_kind) { f, ok = measure_parse(d, t) } else { f, ok = strconv.parse_f64(t) }
+		if !ok || math.is_nan(f) || math.is_inf(f) { return {}, .Bad_Type }
+		v.f = f
+		if !in_kind_range(d, f) || (d.bounded && (f < d.min || f > d.max)) { return {}, .Out_Of_Range }
+	case .String:
+		v.s = text   // not trimmed: a string may legitimately have spaces
+		if len(d.choices) > 0 {
+			found := false
+			for c in d.choices { if c == text { found = true; break } }
+			if !found { return {}, .Not_A_Choice }
+		}
+		if e := text_check(d, text); e != .None { return {}, e }
+	}
+	return v, .None
+}
+
+// (an i64 holds what is under 2^63; a float of that size is no longer exact)
+@(private = "file") INT_LIMIT :: f64(1 << 63)
+
+// The range a value kind has whatever its bounds: no negative size, time or share, no share above the whole.
+@(private = "file")
+in_kind_range :: proc(d: Def, n: f64) -> bool {
+	#partial switch d.value_kind {
+	case .Size, .Duration: return n >= 0
+	case .Fraction:        return n >= 0 && n <= 1
+	}
+	return true
+}
+
+// Sets by name from text, with full validation. Precedence: policy > command line > user > default. A value from a
+// lower layer is refused (`.Locked`) while a higher layer owns the preference for this run; a policy value also locks it.
+// `.Default` sets nothing: a default comes from the definition, and reset goes back to it.
+set_from_string :: proc(p: ^Prefs, name: string, text: string, source: Source) -> Set_Error {
+	i, ok := collections.map_alloc_get(&p.index, name)
+	if !ok {
+		// not registered (yet): remember it per layer, it applies when the definition arrives
+		if source != .Default {
+			pv, had := collections.map_alloc_get(&p.pending, name)
+			if !had { collections.map_alloc_set(&p.pending, strings.clone_or_empty(p.allocator, name), Pending{}) }
+			pv = collections.map_alloc_get_or_zero(&p.pending, name)
+			memory.allocator_free_string(p.allocator, pv.value[source])
+			pv.value[source] = strings.clone_or_empty(p.allocator, text)
+			pv.has[source] = true
+			collections.map_alloc_set(&p.pending, name, pv)
+			if source == .User { p.user_version += 1 }
+		}
+		return .Unknown
+	}
+	e := &p.entries.data[i]
+	v, err := parse_value(e.def, text)
+	if err != .None { return err }
+	if source == .Default || source < e.source {
+		// a higher layer decides for this run: the user's value is kept for the profile file
+		if source == .User {
+			keep_user_text(p, e, text)
+			p.user_version += 1
+		}
+		return .Locked
+	}
+	// a higher layer over the user's value: that value stays the user's
+	if source > .User && e.source == .User { keep_user_text(p, e, value_text(e.def, e.value)) }
+	assign(p, i, v, source)
+	return .None
+}
+@(private)
+keep_user_text :: proc(p: ^Prefs, e: ^Entry, text: string) {
+	s := strings.clone_or_empty(p.allocator, text)
+	memory.allocator_free_string(p.allocator, e.user_text)
+	e.user_text, e.has_user = s, true
+}
+
+@(private)
+assign :: proc(p: ^Prefs, i: int, v: Value, source: Source) {
+	e := &p.entries.data[i]
+	changed := e.value.b != v.b || e.value.i != v.i || e.value.f != v.f || e.value.s != v.s
+	new_s := strings.clone_or_empty(p.allocator, v.s)
+	memory.allocator_free_string(p.allocator, e.value.s)
+	e.value = v
+	e.value.s = new_s
+	if source != e.source || changed {
+		e.source = source
+		p.version += 1
+		if source == .User { p.user_version += 1 }
+		notify(p, e.def.name)
+	}
+}
+
+// Typed sets by name, with the validation of set_from_string (which is for text a user typed).
+set_bool :: proc(p: ^Prefs, name: string, v: bool, source: Source = Source.User) -> Set_Error {
+	return set_from_string(p, name, v ? "true" : "false", source)
+}
+set_int :: proc(p: ^Prefs, name: string, v: i64, source: Source = Source.User) -> Set_Error {
+	return set_from_string(p, name, fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(v)), source)
+}
+set_float :: proc(p: ^Prefs, name: string, v: f64, source: Source = Source.User) -> Set_Error {
+	return set_from_string(p, name, float_text(v), source)
+}
+set_string :: proc(p: ^Prefs, name: string, v: string, source: Source = Source.User) -> Set_Error {
+	return set_from_string(p, name, v, source)
+}
+
+// Back to the default (the user layer only: a command line value stays for this run). Under a policy it is refused
+// (`.Locked`) and changes nothing.
+reset :: proc(p: ^Prefs, name: string) -> Set_Error {
+	i, ok := collections.map_alloc_get(&p.index, name)
+	if !ok { return .Unknown }
+	e := &p.entries.data[i]
+	if e.source == .Policy { return .Locked }
+	if e.has_user {
+		memory.allocator_free_string(p.allocator, e.user_text)
+		e.user_text, e.has_user = "", false
+		p.user_version += 1
+	}
+	if e.source == .Command_Line { return .None }   // this run keeps the command line's value
+	if e.source == .Default { return .None }
+	assign(p, i, e.def.default, .Default)
+	p.user_version += 1
+	return .None
+}
+
+is_default :: proc(p: ^Prefs, r: Ref) -> bool { return p.entries.data[int(r)].source == .Default }
+
+// A policy decides it: the user cannot change it.
+is_locked :: proc(p: ^Prefs, r: Ref) -> bool { return p.entries.data[int(r)].source == .Policy }
+
+////////////////////////////////
+// Observers
+
+// `fn` runs (synchronously, on the changing thread) after any preference whose name starts with `prefix` changes.
+// Returns an id for `unwatch`.
+watch :: proc(p: ^Prefs, prefix: string, fn: proc(user: rawptr, name: string, p: ^Prefs), user: rawptr) -> int {
+	p.next_observer += 1
+	collections.array_alloc_append(&p.observers, Observer{prefix = strings.clone_or_empty(p.allocator, prefix), fn = fn, user = user, id = p.next_observer})
+	return p.next_observer
+}
+
+unwatch :: proc(p: ^Prefs, id: int) {
+	for o, i in collections.array_alloc_slice(&p.observers) {
+		if o.id == id {
+			memory.allocator_free_string(p.allocator, o.prefix)
+			if o.drop != nil { o.drop(o.user, p.allocator) }
+			collections.array_alloc_ordered_remove(&p.observers, i)
+			return
+		}
+	}
+}
+
+@(private = "file")
+Binding :: struct($T: typeid) {
+	target:    ^T,
+	read:      proc(p: ^Prefs) -> T,
+	destroy:   proc(v: ^T),
+	on_change: proc(user: rawptr, name: string, p: ^Prefs),
+	user:      rawptr,
+}
+
+// Binds `target` to every preference whose name starts with `prefix`: registers `defs` when given, reads the current
+// values into `target^` with `read` (without firing `on_change`), and watches `prefix` so each later change refreshes
+// `target^` (calling `destroy` on the previous value first when given) and invokes `on_change` when set. Returns the
+// observer id for `unwatch`; callers that bind for the registry's lifetime need not keep it, because `prefs_destroy`
+// frees every binding (the caller still owns `target^` itself).
+bind :: proc(
+	p:         ^Prefs,
+	prefix:    string,
+	target:    ^$T,
+	read:      proc(p: ^Prefs) -> T,
+	defs:      []Def = nil,
+	on_change: proc(user: rawptr, name: string, p: ^Prefs) = nil,
+	user:      rawptr = nil,
+	destroy:   proc(v: ^T) = nil,
+) -> int {
+	assert(target != nil && read != nil)
+	if len(defs) > 0 { register(p, defs) }
+	target^ = read(p)
+	b := memory.allocator_new(p.allocator, Binding(T))
+	b^ = {target = target, read = read, destroy = destroy, on_change = on_change, user = user}
+	on_pref :: proc(raw: rawptr, name: string, p: ^Prefs) {
+		b := (^Binding(T))(raw)
+		if b.destroy != nil { b.destroy(b.target) }
+		b.target^ = b.read(p)
+		if fn := b.on_change; fn != nil { fn(b.user, name, p) }
+	}
+	drop :: proc(raw: rawptr, allocator: Allocator) { memory.allocator_free_ptr(allocator, (^u8)(raw)) }
+	p.next_observer += 1
+	collections.array_alloc_append(&p.observers, Observer{
+		prefix = strings.clone_or_empty(p.allocator, prefix),
+		fn = on_pref,
+		user = b,
+		drop = drop,
+		id = p.next_observer,
+	})
+	return p.next_observer
+}
+
+@(private)
+notify :: proc(p: ^Prefs, name: string) {
+	// an observer may add or remove observers: iterate a copy of the ids
+	ids := collections.array_alloc_make(context.temp_allocator, int, 0)
+	for o in collections.array_alloc_slice(&p.observers) { if strings.has_prefix(name, o.prefix) { collections.array_alloc_append(&ids, o.id) } }
+	for id in collections.array_alloc_slice(&ids) {
+		for o in collections.array_alloc_slice(&p.observers) {
+			if o.id == id { o.fn(o.user, name, p); break }
+		}
+	}
+}
+
+////////////////////////////////
+// Layers: command line, profile file, policy file
+
+// `--pref name=value` pairs (anything else is ignored: the caller handles its own flags). Returns the arguments that were
+// not preferences, so the shell can treat the rest as its own.
+apply_args :: proc(p: ^Prefs, args: []string, allocator: Allocator = context.allocator) -> (rest: collections.Array(string), errors: collections.Array(string)) {
+	rest = collections.array_alloc_make(allocator, string, 0)
+	errors = collections.array_alloc_make(allocator, string, 0)
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		spec := ""
+		switch {
+		case a == "--pref" && i + 1 < len(args): spec = args[i + 1]; i += 2
+		case strings.has_prefix(a, "--pref="):   spec = a[len("--pref="):]; i += 1
+		case:
+			collections.array_alloc_append(&rest, a)
+			i += 1
+			continue
+		}
+		eq := strings.index_byte(spec, '=')
+		if eq <= 0 { collections.array_alloc_append(&errors, fmt.printf_alloc(allocator, "--pref %q: expected name=value", fmt.value(spec))); continue }
+		name, value := spec[:eq], spec[eq + 1:]
+		if err := set_from_string(p, name, value, .Command_Line); err != .None && err != .Unknown {
+			collections.array_alloc_append(&errors, fmt.printf_alloc(allocator, "--pref %s: %s", fmt.value(name), fmt.value(set_error_text(err))))
+		}
+	}
+	return
+}
+
+// The first line of a saved user file, and of a policy file. These tags are kept as they are so the files an existing
+// application already wrote stay readable (the format is one tag line, then `name<TAB>value` with the usual escapes); a new
+// application can read its own files all the same.
+USER_MAGIC :: "wbprefs 1"
+POLICY_MAGIC :: "wbpolicy 1"
+
+// Writes `text` (from export) to `path`, on the disk when it returns. Atomic: a crash or a failure leaves the
+// previous file intact, and a failure no temporary file. Its folder is made when it is not there (the first save of a
+// program). It reads no registry state, so a worker thread may call it while the loop changes preferences.
+write_user_file :: proc(path: string, text: string, loc := #caller_location) -> bool {
+	base.blocking("config.write_user_file", loc)
+	if dir := filepath.parent(path); dir != "" && dir != "." { fsx.make_dirs(dir) }
+	return fsx.write_atomic(path, transmute([]byte)text, {flush = true})
+}
+
+// Both at once, on the calling thread: for a program whose preferences change rarely enough that a write on its loop
+// does not matter (a settings page's Save). A program that saves often serializes on its loop and writes on a worker.
+save_user :: proc(p: ^Prefs, path: string, loc := #caller_location) -> bool {
+	base.blocking("config.save_user", loc)
+	return write_user_file(path, export(p, .Own, allocator = context.temp_allocator))
+}
+
+// Reads a preference file as `source` (User for the profile, Policy for the enterprise file), whose first line must be that
+// layer's tag. Missing file = no changes. `applied` counts the lines accepted, including those waiting for their definition.
+// A line of the profile that its definition refuses is a problem, and stays in the profile (register). What was read is
+// not a change of user_version: the file has it.
+load_file :: proc(p: ^Prefs, path: string, source: Source, loc := #caller_location) -> (applied: int, problems: collections.Array(string)) {
+	base.blocking("config.load_file", loc)
+	data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, path)
+	if err != .None { return 0, collections.array_alloc_make(context.temp_allocator, string, 0) }
+	return load_text(p, string(data), source, path)
+}
+
+// load_file of a file's text read elsewhere (on a worker: the registry is the interface's, the disk is not). `origin` names
+// it in the problems. `change`: what is read is a change of the user's layer (an import, from another machine), so
+// user_version moves and the program saves it; false: the profile file itself, which already holds it.
+load_text :: proc(p: ^Prefs, text: string, source: Source, origin: string = "", change: bool = false) -> (applied: int, problems: collections.Array(string)) {
+	problems = collections.array_alloc_make(context.temp_allocator, string, 0)
+	user_version := p.user_version
+	defer if !change { p.user_version = user_version }
+	text := text
+	first := true
+	for line in strings.split_lines_iterator(&text) {
+		if first {
+			first = false
+			// a byte-order mark (a file saved by Notepad) is not part of the magic
+			magic := strings.trim_prefix(line, "\xEF\xBB\xBF")
+			if magic == (source == .Policy ? POLICY_MAGIC : USER_MAGIC) { continue }
+			collections.array_alloc_append(&problems, fmt.printf_alloc(context.temp_allocator, "%s: not a preference file", fmt.value(origin != "" ? origin : "the text")))
+			return
+		}
+		if line == "" || line[0] == '#' { continue }
+		tab := strings.index_byte(line, '\t')
+		if tab <= 0 { collections.array_alloc_append(&problems, fmt.printf_alloc(context.temp_allocator, "malformed line %q", fmt.value(line))); continue }
+		name, value := line[:tab], unescape(line[tab + 1:])
+		e := set_from_string(p, name, value, source)
+		switch e {
+		case .None: applied += 1
+		case .Unknown: applied += 1   // not registered yet: kept, applied when the definition arrives
+		case .Locked, .Bad_Type, .Out_Of_Range, .Not_A_Choice:
+			if source == .User && e != .Locked { keep_user_text(p, &p.entries.data[collections.map_alloc_get_or_zero(&p.index, name)], value) }
+			collections.array_alloc_append(&problems, fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(fmt.printf_alloc(context.allocator, "[len=%d]", fmt.value(len(name)))), fmt.value(set_error_text(e))))
+		}
+	}
+	return
+}
+
+@(private)
+value_text :: proc(d: Def, v: Value) -> string {
+	switch d.kind {
+	case .Bool:   return v.b ? "true" : "false"
+	case .Int:    return fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(v.i))
+	case .Float:  return float_text(v.f)
+	case .String: return v.s
+	}
+	return ""
+}
+
+// Text form of the current value (about:config).
+value_string :: proc(p: ^Prefs, r: Ref, allocator: Allocator = context.temp_allocator) -> string {
+	e := &p.entries.data[int(r)]
+	return strings.clone_or_empty(allocator, value_text(e.def, e.value))
+}
+
+default_string :: proc(p: ^Prefs, r: Ref, allocator: Allocator = context.temp_allocator) -> string {
+	e := &p.entries.data[int(r)]
+	return strings.clone_or_empty(allocator, value_text(e.def, e.def.default))
+}
+
+// What the user's layer (the profile file, about:config) holds for `name`, registered or not: a preference a version no
+// longer registers is still read once to migrate it. ok = false when the user never set it.
+user_text :: proc(p: ^Prefs, name: string, allocator: Allocator = context.temp_allocator) -> (text: string, ok: bool) {
+	if i, found := collections.map_alloc_get(&p.index, name); found {
+		e := &p.entries.data[i]
+		switch {
+		case e.source == .User: return strings.clone_or_empty(allocator, value_text(e.def, e.value)), true
+		case e.has_user:        return strings.clone_or_empty(allocator, e.user_text), true
+		}
+		return "", false
+	}
+	if pv, found := collections.map_alloc_get(&p.pending, name); found && pv.has[.User] { return strings.clone_or_empty(allocator, pv.value[.User]), true }
+	return "", false
+}
+
+@(private)
+escape :: proc(s: string) -> string {
+	sb := strings.allocator_builder_make(context.temp_allocator)
+	for c in transmute([]u8)s {
+		switch c {
+		case '\\': strings.allocator_builder_append_string(&sb, "\\\\")
+		case '\n': strings.allocator_builder_append_string(&sb, "\\n")
+		case '\r': strings.allocator_builder_append_string(&sb, "\\r")
+		case '\t': strings.allocator_builder_append_string(&sb, "\\t")
+		case: strings.allocator_builder_append_byte(&sb, c)
+		}
+	}
+	return strings.allocator_builder_to_string(&sb)
+}
+
+@(private)
+unescape :: proc(s: string) -> string {
+	sb := strings.allocator_builder_make(context.temp_allocator)
+	for i := 0; i < len(s); i += 1 {
+		if s[i] == '\\' && i + 1 < len(s) {
+			i += 1
+			switch s[i] {
+			case 'n': strings.allocator_builder_append_byte(&sb, '\n')
+			case 'r': strings.allocator_builder_append_byte(&sb, '\r')
+			case 't': strings.allocator_builder_append_byte(&sb, '\t')
+			case: strings.allocator_builder_append_byte(&sb, s[i])
+			}
+			continue
+		}
+		strings.allocator_builder_append_byte(&sb, s[i])
+	}
+	return strings.allocator_builder_to_string(&sb)
+}

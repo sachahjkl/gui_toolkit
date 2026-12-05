@@ -1,6 +1,6 @@
 # The 2D canvas engine (Direct3D 12)
 
-`src/render/canvas.odin`, `canvas_types.odin`, `d12_canvas.odin`, `canvas.bento`. Added in 0.26.0. A renderer for the drawing model of the HTML 2D canvas (paths, gradients, images, the 26 composite operators, clips, shadows, filters), meant for programs that keep a bitmap per canvas and want it drawn on the GPU. It is not part of `draw`: it has its own targets and its own shaders (module `Canvas` of `tools/shaders`), and what it makes is an ordinary RGBA texture that `draw.image` shows.
+`src/render/canvas.fm`, `canvas_types.fm`, `d12_canvas.fm`, `canvas.bento`. Added in 0.26.0. A renderer for the drawing model of the HTML 2D canvas (paths, gradients, images, the 26 composite operators, clips, shadows, filters), meant for programs that keep a bitmap per canvas and want it drawn on the GPU. It is not part of `draw`: it has its own targets and its own shaders (module `Canvas` of `tools/shaders`), and what it makes is an ordinary RGBA texture that `draw.image` shows.
 
 ```odin
 tex := render.canvas_texture_create(&r, 800, 600, target = true)     // a canvas: a render target, kept while it lives
@@ -20,7 +20,7 @@ render.canvas_read(&r, tex, 0, 0, 800, 600, px)                       // premult
 
 ## Recording and replay
 
-A `Canvas_List` holds what one flush draws, in order (`canvas_types.odin` describes each field):
+A `Canvas_List` holds what one flush draws, in order (`canvas_types.fm` describes each field):
 
 - `insts`: 96-byte instances, a quad of device pixels with a geometry (`CG_RECT`, `CG_RRECT`, `CG_ELLIPSE`, or `CG_SHAPE`: a polygon whose edges are in `heap`, in bands by y), a transform from device pixels to local space, a paint and an operator;
 - `paints`: solid colors, linear / radial (two circles) / conic gradients (stops in `stops`, evaluated in the shader), and images (source rectangle, wrap modes, four filters: nearest, bilinear, trilinear, anisotropic);

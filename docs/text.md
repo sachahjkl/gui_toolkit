@@ -60,7 +60,7 @@ visual extent `[x0, x1)` (spacing included), `rtl`. Carets and hit testing:
   where the stretch between the two carets would cover letters that are not selected. `ui.line_edit` and `ui.text_edit` draw
   one rectangle per stretch.
 
-**Grapheme clusters** (`src/font/grapheme.odin`, UAX #29 on `core:unicode/utf8`'s segmentation): what a reader calls one
+**Grapheme clusters** (`src/font/grapheme.fm`, UAX #29 on `core:unicode/utf8`'s segmentation): what a reader calls one
 character, e.g. an emoji family (5 code points), a flag (2), a letter and its combining marks, a Hangul syllable, an Indic
 conjunct. `grapheme_next(s, i)` and `grapheme_prev(s, i)` give the boundary after / before any byte index (also one inside a
 code point or a cluster), `is_grapheme_boundary`, `grapheme_count`. The arrows, Backspace and Delete of `ui.line_edit` and
@@ -91,7 +91,7 @@ keeps the corner and the width of its first layout while it filters.
 which `ui.scrollbar_paint` draws as it draws a view's: the same trough, arrow buttons, thumb and states. An arrow steps a
 line of the text, a press on the track a page of it. A widget of a program that scrolls itself draws its bar with it too.
 
-**Paste** (`src/ui/paste.odin`). Ctrl+V and Shift+Insert in a `line_edit` or a `text_edit`, and a field menu's Paste, do not
+**Paste** (`src/ui/paste.fm`). Ctrl+V and Shift+Insert in a `line_edit` or a `text_edit`, and a field menu's Paste, do not
 wait for the clipboard: the build that sees the key asks for the text (`ui.paste_request(key)`, `key` the widget's), and the
 widget inserts it in a later build, when the answer has come (`ui.paste_answer(key)`): over its selection, in one undo step,
 if it is still built and still has the focus. Otherwise the answer is dropped. The window's clipboard is asked with
@@ -103,7 +103,7 @@ test's), is read at once and its text given in the next build. A field reached a
 **The clipboard's keys** are one set wherever text is typed (`ui.line_edit`, `ui.text_edit`, `term`): Ctrl+C or Ctrl+Insert
 copies, Ctrl+X or Shift+Delete cuts, Ctrl+V or Shift+Insert pastes.
 
-**Editing wrapped text** (`src/ui/text_lines.odin`, `src/ui/text_edit.odin`). `ui.text_visual_lines(fonts, font, size, text,
+**Editing wrapped text** (`src/ui/text_lines.fm`, `src/ui/text_edit.fm`). `ui.text_visual_lines(fonts, font, size, text,
 width)` gives the visual lines of edited text: each paragraph ("\n") breaks at the backend's line break opportunities
 (`line_breaks` on the whole paragraph: spaces, hyphens, CJK, Thai / Lao / Khmer / Myanmar words), a word wider than the
 line between grapheme clusters; trailing spaces stay on their line. A wrapped line's end is also the next line's start:
@@ -114,7 +114,7 @@ box is as tall as its lines within the limits, then scrolls. `Edit_Result.caret`
 build); `ui.text_edit_caret_rect(a)` gives the caret and the selection's other end in window coordinates as last drawn
 (completion popovers, input method windows). Example: the composer of `examples/fidget`.
 
-**Syntax colouring** (`src/ui/text_edit.odin`). `ui.text_edit(id, &edit, {highlight = &hl})` with a `ui.Text_Highlight` draws coloured
+**Syntax colouring** (`src/ui/text_edit.fm`). `ui.text_edit(id, &edit, {highlight = &hl})` with a `ui.Text_Highlight` draws coloured
 runs the caller classifies; the editor itself knows no language. `hl.spans(user, line_text, para, &out)` is called per
 *visible* paragraph (never the whole document) and appends `ui.Text_Span{start, end, color}` byte ranges into `line_text`
 (in order, non-overlapping); a byte no span covers uses the box's text colour, and a zero colour `{0,0,0,0}` falls back to
@@ -124,7 +124,7 @@ rejects. `Edit_Result.hover_line` is the paragraph under the pointer (or -1): sh
 cost is only the visible lines'. Example: an editor of content-blocker filters colours Adblock
 syntax and underlines lines its engine would drop.
 
-**Rich text** (`src/ui/rich_text.odin`). `ui.box_rich_runs(box)` gives a rich paragraph's runs as built, for a test or
+**Rich text** (`src/ui/rich_text.fm`). `ui.box_rich_runs(box)` gives a rich paragraph's runs as built, for a test or
 a tool that reads their styles (nil for any other box); `ui.box_text(box)` its words. `ui.rich_paragraph(id, runs, max_lines)` draws a paragraph of `Rich_Run`s:
 each run has its text and a `Rich_Style` (face, size, `bold`, `italic`, `code` (mono font, the theme's `code_bg`),
 colour, background, `edge` (a 1 px line round the background), `underline`, `strike`, `link`). Lines break at the backend's opportunities computed on the whole
@@ -146,7 +146,7 @@ asks `ui.styled_face(face, bold, italic)` and gets the same (a toast's title, a 
 `rich_layout`, `rich_text` (the whole text), `rich_index_at` (hit test), `rich_caret`, `rich_range_rects`,
 `rich_link_at`. Example: `examples/markdown`.
 
-**Selecting text outside fields** (`src/ui/selection.odin`, the rule in `src/md/features/text-selection.md`). Every
+**Selecting text outside fields** (`src/ui/selection.fm`, the rule in `src/md/features/text-selection.md`). Every
 text a person reads as content is selectable; a control's label is not. `paragraph` and `rich_paragraph` are
 selectable by default (`selectable = false`: a control's part, as a list row's lit name); `label` is not (most labels
 name controls): a label that shows content takes `next({flags = {.Selectable}})`, or `style({flags = {.Selectable}})`
@@ -222,7 +222,7 @@ current frame). New rendering settings (`set_settings`: subpixel steps, renderin
 forget the cached bitmaps and bump `atlas_settings_generation`; `clear_atlas` clears every page. After a device loss
 the draw context uploads its pages again from the CPU copy.
 
-The draw layer (`src/draw/text.odin`):
+The draw layer (`src/draw/text.fm`):
 
 - `draw.glyph_run(dc, size, pos, color, glyphs)`: draws shaped glyphs with the text origin at `pos` (left, baseline):
   coverage glyphs are `KIND_GLYPH` instances sampling a gray page (`t0`; a page change starts a batch), color glyphs
@@ -249,21 +249,21 @@ re-rasterization: a picture of Slug text stays valid at any scale. Color glyphs 
 
 The path, from the font to the screen:
 
-1. **Outline** (`slug_outline.odin`, `slug_dwrite.odin`): `Outline` is closed contours of quadratics in em units (y up). A
+1. **Outline** (`slug_outline.fm`, `slug_dwrite.fm`): `Outline` is closed contours of quadratics in em units (y up). A
    provider (`Outline_Provider`, replaceable with `slug_set_provider`) fills it: with the dwrite backend DirectWrite's
    `GetGlyphRunOutline` (variable instances and simulated bold / slant included). DirectWrite hands out cubics: those
    that are degree-raised quadratics (every TrueType glyph) come back as the exact quadratic, true cubics (CFF) are cut
    into pieces within `Settings.slug_tolerance` (em). With the native backend, the Rust library's outlines.
-2. **Glyph data** (`slug_build.odin`): curve texels (RGBA16F; a contour of n curves takes n+1 texels because a curve ends
+2. **Glyph data** (`slug_build.fm`): curve texels (RGBA16F; a contour of n curves takes n+1 texels because a curve ends
    where the next starts), and band texels (RG16UI): horizontal and vertical bands (the count per axis is chosen to
    keep the fullest band small), each a list of the curves that touch it (with a 1/1024 em overlap, flat curves left out,
    sorted by descending far coordinate so the shader stops early, identical neighbours sharing a list).
-3. **Store** (`slug_cache.odin`): `slug_glyph(s, face, gid)` builds on first use and caches per (face, glyph). Data lives in
+3. **Store** (`slug_cache.fm`): `slug_glyph(s, face, gid)` builds on first use and caches per (face, glyph). Data lives in
    pages of 4096 texels, a page being one row of each texture; a glyph's data is in one page. `Settings.slug_pages` pages
    are kept, then the least recently used page that no current frame draws from is cleared (new epoch: pictures that
    drew from it are stale, `slug_pages_hold`), else one more is made. A glyph the provider has no outline for, a color
    glyph, or one that does not fit a row is drawn from the atlas (`Slug_Kind.Atlas`); a space is `Blank`.
-4. **Small static glyph cache** (`src/font/slug_atlas.odin`): screen-aligned unscaled glyphs at or under
+4. **Small static glyph cache** (`src/font/slug_atlas.fm`): screen-aligned unscaled glyphs at or under
    `font.SLUG_ATLAS_MAX_PPEM` (48 px, covering 13–24 logical px at 2x HiDPI) rasterize on first use from their Slug
    data with the exact `SlugRender` formula into the atlas's Gray R8 pages (1 byte/pixel grayscale, or 3 consecutive
    bytes/pixel for `FLAG_LCD`) and draw as `KIND_GLYPH` quads in the main `rect` pipeline with zero per-pixel curve
@@ -271,7 +271,7 @@ The path, from the font to the screen:
    past the budget or after an atlas eviction draw immediately with `KIND_SLUG` so a frame never stalls or drops glyphs.
    Large (`> 48` px), zoomed, rotated, skewed or animated-scale text stays `KIND_SLUG`. `font.slug_atlas_stats` reports
    cache diagnostics.
-5. **Draw** (`src/draw/slug.odin`, `src/render/slug.bento`): a Slug glyph is one `KIND_SLUG` instance in the ordinary instance list (so
+5. **Draw** (`src/draw/slug.fm`, `src/render/slug.bento`): a Slug glyph is one `KIND_SLUG` instance in the ordinary instance list (so
    order, clips, fades, transforms and pictures are as for any primitive); `slug_runs` tells the renderer which ones, and
    `frame_submit` draws a batch in pieces, switching between the two pipelines in order. The vertex shader grows each
    glyph's box by half a pixel on screen whatever the transform (the reference's dynamic dilation); the pixel shader is
@@ -326,7 +326,7 @@ recorded stale, as the other rendering settings do. `tests/subpixel` holds all o
 `Settings.color_engine` says who draws COLR / CPAL color glyphs (`System`, the default: Direct2D, as before; `Builtin`:
 this package).
 
-**The interpreter** (`src/font/colr.odin`, `colr_raster.odin`, `colr_gsub.odin`; no DirectWrite in them: their tables come from DirectWrite on Windows and from the native backend elsewhere, so Linux gets the same emoji) reads the face's `COLR` and `CPAL` tables (`TryGetFontTable`: system fonts, files and memory fonts alike) and draws
+**The interpreter** (`src/font/colr.fm`, `colr_raster.fm`, `colr_gsub.fm`; no DirectWrite in them: their tables come from DirectWrite on Windows and from the native backend elsewhere, so Linux gets the same emoji) reads the face's `COLR` and `CPAL` tables (`TryGetFontTable`: system fonts, files and memory fonts alike) and draws
 the glyph at the requested pixel size on the CPU:
 
 - COLR v0 layers and v1 paint graphs: `PaintColrLayers`, `PaintSolid`, linear / radial / sweep gradients (the three extend
@@ -340,7 +340,7 @@ the glyph at the requested pixel size on the CPU:
   The bitmaps go to the same Color pages, async queue and `uses_fg` handling as Direct2D's.
 - Untrusted input: every offset is checked, a graph with a cycle or more than `COLR_MAX_PAINTS` nodes is refused (the glyph is
   then its plain outline), canvases are limited to `COLR_CANVAS_LIMIT`. `tests/colr` mutates a COLR table 400 times and
-  builds hostile tables by hand (`hostile_test.odin`). The work of a glyph is bounded: the surfaces alive at once to
+  builds hostile tables by hand (`hostile_test.fm`). The work of a glyph is bounded: the surfaces alive at once to
   `COLR_SURFACE_LIMIT` bytes (256 MiB; `Colr_Params.surface_limit`) and `COLR_MAX_COMPOSITES` (8) levels of `PaintComposite`
   inside one another; the pixels visited (fills, gradients, clips, composites; 16 per outline curve) to 256 times the
   canvas' area between `COLR_WORK_FLOOR` and `COLR_WORK_CEIL` (`Colr_Params.work_limit`). A glyph over a bound is refused
@@ -356,7 +356,7 @@ the glyph at the requested pixel size on the CPU:
 - Against Direct2D on the color-fonts test glyphs the mean difference is 0.7 / 255; against Chrome / Edge on 115 emoji of
   Noto Color Emoji (`tools/tk emoji_board`) it is 0.3 to 0.7 / 255 at 16 to 64 px and 100 % to 175 %.
 
-**Built-in emoji** (`src/font/emoji.odin`): `set_emoji_source(s, path)` or `set_emoji_source(s, data = ...)` hands the package an
+**Built-in emoji** (`src/font/emoji.fm`): `set_emoji_source(s, path)` or `set_emoji_source(s, data = ...)` hands the package an
 emoji font (Wren ships Noto Color Emoji, `tools/tk fetch_emoji`). It loads on the first emoji that needs it. In shaping it
 takes the characters drawn as emoji by default (`Emoji_Presentation`, regional indicators), any emoji followed by U+FE0F or
 U+20E3 even when a face of the cascade has a text glyph, and it replaces the system's own color emoji font when a font
@@ -365,7 +365,7 @@ a text-presentation emoji nothing else draws falls back to the emoji font before
 Wales) go through the face's GSUB `ccmp` ligatures (`gsub_ligate`), which DirectWrite does not apply to tag characters.
 All 3 963 fully qualified sequences of Unicode 18's `emoji-test.txt` shape to one glyph (`tests/colr`).
 
-**One color glyph as pixels** (`src/font/color_canvas.odin`): `color_glyph_rgba(s, face, gid, size, fg)` rasterizes a single
+**One color glyph as pixels** (`src/font/color_canvas.fm`): `color_glyph_rgba(s, face, gid, size, fg)` rasterizes a single
 color glyph to a straight-alpha RGBA `Color_Glyph{px, w, h, ox, oy}` at an exact em size, with `(ox, oy)` the offset from
 the pen (baseline origin, y down) to the bitmap's top-left corner; `glyph_is_color(s, face, gid, size)` says whether a
 glyph is drawn in color. Unlike `glyph_image`, nothing goes through the atlas or the draw layer: the caller owns the
@@ -388,7 +388,7 @@ A match may span the runs of one rich paragraph, never two boxes.
 - Text per colour stripe (below) only in the frame's own target, and only for the renderer's own text: Direct3D 12 with the atlas,
   Vulkan with both (where the device blends that way). The other two pairs stay grayscale.
 - Color glyphs: on Windows 11 22H2 and later every format (COLR v0 and v1, bitmaps, SVG); from Windows 10 1607 no COLR v1
-  paint trees (their v0 layers, else the outline). Text-color layers take the text's color. Off Windows: COLR v0 and v1 through the interpreter, CBDT from its PNG images (`src/font/cbdt.odin`); no sbix or SVG.
+  paint trees (their v0 layers, else the outline). Text-color layers take the text's color. Off Windows: COLR v0 and v1 through the interpreter, CBDT from its PNG images (`src/font/cbdt.fm`); no sbix or SVG.
 - No kerning or ligature across a space (words are shaped apart, as Blink does with its word cache).
 - Horizontal text only.
 - Before Windows 8.1 (no `IDWriteFactory2`): no system fallback, no color glyphs, ClearType analyses averaged to gray.

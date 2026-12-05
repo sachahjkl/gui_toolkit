@@ -95,9 +95,9 @@ setting `scrolling.autohide_scrollbars` is now `scrolling.scrollbar_autohide`.
 
 ## Tests
 
-`tests/scenarios/scrollbar_test.odin`: by default a bar always shows while the content overflows (by its pixels, the
+`tests/scenarios/scrollbar_test.fm`: by default a bar always shows while the content overflows (by its pixels, the
 pointer away for seconds); with auto-hide it is hidden at rest and shows while its view moves or the pointer is over it, the two sizes, an arrow steps a line, a held arrow repeats by the standard's times on the session's clock
 (`session.advance`, no wait), a press on the track pages, a press on the thumb with no move moves nothing, the states by
 their pixels, a row's right-aligned button left of the bar, no oscillation at the threshold, the overlay option.
-`tests/ui_robust` holds the geometry at 100 % and 200 %; `tests/keyboard/text_edit_keys_test.odin` a text
+`tests/ui_robust` holds the geometry at 100 % and 200 %; `tests/keyboard/text_edit_keys_test.fm` a text
 area's bars.

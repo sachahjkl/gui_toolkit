@@ -1,0 +1,26 @@
+#+build linux
+#module crash_test
+
+#import "formula:os"
+#import "formula:posix"
+#import "formula:testing"
+crash :: #import "gt:crash"
+#import "gt:testkit"
+#import "base:target"
+#import "formula:temporal"
+
+// A session the system ends (SIGTERM: the person's session closes) is no crash: its session file goes with it, and the
+// next start finds nothing to report. (Every program said it had crashed after each logout.)
+@(test)
+a_session_the_system_ends_is_no_crash :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "terminated")
+	_ctx_0 := context; _ctx_0.allocator = context.temp_allocator; context = _ctx_0
+	p, started := start_child(t, "hang", dir)
+	if !started { return }
+	testing.expect(t, posix.kill(posix.pid_t(int(p.pid)), .SIGTERM) == 0)
+	_, _ = (proc(_p: os.Process, _t: temporal.Duration = -1) -> (os.Process_State, os.Error) { _st, _err := os.process_wait(_p, _t); #if target.OS == .Linux { if _err == .None && _st.exit_code > 128 && _st.exit_code < 192 do _st.exit_code -= 128 }; return _st, _err })(p, CHILD_LIMIT)
+	testing.expect_value(t, len(sessions(dir)), 0)
+	out, _ := run_child(t, "last", dir)
+	testing.expect_value(t, len(reports(dir, crash.UNCLEAN_PREFIX)), 0)
+	testing.expect_value(t, out, NO_REPORT)
+}

@@ -1,0 +1,35 @@
+#module edged_test
+
+#import "formula:testing"
+#import "gt:testkit/session"
+#import "gt:ui"
+fmt :: #import "formula:format"
+
+// A dialog's search strip (top_strip_draw with no colour of its own: search_band's) is a field's background, as a menu's
+// search band is (a box under the "input" tag): one look wherever one searches. It was the dialog's own background: it took
+// the box's, which every box in a dialog has.
+@(test)
+a_search_strip_is_a_menus_search_band :: proc(t: ^testing.T) { strip_is_band(t, "OpenCode") }
+
+@(test)
+a_search_strip_is_a_menus_search_band_in_midnight :: proc(t: ^testing.T) { strip_is_band(t, "Midnight") }
+
+@(private = "file")
+strip_is_band :: proc(t: ^testing.T, name: string) {
+	s := session.start(t, {size = {240, 120}, palette = ui.palette_of(name), build = proc(s: ^session.Session) {
+		// (in a dialog's tags: every box there has the dialog's background, the strip too)
+		ui.push_tags("floating")
+		defer ui.pop_tags()
+		ui.next({fixed_x = 20, fixed_y = 10, width = ui.px(200), height = ui.px(40)})
+		strip := ui.build_box({}, "###strip")
+		strip.custom = ui.top_strip_draw
+		ui.push_tags("input")
+		ui.next({fixed_x = 20, fixed_y = 70, width = ui.px(200), height = ui.px(40)})
+		ui.build_box({.Draw_Background}, "###band")
+		ui.pop_tags()
+	}})
+	session.frames(s, 2)
+	img := session.capture(s)
+	strip, band := session.pixel(img, 120, 25), session.pixel(img, 120, 90)
+	testing.expectf(t, session.near(strip, band, 2), "%s: the strip %v, the menu's band %v", fmt.value(name), fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v, %v, %v]", fmt.value(strip[0]), fmt.value(strip[1]), fmt.value(strip[2]), fmt.value(strip[3]))), fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v, %v, %v]", fmt.value(band[0]), fmt.value(band[1]), fmt.value(band[2]), fmt.value(band[3]))))
+}

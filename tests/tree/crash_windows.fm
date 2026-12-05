@@ -1,0 +1,14 @@
+#+build windows
+#module tree_test
+
+#import "formula:os"
+crash :: #import "gt:crash"
+
+// run_tests names a folder for crash reports: a crash of this process then says its stack in the CI's log (on Windows
+// the test runner says nothing of an access violation, and the tree's tests crashed there with no word). Called by the
+// tests, after the runner's main: a handler installed before it would be replaced. A second install does nothing.
+crash_reports :: proc() {
+	if dir := os.get_env(context.temp_allocator, "TOOLKIT_TEST_CRASH_DIR"); dir != "" {
+		_ = crash.install({program = "tree_test", report_dir = dir})
+	}
+}

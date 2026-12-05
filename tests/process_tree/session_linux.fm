@@ -1,0 +1,67 @@
+#+build linux
+#module process_tree_test
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strconv"
+#import "formula:strings"
+#import "formula:testing"
+time :: #import "formula:temporal"
+#import "gt:process"
+#import "formula:collections"
+
+// The tree's child leads a session and a group of its own from the moment tree_start returns: no terminal of the
+// program's stops it, and a signal right after the start reaches its group.
+@(test)
+a_tree_child_leads_a_session_of_its_own :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 60 * time.Second)
+	tree, err := process.tree_start({command = {"sleep", "30"}})
+	if !testing.expect(t, err == .None, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(int(err)))) { return }
+	defer process.tree_close(&tree)
+	stat, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "/proc/%d/stat", fmt.value(tree.pid)))
+	if !testing.expect(t, rerr == .None, "its stat") { return }
+	text := string(stat)
+	// (after the name: state, ppid, pgrp, session)
+	fields := strings.fields_alloc(context.temp_allocator, text[strings.last_index_byte(text, ')') + 1:])
+	pgrp, _ := strconv.parse_int(fields[2])
+	session, _ := strconv.parse_int(fields[3])
+	testing.expect_value(t, pgrp, tree.pid)
+	testing.expect_value(t, session, tree.pid)
+	testing.expect(t, process.tree_signal(&tree, .Terminate), "a signal goes")
+	end, done := process.tree_wait(&tree, 15 * time.Second)
+	testing.expect(t, done && end.signaled && end.code == 15, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(fmt.printf_alloc(context.allocator, "{signaled=%v, code=%v}", fmt.value(end.signaled), fmt.value(end.code)))))
+}
+
+// A tree's child receives no empty entry in envp, whether inheriting or given an explicit list containing "".
+@(test)
+a_tree_child_inherits_a_clean_environment :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 60 * time.Second)
+	testing.expect(t, os.set_env("GT_TREE_CLEAN_ENV", "present"))
+	defer _ = os.unset_env("GT_TREE_CLEAN_ENV")
+
+	read_tree_env :: proc(t: ^testing.T, env: []string, want_entry: string) {
+		r, w, perr := process.pipe()
+		if !testing.expect(t, perr == .None, "a pipe") { return }
+		tree, err := process.tree_start({command = {"cat", "/proc/self/environ"}, env = env, stdout = w})
+		os.close(w)
+		if !testing.expect(t, err == .None, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(int(err)))) { os.close(r); return }
+		data, _ := (proc(allocator: Allocator, f: ^os.File) -> ([]u8, os.Error) { out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, rerr := os.read(f, chunk[:]); if rerr != .None { collections.array_alloc_destroy(&out); return nil, rerr }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, r)
+		os.close(r)
+		end, done := process.tree_wait(&tree, 15 * time.Second)
+		process.tree_close(&tree)
+		testing.expect(t, done && !end.signaled && end.code == 0, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(fmt.printf_alloc(context.allocator, "{signaled=%v, code=%v}", fmt.value(end.signaled), fmt.value(end.code)))))
+		raw := string(data)
+		testing.expect(t, len(raw) > 0 && raw[len(raw) - 1] == 0, "environ ends with NUL")
+		entries := strings.split_alloc(context.temp_allocator, strings.trim_suffix(raw, "\x00"), "\x00")
+		found := false
+		for e, i in entries {
+			testing.expectf(t, e != "", "empty envp entry at index %d of %d", fmt.value(i), fmt.value(len(entries)))
+			if e == want_entry { found = true }
+		}
+		testing.expectf(t, found, "tree child env missing %s", fmt.value(want_entry))
+	}
+
+	read_tree_env(t, nil, "GT_TREE_CLEAN_ENV=present")
+	path_env := fmt.printf_alloc(context.temp_allocator, "PATH=%s", fmt.value(os.get_env(context.temp_allocator, "PATH")))
+	read_tree_env(t, {"", path_env, "GT_TREE_EXPLICIT=yes", ""}, "GT_TREE_EXPLICIT=yes")
+}

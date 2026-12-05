@@ -1,12 +1,12 @@
 # Testing
 
 `odin run tools/run_tests` runs every test package of this system, side by side, each its own process (`-list` names them; the first lines of
-`tools/run_tests/main.odin` give the flags). On Windows it runs itself on a desktop of its own: what a test opens can take nobody's focus, mouse or keyboard.
+`tools/run_tests/main.fm` give the flags). On Windows it runs itself on a desktop of its own: what a test opens can take nobody's focus, mouse or keyboard.
 `odin run tools/run_tests -- <name>` runs one package with what its line gives it: its defines, one test at a time when it
 builds an interface, the failure hooks, and on Linux the native text library. A bare `odin test tests/<name>
 -collection:gt=src` (the tests import the toolkit as `gt:`) has none of these, so a test that draws text or drives the ui package's state fails there for no fault of its own: use `run_tests`.
 A new package is a line of the list in
-`tools/run_tests/main.odin`.
+`tools/run_tests/main.fm`.
 
 ## A test never reaches the person (Linux)
 
@@ -71,7 +71,7 @@ The rules:
 - **Time is the session's.** `session.advance(s, ms)` moves the clock (`ui.set_clock`) frame by frame: a tooltip's delay, a caret's blink, a held scroll bar arrow's repeat, a scroll bar that hides happen with no wait. Elsewhere: a clock passed in (`Build_Params.time_ms`, `platform.cadence_*` take theirs), a semaphore or a barrier for another thread.
 - **An action that fails ends the test there**, with where it was called from; what it left is in `build/session/<test>/` (`failure.png`, `failure_tree.txt`, its `save_png`s). A test checks no return; checks are `testing.expect*`.
 - **A whole application**: `session.attach(t, {win = app.win, state = &app.ui_state, renderer = &app.r, frame = ..., user = app})` drives one that makes its own window (offscreen) and frames (`tests/examples`). Something the application does not let a test see: add it to the application, not to the test.
-- **The devtools protocol without a port**: `devtools.start_local` and `devtools.Local_Client` (`tests/examples/whatsnew_test.odin`).
+- **The devtools protocol without a port**: `devtools.start_local` and `devtools.Local_Client` (`tests/examples/whatsnew_test.fm`).
 - **Pictures**: `session.expect_like(s, path)` against a reference image, `TOOLKIT_TEST_UPDATE=1` writes them: review them like code. Prefer a colour at a point (`pixel`, `count_color`): it says what is wrong.
 - **The frame of a translucent window**: `Options.half_float` stores the session's frame in half floats, as a translucent
   window's in linear light (`render.init_offscreen(..., half_float = true)`). An 8-bit frame clamps what is drawn to

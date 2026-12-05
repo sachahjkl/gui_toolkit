@@ -1,0 +1,145 @@
+#module tk_site
+
+// The pictures of a built site, made light. A screenshot published as a PNG is many times larger than the same picture in WebP,
+// and a page often shows it narrower than it is. build_images makes the pictures of a folder of the built site WebP at their own
+// width and at narrower ones (toolbox.webp_encode), points the pages at them, and removes the PNGs it replaced. A picture kept
+// as a WebP is published as it is, with its narrower copies made from it. An <img> gets a srcset of its widths: the browser takes
+// the one its layout needs, which the page says with `sizes` (its own: only the page knows how wide it shows a picture). Run on
+// the built site, after its pages are made.
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:slice"
+#import "formula:strings"
+toolbox :: #import "../toolbox"
+#import "formula:collections"
+
+Images_Options :: struct {
+	dir:     string,     // the folder of the pictures, under the site ("img")
+	widths:  []int,      // the narrower copies, in pixels; the picture's own width is always there
+	keep:    []string,   // the PNGs left as they are, by file name: what other sites read (a sharing card, a logo, a favicon)
+	encoder: string,     // cwebp (toolbox.webp_encoder)
+}
+
+// A picture made in WebP: its widths, the narrowest first, the last its own.
+Picture :: struct { widths: []int }
+
+build_images :: proc(out: string, o: Images_Options) -> bool {
+	at := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(out), fmt.value(o.dir))
+	entries, err := os.read_directory_entries_err(context.temp_allocator, at)
+	if err != .None { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "site: no folder %s\n", fmt.value(at))); return false }
+	made := collections.map_alloc_make(context.temp_allocator, string, Picture, 0)
+	pngs := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for e in entries {
+		png := strings.has_suffix(e.name, ".png")
+		if e.type == .Directory || !(png || strings.has_suffix(e.name, ".webp")) || slice.contains(o.keep, e.name) { continue }
+		name := e.name[:strings.last_index_byte(e.name, '.')]
+		src := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(at), fmt.value(e.name))
+		data, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, src)
+		own, ok := toolbox.image_width(data)
+		if rerr != .None || !ok { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "site: %s is not a picture read\n", fmt.value(src))); return false }
+		widths := collections.array_alloc_make(context.temp_allocator, int, 0)
+		for w in o.widths { if w < own && !slice.contains(collections.array_alloc_slice(&widths), w) { collections.array_alloc_append(&widths, w) } }
+		slice.sort(collections.array_alloc_slice(&widths))
+		collections.array_alloc_append(&widths, own)
+		for w in collections.array_alloc_slice(&widths) {
+			if w == own && !png { continue }   // (a WebP is its own width: not encoded again)
+			dst := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(at), fmt.value(webp_name(name, w, own)))
+			if !toolbox.webp_encode(o.encoder, src, dst, w == own ? 0 : w) { return false }
+		}
+		collections.map_alloc_set(&made, name, Picture{collections.array_alloc_slice(&widths)})
+		if png { collections.array_alloc_append(&pngs, src) }
+	}
+	pages, listed := site_pages(out)
+	if !listed { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "site: the pages of %s not listed\n", fmt.value(out))); return false }
+	for page in pages {
+		path := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(out), fmt.value(page))
+		data, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, path)
+		if rerr != .None { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "site: %s not read\n", fmt.value(path))); return false }
+		html := images_html(string(data), o.dir, made)
+		if html != string(data) && !write_text(path, html) { return false }
+	}
+	for path in collections.array_alloc_slice(&pngs) {
+		if os.remove(path) != .None { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "site: %s not removed\n", fmt.value(path))); return false }
+	}
+	return true
+}
+
+// The pages pointed at the pictures made (pure): an <img> of one of them gets its WebP and a srcset of its widths, every other
+// mention of its PNG (a link that opens it whole) its WebP at its own width. An <img> with a srcset of its own is left as it is.
+images_html :: proc(html, dir: string, made: collections.Map(string, Picture)) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	rest := html
+	for {
+		i := strings.index_string(rest, "<img ")
+		if i < 0 { break }
+		strings.allocator_builder_append_string(&b, rest[:i])
+		end := strings.index_byte(rest[i:], '>')
+		if end < 0 { rest = rest[i:]; break }
+		tag := rest[i:i + end + 1]
+		rest = rest[i + end + 1:]
+		strings.allocator_builder_append_string(&b, img_srcset(tag, dir, made))
+	}
+	strings.allocator_builder_append_string(&b, rest)
+	out := strings.allocator_builder_to_string(&b)
+	for _me0 in made.entries { if _me0.state != .Occupied do continue; name := _me0.key; p := _me0.value;
+		png := fmt.printf_alloc(context.temp_allocator, "%s/%s.png\"", fmt.value(dir), fmt.value(name))
+		webp := fmt.printf_alloc(context.temp_allocator, "%s/%s\"", fmt.value(dir), fmt.value(webp_name(name, p.widths[len(p.widths) - 1], p.widths[len(p.widths) - 1])))
+		out = replace_paths(out, png, webp)
+	}
+	return out
+}
+
+// `from` replaced by `to` where it begins a path: after a quote or a slash, not inside another folder's name ("bigimg/").
+@(private = "file")
+replace_paths :: proc(s, from, to: string) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	rest := s
+	for {
+		i := strings.index_string(rest, from)
+		if i < 0 { break }
+		before := i > 0 ? rest[i - 1] : '"'
+		strings.allocator_builder_append_string(&b, rest[:i])
+		strings.allocator_builder_append_string(&b, before == '"' || before == '/' ? to : from)
+		rest = rest[i + len(from):]
+	}
+	strings.allocator_builder_append_string(&b, rest)
+	return strings.allocator_builder_to_string(&b)
+}
+
+// An <img> tag with a srcset of the picture its src names, when it is one made.
+@(private = "file")
+img_srcset :: proc(tag, dir: string, made: collections.Map(string, Picture)) -> string {
+	if strings.contains(tag, " srcset=") { return tag }
+	at := strings.index_string(tag, ` src="`)
+	if at < 0 { return tag }
+	from := at + len(` src="`)
+	length := strings.index_byte(tag[from:], '"')
+	if length < 0 { return tag }
+	src := tag[from:from + length]
+	slash := strings.last_index_byte(src, '/')
+	if slash < 0 || !strings.has_suffix(src[:slash], dir) { return tag }
+	if slash > len(dir) && src[slash - len(dir) - 1] != '/' { return tag }   // (a folder whose name only ends like it)
+	dot := strings.last_index_byte(src, '.')
+	if dot < slash || (src[dot:] != ".png" && src[dot:] != ".webp") { return tag }
+	name := src[slash + 1:dot]
+	p, ok := collections.map_alloc_get(&made, name)
+	if !ok { return tag }
+	own := p.widths[len(p.widths) - 1]
+	b := strings.allocator_builder_make(context.temp_allocator)
+	strings.allocator_builder_append_string(&b, tag[:from + length + 1])
+	strings.allocator_builder_append_string(&b, ` srcset="`)
+	for w, k in p.widths {
+		if k > 0 { strings.allocator_builder_append_string(&b, ", ") }
+		fmt.printf_builder(&b, "%s/%s %dw", fmt.value(src[:slash]), fmt.value(webp_name(name, w, own)), fmt.value(w))
+	}
+	strings.allocator_builder_append_byte(&b, '"')
+	strings.allocator_builder_append_string(&b, tag[from + length + 1:])
+	return strings.allocator_builder_to_string(&b)
+}
+
+// "name.webp" at its own width, "name-720.webp" at another.
+@(private = "file")
+webp_name :: proc(name: string, width, own: int) -> string {
+	return width == own ? fmt.printf_alloc(context.temp_allocator, "%s.webp", fmt.value(name)) : fmt.printf_alloc(context.temp_allocator, "%s-%d.webp", fmt.value(name), fmt.value(width))
+}

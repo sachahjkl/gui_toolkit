@@ -1,0 +1,138 @@
+#+build linux
+#module tk_desktop
+
+// Linux system context-menu parsers: KIO service menus, Nemo actions, and Thunar uca.xml against synthetic Xdg_Roots,
+// plus command expansion and end-to-end invocation.
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:testing"
+time :: #import "formula:temporal"
+#import "formula:collections"
+#import "formula:threads"
+
+@(test)
+linux_context_menu_parses_kio_nemo_and_thunar :: proc(t: ^testing.T) {
+	base := fmt.printf_alloc(context.temp_allocator, "%s/gt_ctxmenu_%d", fmt.value((proc(_a: Allocator) -> string { _d, _ := os.temp_directory(_a); return _d })(context.temp_allocator)), fmt.value(os.get_pid()))
+	_ = os.remove_tree(base)
+	defer _ = os.remove_tree(base)
+
+	data_dir := fmt.printf_alloc(context.temp_allocator, "%s/data", fmt.value(base))
+	cfg_dir  := fmt.printf_alloc(context.temp_allocator, "%s/config", fmt.value(base))
+	work_dir := fmt.printf_alloc(context.temp_allocator, "%s/work", fmt.value(base))
+	sub_dir  := fmt.printf_alloc(context.temp_allocator, "%s/work/folder", fmt.value(base))
+	out_file := fmt.printf_alloc(context.temp_allocator, "%s/ran.txt", fmt.value(base))
+	photo    := fmt.printf_alloc(context.temp_allocator, "%s/pic.png", fmt.value(work_dir))
+	doc      := fmt.printf_alloc(context.temp_allocator, "%s/note.txt", fmt.value(work_dir))
+
+	for d in ([5]string{
+		fmt.printf_alloc(context.temp_allocator, "%s/mime", fmt.value(data_dir)),
+		fmt.printf_alloc(context.temp_allocator, "%s/kio/servicemenus", fmt.value(data_dir)),
+		fmt.printf_alloc(context.temp_allocator, "%s/nemo/actions", fmt.value(data_dir)),
+		fmt.printf_alloc(context.temp_allocator, "%s/Thunar", fmt.value(cfg_dir)),
+		sub_dir,
+	}) {
+		testing.expect(t, os.make_directory_all_err(d) == .None, d)
+	}
+	_ = os.write_entire_file(photo, transmute([]u8)string("png"))
+	_ = os.write_entire_file(doc, transmute([]u8)string("txt"))
+	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/mime/globs2", fmt.value(data_dir)), transmute([]u8)string("50:image/png:*.png\n50:text/plain:*.txt\n"))
+
+	// KIO service menu with submenu for images
+	kio_desktop := fmt.printf_alloc(context.temp_allocator, `[Desktop Entry]
+Type=Service
+MimeType=image/*;
+Actions=optimize;flip;
+X-KDE-Submenu=Image Tools
+
+[Desktop Action optimize]
+Name=Optimize PNG
+Exec=/bin/sh -c "printf 'kio:%%s\n' \"$1\" >> '%s'" sh %%f
+
+[Desktop Action flip]
+Name=Flip Horizontal
+Exec=/bin/echo %%f
+`, fmt.value(out_file))
+	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/kio/servicemenus/images.desktop", fmt.value(data_dir)), transmute([]u8)kio_desktop)
+
+	// Nemo action for txt files only
+	nemo_action := `[Nemo Action]
+Name=Count Lines
+Exec=/bin/wc -l %F
+Selection=s
+Extensions=txt;
+`
+	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/nemo/actions/count.nemo_action", fmt.value(data_dir)), transmute([]u8)nemo_action)
+
+	// Thunar custom action for directories
+	thunar_uca := `<?xml version="1.0" encoding="UTF-8"?>
+<actions>
+<action>
+	<name>Open Terminal Here</name>
+	<submenu></submenu>
+	<command>/bin/echo %f</command>
+	<patterns>*</patterns>
+	<directories/>
+</action>
+<action>
+	<name>Inspect Image</name>
+	<submenu>Extras</submenu>
+	<command>/bin/echo %f</command>
+	<patterns>*.png</patterns>
+	<image-files/>
+</action>
+</actions>
+`
+	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/Thunar/uca.xml", fmt.value(cfg_dir)), transmute([]u8)thunar_uca)
+
+	roots := Xdg_Roots{data = {data_dir}, config = {cfg_dir}}
+	db := mime_database(roots, context.temp_allocator)
+	ns: Context_Menu_Native
+	defer context_menu_native_clear(&ns)
+
+	// 1. Query on pic.png: matches KIO Image Tools submenu + Thunar Extras/Inspect Image; NOT Nemo txt or Thunar dir.
+	img_items := linux_context_query(&ns, &db, roots, {paths = {photo}}, context.allocator)
+	defer context_items_destroy(img_items, context.allocator)
+	testing.expect_value(t, len(img_items), 2)
+	kio_opt_id := u32(0)
+	if len(img_items) == 2 {
+		testing.expect_value(t, img_items[0].label, "Image Tools")
+		testing.expect_value(t, len(img_items[0].children), 2)
+		if len(img_items[0].children) == 2 {
+			testing.expect_value(t, img_items[0].children[0].label, "Optimize PNG")
+			kio_opt_id = img_items[0].children[0].id
+		}
+		testing.expect_value(t, img_items[1].label, "Extras")
+		testing.expect_value(t, len(img_items[1].children), 1)
+		if len(img_items[1].children) == 1 {
+			testing.expect_value(t, img_items[1].children[0].label, "Inspect Image")
+		}
+	}
+
+	// Invoke KIO Optimize PNG and verify the command actually ran with the photo path.
+	testing.expect(t, kio_opt_id > 0 && context_menu_native_invoke(&ns, kio_opt_id, nil), "invoke KIO action")
+	deadline := time.tick_add(os.tick_now(), 2 * time.Second)
+	ran := ""
+	for os.tick_diff(os.tick_now(), deadline) > 0 {
+		if data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, out_file); err == .None && len(data) > 0 {
+			ran = string(data)
+			break
+		}
+		threads.sleep_milliseconds(i64(5 * time.Millisecond) / 1_000_000)
+	}
+	testing.expect_value(t, ran, fmt.printf_alloc(context.temp_allocator, "kio:%s\n", fmt.value(photo)))
+
+	// 2. Query on note.txt: matches Nemo Count Lines alone.
+	context_menu_native_clear(&ns)
+	txt_items := linux_context_query(&ns, &db, roots, {paths = {doc}}, context.allocator)
+	defer context_items_destroy(txt_items, context.allocator)
+	testing.expect_value(t, len(txt_items), 1)
+	if len(txt_items) == 1 { testing.expect_value(t, txt_items[0].label, "Count Lines") }
+
+	// 3. Query on folder: matches Thunar Open Terminal Here alone.
+	context_menu_native_clear(&ns)
+	dir_items := linux_context_query(&ns, &db, roots, {paths = {sub_dir}}, context.allocator)
+	defer context_items_destroy(dir_items, context.allocator)
+	testing.expect_value(t, len(dir_items), 1)
+	if len(dir_items) == 1 { testing.expect_value(t, dir_items[0].label, "Open Terminal Here") }
+}

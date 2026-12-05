@@ -1,0 +1,107 @@
+#module term_test
+
+// A grid whose box is dragged fast (a window or a panel resized): it stays anchored at its top left corner, its cells keep
+// their size, its columns and rows keep their number until the box rests, and the program behind it is told one new size.
+
+#import "formula:testing"
+#import "gt:term"
+#import "gt:testkit/session"
+#import "gt:testkit/unwatched"
+#import "gt:ui"
+#import "formula:collections"
+#import "formula:memory"
+fmt :: #import "formula:format"
+
+@(private = "file")
+Dragged :: struct {
+	f:       Fake,
+	v:       term.View,
+	size:    [2]f32,         // the box's size this frame
+	told:    collections.Array([2]int), // each new size the source was told
+	offsets: collections.Array([2]f32), // the grid's corner from the box's, each frame
+	cells:   collections.Array([2]f32), // the cell's size, each frame
+	grids:   collections.Array([2]int), // the grid's columns and rows, each frame
+}
+
+@(test)
+a_grid_dragged_fast_stays_anchored_and_resizes_once :: proc(t: ^testing.T) {
+	g := memory.allocator_new(context.allocator, Dragged)   // (the session's draws hold its address)
+	defer memory.allocator_free_ptr(context.allocator, g)
+	defer { collections.array_alloc_destroy(&g.told); collections.array_alloc_destroy(&g.offsets); collections.array_alloc_destroy(&g.cells); collections.array_alloc_destroy(&g.grids) }
+	g.f = Fake{lines = {"one", "two", "three", "four"}, dirty = .All}
+	defer collections.array_alloc_destroy(&g.f.out)
+	src := fake_source(&g.f)
+	src.resize = proc(data: rawptr, cols, rows: int, cell: [2]int, changed: bool) {
+		if changed { collections.array_alloc_append(&(^Dragged)(data).told, [2]int{cols, rows}) }
+	}
+	src.data = g   // (Fake is the first field: its procedures read it through the same pointer)
+	term.init(&g.v, src, 80, 4)
+	defer term.destroy(&g.v)
+	g.size = {640, 240}
+	s := session.start(t, {size = {900, 500}, user = g, build = proc(s: ^session.Session) {
+		g := (^Dragged)(s.user)
+		ui.next({width = ui.px(g.size.x), height = ui.px(g.size.y)})
+		if ui.column(id = "###holder") {
+			b, _ := term.build(&g.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+				pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1})
+			collections.array_alloc_append(&g.offsets, g.v.origin - b.rect.min)
+			collections.array_alloc_append(&g.cells, [2]f32{g.v.metrics.cell_w, g.v.metrics.cell_h})
+			collections.array_alloc_append(&g.grids, [2]int{g.v.cols, g.v.rows})
+		}
+	}})
+	session.advance(s, 400)   // (the first size, at rest)
+	before := g.grids.data[g.grids.count - 1]
+	anchor := g.offsets.data[g.offsets.count - 1]
+	cell := g.cells.data[g.cells.count - 1]
+	collections.array_alloc_clear(&g.told); collections.array_alloc_clear(&g.offsets); collections.array_alloc_clear(&g.cells); collections.array_alloc_clear(&g.grids)
+
+	// a fast drag: a new size each frame, out and back, odd pixels included
+	for i in 0 ..< 60 {
+		k := f32(i < 30 ? i : 60 - i)
+		g.size = {640 + k * 7.3, 240 - k * 3.1}
+		session.frame(s)
+	}
+	for o, i in collections.array_alloc_slice(&g.offsets) { testing.expectf(t, o == anchor, "frame %d: the grid's corner moved from %v to %v", fmt.value(i), fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(anchor[0]), fmt.value(anchor[1]))), fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(o[0]), fmt.value(o[1])))) }
+	for c, i in collections.array_alloc_slice(&g.cells) { testing.expectf(t, c == cell, "frame %d: a cell of %v, not %v", fmt.value(i), fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(c[0]), fmt.value(c[1]))), fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(cell[0]), fmt.value(cell[1])))) }
+	for n, i in collections.array_alloc_slice(&g.grids) { testing.expectf(t, n == before, "frame %d: %v cells while dragged, not %v", fmt.value(i), fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(n[0]), fmt.value(n[1]))), fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(before[0]), fmt.value(before[1])))) }
+	testing.expect_value(t, g.told.count, 0)
+
+	// at rest: one new size, the last one, still from the same corner
+	g.size = {700, 200}
+	session.advance(s, 400)
+	testing.expect_value(t, g.told.count, 1)
+	last := g.grids.data[g.grids.count - 1]
+	testing.expect(t, last != before, "the grid took the box's new size")
+	if g.told.count == 1 { testing.expect_value(t, g.told.data[0], last) }
+	testing.expect_value(t, g.offsets.data[g.offsets.count - 1], anchor)
+}
+
+// The band the whole cells leave (and a box larger than the grid while it moves) has the screen's own background, which
+// its program may have set: the box looks like more of the screen, never like a frame around it.
+@(test)
+the_band_has_the_screen_s_background :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	Grid :: struct { f: Fake, v: term.View, size: [2]f32 }
+	g := memory.allocator_new(context.allocator, Grid)
+	defer memory.allocator_free_ptr(context.allocator, g)
+	g.f = Fake{lines = {"one", "two", "", ""}, dirty = .All}
+	defer collections.array_alloc_destroy(&g.f.out)
+	term.init(&g.v, fake_source(&g.f), 80, 4)
+	defer term.destroy(&g.v)
+	g.size = {300, 120}
+	s := session.start(t, {size = {400, 200}, user = g, build = proc(s: ^session.Session) {
+		g := (^Grid)(s.user)
+		ui.next({width = ui.px(g.size.x), height = ui.px(g.size.y)})
+		if ui.column(id = "###holder") {
+			// (the program's colour is green; the screen's, the fake's picture, is black)
+			term.build(&g.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+				pad = 4, background = {0, 1, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1})
+		}
+	}})
+	session.advance(s, 400)
+	g.size = {390, 190}   // (larger: the grid keeps its cells until the box rests)
+	session.frames(s, 2)
+	img := session.capture(s)
+	// (past the grid's last column and row, clear of the scroll bar at the box's right edge)
+	band := session.pixel(img, 350, 150)
+	testing.expectf(t, session.near(band, {0, 0, 0, 255}, 8), "the band past the grid is the screen's black, not %v", fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v, %v, %v]", fmt.value(band[0]), fmt.value(band[1]), fmt.value(band[2]), fmt.value(band[3]))))
+})}

@@ -1,0 +1,113 @@
+#module tk_toolbox
+
+// `licence worker`: the licence Worker's file of a product (licence-worker/products/<program>.jsonc), made from the
+// program's licence.Product, so that the program and its shop cannot disagree on what a licence is. The shop's own
+// values (its site, its mail, its price ids) come from the flags; what is not known yet is written empty, with SET.
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strings"
+#import "../ascii"
+licence :: #import "../licence"
+
+// What the Worker's file says besides the product: the shop's.
+Worker_Shop :: struct {
+	origin:    string,   // the site of the thank-you page ("https://app.example.org")
+	mail_from: string,   // "App <licence@mail.example.org>": a domain onboarded in Cloudflare's Email Sending
+	hint:      string,   // how a buyer registers the file (Licence_Tool.hint)
+}
+
+// The file: production at its top level, the sandbox in env.sandbox (the development pair's key, Paddle's sandbox).
+worker_config :: proc(p: licence.Product, shop: Worker_Shop, allocator: Allocator = context.allocator) -> string {
+	b := strings.allocator_builder_make(allocator)
+	editions := strings.allocator_builder_make(context.temp_allocator)
+	strings.allocator_builder_append_string(&editions, "[")
+	for e, i in p.editions {
+		if e.id == "" { break }
+		if i > 0 { strings.allocator_builder_append_string(&editions, ",") }
+		fmt.printf_builder(&editions, `{"id":%q,"title":%q}`, fmt.value(e.id), fmt.value(e.title))
+	}
+	strings.allocator_builder_append_string(&editions, "]")
+	years := p.update_years > 0 ? fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(p.update_years)) : ""
+	origin := shop.origin != "" ? shop.origin : "https://SET.example.org"
+	mail := shop.mail_from != "" ? shop.mail_from : fmt.printf_alloc(context.temp_allocator, "%s <licence@SET.example.org>", fmt.value(p.title))
+	fmt.printf_builder(&b, "// The licence Worker of %s, made by `licence worker` from its licence.Product: make it again rather than\n", fmt.value(p.title))
+	strings.allocator_builder_append_string(&b, "// edit the product's values. SET: what the maintainer still sets (licence-worker/README.md). No secret is here.\n{\n")
+	fmt.printf_builder(&b, "\t\"name\": %q,\n", fmt.value(fmt.printf_alloc(context.temp_allocator, "%s-licence", fmt.value(p.name))))
+	strings.allocator_builder_append_string(&b, WORKER_HEAD)
+	worker_vars(&b, p, editions_text = strings.allocator_builder_to_string(&editions), years = years, public_key = p.public_key,
+		prices_api = PADDLE_LIVE, origin = origin, mail = mail, hint = shop.hint, indent = "\t\t")
+	strings.allocator_builder_append_string(&b, "\t},\n\n\t\"env\": {\n\t\t\"sandbox\": {\n")
+	fmt.printf_builder(&b, "\t\t\t\"name\": %q,\n", fmt.value(fmt.printf_alloc(context.temp_allocator, "%s-licence-sandbox", fmt.value(p.name))))
+	strings.allocator_builder_append_string(&b, WORKER_SANDBOX_HEAD)
+	worker_vars(&b, p, editions_text = strings.allocator_builder_to_string(&editions), years = years, public_key = p.dev_public_key,
+		prices_api = PADDLE_SANDBOX, origin = fmt.printf_alloc(context.temp_allocator, "%s,http://localhost:8765", fmt.value(origin)), mail = mail, hint = shop.hint, indent = "\t\t\t\t")
+	strings.allocator_builder_append_string(&b, "\t\t\t}\n\t\t}\n\t}\n}\n")
+	return strings.allocator_builder_to_string(&b)
+}
+
+@(private = "file")
+worker_vars :: proc(b: ^strings.Allocator_Builder, p: licence.Product, editions_text, years, public_key, prices_api, origin, mail, hint, indent: string) {
+	line :: proc(b: ^strings.Allocator_Builder, indent, name, value: string, set: bool = false, last: bool = false) {
+		fmt.printf_builder(b, "%s%q: %q%s%s\n", fmt.value(indent), fmt.value(name), fmt.value(value), fmt.value(last ? "" : ","), fmt.value(set && value == "" ? "   // SET" : ""))
+	}
+	line(b, indent, "PRODUCT", p.name)
+	line(b, indent, "PRODUCT_TITLE", p.title)
+	line(b, indent, "VERSION_TAG", p.version_tag)
+	line(b, indent, "SIGN_CONTEXT", p.sign_context)
+	line(b, indent, "FILE_EXTENSION", p.file_extension)
+	line(b, indent, "ORDER_PREFIX", ascii.upper(p.name))   // (a product's name: ASCII)
+	line(b, indent, "EDITIONS", editions_text)
+	line(b, indent, "UPDATE_YEARS", years)
+	line(b, indent, "UPDATES_FROM", p.updates_from)
+	line(b, indent, "LICENSE_PUBLIC_KEY", public_key, set = true)
+	fmt.printf_builder(b, "%s\"PRICES\": \"{}\",   // SET: {\"pri_...\":\"<edition>\"}, what `paddle -apply` prints\n", fmt.value(indent))
+	line(b, indent, "PADDLE_API_BASE", prices_api)
+	line(b, indent, "ALLOWED_ORIGIN", origin)
+	line(b, indent, "MAIL_FROM", mail)
+	line(b, indent, "MAIL_REPLY_TO", "")
+	line(b, indent, "MAIL_SUBJECT", "")
+	line(b, indent, "MAIL_TEXT", "")
+	line(b, indent, "FILE_HINT", hint != "" ? hint : fmt.printf_alloc(context.temp_allocator, "Open this file with %s, or paste the key where it asks for a licence.", fmt.value(p.title)))
+	line(b, indent, "WEBHOOK_TOLERANCE_SECONDS", "300")
+	line(b, indent, "RESEND_ENABLED", "false")
+	line(b, indent, "RESEND_MAX_PER_HOUR", "3")
+	line(b, indent, "RESEND_REQUIRE_TOKEN", "false")
+	line(b, indent, "MAIL_BACKOFF_MINUTES", "1,5,30,120,720,2880")
+	line(b, indent, "MAIL_MAX_ATTEMPTS", "7")
+	line(b, indent, "PII_RETENTION_DAYS", "90", last = true)
+}
+
+@(private = "file")
+WORKER_HEAD :: `	"main": "../src/index.ts",
+	"compatibility_date": "2026-10-01",
+	"workers_dev": true,
+	"observability": { "enabled": true },
+	"kv_namespaces": [{ "binding": "LICENSES" }],
+	"durable_objects": { "bindings": [{ "name": "ORDERS", "class_name": "LicenseOrder" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["LicenseOrder"] }],
+	"send_email": [{ "name": "EMAIL" }],
+
+	"vars": {
+`
+
+@(private = "file")
+WORKER_SANDBOX_HEAD :: `			"workers_dev": true,
+			"observability": { "enabled": true },
+			"kv_namespaces": [{ "binding": "LICENSES" }],
+			"durable_objects": { "bindings": [{ "name": "ORDERS", "class_name": "LicenseOrder" }] },
+			"migrations": [{ "tag": "v1", "new_sqlite_classes": ["LicenseOrder"] }],
+			"send_email": [{ "name": "EMAIL" }],
+			"vars": {
+`
+
+// licence worker <out.jsonc> [-origin:URL] [-mail:"Name <address>"]
+@(private)
+licence_worker :: proc(tool: Licence_Tool, args: []string) -> string {
+	plain := plain_args(args)
+	if len(plain) != 1 { return "licence worker <out.jsonc> [-origin:URL] [-mail:\"Name <address>\"]" }
+	text := worker_config(tool.product, {origin = flag_value(args, "origin"), mail_from = flag_value(args, "mail"), hint = tool.hint}, context.temp_allocator)
+	if err := os.write_entire_file(plain[0], transmute([]u8)text); !err { return fmt.printf_alloc(context.temp_allocator, "%s: %v", fmt.value(plain[0]), fmt.value(err)) }
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "wrote %s\n", fmt.value(plain[0])))
+	return ""
+}

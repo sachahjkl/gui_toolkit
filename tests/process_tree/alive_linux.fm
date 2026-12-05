@@ -1,0 +1,26 @@
+#+build linux
+#module process_tree_test
+
+#import "formula:linux"
+time :: #import "formula:temporal"
+
+// Whether the process `pid` runs (a zombie has ended).
+@(private)
+alive :: proc(pid: int) -> bool {
+	return !ends_within(pid, 0)
+}
+
+// Whether the process `pid` has ended, or ends within `bound`: its pidfd is readable then.
+@(private)
+ends_within :: proc(pid: int, bound: time.Duration) -> bool {
+	fd, err := linux.pidfd_open(linux.Pid(pid), {})
+	if err == .ESRCH { return true }
+	if err != .NONE { return false }
+	defer linux.close(i32(fd))
+	fds := [1]linux.Poll_Fd{{fd = i32(fd), events = {.IN}}}
+	for {
+		n, e := linux.poll(fds[:], i32(time.duration_milliseconds(bound)))
+		if e == .EINTR { continue }
+		return e == .NONE && n == 1
+	}
+}

@@ -1,0 +1,221 @@
+#+build windows
+// A machine with no graphics driver, on Windows (src/md/infrastructure/no-graphics.md), forced with render's faults:
+//   - a window whose hardware Direct3D 12 device is refused draws with WARP;
+//   - a program with no device at all says why: a message box when standard error goes nowhere (a program built with
+//     -subsystem:windows, started from the desktop), none when it has one (a console, a test runner).
+// The program of the second test is this test program, started again with GT_NO_GRAPHICS_WINDOWS_CHILD set.
+//   odin run tools/run_tests -- no_graphics
+#module no_graphics_test
+
+@(require) #import "base:runtime"
+@(require) fmt :: #import "formula:format"
+@(require) #import "formula:os"
+@(require) #import "formula:strings"
+@(require) win :: #import "formula:windows"
+@(require) #import "formula:testing"
+@(require) time :: #import "formula:temporal"
+@(require) host :: #import "gt:host"
+@(require) #import "gt:platform"
+@(require) #import "gt:render"
+#import "formula:collections"
+#import "formula:memory"
+#import "base:target"
+#import "formula:threads"
+#import "formula:linux"
+
+#if render.RENDER_FAULTS && render.HAS_D3D12 {
+
+WINDOWS_CHILD_ENV :: "GT_NO_GRAPHICS_WINDOWS_CHILD"
+BOX_TITLE :: "no graphics box"
+WINDOWS_CHILD_LIMIT :: 60 * time.Second
+WINDOWS_EXIT_NO_WINDOW :: 1
+WINDOWS_EXIT_OPENED :: 3
+EVERY_DEVICE :: 1 << 20   // (a machine with no device: whatever asks for one, and however often)
+
+// The child: every device refused (both Direct3D 12 and Vulkan, so no fallback can succeed), then what a program's main does.
+@(init)
+windows_child :: proc "contextless" () {
+	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	if _, is_child := os.lookup_env(context.temp_allocator, WINDOWS_CHILD_ENV); !is_child { return }
+	render.fault_arm(.D3D_Device, 0, EVERY_DEVICE)
+	render.fault_arm(.Vk_Device, 0, EVERY_DEVICE)
+	sh: host.Shared
+	h: host.Host
+	if host.host_open(&h, &sh, {title = BOX_TITLE, size = {320, 200}}, proc(h: ^host.Host, size: host.Vec2) {}) {
+		host.host_close(&h)
+		os.exit_process(WINDOWS_EXIT_OPENED)
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "open_error: %s\n", fmt.value(host.open_error(&h))))
+	os.exit_process(WINDOWS_EXIT_NO_WINDOW)
+}
+
+// No hardware device: the window's renderer falls back to WARP, and draws.
+@(test)
+no_hardware_device_draws_with_warp :: proc(t: ^testing.T) {
+	w := platform.open_window("no hardware device", {200, 150})
+	if !testing.expect(t, w != nil, "the window opens") { return }
+	defer platform.destroy_window(w)
+	r: render.Renderer
+	render.fault_arm(.D3D_Device)
+	ok := render.init_window(&r, w, w.size)
+	fired := render.fault_fired(.D3D_Device)
+	render.fault_arm(.D3D_Device, 0, 0)
+	if !testing.expect(t, ok, "the renderer starts") { return }
+	defer render.destroy(&r)
+	testing.expect_value(t, fired, 1)
+	testing.expect(t, render.adapter_info(&r).software, "on WARP")
+	render.frame_begin(&r, {1, 0, 0, 1})
+	render.frame_end(&r)
+}
+
+// No device at all, standard error to a file: the sentence is written there, no box holds the program, and it ends
+// with its own code.
+@(test)
+no_device_with_standard_error_shows_no_box :: proc(t: ^testing.T) {
+	// (the pipe is read once the child has ended or been stopped, so a child held by a box holds no read; what it writes,
+	// two short lines, fits in the pipe's buffer without blocking it)
+	r, w, perr := os.pipe()
+	if !testing.expect(t, perr == .None, "a pipe") { return }
+	env := collections.array_alloc_make(context.temp_allocator, string, 0)
+	if all, err := os.environ_list(context.temp_allocator); err { collections.array_alloc_append_slice(&env, all) }
+	collections.array_alloc_append(&env, fmt.printf_alloc(context.temp_allocator, "%s=1", fmt.value(WINDOWS_CHILD_ENV)))
+	p, err := (proc(_desc: os.Process_Desc) -> (os.Process, os.Error) { if len(_desc.command) == 0 do return {}, .Invalid_Command; #if target.OS == .Linux { _a := context.allocator; _cstr :: proc(_al: Allocator, _s: string) -> [^]u8 { _b := memory.allocator_make_slice(_al, u8, len(_s) + 1); if len(_s) > 0 do copy(_b[:len(_s)], transmute([]u8)_s); _b[len(_s)] = 0; return raw_data(_b) }; _exe := _desc.command[0]; if strings.index_byte(_exe, '/') < 0 { _path_env := os.get_env(_a, "PATH"); for _dir in strings.split_alloc(_a, _path_env, ":") { if len(_dir) == 0 do continue; _cand := (strings.join(_a, []string{_dir, _exe}, "/") or_else ""); if os.path_exists(_cand) { _exe = _cand; break } } }; _argv := memory.allocator_make_slice(_a, [^]u8, len(_desc.command) + 1); for _arg, _i in _desc.command do _argv[_i] = _cstr(_a, _arg); _argv[len(_desc.command)] = nil; _env_src := _desc.env; if len(_env_src) == 0 { _env_src, _ = os.environ_list(_a) }; _envp := memory.allocator_make_slice(_a, [^]u8, len(_env_src) + 1); for _ev, _i in _env_src do _envp[_i] = _cstr(_a, _ev); _envp[len(_env_src)] = nil; _exe_c := _cstr(_a, _exe); _cwd_c: [^]u8 = len(_desc.working_dir) > 0 ? _cstr(_a, _desc.working_dir) : nil; _pid := linux.process_fork(); if _pid < 0 do return {}, .IO_Error; if _pid == 0 { if _desc.stdin != nil { _, _ = linux.dup2(i32(os.fd(_desc.stdin)), 0) }; if _desc.stdout != nil { _, _ = linux.dup2(i32(os.fd(_desc.stdout)), 1) }; if _desc.stderr != nil { _, _ = linux.dup2(i32(os.fd(_desc.stderr)), 2) }; if _cwd_c != nil && linux.working_directory_set(_cwd_c) != 0 { linux.process_exit(127) }; _ = linux.process_execute(_exe_c, raw_data(_argv), raw_data(_envp)); linux.process_exit(127) }; return os.Process{pid = i32(_pid), handle = rawptr(uintptr(_pid)), running = true}, .None } else { return {}, .Unsupported } })({command = {os.args[0]}, env = collections.array_alloc_slice(&env), stdout = w, stderr = w})
+	os.close(w)
+	if !testing.expect(t, err == .None, "the child starts") { os.close(r); return }
+	state, werr := (proc(_p: os.Process, _t: time.Duration = -1) -> (os.Process_State, os.Error) { _st, _err := os.process_wait(_p, _t); #if target.OS == .Linux { if _err == .None && _st.exit_code > 128 && _st.exit_code < 192 do _st.exit_code -= 128 }; return _st, _err })(p, WINDOWS_CHILD_LIMIT)
+	if werr != .None { _ = os.process_kill(p) }
+	out, _ := (proc(allocator: Allocator, f: ^os.File) -> ([]u8, os.Error) { out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, rerr := os.read(f, chunk[:]); if rerr != .None { collections.array_alloc_destroy(&out); return nil, rerr }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, r)
+	os.close(r)
+	testing.expectf(t, werr == .None && state.exited && state.exit_code == WINDOWS_EXIT_NO_WINDOW, "the child ends with %d, no box held it: %v\n%s", fmt.value(WINDOWS_EXIT_NO_WINDOW), fmt.value(fmt.printf_alloc(context.allocator, "{pid=%d, exit_code=%d, exited=%v}", fmt.value(state.pid), fmt.value(state.exit_code), fmt.value(state.exited))), fmt.value(string(out)))
+	testing.expectf(t, strings.contains(string(out), "Direct3D 12 gives no device"), "the sentence on standard error:\n%s", fmt.value(string(out)))
+}
+
+// No device at all, no standard error (a -subsystem:windows program from the desktop): a message box says why; closed,
+// the program ends with its own code.
+@(test)
+no_device_without_standard_error_shows_a_box :: proc(t: ^testing.T) {
+	// (the environment block of CreateProcessW: this process's, with the child's mark)
+	env := strings.allocator_builder_make(context.temp_allocator)
+	if all, err := os.environ_list(context.temp_allocator); err {
+		for e in all { strings.allocator_builder_append_string(&env, e); strings.allocator_builder_append_byte(&env, 0) }
+	}
+	strings.allocator_builder_append_string(&env, WINDOWS_CHILD_ENV + "=1")
+	strings.allocator_builder_append_byte(&env, 0)
+	strings.allocator_builder_append_byte(&env, 0)
+	block := win.utf8_to_utf16(strings.allocator_builder_to_string(&env), context.temp_allocator)
+	cmd := win.utf8_to_wstring(fmt.printf_alloc(context.temp_allocator, "\"%s\"", fmt.value(os.args[0])), context.temp_allocator)
+	// (no console and no standard handles: GetStdHandle gives the child nothing, as to a -subsystem:windows program)
+	si := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW), dwFlags = win.STARTF_USESTDHANDLES}
+	pi: win.PROCESS_INFORMATION
+	if !testing.expect(t, bool(win.CreateProcessW(nil, cmd, nil, nil, false, win.DETACHED_PROCESS | win.CREATE_UNICODE_ENVIRONMENT, raw_data(block), nil, &si, &pi)), "the child starts") { return }
+	defer win.CloseHandle(pi.hProcess)
+	defer win.CloseHandle(pi.hThread)
+	box := find_box(pi.dwProcessId, WINDOWS_CHILD_LIMIT)
+	testing.expect(t, box != nil, "a message box says why")
+	if box != nil { win.PostMessageW(box, win.WM_CLOSE, 0, 0) }
+	if win.WaitForSingleObject(pi.hProcess, u32(time.duration_milliseconds(WINDOWS_CHILD_LIMIT))) != win.WAIT_OBJECT_0 {
+		win.TerminateProcess(pi.hProcess, 99)
+		testing.expect(t, false, "the child ends once its box is closed")
+		return
+	}
+	code: win.DWORD
+	win.GetExitCodeProcess(pi.hProcess, &code)
+	testing.expect_value(t, int(code), WINDOWS_EXIT_NO_WINDOW)
+}
+
+// A dialog box (class #32770) of process `pid`, waited for until `limit`.
+@(private = "file")
+find_box :: proc(pid: win.DWORD, limit: time.Duration) -> win.HWND {
+	Search :: struct { pid: win.DWORD, found: win.HWND }
+	start := os.tick_now()
+	for os.tick_since(start) < limit {
+		s := Search{pid = pid}
+		win.EnumWindows(proc "system" (hwnd: win.HWND, data: win.LPARAM) -> win.BOOL {
+			s := (^Search)(rawptr(uintptr(data)))
+			owner: win.DWORD
+			win.GetWindowThreadProcessId(hwnd, &owner)
+			if owner != s.pid { return true }
+			class: [16]u16
+			n := win.GetClassNameW(hwnd, &class[0], len(class))
+			if n == 6 && class[0] == '#' && class[1] == '3' && class[2] == '2' && class[3] == '7' && class[4] == '7' && class[5] == '0' {
+				s.found = hwnd
+				return false
+			}
+			return true
+		}, win.LPARAM(uintptr(&s)))
+		if s.found != nil { return s.found }
+		// (a bounded wait for a condition: the box shows once the child failed its devices)
+		threads.sleep_milliseconds(i64(50 * time.Millisecond) / 1_000_000)
+	}
+	return nil
+}
+
+}   // when render.RENDER_FAULTS && render.HAS_D3D12
+
+#if render.HAS_VULKAN && !render.HAS_D3D12 {
+
+// Windows' Vulkan-only build, with its driver (lavapipe on the test machine): a host's window opens on it, says so, and draws
+// a frame that a capture reads back.
+@(test)
+a_vulkan_driver_opens_the_window :: proc(t: ^testing.T) {
+	sh: host.Shared
+	h: host.Host
+	if !testing.expect(t, host.host_open(&h, &sh, {title = "vulkan window", size = {320, 200}}, proc(h: ^host.Host, size: host.Vec2) {}), "the window opens") { return }
+	defer host.host_close(&h)
+	testing.expect_value(t, render.adapter_info(&sh.r).api, "Vulkan")
+	testing.expect(t, render.vulkan_can_draw(), "a Vulkan device draws here")
+	h.background = {1, 0, 0, 1}
+	testing.expect(t, render.capture_request(&sh.r), "a capture")
+	status := render.Capture_Status.Pending
+	pixels: []u8
+	// (a bounded wait for the copy: frames, then polls, never a fixed delay)
+	for i := 0; i < 200 && status == .Pending; i += 1 {
+		h.settle = max(h.settle, 1)
+		host.host_frame(&h)
+		_ = platform.poll_events(h.win, true, 10)
+		pixels, _, status = render.capture_poll(&sh.r, context.temp_allocator)
+	}
+	testing.expect_value(t, status, render.Capture_Status.Ready)
+	if len(pixels) >= 4 { testing.expectf(t, pixels[0] > 200 && pixels[1] < 50 && pixels[2] < 50, "its red clear: %v", fmt.value(pixels[:4])) }
+}
+
+}   // when render.HAS_VULKAN && !render.HAS_D3D12
+
+#if render.HAS_D3D12 && render.HAS_VULKAN {
+
+// Windows dual-backend ("auto") build with D3D12 Shader Model forced below 6.9 (TOOLKIT_FORCE_NO_SM69=1): host_open probes
+// D3D12, switches to Vulkan before opening the window, sets platform.gdi_presents(true) so the window keeps its GDI surface
+// (no WS_EX_NOREDIRECTIONBITMAP), and renders a red frame captured back from Vulkan (lavapipe on the test VM).
+@(test)
+sm_below_69_falls_back_to_vulkan_at_runtime :: proc(t: ^testing.T) {
+	if !render.vulkan_can_draw() { return }
+	prev_env, had_env := os.lookup_env(context.temp_allocator, "TOOLKIT_FORCE_NO_SM69")
+	os.set_env("TOOLKIT_FORCE_NO_SM69", "1")
+	defer {
+		if had_env { os.set_env("TOOLKIT_FORCE_NO_SM69", prev_env) } else { os.unset_env("TOOLKIT_FORCE_NO_SM69") }
+		_, _ = render.backend_choose()
+	}
+
+	sh: host.Shared
+	h: host.Host
+	if !testing.expect(t, host.host_open(&h, &sh, {title = "vulkan fallback", size = {320, 200}}, proc(h: ^host.Host, size: host.Vec2) {}), "host_open falls back to Vulkan") { return }
+	defer host.host_close(&h)
+	testing.expect(t, platform.gdi_presents(), "platform.gdi_presents() is true for Vulkan fallback")
+	testing.expect(t, !h.win.no_redirection, "window keeps its GDI redirection surface (no WS_EX_NOREDIRECTIONBITMAP)")
+	testing.expect_value(t, render.renderer_backend(&sh.r), render.Backend.Vulkan)
+	testing.expect_value(t, render.adapter_info(&sh.r).api, "Vulkan")
+	h.background = {1, 0, 0, 1}
+	testing.expect(t, render.capture_request(&sh.r), "a capture")
+	status := render.Capture_Status.Pending
+	pixels: []u8
+	for i := 0; i < 200 && status == .Pending; i += 1 {
+		h.settle = max(h.settle, 1)
+		host.host_frame(&h)
+		_ = platform.poll_events(h.win, true, 10)
+		pixels, _, status = render.capture_poll(&sh.r, context.temp_allocator)
+	}
+	testing.expect_value(t, status, render.Capture_Status.Ready)
+	if len(pixels) >= 4 { testing.expectf(t, pixels[0] > 200 && pixels[1] < 50 && pixels[2] < 50, "its red clear: %v", fmt.value(pixels[:4])) }
+}
+
+}   // when render.HAS_D3D12 && render.HAS_VULKAN

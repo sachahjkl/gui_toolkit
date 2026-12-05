@@ -1,0 +1,60 @@
+name: Formula and MSVC
+description: Formula (pinned by commit SHA) on the PATH and the MSVC x64 environment
+
+runs:
+  using: composite
+  steps:
+    - name: MSVC x64 environment
+      uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: x64
+
+    - name: Cache Formula (Windows x64)
+      id: cache-formula
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/formula-dist
+        key: formula-windows-x64-e4a60e3136d3299c2d0188bcb32691ed054b5e16
+
+    - name: Bootstrap Formula from pinned commit (on cache miss)
+      if: steps.cache-formula.outputs.cache-hit != 'true'
+      shell: pwsh
+      env:
+        FORMULA_REV: e4a60e3136d3299c2d0188bcb32691ed054b5e16
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        $zip = Join-Path $env:RUNNER_TEMP "formula-$env:FORMULA_REV.zip"
+        $srcRoot = Join-Path $env:RUNNER_TEMP 'formula-src'
+        $dist = Join-Path $env:RUNNER_TEMP 'formula-dist'
+        Invoke-WebRequest "https://github.com/sachahjkl/formula/archive/$env:FORMULA_REV.zip" -OutFile $zip
+        if (Test-Path $srcRoot) { Remove-Item -Recurse -Force $srcRoot }
+        Expand-Archive $zip -DestinationPath $srcRoot -Force
+        $src = Join-Path $srcRoot "formula-$env:FORMULA_REV"
+        Push-Location $src
+        try {
+          New-Item -ItemType Directory -Force -Path build\stage0\obj, $dist | Out-Null
+          rc /nologo /fo build\stage0\obj\formula.res bootstrap\formula.rc
+          if ($LASTEXITCODE -ne 0) { throw "rc failed ($LASTEXITCODE)" }
+          clang -std=c11 -fno-builtin -Wall -Wextra -Werror -Ibootstrap -O2 bootstrap\formula.c build\stage0\obj\formula.res -o build\stage0\formula.exe "-Wl,/STACK:16777216" -lkernel32 -lsynchronization
+          if ($LASTEXITCODE -ne 0) { throw "clang bootstrap failed ($LASTEXITCODE)" }
+          .\build\stage0\formula.exe --define TARGET_OS=Windows --out build\stage1 build src\build.fm
+          if ($LASTEXITCODE -ne 0) { throw "src/build.fm failed ($LASTEXITCODE)" }
+          $env:FORMULA_ROOT = $src
+          .\build\stage1\stage1.exe build --release src\driver -o (Join-Path $dist 'formula.exe')
+          if ($LASTEXITCODE -ne 0) { throw "stage1 release self-host failed ($LASTEXITCODE)" }
+          Copy-Item -Recurse -Force library (Join-Path $dist 'library')
+        } finally {
+          Pop-Location
+        }
+
+    - name: Add Formula to PATH
+      shell: pwsh
+      run: |
+        $dist = Join-Path $env:RUNNER_TEMP 'formula-dist'
+        $exe = Join-Path $dist 'formula.exe'
+        if (-not (Test-Path $exe)) { throw "formula.exe missing in $dist" }
+        Add-Content $env:GITHUB_PATH $dist
+        "FORMULA_ROOT=$dist" | Add-Content $env:GITHUB_ENV
+        & $exe --version
+        if ($LASTEXITCODE -ne 0) { throw "formula.exe --version failed ($LASTEXITCODE)" }

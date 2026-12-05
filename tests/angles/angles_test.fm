@@ -1,0 +1,341 @@
+// Every angle the toolkit takes or gives is in turns (src/md/infrastructure/angles.md). This test holds the rule: in the
+// sources of src (not the _test files, not src/turn), no public declaration speaks of radians or degrees (its name, its
+// parameters' and fields' names, the comment above it or beside it), and no code uses math.PI, math.TAU, RAD_PER_DEG,
+// DEG_PER_RAD, math.to_radians or math.to_degrees. A file that is a boundary (a system's, a file format's or a shader's
+// unit) is listed in tools/angles_allowed.txt with its reason: "<dir>/<file>  # why". A listed file with nothing to
+// allow fails too: the list follows the code.
+#module angles_test
+
+fmt :: #import "formula:format"
+vmem :: #import "formula:os"
+#import "formula:lexer"
+#import "formula:memory"
+#import "formula:parser"
+#import "formula:os"
+#import "formula:slice"
+#import "formula:strings"
+#import "formula:testing"
+ascii :: #import "gt:ascii"
+#import "formula:collections"
+
+// The package that holds the radians: the only place they are not a boundary.
+TURN_DIR :: "turn"
+// The words of another unit, compared with a name's or a comment's words, ASCII case folded. Not "rad": the toolkit's
+// short name of a radius.
+UNIT_WORDS :: [5]string{"radian", "radians", "degree", "degrees", "deg"}
+// What code that computes in radians or degrees calls (including inlined PI/TAU literals from odin2fm).
+UNIT_CODE :: [8]string{"math.PI", "math.TAU", "RAD_PER_DEG", "DEG_PER_RAD", "math.to_radians", "math.to_degrees", "3.14159265358979323846", "6.28318530717958647692"}
+
+// A file's sources, cut in lines, and what it found wrong.
+Source :: struct {
+	path:        string,   // from src: "draw/affine.fm"
+	lines:       []string,
+	line_starts: []int,
+	problems:    collections.Array(string),
+}
+
+@(private = "file")
+read_file_bytes :: proc(allocator: Allocator, path: string) -> ([]u8, os.Error) {
+	file, opened := os.file_open_handle(path, {.Read})
+	if !opened { return nil, .IO_Error }
+	defer _ = os.file_close_handle(&file)
+	out := collections.array_alloc_make(allocator, u8)
+	chunk: [4096]u8
+	for {
+		n, read_ok := os.file_read_handle(&file, chunk[:])
+		if !read_ok {
+			collections.array_alloc_destroy(&out)
+			return nil, .IO_Error
+		}
+		if n == 0 { break }
+		if !collections.array_alloc_append_slice(&out, chunk[:n]) {
+			collections.array_alloc_destroy(&out)
+			return nil, .IO_Error
+		}
+	}
+	return collections.array_alloc_slice(&out), .None
+}
+
+// Finds the tree holding `.fm` sources: `build/odin2fm_out` while staging, `.` once promoted.
+@(private = "file")
+source_root :: proc() -> string {
+	if os.path_exists("build/odin2fm_out/src") { return "build/odin2fm_out" }
+	return "."
+}
+
+@(private = "file")
+angles_list_path :: proc(root: string) -> string {
+	cand := fmt.printf_alloc(context.temp_allocator, "%s/tools/angles_allowed.txt", fmt.value(root))
+	if os.path_exists(cand) { return cand }
+	return "tools/angles_allowed.txt"
+}
+
+@(private = "file")
+normalize_source_ext :: proc(path: string) -> string {
+	if strings.has_suffix(path, ".odin") {
+		return fmt.printf_alloc(context.allocator, "%s.fm", fmt.value(path[:len(path) - len(".odin")]))
+	}
+	return path
+}
+
+// The files of src, recursively, but src/turn and the tests.
+find_sources :: proc(root: string, found: ^collections.Array(string), dir: string) {
+	full := dir == "" ? fmt.printf_alloc(context.temp_allocator, "%s/src", fmt.value(root)) : fmt.printf_alloc(context.temp_allocator, "%s/src/%s", fmt.value(root), fmt.value(dir))
+	entries, err := os.read_directory_entries_err(context.allocator, full)
+	if err != .None { return }
+	slice.sort_by(entries, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
+	for e in entries {
+		rel := dir == "" ? e.name : fmt.printf_alloc(context.allocator, "%s/%s", fmt.value(dir), fmt.value(e.name))
+		if e.type == .Directory {
+			if rel != TURN_DIR { find_sources(root, found, rel) }
+			continue
+		}
+		if !strings.has_suffix(e.name, ".fm") || strings.has_suffix(e.name, "_test.fm") { continue }
+		collections.array_alloc_append(found, rel)
+	}
+}
+
+// Whether `text` has a word of another unit: words split on what is not a letter or a digit (an underscore splits too:
+// `angle_deg` has the word "deg").
+has_unit_word :: proc(text: string) -> (word: string, has: bool) {
+	words := UNIT_WORDS
+	start := -1
+	for i in 0 ..= len(text) {
+		letter := i < len(text) && (text[i] >= 'a' && text[i] <= 'z' || text[i] >= 'A' && text[i] <= 'Z' || text[i] >= '0' && text[i] <= '9')
+		if letter {
+			if start < 0 { start = i }
+			continue
+		}
+		if start >= 0 {
+			for u in words {
+				if ascii.equal_fold(text[start:i], u) { return text[start:i], true }
+			}
+			start = -1
+		}
+	}
+	return "", false
+}
+
+@(private = "file")
+build_line_starts :: proc(allocator: Allocator, text: string) -> []int {
+	starts := collections.array_alloc_make(allocator, int, 64)
+	collections.array_alloc_append(&starts, 0)
+	for i in 0 ..< len(text) {
+		if text[i] == '\n' {
+			collections.array_alloc_append(&starts, i + 1)
+		}
+	}
+	return collections.array_alloc_slice(&starts)
+}
+
+// 1-based line number of a byte offset using binary search over `line_starts`.
+@(private = "file")
+line_of_offset :: proc(starts: []int, offset: int) -> int {
+	lo := 0
+	hi := len(starts)
+	for lo + 1 < hi {
+		mid := lo + (hi - lo) / 2
+		if starts[mid] <= offset {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return lo + 1
+}
+
+@(private = "file")
+tok_text :: proc(a: ^parser.Ast, tok: u32) -> string {
+	if int(tok) >= len(a.tokens) { return "" }
+	return lexer.token_text(a.source, a.tokens[tok])
+}
+
+@(private = "file")
+tok_line :: proc(src: ^Source, a: ^parser.Ast, tok: u32) -> int {
+	if int(tok) >= len(a.tokens) { return 1 }
+	return line_of_offset(src.line_starts, int(a.tokens[tok].start))
+}
+
+// The comment beside line `n` (1-based) and the comment lines just above it (attributes between them skipped).
+comments_at :: proc(src: ^Source, n: int) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	if n >= 1 && n <= len(src.lines) {
+		if at := strings.index_string(src.lines[n - 1], "//"); at >= 0 { strings.allocator_builder_append_string(&b, src.lines[n - 1][at:]) }
+	}
+	for i := n - 2; i >= 0; i -= 1 {
+		line := strings.trim_space(src.lines[i])
+		// (an attribute alone on its line belongs to the declaration; one before another declaration ends the comment)
+		if strings.has_prefix(line, "@(") && !strings.contains(line, "::") { continue }
+		if !strings.has_prefix(line, "//") { break }
+		strings.allocator_builder_append_byte(&b, '\n')
+		strings.allocator_builder_append_string(&b, line)
+	}
+	return strings.allocator_builder_to_string(&b)
+}
+
+check_text :: proc(src: ^Source, what, text: string, line: int) {
+	if w, has := has_unit_word(text); has {
+		collections.array_alloc_append(&src.problems, fmt.printf_alloc(context.allocator, "%s:%d: %s says '%s'", fmt.value(src.path), fmt.value(line), fmt.value(what), fmt.value(w)))
+	}
+}
+
+// A public name, with its comments.
+check_named :: proc(src: ^Source, name: string, line: int) {
+	check_text(src, fmt.printf_alloc(context.temp_allocator, "'%s'", fmt.value(name)), name, line)
+	check_text(src, fmt.printf_alloc(context.temp_allocator, "the comment of '%s'", fmt.value(name)), comments_at(src, line), line)
+}
+
+// Parameters or fields: their names, and the comments of those on a line of their own (the declaration's line and the
+// comment above it are the owner's, already read).
+check_fields :: proc(src: ^Source, a: ^parser.Ast, owner: string, owner_line: int, head: u32) {
+	for cur := head; cur != parser.NO_NODE; cur = a.nodes[cur].next {
+		f := a.nodes[cur]
+		if f.kind != .Field { continue }
+		if (f.flags & parser.NODE_FLAG_NAMED_RETURN) == 0 { continue }
+		name := tok_text(a, f.token)
+		if name == "" { continue }
+		line := tok_line(src, a, f.token)
+		check_text(src, fmt.printf_alloc(context.temp_allocator, "'%s' of '%s'", fmt.value(name), fmt.value(owner)), name, line)
+		if line == owner_line { continue }
+		check_text(src, fmt.printf_alloc(context.temp_allocator, "the comment of '%s' of '%s'", fmt.value(name), fmt.value(owner)), comments_at(src, line), line)
+	}
+}
+
+is_private :: proc(flags: u64) -> bool {
+	return (flags & (parser.NODE_FLAG_PRIVATE | parser.NODE_FLAG_PRIVATE_FILE)) != 0
+}
+
+check_decls :: proc(src: ^Source, a: ^parser.Ast, head: u32) {
+	for cur := head; cur != parser.NO_NODE; cur = a.nodes[cur].next {
+		n := a.nodes[cur]
+		#partial switch n.kind {
+		case .Decl_When:
+			check_decls(src, a, n.b)
+			check_decls(src, a, n.c)
+		case .Decl_Proc:
+			if is_private(n.flags) { continue }
+			name := tok_text(a, n.token)
+			line := tok_line(src, a, n.token)
+			check_named(src, name, line)
+			check_fields(src, a, name, line, n.a)
+			check_fields(src, a, name, line, n.b)
+		case .Decl_Struct:
+			if is_private(n.flags) { continue }
+			name := tok_text(a, n.token)
+			line := tok_line(src, a, n.token)
+			check_named(src, name, line)
+			check_fields(src, a, name, line, n.a)
+		case .Decl_Enum, .Decl_Union, .Decl_Distinct, .Decl_Proc_Group, .Decl_Var:
+			if is_private(n.flags) { continue }
+			name := tok_text(a, n.token)
+			line := tok_line(src, a, n.token)
+			check_named(src, name, line)
+		case .Decl_Const:
+			if is_private(n.flags) { continue }
+			name := tok_text(a, n.token)
+			line := tok_line(src, a, n.token)
+			check_named(src, name, line)
+			if n.b != parser.NO_NODE {
+				val := a.nodes[n.b]
+				#partial switch val.kind {
+				case .Expr_Proc_Lit, .Type_Proc:
+					check_fields(src, a, name, line, val.a)
+					check_fields(src, a, name, line, val.b)
+				case .Type_Struct:
+					check_fields(src, a, name, line, val.a)
+				}
+			}
+		}
+	}
+}
+
+check_source :: proc(root: string, src: ^Source, parse_buf: ^[]u8) {
+	data, err := read_file_bytes(context.allocator, fmt.printf_alloc(context.temp_allocator, "%s/src/%s", fmt.value(root), fmt.value(src.path)))
+	if err != .None { collections.array_alloc_append(&src.problems, fmt.printf_alloc(context.allocator, "%s: not read", fmt.value(src.path))); return }
+	text := string(data)
+	src.lines = strings.split_lines_alloc(context.allocator, text)
+	src.line_starts = build_line_starts(context.allocator, text)
+	codes := UNIT_CODE
+	private_file := false
+	for line, i in src.lines {
+		code := line
+		if at := strings.index_string(code, "//"); at >= 0 { code = code[:at] }
+		for c in codes {
+			if strings.contains(code, c) { collections.array_alloc_append(&src.problems, fmt.printf_alloc(context.allocator, "%s:%d: uses %s", fmt.value(src.path), fmt.value(i + 1), fmt.value(c))) }
+		}
+		if strings.has_prefix(strings.trim_space(line), "#+private") { private_file = true }
+	}
+	if private_file { return }
+	need := max(len(text) * 192 + 256 * 1024, 1024 * 1024)
+	if len(parse_buf^) < need {
+		parse_buf^ = memory.allocator_make_slice(context.allocator, u8, need)
+	}
+	parse_arena := memory.arena_make(parse_buf^)
+	a, parsed := parser.parse_source(&parse_arena, text)
+	if !parsed { collections.array_alloc_append(&src.problems, fmt.printf_alloc(context.allocator, "%s: does not parse (%s)", fmt.value(src.path), fmt.value(a.error_text))); return }
+	check_decls(src, &a, a.nodes[a.root].a)
+}
+
+// The allowed files: "<dir>/<file>  # why"; a line without its reason is refused.
+read_list :: proc(t: ^testing.T, root: string) -> collections.Map(string, string) {
+	known := collections.map_alloc_make(context.allocator, string, string, 0)
+	list_path := angles_list_path(root)
+	data, err := read_file_bytes(context.allocator, list_path)
+	if !testing.expectf(t, err == .None, "%s is read", fmt.value(list_path)) { return known }
+	text := string(data)
+	for raw in strings.split_lines_iterator(&text) {
+		line := strings.trim_space(raw)
+		if line == "" || line[0] == '#' { continue }
+		at := strings.index_string(line, "#")
+		why := at >= 0 ? strings.trim_space(line[at + 1:]) : ""
+		path := normalize_source_ext(strings.trim_space(at >= 0 ? line[:at] : line))
+		testing.expectf(t, why != "", "tools/angles_allowed.txt: '%s' has no reason (\"<dir>/<file>  # why\")", fmt.value(path))
+		collections.map_alloc_set(&known, path, why)
+	}
+	return known
+}
+
+@(test)
+every_angle_is_in_turns :: proc(t: ^testing.T) {
+	arena: vmem.Growing_Arena
+	_ = vmem.growing_arena_init(&arena)
+	defer vmem.growing_arena_destroy(&arena)
+	_ctx_0 := context; _ctx_0.allocator = vmem.growing_arena_allocator(&arena); context = _ctx_0
+	root := source_root()
+	paths := collections.array_alloc_make(context.allocator, string, 0)
+	find_sources(root, &paths, "")
+	testing.expect(t, paths.count > 0, "the sources are found next to this file")
+	allowed := read_list(t, root)
+	parse_buf: []u8
+	boundaries := 0
+	for path in collections.array_alloc_slice(&paths) {
+		src := Source{path = path, problems = collections.array_alloc_make(context.allocator, string, 0)}
+		check_source(root, &src, &parse_buf)
+		_, listed := collections.map_alloc_get(&allowed, path)
+		if listed {
+			boundaries += 1
+			testing.expectf(t, src.problems.count > 0, "tools/angles_allowed.txt names '%s', which no longer speaks of radians or degrees: take it out of the list", fmt.value(path))
+			continue
+		}
+		for p in collections.array_alloc_slice(&src.problems) {
+			testing.expectf(t, false, "%s. Every angle is in turns (gt:turn); a boundary (a system's, a file format's, a shader's unit) is listed in tools/angles_allowed.txt with its reason", fmt.value(p))
+		}
+	}
+	for _me0 in allowed.entries {
+		if _me0.state != .Occupied { continue }
+		path := _me0.key
+		testing.expectf(t, slice.contains(collections.array_alloc_slice(&paths), path), "tools/angles_allowed.txt names '%s', which is not a source of src", fmt.value(path))
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "angles: %d files, %d boundaries\n", fmt.value(paths.count), fmt.value(boundaries)))
+}
+
+// The words are matched whole: "radius" and "degraded" are not units, "angle_deg" and "Radians" are.
+@(test)
+unit_words :: proc(t: ^testing.T) {
+	_, has := has_unit_word("radius, rad, degraded, gradient, radial")
+	testing.expect(t, !has, "no unit in other words")
+	w, has2 := has_unit_word("angle_deg")
+	testing.expect(t, has2 && w == "deg", "angle_deg")
+	_, has3 := has_unit_word("// A rotation by `turns` (Radians no more)")
+	testing.expect(t, has3, "a word in a comment, any case")
+}

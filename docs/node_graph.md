@@ -292,12 +292,12 @@ frame's end frees them. A string changed in `body` shows only at the next frame:
 
 ## Tests
 
-`tests/node_graph/node_graph_test.odin` drives the widget in an offscreen session: a node dragged (`Graph_Moved`), two
+`tests/node_graph/node_graph_test.fm` drives the widget in an offscreen session: a node dragged (`Graph_Moved`), two
 ports linked (`Graph_Linked`), a link of other kinds refused, a band selection, Delete, the zoom that keeps the point
 under the pointer, `graph_fit`, `hover_node`, a link from a bottom port to a top port in `.Down`, each link's look read
 by its pixels, a title on two lines then cut with its tooltip, and the minimap's corner and size that a fit avoids.
-`tests/node_graph/tooltip_near_test.odin` places `tooltip_near` at each edge of the window.
-`tests/node_graph/link_hover_test.odin` reads the hover of links where they cross: the nearest link picked among three,
+`tests/node_graph/tooltip_near_test.fm` places `tooltip_near` at each edge of the window.
+`tests/node_graph/link_hover_test.fm` reads the hover of links where they cross: the nearest link picked among three,
 Alt+wheel walking them (a touchpad's fractions adding up) and the tooltip that names them, the hovered link lit over
 another and the others dimmed (by their pixels), the contrast of both on a light theme with pale kinds, a node's links
 lit, the fade that comes to rest, and a dense bundle in the dark and light themes with the tooltip near the pointer,

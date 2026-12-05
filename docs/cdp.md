@@ -92,6 +92,6 @@ pixel the mean of the area it covers).
 
 ## Tests
 
-`src/cdp/cdp_test.odin` tests what needs no window: the answers, the keys, the script's words
+`src/cdp/cdp_test.fm` tests what needs no window: the answers, the keys, the script's words
 and options, the PNG round trip, the comparison and the shrink, a script and a timeline read. `tk timeline_test` runs the
 timelines against `examples/whatsnew --headless` over a real socket.

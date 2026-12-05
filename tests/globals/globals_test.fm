@@ -1,0 +1,414 @@
+// The package-level variables of the toolkit's packages (GLOBALS_DIRS; not the constants, procedures and types: `name :: ...`; those of
+// `#if` blocks too, every branch, and a procedure's `@(static)` ones), against the list of those allowed (tools/globals_allowed.txt, one line each:
+// "<dir>/<file> <name> <class>  # why"). A global that is not in the list fails, and so does one the list names that is gone (the list
+// follows the code). The rule (docs/getting-started.md, "Where state lives"): what is one window's or one app's lives in the struct that owns it
+// (the Window, the Renderer, ui.State). A global is allowed only as what it is:
+//   const     a table: written by the compiler, or once before anything reads it, and never again. Any thread reads it.
+//   process   a resource of the process: one whatever the number of apps (a library of the system, a lock, a counter). Any thread may
+//             reach it: it is locked or atomic, or the note says which thread it is bound to.
+//   thread    @(thread_local): each thread its own (and a global marked so is of this class)
+//   test      a test's own
+#module globals_test
+
+fmt :: #import "formula:format"
+mem :: #import "formula:memory"
+vmem :: #import "formula:os"
+#import "formula:lexer"
+#import "formula:parser"
+#import "formula:os"
+#import "formula:slice"
+#import "formula:strings"
+#import "formula:testing"
+#import "formula:collections"
+
+GLOBALS_WRITE :: #config(GLOBALS_WRITE, false)
+// The packages whose globals are listed, under the repository's src (tools/globals_allowed.txt names them from there).
+GLOBALS_DIRS :: [48]string{
+	"arena", "ascii", "base", "cdp", "changelog", "config", "crash", "dbus", "debug", "designer", "desktop", "devtools", "draw", "flate", "font", "fsx", "http", "i18n", "instance",
+	"js", "js/bigint", "js/datetime", "js/frontend", "js/numconv", "js/regexp", "js/unicode",
+	"json", "log", "ocr", "paint", "platform", "plugin_api", "plugins", "png", "process", "qr", "render", "shell_thumbnail", "site", "term", "terminal", "timefmt", "toolbox", "update",
+	"testkit", "testkit/crashsite", "testkit/session", "ui",
+}
+GLOBAL_CLASSES :: [4]string{"const", "process", "thread", "test"}
+// What a global not yet classified is given by the write mode.
+UNCLASSIFIED :: "?"
+
+Global :: struct { dir, file, name: string, test, thread_local: bool }
+Listed :: struct { class, why: string }
+List :: struct {
+	header: collections.Array(string),
+	known:  collections.Map(string, Listed),
+}
+
+@(private = "file")
+read_file_bytes :: proc(allocator: Allocator, path: string) -> ([]u8, os.Error) {
+	file, opened := os.file_open_handle(path, {.Read})
+	if !opened { return nil, .IO_Error }
+	defer _ = os.file_close_handle(&file)
+	out := collections.array_alloc_make(allocator, u8)
+	chunk: [4096]u8
+	for {
+		n, read_ok := os.file_read_handle(&file, chunk[:])
+		if !read_ok {
+			collections.array_alloc_destroy(&out)
+			return nil, .IO_Error
+		}
+		if n == 0 { break }
+		if !collections.array_alloc_append_slice(&out, chunk[:n]) {
+			collections.array_alloc_destroy(&out)
+			return nil, .IO_Error
+		}
+	}
+	return collections.array_alloc_slice(&out), .None
+}
+
+// Finds the tree holding `.fm` sources: `build/odin2fm_out` while staging, `.` once promoted.
+@(private = "file")
+source_root :: proc() -> string {
+	if os.path_exists("build/odin2fm_out/src") { return "build/odin2fm_out" }
+	return "."
+}
+
+@(private = "file")
+globals_list_path :: proc(root: string) -> string {
+	cand := fmt.printf_alloc(context.temp_allocator, "%s/tools/globals_allowed.txt", fmt.value(root))
+	if os.path_exists(cand) { return cand }
+	return "tools/globals_allowed.txt"
+}
+
+@(private = "file")
+normalize_source_ext :: proc(path: string) -> string {
+	if strings.has_suffix(path, ".odin") {
+		return fmt.printf_alloc(context.allocator, "%s.fm", fmt.value(path[:len(path) - len(".odin")]))
+	}
+	return path
+}
+
+@(private = "file")
+tok_text :: proc(a: ^parser.Ast, tok: u32) -> string {
+	if int(tok) >= len(a.tokens) { return "" }
+	return lexer.token_text(a.source, a.tokens[tok])
+}
+
+// What the compiler's own parser reads: the top level, its `#if` blocks and the procedures' `@(static)` variables; not a struct's fields,
+// nor a `#foreign` block's.
+find_globals :: proc(root: string, found: ^collections.Array(Global), dir: string, parse_buf: ^[]u8) {
+	entries, err := os.read_directory_entries_err(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/src/%s", fmt.value(root), fmt.value(dir)))
+	if err != .None { return }
+	slice.sort_by(entries, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
+	for e in entries {
+		if e.type == .Directory || !strings.has_suffix(e.name, ".fm") { continue }
+		data, rerr := read_file_bytes(context.allocator, e.fullpath)
+		if rerr != .None { continue }
+		text := string(data)
+		need := max(len(text) * 192 + 256 * 1024, 1024 * 1024)
+		if len(parse_buf^) < need {
+			parse_buf^ = mem.allocator_make_slice(context.allocator, u8, need)
+		}
+		parse_arena := mem.arena_make(parse_buf^)
+		a, parsed := parser.parse_source(&parse_arena, text)
+		if !parsed {
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%s does not parse (%s)\n", fmt.value(e.fullpath), fmt.value(a.error_text)))
+			continue
+		}
+		top_level(found, &a, a.nodes[a.root].a, dir, e.name, context.allocator)
+	}
+}
+
+// The variables of a file's top level, and of its `#if` blocks (every branch: a global of one system is a global all the same).
+@(private = "file")
+top_level :: proc(found: ^collections.Array(Global), a: ^parser.Ast, head: u32, dir, file: string, allocator: Allocator) {
+	for cur := head; cur != parser.NO_NODE; cur = a.nodes[cur].next {
+		n := a.nodes[cur]
+		#partial switch n.kind {
+		case .Decl_When:
+			top_level(found, a, n.b, dir, file, allocator)
+			top_level(found, a, n.c, dir, file, allocator)
+		case .Decl_Var:
+			name := tok_text(a, n.token)
+			if name == "" { continue }
+			local := (n.flags & parser.NODE_FLAG_THREAD_LOCAL) != 0
+			add_global(found, dir, file, "", name, local, allocator)
+		case .Decl_Proc:
+			if n.c == parser.NO_NODE { continue }
+			owner := tok_text(a, n.token)
+			if owner == "" { continue }
+			walk_statics(a, n.c, found, dir, file, owner, allocator)
+		case .Decl_Const:
+			if n.b == parser.NO_NODE { continue }
+			val := a.nodes[n.b]
+			if val.kind == .Expr_Proc_Lit && val.c != parser.NO_NODE {
+				owner := tok_text(a, n.token)
+				if owner != "" {
+					walk_statics(a, val.c, found, dir, file, owner, allocator)
+				}
+			}
+		}
+	}
+}
+
+@(private = "file")
+walk_statics_list :: proc(a: ^parser.Ast, head: u32, found: ^collections.Array(Global), dir, file, owner: string, allocator: Allocator) {
+	for cur := head; cur != parser.NO_NODE; cur = a.nodes[cur].next {
+		walk_statics(a, cur, found, dir, file, owner, allocator)
+	}
+}
+
+@(private = "file")
+walk_statics :: proc(a: ^parser.Ast, id: u32, found: ^collections.Array(Global), dir, file, owner: string, allocator: Allocator) {
+	if id == parser.NO_NODE || int(id) >= len(a.nodes) { return }
+	n := a.nodes[id]
+	#partial switch n.kind {
+	case .Stmt_Block:
+		walk_statics_list(a, n.a, found, dir, file, owner, allocator)
+	case .Stmt_Var_Decl:
+		if (n.flags & parser.NODE_FLAG_STATIC) != 0 {
+			local := (n.flags & parser.NODE_FLAG_THREAD_LOCAL) != 0
+			for f := n.a; f != parser.NO_NODE; f = a.nodes[f].next {
+				name := tok_text(a, a.nodes[f].token)
+				if name != "" {
+					add_global(found, dir, file, owner, name, local, allocator)
+				}
+			}
+		}
+		walk_statics_list(a, n.c, found, dir, file, owner, allocator)
+	case .Stmt_Const_Decl:
+		walk_statics_list(a, n.b, found, dir, file, owner, allocator)
+	case .Stmt_Assign:
+		walk_statics_list(a, n.a, found, dir, file, owner, allocator)
+		walk_statics_list(a, n.b, found, dir, file, owner, allocator)
+	case .Stmt_Expr:
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+	case .Stmt_Return:
+		walk_statics_list(a, n.a, found, dir, file, owner, allocator)
+	case .Stmt_If:
+		walk_statics(a, n.d, found, dir, file, owner, allocator)
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+		walk_statics(a, n.b, found, dir, file, owner, allocator)
+		walk_statics(a, n.c, found, dir, file, owner, allocator)
+	case .Stmt_When:
+		walk_statics(a, n.b, found, dir, file, owner, allocator)
+		walk_statics(a, n.c, found, dir, file, owner, allocator)
+	case .Stmt_For:
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+		walk_statics(a, n.b, found, dir, file, owner, allocator)
+		walk_statics(a, n.c, found, dir, file, owner, allocator)
+		walk_statics(a, n.d, found, dir, file, owner, allocator)
+	case .Stmt_For_Range:
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+		walk_statics(a, n.b, found, dir, file, owner, allocator)
+		walk_statics(a, n.c, found, dir, file, owner, allocator)
+	case .Stmt_For_In:
+		walk_statics(a, n.b, found, dir, file, owner, allocator)
+		walk_statics(a, n.c, found, dir, file, owner, allocator)
+	case .Stmt_Switch:
+		walk_statics(a, n.c, found, dir, file, owner, allocator)
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+		walk_statics_list(a, n.b, found, dir, file, owner, allocator)
+	case .Switch_Case:
+		walk_statics_list(a, n.a, found, dir, file, owner, allocator)
+		walk_statics_list(a, n.b, found, dir, file, owner, allocator)
+	case .Stmt_Defer, .Stmt_Labeled, .Stmt_Using:
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+	case .Stmt_Push_Context:
+		walk_statics_list(a, n.a, found, dir, file, owner, allocator)
+		walk_statics(a, n.b, found, dir, file, owner, allocator)
+	case .Expr_Proc_Lit:
+		walk_statics(a, n.c, found, dir, file, owner, allocator)
+	case .Expr_Call:
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+		walk_statics_list(a, n.b, found, dir, file, owner, allocator)
+	case .Expr_Compound:
+		walk_statics_list(a, n.b, found, dir, file, owner, allocator)
+	case .Field_Init:
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+		walk_statics(a, n.b, found, dir, file, owner, allocator)
+	case .Expr_Unary, .Expr_Selector, .Expr_Deref, .Expr_Maybe_Unwrap, .Expr_Or_Return, .Expr_Or_Break, .Expr_Or_Continue:
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+	case .Expr_Binary, .Expr_Index, .Expr_Or_Else:
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+		walk_statics(a, n.b, found, dir, file, owner, allocator)
+	case .Expr_Cast, .Expr_Transmute:
+		walk_statics(a, n.b, found, dir, file, owner, allocator)
+	case .Expr_Ternary, .Expr_Slice:
+		walk_statics(a, n.a, found, dir, file, owner, allocator)
+		walk_statics(a, n.b, found, dir, file, owner, allocator)
+		walk_statics(a, n.c, found, dir, file, owner, allocator)
+	}
+}
+
+@(private = "file")
+add_global :: proc(found: ^collections.Array(Global), dir, file, owner, name: string, local: bool, allocator: Allocator) {
+	full := owner == "" ? name : fmt.printf_alloc(context.temp_allocator, "%s.%s", fmt.value(owner), fmt.value(name))
+	if already_found(collections.array_alloc_slice(found), dir, file, full) { return }
+	collections.array_alloc_append(found, Global{dir, strings.clone_or_empty(allocator, file), strings.clone_or_empty(allocator, full), strings.has_suffix(file, "_test.fm"), local})
+}
+
+// A global of two branches of a `#if` is one.
+@(private = "file")
+already_found :: proc(found: []Global, dir, file, name: string) -> bool {
+	for g in found { if g.dir == dir && g.file == file && g.name == name { return true } }
+	return false
+}
+
+// Checks whether a top-level declaration carries `@(fini)` in its attribute prefix tokens
+// (parser.fm records `@(init)` in NODE_FLAG_INIT, while `@(fini)` is consumed as a builtin attribute without a flag).
+@(private = "file")
+decl_has_attr_token :: proc(a: ^parser.Ast, decl: parser.Ast_Node, want: string) -> bool {
+	if int(decl.token) >= len(a.tokens) { return false }
+	name_start := a.tokens[decl.token].start
+	if decl.span_start >= name_start { return false }
+	for i := 0; i < len(a.tokens); i += 1 {
+		t := a.tokens[i]
+		if t.start < decl.span_start { continue }
+		if t.start >= name_start { break }
+		if t.kind == .Identifier && lexer.token_text(a.source, t) == want { return true }
+	}
+	return false
+}
+
+@(private = "file")
+global_key :: proc(g: Global) -> string { return (strings.concatenate(context.allocator, []string{g.dir, "/", g.file, " ", g.name}) or_else "") }
+
+@(private = "file")
+read_list :: proc(root: string) -> (l: List) {
+	data, err := read_file_bytes(context.allocator, globals_list_path(root))
+	if err != .None { return }
+	in_header := true
+	text := string(data)
+	for raw in strings.split_lines_iterator(&text) {
+		line := strings.trim_right(raw, "\r")
+		trimmed := strings.trim_space(line)
+		if trimmed == "" || trimmed[0] == '#' {
+			if in_header && trimmed != "" { collections.array_alloc_append(&l.header, line) }
+			continue
+		}
+		in_header = false
+		fields := strings.fields_alloc(context.allocator, trimmed)
+		if len(fields) < 3 { continue }
+		why := ""
+		if at := strings.index_string(trimmed, "#"); at >= 0 { why = strings.trim_space(trimmed[at + 1:]) }
+		file_path := normalize_source_ext(fields[0])
+		collections.map_alloc_set(&l.known, (strings.concatenate(context.allocator, []string{file_path, " ", fields[1]}) or_else ""), {fields[2], why})
+	}
+	return
+}
+
+@(private = "file")
+write_list :: proc(t: ^testing.T, root: string, l: List, found: []Global) {
+	b := strings.allocator_builder_make(context.allocator)
+	for h in collections.array_alloc_slice(&l.header) { fmt.printf_builder(&b, "%v\n", fmt.value(h)) }
+	for g in found {
+		c, has := collections.map_alloc_get(&l.known, global_key(g))
+		if !has { c = {g.test ? "test" : (g.thread_local ? "thread" : UNCLASSIFIED), ""} }
+		fmt.printf_builder(&b, "%s/%s %s %s", fmt.value(g.dir), fmt.value(g.file), fmt.value(g.name), fmt.value(c.class))
+		if c.why != "" { fmt.printf_builder(&b, "  # %s", fmt.value(c.why)) }
+		fmt.printf_builder(&b, "\n")
+	}
+	list_path := globals_list_path(root)
+	testing.expect(t, os.write_entire_file(list_path, transmute([]u8)strings.allocator_builder_to_string(&b)), "tools/globals_allowed.txt written")
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%d globals written to %s\n", fmt.value(len(found)), fmt.value(list_path)))
+}
+
+@(test)
+every_global_is_listed_with_its_class :: proc(t: ^testing.T) {
+	arena: vmem.Growing_Arena
+	_ = vmem.growing_arena_init(&arena)
+	defer vmem.growing_arena_destroy(&arena)
+	_ctx_0 := context; _ctx_0.allocator = vmem.growing_arena_allocator(&arena); context = _ctx_0
+	root := source_root()
+	found := collections.array_alloc_make(context.allocator, Global, 0)
+	parse_buf: []u8
+	for dir in GLOBALS_DIRS { find_globals(root, &found, dir, &parse_buf) }
+	testing.expect(t, found.count > 0, "the sources are found next to this file")
+	l := read_list(root)
+	#if GLOBALS_WRITE {
+		write_list(t, root, l, collections.array_alloc_slice(&found))
+		return
+	}
+	classes := GLOBAL_CLASSES
+	seen := collections.map_alloc_make(context.allocator, string, bool, 0)
+	counts := collections.map_alloc_make(context.allocator, string, collections.Map(string, int), 0)
+	for g in collections.array_alloc_slice(&found) {
+		k := global_key(g)
+		collections.map_alloc_set(&seen, k, true)
+		c, has := collections.map_alloc_get(&l.known, k)
+		if !collections.map_alloc_has(&counts, g.dir) { collections.map_alloc_set(&counts, g.dir, collections.map_alloc_make(context.allocator, string, int, 0)) }
+		per := (collections.map_alloc_get_ptr(&counts, g.dir) or_else nil)
+		_mk_0 := (has ? c.class : "NEW"); _ = collections.map_alloc_set(per, _mk_0, collections.map_alloc_get_or_zero(per, _mk_0) + (1))
+		switch {
+		case !has:
+			testing.expectf(t, false, "%s/%s: a new global '%s'. One window's or app's state goes into the struct that owns it; a table, a resource of the process or a thread's is added to tools/globals_allowed.txt with its class and why (docs/getting-started.md, Where state lives)", fmt.value(g.dir), fmt.value(g.file), fmt.value(g.name))
+		case !slice.contains(classes[:], c.class):
+			testing.expectf(t, false, "tools/globals_allowed.txt gives '%s' the class '%s': it is one of const, process, thread, test", fmt.value(k), fmt.value(c.class))
+		case g.thread_local && c.class != "thread":
+			testing.expectf(t, false, "%s/%s: '%s' is @(thread_local): its class is thread, not %s", fmt.value(g.dir), fmt.value(g.file), fmt.value(g.name), fmt.value(c.class))
+		case !g.thread_local && c.class == "thread":
+			testing.expectf(t, false, "%s/%s: '%s' is of the class thread and is not @(thread_local): every thread would share it", fmt.value(g.dir), fmt.value(g.file), fmt.value(g.name))
+		}
+	}
+	for _me0 in l.known.entries {
+		if _me0.state != .Occupied { continue }
+		k := _me0.key
+		testing.expectf(t, collections.map_alloc_has(&seen, k), "tools/globals_allowed.txt names '%s', which is no longer a global: take it out of the list", fmt.value(k))
+	}
+	out := strings.allocator_builder_make(context.allocator)
+	fmt.printf_builder(&out, "globals: %d", fmt.value(found.count))
+	for dir in GLOBALS_DIRS {
+		per, any := collections.map_alloc_get(&counts, dir)
+		if !any { continue }
+		names := collections.array_alloc_make(context.temp_allocator, string, 0)
+		total := 0
+		for _me1 in per.entries { if _me1.state != .Occupied { continue }; c := _me1.key; n := _me1.value; collections.array_alloc_append(&names, c); total += n }
+		slice.sort(collections.array_alloc_slice(&names))
+		fmt.printf_builder(&out, "; %s %d (", fmt.value(dir), fmt.value(total))
+		for c, i in collections.array_alloc_slice(&names) { fmt.printf_builder(&out, "%s%s %d", fmt.value(i > 0 ? ", " : ""), fmt.value(c), fmt.value(collections.map_alloc_get_or_zero(&per, c))) }
+		fmt.printf_builder(&out, "%v", fmt.value(")"))
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%v\n", fmt.value(strings.allocator_builder_to_string(&out))))
+}
+
+// A test file of src that runs code at a program's start or end: Odin builds a package's _test files into every program
+// that imports it, so an @(init) there ran in each of them (gt:process's child mode did, until Wren's lint found it). A
+// test that needs one is a package of tests/.
+@(test)
+no_test_file_of_src_runs_at_start_or_end :: proc(t: ^testing.T) {
+	arena: vmem.Growing_Arena
+	_ = vmem.growing_arena_init(&arena)
+	defer vmem.growing_arena_destroy(&arena)
+	_ctx_0 := context; _ctx_0.allocator = vmem.growing_arena_allocator(&arena); context = _ctx_0
+	root := source_root()
+	files := 0
+	parse_buf: []u8
+	test_files_in(t, fmt.printf_alloc(context.temp_allocator, "%s/src", fmt.value(root)), &files, &parse_buf)
+	testing.expect(t, files > 0, "the test files of src are found next to this file")
+}
+
+@(private = "file")
+test_files_in :: proc(t: ^testing.T, dir: string, files: ^int, parse_buf: ^[]u8) {
+	entries, err := os.read_directory_entries_err(context.allocator, dir)
+	if err != .None { return }
+	for e in entries {
+		if e.type == .Directory { test_files_in(t, e.fullpath, files, parse_buf); continue }
+		if !strings.has_suffix(e.name, "_test.fm") { continue }
+		data, rerr := read_file_bytes(context.allocator, e.fullpath)
+		if rerr != .None { continue }
+		files^ += 1
+		text := string(data)
+		need := max(len(text) * 192 + 256 * 1024, 1024 * 1024)
+		if len(parse_buf^) < need {
+			parse_buf^ = mem.allocator_make_slice(context.allocator, u8, need)
+		}
+		parse_arena := mem.arena_make(parse_buf^)
+		a, parsed := parser.parse_source(&parse_arena, text)
+		if !parsed { continue }
+		for cur := a.nodes[a.root].a; cur != parser.NO_NODE; cur = a.nodes[cur].next {
+			d := a.nodes[cur]
+			if d.kind != .Decl_Proc && d.kind != .Decl_Const && d.kind != .Decl_Var { continue }
+			has_init := (d.flags & parser.NODE_FLAG_INIT) != 0
+			testing.expectf(t, !has_init, "%s: an @(init) in a test file of src runs in every program that imports its package: move the test to a package of tests/", fmt.value(e.fullpath))
+			has_fini := decl_has_attr_token(&a, d, "fini")
+			testing.expectf(t, !has_fini, "%s: an @(fini) in a test file of src runs in every program that imports its package: move the test to a package of tests/", fmt.value(e.fullpath))
+		}
+	}
+}

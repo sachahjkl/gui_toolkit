@@ -1,0 +1,27 @@
+#+build windows
+#module testkit_test
+
+#import "formula:strings"
+win :: #import "formula:windows"
+#import "formula:testing"
+tk :: #import "gt:testkit"
+#import "formula:memory"
+#import "formula:os"
+fmt :: #import "formula:format"
+
+// A test's folder is in the system's form, as a program has a path from the system (a file dialog, a drop): backslashes
+// alone, and long names. The CI's TEMP is `C:\Users\RUNNER~1\AppData\Local\Temp`, and the folder was
+// `...\Temp/gui_toolkit-...`: programs' tests that compared it with a path the system gave failed.
+@(test)
+a_test_folder_is_in_the_system_s_form :: proc(t: ^testing.T) {
+	dir := tk.temp_folder(t, "form")
+	testing.expectf(t, !strings.contains(dir, "/"), "backslashes alone: %s", fmt.value(dir))
+	testing.expectf(t, !strings.has_suffix(dir, "\\"), "no separator at its end: %s", fmt.value(dir))
+	w := win.utf8_to_wstring(dir, context.temp_allocator)
+	n := win.GetLongPathNameW(w, nil, 0)
+	if !testing.expectf(t, n > 0, "the folder exists: %s", fmt.value(dir)) { return }
+	buf := memory.allocator_make_slice(context.temp_allocator, u16, int(n))
+	got := win.GetLongPathNameW(w, cast(win.LPCWSTR)raw_data(buf), n)
+	long, _ := win.utf16_to_utf8(buf[:got], context.temp_allocator)
+	testing.expect_value(t, dir, long)
+}

@@ -1,4 +1,4 @@
-# Views (`src/ui/views.odin`)
+# Views (`src/ui/views.fm`)
 
 A **view** is a build procedure and its data, declared once by an id. The program opens it, closes it and reads its
 answer. The toolkit decides where it is built, and it remembers the presentation that the user chose, per id.

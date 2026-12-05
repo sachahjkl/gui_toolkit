@@ -1,0 +1,108 @@
+#+build windows
+#module fsx_test
+
+fmt :: #import "formula:format"
+#import "formula:os"
+win :: #import "formula:windows"
+#import "formula:testing"
+#import "gt:fsx"
+#import "formula:collections"
+#import "formula:memory"
+
+// Windows marks a file hidden by its attribute, read with the folder: a hidden file is, a system file alone is not (as
+// Explorer shows it), and a name that starts with "." is not either (the system's rule is the attribute).
+@(test)
+read_folder_reads_the_hidden_attribute :: proc(t: ^testing.T) {
+	root := fresh_dir("gui_toolkit_fsx_read_folder_windows")
+	defer fsx.remove_tree(root)
+	Made :: struct { name: string, attributes: win.DWORD }
+	made := [3]Made{
+		{"hidden.txt", win.FILE_ATTRIBUTE_HIDDEN},
+		{"system.txt", win.FILE_ATTRIBUTE_SYSTEM},
+		{".dot", win.FILE_ATTRIBUTE_NORMAL},
+	}
+	for m in made {
+		path := fmt.printf_alloc(context.temp_allocator, "%s\\%s", fmt.value(root), fmt.value(m.name))
+		testing.expect(t, os.write_entire_file(path, transmute([]byte)string("x")))
+		testing.expect(t, bool(win.SetFileAttributesW(win.utf8_to_wstring(path, context.temp_allocator), m.attributes)), m.name)
+	}
+	hidden_dir := fmt.printf_alloc(context.temp_allocator, "%s\\hidden_dir", fmt.value(root))
+	testing.expect(t, fsx.make_dirs(hidden_dir))
+	testing.expect(t, bool(win.SetFileAttributesW(win.utf8_to_wstring(hidden_dir, context.temp_allocator), win.FILE_ATTRIBUTE_DIRECTORY | win.FILE_ATTRIBUTE_HIDDEN)))
+	entries, err := fsx.read_folder(root)
+	defer fsx.folder_entries_delete(entries)
+	if !testing.expect_value(t, err, .None) { return }
+	testing.expect_value(t, len(entries), 4)
+	if e := folder_entry(entries, "hidden.txt"); testing.expect(t, e != nil, "the hidden file") { testing.expect(t, e.hidden, "hidden") }
+	if e := folder_entry(entries, "system.txt"); testing.expect(t, e != nil, "the system file") { testing.expect(t, !e.hidden, "shown") }
+	if e := folder_entry(entries, ".dot"); testing.expect(t, e != nil, "the dot file") { testing.expect(t, !e.hidden, "no attribute") }
+	if e := folder_entry(entries, "hidden_dir"); testing.expect(t, e != nil, "the hidden folder") {
+		testing.expect_value(t, e.kind, fsx.Path_Kind.Directory)
+		testing.expect(t, e.hidden, "hidden")
+	}
+}
+
+// A junction is a .Link to path_kind and a .Directory to stat_follow, with no heap allocation.
+@(test)
+stat_follow_follows_a_junction :: proc(t: ^testing.T) {
+	root := fresh_dir("gui_toolkit_fsx_stat_follow_windows")
+	defer fsx.remove_tree(root)
+	file := fmt.printf_alloc(context.temp_allocator, "%s\\five.txt", fmt.value(root))
+	target := fmt.printf_alloc(context.temp_allocator, "%s\\real_dir", fmt.value(root))
+	link := fmt.printf_alloc(context.temp_allocator, "%s\\junction_dir", fmt.value(root))
+	testing.expect(t, os.write_entire_file(file, transmute([]byte)string("12345")))
+	testing.expect(t, fsx.make_dirs(target))
+	state, out, errs, err := (proc(_desc: os.Process_Desc, _alloc: Allocator) -> (os.Process_State, []u8, []u8, os.Error) { if len(_desc.command) == 0 do return {}, nil, nil, .Invalid_Command; _buf := memory.allocator_make_slice(_alloc, u8, 256 * 1024); defer memory.allocator_free_slice(_alloc, _buf); _arena := memory.arena_make(_buf); _res, _ok := os.run_process_capture_with_options(&_arena, _desc.command[0], _desc.command[1:], os.Process_Options{working_directory = _desc.working_dir, extra_environment = _desc.env}); if !_ok do return {}, nil, nil, .IO_Error; _out := memory.allocator_make_slice(_alloc, u8, len(_res.stdout_bytes)); if len(_res.stdout_bytes) > 0 do copy(_out, _res.stdout_bytes); _err := memory.allocator_make_slice(_alloc, u8, len(_res.stderr_bytes)); if len(_res.stderr_bytes) > 0 do copy(_err, _res.stderr_bytes); return os.Process_State{exited = true, exit_code = _res.exit_code, success = _res.exit_code == 0}, _out, _err, .None })(os.Process_Desc{command = {"cmd.exe", "/c", "mklink", "/J", link, target}}, context.temp_allocator)
+	if !testing.expectf(t, err == .None && state.exit_code == 0, "mklink /J %s %s: %v %v\n%s%s", fmt.value(link), fmt.value(target), fmt.value(int(err)), fmt.value(state.exit_code), fmt.value(string(out)), fmt.value(string(errs))) { return }
+	testing.expect_value(t, fsx.path_kind(link), fsx.Path_Kind.Link)
+	kind, size := fsx.stat_follow(link)
+	testing.expect_value(t, kind, fsx.Path_Kind.Directory)
+	testing.expect_value(t, size, 0)
+	kind, size = fsx.stat_follow(file)
+	testing.expect_value(t, kind, fsx.Path_Kind.File)
+	testing.expect_value(t, size, 5)
+	kind, _ = fsx.stat_follow(fmt.printf_alloc(context.temp_allocator, "%s\\missing", fmt.value(root)))
+	testing.expect_value(t, kind, fsx.Path_Kind.Absent)
+}
+
+// A person's document (fsx.DOCUMENT) written over a file keeps what MoveFileExW lost: its attributes (hidden here) and
+// its creation time (ReplaceFileW). A second name of the file is reported: it keeps the old content.
+@(test)
+a_document_keeps_its_attributes_and_creation_time :: proc(t: ^testing.T) {
+	root := fresh_dir("gui_toolkit_fsx_document_windows")
+	defer fsx.remove_tree(root)
+	file := fmt.printf_alloc(context.temp_allocator, "%s\\notes.txt", fmt.value(root))
+	other := fmt.printf_alloc(context.temp_allocator, "%s\\other.txt", fmt.value(root))
+	wfile := win.utf8_to_wstring(file, context.temp_allocator)
+	testing.expect(t, os.write_entire_file(file, transmute([]byte)string("old")))
+	testing.expect(t, bool(win.CreateHardLinkW(win.utf8_to_wstring(other, context.temp_allocator), wfile, nil)), "a second name")
+	// (an old creation time: a new file would have now)
+	created := win.FILETIME{dwLowDateTime = 0, dwHighDateTime = OLD_FILETIME_HIGH}
+	if h := win.CreateFileW(wfile, win.FILE_WRITE_ATTRIBUTES, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_EXISTING, win.FILE_ATTRIBUTE_NORMAL, nil); testing.expect(t, h != win.INVALID_HANDLE_VALUE, "open") {
+		testing.expect(t, bool(SetFileTime(h, &created, nil, nil)), "SetFileTime")
+		win.CloseHandle(h)
+	}
+	testing.expect(t, bool(win.SetFileAttributesW(wfile, win.FILE_ATTRIBUTE_HIDDEN)), "hidden")
+	rep: fsx.Write_Report
+	testing.expect(t, fsx.write_atomic(file, transmute([]byte)string("new"), fsx.DOCUMENT, &rep))
+	testing.expect(t, rep.existed && rep.kept, "written over, all it had kept")
+	testing.expect(t, rep.flushed, "on the disk")
+	testing.expect_value(t, rep.hard_links, 1)
+	data, _ := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, file)
+	testing.expect_value(t, string(data), "new")
+	attrs := win.GetFileAttributesW(wfile)
+	testing.expect(t, attrs != win.INVALID_FILE_ATTRIBUTES && attrs & win.FILE_ATTRIBUTE_HIDDEN != 0, "still hidden")
+	info: win.WIN32_FILE_ATTRIBUTE_DATA
+	testing.expect(t, bool(win.GetFileAttributesExW(wfile, win.GetFileExInfoStandard, &info)), "its times")
+	testing.expect_value(t, info.ftCreationTime.dwHighDateTime, OLD_FILETIME_HIGH)
+	data, _ = (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, other)
+	testing.expect_value(t, string(data), "old")
+}
+// (about 1985)
+@(private = "file") OLD_FILETIME_HIGH :: 0x01A0_0000
+
+kernel32_times :: #foreign "system:Kernel32.lib"
+@(private = "file", default_calling_convention = "system")
+#foreign kernel32_times {
+	SetFileTime :: proc(hFile: win.HANDLE, lpCreationTime, lpLastAccessTime, lpLastWriteTime: ^win.FILETIME) -> win.BOOL ---
+}

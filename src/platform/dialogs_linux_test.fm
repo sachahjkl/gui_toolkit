@@ -1,0 +1,63 @@
+#+build linux
+#module platform
+
+// open_path and open_url("file://...") on Linux must run xdg-open rather than sending file:// to
+// org.freedesktop.portal.OpenURI.OpenURI (which rejects file: URIs while call_noreply hides the rejection).
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strings"
+#import "formula:sync"
+#import "formula:testing"
+time :: #import "formula:temporal"
+#import "formula:collections"
+#import "formula:memory"
+#import "formula:threads"
+
+@(test)
+open_path_uses_xdg_open_not_openuri_portal :: proc(t: ^testing.T) {
+	sync.mutex_lock(&env_lock); defer sync.mutex_unlock(&env_lock)
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	dir := fmt.printf_alloc(context.temp_allocator, "%s/gt_open_path_%d", fmt.value(tmp), fmt.value(os.get_pid()))
+	_ = os.remove_tree(dir)
+	if !testing.expect(t, os.make_directory_all_err(dir) == .None, "make temp dir") { return }
+	defer _ = os.remove_tree(dir)
+
+	out_file := fmt.printf_alloc(context.temp_allocator, "%s/opened.txt", fmt.value(dir))
+	bin := fmt.printf_alloc(context.temp_allocator, "%s/xdg-open", fmt.value(dir))
+	script := fmt.printf_alloc(context.temp_allocator, "#!/bin/sh\nprintf '%%s\\n' \"$1\" >> '%s'\n", fmt.value(out_file))
+	if !testing.expect(t, os.write_entire_file(bin, transmute([]u8)script), "write mock xdg-open") { return }
+	if !testing.expect(t, os.chmod(bin, {.Read_User, .Write_User, .Execute_User}) == .None, "chmod mock xdg-open") { return }
+
+	old_path, had_path := os.lookup_env(context.allocator, "PATH")
+	defer {
+		if had_path {
+			_ = os.set_env("PATH", old_path)
+			memory.allocator_free_string(context.allocator, old_path)
+		} else {
+			_ = os.unset_env("PATH")
+		}
+	}
+	new_path := had_path ? fmt.printf_alloc(context.temp_allocator, "%s:%s", fmt.value(dir), fmt.value(old_path)) : dir
+	_ = os.set_env("PATH", new_path)
+
+	target := fmt.printf_alloc(context.temp_allocator, "%s/my photo.png", fmt.value(dir))
+	testing.expect(t, open_path(target), "open_path launches xdg-open")
+	file_uri := fmt.printf_alloc(context.temp_allocator, "FILE://%s", fmt.value(target))
+	testing.expect(t, open_url(file_uri), "open_url with file: URI launches xdg-open")
+
+	// launch_detached runs xdg-open in the background; wait with a bound for both lines to land.
+	deadline := time.tick_add(os.tick_now(), 2 * time.Second)
+	got := ""
+	for os.tick_diff(os.tick_now(), deadline) > 0 {
+		if data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, out_file); err == .None {
+			s := string(data)
+			if strings.count(s, "\n") >= 2 { got = s; break }
+		}
+		threads.sleep_milliseconds(i64(5 * time.Millisecond) / 1_000_000)
+	}
+	// (two detached launches: either may write first)
+	a := fmt.printf_alloc(context.temp_allocator, "%s\n%s\n", fmt.value(target), fmt.value(file_uri))
+	b := fmt.printf_alloc(context.temp_allocator, "%s\n%s\n", fmt.value(file_uri), fmt.value(target))
+	testing.expectf(t, got == a || got == b, "xdg-open got both paths, in any order: %q", fmt.value(got))
+}

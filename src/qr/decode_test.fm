@@ -1,0 +1,244 @@
+// The decoder against the encoder: every mode and level, versions 1 to 40, damaged symbols, and pictures of symbols
+// scaled (by whole and by fractional factors), turned, inverted and set in a larger picture.
+//   odin test src/qr -vet
+#module qr
+
+fmt :: #import "formula:format"
+#import "formula:math"
+rand :: #import "formula:random"
+#import "formula:strings"
+#import "formula:testing"
+#import "formula:collections"
+#import "formula:memory"
+#import "formula:os"
+
+@(private = "file")
+LEVELS :: [4]Ecc{.Low, .Medium, .Quartile, .High}
+
+@(private = "file")
+round_trip :: proc(t: ^testing.T, text: string, ecc: Ecc, loc := #caller_location) {
+	code, err := encode(text, ecc)
+	defer destroy(&code)
+	testing.expectf(t, err == .None, "encode %v", fmt.value((proc "contextless" (_v: Error) -> string { #partial switch _v { case .None: return "None"; case .Too_Long: return "Too_Long"; }; return "" })(err)), loc = loc)
+	d, derr := decode_modules(code.modules, code.size)
+	defer decoded_destroy(&d)
+	testing.expectf(t, derr == .None, "%d chars at %v: %v", fmt.value(len(text)), fmt.value((proc "contextless" (_v: Ecc) -> string { #partial switch _v { case .Low: return "Low"; case .Medium: return "Medium"; case .Quartile: return "Quartile"; case .High: return "High"; }; return "" })(ecc)), fmt.value((proc "contextless" (_v: Decode_Error) -> string { #partial switch _v { case .None: return "None"; case .Not_Found: return "Not_Found"; case .Bad_Size: return "Bad_Size"; case .Bad_Format: return "Bad_Format"; case .Too_Damaged: return "Too_Damaged"; case .Bad_Data: return "Bad_Data"; case .Unsupported_Mode: return "Unsupported_Mode"; }; return "" })(derr)), loc = loc)
+	testing.expectf(t, string(d.data) == text, "%d chars at %v: read back %q", fmt.value(len(text)), fmt.value((proc "contextless" (_v: Ecc) -> string { #partial switch _v { case .Low: return "Low"; case .Medium: return "Medium"; case .Quartile: return "Quartile"; case .High: return "High"; }; return "" })(ecc)), fmt.value(string(d.data)), loc = loc)
+	testing.expect_value(t, d.version, code.version, loc = loc)
+	testing.expect_value(t, d.ecc, ecc, loc = loc)
+	testing.expect_value(t, d.mask, code.mask, loc = loc)
+	testing.expect_value(t, d.errors, 0, loc = loc)
+}
+
+@(test)
+modules_round_trip_every_mode_and_level :: proc(t: ^testing.T) {
+	texts := [7]string{"", "0", "01234567", "HELLO WORLD", "https://example.com/a?b=c", "Grüße, ça va ? 🙂", "AC-42"}
+	for text in texts {
+		for ecc in LEVELS { round_trip(t, text, ecc) }
+	}
+}
+
+@(test)
+modules_round_trip_every_version :: proc(t: ^testing.T) {
+	// texts that fill versions 1 to 40, in bytes, digits and alphanumerics (version 7 and up hold version information)
+	b := strings.allocator_builder_make(context.temp_allocator)
+	for i in 0 ..< 3000 { strings.allocator_builder_append_byte(&b, u8('a' + i % 26)) }
+	letters := strings.allocator_builder_to_string(&b)
+	for n := 1; n <= 2900; n += 97 {
+		round_trip(t, letters[:n], .Low)
+		round_trip(t, letters[:min(n, 1270)], .High)
+	}
+	digits := strings.repeat_alloc(context.temp_allocator, "31415926535", 700)
+	round_trip(t, digits[:7089], .Low)      // (version 40's capacity)
+	alnum := strings.repeat_alloc(context.temp_allocator, "CLICHE QR $%*+-./:", 250)
+	round_trip(t, alnum[:4296], .Low)
+}
+
+// Modules of the data area flipped, a few per block, are corrected; too many are refused, not misread.
+@(test)
+modules_corrected :: proc(t: ^testing.T) {
+	text := "https://github.com/sachahjkl/cliche"
+	for ecc in LEVELS {
+		code, _ := encode(text, ecc)
+		defer destroy(&code)
+		m := Matrix{size = code.size, version = code.version, ecc = ecc}
+		m.modules = memory.allocator_make_slice(context.temp_allocator, bool, code.size * code.size)
+		m.function = memory.allocator_make_slice(context.temp_allocator, bool, code.size * code.size)
+		draw_function_patterns(&m)
+		data_modules := collections.array_alloc_make(context.temp_allocator, int, 0)
+		for f, i in m.function { if !f { collections.array_alloc_append(&data_modules, i) } }
+
+		// one module in each of the first codewords (a module is one bit of one codeword): within any level's reach
+		damaged := memory.allocator_make_slice(context.temp_allocator, bool, len(code.modules))
+		copy(damaged, code.modules)
+		r := rand.random_from_seed(u64(ecc) + 1)
+		gen := (&r)
+		for _ in 0 ..< 2 {
+			i := data_modules.data[int(rand.next_bounded_u64(gen, u64(data_modules.count)))]
+			damaged[i] = !damaged[i]
+		}
+		d, err := decode_modules(damaged, code.size)
+		testing.expectf(t, err == .None && string(d.data) == text, "%v: %v %q", fmt.value((proc "contextless" (_v: Ecc) -> string { #partial switch _v { case .Low: return "Low"; case .Medium: return "Medium"; case .Quartile: return "Quartile"; case .High: return "High"; }; return "" })(ecc)), fmt.value((proc "contextless" (_v: Decode_Error) -> string { #partial switch _v { case .None: return "None"; case .Not_Found: return "Not_Found"; case .Bad_Size: return "Bad_Size"; case .Bad_Format: return "Bad_Format"; case .Too_Damaged: return "Too_Damaged"; case .Bad_Data: return "Bad_Data"; case .Unsupported_Mode: return "Unsupported_Mode"; }; return "" })(err)), fmt.value(string(d.data)))
+		testing.expectf(t, d.errors >= 1, "%v: %d errors corrected", fmt.value((proc "contextless" (_v: Ecc) -> string { #partial switch _v { case .Low: return "Low"; case .Medium: return "Medium"; case .Quartile: return "Quartile"; case .High: return "High"; }; return "" })(ecc)), fmt.value(d.errors))
+		decoded_destroy(&d)
+
+		// half the data modules flipped: no code corrects that
+		for i in collections.array_alloc_slice(&data_modules)[:data_modules.count / 2] { damaged[i] = !damaged[i] }
+		d2, err2 := decode_modules(damaged, code.size)
+		testing.expectf(t, err2 != .None, "%v: half the modules flipped read as %q", fmt.value((proc "contextless" (_v: Ecc) -> string { #partial switch _v { case .Low: return "Low"; case .Medium: return "Medium"; case .Quartile: return "Quartile"; case .High: return "High"; }; return "" })(ecc)), fmt.value(string(d2.data)))
+		decoded_destroy(&d2)
+	}
+}
+
+@(test)
+modules_bad_input :: proc(t: ^testing.T) {
+	m := memory.allocator_make_slice(context.temp_allocator, bool, 22 * 22)
+	_, err := decode_modules(m, 22)
+	testing.expect_value(t, err, Decode_Error.Bad_Size)
+	_, err = decode_modules(m[:10], 21)
+	testing.expect_value(t, err, Decode_Error.Bad_Size)
+}
+
+////////////////////////////////
+// Pictures
+
+@(private = "file")
+Picture :: struct {
+	gray:          []u8,
+	width, height: int,
+}
+
+// The code turned `quarters` quarter turns clockwise, `scale` pixels a module, its quiet zone around it, at (ox, oy)
+// in a `width` x `height` picture of light grey; inverted: light modules on a dark ground.
+@(private = "file")
+render :: proc(code: Code, scale: f32, quarters: int, invert: bool, width, height, ox, oy: int) -> Picture {
+	p := Picture{gray = memory.allocator_make_slice(context.temp_allocator, u8, width * height), width = width, height = height}
+	ground: u8 = invert ? 30 : 235
+	for &g in p.gray { g = ground }
+	n := code.size + 2 * QUIET_ZONE
+	side := int(math.ceiling(f32(n) * scale))
+	for py in 0 ..< side {
+		for px in 0 ..< side {
+			x, y := ox + px, oy + py
+			if x < 0 || y < 0 || x >= width || y >= height { continue }
+			mx, my := int(f32(px) / scale) - QUIET_ZONE, int(f32(py) / scale) - QUIET_ZONE
+			// (a quarter turn clockwise: what is at (mx, my) on the picture was at (my, size - 1 - mx))
+			sx, sy := mx, my
+			for _ in 0 ..< quarters % 4 { sx, sy = sy, code.size - 1 - sx }
+			dark := module(code, sx, sy)
+			light: u8 = invert ? 20 : 250
+			darkv: u8 = invert ? 240 : 10
+			p.gray[y * width + x] = dark ? darkv : light
+		}
+	}
+	return p
+}
+
+@(private = "file")
+read_picture :: proc(t: ^testing.T, p: Picture, want: string, what: string, loc := #caller_location) {
+	d, err := decode_gray(p.gray, p.width, p.height, p.width)
+	defer decoded_destroy(&d)
+	testing.expectf(t, err == .None && string(d.data) == want, "%s: %v, read %q", fmt.value(what), fmt.value((proc "contextless" (_v: Decode_Error) -> string { #partial switch _v { case .None: return "None"; case .Not_Found: return "Not_Found"; case .Bad_Size: return "Bad_Size"; case .Bad_Format: return "Bad_Format"; case .Too_Damaged: return "Too_Damaged"; case .Bad_Data: return "Bad_Data"; case .Unsupported_Mode: return "Unsupported_Mode"; }; return "" })(err)), fmt.value(string(d.data)), loc = loc)
+}
+
+@(test)
+picture_scaled_and_placed :: proc(t: ^testing.T) {
+	text := "https://github.com/sachahjkl/cliche"
+	code, _ := encode(text, .Medium)
+	defer destroy(&code)
+	for scale in ([5]f32{1, 2, 3, 4.5, 7.3}) {
+		read_picture(t, render(code, scale, 0, false, 600, 500, 37, 51), text, fmt.printf_alloc(context.temp_allocator, "scale %v", fmt.value(scale)))
+	}
+}
+
+@(test)
+picture_turned_and_inverted :: proc(t: ^testing.T) {
+	text := "QUARTER TURNS 123"
+	code, _ := encode(text, .Quartile)
+	defer destroy(&code)
+	for quarters in 0 ..< 4 {
+		for invert in ([2]bool{false, true}) {
+			read_picture(t, render(code, 5, quarters, invert, 300, 300, 20, 10), text, fmt.printf_alloc(context.temp_allocator, "%d quarters, inverted %v", fmt.value(quarters), fmt.value(invert)))
+		}
+	}
+}
+
+@(test)
+picture_large_version :: proc(t: ^testing.T) {
+	text := strings.repeat_alloc(context.temp_allocator, "a long text for a larger symbol: ", 20)
+	code, _ := encode(text, .Medium)
+	defer destroy(&code)
+	testing.expect(t, code.version >= 7)
+	read_picture(t, render(code, 3, 0, false, 900, 800, 100, 60), text, fmt.printf_alloc(context.temp_allocator, "version %d", fmt.value(code.version)))
+	read_picture(t, render(code, 2.6, 1, false, 900, 800, 0, 0), text, fmt.printf_alloc(context.temp_allocator, "version %d, turned, scale 2.6", fmt.value(code.version)))
+}
+
+// A code beside other dark shapes, on a ground that is not flat: the local threshold and the triangle choice.
+@(test)
+picture_with_clutter :: proc(t: ^testing.T) {
+	text := "found among other things"
+	code, _ := encode(text, .Low)
+	defer destroy(&code)
+	p := render(code, 4, 0, false, 640, 400, 300, 120)
+	for y in 0 ..< p.height {
+		for x in 0 ..< 280 { p.gray[y * p.width + x] = u8(120 + (x + y) % 100) }   // (a gradient)
+	}
+	for y in 40 ..< 90 { for x in 20 ..< 260 { p.gray[y * p.width + x] = 15 } }   // (a dark bar)
+	for y in 300 ..< 340 { for x in 30 ..< 70 { p.gray[y * p.width + x] = 15 } }  // (a dark square)
+	read_picture(t, p, text, "cluttered")
+}
+
+@(test)
+picture_bgra :: proc(t: ^testing.T) {
+	text := "BGRA"
+	code, _ := encode(text, .Medium)
+	defer destroy(&code)
+	p := render(code, 3, 0, false, 120, 110, 5, 5)
+	px := memory.allocator_make_slice(context.temp_allocator, u8, p.width * p.height * 4)
+	for g, i in p.gray { px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3] = g, g, g, 255 }
+	d, err := decode_rgba(px, p.width, p.height, p.width * 4, bgra = true)
+	defer decoded_destroy(&d)
+	testing.expectf(t, err == .None && string(d.data) == text, "%v %q", fmt.value((proc "contextless" (_v: Decode_Error) -> string { #partial switch _v { case .None: return "None"; case .Not_Found: return "Not_Found"; case .Bad_Size: return "Bad_Size"; case .Bad_Format: return "Bad_Format"; case .Too_Damaged: return "Too_Damaged"; case .Bad_Data: return "Bad_Data"; case .Unsupported_Mode: return "Unsupported_Mode"; }; return "" })(err)), fmt.value(string(d.data)))
+}
+
+@(test)
+picture_without_code :: proc(t: ^testing.T) {
+	blank := memory.allocator_make_slice(context.temp_allocator, u8, 200 * 150)
+	for &g in blank { g = 200 }
+	_, err := decode_gray(blank, 200, 150, 200)
+	testing.expect_value(t, err, Decode_Error.Not_Found)
+	_, err = decode_gray(blank, 10, 10, 10)
+	testing.expect_value(t, err, Decode_Error.Not_Found)
+}
+
+// Reed–Solomon alone: up to nsym / 2 errors of any value at any place are corrected; one more is refused.
+@(test)
+reed_solomon_corrects_its_reach :: proc(t: ^testing.T) {
+	r := rand.random_from_seed(7)
+	gen := (&r)
+	gf := gf_make()
+	for nsym in ([5]int{7, 10, 16, 22, 30}) {
+		for trial in 0 ..< 40 {
+			n := 10 + int(rand.next_bounded_u64(gen, u64(100)))
+			data := memory.allocator_make_slice(context.temp_allocator, u8, int(n))
+			for &b in data { b = u8(int(rand.next_bounded_u64(gen, u64(256)))) }
+			word := memory.allocator_make_slice(context.temp_allocator, u8, int(n + nsym))
+			copy(word, data)
+			rs_remainder(data, rs_divisor(nsym), word[n:])
+			clean := memory.allocator_make_slice(context.temp_allocator, u8, len(word))
+			copy(clean, word)
+
+			errors := 1 + int(rand.next_bounded_u64(gen, u64(nsym / 2)))
+			placed := 0
+			for placed < errors {
+				i := int(rand.next_bounded_u64(gen, u64(len(word))))
+				if word[i] != clean[i] { continue }
+				word[i] ~= u8(1 + int(rand.next_bounded_u64(gen, u64(255))))
+				placed += 1
+			}
+			fixed, ok := rs_correct(&gf, word, nsym)
+			testing.expectf(t, ok && fixed == errors, "nsym %d trial %d: ok %v, %d of %d fixed", fmt.value(nsym), fmt.value(trial), fmt.value(ok), fmt.value(fixed), fmt.value(errors))
+			testing.expectf(t, string(word) == string(clean), "nsym %d trial %d: the word differs", fmt.value(nsym), fmt.value(trial))
+		}
+	}
+}

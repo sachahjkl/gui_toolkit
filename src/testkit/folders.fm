@@ -1,0 +1,27 @@
+#module tk_testkit
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:sync"
+#import "formula:testing"
+time :: #import "formula:temporal"
+crashsite :: #import "crashsite"
+fsx :: #import "../fsx"
+#import "formula:memory"
+
+// A folder for this test, in the system's temporary folder, gone at its end. `what` shows in its name.
+temp_folder :: proc(t: ^testing.T, what: string = "dir", allocator: Allocator = context.allocator) -> string {
+	crashsite.arm()   // (most tests make a folder: a crash names its place, src/md/infrastructure/test-crash-site.md)
+	// (in the system's form, as a program has a path from the system: a test compares what a program would)
+	tmp := fsx.temp_dir(context.temp_allocator)
+	@(static) serial: int
+	dir := fsx.path_join(tmp, fmt.printf_alloc(context.temp_allocator, "gui_toolkit-%s-%d-%d-%d", fmt.value(what), fmt.value(os.get_pid()), fmt.value(os.tick_now().nanoseconds), fmt.value(sync.atomic_add(&serial, 1))), allocator = allocator)
+	_ = os.make_directory_all_err(dir)
+	testing.cleanup(t, proc(p: rawptr) {
+		d := (^string)(p)
+		_ = os.remove_tree(d^)
+		memory.allocator_free_string(context.allocator, d^)
+		memory.allocator_free_ptr(context.allocator, d)
+	}, (proc(_alloc: Allocator, _val: string) -> ^string { _p := memory.allocator_new(_alloc, string); if _p != nil do _p^ = _val; return _p })(context.allocator, dir))
+	return dir
+}

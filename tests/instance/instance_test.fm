@@ -1,0 +1,275 @@
+// Moved here with the single-instance mechanism it covers (was Wren's src/instance/instance_test.odin), adapted to the
+// neutral API: a name built with `key`, an identity token, and an opaque message the test encodes and decodes itself.
+//   odin test tests/instance -collection:gt=src -vet
+#module instance_test
+
+#import "base:runtime"
+fmt :: #import "formula:format"
+#import "formula:strings"
+#import "formula:sync"
+#import "formula:testing"
+thread :: #import "formula:threads"
+time :: #import "formula:temporal"
+inst :: #import "gt:instance"
+#import "gt:testkit"
+#import "formula:collections"
+#import "formula:memory"
+#import "formula:os"
+#import "base:target"
+#import "base:intrinsics"
+#import "formula:linux"
+
+@(private = "file") unique_counter: u64
+
+// A name no other call of this process has made (the unit tests run on several threads: a bare clock is not unique).
+@(private = "file")
+unique :: proc() -> string {
+	n := sync.atomic_add(&unique_counter, 1)
+	return fmt.printf_alloc(context.temp_allocator, "tk_instance_test_%d_%d", fmt.value((time.now())._nsec), fmt.value(n))
+}
+
+// The opaque message the test application uses: "setup=<bool>:addr|addr". The package never looks inside it.
+@(private = "file")
+msg :: proc(setup: bool, addresses: []string) -> []byte {
+	return transmute([]byte)fmt.printf_alloc(context.temp_allocator, "setup=%v:%s", fmt.value(setup), fmt.value((strings.join(context.temp_allocator, addresses, "|") or_else "")))
+}
+
+@(test)
+instance_key_follows_prefix_and_path :: proc(t: ^testing.T) {
+	a := inst.key("app.release", `C:\Users\me\AppData\Roaming\App`)
+	testing.expect(t, strings.has_prefix(a, "app.release."), "prefix in the name")
+	testing.expect_value(t, len(a), len("app.release.") + 16)
+	for c in a { testing.expectf(t, (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.', "%q is fine in a kernel object name", fmt.value(c)) }
+	testing.expect(t, inst.key("app.dev", `C:\Users\me\AppData\Roaming\App`) != a, "another prefix, another name")
+	testing.expect(t, inst.key("app.release", `C:\Users\me\AppData\Roaming\App2`) != a, "another path, another name")
+	#if target.OS == .Windows {
+		testing.expect_value(t, inst.key("app.release", `c:/users/ME/appdata/roaming/app/`), a)   // case, slash direction, trailing separator
+	}
+	testing.expect_value(t, inst.key("app.release", `C:\Users\me\AppData\Roaming\App`), a)   // (and always the same)
+}
+
+// How often an owner that pumps looks at its messages.
+@(private = "file") OWNER_POLL :: 2 * time.Millisecond
+// A few of the second start's attempts (instance: ACQUIRE_RETRY_MS).
+@(private = "file") OWNER_STARTING_MS :: 150
+@(private = "file") OWNER_GOES_AFTER :: 150 * time.Millisecond
+// Pumps that cannot all have come before the message: it was there by the first whole one.
+@(private = "file") PUMPS_TO_BE_SURE :: 2
+
+////////////////////////////////
+// The real exchange, in one process: a thread is the owner (it pumps its window), the test thread is the second start.
+
+@(private = "file")
+Owner_Thread :: struct {
+	name, identity: string,
+	ready:    sync.Sema,
+	stop:     bool,
+	closing:  bool,          // refuse messages from now on (as the owner does when it ends), keep pumping
+	closing_seen: bool,      // atomic: it does
+	wake:     sync.Sema,     // owner_end
+	pump:     bool,          // atomic; false: do not pump (a busy owner)
+	pumps:    int,           // atomic: how many times it did
+	delay_ms: int,           // the window comes this long after the mutex (an owner that is starting)
+	got:      collections.Array(string),
+	mu:       sync.Mutex,
+	started:  bool,
+}
+
+@(private = "file")
+owner_handler :: proc(user: rawptr, message: []byte) {
+	d := (^Owner_Thread)(user)
+	sync.mutex_lock(&d.mu)
+	defer sync.mutex_unlock(&d.mu)
+	// (the heap, not the thread's allocator: the test thread reads and frees this)
+	text := strings.clone_or_empty(os.heap_allocator(), string(message))
+	collections.array_alloc_append(&d.got, text)
+}
+
+@(private = "file")
+owner_ignores :: proc(user: rawptr, message: []byte) {}
+
+@(private = "file")
+owner_main :: proc(th: ^thread.Thread) {
+	d := (^Owner_Thread)(th.data)
+	outcome, owner := inst.acquire({name = d.name, identity = d.identity, wait_ms = -1}, nil)
+	d.started = outcome == .First
+	sync.sema_post(&d.ready)
+	// (real time: the second start tries again by the system's clock, and nothing shows that it has tried)
+	if d.delay_ms > 0 { thread.sleep_milliseconds(i64(time.Duration(d.delay_ms) * time.Millisecond) / 1_000_000) }
+	if d.started { inst.owner_start(&owner, owner_handler, d) }
+	for !d.stop {
+		if d.closing && !sync.atomic_load(&d.closing_seen) {
+			inst.owner_closing(&owner)
+			sync.atomic_store(&d.closing_seen, true)
+		}
+		if sync.atomic_load(&d.pump) {
+			inst.pump_messages()
+			sync.atomic_add(&d.pumps, 1)
+		}
+		_ = (proc(_s: ^sync.Sema, _dur: time.Duration) -> bool { if _s == nil do return false; #if target.OS == .Windows { sync.mutex_lock(&_s.mutex); defer sync.mutex_unlock(&_s.mutex); if _s.count > 0 { _s.count -= 1; return true }; if _dur <= 0 do return false; _start := os.tick_now(); for _s.count <= 0 { _el := os.tick_since(_start); if _el >= _dur do return false; _ = sync.cond_wait_with_timeout(&_s.cond, &_s.mutex, _dur - _el) }; _s.count -= 1; return true } else { _start := os.tick_now(); for { _cur := _s.count.load(.Acquire); if _cur > 0 { _, _ok := _s.count.compare_exchange(_cur, _cur - 1, .Acquire, .Relaxed); if _ok do return true; continue }; _el := os.tick_since(_start); if _el >= _dur do return false; #if target.OS == .Linux { _rem := i64(_dur - _el); _ts := linux.Time_Specification{seconds = _rem / 1_000_000_000, nanoseconds = _rem % 1_000_000_000}; _ = intrinsics.syscall(linux.SYS_FUTEX, uintptr(&_s.count), uintptr(u32(linux.FUTEX_WAIT)), 0, uintptr(&_ts), 0, 0) } else { _ = sync.futex_wait_with_timeout((^sync.Futex)(rawptr(&_s.count)), 0, _dur - _el) } } } })(&d.wake, OWNER_POLL)
+	}
+	if d.started { inst.owner_stop(&owner) }
+}
+
+@(private = "file")
+owner_begin :: proc(name, identity: string, pump: bool = true, delay_ms: int = 0) -> (^Owner_Thread, ^thread.Thread) {
+	d := memory.allocator_new(os.heap_allocator(), Owner_Thread)
+	d.got.allocator = os.heap_allocator()
+	d.name, d.identity, d.pump, d.delay_ms = name, identity, pump, delay_ms
+	th := thread.create(owner_main)
+	th.data = d
+	thread.start(th)
+	sync.sema_wait(&d.ready)
+	return d, th
+}
+
+@(private = "file")
+owner_end :: proc(d: ^Owner_Thread, th: ^thread.Thread) {
+	d.stop = true
+	sync.sema_post(&d.wake)
+	thread.join(th)
+	thread.destroy(th)
+	for g in collections.array_alloc_slice(&d.got) { memory.allocator_free_string(os.heap_allocator(), g) }
+	collections.array_alloc_destroy(&d.got)
+	memory.allocator_free_ptr(os.heap_allocator(), d)
+}
+
+@(test)
+instance_second_start_hands_over_and_ends :: proc(t: ^testing.T) {
+	name := inst.key("test", fmt.printf_alloc(context.temp_allocator, "C:\\tk_instance_test\\%s", fmt.value(unique())))
+	d, th := owner_begin(name, `C:\a\app.exe`)
+	defer owner_end(d, th)
+	testing.expect(t, d.started, "the first start owns the name")
+
+	outcome, _ := inst.acquire({name = name, identity = `C:\a\app.exe`, wait_ms = 3000}, msg(false, {"https://example.org/", "file:///C:/x.html"}))
+	testing.expect_value(t, outcome, inst.Outcome.Forwarded)
+	outcome, _ = inst.acquire({name = name, identity = `C:\a\app.exe`, wait_ms = 3000}, msg(true, nil))
+	testing.expect_value(t, outcome, inst.Outcome.Forwarded)
+	sync.mutex_lock(&d.mu)
+	defer sync.mutex_unlock(&d.mu)
+	testing.expect_value(t, d.got.count, 2)
+	testing.expect(t, d.got.count == 2 && d.got.data[0] == "setup=false:https://example.org/|file:///C:/x.html", "the message arrived whole")
+	testing.expect(t, d.got.count == 2 && d.got.data[1] == "setup=true:", "and the second")
+}
+
+@(test)
+instance_a_different_identity_is_not_taken :: proc(t: ^testing.T) {
+	name := inst.key("test", fmt.printf_alloc(context.temp_allocator, "C:\\tk_instance_test\\%s", fmt.value(unique())))
+	d, th := owner_begin(name, `C:\installed\app.exe`)
+	defer owner_end(d, th)
+	outcome, _ := inst.acquire({name = name, identity = `C:\download\app.exe`, wait_ms = 3000}, msg(false, {"about:config"}))
+	testing.expect_value(t, outcome, inst.Outcome.Other_Instance)
+	sync.mutex_lock(&d.mu)
+	defer sync.mutex_unlock(&d.mu)
+	testing.expect_value(t, d.got.count, 0)
+}
+
+@(test)
+instance_names_are_independent :: proc(t: ^testing.T) {
+	id := unique()
+	n1 := inst.key("test", fmt.printf_alloc(context.temp_allocator, "C:\\tk_instance_test\\a%s", fmt.value(id)))
+	n2 := inst.key("test", fmt.printf_alloc(context.temp_allocator, "C:\\tk_instance_test\\b%s", fmt.value(id)))
+	d, th := owner_begin(n1, `C:\a\app.exe`)
+	defer owner_end(d, th)
+	outcome, owner := inst.acquire({name = n2, identity = `C:\a\app.exe`, wait_ms = 500}, nil)
+	testing.expect_value(t, outcome, inst.Outcome.First)   // another name: nothing to hand over to
+	inst.owner_stop(&owner)
+	sync.mutex_lock(&d.mu)
+	defer sync.mutex_unlock(&d.mu)
+	testing.expect_value(t, d.got.count, 0)
+}
+
+@(test)
+instance_a_silent_owner_does_not_hold_the_second_start :: proc(t: ^testing.T) {
+	name := inst.key("test", fmt.printf_alloc(context.temp_allocator, "C:\\tk_instance_test\\%s", fmt.value(unique())))
+	d, th := owner_begin(name, `C:\a\app.exe`, pump = false)   // has the window, never answers
+	defer owner_end(d, th)
+	if !testing.expect(t, d.started, "the owner thread took the name before the second start is tried") { return }
+	t0 := os.tick_now()
+	outcome, _ := inst.acquire({name = name, identity = `C:\a\app.exe`, wait_ms = 700}, msg(false, {"about:config"}))
+	testing.expect_value(t, outcome, inst.Outcome.Unresponsive)
+	testing.expect(t, time.duration_milliseconds(os.tick_since(t0)) < 3000, "it gave up after about the timeout")
+}
+
+// The second start gave up and carries on alone: an owner that wakes later must not open what it asked as well.
+@(test)
+instance_a_message_given_up_is_not_handled :: proc(t: ^testing.T) {
+	name := inst.key("test", fmt.printf_alloc(context.temp_allocator, "C:\\tk_instance_test\\%s", fmt.value(unique())))
+	d, th := owner_begin(name, `C:\a\app.exe`, pump = false)
+	defer owner_end(d, th)
+	outcome, _ := inst.acquire({name = name, identity = `C:\a\app.exe`, wait_ms = -1}, msg(false, {"about:config"}))
+	testing.expect_value(t, outcome, inst.Outcome.Unresponsive)
+	sync.atomic_store(&d.pump, true)
+	testing.expect(t, testkit.await(d, proc(d: ^Owner_Thread) -> bool { return sync.atomic_load(&d.pumps) >= PUMPS_TO_BE_SURE }), "the owner wakes")
+	sync.mutex_lock(&d.mu)
+	defer sync.mutex_unlock(&d.mu)
+	testing.expect_value(t, d.got.count, 0)
+}
+
+// More than the socket holds, to an owner that does not read: the wait is over at the timeout all the same.
+@(test)
+instance_a_large_message_does_not_hold_the_second_start :: proc(t: ^testing.T) {
+	name := inst.key("test", fmt.printf_alloc(context.temp_allocator, "C:\\tk_instance_test\\%s", fmt.value(unique())))
+	d, th := owner_begin(name, `C:\a\app.exe`, pump = false)
+	defer owner_end(d, th)
+	large := memory.allocator_make_slice(context.temp_allocator, byte, int(inst.ENVELOPE_MAX / 2))
+	t0 := os.tick_now()
+	outcome, _ := inst.acquire({name = name, identity = `C:\a\app.exe`, wait_ms = -1}, large)
+	testing.expect_value(t, outcome, inst.Outcome.Unresponsive)
+	testing.expect(t, time.duration_milliseconds(os.tick_since(t0)) < 3000, "it gave up after about the timeout")
+}
+
+// An Owner starts once: a second start, or a start after closing, opens nothing.
+@(test)
+instance_an_owner_starts_once :: proc(t: ^testing.T) {
+	name := inst.key("test", fmt.printf_alloc(context.temp_allocator, "C:\\tk_instance_test\\%s", fmt.value(unique())))
+	outcome, owner := inst.acquire({name = name, identity = "", wait_ms = -1}, nil)
+	testing.expect_value(t, outcome, inst.Outcome.First)
+	testing.expect_value(t, owner.state, inst.Owner_State.Claimed)
+	testing.expect(t, inst.owner_start(&owner, owner_ignores, nil))
+	testing.expect_value(t, owner.state, inst.Owner_State.Serving)
+	testing.expect(t, !inst.owner_start(&owner, owner_ignores, nil), "already started")
+	inst.owner_closing(&owner)
+	testing.expect_value(t, owner.state, inst.Owner_State.Closing)
+	testing.expect(t, !inst.owner_start(&owner, owner_ignores, nil), "it is closing")
+	inst.owner_stop(&owner)
+	testing.expect_value(t, owner.state, inst.Owner_State.None)
+	testing.expect(t, !inst.owner_start(&owner, owner_ignores, nil), "it is over")
+	inst.owner_stop(&owner)   // (twice is nothing)
+	none: inst.Owner
+	testing.expect(t, !inst.owner_start(&none, owner_ignores, nil), "what acquire gives with no name")
+	inst.owner_closing(&none)
+	testing.expect_value(t, none.state, inst.Owner_State.None)
+}
+
+@(test)
+instance_a_closing_owner_is_waited_for :: proc(t: ^testing.T) {
+	name := inst.key("test", fmt.printf_alloc(context.temp_allocator, "C:\\tk_instance_test\\%s", fmt.value(unique())))
+	d, th := owner_begin(name, `C:\a\app.exe`)
+	d.closing = true   // it refuses from now on
+	testing.expect(t, testkit.await(d, proc(d: ^Owner_Thread) -> bool { return sync.atomic_load(&d.closing_seen) }), "the owner closes")
+	// the owner goes away a moment later; the second start, which was refused meanwhile, becomes the owner
+	// (real time: the second start tries again by the system's clock, and nothing shows that it has been refused)
+	closer := thread.create_and_start_with_poly_data2(d, th, proc(d: ^Owner_Thread, th: ^thread.Thread) {
+		thread.sleep_milliseconds(i64(OWNER_GOES_AFTER) / 1_000_000)
+		owner_end(d, th)
+	})
+	outcome, owner := inst.acquire({name = name, identity = `C:\a\app.exe`, wait_ms = 5000}, msg(false, {"about:config"}))
+	testing.expect_value(t, outcome, inst.Outcome.First)
+	inst.owner_stop(&owner)
+	thread.join(closer)
+	thread.destroy(closer)
+}
+
+@(test)
+instance_a_start_that_finds_no_window_yet_waits_for_it :: proc(t: ^testing.T) {
+	name := inst.key("test", fmt.printf_alloc(context.temp_allocator, "C:\\tk_instance_test\\%s", fmt.value(unique())))
+	// the owner holds the mutex (it is starting) and makes its window a moment later
+	d, th := owner_begin(name, `C:\a\app.exe`, delay_ms = OWNER_STARTING_MS)
+	defer owner_end(d, th)
+	outcome, _ := inst.acquire({name = name, identity = `C:\a\app.exe`, wait_ms = 5000}, msg(false, {"https://example.org/"}))
+	testing.expect_value(t, outcome, inst.Outcome.Forwarded)
+	sync.mutex_lock(&d.mu)
+	defer sync.mutex_unlock(&d.mu)
+	testing.expect_value(t, d.got.count, 1)
+}

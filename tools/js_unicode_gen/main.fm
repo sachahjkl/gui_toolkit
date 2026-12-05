@@ -1,0 +1,541 @@
+#module unicode_gen
+
+// Generator for src/js/unicode/tables_generated.odin.
+//
+// It reads the pinned Unicode Character Database (UCD) files from a local cache directory and emits flat Odin
+// tables (sorted interval runs, a case table, folding map, decomposition/composition data). The fetching and
+// SHA-256 pinning are done by tk gen_js_unicode (tools/tk/js.odin), which then runs this program. We
+// intentionally do not copy QuickJS's libunicode-table.h; every number here is derived from the UCD.
+//
+// Usage: unicode_gen <ucd_dir> <out_file>
+//   ucd_dir  directory holding UnicodeData.txt, DerivedCoreProperties.txt, PropList.txt, Scripts.txt,
+//            ScriptExtensions.txt, CaseFolding.txt, SpecialCasing.txt, DerivedNormalizationProps.txt,
+//            emoji/emoji-data.txt, extracted/DerivedGeneralCategory.txt, PropertyValueAliases.txt.
+//   out_file path of the Odin file to write.
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:strings"
+#import "formula:strconv"
+#import "formula:slice"
+#import "formula:collections"
+#import "formula:memory"
+
+Run :: struct { lo, hi: u32 }
+
+main :: proc() {
+	args := os.args
+	if len(args) < 3 {
+		_ = os.write_standard_error("usage: unicode_gen <ucd_dir> <out_file>\n")
+		os.exit_process(2)
+	}
+	ucd := args[1]
+	out := args[2]
+
+	version := read_version(ucd)
+	b := strings.allocator_builder_make(context.allocator)
+	defer strings.allocator_builder_destroy(&b)
+
+	emit_header(&b, version)
+
+	// General categories (from extracted/DerivedGeneralCategory.txt).
+	gc := parse_prop_list(path(ucd, "extracted/DerivedGeneralCategory.txt"))
+	emit_named_tables(&b, "general_category", gc)
+
+	// Binary properties for \p{}: DerivedCoreProperties + PropList + DerivedNormalizationProps subset + emoji.
+	props := collections.Map(string, collections.Array(Run)){}
+	merge_props(&props, parse_prop_list(path(ucd, "DerivedCoreProperties.txt")))
+	merge_props(&props, parse_prop_list(path(ucd, "PropList.txt")))
+	merge_props(&props, parse_prop_list(path(ucd, "emoji/emoji-data.txt")))
+	// A couple of normalization-derived binary props the regexp \p needs.
+	merge_props(&props, filter_props(parse_prop_list(path(ucd, "DerivedNormalizationProps.txt")),
+		{"Changes_When_NFKC_Casefolded"}))
+	merge_props(&props, parse_bidi_mirrored(path(ucd, "UnicodeData.txt")))
+	emit_named_tables_map(&b, "binary_prop", &props)
+
+	// Scripts and Script_Extensions.
+	scripts := parse_prop_list(path(ucd, "Scripts.txt"))
+	emit_named_tables(&b, "script", scripts)
+	sx := parse_script_extensions(path(ucd, "ScriptExtensions.txt"))
+	emit_named_tables(&b, "script_ext", sx)
+
+	// Case folding (simple + full) and special casing drive canonicalize and case_conv.
+	emit_case(&b, ucd)
+
+	// Normalization data.
+	emit_normalization(&b, ucd)
+
+	// Properties of strings (the emoji sequence files).
+	emit_sequences(&b, ucd)
+
+	werr := os.write_entire_file(out, strings.allocator_builder_to_bytes(&b))
+	if !werr {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "could not write %s\n", fmt.value(out)))
+		os.exit_process(1)
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "wrote %s (Unicode %s)\n", fmt.value(out), fmt.value(version)))
+}
+
+path :: proc(dir, name: string) -> string {
+	return fmt.printf_alloc(context.allocator, "%s/%s", fmt.value(dir), fmt.value(name))
+}
+
+// Read a whole file, returning (data, ok). Wraps the nightly os.read_entire_file which now returns an Error.
+read_file :: proc(name: string) -> (data: []byte, ok: bool) {
+	d, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.allocator, name)
+	return d, err == .None
+}
+
+read_version :: proc(ucd: string) -> string {
+	// ReadMe or the header of UnicodeData is not versioned; use the pinned VERSION file the ps1 writes.
+	data, ok := read_file(path(ucd, "VERSION"))
+	if !ok { return "unknown" }
+	return strings.trim_space(string(data))
+}
+
+// ---- UCD line parsing --------------------------------------------------------------------------------------
+
+// Strip a trailing comment (after '#') and surrounding whitespace.
+strip :: proc(line: string) -> string {
+	s := line
+	if idx := strings.index_byte(s, '#'); idx >= 0 { s = s[:idx] }
+	return strings.trim_space(s)
+}
+
+parse_hex :: proc(s: string) -> u32 {
+	v, _ := strconv.parse_u64(strings.trim_space(s), 16)
+	return u32(v)
+}
+
+// Parse a "range" field which is either "XXXX" or "XXXX..YYYY".
+parse_range_field :: proc(s: string) -> (lo, hi: u32) {
+	t := strings.trim_space(s)
+	if idx := strings.index_string(t, ".."); idx >= 0 {
+		lo = parse_hex(t[:idx])
+		hi = parse_hex(t[idx + 2:])
+	} else {
+		lo = parse_hex(t)
+		hi = lo
+	}
+	return
+}
+
+// A file of lines "range ; Property" (DerivedCoreProperties, PropList, Scripts, DerivedGeneralCategory, emoji).
+parse_prop_list :: proc(file: string) -> collections.Map(string, collections.Array(Run)) {
+	out := collections.Map(string, collections.Array(Run)){}
+	data, ok := read_file(file)
+	if !ok {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "warning: missing %s\n", fmt.value(file)))
+		return out
+	}
+	it := string(data)
+	for line in strings.split_lines_iterator(&it) {
+		s := strip(line)
+		if len(s) == 0 { continue }
+		semi := strings.index_byte(s, ';')
+		if semi < 0 { continue }
+		lo, hi := parse_range_field(s[:semi])
+		name := strings.clone_or_empty(context.allocator, strings.trim_space(s[semi + 1:]))
+		// A property line may have further ';' fields (emoji-data has none meaningful); keep the first token.
+		if sp := strings.index_byte(name, ';'); sp >= 0 { name = name[:sp] }
+		runs, found := collections.map_alloc_get_ptr(&out, name)
+		if !found {
+			collections.map_alloc_set(&out, name, collections.array_alloc_make(context.allocator, Run, 0))
+			runs = (collections.map_alloc_get_ptr(&out, name) or_else nil)
+		}
+		collections.array_alloc_append(runs, Run{lo, hi})
+	}
+	return out
+}
+
+// Bidi_Mirrored is UnicodeData.txt field 9 ('Y'); no First/Last range carries it.
+parse_bidi_mirrored :: proc(file: string) -> collections.Map(string, collections.Array(Run)) {
+	out := collections.Map(string, collections.Array(Run)){}
+	data, ok := read_file(file)
+	if !ok { return out }
+	runs := collections.array_alloc_make(context.allocator, Run, 0)
+	it := string(data)
+	for line in strings.split_lines_iterator(&it) {
+		fields := strings.split_alloc(context.allocator, line, ";")
+		defer memory.allocator_free_slice(context.allocator, fields)
+		if len(fields) < 10 || strings.trim_space(fields[9]) != "Y" { continue }
+		c := parse_hex(fields[0])
+		collections.array_alloc_append(&runs, Run{c, c})
+	}
+	collections.map_alloc_set(&out, "Bidi_Mirrored", runs)
+	return out
+}
+
+filter_props :: proc(m: collections.Map(string, collections.Array(Run)), keep: []string) -> collections.Map(string, collections.Array(Run)) {
+	out := collections.Map(string, collections.Array(Run)){}
+	for _me0 in m.entries { if _me0.state != .Occupied do continue; k := _me0.key; v := _me0.value;
+		for want in keep {
+			if k == want { collections.map_alloc_set(&out, k, v); break }
+		}
+	}
+	return out
+}
+
+merge_props :: proc(dst: ^collections.Map(string, collections.Array(Run)), src: collections.Map(string, collections.Array(Run))) {
+	for _me0 in src.entries { if _me0.state != .Occupied do continue; k := _me0.key; v := _me0.value;
+		existing, found := collections.map_alloc_get_ptr(dst, k)
+		if !found {
+			collections.map_alloc_set(dst, k, v)
+		} else {
+			for r in collections.array_alloc_slice(&v) { collections.array_alloc_append(existing, r) }
+		}
+	}
+}
+
+// ScriptExtensions.txt: "range ; Script1 Script2 ...". We invert to per-script run lists.
+parse_script_extensions :: proc(file: string) -> collections.Map(string, collections.Array(Run)) {
+	out := collections.Map(string, collections.Array(Run)){}
+	data, ok := read_file(file)
+	if !ok { return out }
+	it := string(data)
+	for line in strings.split_lines_iterator(&it) {
+		s := strip(line)
+		if len(s) == 0 { continue }
+		semi := strings.index_byte(s, ';')
+		if semi < 0 { continue }
+		lo, hi := parse_range_field(s[:semi])
+		names := strings.fields_alloc(context.allocator, s[semi + 1:])
+		for nm in names {
+			key := strings.clone_or_empty(context.allocator, nm)
+			runs, found := collections.map_alloc_get_ptr(&out, key)
+			if !found { collections.map_alloc_set(&out, key, collections.array_alloc_make(context.allocator, Run, 0)); runs = (collections.map_alloc_get_ptr(&out, key) or_else nil) }
+			collections.array_alloc_append(runs, Run{lo, hi})
+		}
+		memory.allocator_free_slice(context.allocator, names)
+	}
+	return out
+}
+
+// ---- Normalization and sorting helpers --------------------------------------------------------------------
+
+normalize_runs :: proc(runs: ^collections.Array(Run)) {
+	slice.sort_by(collections.array_alloc_slice(runs), proc(a, b: Run) -> bool { return a.lo < b.lo })
+	w := 0
+	for i in 0 ..< runs.count {
+		if w > 0 && runs.data[i].lo <= runs.data[w - 1].hi + 1 {
+			if runs.data[i].hi > runs.data[w - 1].hi { runs.data[w - 1].hi = runs.data[i].hi }
+		} else {
+			runs.data[w] = runs.data[i]
+			w += 1
+		}
+	}
+	_ = collections.array_alloc_resize(runs, w)
+}
+
+// ---- Properties of strings ---------------------------------------------------------------------------------
+
+// emoji-sequences.txt / emoji-zwj-sequences.txt: "code points or range ; Type_Field ; description # comment".
+// A range lists single code points; otherwise the space-separated code points form one sequence. Each
+// property becomes a flat []u32 of length-prefixed sequences, in file order; RGI_Emoji is their union.
+emit_sequences :: proc(b: ^strings.Allocator_Builder, ucd: string) {
+	order := []string{"Basic_Emoji", "Emoji_Keycap_Sequence", "RGI_Emoji_Flag_Sequence", "RGI_Emoji_Modifier_Sequence", "RGI_Emoji_Tag_Sequence", "RGI_Emoji_ZWJ_Sequence"}
+	seqs := collections.Map(string, collections.Array(u32)){}
+	for file in ([]string{"emoji-seq/emoji-sequences.txt", "emoji-seq/emoji-zwj-sequences.txt"}) {
+		data, ok := read_file(path(ucd, file))
+		if !ok {
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "warning: missing %s\n", fmt.value(file)))
+			continue
+		}
+		it := string(data)
+		for line in strings.split_lines_iterator(&it) {
+			s := strip(line)
+			if len(s) == 0 { continue }
+			fields := strings.split_alloc(context.allocator, s, ";")
+			defer memory.allocator_free_slice(context.allocator, fields)
+			if len(fields) < 2 { continue }
+			name := strings.clone_or_empty(context.allocator, strings.trim_space(fields[1]))
+			list, found := collections.map_alloc_get_ptr(&seqs, name)
+			if !found { collections.map_alloc_set(&seqs, name, collections.array_alloc_make(context.allocator, u32, 0)); list = (collections.map_alloc_get_ptr(&seqs, name) or_else nil) }
+			cps := strings.trim_space(fields[0])
+			if strings.contains(cps, "..") {
+				lo, hi := parse_range_field(cps)
+				for c in lo ..= hi { collections.array_alloc_append_slice(list, []u32{1, c}) }
+			} else {
+				parts := strings.fields_alloc(context.allocator, cps)
+				collections.array_alloc_append(list, u32(len(parts)))
+				for p in parts { collections.array_alloc_append(list, parse_hex(p)) }
+				memory.allocator_free_slice(context.allocator, parts)
+			}
+		}
+	}
+	all := collections.array_alloc_make(context.allocator, u32, 0)
+	for name in order { if l, ok := collections.map_alloc_get(&seqs, name); ok { collections.array_alloc_append_slice(&all, collections.array_alloc_slice(&l)) } }
+	fmt.printf_builder(b, "%v\n", fmt.value("// Properties of strings: each entry is a flat list of length-prefixed code point sequences."))
+	fmt.printf_builder(b, "%v\n", fmt.value("sequence_prop_tables := []Sequence_Table{"))
+	emit_one :: proc(b: ^strings.Allocator_Builder, name: string, l: []u32) {
+		fmt.printf_builder(b, "\t{%q, []u32{", fmt.value(name))
+		for v, i in l {
+			if i > 0 { fmt.printf_builder(b, "%v", fmt.value(i % 16 == 0 ? ",\n\t\t" : ", ")) }
+			fmt.printf_builder(b, "0x%x", fmt.value(v))
+		}
+		fmt.printf_builder(b, "%v\n", fmt.value("}},"))
+	}
+	for name in order { if l, ok := collections.map_alloc_get(&seqs, name); ok { emit_one(b, name, collections.array_alloc_slice(&l)) } }
+	emit_one(b, "RGI_Emoji", collections.array_alloc_slice(&all))
+	fmt.printf_builder(b, "%v\n", fmt.value("}"))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+}
+
+// ---- Emission ----------------------------------------------------------------------------------------------
+
+emit_header :: proc(b: ^strings.Allocator_Builder, version: string) {
+	fmt.printf_builder(b, "%v\n", fmt.value("package ucd"))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+	fmt.printf_builder(b, "// GENERATED by tools/js_unicode_gen (tk gen_js_unicode). Do not edit. Unicode %s.\n", fmt.value(version))
+	fmt.printf_builder(b, "UNICODE_VERSION :: %q\n", fmt.value(version))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+}
+
+emit_named_tables :: proc(b: ^strings.Allocator_Builder, prefix: string, m: collections.Map(string, collections.Array(Run))) {
+	mm := m
+	emit_named_tables_map(b, prefix, &mm)
+}
+
+emit_named_tables_map :: proc(b: ^strings.Allocator_Builder, prefix: string, m: ^collections.Map(string, collections.Array(Run))) {
+	keys := collections.array_alloc_make(context.allocator, string, 0)
+	defer collections.array_alloc_destroy(&keys)
+	for _me0 in m.entries { if _me0.state != .Occupied do continue; k := _me0.key; collections.array_alloc_append(&keys, k) }
+	slice.sort(collections.array_alloc_slice(&keys))
+	fmt.printf_builder(b, "%s_tables := []Named_Table{\n", fmt.value(prefix))
+	for k in collections.array_alloc_slice(&keys) {
+		runs := (collections.map_alloc_get_ptr(m, k) or_else nil)
+		normalize_runs(runs)
+		fmt.printf_builder(b, "\t{%q, []Range_Run{", fmt.value(k))
+		for r, i in collections.array_alloc_slice(runs) {
+			if i > 0 { fmt.printf_builder(b, "%v", fmt.value(", ")) }
+			fmt.printf_builder(b, "{0x%x, 0x%x}", fmt.value(r.lo), fmt.value(r.hi + 1)) // store half-open [lo, hi+1)
+		}
+		fmt.printf_builder(b, "%v\n", fmt.value("}},"))
+	}
+	fmt.printf_builder(b, "%v\n", fmt.value("}"))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+}
+
+// Case folding: CaseFolding.txt has lines "code; status; mapping; # name". status C/S are the common/simple
+// 1:1 fold; F is full (1:n). We emit the simple fold map and the full fold list.
+emit_case :: proc(b: ^strings.Allocator_Builder, ucd: string) {
+	data, ok := read_file(path(ucd, "CaseFolding.txt"))
+	if !ok { _ = os.write_standard_error("warning: missing CaseFolding.txt\n") }
+	simple := collections.array_alloc_make(context.allocator, Fold, 0)
+	full := collections.array_alloc_make(context.allocator, FullFold, 0)
+	defer collections.array_alloc_destroy(&simple)
+	defer collections.array_alloc_destroy(&full)
+	it := string(data)
+	for line in strings.split_lines_iterator(&it) {
+		s := strip(line)
+		if len(s) == 0 { continue }
+		parts := strings.split_alloc(context.allocator, s, ";")
+		defer memory.allocator_free_slice(context.allocator, parts)
+		if len(parts) < 3 { continue }
+		code := parse_hex(parts[0])
+		status := strings.trim_space(parts[1])
+		maps := strings.fields_alloc(context.allocator, parts[2])
+		defer memory.allocator_free_slice(context.allocator, maps)
+		if status == "C" || status == "S" {
+			collections.array_alloc_append(&simple, Fold{code, parse_hex(maps[0])})
+		} else if status == "F" {
+			ff := FullFold{ source = code }
+			for m, i in maps { if i < 3 { ff.mapped[i] = parse_hex(m); ff.n += 1 } }
+			collections.array_alloc_append(&full, ff)
+		}
+	}
+	slice.sort_by(collections.array_alloc_slice(&simple), proc(a, b: Fold) -> bool { return a.from < b.from })
+	slice.sort_by(collections.array_alloc_slice(&full), proc(a, b: FullFold) -> bool { return a.source < b.source })
+
+	fmt.printf_builder(b, "%v\n", fmt.value("simple_fold_table := []Fold_Entry{"))
+	for f in collections.array_alloc_slice(&simple) { fmt.printf_builder(b, "\t{0x%x, 0x%x},\n", fmt.value(f.from), fmt.value(f.to)) }
+	fmt.printf_builder(b, "%v\n", fmt.value("}"))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+
+	fmt.printf_builder(b, "%v\n", fmt.value("full_fold_table := []Full_Case{"))
+	for f in collections.array_alloc_slice(&full) {
+		fmt.printf_builder(b, "\t{0x%x, []u32{", fmt.value(f.source))
+		for i in 0 ..< f.n { if i > 0 { fmt.printf_builder(b, "%v", fmt.value(", ")) }; fmt.printf_builder(b, "0x%x", fmt.value(f.mapped[i])) }
+		fmt.printf_builder(b, "%v\n", fmt.value("}},"))
+	}
+	fmt.printf_builder(b, "%v\n", fmt.value("}"))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+
+	emit_special_casing(b, ucd)
+}
+
+Fold :: struct { from, to: u32 }
+FullFold :: struct { source: u32, mapped: [3]u32, n: int }
+
+// SpecialCasing.txt gives full upper/lower/title mappings (1:n). We only need unconditional entries (no locale
+// or context conditions) for ECMAScript canonicalize and String.prototype.to{Upper,Lower}Case parity.
+emit_special_casing :: proc(b: ^strings.Allocator_Builder, ucd: string) {
+	data, ok := read_file(path(ucd, "SpecialCasing.txt"))
+	lowers := collections.array_alloc_make(context.allocator, FullFold, 0)
+	uppers := collections.array_alloc_make(context.allocator, FullFold, 0)
+	defer collections.array_alloc_destroy(&lowers)
+	defer collections.array_alloc_destroy(&uppers)
+	if ok {
+		it := string(data)
+		for line in strings.split_lines_iterator(&it) {
+			s := strip(line)
+			if len(s) == 0 { continue }
+			parts := strings.split_alloc(context.allocator, s, ";")
+			defer memory.allocator_free_slice(context.allocator, parts)
+			if len(parts) < 4 { continue }
+			// Skip conditional mappings (5th field present and non-empty).
+			if len(parts) >= 5 && len(strings.trim_space(parts[4])) > 0 { continue }
+			code := parse_hex(parts[0])
+			lower := strings.fields_alloc(context.allocator, parts[1]); defer memory.allocator_free_slice(context.allocator, lower)
+			upper := strings.fields_alloc(context.allocator, parts[3]); defer memory.allocator_free_slice(context.allocator, upper)
+			lf := FullFold{source = code}
+			for m, i in lower { if i < 3 { lf.mapped[i] = parse_hex(m); lf.n += 1 } }
+			uf := FullFold{source = code}
+			for m, i in upper { if i < 3 { uf.mapped[i] = parse_hex(m); uf.n += 1 } }
+			collections.array_alloc_append(&lowers, lf)
+			collections.array_alloc_append(&uppers, uf)
+		}
+	}
+	slice.sort_by(collections.array_alloc_slice(&lowers), proc(a, b: FullFold) -> bool { return a.source < b.source })
+	slice.sort_by(collections.array_alloc_slice(&uppers), proc(a, b: FullFold) -> bool { return a.source < b.source })
+	emit_fullcase_list(b, "special_lower_table", collections.array_alloc_slice(&lowers))
+	emit_fullcase_list(b, "special_upper_table", collections.array_alloc_slice(&uppers))
+
+	// Simple one-to-one upper/lower from UnicodeData.txt (fields 12 uppercase, 13 lowercase).
+	emit_simple_casing(b, ucd)
+}
+
+emit_fullcase_list :: proc(b: ^strings.Allocator_Builder, name: string, list: []FullFold) {
+	fmt.printf_builder(b, "%s := []Full_Case{\n", fmt.value(name))
+	for f in list {
+		fmt.printf_builder(b, "\t{0x%x, []u32{", fmt.value(f.source))
+		for i in 0 ..< f.n { if i > 0 { fmt.printf_builder(b, "%v", fmt.value(", ")) }; fmt.printf_builder(b, "0x%x", fmt.value(f.mapped[i])) }
+		fmt.printf_builder(b, "%v\n", fmt.value("}},"))
+	}
+	fmt.printf_builder(b, "%v\n", fmt.value("}"))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+}
+
+emit_simple_casing :: proc(b: ^strings.Allocator_Builder, ucd: string) {
+	data, _ := read_file(path(ucd, "UnicodeData.txt"))
+	ups := collections.array_alloc_make(context.allocator, Fold, 0)
+	los := collections.array_alloc_make(context.allocator, Fold, 0)
+	defer collections.array_alloc_destroy(&ups)
+	defer collections.array_alloc_destroy(&los)
+	it := string(data)
+	for line in strings.split_lines_iterator(&it) {
+		s := strings.trim_space(line)
+		if len(s) == 0 { continue }
+		parts := strings.split_alloc(context.allocator, s, ";")
+		defer memory.allocator_free_slice(context.allocator, parts)
+		if len(parts) < 15 { continue }
+		code := parse_hex(parts[0])
+		up := strings.trim_space(parts[12])
+		lo := strings.trim_space(parts[13])
+		if len(up) > 0 { collections.array_alloc_append(&ups, Fold{code, parse_hex(up)}) }
+		if len(lo) > 0 { collections.array_alloc_append(&los, Fold{code, parse_hex(lo)}) }
+	}
+	slice.sort_by(collections.array_alloc_slice(&ups), proc(a, b: Fold) -> bool { return a.from < b.from })
+	slice.sort_by(collections.array_alloc_slice(&los), proc(a, b: Fold) -> bool { return a.from < b.from })
+	emit_fold_list(b, "simple_upper_table", collections.array_alloc_slice(&ups))
+	emit_fold_list(b, "simple_lower_table", collections.array_alloc_slice(&los))
+}
+
+emit_fold_list :: proc(b: ^strings.Allocator_Builder, name: string, list: []Fold) {
+	fmt.printf_builder(b, "%s := []Fold_Entry{\n", fmt.value(name))
+	for f in list { fmt.printf_builder(b, "\t{0x%x, 0x%x},\n", fmt.value(f.from), fmt.value(f.to)) }
+	fmt.printf_builder(b, "%v\n", fmt.value("}"))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+}
+
+// Canonical/compat decomposition (UnicodeData field 5), combining classes (field 3), and the composition
+// exclusions for recomposition.
+emit_normalization :: proc(b: ^strings.Allocator_Builder, ucd: string) {
+	data, _ := read_file(path(ucd, "UnicodeData.txt"))
+	excl := load_composition_exclusions(ucd)
+	decomps := collections.array_alloc_make(context.allocator, DecompRow, 0)
+	ccs := collections.array_alloc_make(context.allocator, CCRow, 0)
+	defer collections.array_alloc_destroy(&decomps)
+	defer collections.array_alloc_destroy(&ccs)
+	it := string(data)
+	for line in strings.split_lines_iterator(&it) {
+		s := strings.trim_space(line)
+		if len(s) == 0 { continue }
+		parts := strings.split_alloc(context.allocator, s, ";")
+		defer memory.allocator_free_slice(context.allocator, parts)
+		if len(parts) < 6 { continue }
+		code := parse_hex(parts[0])
+		cc_s := strings.trim_space(parts[3])
+		if cc_s != "0" && len(cc_s) > 0 {
+			cc, _ := strconv.parse_int(cc_s)
+			collections.array_alloc_append(&ccs, CCRow{code, u8(cc)})
+		}
+		decomp := strings.trim_space(parts[5])
+		if len(decomp) > 0 {
+			compat := false
+			d := decomp
+			if strings.has_prefix(d, "<") {
+				compat = true
+				if idx := strings.index_byte(d, '>'); idx >= 0 { d = strings.trim_space(d[idx + 1:]) }
+			}
+			toks := strings.fields_alloc(context.allocator, d); defer memory.allocator_free_slice(context.allocator, toks)
+			row := DecompRow{code = code, compat = compat}
+			for t, i in toks { if i < 18 { row.mapped[i] = parse_hex(t); row.n += 1 } }
+			collections.array_alloc_append(&decomps, row)
+		}
+	}
+
+	fmt.printf_builder(b, "%v\n", fmt.value("decomp_table := []Decomp_Entry{"))
+	for d in collections.array_alloc_slice(&decomps) {
+		fmt.printf_builder(b, "\t{0x%x, %v, []u32{", fmt.value(d.code), fmt.value(d.compat))
+		for i in 0 ..< d.n { if i > 0 { fmt.printf_builder(b, "%v", fmt.value(", ")) }; fmt.printf_builder(b, "0x%x", fmt.value(d.mapped[i])) }
+		fmt.printf_builder(b, "%v\n", fmt.value("}},"))
+	}
+	fmt.printf_builder(b, "%v\n", fmt.value("}"))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+
+	fmt.printf_builder(b, "%v\n", fmt.value("combining_class_table := []Combining_Entry{"))
+	for c in collections.array_alloc_slice(&ccs) { fmt.printf_builder(b, "\t{0x%x, 0x%x, %d},\n", fmt.value(c.code), fmt.value(c.code + 1), fmt.value(c.cc)) }
+	fmt.printf_builder(b, "%v\n", fmt.value("}"))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+
+	// Precompute the composition table: canonical (non-compat, length-2) decompositions whose starter is not in
+	// the composition-exclusion set recompose.
+	fmt.printf_builder(b, "%v\n", fmt.value("compose_table := []Compose_Entry{"))
+	comps := collections.array_alloc_make(context.allocator, ComposeRow, 0); defer collections.array_alloc_destroy(&comps)
+	for d in collections.array_alloc_slice(&decomps) {
+		if d.compat || d.n != 2 { continue }
+		if _, ex := collections.map_alloc_get(&excl, d.code); ex { continue }
+		collections.array_alloc_append(&comps, ComposeRow{d.mapped[0], d.mapped[1], d.code})
+	}
+	slice.sort_by(collections.array_alloc_slice(&comps), proc(a, b: ComposeRow) -> bool {
+		if a.a != b.a { return a.a < b.a }
+		return a.b < b.b
+	})
+	for c in collections.array_alloc_slice(&comps) { fmt.printf_builder(b, "\t{0x%x, 0x%x, 0x%x},\n", fmt.value(c.a), fmt.value(c.b), fmt.value(c.result)) }
+	fmt.printf_builder(b, "%v\n", fmt.value("}"))
+	fmt.printf_builder(b, "%v\n", fmt.value(""))
+}
+
+DecompRow :: struct { code: u32, compat: bool, mapped: [18]u32, n: int }
+CCRow :: struct { code: u32, cc: u8 }
+ComposeRow :: struct { a, b, result: u32 }
+
+load_composition_exclusions :: proc(ucd: string) -> collections.Map(u32, bool) {
+	out := collections.Map(u32, bool){}
+	data, ok := read_file(path(ucd, "DerivedNormalizationProps.txt"))
+	if !ok { return out }
+	it := string(data)
+	for line in strings.split_lines_iterator(&it) {
+		s := strip(line)
+		if len(s) == 0 { continue }
+		semi := strings.index_byte(s, ';')
+		if semi < 0 { continue }
+		prop := strings.trim_space(s[semi + 1:])
+		if sp := strings.index_byte(prop, ';'); sp >= 0 { prop = strings.trim_space(prop[:sp]) }
+		if prop != "Full_Composition_Exclusion" { continue }
+		lo, hi := parse_range_field(s[:semi])
+		for c in lo ..= hi { collections.map_alloc_set(&out, c, true) }
+	}
+	return out
+}

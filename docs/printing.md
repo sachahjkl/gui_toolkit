@@ -1,4 +1,4 @@
-# Printing (`src/platform/print.odin`)
+# Printing (`src/platform/print.fm`)
 
 Two calls, each through the system's print dialog: `print_image` prints one picture on one page; `print_document`
 prints a document of several pages, with the page range and the copies chosen in the dialog. Both block until the

@@ -1,0 +1,388 @@
+// Unit tests for `gt:designer`: compile-time `#run designer.schema_of`, identity-anchored AST patcher,
+// literal formatting, undo/redo snapshots, and off-thread `gt:tasks` sync FSM.
+#module designer_test
+
+#import "formula:crypto"
+fmt :: #import "formula:format"
+#import "formula:memory"
+#import "formula:os"
+#import "formula:reflect"
+#import "formula:strings"
+#import "formula:testing"
+#import "gt:designer"
+#import "gt:fsx"
+#import "gt:tasks"
+#import "gt:ui"
+
+Sample_Align :: enum u8 {
+	Left,
+	Center,
+	Right,
+}
+
+@(designer.Editable{source_symbol = "DEFAULT_SAMPLE", label = "Sample Card"})
+Sample_Card :: struct {
+	@(designer.Section{title = "Layout"})
+	@(designer.Range{min = 200, max = 640, step = 4, unit = "px"})
+	@(designer.Rect_Handle{box_id = "card", axis = .Width})
+	width: f32,
+
+	@(designer.Range{min = 120, max = 480, step = 4, unit = "px"})
+	@(designer.Rect_Handle{box_id = "card", axis = .Height})
+	height: f32,
+
+	@(designer.Label{text = "Corner radius"})
+	@(designer.Range{min = 0, max = 40, step = 1, unit = "px"})
+	@(designer.Rect_Handle{box_id = "card", axis = .Radius})
+	radius: f32,
+
+	@(designer.Range{min = 0, max = 48, step = 2, unit = "px"})
+	@(designer.Padding{box_id = "card"})
+	padding: f32,
+
+	@(designer.Section{title = "Surface"})
+	@(designer.Color)
+	accent: ui.Color,
+
+	elevated: bool,
+
+	@(designer.Section{title = "Content"})
+	title: string,
+
+	align: Sample_Align,
+
+	@(designer.Read_Only)
+	version: int,
+
+	@(designer.Hidden)
+	internal_gen: u64,
+}
+
+SAMPLE_SCHEMA :: #run designer.schema_of(Sample_Card)
+
+verify_sample_schema_comptime :: proc() -> int {
+	if !SAMPLE_SCHEMA.has_editable do return 1
+	if SAMPLE_SCHEMA.type_name != "Sample_Card" do return 2
+	if SAMPLE_SCHEMA.label != "Sample Card" do return 3
+	if SAMPLE_SCHEMA.source_symbol != "DEFAULT_SAMPLE" do return 4
+	if !strings.has_suffix(SAMPLE_SCHEMA.source_file, "designer_test.fm") do return 5
+	if SAMPLE_SCHEMA.field_count != 10 do return 6
+
+	// width
+	f0 := SAMPLE_SCHEMA.fields[0]
+	if f0.name != "width" || f0.kind != .Float do return 10
+	if !f0.starts_section || f0.section != "Layout" do return 11
+	if !f0.has_range || f0.range.min != 200 || f0.range.max != 640 || f0.range.step != 4 || f0.range.unit != "px" do return 12
+	if !f0.has_rect_handle || f0.rect_handle.box_id != "card" || f0.rect_handle.axis != .Width do return 13
+
+	// radius
+	f2 := SAMPLE_SCHEMA.fields[2]
+	if f2.name != "radius" || !f2.has_label || f2.label != "Corner radius" do return 20
+	if !f2.has_rect_handle || f2.rect_handle.axis != .Radius do return 21
+
+	// padding
+	f3 := SAMPLE_SCHEMA.fields[3]
+	if f3.name != "padding" || !f3.has_padding_handle || f3.padding.box_id != "card" do return 22
+
+	// accent color
+	f4 := SAMPLE_SCHEMA.fields[4]
+	if f4.name != "accent" || f4.kind != .Color || !f4.is_color do return 30
+	if !f4.starts_section || f4.section != "Surface" do return 31
+
+	// elevated bool
+	f5 := SAMPLE_SCHEMA.fields[5]
+	if f5.name != "elevated" || f5.kind != .Bool do return 32
+
+	// title string
+	f6 := SAMPLE_SCHEMA.fields[6]
+	if f6.name != "title" || f6.kind != .String || !f6.starts_section || f6.section != "Content" do return 40
+
+	// align enum
+	f7 := SAMPLE_SCHEMA.fields[7]
+	if f7.name != "align" || f7.kind != .Enum || f7.enum_variant_count != 3 do return 50
+	if f7.enum_variants[0].name != "Left" || f7.enum_variants[1].name != "Center" || f7.enum_variants[2].name != "Right" do return 51
+
+	// read_only & hidden
+	if !SAMPLE_SCHEMA.fields[8].read_only do return 60
+	if !SAMPLE_SCHEMA.fields[9].hidden do return 61
+
+	return 0
+}
+
+#assert(#run verify_sample_schema_comptime() == 0)
+
+@(test)
+comptime_schema_metadata_matches_annotations :: proc(t: ^testing.T) {
+	testing.expect(t, SAMPLE_SCHEMA.has_editable, "Editable note detected")
+	testing.expect(t, SAMPLE_SCHEMA.source_symbol == "DEFAULT_SAMPLE", "source_symbol extracted")
+	testing.expect(t, strings.has_suffix(SAMPLE_SCHEMA.source_file, "designer_test.fm"), "source_file extracted from type_source_span")
+	testing.expect(t, SAMPLE_SCHEMA.field_count == 10, "all 10 fields extracted")
+	testing.expect(t, SAMPLE_SCHEMA.fields[7].kind == .Enum && SAMPLE_SCHEMA.fields[7].enum_variant_count == 3, "enum variants extracted")
+}
+
+@(test)
+patch_multi_edit_length_shift_preserves_comments :: proc(t: ^testing.T) {
+	src := `#module demo
+
+// Top comment stays verbatim.
+DEFAULT_CARD :: Card_Style{
+	width  = 8, // hero width comment
+	title  = "Hi", /* keep inline block comment */
+	accent = {0.2, 0.5, 0.9, 1}, // accent tint
+	keep   = true, // untouched field
+}
+`
+	entries := []designer.Patch_Entry{
+		{field_name = "width", literal_source = "12.5"},
+		{field_name = "title", literal_source = `"Longer title"`},
+		{field_name = "accent", literal_source = "{0.95, 0.35, 0.25, 1}"},
+	}
+
+	res := designer.patch_source(context.allocator, src, nil, "DEFAULT_CARD", "Card_Style", entries)
+	defer designer.patch_result_destroy(&res, context.allocator)
+
+	testing.expect(t, res.status == .Ok, "patch_source succeeds")
+
+	expected := `#module demo
+
+// Top comment stays verbatim.
+DEFAULT_CARD :: Card_Style{
+	width  = 12.5, // hero width comment
+	title  = "Longer title", /* keep inline block comment */
+	accent = {0.95, 0.35, 0.25, 1}, // accent tint
+	keep   = true, // untouched field
+}
+`
+	testing.expect(t, res.patched == expected, "length-shifting edits preserve all comments and whitespace byte-for-byte")
+	testing.expect(t, strings.contains(res.diff, "-	width  = 8, // hero width comment"), "diff includes old width line")
+	testing.expect(t, strings.contains(res.diff, "+	width  = 12.5, // hero width comment"), "diff includes new width line")
+	testing.expect(t, res.new_hash == crypto.blake3_hash(expected), "new_hash matches patched bytes")
+}
+
+@(test)
+patch_inserts_missing_optional_field_cleanly :: proc(t: ^testing.T) {
+	src := `#module demo
+
+DEFAULT_CARD :: Card_Style{
+	width = 360 // no trailing comma
+}
+`
+	entries := []designer.Patch_Entry{
+		{field_name = "radius", literal_source = "14"},
+		{field_name = "elevated", literal_source = "true"},
+	}
+
+	res := designer.patch_source(context.allocator, src, nil, "DEFAULT_CARD", "Card_Style", entries)
+	defer designer.patch_result_destroy(&res, context.allocator)
+
+	testing.expect(t, res.status == .Ok, "inserting missing fields succeeds")
+
+	expected := `#module demo
+
+DEFAULT_CARD :: Card_Style{
+	width = 360, // no trailing comma
+	radius = 14,
+	elevated = true,
+}
+`
+	testing.expect(t, res.patched == expected, "missing fields inserted with matching indent and comma before comment")
+}
+
+@(test)
+patch_undo_repatch_round_trip_is_byte_identical :: proc(t: ^testing.T) {
+	original := `#module demo
+
+DEFAULT_CARD :: Card_Style{
+	width = 360, // main width
+	title = "Launchpad",
+	align = .Left,
+}
+`
+	forward := []designer.Patch_Entry{
+		{field_name = "width", literal_source = "440"},
+		{field_name = "title", literal_source = `"Studio Pro"`},
+		{field_name = "align", literal_source = ".Center"},
+	}
+	r1 := designer.patch_source(context.allocator, original, crypto.blake3_hash(original), "DEFAULT_CARD", "Card_Style", forward)
+	defer designer.patch_result_destroy(&r1, context.allocator)
+	testing.expect(t, r1.status == .Ok, "forward patch ok")
+
+	backward := []designer.Patch_Entry{
+		{field_name = "width", literal_source = "360"},
+		{field_name = "title", literal_source = `"Launchpad"`},
+		{field_name = "align", literal_source = ".Left"},
+	}
+	r2 := designer.patch_source(context.allocator, r1.patched, r1.new_hash, "DEFAULT_CARD", "Card_Style", backward)
+	defer designer.patch_result_destroy(&r2, context.allocator)
+	testing.expect(t, r2.status == .Ok, "undo patch ok")
+	testing.expect(t, r2.patched == original, "round-trip returns byte-identical source")
+}
+
+@(test)
+patch_detects_external_blake3_conflict :: proc(t: ^testing.T) {
+	original := `#module demo
+
+DEFAULT_CARD :: Card_Style{
+	width = 360,
+}
+`
+	stale_hash := crypto.blake3_hash(original)
+
+	externally_edited := `#module demo
+
+// External editor changed this file.
+DEFAULT_CARD :: Card_Style{
+	width = 360,
+}
+`
+	entries := []designer.Patch_Entry{{field_name = "width", literal_source = "420"}}
+	res := designer.patch_source(context.allocator, externally_edited, stale_hash, "DEFAULT_CARD", "Card_Style", entries)
+	defer designer.patch_result_destroy(&res, context.allocator)
+
+	testing.expect(t, res.status == .Conflict, "mismatched BLAKE3 digest returns .Conflict")
+	testing.expect(t, res.patched == "", "no patched output returned on conflict")
+}
+
+@(test)
+patch_refuses_non_literal_expression_unless_forced :: proc(t: ^testing.T) {
+	src := `#module demo
+
+BASE_W :: 180
+
+DEFAULT_CARD :: Card_Style{
+	width = BASE_W * 2,
+	title = "Card",
+}
+`
+	entries := []designer.Patch_Entry{
+		{field_name = "width", literal_source = "420"},
+	}
+
+	locked := designer.patch_source(context.allocator, src, nil, "DEFAULT_CARD", "Card_Style", entries, false)
+	defer designer.patch_result_destroy(&locked, context.allocator)
+	testing.expect(t, locked.status == .Expression_Locked, "binary expression returns .Expression_Locked")
+	testing.expect(t, locked.locked_field == "width", "locked_field names offending field")
+
+	forced := designer.patch_source(context.allocator, src, nil, "DEFAULT_CARD", "Card_Style", entries, true)
+	defer designer.patch_result_destroy(&forced, context.allocator)
+	testing.expect(t, forced.status == .Ok, "force_overwrite_expr overrides expression lock")
+	testing.expect(t, strings.contains(forced.patched, "width = 420,"), "forced write replaces expression")
+}
+
+@(test)
+format_field_literal_produces_clean_formula_literals :: proc(t: ^testing.T) {
+	f_whole: f32 = 360.0
+	s1 := designer.format_field_literal(context.temp_allocator, .Float, &f_whole, reflect.type_info_of(typeid_of(f32)), nil)
+	testing.expect(t, s1 == "360", "whole float drops trailing zeros")
+
+	f_frac: f32 = 12.5
+	s2 := designer.format_field_literal(context.temp_allocator, .Float, &f_frac, reflect.type_info_of(typeid_of(f32)), nil)
+	testing.expect(t, s2 == "12.5", "fractional float keeps significant digits")
+
+	col := ui.Color{0.32, 0.56, 0.96, 1.0}
+	s3 := designer.format_field_literal(context.temp_allocator, .Color, &col, reflect.type_info_of(typeid_of(ui.Color)), nil)
+	testing.expect(t, s3 == "{0.32, 0.56, 0.96, 1}", "color formatted cleanly")
+
+	al := Sample_Align.Center
+	s4 := designer.format_field_literal(context.temp_allocator, .Enum, &al, reflect.type_info_of(typeid_of(Sample_Align)), &SAMPLE_SCHEMA.fields[7])
+	testing.expect(t, s4 == ".Center", "enum formatted as dot shorthand")
+
+	txt := "Hello \"World\""
+	s5 := designer.format_field_literal(context.temp_allocator, .String, &txt, reflect.type_info_of(typeid_of(string)), nil)
+	testing.expect(t, s5 == `"Hello \"World\""`, "string properly escaped")
+}
+
+@(test)
+session_async_sync_undo_and_conflict_fsm :: proc(t: ^testing.T) {
+	root := fsx.path_join(
+		fsx.temp_dir(context.temp_allocator),
+		fmt.printf_alloc(context.temp_allocator, "gui_toolkit_designer_test_%d", fmt.value(os.get_pid())),
+		allocator = context.temp_allocator,
+	)
+	fsx.remove_tree(root)
+	defer fsx.remove_tree(root)
+	fsx.make_dirs(root)
+
+	src_path := fsx.path_join(root, "card.fm", allocator = context.temp_allocator)
+	initial_src := `#module demo
+
+DEFAULT_SAMPLE :: Sample_Card{
+	width    = 360, // hero width
+	height   = 240,
+	radius   = 12,
+	padding  = 20,
+	accent   = {0.25, 0.55, 0.95, 1},
+	elevated = true,
+	title    = "Alpha",
+	align    = .Left,
+}
+`
+	testing.expect(t, fsx.write_atomic(src_path, transmute([]u8)initial_src), "write initial test file")
+
+	// Deterministic 0-thread tasks.Pool executes jobs inline on add(), keeping the test fast with zero sleeps.
+	pool: tasks.Pool
+	tasks.start(&pool, {threads = 0})
+	defer tasks.stop(&pool)
+
+	card := Sample_Card{
+		width    = 360,
+		height   = 240,
+		radius   = 12,
+		padding  = 20,
+		accent   = {0.25, 0.55, 0.95, 1},
+		elevated = true,
+		title    = "Alpha",
+		align    = .Left,
+	}
+
+	sess: designer.Session
+	designer.session_init(&sess, SAMPLE_SCHEMA, &card, src_path, pool = &pool, auto_load = true)
+	defer designer.session_destroy(&sess)
+
+	designer.session_poll(&sess)
+	testing.expect(t, sess.has_disk_hash, "initial async load populated BLAKE3 hash")
+	testing.expect(t, sess.sync_state == .Clean, "initial state is Clean")
+
+	// Edit with undo snapshot.
+	before := designer.snapshot_capture(&sess, os.heap_allocator())
+	card.width = 420
+	card.align = .Right
+	designer.session_set_string_field(&sess, 6, "Beta")
+	designer.session_push_undo(&sess, before)
+	designer.session_mark_dirty(&sess)
+	designer.session_poll(&sess)
+
+	testing.expect(t, sess.sync_state == .Dirty, "state transitions to Dirty")
+	testing.expect(t, designer.session_dirty_count(&sess) == 3, "three fields dirty")
+	testing.expect(t, strings.contains(sess.last_diff, "+	width    = 420, // hero width"), "in-memory preview diff updates")
+
+	// Undo restores original values, Redo re-applies them.
+	testing.expect(t, designer.session_undo(&sess), "undo succeeds")
+	testing.expect(t, card.width == 360 && card.title == "Alpha" && card.align == .Left, "undo restores values")
+	testing.expect(t, sess.sync_state == .Clean, "undo back to baseline is Clean")
+	testing.expect(t, designer.session_redo(&sess), "redo succeeds")
+	testing.expect(t, card.width == 420 && card.title == "Beta" && card.align == .Right, "redo reapplies values")
+
+	// Save writes atomically through worker pool and returns to Clean.
+	testing.expect(t, designer.session_save(&sess), "save dispatches")
+	designer.session_poll(&sess)
+	testing.expect(t, sess.sync_state == .Clean, "save transitions to Clean")
+
+	on_disk, ok := fsx.read_all(src_path, context.temp_allocator)
+	testing.expect(t, ok, "read back saved file")
+	testing.expect(t, strings.contains(string(on_disk), "width    = 420, // hero width"), "patched width persisted with comment")
+	testing.expect(t, strings.contains(string(on_disk), `title    = "Beta",`), "patched string persisted")
+	testing.expect(t, strings.contains(string(on_disk), "align    = .Right,"), "patched enum persisted")
+
+	// Simulate an external edit on disk -> next save must fail closed with .Conflict.
+	external := fmt.printf_alloc(context.temp_allocator, "%s// external edit\n", fmt.value(string(on_disk)))
+	testing.expect(t, fsx.write_atomic(src_path, transmute([]u8)external), "simulate external edit")
+	card.width = 480
+	designer.session_mark_dirty(&sess)
+	testing.expect(t, designer.session_save(&sess), "save dispatches against externally modified file")
+	designer.session_poll(&sess)
+	testing.expect(t, sess.sync_state == .Conflict, "external modification enters .Conflict without overwriting")
+
+	still_disk, ok2 := fsx.read_all(src_path, context.temp_allocator)
+	testing.expect(t, ok2 && strings.contains(string(still_disk), "// external edit"), "conflict leaves external edit untouched on disk")
+}

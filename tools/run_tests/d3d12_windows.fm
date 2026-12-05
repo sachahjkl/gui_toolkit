@@ -1,0 +1,32 @@
+#+build windows
+#module run_tests
+
+fmt :: #import "formula:format"
+#import "formula:os"
+filepath :: #import "formula:path"
+tk :: #import "../tk"
+#import "formula:strings"
+
+// The Direct3D 12 runtime of the tests: the Agility SDK, embedded in each test program when build/D3D12 has it as pinned (tk
+// fetch_d3d12, before they are built); WARP 1.0.22 (shader model 6.9) and the debug layer beside them in build/tests, where
+// the runtime looks first (the WARP NuGet's d3d10warp.dll; D3D12\d3d12SDKLayers.dll, copied into the runtime's cache folder).
+// A program that ships has neither beside it.
+d3d12_runtime_prepare :: proc(root: string) -> bool {
+	build, _ := strings.join(context.temp_allocator, []string{root, "build"}, "/")
+	if why := tk.fetch_d3d12(build, debug = true); why != "" {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "the Direct3D 12 runtime of the tests: %s\n", fmt.value(why)))
+		return false
+	}
+	files := [2][2]string{{"d3d10warp.dll", ""}, {"d3d12SDKLayers.dll", "D3D12"}}
+	for f in files {
+		src, _ := strings.join(context.temp_allocator, []string{build, f[1], f[0]}, "/")
+		dir, _ := strings.join(context.temp_allocator, []string{root, BUILD_DIR, f[1]}, "/")
+		dst, _ := strings.join(context.temp_allocator, []string{dir, f[0]}, "/")
+		_ = os.make_directory_all_err(dir)
+		if err := os.copy_file(dst, src); err != .None && !os.path_exists(dst) {
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%s cannot be written: %v\n", fmt.value(dst), fmt.value(int(err))))
+			return false
+		}
+	}
+	return true
+}

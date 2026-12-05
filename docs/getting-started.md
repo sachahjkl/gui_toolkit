@@ -44,7 +44,7 @@ packages, in the toolkit's `src` folder; they import each other by relative path
 `-subsystem:windows` gives no console: what the program prints is lost unless it is redirected
 (`Start-Process build\myapp.exe -RedirectStandardOutput out.txt -Wait`); leave it out while developing to see it.
 
-`examples/hello/main.odin` is a window as an object, `host.Host` (the `gt:host` package, above `ui` and `render`; its
+`examples/hello/main.fm` is a window as an object, `host.Host` (the `gt:host` package, above `ui` and `render`; its
 package name is `tk_host`, so a program imports it as `import host "gt:host"`):
 
 ```odin
@@ -95,7 +95,7 @@ for you, in order:
 3. `hosts_wait`: `platform.wait_event(win, ui.wake_in_ms(&s))` unless `ui.needs_frame(&s)` (an animation): 0 % CPU
    at rest, woken by input or by the interface's own timers (caret blink, tooltip).
 
-What a frame of yours does besides is a hook of the Host (`src/host/host.odin`): `params` (the style, the animations of each
+What a frame of yours does besides is a hook of the Host (`src/host/host.fm`): `params` (the style, the animations of each
 build), `input` (events the interface does not see), `builds` (several builds in a frame: `host.host_build` again),
 `hold` (no picture this frame), `after_build`, `before_input`, `dragging`, `rest_frame`, `close_asked` (the title bar's
 close or the compositor's: the window stays, the program hides it or asks first; a window that has it gets its frame even
@@ -196,7 +196,7 @@ README.md ("What it looks like", "Features") and `examples/fidget` (the gallery 
 and ranges, the command palette, a menu that searches, the dialogs, the settings page, a node graph and its inspector,
 the toasts, every theme and finish. Its data is fixed, so each scene is the same picture at each run.
 `odin run tools/tk -- build showcase`, then `build/showcase --scene=graph --theme=Nord --light` opens a scene in a theme;
-the head of `examples/showcase/main.odin` lists its flags. Its code is the place to copy a scene from.
+the head of `examples/showcase/main.fm` lists its flags. Its code is the place to copy a scene from.
 
 ![examples/showcase: the intents and hues](screenshots/showcase_intents.webp)
 
@@ -290,7 +290,7 @@ fast the machine runs.
 Semantic versioning, `ui.VERSION`, git tags `vX.Y.Z` with a GitHub release each; while `0.x` a minor version may change
 the API (CHANGELOG.md says how). Pin the submodule to a tag and read the CHANGELOG's section before moving it. A change to
 the toolkit itself follows [CONTRIBUTING.md](../CONTRIBUTING.md): a fragment in `changelog.d/`, never an edit of
-`CHANGELOG.md` or `src/ui/version.odin`.
+`CHANGELOG.md` or `src/ui/version.fm`.
 
 ## 7. Where state lives
 
@@ -351,7 +351,7 @@ known; a new one gets `?` until it is classified, or moved into its struct.
   strings of labels live there). `ui.line_edit_destroy` the `Line_Edit`s you made.
 - **`expect_assert` in tests**: on Windows the test runner's handling of an assertion races the system's end of the
   process; a test program can end without a word. Catch an expected assertion on a thread of your own
-  (`tests/ui_robust/nested_build_test.odin`).
+  (`tests/ui_robust/nested_build_test.fm`).
 - **Rust libraries out of date**: after updating the submodule, run `tools/tk build_native` again (they
   rebuild only when the sources changed); an old `gt_native.lib` with new Odin code fails at link or at run time.
 - **Console output of a `-subsystem:windows` exe is lost**: redirect it, or build without the flag while developing.

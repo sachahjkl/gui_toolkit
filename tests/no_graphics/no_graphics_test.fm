@@ -1,0 +1,154 @@
+#+build linux
+// A machine with no graphics driver (src/md/infrastructure/no-graphics.md): a program that opens its window there says why
+// and ends with its own exit code; it does not abort, and gt:crash records no crash. The program is this test program
+// itself, started again with GT_NO_GRAPHICS_CHILD set, in a headless sway session (a real Wayland window) whose Vulkan
+// loader is pointed at a driver list that does not exist: the state of a machine without Vulkan, whatever this one has.
+// A machine with Vulkan but no driver for its card draws with lavapipe, Mesa's software device, which the same package installs.
+//   odin run tools/run_tests -- no_graphics
+#module no_graphics_test
+
+#import "base:runtime"
+fmt :: #import "formula:format"
+#import "formula:log"
+#import "formula:os"
+#import "formula:strings"
+#import "formula:testing"
+time :: #import "formula:temporal"
+crash :: #import "gt:crash"
+host :: #import "gt:host"
+#import "gt:platform"
+#import "gt:render"
+toolbox :: #import "gt:toolbox"
+#import "formula:collections"
+
+CHILD_ENV :: "GT_NO_GRAPHICS_CHILD"
+DIR_ENV :: "GT_NO_GRAPHICS_DIR"
+CHILD_LIMIT :: 60 * time.Second
+// (the loader's two names for its driver list: VK_DRIVER_FILES now, VK_ICD_FILENAMES before 1.3.207)
+NO_DRIVER :: "/nonexistent/no_graphics_test/icd.json"
+EXIT_NO_WINDOW :: 1
+EXIT_OPENED :: 3
+
+////////////////////////////////
+// The child: what a program's main does, with crash reports on.
+
+@(init)
+child :: proc "contextless" () {
+	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	if _, is_child := os.lookup_env(context.temp_allocator, CHILD_ENV); !is_child { return }
+	dir, _ := os.lookup_env(context.temp_allocator, DIR_ENV)
+	crash.install({program = "no_graphics_test", report_dir = dir})
+	crash.begin_session()
+	sh: host.Shared
+	h: host.Host
+	opened := host.host_open(&h, &sh, {title = "no graphics", size = {320, 200}}, proc(h: ^host.Host, size: host.Vec2) {})
+	if opened {
+		// what draws, and a frame of its own read back
+		a := render.adapter_info(&sh.r)
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "api: %s, software: %v\n", fmt.value(a.api), fmt.value(a.software)))
+		h.background = {1, 0, 0, 1}
+		host.host_show(&h)
+		_ = render.capture_request(&sh.r)
+		status := render.Capture_Status.Pending
+		pixels: []u8
+		// (a bounded wait for the copy: frames, then polls, never a fixed delay)
+		for i := 0; i < 200 && status == .Pending; i += 1 {
+			h.settle = max(h.settle, 1)
+			host.host_frame(&h)
+			_ = platform.poll_events(h.win, true, 10)
+			pixels, _, status = render.capture_poll(&sh.r)
+		}
+		red := len(pixels) >= 4 && pixels[0] > 200 && pixels[1] < 50 && pixels[2] < 50
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "capture: %v, %s %v\n", fmt.value((proc "contextless" (_v: render.Capture_Status) -> string { #partial switch _v { case .None: return "None"; case .Pending: return "Pending"; case .Ready: return "Ready"; case .Failed: return "Failed"; }; return "" })(status)), fmt.value(red ? "red" : "not red"), fmt.value(len(pixels) >= 4 ? pixels[:4] : nil)))
+		host.host_close(&h)
+		crash.end_session()
+		os.exit_process(EXIT_OPENED)
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "open_error: %s\n", fmt.value(host.open_error(&h))))
+	crash.end_session()
+	os.exit_process(EXIT_NO_WINDOW)
+}
+
+////////////////////////////////
+// The test
+
+// No Vulkan driver: the sentence names Vulkan, the driver to install.
+@(test)
+no_driver_ends_with_a_sentence_not_a_crash :: proc(t: ^testing.T) {
+	env := [3]string{"VK_DRIVER_FILES=" + NO_DRIVER, "VK_ICD_FILENAMES=" + NO_DRIVER, "VK_ADD_DRIVER_FILES="}
+	state, out, ok := run_child(t, "none", env[:])
+	if !ok { return }
+	// exited, with the program's code: not killed by a signal
+	testing.expectf(t, state.exited && state.exit_code == EXIT_NO_WINDOW, "the child exits with %d: %v\n%s", fmt.value(EXIT_NO_WINDOW), fmt.value(fmt.printf_alloc(context.allocator, "{pid=%d, exit_code=%d, exited=%v}", fmt.value(state.pid), fmt.value(state.exit_code), fmt.value(state.exited))), fmt.value(out))
+	testing.expectf(t, !strings.contains(out, "panicked"), "no panic:\n%s", fmt.value(out))
+	// the sentence, on standard error (as "<program>: ...") and from open_error, with the driver's words and what to do
+	start := "no graphics device this program can draw with (Vulkan): "
+	hint := "Install your system's Vulkan driver"
+	opened_error := ""
+	for line in strings.split_lines_alloc(context.temp_allocator, out) {
+		if strings.has_prefix(line, "open_error: ") { opened_error = line[len("open_error: "):] }
+	}
+	testing.expectf(t, strings.has_prefix(opened_error, start) && strings.contains(opened_error, hint), "open_error says why:\n%s", fmt.value(out))
+	testing.expectf(t, opened_error != "" && strings.count(out, opened_error) == 2, "standard error says it once too:\n%s", fmt.value(out))
+}
+
+// The other side of the order the fix changed (the adapter before the surface): with its driver, the same program opens
+// its window.
+@(test)
+a_driver_opens_the_window :: proc(t: ^testing.T) {
+	state, out, ok := run_child(t, "with", nil)
+	if !ok { return }
+	testing.expectf(t, state.exited && state.exit_code == EXIT_OPENED, "the child opens its window (exit %d): %v\n%s", fmt.value(EXIT_OPENED), fmt.value(fmt.printf_alloc(context.allocator, "{pid=%d, exit_code=%d, exited=%v}", fmt.value(state.pid), fmt.value(state.exit_code), fmt.value(state.exited))), fmt.value(out))
+	testing.expectf(t, strings.contains(out, "api: Vulkan"), "Vulkan draws:\n%s", fmt.value(out))
+	testing.expectf(t, strings.contains(out, "capture: Ready, red"), "its red frame is presented and read back:\n%s", fmt.value(out))
+}
+
+// No driver for a graphics card, lavapipe there (Mesa's software Vulkan, in the package a person is told to install): the window
+// opens on it, says it is a software device, and draws a frame that a capture reads back. Where the dev shell names no lavapipe
+// (TOOLKIT_TEST_LAVAPIPE), the log says the test drew nothing.
+@(test)
+lavapipe_is_the_software_path :: proc(t: ^testing.T) {
+	lvp := os.get_env(context.temp_allocator, "TOOLKIT_TEST_LAVAPIPE")
+	if lvp == "" { log.warning("SKIPPED: no lavapipe named (TOOLKIT_TEST_LAVAPIPE): the software device was not tried"); return }
+	env := [3]string{fmt.printf_alloc(context.temp_allocator, "VK_DRIVER_FILES=%s", fmt.value(lvp)), fmt.printf_alloc(context.temp_allocator, "VK_ICD_FILENAMES=%s", fmt.value(lvp)), "VK_ADD_DRIVER_FILES="}
+	state, out, ok := run_child(t, "software", env[:])
+	if !ok { return }
+	testing.expectf(t, state.exited && state.exit_code == EXIT_OPENED, "the child opens its window (exit %d): %v\n%s", fmt.value(EXIT_OPENED), fmt.value(fmt.printf_alloc(context.allocator, "{pid=%d, exit_code=%d, exited=%v}", fmt.value(state.pid), fmt.value(state.exit_code), fmt.value(state.exited))), fmt.value(out))
+	testing.expectf(t, strings.contains(out, "api: Vulkan, software: true"), "lavapipe draws, a software device:\n%s", fmt.value(out))
+	testing.expectf(t, strings.contains(out, "capture: Ready, red"), "its red frame is presented and read back:\n%s", fmt.value(out))
+}
+
+// The child in a sway session of its own, with `env` over the session's. Also checks the end was clean for gt:crash: the
+// session file became clean-end.txt, and no report (crash, unclean) was written. ok: the child ran.
+@(private = "file")
+run_child :: proc(t: ^testing.T, what: string, env: []string) -> (state: os.Process_State, out: string, ok: bool) {
+	// (short: sway's sockets are in it, and a socket's path holds 107 bytes)
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	dir := fmt.printf_alloc(context.temp_allocator, "%s/gt-gfx-%s-%d", fmt.value(tmp), fmt.value(what), fmt.value(os.get_pid()))
+	defer os.remove_tree(dir)
+	reports := fmt.printf_alloc(context.temp_allocator, "%s/reports", fmt.value(dir))
+	testing.expect(t, os.make_directory_all_err(reports) == .None)
+	s: toolbox.Sway
+	defer toolbox.sway_stop(&s)
+	// (expect and return, not fail_now: fail_now skips the deferred stop)
+	if why := toolbox.sway_start(&s, fmt.printf_alloc(context.temp_allocator, "%s/s", fmt.value(dir))); why != "" { testing.expect(t, false, why); return }
+	log := fmt.printf_alloc(context.temp_allocator, "%s/child.log", fmt.value(dir))
+	all := collections.array_alloc_make(context.temp_allocator, string, 0)
+	collections.array_alloc_append_slice(&all, []string{fmt.printf_alloc(context.temp_allocator, "%s=1", fmt.value(CHILD_ENV)), fmt.printf_alloc(context.temp_allocator, "%s=%s", fmt.value(DIR_ENV), fmt.value(reports))})
+	collections.array_alloc_append_slice(&all, env)
+	p, why := toolbox.sway_program(&s, {os.args[0]}, collections.array_alloc_slice(&all), log)
+	if why != "" { testing.expect(t, false, why); return }
+	ended: bool
+	state, ended = toolbox.sway_wait(&s, p, CHILD_LIMIT)
+	testing.expect(t, ended, "the child ends")
+	data, _ := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, log)
+	out = string(data)
+	entries, _ := os.read_directory_entries_err(context.temp_allocator, reports)
+	clean := false
+	for e in entries {
+		if e.name == "clean-end.txt" { clean = true; continue }
+		testing.expectf(t, false, "no report: %s\n%s", fmt.value(e.name), fmt.value(out))
+	}
+	testing.expectf(t, clean, "the session ended cleanly\n%s", fmt.value(out))
+	return state, out, true
+}

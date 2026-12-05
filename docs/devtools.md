@@ -152,9 +152,9 @@ odin run tools/tk -- cdp record steps.txt      # until Enter; then: tk cdp play 
 odin run tools/tk -- cdp cast frames/          # the window's frames as PNGs, until Enter
 ```
 
-`--port <n>` comes first when the port is not 9222. The head of `tools/tk/cdp.odin` lists every command. For a tool of your own,
-the same client is the `cdp` package (`src/cdp`, [cdp.md](cdp.md)); `tools/tk/timeline_test.odin` is an example of one. In the
-program's own process, with no socket: `devtools.start_local` and `devtools.Local_Client` (`tests/examples/whatsnew_test.odin`).
+`--port <n>` comes first when the port is not 9222. The head of `tools/tk/cdp.fm` lists every command. For a tool of your own,
+the same client is the `cdp` package (`src/cdp`, [cdp.md](cdp.md)); `tools/tk/timeline_check.fm` is an example of one. In the
+program's own process, with no socket: `devtools.start_local` and `devtools.Local_Client` (`tests/examples/whatsnew_test.fm`).
 
 ## Timelines
 

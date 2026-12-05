@@ -72,5 +72,5 @@ that is not one of the six types, is a problem of `check`, and `assemble` refuse
 ## Users
 
 - `tools/changelog`: the toolkit's own fragments on the command line (`-new`, `-check`, `-assemble`, `-section`), with its
-  version in `src/ui/version.odin` and the README's badge as `set_version`.
+  version in `src/ui/version.fm` and the README's badge as `set_version`.
 - `release.ship` ([release.md](release.md)): a program's release assembles its fragments.

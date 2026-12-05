@@ -1,4 +1,4 @@
-# Docking (`src/ui/dock_model.odin`, `src/ui/docking.odin`)
+# Docking (`src/ui/dock_model.fm`, `src/ui/docking.fm`)
 
 Panels the user rearranges, as in an IDE: stacks of tabs side by side or one above the other, split, joined, floated over
 the window and docked back by dragging their tabs. The app owns the layout as flat data (a `ui.Dock`), builds its panels'

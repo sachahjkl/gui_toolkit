@@ -7,32 +7,32 @@
 <p align="center"><a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.381.0-1d57ba" alt="version 0.381.0"></a>
 <a href="https://gt.sacha.house/"><img src="https://img.shields.io/badge/site-gt.sacha.house-56b6c2" alt="site"></a></p>
 
-A native GUI toolkit in [Odin](https://odin-lang.org). You describe the interface in code on every frame; it keeps the state between
+A native GUI toolkit in [Formula](https://github.com/sachahjkl/formula). You describe the interface in code on every frame; it keeps the state between
 frames and draws with its own renderer: Direct3D 12 on Windows, Vulkan on Linux.
 The design (box tree, keyed persistence, size-kind layout, signals, tag-based themes) follows the UI layers of the
 [RAD Debugger](https://github.com/EpicGamesExt/raddebugger); this project is the toolkit and the apps built on it, not a port of the debugger.
 
 ![examples/showcase: a node graph of a workflow and the inspector of its selected node](docs/screenshots/showcase_graph.webp)
 
-On Windows it needs nothing beyond Odin's `core:` and `vendor:` packages and the system (Direct3D 12, DirectWrite); the Agility SDK's Direct3D 12 runtime is built into the program. On Linux, a small Rust library for text is linked into the program, and the system's Vulkan driver draws. Programs are one file (icon font and fallback text fonts compiled in): the widget gallery is
+On Windows it needs nothing beyond Formula's standard library, the vendored bindings, and the system (Direct3D 12, DirectWrite); the Agility SDK's Direct3D 12 runtime is built into the program. On Linux, a small Rust library for text is linked into the program, and the system's Vulkan driver draws. Programs are one file (icon font and fallback text fonts compiled in): the widget gallery is
 2.4 MB, the todo example 2 MB. They idle at 0 % CPU, and a frame of the gallery takes under 1 ms of CPU (`fidget --bench=300`).
 
-    odin run tools/tk -- build showcase     # a scene per feature, every theme and finish  ->  build/showcase(.exe)
-    odin run tools/tk -- build fidget       # the widget gallery  ->  build/fidget(.exe)
-    odin run tools/tk -- build todo         # a todo app
-    odin run tools/tk -- build smoke        # renderer / font / draw smoke test (no UI layer)
-    odin run tools/tk -- build transforms   # rotated / skewed / scaled shapes, text and images, rounded clips (draw layer only)
-    odin run tools/tk -- build stream       # a thread posting lines to the interface (ui.post)
-    odin run tools/tk -- build panes        # side panes (views) and accordions
-    odin run tools/tk -- build docking      # panels around the content: docked, tabbed, floated and docked back by a drag
-    odin run tools/tk -- build todo -debug
+    ./build.sh showcase     # a scene per feature, every theme and finish  ->  build/showcase(.exe)
+    ./build.sh fidget       # the widget gallery  ->  build/fidget(.exe)
+    ./build.sh todo         # a todo app
+    ./build.sh smoke        # renderer / font / draw smoke test (no UI layer)
+    ./build.sh transforms   # rotated / skewed / scaled shapes, text and images, rounded clips (draw layer only)
+    ./build.sh stream       # a thread posting lines to the interface (ui.post)
+    ./build.sh panes        # side panes (views) and accordions
+    ./build.sh docking      # panels around the content: docked, tabbed, floated and docked back by a drag
+    ./build.sh todo -debug
 
-`build.bat` and `./build.sh` are shortcuts for `tk build`. Every other step is a command of `tools/tk` too: `ci`, `desktop_tests`,
-`release`, `cdp`, `screenshots`, `site_build`, `doc_check`... (the head of `tools/tk/main.odin`). On Linux, `nix develop` gives what they need (`flake.nix`).
+`build.bat` and `./build.sh` build `tools/tk` (`formula build --emit-obj --collection gt=src --collection vendor=vendor tools/tk`) and run `tk build`. Every other step is a command of `./build/tk`: `ci`, `desktop_tests`,
+`release`, `cdp`, `screenshots`, `site_build`, `doc_check`... (the head of `tools/tk/main.fm`). On Linux, `nix develop` provides the pinned Formula compiler and build tools (`flake.nix`).
 
-Needs the Odin compiler (`dev-2026-11a`, pinned) and, on Windows 10+, MSVC (Visual Studio or its Build Tools). **Linux**
+Needs the Formula compiler (pinned in `flake.nix`) and, on Windows 10+, MSVC (Visual Studio or its Build Tools) and `lld-link`. **Linux**
 (X11 and Wayland, Vulkan, text by the native backend: Fontations, HarfRust, ICU4X, fonts from
-fontconfig): `tk ci` checks every package and tool, builds the
+fontconfig): `./build/tk ci` checks every module and tool, builds the
 examples and runs the windowless tests; [Tower](https://github.com/sachahjkl/tower) ships a Linux build.
 **New project? Start with [docs/getting-started.md](docs/getting-started.md)**: the toolkit as a submodule, a window in a
 few lines (`examples/hello`), the backends and options, the tests, the versions, and the pitfalls.
@@ -61,11 +61,11 @@ few lines (`examples/hello`), the backends and options, the tests, the versions,
 ![examples/transforms: rotated, skewed and scaled shapes, text and images, rounded clips](docs/screenshots/transforms.png)
 <p align="center"><b>examples/transforms</b>: the draw layer's affine transforms, rounded clips and images</p>
 
-Screenshots are regenerated with `odin run tools/tk -- screenshots -build` (default settings, over the DevTools protocol: the mouse and the windows in front are left alone; the showcase's as WebP, which needs `cwebp`: `nix develop` has it). The rest of `examples/fidget`'s pictures are in [docs/screenshots](docs/screenshots).
+Screenshots are regenerated with `./build/tk screenshots -build` (default settings, over the DevTools protocol: the mouse and the windows in front are left alone; the showcase's as WebP, which needs `cwebp`: `nix develop` has it). The rest of `examples/fidget`'s pictures are in [docs/screenshots](docs/screenshots).
 
 ## What it looks like
 
-```odin
+```formula
 if ui.style({width = ui.fill(), radius = em * 0.45}) {
 	if ui.row(.Center) {
 		res := ui.line_edit("###new_task", &app.input, {placeholder = "What needs doing?"})
@@ -73,23 +73,23 @@ if ui.style({width = ui.fill(), radius = em * 0.45}) {
 	}
 	if ui.scroll_y("###list") {
 		for &t in app.tasks {
-			ui.checkbox(fmt.tprintf("###chk_%d", t.id), t.title, &t.done)
+			ui.checkbox(fmt.printf_alloc(context.temp_allocator, "###chk_%d", fmt.value(t.id)), t.title, &t.done)
 		}
 	}
 }
 ```
 
-Scopes use Odin's `@(deferred_none)`, so `if ui.row() { ... }`, `if ui.style({...}) { ... }`, `if ui.tags("card") { ... }`
+Scopes use Formula's `@(deferred_none)`, so `if ui.row() { ... }`, `if ui.style({...}) { ... }`, `if ui.tags("card") { ... }`
 open and close themselves. Overrides for a single box go through `ui.next({...})`.
 
 ## Versioning
 
-The toolkit follows semantic versioning (`ui.VERSION`; while `0.x`, a minor bump may change the API).
+The toolkit follows semantic versioning (`ui.VERSION`; while `0.x`, a minor bump can change the API).
 Changes are listed in [CHANGELOG.md](CHANGELOG.md); releases are git tags `vX.Y.Z`. A change adds a fragment to
 [changelog.d/](changelog.d/README.md) and leaves the version alone: `tk release` (tools/tk) assembles the fragments and writes
 the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
-## Layers (same layering as raddebugger, one Odin package each)
+## Layers (same layering as raddebugger, one Formula module each)
 
 | Package | Role |
 |---|---|
@@ -99,26 +99,26 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `draw` | Rect / glyph run / image primitives; clips (scissor, rounded, ellipse, polygon; transformed), alpha and 2D affine transform stacks, layers with filters (blur, color matrices, drop shadow), blend modes and backdrops, gradients, box shadows, retained pictures (text included: shaped runs, color glyphs) over the renderer. See [docs/draw.md](docs/draw.md). |
 | `ui` | The toolkit: boxes, keys, layout, signals, theme, animation, widgets, popups, zoom. |
 | `host` | A window as an object, above `ui` and `render`: its interface, its surface, its pacing and the order of a frame, with hooks for what an application's frame does of its own (several builds, a frame held back); several windows on one device (`host_open`, `host_frame`, `hosts_wait`). [docs/getting-started.md](docs/getting-started.md). |
-| `paint` | A vector rasterizer on the CPU for pictures made ahead of time (logos, icons): an RGBA canvas, paths of lines, Béziers, arcs, rounded rectangles and ellipses, filled (non-zero, even-odd) and stroked (width, joins, caps) with antialiasing, solid colours and linear / radial gradients, a clip, one canvas drawn into another at another size (cubic, nearest), PNG and .ico files. Pure Odin, deterministic, any target. `tk make_logo` draws the toolkit's logo with it. See [docs/paint.md](docs/paint.md). |
-| `png` | The PNG codec of every package: straight RGBA8 to a PNG file at two levels (`.Small` for a file to keep, `.Fast` for a picture taken while a program runs) and any PNG back to straight RGBA8; its tEXt chunks read and written without the pixels; pure Odin, any platform. See [docs/png.md](docs/png.md). |
-| `qr` | QR Codes (ISO/IEC 18004, model 2): a text or bytes at the smallest version that holds it, numeric, alphanumeric or byte mode, levels L, M, Q and H, the mask of lowest penalty; `ui.qr_code` draws one in whole device pixels, dark on white. Pure Odin, any target. See [docs/qr.md](docs/qr.md). |
-| `flate` | DEFLATE / zlib / gzip as streams (any chunk size in, the output it allows out), dynamic Huffman codes; pure Odin, any platform. See [docs/flate.md](docs/flate.md). |
-| `fsx` | File helpers with the guarantees a persistent store relies on, on every system (`fsx_<os>.odin`): atomic write (`.tmp` renamed over the file), positional reads, directory listing and creation, a folder its user's alone (`private_dir`), recursive delete that avoids the Windows shell, `path_kind` (links never followed), `temp_dir`. Platform-neutral interface (no Windows or POSIX type crosses it). See [docs/fsx.md](docs/fsx.md). |
-| `i18n` | The text an application shows, in one place (`i18n.tr`): a procedure group with a plain, a translator-context and a count-dependent form; the English literal is the key, a call is free (same bytes, no lookup), and a language can later swap in one flat table. Pure Odin, any target. See [docs/i18n.md](docs/i18n.md). |
+| `paint` | A vector rasterizer on the CPU for pictures made ahead of time (logos, icons): an RGBA canvas, paths of lines, Béziers, arcs, rounded rectangles and ellipses, filled (non-zero, even-odd) and stroked (width, joins, caps) with antialiasing, solid colours and linear / radial gradients, a clip, one canvas drawn into another at another size (cubic, nearest), PNG and .ico files. Pure Formula, deterministic, any target. `tk make_logo` draws the toolkit's logo with it. See [docs/paint.md](docs/paint.md). |
+| `png` | The PNG codec of every package: straight RGBA8 to a PNG file at two levels (`.Small` for a file to keep, `.Fast` for a picture taken while a program runs) and any PNG back to straight RGBA8; its tEXt chunks read and written without the pixels; pure Formula, any platform. See [docs/png.md](docs/png.md). |
+| `qr` | QR Codes (ISO/IEC 18004, model 2): a text or bytes at the smallest version that holds it, numeric, alphanumeric or byte mode, levels L, M, Q and H, the mask of lowest penalty; `ui.qr_code` draws one in whole device pixels, dark on white. Pure Formula, any target. See [docs/qr.md](docs/qr.md). |
+| `flate` | DEFLATE / zlib / gzip as streams (any chunk size in, the output it allows out), dynamic Huffman codes; pure Formula, any platform. See [docs/flate.md](docs/flate.md). |
+| `fsx` | File helpers with the guarantees a persistent store relies on, on every system (`fsx_<os>.fm`): atomic write (`.tmp` renamed over the file), positional reads, directory listing and creation, a folder its user's alone (`private_dir`), recursive delete that avoids the Windows shell, `path_kind` (links never followed), `temp_dir`. Platform-neutral interface (no Windows or POSIX type crosses it). See [docs/fsx.md](docs/fsx.md). |
+| `i18n` | The text an application shows, in one place (`i18n.tr`): a procedure group with a plain, a translator-context and a count-dependent form; the English literal is the key, a call is free (same bytes, no lookup), and a language can later swap in one flat table. Pure Formula, any target. See [docs/i18n.md](docs/i18n.md). |
 | `devtools` | The Chrome DevTools Protocol on 127.0.0.1 (`TOOLKIT_DEVTOOLS=<port>`): a program driven by scripts and inspected in Chrome's DevTools. See [docs/devtools.md](docs/devtools.md). |
 | `dbus` | The D-Bus calls the Linux side needs. |
-| `js` | A JavaScript engine (Wren's, in Odin): ECMAScript scripts and modules compiled by its own front-end and run by its interpreter, with regular expressions, BigInt, typed arrays, Atomics and Date; the program gives the allocator and every procedure a script reaches. Pure Odin, any target. See [docs/js.md](docs/js.md). |
-| `config` | A typed preference registry — an about:config for any application (`config.Prefs`): named, typed, documented, bounded preferences with four layers (default < user < command line < policy, policy locks), prefix observers, atomic save of user changes only, snapshots, and titles / summary / search for a settings UI. Pure Odin, any target. See [docs/config.md](docs/config.md). |
-| `store` | A program's small files of keys and values (`key<separator>value` lines): read once at the start, kept in memory, written later by a worker of their own once the changes rest, atomically; a `Writer` does the same for a file the program formats. Pure Odin, any target. See [docs/store.md](docs/store.md). |
+| `js` | A JavaScript engine (Wren's, in Formula): ECMAScript scripts and modules compiled by its own front-end and run by its interpreter, with regular expressions, BigInt, typed arrays, Atomics and Date; the program gives the allocator and every procedure a script reaches. Pure Formula, any target. See [docs/js.md](docs/js.md). |
+| `config` | A typed preference registry — an about:config for any application (`config.Prefs`): named, typed, documented, bounded preferences with four layers (default < user < command line < policy, policy locks), prefix observers, atomic save of user changes only, snapshots, and titles / summary / search for a settings UI. Pure Formula, any target. See [docs/config.md](docs/config.md). |
+| `store` | A program's small files of keys and values (`key<separator>value` lines): read once at the start, kept in memory, written later by a worker of their own once the changes rest, atomically; a `Writer` does the same for a file the program formats. Pure Formula, any target. See [docs/store.md](docs/store.md). |
 | `notices` | A program's log of what its user missed (a run ended, a question waits): one open entry per key counted as it comes again, New, Seen and Acknowledged, a history of what was acknowledged in a cap, kept across restarts in a `store` file; its groups made again only after a change. `ui.badge` shows a count on a button's corner. See [docs/notices.md](docs/notices.md). |
 | `prefs_page` | A program's settings page, built from its `config` registry with no code per preference: the pages with their icons, the search, a line per preference with its title, its description and its control (a switch, a choice, a slider, a field with its unit), reset, the themes as cards. See [docs/prefs_page.md](docs/prefs_page.md). |
 | `flowgraph` | Graphs a person edits and runs (a workflow, a pipeline): a catalog of node kinds as data, edits that keep the graph valid (no cycle, kinds that agree, counts), a run as one state machine per node with action ports, values counted and shared, the graph set as JSON. `ui.node_graph` draws it, `ui.node_inspector` edits a node. See [docs/flowgraph.md](docs/flowgraph.md). |
 | `diff` | A unified diff read once into its lines (hunks, numbers, what changed in a line), two texts compared, and its rows: stacked or split, the code in its colours, only the rows in view built. See [docs/diff.md](docs/diff.md). |
 | `remote` | How the reading of a value from a server stands (idle, loading, ready, refused, failed), with a ticket that drops the answer of a reading given up. See [docs/remote.md](docs/remote.md). |
-| `winrt` | Windows Runtime APIs from Odin with no projection: HSTRINGs, factories, the IDs of generic instances, `await` for an asynchronous operation, event handlers, vectors. See [docs/winrt.md](docs/winrt.md). |
+| `winrt` | Windows Runtime APIs from Formula with no projection: HSTRINGs, factories, the IDs of generic instances, `await` for an asynchronous operation, event handlers, vectors. See [docs/winrt.md](docs/winrt.md). |
 | `shell_thumbnail` | A program's own thumbnail provider for Windows Explorer: the COM plumbing of its small DLL (the class factory, the document read from the shell's stream, the bitmap), around the program's render of a document's first page. See [docs/shell-thumbnail.md](docs/shell-thumbnail.md). |
 | `setup` | A program installs itself for the user from its own dialog: the state of the install, Install, Repair, Upgrade, Uninstall, open the installed copy, the offer at a start. See [docs/setup.md](docs/setup.md). |
-| `arena` | Lifetime and ownership primitives: a `Scope` tree (a growing virtual-memory arena plus reverse-order cleanups, closing a scope closes its children) and a generational `Pool` (fixed-address slots addressed by a `Handle` that can never dangle). Pure Odin, any target. See [docs/arena.md](docs/arena.md). |
+| `arena` | Lifetime and ownership primitives: a `Scope` tree (a growing virtual-memory arena plus reverse-order cleanups, closing a scope closes its children) and a generational `Pool` (fixed-address slots addressed by a `Handle` that can never dangle). Pure Formula, any target. See [docs/arena.md](docs/arena.md). |
 | `update` | Signed updates of a program: the manifest a release publishes per platform and channel (Ed25519, the product's key and signing context), what a program checks before it installs anything (signature, product, channel, platform, a strictly newer version, the file's size and SHA-256), and the new program put in place of the running one (Windows: the running one renamed aside; Linux: renamed over). The program downloads with its own client. See [docs/update.md](docs/update.md). |
 | `licence` | A program's paid licence, checked offline: the signed key's format (Ed25519, the product's tag and signing context, its editions, optional years of updates), its check, and its store in the user's folder, read and written off the interface's thread. The tool's commands, the shop's Worker (`licence-worker/`, one deploy per product) and the site's pages complete it. See [docs/licence.md](docs/licence.md). |
 | `signing` | Ed25519 keys as text (base64url, 32 bytes): a key read and written, the public key of a private key's seed. The keys of `licence` and `update`. See [docs/signing.md](docs/signing.md). |
@@ -127,8 +127,8 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
 | `pty` | A child process on a pseudo-terminal: it prints colours, edits its line and knows its size, reads and writes on workers, a resize, and a stop that ends its whole tree. Linux and Windows. See [docs/pty.md](docs/pty.md). |
 | `terminal` | A local terminal in one call per build: a shell or a command on a pseudo-terminal (`pty`), Ghostty's emulation (`vt`) and the grid (`term`) joined, nothing that waits on the interface's thread, the size told to the child once the grid rests, its end with its code. See [docs/terminal.md](docs/terminal.md). |
 | `rpc` | A JSON-RPC 2.0 peer over a child's standard input and output (ACP's lines, LSP's `Content-Length`): requests both ways with time limits and cancellation, notifications, bounded memory, the child's end with its exit code and the tail of its standard error. See [docs/rpc.md](docs/rpc.md). |
-| `instance` | One running copy of an application per named resource: the first start owns a name, a second start hands an opaque message to it and comes forward instead of opening a second copy. Platform-neutral interface (a name, an identity token, `[]byte` messages, a handler); named mutex + message window on Windows, lock file + Unix socket on POSIX (`instance_<os>.odin`). See [docs/instance.md](docs/instance.md). |
-| `testkit` | Reusable building blocks for an application's own tests: a block of test-server ports (so several worktrees test side by side, `url` rewrites the default ports to the run's block) and a reader of the process's memory, open handles and (on Windows) GDI / USER objects for endurance and leak tests (`process_<os>.odin`). Pure of any product name. See [docs/testkit.md](docs/testkit.md). |
+| `instance` | One running copy of an application per named resource: the first start owns a name, a second start hands an opaque message to it and comes forward instead of opening a second copy. Platform-neutral interface (a name, an identity token, `[]byte` messages, a handler); named mutex + message window on Windows, lock file + Unix socket on POSIX (`instance_<os>.fm`). See [docs/instance.md](docs/instance.md). |
+| `testkit` | Reusable building blocks for an application's own tests: a block of test-server ports (so several worktrees test side by side, `url` rewrites the default ports to the run's block) and a reader of the process's memory, open handles and (on Windows) GDI / USER objects for endurance and leak tests (`process_<os>.fm`). Pure of any product name. See [docs/testkit.md](docs/testkit.md). |
 | `cdp` | A client of the Chrome DevTools Protocol for tools: a toolkit window (the `devtools` server) or a browser, one WebSocket for a run; find, click, keys, text, pictures, waits, screencasts, scripts and timelines (a picture after each action, compared with another run). See [docs/cdp.md](docs/cdp.md). |
 | `site` | A project's website from its own pages: CHANGELOG.md as a changelog page, news and classic pages, what each page says when shared (feed, sitemap, manifest), Markdown as HTML, and the pages checked in a real browser. See [docs/site.md](docs/site.md). |
 | `changelog` | A CHANGELOG made of fragments, one file per change in `changelog.d/`: each checked, what the next version brings, and the version's section assembled from them when it is published (`release.ship` does it). See [docs/changelog.md](docs/changelog.md). |
@@ -194,8 +194,8 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
 - **Idle = 0 % CPU**: the loop blocks on the message queue; timed wakes only for the caret blink and tooltip delay.
 - **Low input latency**: one frame in flight (waitable swap chain, `SetMaximumFrameLatency(1)`), and the loop waits for
   the GPU *before* reading input (`platform.wait_event` -> `render.wait_for_frame` -> `platform.poll_events`).
-  Measured input-to-scan-out at 60 Hz: ~80 ms with DXGI's default queue, ~47 ms with this wait, and 34 ms from a key to the screen in Tower (`-define:RENDER_PROBE=true` prints
-  it; `-define:LOW_LATENCY=false` restores the old behaviour for comparison). Live resize presents once per step (WM_PAINT).
+  Measured input-to-scan-out at 60 Hz: ~80 ms with DXGI's default queue, ~47 ms with this wait, and 34 ms from a key to the screen in Tower (`--define RENDER_PROBE=true` prints
+  it; `--define LOW_LATENCY=false` restores the old behaviour for comparison). Live resize presents once per step (WM_PAINT).
   `render.wait_frame_slot(&r, w)` waits the same way while taking input as it arrives (time-stamped:
   `Event.stamp`).
 - **Frame pacing**: `platform.display_info` gives the exact refresh rate of the window's monitor (followed across
@@ -204,7 +204,7 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
   `measured_refresh_hz` and `vblank_grid` the measured vblank interval and phase; `render.pace_frame` starts a frame of
   an animation just in time for its refresh, its input read as late as it can be. `render.set_latency_probe(r, true)`
   splits the input -> screen time into wait / work / Present / scan-out (`latency_summary`: p50 / p95 / max, in ms and
-  in refreshes); see `src/render/latency.odin`.
+  in refreshes); see `src/render/latency.fm`.
   On a dynamic or variable refresh display the reported rate is the one the screen rests at: `Display_Info.max_hz` is the
   highest mode at the current size, `platform.refresh_is_variable(hz, max_hz)` says whether to aim above `hz`, and
   `platform.display_live_hz(w)` reads the rate the compositor runs at now (primary monitor only). The swap chain's latency object
@@ -220,7 +220,7 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
   history (Ctrl+Z / Ctrl+Y) and expose their edit commands for menus (`line_edit_cut`, `edit_paste`, `line_edit_undo`...); a paste
   asks the clipboard without waiting and inserts its text when it comes ([docs/clipboard.md](docs/clipboard.md)).
 - **Disabled / muted** scopes: `if ui.disabled(cond) { ... }` disables a whole subtree with a neutral look.
-- **Status bars and frame statistics** (`status.odin`): `status_bar` (a bar along the bottom, smaller text),
+- **Status bars and frame statistics** (`src/ui/status.fm`): `status_bar` (a bar along the bottom, smaller text),
   `status_fill` (its flexible, clipped part), `status_item` (compact text, tones, monospace digits, clickable),
   `status_separator`; `Frame_History` (a ring of samples of up to 8 stacked series: `history_push`, `history_at`,
   `history_find_tag` for values that arrive late, `history_stats` with mean / p50 / p95 / p99,
@@ -287,23 +287,23 @@ Not there yet: a macOS backend; off Windows, color glyphs in SVG and sbix; on Li
 
 ## Testing
 
-`odin test tests/affine -collection:gt=src -vet` runs the unit tests of the affine helpers. `odin test tests/keyboard -collection:gt=src -vet -define:ODIN_TEST_THREADS=1`
+Build `tools/run_tests` with `formula build --emit-obj --collection gt=src --collection vendor=vendor tools/run_tests -o build/run_tests.o && cc -no-pie build/run_tests.o -lm -ldl -lpthread -o build/run_tests` (on Windows, pass `--target windows` and link with `lld-link`). `./build/run_tests affine` runs the unit tests of the affine helpers. `./build/run_tests keyboard`
 drives menus, submenus, lists, line edit history and wrapped text with synthetic input, without a window;
 `tests/status` the sample history (ring, resize, statistics, rates) and the frame graph's scale and hit testing;
 `tests/chrome` the integrated title bar's hit test (zones, edges, maximized) and regions, the virtualized list, the wrap
 cache and the scroll curve; `tests/cursors` the cursors' CSS names, system or drawn, the drawn shapes, resampling, and
 custom cursors on a hidden window. `tests/layers`, `tests/effects`,
-`tests/blend_space`, `tests/gradients`, `tests/shadows` and `tests/retained` (text, color emoji and transformed glyphs included) are pixel tests on an offscreen WARP renderer (most in both blend spaces); `tests/text` covers faces, fallback, shaping, bidi, line breaks, carets, color glyphs and the atlas pages (`atlas_stress`); `tests/slug` the Slug text (outlines, bands against the exact winding number, the glyph store and its eviction, pixels against the atlas, order, clips, rotation, pictures, device loss). `odin run tools/textcompare -- -out <dir> -dpr 1.75` writes atlas | Slug | difference images of the same scenes and measures both (CPU, GPU, first paint, memory).
+`tests/blend_space`, `tests/gradients`, `tests/shadows` and `tests/retained` (text, color emoji and transformed glyphs included) are pixel tests on an offscreen WARP renderer (most in both blend spaces); `tests/text` covers faces, fallback, shaping, bidi, line breaks, carets, color glyphs and the atlas pages (`atlas_stress`); `tests/slug` the Slug text (outlines, bands against the exact winding number, the glyph store and its eviction, pixels against the atlas, order, clips, rotation, pictures, device loss). Build `tools/textcompare` and run `./build/textcompare -out <dir> -dpr 1.75` to write atlas | Slug | difference images of the same scenes and measure both (CPU, GPU, first paint, memory).
 
-`tests/examples/whatsnew_test.odin` runs `examples/whatsnew` in the test's process with no window and drives it over the devtools protocol (docs/devtools.md), with a client that needs no socket: each page must show no layout warning, nothing a screen reader cannot name, and look like its reference image (`tests/examples/baseline`, `TOOLKIT_TEST_UPDATE=1` writes them); then a wheel burst in the lazy column, find with its scope gone, the recorder, the screencast, Chrome's DevTools' way through the box tree. `tk timeline_test` tests the timelines of `src/cdp` (docs/cdp.md) against the program over a real socket.
+`tests/examples/whatsnew_test.fm` runs `examples/whatsnew` in the test's process with no window and drives it over the devtools protocol (docs/devtools.md), with a client that needs no socket: each page must show no layout warning, nothing a screen reader cannot name, and look like its reference image (`tests/examples/baseline`, `TOOLKIT_TEST_UPDATE=1` writes them); then a wheel burst in the lazy column, find with its scope gone, the recorder, the screencast, Chrome's DevTools' way through the box tree. `./build/tk timeline_test` tests the timelines of `src/cdp` (docs/cdp.md) against the program over a real socket.
 
 Timing checks (durations, CPU or GPU times, frames in a time window) are opt-in: `base.perf_skip` skips them unless
 `GUI_PERF=1` (or `true`) is set and `CI` is not, and prints `perf: skipped (...)`. Run them by hand, never in CI:
-`GUI_PERF=1 odin test tests/colr -collection:gt=src -vet`, `GUI_PERF=1 odin test tests/window -collection:gt=src -vet`, `GUI_PERF=1 odin test tests/gpufx -collection:gt=src -vet`.
+`GUI_PERF=1 ./build/run_tests colr`, `GUI_PERF=1 ./build/run_tests window`, `GUI_PERF=1 ./build/run_tests gpufx`.
 
 `tests/examples` drives `examples/fidget` and `examples/todo` in the test's process (`src/testkit/session`: no window of the system, no input of the machine):
 clipboard, Tab and arrow focus, Space activation, editor undo / redo, zoom keys, palette, Settings dialog and its dropdown, menus closing on a click
-outside, toggles, segmented, chips, slider, tooltip, context menu, wheel scroll, theme, saved files. Debug aids: `-define:UI_PROBE=true` logs every press with the hit box's rect; `--dump` (fidget) prints oversized boxes.
+outside, toggles, segmented, chips, slider, tooltip, context menu, wheel scroll, theme, saved files. Debug aids: `--define UI_PROBE=true` logs every press with the hit box's rect; `--dump` (fidget) prints oversized boxes.
 
 ## License
 

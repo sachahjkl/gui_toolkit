@@ -1,13 +1,13 @@
 name: Release
 
 # The programs and native library of a release: when `tk release` publishes a GitHub release, the examples meant to be shown
-# (tools/tk/demos.odin) are built for Windows x64 from its tag and attached to it, one zip each (tk demos), with
-# gt-runtime-windows-x64.zip and gt-skills.zip, the agent skills with that tag's references (tools/tk/skills.odin);
+# (tools/tk/demos.fm) are built for Windows x64 from its tag and attached to it, one zip each (tk demos), with
+# gt-runtime-windows-x64.zip and gt-skills.zip, the agent skills with that tag's references (tools/tk/skills.fm);
 # gt-file-picker for Windows and Linux (tk file_picker_package: gt-file-picker-windows-x64.zip,
 # gt-file-picker-linux-x64.tar.gz); and prebuilt gt_native static libraries with their canonical source STAMP and SHA-256
 # (gt-native-windows-x64.zip, gt-native-linux-x64.tar.gz compiled in debian:bookworm for glibc 2.36 compatibility), and
 # libghostty-vt beside them with its VT_STAMP (tk vt_package: gt-vt-windows-x64.zip, gt-vt-linux-x64.tar.gz; Zig and
-# Ghostty pinned in tools/tk/native_vt.odin, Zig's own glibc headers on Linux).
+# Ghostty pinned in tools/tk/native_vt.fm, Zig's own glibc headers on Linux).
 # A manual run with a tag attaches them to a release that is already out (one published before this workflow, or a failed run).
 on:
   release:
@@ -32,15 +32,22 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
 
-      - uses: ./.github/actions/setup-odin
+      - uses: ./.github/actions/setup-formula
 
       # (the demos need no native library nor shader step on Windows: DirectWrite and Direct3D 12, the DXIL is in the sources;
       # tk fetches the Agility SDK the programs embed)
       - name: The demos (tk demos)
         shell: pwsh
         timeout-minutes: 12
-        # (odin build, not odin run: run deletes the executable it made, and the next step runs it again)
-        run: New-Item -ItemType Directory -Force build | Out-Null; odin build tools/tk -vet -out:build/tk.exe; if ($LASTEXITCODE) { exit 1 }; ./build/tk.exe demos -out:build/demos
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          formula build --emit-obj --target windows --collection gt=src --collection vendor=vendor tools/tk -o build/tk.obj
+          if ($LASTEXITCODE) { exit 1 }
+          lld-link build/tk.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/tk.exe
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item -Force -ErrorAction SilentlyContinue build/tk.obj
+          ./build/tk.exe demos -out:build/demos
+          if ($LASTEXITCODE) { exit 1 }
 
       - name: gt-file-picker (tk file_picker_package)
         shell: pwsh
@@ -64,7 +71,7 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
 
-      - uses: ./.github/actions/setup-odin
+      - uses: ./.github/actions/setup-formula
 
       - name: Build and package gt-native-windows-x64.zip (full release profile)
         shell: pwsh
@@ -73,8 +80,11 @@ jobs:
           GT_NATIVE_BUILD_LOCAL: "1"
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          odin build tools/tk -vet -out:build/tk.exe
+          formula build --emit-obj --target windows --collection gt=src --collection vendor=vendor tools/tk -o build/tk.obj
           if ($LASTEXITCODE) { exit 1 }
+          lld-link build/tk.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/tk.exe
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item -Force -ErrorAction SilentlyContinue build/tk.obj
           ./build/tk.exe native_package -out:build/release
           if ($LASTEXITCODE) { exit 1 }
 
@@ -132,7 +142,9 @@ jobs:
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            odin build tools/tk -vet -out:build/tk
+            formula build --emit-obj --collection gt=src --collection vendor=vendor tools/tk -o build/tk.o
+            cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
+            rm -f build/tk.o
             ./build/tk native_package -pack-only -out:build/release
             ./build/tk vt_package -out:build/release
           '
@@ -158,15 +170,17 @@ jobs:
         with:
           server-url: https://cache.froment.software
 
-      # (in the flake's shell, as the CI's Linux job: the pinned Odin, prebuilt native library from cache.froment.software, patchelf)
+      # (in the flake's shell, as the CI's Linux job: the pinned Formula compiler, prebuilt native library from cache.froment.software, patchelf)
       - name: gt-file-picker (tk file_picker_package)
         run: |
           export GT_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            odin build tools/tk -vet -out:build/tk
-            build/tk file_picker_package -out:build/release
+            formula build --emit-obj --collection gt=src --collection vendor=vendor tools/tk -o build/tk.o
+            cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
+            rm -f build/tk.o
+            ./build/tk file_picker_package -out:build/release
           '
 
       - name: Attach it to the release

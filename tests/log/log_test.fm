@@ -1,0 +1,167 @@
+// The log package: lines written off the thread that logs, in their order, rotated past a size; the last lines for a crash report.
+//   odin test tests/log -collection:gt=src -vet
+#module log_test
+
+fmt :: #import "formula:format"
+#import "formula:log"
+#import "formula:os"
+#import "formula:strconv"
+#import "formula:strings"
+#import "formula:testing"
+thread :: #import "formula:threads"
+tk_log :: #import "gt:log"
+#import "gt:testkit"
+#import "formula:collections"
+#import "base:target"
+
+LINE_TEXT_AT :: len("2026-11-13T17:03:00.123Z INFO  ")
+
+file_lines :: proc(path: string) -> []string {
+	data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, path)
+	if err != .None { return nil }
+	return strings.split_lines_alloc(context.temp_allocator, strings.trim_suffix(string(data), "\n"))
+}
+
+// The text of a line, after its time and level.
+text_of :: proc(line: string) -> string { return len(line) > LINE_TEXT_AT ? line[LINE_TEXT_AT:] : "" }
+
+// A program shows and opens the log's path: a folder given with "/" (as a person or a test writes it) still gives the
+// system's separator only.
+@(test)
+the_log_path_has_the_systems_separator :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "log_path")
+	given, _ := strings.replace_all(context.temp_allocator, dir, "\\", "/")
+	logger := tk_log.install({program = "sep", dir = given})
+	path := strings.clone_or_empty(context.temp_allocator, tk_log.path(logger))
+	tk_log.close(logger)
+	#if target.OS == .Windows {
+		testing.expectf(t, !strings.contains_rune(path, '/'), "a \"/\" in %q", fmt.value(path))
+		testing.expect(t, strings.has_suffix(path, `\sep.log`))
+	} else {
+		testing.expect(t, strings.has_suffix(path, "/sep.log"))
+	}
+}
+
+@(test)
+a_log_rotates_past_its_size :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "log_rotate")
+	MAX :: 400
+	logger := tk_log.install({program = "rot", dir = dir, max_bytes = MAX, keep = 2})
+	; {
+		_ctx_0 := context; _ctx_0.logger = logger; context = _ctx_0
+		for i in 0 ..< 60 { log.info(fmt.printf_alloc(context.allocator, "line %03d", fmt.value(i))) }
+	}
+	tk_log.flush(logger)
+	path := strings.clone_or_empty(context.temp_allocator, tk_log.path(logger))
+	tk_log.close(logger)
+
+	older := [3]string{fmt.printf_alloc(context.temp_allocator, "%s.1", fmt.value(path)), fmt.printf_alloc(context.temp_allocator, "%s.2", fmt.value(path)), fmt.printf_alloc(context.temp_allocator, "%s.3", fmt.value(path))}
+	testing.expect(t, os.path_exists(path) && os.path_exists(older[0]) && os.path_exists(older[1]), "the file and two older ones")
+	testing.expect(t, !os.path_exists(older[2]), "no more than kept")
+	all := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for name in ([3]string{older[1], older[0], path}) {
+		lines := file_lines(name)
+		size := 0
+		for l in lines { size += len(l) + 1 }
+		testing.expectf(t, size <= MAX, "%s holds %d bytes", fmt.value(name), fmt.value(size))
+		collections.array_alloc_append_slice(&all, lines)
+	}
+	// the files, oldest first, are the last lines in their order
+	if !testing.expect(t, all.count > 0) { return }
+	last := all.count - 1
+	for l, i in collections.array_alloc_slice(&all) { testing.expect_value(t, text_of(l), fmt.printf_alloc(context.temp_allocator, "line %03d", fmt.value(60 - 1 - last + i))) }
+}
+
+@(private = "file")
+Writers :: struct {
+	logger: Logger,
+	start:  testkit.Barrier,
+}
+
+// Lines logged by several threads at once: each whole, each thread's in its order, none lost; the file and the tail agree.
+@(test)
+lines_keep_their_order_from_several_threads :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "log_order")
+	THREADS :: 8
+	EACH :: 200
+	w := Writers{logger = tk_log.install({program = "order", dir = dir, max_bytes = 1 << 24})}
+	testkit.barrier_init(&w.start, THREADS)
+	threads: [THREADS]^thread.Thread
+	for k in 0 ..< THREADS {
+		threads[k] = thread.create_and_start_with_poly_data2(&w, k, proc(writers: ^Writers, index: int) {
+			_ctx_0 := context; _ctx_0.logger = writers.logger; context = _ctx_0
+			testkit.barrier_wait(&writers.start)
+			for n in 0 ..< EACH { log.info(fmt.printf_alloc(context.allocator, "t%d %d", fmt.value(index), fmt.value(n))) }
+		})
+	}
+	for th in threads { thread.join(th); thread.destroy(th) }
+	tk_log.flush(w.logger)
+	tail: [tk_log.TAIL_BYTES]u8
+	tail_len := tk_log.tail(w.logger.data, tail[:])
+	path := strings.clone_or_empty(context.temp_allocator, tk_log.path(w.logger))
+	tk_log.close(w.logger)
+
+	lines := file_lines(path)
+	testing.expect_value(t, len(lines), THREADS * EACH)
+	next: [THREADS]int
+	for l in lines {
+		parts := strings.fields_alloc(context.temp_allocator, text_of(l))
+		if !testing.expectf(t, len(parts) == 2 && strings.has_prefix(parts[0], "t"), "a whole line: %q", fmt.value(l)) { return }
+		k, ok1 := strconv.parse_int(parts[0][1:])
+		n, ok2 := strconv.parse_int(parts[1])
+		if !testing.expect(t, ok1 && ok2 && k >= 0 && k < THREADS) { return }
+		testing.expectf(t, n == next[k], "thread %d: line %d after %d", fmt.value(k), fmt.value(n), fmt.value(next[k] - 1))
+		next[k] = n + 1
+	}
+	// the ring gives the same last lines as the file, in the same order
+	got := strings.split_lines_alloc(context.temp_allocator, strings.trim_suffix(string(tail[:tail_len]), "\n"))
+	testing.expect_value(t, len(got), tk_log.TAIL_LINES_DEFAULT)
+	for g, i in got { testing.expect_value(t, g, lines[len(lines) - len(got) + i]) }
+}
+
+// What a crash report takes from a small buffer: whole lines only, the newest.
+@(test)
+the_tail_is_whole_lines :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "log_tail")
+	logger := tk_log.install({program = "tail", dir = dir, tail_lines = 3})
+	; {
+		_ctx_0 := context; _ctx_0.logger = logger; context = _ctx_0
+		for i in 0 ..< 10 { log.warning(fmt.printf_alloc(context.allocator, "warning %d", fmt.value(i))) }
+	}
+	full: [1024]u8
+	n := tk_log.tail(logger.data, full[:])
+	lines := strings.split_lines_alloc(context.temp_allocator, strings.trim_suffix(string(full[:n]), "\n"))
+	testing.expect_value(t, len(lines), 3)
+	if len(lines) == 3 { testing.expect_value(t, text_of(lines[2]), "warning 9") }
+	small: [50]u8   // (less than two lines)
+	n = tk_log.tail(logger.data, small[:])
+	text := string(small[:n])
+	testing.expect(t, n == 0 || (strings.has_suffix(text, "\n") && strings.count(text, "\n") == 1 && strings.contains(text, "warning 9")), text)
+	tk_log.close(logger)
+}
+
+// The lowest level: below it nothing is written; a line logged with a line end inside stays one entry.
+@(test)
+a_level_below_the_lowest_is_not_written :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "log_level")
+	logger := tk_log.install({program = "level", dir = dir, level = .Warning})
+	; {
+		_ctx_0 := context; _ctx_0.logger = logger; context = _ctx_0
+		log.debug("not this")
+		log.info("nor this")
+		log.error("this\nand its second line")
+	}
+	tk_log.flush(logger)
+	path := strings.clone_or_empty(context.temp_allocator, tk_log.path(logger))
+	tk_log.close(logger)
+	lines := file_lines(path)
+	if !testing.expect_value(t, len(lines), 2) { return }
+	testing.expect(t, strings.contains(lines[0], " ERROR this"), lines[0])
+	testing.expect_value(t, lines[1], "    and its second line")
+}
+
+@(test)
+the_default_folder_is_the_programs_state :: proc(t: ^testing.T) {
+	dir := tk_log.default_dir("gt_log_test", context.temp_allocator)
+	testing.expect(t, dir == "" || (strings.has_suffix(dir, "/logs") && strings.contains(dir, "gt_log_test")), dir)
+}

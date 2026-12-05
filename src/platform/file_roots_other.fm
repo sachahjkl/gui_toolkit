@@ -1,0 +1,13 @@
+#+build !windows
+#module platform
+
+#import "formula:strings"
+#import "formula:memory"
+
+// One tree, from "/".
+@(private)
+file_roots_read :: proc(allocator: Allocator = context.allocator) -> []string {
+	out := memory.allocator_make_slice(allocator, string, 1)
+	out[0] = strings.clone_or_empty(allocator, "/")
+	return out
+}

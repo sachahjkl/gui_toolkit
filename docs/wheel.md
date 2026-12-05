@@ -52,4 +52,4 @@ other.
 
 `session.finger_scroll(s, at, delta)` scrolls with fingers (`.Finger`); `session.wheel(s, at, notches)` turns a wheel.
 `session.finger_lift(s)` lifts the fingers. `session.advance(s, ui.SWIPE_PAUSE_MS)` makes the pause.
-`tests/scenarios/swipe_test.odin` and `tests/preview` test them.
+`tests/scenarios/swipe_test.fm` and `tests/preview` test them.

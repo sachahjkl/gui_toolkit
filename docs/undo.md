@@ -37,5 +37,5 @@ The text fields keep their steps in `Line_Edit.history` and `Text_Edit.history` 
 
 ## Tests
 
-`src/undo/undo_test.odin`: undo and redo through the steps, a change after an undo, the limit, a step dropped.
-`tests/scenarios/node_inspector_test.odin` undoes a node's parameters, and the text tests the fields' history.
+`src/undo/undo_test.fm`: undo and redo through the steps, a change after an undo, the limit, a step dropped.
+`tests/scenarios/node_inspector_test.fm` undoes a node's parameters, and the text tests the fields' history.

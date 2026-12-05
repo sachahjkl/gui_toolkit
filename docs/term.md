@@ -106,4 +106,4 @@ reads. A grid moved to another window replays its pictures there (they upload in
 `tests/term` drives the widget on a screen of its own, without a window or a font: the row cache, the selection, the
 keys, the paste keys, the press held and let go, the zoom keys left to the interface. In a session (an offscreen window),
 the rows as pictures: one line printed records one row, a draw at rest none. `-define:TERM_TIMING=true` (with `-o:speed`)
-times the box's draw of 40 rows of 120 cells, at rest and while lines are printed (`tests/term/bench_test.odin`).
+times the box's draw of 40 rows of 120 cells, at rest and while lines are printed (`tests/term/bench_test.fm`).

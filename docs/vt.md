@@ -77,10 +77,10 @@ when the grid is wrapped again. `term.selection_text(&v)` reads it through Ghost
 
 ## The binding
 
-`src/vt/vt_gen.odin` holds the numbers and the calls of libghostty-vt's C API that `gt:vt` uses. `tk gen_vt` writes it
+`src/vt/vt_gen.fm` holds the numbers and the calls of libghostty-vt's C API that `gt:vt` uses. `tk gen_vt` writes it
 from the headers of the built library (`build/vt/ghostty/include/ghostty/vt`). `tk gen_vt -check` fails when it differs.
 A name that went from the headers, or a type the generator does not know, stops it. The layouts of the structures passed
-by value are in `src/vt/vt.odin`, written by hand: `tests/vt` checks their sizes on the real library. A program may call
+by value are in `src/vt/vt.fm`, written by hand: `tests/vt` checks their sizes on the real library. A program may call
 the binding itself (`vt.ghostty_terminal_get`, ...) for what `Terminal` does not give.
 
 ## The build

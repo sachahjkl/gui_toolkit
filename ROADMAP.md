@@ -263,7 +263,7 @@
   socket by itself (Landlock and a seccomp filter); elsewhere it still has the person's rights. Left: Windows, an
   AppContainer or a restricted token with a low integrity level, given by the program when it starts the process
   (`sandbox_spawn`; its pipes inherited, nothing else); macOS, the profile of `sandbox_init` once the toolkit builds
-  there. Each is done when `tests/plugins/sandbox_test.odin` sees "escaped: none" there. Intent:
+  there. Each is done when `tests/plugins/sandbox_test.fm` sees "escaped: none" there. Intent:
   [src/md/features/plugins.md](src/md/features/plugins.md), "As built: the sandbox".
 - **Binary delta updates.** Releases ship a signed binary patch alongside the full executable so `gt:update` downloads
   only the changed bytes between versions and reconstructs the verified target binary locally, cutting update download
@@ -282,5 +282,5 @@
   trees to be in use. Intent: [src/md/features/file-search.md](src/md/features/file-search.md), "Windows".
 - **A video and audio player inside a program.** A program plays a video or a sound in place, not in the system's
   program. The way open: decode with the system (Media Foundation on Windows, VA-API on Linux) into
-  `src/render/video.odin`'s frames. It waits for a very light player, a library or a design, on Windows and Linux, that
+  `src/render/video.fm`'s frames. It waits for a very light player, a library or a design, on Windows and Linux, that
   adds almost nothing to a program's size.

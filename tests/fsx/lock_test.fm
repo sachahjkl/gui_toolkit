@@ -1,0 +1,27 @@
+#module fsx_test
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:testing"
+#import "gt:fsx"
+#import "base:target"
+
+// One holder at a time, also within one process (two opens of the file); the next one takes it once it is let go.
+@(test)
+a_file_lock_has_one_holder :: proc(t: ^testing.T) {
+	#if target.OS != .Linux && target.OS != .Windows { return }
+	root := fresh_dir("gui_toolkit_fsx_lock")
+	defer fsx.remove_tree(root)
+	path := fmt.printf_alloc(context.temp_allocator, "%s/a.lock", fmt.value(root))
+	a, ra := fsx.file_lock(path, 0)
+	testing.expect_value(t, ra, fsx.Lock_Result.Locked)
+	b, rb := fsx.file_lock(path, 0)
+	testing.expect_value(t, rb, fsx.Lock_Result.Busy)
+	fsx.file_unlock(&a)
+	b, rb = fsx.file_lock(path, 0)
+	testing.expect_value(t, rb, fsx.Lock_Result.Locked)
+	fsx.file_unlock(&b)
+	testing.expect(t, (proc(_p: string) -> bool { return os.path_exists(_p) && !os.is_directory(_p) })(path), "the file stays")
+	_, rc := fsx.file_lock(fmt.printf_alloc(context.temp_allocator, "%s/no/such/folder/a.lock", fmt.value(root)), 0)
+	testing.expect_value(t, rc, fsx.Lock_Result.Failed)
+}

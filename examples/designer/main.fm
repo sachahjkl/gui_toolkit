@@ -1,0 +1,491 @@
+// gui_toolkit example: live `@(...)` note-driven GUI designer (`gt:designer`, src/md/features/designer.md).
+// A plain Formula struct annotated with `@(designer.Editable)` and field notes (`Section`, `Label`, `Range`,
+// `Color`, `Rect_Handle`, `Padding`) compiles its static schema via `#run designer.schema_of(Card_Style)`.
+// Drag handles directly on the live preview card or tweak values in the dense inspector to see the live
+// identity-anchored `.fm` AST diff update instantaneously and patch `DEFAULT_CARD` off the UI thread.
+//
+//   ./build/tk build designer
+//   ./build/designer                                   interactive window
+//   ./build/designer --demo-morphed                    live edits + AST diff preview (no disk write)
+//   ./build/designer --headless --frames=3             headless smoke check
+//   ./build/designer --theme=Glacier --light           pick a theme of ui.THEMES, light mode
+#module designer_example
+
+fmt :: #import "formula:format"
+#import "formula:math"
+#import "formula:memory"
+#import "formula:os"
+#import "formula:strconv"
+#import "formula:strings"
+#import "gt:designer"
+#import "gt:devtools"
+#import "gt:draw"
+host :: #import "gt:host"
+lucide :: #import "gt:lucide"
+#import "gt:platform"
+#import "gt:render"
+#import "gt:ui"
+
+WINDOW_SIZE :: [2]int{1360, 820}
+
+Card_Align :: enum u8 {
+	Left,
+	Center,
+	Right,
+}
+
+@(designer.Editable{source_symbol = "DEFAULT_CARD", label = "Hero Card"})
+Card_Style :: struct {
+	@(designer.Section{title = "Layout"})
+	@(designer.Range{min = 280, max = 560, step = 4, unit = "px"})
+	@(designer.Rect_Handle{box_id = "card", axis = .Width})
+	width: f32,
+
+	@(designer.Range{min = 200, max = 440, step = 4, unit = "px"})
+	@(designer.Rect_Handle{box_id = "card", axis = .Height})
+	height: f32,
+
+	@(designer.Range{min = 10, max = 44, step = 2, unit = "px"})
+	@(designer.Padding{box_id = "card"})
+	padding: f32,
+
+	@(designer.Label{text = "Corner radius"})
+	@(designer.Range{min = 0, max = 36, step = 1, unit = "px"})
+	@(designer.Rect_Handle{box_id = "card", axis = .Radius})
+	radius: f32,
+
+	@(designer.Label{text = "Row spacing"})
+	@(designer.Range{min = 4, max = 28, step = 2, unit = "px"})
+	gap: f32,
+
+	@(designer.Section{title = "Surface"})
+	@(designer.Color)
+	accent: ui.Color,
+
+	@(designer.Label{text = "Badge tint"})
+	@(designer.Color)
+	badge_tone: ui.Color,
+
+	@(designer.Label{text = "Elevated shadow"})
+	elevated: bool,
+
+	@(designer.Section{title = "Content"})
+	title: string,
+
+	subtitle: string,
+
+	@(designer.Label{text = "Action label"})
+	cta_label: string,
+
+	@(designer.Label{text = "Show telemetry"})
+	show_metrics: bool,
+
+	alignment: Card_Align,
+}
+
+DEFAULT_CARD :: Card_Style{
+	width        = 380, // hero card width
+	height       = 272, // hero card height
+	padding      = 24,  // inner inset
+	radius       = 14,  // corner rounding
+	gap          = 12,
+	accent       = {0.28, 0.56, 0.96, 1}, // primary brand accent
+	badge_tone   = {0.22, 0.78, 0.58, 1},
+	elevated     = true,
+	title        = "Compile-Time UI Designer",
+	subtitle     = "Typed @(...) notes drive this inspector, canvas handles, and byte-exact .fm AST patching.",
+	cta_label    = "Inspect Source",
+	show_metrics = true,
+	alignment    = .Left,
+}
+
+CARD_SCHEMA :: #run designer.schema_of(Card_Style)
+
+// Embedded pristine source for deterministic zero-I/O `--demo-morphed` preview mode.
+EMBEDDED_SOURCE :: #load("main.fm", string)
+
+App :: struct {
+	shared:       host.Shared,
+	main:         host.Host,
+	devtools:     ^devtools.Server,
+	card:         Card_Style,
+	sess:         designer.Session,
+	right_width:  f32,
+	diff_height:  f32,
+	demo_morphed: bool,
+	cta_clicks:   int,
+	choice:       ui.Theme_Choice,
+	shown:        ui.Theme_Shown,
+}
+
+Stage_Grid :: struct {
+	bg:   draw.Color,
+	dot:  draw.Color,
+	step: f32,
+}
+
+stage_grid_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	g := (^Stage_Grid)(user)
+	r := b.rect
+	draw.rect(dc, r, g.bg)
+	step := max(g.step, f32(8))
+	dot_r := max(1, step * 0.055)
+	for y := r.min.y + step * 0.5; y < r.max.y; y += step {
+		for x := r.min.x + step * 0.5; x < r.max.x; x += step {
+			draw.rect(dc, {{x - dot_r, y - dot_r}, {x + dot_r, y + dot_r}}, g.dot, dot_r)
+		}
+	}
+}
+
+Card_Shadow :: struct {
+	card_rect: draw.Rect,
+	radius:    f32,
+	accent:    draw.Color,
+	elevated:  bool,
+	scale:     f32,
+}
+
+card_shadow_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	cs := (^Card_Shadow)(user)
+	if !cs.elevated do return
+	r := cs.card_rect
+	if r.max.x <= r.min.x || r.max.y <= r.min.y do return
+	sc := cs.scale
+	sh := draw.Rect{{r.min.x, r.min.y + 10 * sc}, {r.max.x, r.max.y + 10 * sc}}
+	draw.box_shadow(dc, sh, {cs.radius, cs.radius, cs.radius, cs.radius}, 22 * sc, {0, 0, 0, 0.34})
+	glow := draw.Rect{{r.min.x + 8 * sc, r.min.y - 2 * sc}, {r.max.x - 8 * sc, r.min.y + 6 * sc}}
+	draw.box_shadow(dc, glow, {cs.radius, cs.radius, 0, 0}, 16 * sc, cs.accent * {1, 1, 1, 0.25})
+}
+
+build :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^App)(h.user)
+	designer.session_poll(&app.sess)
+
+	sc := max(ui.scale(), f32(1))
+	total_w := size.x / sc
+	total_h := size.y / sc
+
+	ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
+	if ui.row(.Start, {}, "###workspace") {
+		// Left: Live preview stage with direct-manipulation canvas overlay.
+		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+		if ui.column(.Start, {.Clip}, "###stage_col") {
+			// Subtle top stage bar.
+			ui.next({width = ui.fill(), height = ui.px(math.round(36 * sc)), axis = .X, cross = .Center, bg = ui.color("well")})
+			if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom}, "###stage_hdr") {
+				ui.spacer(ui.px(math.round(14 * sc)))
+				ui.icon(lucide.PENCIL_RULER, math.round(15 * sc), icon_font = ui.lucide_icons())
+				ui.spacer(ui.px(math.round(8 * sc)))
+				ui.next({width = ui.text_size(0), height = ui.pct(1)})
+				ui.build_box({.Draw_Text, .No_Text_Trunc}, "Live Canvas###stage_title")
+				ui.spacer(ui.px(math.round(10 * sc)))
+				ui.pill("stage_mode", app.demo_morphed ? "Demo Morphed" : "@(designer.Editable)", "", ui.color("accent"), {mono = true})
+				ui.spacer(ui.fill())
+				ui.next({width = ui.text_size(0), height = ui.pct(1)})
+				if ui.tags("weak") {
+					ui.build_box({.Draw_Text, .No_Text_Trunc}, "Drag edge, corner, or padding handles directly###stage_hint")
+				}
+				ui.spacer(ui.px(math.round(14 * sc)))
+			}
+
+			// Stage canvas area.
+			ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, cross = .Center})
+			stage := ui.build_box({.Clip}, "###stage")
+			if ui.parent(stage) {
+				// Dot grid backdrop (floating so it does not affect card centering).
+				gd := ui.frame_new(Stage_Grid)
+				gd^ = Stage_Grid{
+					bg   = draw.mix(ui.color("background"), ui.color("well"), 0.35),
+					dot  = ui.color("border") * {1, 1, 1, 0.75},
+					step = 24 * sc,
+				}
+				sr := stage.rect
+				ui.next({fixed_x = 0, fixed_y = 0, width = ui.px(max(0, sr.max.x - sr.min.x)), height = ui.px(max(0, sr.max.y - sr.min.y))})
+				_ = ui.custom("###stage_grid", stage_grid_draw, gd, {.Floating_X, .Floating_Y})
+
+				// Soft elevation shadow behind the card (floating, non-clickable).
+				if existing := ui.box_find(&h.state, "card"); existing != nil && existing.rect.max.x > existing.rect.min.x {
+					cs := ui.frame_new(Card_Shadow)
+					cs^ = Card_Shadow{
+						card_rect = existing.rect,
+						radius    = app.card.radius * sc,
+						accent    = app.card.accent,
+						elevated  = app.card.elevated,
+						scale     = sc,
+					}
+					ui.next({fixed_x = 0, fixed_y = 0, width = ui.px(max(0, sr.max.x - sr.min.x)), height = ui.px(max(0, sr.max.y - sr.min.y))})
+					_ = ui.custom("###card_shadow", card_shadow_draw, cs, {.Floating_X, .Floating_Y})
+				}
+
+				ui.spacer(ui.fill())
+				build_hero_card(app, sc)
+				ui.spacer(ui.fill())
+
+				// Direct-manipulation handles, padding guides, and pixel badges over `###card`.
+				designer.canvas_overlay(&app.sess, &h.state)
+			}
+		}
+
+		// Resizable vertical splitter between stage and right inspector/code panel.
+		_ = ui.splitter("###main_split", .X, &app.right_width, 340, 660, {
+			after        = true,
+			default_size = 460,
+			total        = total_w,
+			min_other    = 420,
+			flush        = true,
+		})
+
+		// Right: Dense inspector on top + Live `.fm` Source Morph diff on bottom.
+		ui.next({width = ui.px(math.round(app.right_width * sc)), height = ui.fill(), axis = .Y, bg = ui.color("background")})
+		if ui.column(.Start, {.Draw_Background, .Clip}, "###right_col") {
+			ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+			if ui.column(.Start, {.Clip}, "###inspector_wrap") {
+				designer.inspector(&app.sess)
+			}
+
+			_ = ui.splitter("###diff_split", .Y, &app.diff_height, 140, 480, {
+				after        = true,
+				default_size = 260,
+				total        = total_h,
+				min_other    = 220,
+				flush        = true,
+			})
+
+			ui.next({width = ui.fill(), height = ui.px(math.round(app.diff_height * sc)), axis = .Y})
+			if ui.column(.Start, {.Clip}, "###diff_wrap") {
+				designer.code_preview(&app.sess)
+			}
+		}
+	}
+}
+
+build_hero_card :: proc(app: ^App, sc: f32) {
+	c := &app.card
+	w := math.round(c.width * sc)
+	h := math.round(c.height * sc)
+	pad := math.round(c.padding * sc)
+	rad := math.round(c.radius * sc)
+	gap := math.round(c.gap * sc)
+
+	cross: ui.Cross_Align = .Start
+	talign: ui.Text_Align = .Left
+	switch c.alignment {
+	case .Left:   cross, talign = .Start, .Left
+	case .Center: cross, talign = .Center, .Center
+	case .Right:  cross, talign = .End, .Right
+	}
+
+	surface := draw.mix(ui.color("well"), ui.color("background"), 0.25)
+	border := draw.mix(c.accent, ui.color("border"), 0.55)
+
+	ui.next({
+		width  = ui.px(w),
+		height = ui.px(h),
+		axis   = .Y,
+		cross  = .Start,
+		radius = rad,
+		bg     = surface,
+		border = border,
+	})
+	if ui.column(.Start, {.Draw_Background, .Draw_Border, .Clip, .Fixed_Radius}, "###card") {
+		// Accent header stripe inset cleanly inside the card's corner radius.
+		stripe_inset := max(rad, math.round(10 * sc))
+		ui.spacer(ui.px(math.round(6 * sc)))
+		ui.next({width = ui.fill(), height = ui.px(math.round(4 * sc)), axis = .X})
+		if ui.row(.Center, {}, "###card_stripe_row") {
+			ui.spacer(ui.px(stripe_inset))
+			ui.next({width = ui.fill(), height = ui.pct(1), bg = c.accent, radius = math.round(2 * sc)})
+			ui.build_box({.Draw_Background, .Fixed_Radius}, "###card_stripe")
+			ui.spacer(ui.px(stripe_inset))
+		}
+
+		// Padded inner card body.
+		ui.spacer(ui.px(max(0, pad - math.round(10 * sc))))
+		ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
+		if ui.row(.Start, {}, "###card_pad_row") {
+			ui.spacer(ui.px(pad))
+			ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, cross = cross})
+			if ui.column(cross, {}, "###card_inner") {
+				// Top badge pill (contrast-adjusted so it stays WCAG AA crisp in both dark and light modes).
+				badge_col := ui.readable(c.badge_tone, surface, 4.5)
+				ui.pill("card_badge", "LIVE @(...) SCHEMA", lucide.CODE_2, badge_col, {mono = true})
+				ui.spacer(ui.px(gap))
+
+				// Title.
+				ui.next({
+					width      = ui.fill(),
+					height     = ui.text_size(2),
+					font_size  = math.round(20 * sc),
+					text_align = talign,
+					text_pad   = 0,
+				})
+				ui.build_box({.Draw_Text, .Text_Wrap, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###card_title", fmt.value(ui.text_shown(c.title))))
+				ui.spacer(ui.px(math.round(gap * 0.55)))
+
+				// Subtitle.
+				ui.next({
+					width      = ui.fill(),
+					height     = ui.text_size(2),
+					font_size  = math.round(13 * sc),
+					text_align = talign,
+					text_pad   = 0,
+				})
+				if ui.tags("weak") {
+					ui.build_box({.Draw_Text, .Text_Wrap, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###card_sub", fmt.value(ui.text_shown(c.subtitle))))
+				}
+
+				if c.show_metrics {
+					ui.spacer(ui.px(gap))
+					ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+					if ui.row(.Center, {}, "###card_metrics") {
+						if c.alignment != .Left do ui.spacer(ui.fill())
+						metric_chip("m1", "Schema", "Compile-time", c.accent, sc)
+						ui.spacer(ui.px(math.round(8 * sc)))
+						metric_chip("m2", "Patcher", "AST Spans", c.badge_tone, sc)
+						ui.spacer(ui.px(math.round(8 * sc)))
+						metric_chip("m3", "Main I/O", "0 ms", ui.hue(.Purple), sc)
+						if c.alignment != .Right do ui.spacer(ui.fill())
+					}
+				}
+
+				ui.spacer(ui.fill())
+
+				// Action button row.
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+				if ui.row(.Center, {}, "###card_cta_row") {
+					if c.alignment != .Left do ui.spacer(ui.fill())
+					cta_ink := ui.readable(ui.Color{1, 1, 1, 1}, c.accent, 4.5)
+					cta_r := math.round(min(c.radius * 0.6, 10) * sc)
+					ui.next({
+						width    = ui.text_size(math.round(16 * sc)),
+						height   = ui.px(math.round(34 * sc)),
+						bg       = c.accent,
+						fg       = cta_ink,
+						radius   = cta_r,
+						text_pad = math.round(12 * sc),
+					})
+					btn := ui.build_box({.Clickable, .Focusable, .Draw_Background, .Draw_Text, .Draw_Hot_Effects, .Fixed_Radius, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###card_cta", fmt.value(ui.text_shown(c.cta_label))))
+					if ui.signal(btn).clicked {
+						app.cta_clicks += 1
+					}
+					if c.alignment != .Right do ui.spacer(ui.fill())
+				}
+			}
+			ui.spacer(ui.px(pad))
+		}
+		ui.spacer(ui.px(pad))
+	}
+}
+
+metric_chip :: proc(id, k, v: string, tint: ui.Color, sc: f32) {
+	ui.next({
+		width  = ui.children_sum(),
+		height = ui.children_sum(),
+		axis   = .Y,
+		cross  = .Start,
+		bg     = tint * {1, 1, 1, 0.11},
+		border = tint * {1, 1, 1, 0.35},
+		radius = math.round(6 * sc),
+	})
+	if ui.column(.Start, {.Draw_Background, .Draw_Border, .Fixed_Radius}, fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(id))) {
+		ui.spacer(ui.px(math.round(4 * sc)))
+		ui.next({width = ui.children_sum(), height = ui.children_sum(), axis = .X})
+		if ui.row(.Start, {}, fmt.printf_alloc(context.temp_allocator, "###%s_in", fmt.value(id))) {
+			ui.spacer(ui.px(math.round(8 * sc)))
+			ui.next({width = ui.children_sum(), height = ui.children_sum(), axis = .Y})
+			if ui.column(.Start, {}, fmt.printf_alloc(context.temp_allocator, "###%s_c", fmt.value(id))) {
+				ui.next({width = ui.text_size(0), height = ui.text_size(0), font_size = math.round(10 * sc), text_pad = 0})
+				if ui.tags("weak") {
+					ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###k", fmt.value(k)))
+				}
+				ui.next({width = ui.text_size(0), height = ui.text_size(0), font = ui.mono_font(), font_size = math.round(11.5 * sc), text_pad = 0})
+				ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###v", fmt.value(v)))
+			}
+			ui.spacer(ui.px(math.round(8 * sc)))
+		}
+		ui.spacer(ui.px(math.round(4 * sc)))
+	}
+}
+
+apply_demo_morph :: proc(app: ^App) {
+	// Record initial state in undo stack, then apply visible live edits and compute AST diff in memory.
+	before := designer.snapshot_capture(&app.sess, os.heap_allocator())
+	designer.session_push_undo(&app.sess, before)
+
+	app.card.width = 456
+	app.card.height = 316
+	app.card.padding = 28
+	app.card.radius = 22
+	app.card.accent = {0.92, 0.38, 0.32, 1}
+	app.card.badge_tone = {0.34, 0.64, 0.98, 1}
+	app.card.alignment = .Center
+	designer.session_set_string_field(&app.sess, 8, "Formula Live Designer")
+	designer.session_set_string_field(&app.sess, 10, "Ship Native UI")
+
+	designer.session_set_source_snapshot(&app.sess, EMBEDDED_SOURCE)
+	designer.session_mark_dirty(&app.sess)
+	designer.session_refresh_preview(&app.sess)
+}
+
+main :: proc() {
+	frames := -1
+	headless := false
+	demo_morphed := false
+	app := memory.allocator_new(context.allocator, App)
+	defer memory.allocator_free_ptr(context.allocator, app)
+	app.choice = {name = "Graphite", mode = .Dark, finish = .Flat}
+	app.right_width = 460
+	app.diff_height = 260
+
+	for a in os.args[1:] {
+		switch {
+		case strings.has_prefix(a, "--frames="): frames, _ = strconv.parse_int(a[len("--frames="):])
+		case a == "--headless":     headless = true
+		case a == "--demo-morphed": demo_morphed = true
+		case a == "--light":        app.choice.mode = .Light
+		case strings.has_prefix(a, "--theme="): app.choice.name = a[len("--theme="):]
+		}
+	}
+
+	app.card = DEFAULT_CARD
+	app.demo_morphed = demo_morphed
+
+	if !host.host_open(&app.main, &app.shared, {title = "Live Designer", size = WINDOW_SIZE, headless = headless}, build, app) {
+		os.exit_process(1)
+	}
+	defer host.host_close(&app.main)
+
+	h := &app.main
+	// In `--demo-morphed` mode we seed from `EMBEDDED_SOURCE` in memory and never touch disk.
+	designer.session_init(&app.sess, CARD_SCHEMA, &app.card, ui_state = &h.state, auto_load = !demo_morphed)
+	defer designer.session_destroy(&app.sess)
+	if demo_morphed {
+		apply_demo_morph(app)
+	}
+
+	h.background = ui.theme_lookup(&app.shared.theme, {}, "background")
+	h.params = proc(h: ^host.Host, p: ^ui.Build_Params) {
+		app := (^App)(h.user)
+		if ui.theme_show(&app.shared.theme, ui.THEMES[:], app.choice, &app.shown, render.blend_space(&app.shared.r)) {
+			platform.set_dark_title(h.win, !app.shown.light)
+			h.background = ui.theme_lookup(&app.shared.theme, {}, "background")
+		}
+	}
+	h.before_input = proc(h: ^host.Host) {
+		app := (^App)(h.user)
+		devtools.service(app.devtools, &h.state, &app.shared.r)
+	}
+	app.devtools = devtools.start_from_env(h.win, "Live Designer")
+	defer devtools.stop(app.devtools)
+
+	if frames >= 0 {
+		for _ in 0 ..< frames { host.host_frame(h) }
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "designer: %d frames, %d boxes, dirty=%d\n", fmt.value(frames), fmt.value(h.state.boxes_built), fmt.value(designer.session_dirty_count(&app.sess))))
+		return
+	}
+	if !platform.is_offscreen(h.win) { platform.show_window(h.win) }
+	for !platform.is_closed(h.win) {
+		host.hosts_wait({h})
+		host.host_frame(h)
+	}
+}

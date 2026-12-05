@@ -1,0 +1,72 @@
+#module testkit_test
+
+mem :: #import "formula:memory"
+#import "formula:sync"
+#import "formula:testing"
+thread :: #import "formula:threads"
+testkit :: #import "gt:testkit"
+
+@(test)
+tracking_allocator_counts_allocations_peak_and_bad_frees :: proc(t: ^testing.T) {
+	track: testkit.Tracking_Allocator
+	testkit.tracking_allocator_init(&track, context.allocator)
+	defer testkit.tracking_allocator_destroy(&track)
+	alloc := testkit.tracking_allocator(&track)
+
+	a := mem.allocator_make_slice(alloc, u8, 64)
+	b := mem.allocator_make_slice(alloc, u8, 128)
+	testing.expect_value(t, track.total_allocation_count, i64(2))
+	testing.expect_value(t, track.total_memory_allocated, i64(192))
+	testing.expect_value(t, track.current_memory_allocated, i64(192))
+	testing.expect_value(t, track.peak_memory_allocated, i64(192))
+	testing.expect_value(t, track.allocation_map.count, 2)
+
+	mem.allocator_free_slice(alloc, a)
+	testing.expect_value(t, track.current_memory_allocated, i64(128))
+	testing.expect_value(t, track.peak_memory_allocated, i64(192))
+	testing.expect_value(t, track.allocation_map.count, 1)
+
+	mem.allocator_free_slice(alloc, b)
+	testing.expect_value(t, track.current_memory_allocated, i64(0))
+	testing.expect_value(t, track.allocation_map.count, 0)
+	testing.expect_value(t, track.bad_free_array.count, 0)
+
+	// An untracked pointer is recorded as a bad free without crashing when backing is a no-op free.
+	noop_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int) -> ([]u8, bool) {
+		return nil, true
+	}
+	bad_track: testkit.Tracking_Allocator
+	testkit.tracking_allocator_init(&bad_track, Allocator{procedure = transmute(rawptr)noop_proc})
+	defer testkit.tracking_allocator_destroy(&bad_track)
+	dummy := u8(0)
+	_ = mem.allocator_free_ptr(testkit.tracking_allocator(&bad_track), &dummy)
+	testing.expect_value(t, bad_track.bad_free_array.count, 1)
+}
+
+@(test)
+barrier_releases_all_threads_together :: proc(t: ^testing.T) {
+	State :: struct {
+		bar:     testkit.Barrier,
+		arrived: int,
+		leaders: int,
+	}
+	st: State
+	N :: 4
+	testkit.barrier_init(&st.bar, N)
+	threads: [N]^thread.Thread
+	for &th in threads {
+		th = thread.create_and_start_with_data(rawptr(&st), proc(p: rawptr) {
+			s := (^State)(p)
+			sync.atomic_add(&s.arrived, 1)
+			if testkit.barrier_wait(&s.bar) {
+				sync.atomic_add(&s.leaders, 1)
+			}
+		})
+	}
+	for th in threads {
+		thread.join(th)
+		thread.destroy(th)
+	}
+	testing.expect_value(t, st.arrived, N)
+	testing.expect_value(t, st.leaders, 1)
+}

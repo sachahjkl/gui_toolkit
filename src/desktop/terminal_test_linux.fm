@@ -1,0 +1,20 @@
+#+build linux
+#module tk_desktop
+
+fmt :: #import "formula:format"
+#import "formula:os"
+#import "formula:testing"
+
+// $TERMINAL first; else the first terminal of the list found on the PATH; else none.
+@(test)
+the_terminal_chosen :: proc(t: ^testing.T) {
+	testing.expect_value(t, terminal_program("/nowhere", "my-term"), "my-term")
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	dir := fmt.printf_alloc(context.temp_allocator, "%s/tk_terminal_%d", fmt.value(tmp), fmt.value(os.get_pid()))
+	_ = os.make_directory_all_err(dir)
+	defer os.remove_tree(dir)
+	testing.expect_value(t, terminal_program(dir, ""), "")
+	testing.expect(t, os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/xterm", fmt.value(dir)), []u8{}))
+	testing.expect(t, os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/kitty", fmt.value(dir)), []u8{}))
+	testing.expect_value(t, terminal_program(fmt.printf_alloc(context.temp_allocator, "/nowhere:%s", fmt.value(dir)), ""), "kitty")
+}
