@@ -92,6 +92,7 @@ Formula_Build_Options :: struct {
 	link_vt:          bool,          // link libghostty-vt.a / ghostty-vt-static.lib
 	link_fontconfig:  bool,          // Linux: pass -lfontconfig (with --as-needed)
 	windows_gui:      bool,          // Windows: /SUBSYSTEM:WINDOWS
+	windows_dll:      bool,          // Windows: /DLL
 	windows_system32: bool,          // Windows: /DEPENDENTLOADFLAG:0x800
 	windows_res:      string,        // Windows: optional compiled .res path
 	extra_link_flags: []string,      // additional linker flags (e.g. -s, /STACK:67108864)
@@ -163,7 +164,7 @@ formula_build_plan :: proc(o: Formula_Build_Options, allocator: Allocator = cont
 			linker,
 			obj_path,
 			fmt.printf_alloc(allocator, "/OUT:%s", fmt.value(o.out)),
-			o.windows_gui ? "/SUBSYSTEM:WINDOWS" : "/SUBSYSTEM:CONSOLE",
+			o.windows_dll ? "/DLL" : (o.windows_gui ? "/SUBSYSTEM:WINDOWS" : "/SUBSYSTEM:CONSOLE"),
 		})
 		if o.windows_system32 { collections.array_alloc_append(&link, WINDOWS_LOAD_SYSTEM32) }
 		if o.windows_res != "" { collections.array_alloc_append(&link, strings.clone_or_empty(allocator, o.windows_res)) }
