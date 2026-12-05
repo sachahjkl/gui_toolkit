@@ -3410,3 +3410,179 @@ use_sys :: proc(fd: posix.FD, prev: posix.sigaction_t, sig: posix.Signal, path: 
 	testing.expectf(t, strings.contains(out, "if !derr { return 0 }"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 }
+
+@(test)
+test_wave14_make_count_cstring_const_and_bits :: proc(t: ^testing.T) {
+	src := `package wave14_a
+
+import "core:c"
+import "core:fmt"
+import "core:math/bits"
+
+Fc_Pattern :: struct {}
+FC_SENTINEL :: "gui-toolkit-sentinel"
+
+foreign libfc {
+	FcPatternAddString :: proc(p: ^Fc_Pattern, object: cstring, s: cstring) -> c.int ---
+}
+
+get_n :: proc() -> i32 { return 4 }
+
+work :: proc(p: ^Fc_Pattern, count: u32, cap_u16: u16, n: int, w: u64, hdr: []u8) {
+	guids := make([]u32, count, context.temp_allocator)
+	profs := make([]i32, max(get_n(), 1), context.temp_allocator)
+	buf := make([dynamic]u8, 0, count, context.temp_allocator)
+	m := make(map[string]int, cap_u16, context.temp_allocator)
+	plain := make([]u8, n)
+	lit := make([]u8, 16)
+	inject_at(&buf, 0, ..hdr)
+	_ = fmt.ctprintf("/dev/dri/renderD%d", 128)
+	FcPatternAddString(p, "family", FC_SENTINEL)
+	_ = int(bits.count_ones(w)) + int(bits.log2(count))
+	_, _, _, _, _ = guids, profs, m, plain, lit
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["make_count_int_cast"], 4)
+	testing.expect_value(t, stats.rule_counts["cstring_const_arg_cast"], 1)
+	testing.expect_value(t, stats.rule_counts["bits_to_intrinsics"], 1)
+	testing.expect_value(t, stats.rule_counts["bits_log2_to_intrinsics"], 1)
+	testing.expect_value(t, stats.rule_counts["fmt_ctprintf"], 1)
+	testing.expect_value(t, stats.rule_counts["inject_at_spread_dynamic_array"], 1)
+
+	testing.expectf(t, strings.contains(out, "guids := memory.allocator_make_slice(context.allocator, u32, int(count))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "profs := memory.allocator_make_slice(context.allocator, i32, int(max(get_n(), 1)))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "buf := collections.array_alloc_make(context.allocator, u8, int(count))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "m := collections.map_alloc_make(context.allocator, string, int, int(cap_u16))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "plain := memory.allocator_make_slice(context.allocator, u8, n)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "lit := memory.allocator_make_slice(context.allocator, u8, 16)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `FcPatternAddString(p, "family", cstring(raw_data(FC_SENTINEL)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "intrinsics.count_ones(w)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "intrinsics.count_leading_zeros(_v)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `strings.clone_to_cstring(context.allocator, fmt.printf_alloc(context.allocator, "/dev/dri/renderD%d", fmt.value(128)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_inject_at(_arr, _idx + _k, _item)"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave14_temp_allocator_logger_image_and_os_errors :: proc(t: ^testing.T) {
+	src := `package wave14_b
+
+import "base:runtime"
+import core_image "core:image"
+import "core:image/bmp"
+import core_png "core:image/png"
+import "core:os"
+import "core:path/filepath"
+import "core:simd"
+
+MAX_PX :: core_image.MAX_DIMENSIONS
+
+Session :: struct {
+	ctx:  runtime.Context,
+	temp: runtime.Default_Temp_Allocator,
+}
+
+my_log :: proc(data: rawptr, level: runtime.Logger_Level, text: string, opts: runtime.Logger_Options, loc := #caller_location) {}
+my_alloc :: proc(data: rawptr, mode: runtime.Allocator_Mode, size, align: int, old: rawptr, old_size: int, loc := #caller_location) -> ([]u8, runtime.Allocator_Error) { return nil, nil }
+
+level_str :: proc(level: runtime.Logger_Level) -> string {
+	if level < .Fatal { return "ERROR" }
+	return "FATAL"
+}
+
+setup :: proc(s: ^Session, data: []u8, path: string, f: ^os.File) -> (runtime.Logger, runtime.Allocator, bool) {
+	runtime.default_temp_allocator_init(&s.temp, 0, context.allocator)
+	defer runtime.default_temp_allocator_destroy(&s.temp)
+	s.ctx = context
+	s.ctx.temp_allocator = {runtime.default_temp_allocator_proc, &s.temp}
+	ta := runtime.default_temp_allocator(&s.temp)
+	_ = ta
+	when !runtime.NO_DEFAULT_TEMP_ALLOCATOR {
+		_ = 1
+	}
+
+	heap := runtime.heap_allocator()
+	img, perr := core_png.load_from_bytes(data, {.alpha_add_if_missing}, heap)
+	defer core_image.destroy(img, heap)
+	if perr != nil || img == nil || img.channels != 4 || img.depth != 8 { return {}, {}, false }
+
+	bimg: ^core_image.Image
+	berr: core_image.Error
+	bimg, berr = bmp.load_from_bytes(data, {}, heap)
+	if berr != nil || bimg == nil { return {}, {}, false }
+
+	v := #simd[16]u8(1)
+	_ = simd.shr(v, #simd[16]u8(1))
+	_ = simd.reduce_add_ordered(cast(#simd[16]u16)simd.min(v, v))
+	_ = simd.select(v < v, simd.max(v, v), simd.saturating_add(v, v))
+
+	buf: [64]u8
+	k, rerr := os.read_at(f, buf[:], 0)
+	if rerr != nil || k <= 0 { return {}, {}, false }
+	n, werr := os.write(f, buf[:])
+	if werr != nil || n <= 0 { return {}, {}, false }
+	sz, serr := os.file_size(f)
+	if serr != nil || sz < 0 { return {}, {}, false }
+	if os.sync(f) != nil || os.close(f) != nil || os.chmod(path, {}) != nil { return {}, {}, false }
+	if env, eerr := os.environ(context.temp_allocator); eerr != nil { _ = env }
+	if abs, aerr := filepath.abs(path, context.temp_allocator); aerr == nil { _ = abs }
+
+	lg := runtime.Logger{procedure = my_log, data = s, lowest_level = .Info, options = {}}
+	al := runtime.Allocator{procedure = my_alloc, data = s}
+	return lg, al, true
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["runtime_default_temp_allocator_to_os"], 2)
+	testing.expect_value(t, stats.rule_counts["runtime_default_temp_allocator_init_to_os"], 1)
+	testing.expect_value(t, stats.rule_counts["runtime_default_temp_allocator_destroy_to_os"], 1)
+	testing.expect_value(t, stats.rule_counts["runtime_default_temp_allocator_lit_to_os"], 1)
+	testing.expect_value(t, stats.rule_counts["runtime_no_default_temp_allocator_true"], 1)
+	testing.expect_value(t, stats.rule_counts["runtime_logger_lit_to_prelude"], 1)
+	testing.expect_value(t, stats.rule_counts["allocator_lit_procedure_rawptr"], 1)
+	testing.expect_value(t, stats.rule_counts["log_level_fatal_to_silent"], 1)
+	testing.expect_value(t, stats.rule_counts["image_max_dimensions"], 1)
+	testing.expect_value(t, stats.rule_counts["image_png_load_from_bytes"], 1)
+	testing.expect_value(t, stats.rule_counts["image_bmp_load_from_bytes"], 1)
+	testing.expect_value(t, stats.rule_counts["image_destroy"], 1)
+	testing.expect_value(t, stats.rule_counts["image_error_type"], 1)
+	testing.expect_value(t, stats.rule_counts["image_channels_const"], 1)
+	testing.expect_value(t, stats.rule_counts["image_depth_const"], 1)
+	testing.expect_value(t, stats.rule_counts["simd_op_to_intrinsics"], 6)
+
+	testing.expectf(t, strings.contains(out, "MAX_PX :: (core_image.MAX_IMAGE_BYTES / 4)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "temp: os.Growing_Arena,"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "os.growing_arena_init(&s.temp)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "defer os.growing_arena_destroy(&s.temp)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "s.ctx.allocator = os.growing_arena_allocator(&s.temp)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "ta := os.growing_arena_allocator(&s.temp)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "when !true {"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if level < .Silent { return \"ERROR\" }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if perr != .None || img == nil || 4 != 4 || 8 != 8"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "berr: core_image.Image_Error"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if berr != .None || bimg == nil"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "intrinsics.simd_shr(v,"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "intrinsics.simd_reduce_add_ordered("), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "intrinsics.simd_min(v, v)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "intrinsics.simd_select("), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if rerr != .None || k <= 0"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if werr != .None || n <= 0"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if serr != .None || sz < 0"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if os.sync(f) != .None || os.close(f) != .None || os.chmod(path, {}) != .None"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if env, eerr := os.environ_list(context.allocator); !eerr"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if abs, aerr := os.path_abs(context.allocator, path); aerr"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "lg := Logger{procedure = transmute(rawptr)my_log, data = s}"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "al := Allocator{procedure = transmute(rawptr)my_alloc, data = s}"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}

@@ -11,8 +11,12 @@ BUILTIN_BUILTIN_PKG  :: "base:builtin"
 BUILTIN_OS_PKG       :: "formula:os"
 BUILTIN_BASE64_PKG   :: "formula:encoding/base64"
 BUILTIN_FILEPATH_PKG :: "formula:path"
-BUILTIN_DATETIME_PKG :: "formula:temporal/datetime"
-BUILTIN_RUNTIME_PKG  :: "base:runtime"
+BUILTIN_DATETIME_PKG   :: "formula:temporal/datetime"
+BUILTIN_RUNTIME_PKG    :: "base:runtime"
+BUILTIN_IMAGE_PKG      :: "formula:image"
+BUILTIN_IMAGE_PNG_PKG  :: "formula:image/png"
+BUILTIN_IMAGE_BMP_PKG  :: "formula:image/bmp"
+BUILTIN_IMAGE_JPEG_PKG :: "formula:image/jpeg"
 
 Container_Kind :: enum u8 {
 	Other = 0,
@@ -60,12 +64,14 @@ Struct_Info :: struct {
 
 // AST-free package summary retained across the whole project for cross-package type lookups.
 Exported_Package :: struct {
-	dir:               string,
-	structs:           map[string]Struct_Info,
-	type_aliases:      map[string]Type_Info,
-	globals:           map[string]Type_Info,
-	proc_returns:      map[string][]Type_Info,
-	optional_ok_procs: map[string]bool,
+	dir:                 string,
+	structs:             map[string]Struct_Info,
+	type_aliases:        map[string]Type_Info,
+	globals:             map[string]Type_Info,
+	proc_returns:        map[string][]Type_Info,
+	proc_cstring_params: map[string][]int,
+	string_consts:       map[string]bool,
+	optional_ok_procs:   map[string]bool,
 }
 
 Project_Index :: struct {
@@ -76,15 +82,17 @@ Project_Index :: struct {
 }
 
 Package_Symtab :: struct {
-	project:           ^Project_Index,
-	pkg_dir:           string,
-	structs:           map[string]Struct_Info,
-	type_aliases:      map[string]Type_Info,
-	globals:           map[string]Type_Info,
-	proc_returns:      map[string][]Type_Info,
-	optional_ok_procs: map[string]bool,
-	defined_procs:     map[string]bool,
-	top_names:         map[string]bool,
+	project:             ^Project_Index,
+	pkg_dir:             string,
+	structs:             map[string]Struct_Info,
+	type_aliases:        map[string]Type_Info,
+	globals:             map[string]Type_Info,
+	proc_returns:        map[string][]Type_Info,
+	proc_cstring_params: map[string][]int,
+	string_consts:       map[string]bool,
+	optional_ok_procs:   map[string]bool,
+	defined_procs:       map[string]bool,
+	top_names:           map[string]bool,
 }
 
 Scope_Frame :: struct {
@@ -102,6 +110,8 @@ symtab_init :: proc(pkg: ^Package_Symtab, allocator := context.allocator) {
 	pkg.type_aliases = make(map[string]Type_Info, 32, allocator)
 	pkg.globals = make(map[string]Type_Info, 64, allocator)
 	pkg.proc_returns = make(map[string][]Type_Info, 64, allocator)
+	pkg.proc_cstring_params = make(map[string][]int, 32, allocator)
+	pkg.string_consts = make(map[string]bool, 32, allocator)
 	pkg.optional_ok_procs = make(map[string]bool, 16, allocator)
 	pkg.defined_procs = make(map[string]bool, 64, allocator)
 	pkg.top_names = make(map[string]bool, 128, allocator)
@@ -119,6 +129,11 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 		delete(rets)
 	}
 	delete(pkg.proc_returns)
+	for _, idxs in pkg.proc_cstring_params {
+		delete(idxs)
+	}
+	delete(pkg.proc_cstring_params)
+	delete(pkg.string_consts)
 	delete(pkg.optional_ok_procs)
 	delete(pkg.defined_procs)
 	delete(pkg.top_names)
@@ -273,6 +288,11 @@ project_index_destroy :: proc(idx: ^Project_Index) {
 			delete(rets)
 		}
 		delete(epkg.proc_returns)
+		for _, idxs in epkg.proc_cstring_params {
+			delete(idxs)
+		}
+		delete(epkg.proc_cstring_params)
+		delete(epkg.string_consts)
 		delete(epkg.optional_ok_procs)
 		free(epkg)
 	}
@@ -310,7 +330,9 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 	if len(resolved_dir) > 0 {
 		if resolved_dir == BUILTIN_POSIX_PKG || resolved_dir == BUILTIN_JSON_PKG || resolved_dir == BUILTIN_BUILTIN_PKG ||
 		   resolved_dir == BUILTIN_OS_PKG || resolved_dir == BUILTIN_BASE64_PKG || resolved_dir == BUILTIN_FILEPATH_PKG ||
-		   resolved_dir == BUILTIN_DATETIME_PKG || resolved_dir == BUILTIN_RUNTIME_PKG {
+		   resolved_dir == BUILTIN_DATETIME_PKG || resolved_dir == BUILTIN_RUNTIME_PKG ||
+		   resolved_dir == BUILTIN_IMAGE_PKG || resolved_dir == BUILTIN_IMAGE_PNG_PKG ||
+		   resolved_dir == BUILTIN_IMAGE_BMP_PKG || resolved_dir == BUILTIN_IMAGE_JPEG_PKG {
 			out.pkg_dir = resolved_dir
 		} else {
 			out.pkg_dir = project_index_own(idx, resolved_dir)
@@ -378,6 +400,18 @@ resolve_file_import_dirs :: proc(
 		case "base:runtime":
 			out^[alias] = BUILTIN_RUNTIME_PKG
 			continue
+		case "core:image", "formula:image":
+			out^[alias] = BUILTIN_IMAGE_PKG
+			continue
+		case "core:image/png":
+			out^[alias] = BUILTIN_IMAGE_PNG_PKG
+			continue
+		case "core:image/bmp":
+			out^[alias] = BUILTIN_IMAGE_BMP_PKG
+			continue
+		case "core:image/jpeg":
+			out^[alias] = BUILTIN_IMAGE_JPEG_PKG
+			continue
 		}
 
 		if project == nil do continue
@@ -439,6 +473,8 @@ project_index_add_package :: proc(
 	epkg.type_aliases = make(map[string]Type_Info, len(local_pkg.type_aliases))
 	epkg.globals = make(map[string]Type_Info, len(local_pkg.globals))
 	epkg.proc_returns = make(map[string][]Type_Info, len(local_pkg.proc_returns))
+	epkg.proc_cstring_params = make(map[string][]int, len(local_pkg.proc_cstring_params))
+	epkg.string_consts = make(map[string]bool, len(local_pkg.string_consts))
 	epkg.optional_ok_procs = make(map[string]bool, len(local_pkg.optional_ok_procs))
 
 	for sname, si in local_pkg.structs {
@@ -466,6 +502,14 @@ project_index_add_package :: proc(
 			erets[i] = export_type_info(idx, &local_pkg, clean_abs, rti)
 		}
 		epkg.proc_returns[project_index_own(idx, pname)] = erets
+	}
+	for pname, idxs in local_pkg.proc_cstring_params {
+		eidxs := make([]int, len(idxs))
+		copy(eidxs, idxs)
+		epkg.proc_cstring_params[project_index_own(idx, pname)] = eidxs
+	}
+	for cname in local_pkg.string_consts {
+		epkg.string_consts[project_index_own(idx, cname)] = true
 	}
 	for pname in local_pkg.optional_ok_procs {
 		epkg.optional_ok_procs[project_index_own(idx, pname)] = true
@@ -713,6 +757,10 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				return Type_Info{type_name = "Allocator", raw_type = "Allocator"}
 			case "Logger":
 				return Type_Info{type_name = "Logger", raw_type = "Logger"}
+			case "Context":
+				return Type_Info{type_name = "Context", raw_type = "Context"}
+			case "Logger_Level":
+				return Type_Info{kind = .Enum, type_name = "log.Level", raw_type = raw}
 			case "Builder", "Allocator_Builder":
 				return Type_Info{type_name = "strings.Builder", raw_type = raw}
 			case "Source_Code_Location", "Source_Place":
@@ -727,6 +775,16 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				if is_json_pkg {
 					return Type_Info{kind = .Json_Array, type_name = "json.Array", raw_type = raw}
 				}
+			case "Image":
+				if target_dir == BUILTIN_IMAGE_PKG || target_dir == BUILTIN_IMAGE_PNG_PKG ||
+				   target_dir == BUILTIN_IMAGE_BMP_PKG || target_dir == BUILTIN_IMAGE_JPEG_PKG {
+					return Type_Info{pkg_dir = BUILTIN_IMAGE_PKG, type_name = "Image", raw_type = raw}
+				}
+			case "Image_Error":
+				if target_dir == BUILTIN_IMAGE_PKG || target_dir == BUILTIN_IMAGE_PNG_PKG ||
+				   target_dir == BUILTIN_IMAGE_BMP_PKG || target_dir == BUILTIN_IMAGE_JPEG_PKG {
+					return Type_Info{kind = .Enum, type_name = "image.Image_Error", raw_type = raw}
+				}
 			case "Parse_Error", "Error":
 				if is_json_pkg {
 					return Type_Info{kind = .Json_Parse_Error, type_name = "json.Parse_Error", raw_type = raw}
@@ -736,6 +794,10 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				}
 				if target_dir == BUILTIN_OS_PKG {
 					return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = raw}
+				}
+				if target_dir == BUILTIN_IMAGE_PKG || target_dir == BUILTIN_IMAGE_PNG_PKG ||
+				   target_dir == BUILTIN_IMAGE_BMP_PKG || target_dir == BUILTIN_IMAGE_JPEG_PKG {
+					return Type_Info{kind = .Enum, type_name = "image.Image_Error", raw_type = raw}
 				}
 			case "Encoding_Error":
 				return Type_Info{kind = .Enum, type_name = "Encoding_Error", raw_type = raw}
@@ -864,6 +926,12 @@ symtab_infer_expr :: proc(
 	case ^ast.Basic_Directive:
 		if e.name == "caller_location" || e.name == "location" {
 			return Type_Info{kind = .Source_Place, type_name = "Source_Place", raw_type = "Source_Place"}
+		}
+		return {}
+
+	case ^ast.Implicit:
+		if e.tok.kind == .Context || e.tok.text == "context" {
+			return Type_Info{type_name = "Context", raw_type = "Context"}
 		}
 		return {}
 
@@ -1102,6 +1170,9 @@ symtab_infer_expr :: proc(
 					case "write_entire_file", "remove", "rename", "remove_all",
 					     "make_directory", "make_directory_all", "set_env", "unset_env":
 						return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
+					case "close", "sync", "flush", "chmod", "symlink", "link", "truncate",
+					     "process_kill", "process_close", "chdir", "change_directory":
+						return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 					}
 				}
 				if target_dir == BUILTIN_RUNTIME_PKG && se.field.name == "arena_init" {
@@ -1260,7 +1331,8 @@ symtab_infer_multi_rhs :: proc(
 					}
 					if target_dir == BUILTIN_OS_PKG {
 						switch se.field.name {
-						case "read_link", "temp_directory", "get_working_directory", "get_executable_path":
+						case "read_link", "temp_directory", "temp_dir", "get_working_directory", "get_executable_path",
+						     "user_home_dir", "user_config_dir", "user_cache_dir", "get_absolute_path":
 							out := make([]Type_Info, 2, allocator)
 							out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
@@ -1270,12 +1342,51 @@ symtab_infer_multi_rhs :: proc(
 							out[0] = Type_Info{is_ptr = true, type_name = "os.File", raw_type = "^os.File"}
 							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 							return out
-						case "stat", "lstat":
+						case "stat", "lstat", "fstat":
 							out := make([]Type_Info, 2, allocator)
 							out[0] = Type_Info{type_name = "os.File_Info", raw_type = "os.File_Info"}
 							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 							return out
+						case "read", "read_at", "read_full", "write", "write_at", "write_string", "write_byte":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{type_name = "int", raw_type = "int"}
+							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						case "file_size", "seek":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{type_name = "i64", raw_type = "i64"}
+							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						case "process_start":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{type_name = "os.Process", raw_type = "os.Process"}
+							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						case "process_wait":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{type_name = "os.Process_State", raw_type = "os.Process_State"}
+							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						case "pipe":
+							out := make([]Type_Info, 3, allocator)
+							out[0] = Type_Info{is_ptr = true, type_name = "os.File", raw_type = "^os.File"}
+							out[1] = Type_Info{is_ptr = true, type_name = "os.File", raw_type = "^os.File"}
+							out[2] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+							return out
+						case "environ":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{kind = .Slice, elem_type = "string", raw_type = "[]string"}
+							out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
+							return out
 						}
+					}
+					if (target_dir == BUILTIN_IMAGE_PKG || target_dir == BUILTIN_IMAGE_PNG_PKG ||
+					    target_dir == BUILTIN_IMAGE_BMP_PKG || target_dir == BUILTIN_IMAGE_JPEG_PKG) &&
+					   se.field.name == "load_from_bytes" {
+						out := make([]Type_Info, 2, allocator)
+						out[0] = Type_Info{is_ptr = true, pkg_dir = BUILTIN_IMAGE_PKG, type_name = "Image", raw_type = "^image.Image"}
+						out[1] = Type_Info{kind = .Enum, type_name = "image.Image_Error", raw_type = "image.Image_Error"}
+						return out
 					}
 					if target_dir == BUILTIN_DATETIME_PKG && se.field.name == "components_to_datetime" {
 						out := make([]Type_Info, 2, allocator)
@@ -1289,7 +1400,7 @@ symtab_infer_multi_rhs :: proc(
 						out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 						return out
 					}
-					if target_dir == BUILTIN_FILEPATH_PKG && se.field.name == "join" {
+					if target_dir == BUILTIN_FILEPATH_PKG && (se.field.name == "join" || se.field.name == "abs") {
 						out := make([]Type_Info, 2, allocator)
 						out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 						out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
@@ -1470,6 +1581,10 @@ symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 						if type_info_is_known(ati) && len(ati.type_name) > 0 {
 							pkg.type_aliases[id.name] = ati
 						}
+					} else if s.type == nil {
+						if bl, is_bl := val.derived_expr.(^ast.Basic_Lit); is_bl && bl.tok.kind == .String {
+							pkg.string_consts[id.name] = true
+						}
 					}
 				}
 			} else if !s.is_mutable && s.type != nil {
@@ -1522,6 +1637,51 @@ symtab_set_proc_returns :: proc(pkg: ^Package_Symtab, name: string, rets: []Type
 }
 
 @(private = "file")
+proc_cstring_param_indices :: proc(pt: ^ast.Proc_Type, allocator := context.allocator) -> []int {
+	if pt == nil || pt.params == nil || len(pt.params.list) == 0 do return nil
+	idxs := make([dynamic]int, 0, 4, allocator)
+	param_idx := 0
+	for field in pt.params.list {
+		if field == nil do continue
+		count := max(1, len(field.names))
+		is_cstring := false
+		if field.type != nil {
+			if id, is_id := field.type.derived_expr.(^ast.Ident); is_id && id.name == "cstring" {
+				is_cstring = true
+			}
+		} else {
+			for name_expr in field.names {
+				if id, is_id := name_expr.derived_expr.(^ast.Ident); is_id && id.name == "cstring" {
+					append(&idxs, param_idx)
+				}
+				param_idx += 1
+			}
+			continue
+		}
+		for _ in 0..<count {
+			if is_cstring {
+				append(&idxs, param_idx)
+			}
+			param_idx += 1
+		}
+	}
+	if len(idxs) == 0 {
+		delete(idxs)
+		return nil
+	}
+	return idxs[:]
+}
+
+@(private = "file")
+symtab_set_proc_cstring_params :: proc(pkg: ^Package_Symtab, name: string, idxs: []int) {
+	if len(idxs) == 0 do return
+	if prev, has_prev := pkg.proc_cstring_params[name]; has_prev {
+		delete(prev)
+	}
+	pkg.proc_cstring_params[name] = idxs
+}
+
+@(private = "file")
 symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stmt, file_imports: ^map[string]string = nil) {
 	if stmt == nil do return
 	#partial switch s in stmt.derived_stmt {
@@ -1564,6 +1724,7 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 				if pl, is_pl := s.values[idx].derived_expr.(^ast.Proc_Lit); is_pl {
 					rets := proc_return_types(pkg, src, pl.type, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
+					symtab_set_proc_cstring_params(pkg, id.name, proc_cstring_param_indices(pl.type))
 					if pl.type != nil && .Optional_Ok in pl.type.tags && len(rets) == 2 {
 						pkg.optional_ok_procs[id.name] = true
 					}
@@ -1578,6 +1739,7 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 				if pt, is_pt := s.type.derived_expr.(^ast.Proc_Type); is_pt && !s.is_mutable {
 					rets := proc_return_types(pkg, src, pt, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
+					symtab_set_proc_cstring_params(pkg, id.name, proc_cstring_param_indices(pt))
 					if .Optional_Ok in pt.tags && len(rets) == 2 {
 						pkg.optional_ok_procs[id.name] = true
 					}

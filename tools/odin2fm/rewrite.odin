@@ -254,6 +254,10 @@ Rewriter :: struct {
 	crypto_hash_aliases:    map[string]bool,
 	datetime_aliases:       map[string]bool,
 	ed25519_aliases:        map[string]bool,
+	bits_aliases:           map[string]bool,
+	image_aliases:          map[string]bool,
+	image_png_aliases:      map[string]bool,
+	image_bmp_aliases:      map[string]bool,
 	dropped_import_aliases: map[string]bool,
 	import_pkg_dirs:        map[string]string,
 	current_return_types:   []Auto_Cast_Target,
@@ -312,6 +316,10 @@ rewriter_destroy :: proc(r: ^Rewriter) {
 	delete(r.crypto_hash_aliases)
 	delete(r.datetime_aliases)
 	delete(r.ed25519_aliases)
+	delete(r.bits_aliases)
+	delete(r.image_aliases)
+	delete(r.image_png_aliases)
+	delete(r.image_bmp_aliases)
 	delete(r.dropped_import_aliases)
 	delete(r.import_pkg_dirs)
 	for s in r.scratch {
@@ -604,6 +612,10 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 	r.crypto_hash_aliases = make(map[string]bool, 2)
 	r.datetime_aliases = make(map[string]bool, 2)
 	r.ed25519_aliases = make(map[string]bool, 2)
+	r.bits_aliases = make(map[string]bool, 2)
+	r.image_aliases = make(map[string]bool, 2)
+	r.image_png_aliases = make(map[string]bool, 2)
+	r.image_bmp_aliases = make(map[string]bool, 2)
 	r.dropped_import_aliases = make(map[string]bool, 2)
 	r.import_pkg_dirs = make(map[string]string, len(file.imports) + 4)
 
@@ -658,7 +670,13 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 			r.math_aliases[alias] = true
 			r.auto_imports[.Math].has_import = true
 			r.auto_imports[.Math].alias = alias
-		case "core:math/bits", "core:math/linalg":
+		case "core:math/bits":
+			r.bits_aliases[alias] = true
+			if !r.auto_imports[.Math].has_import {
+				r.auto_imports[.Math].has_import = true
+				r.auto_imports[.Math].alias = alias
+			}
+		case "core:math/linalg":
 			if !r.auto_imports[.Math].has_import {
 				r.auto_imports[.Math].has_import = true
 				r.auto_imports[.Math].alias = alias
@@ -734,6 +752,12 @@ scan_file_imports :: proc(r: ^Rewriter, file: ^ast.File) {
 			r.crypto_hash_aliases[alias] = true
 		case "core:crypto/ed25519":
 			r.ed25519_aliases[alias] = true
+		case "core:image", "formula:image":
+			r.image_aliases[alias] = true
+		case "core:image/png":
+			r.image_png_aliases[alias] = true
+		case "core:image/bmp":
+			r.image_bmp_aliases[alias] = true
 		}
 	}
 
@@ -2321,7 +2345,155 @@ match_sync_guard_call :: proc(r: ^Rewriter, expr: ^ast.Expr) -> (pkg_alias, lock
 @(private = "file")
 is_nil_compared_enum :: proc(ti: Type_Info) -> bool {
 	if ti.kind != .Enum do return false
-	return ti.type_name == "Allocator_Error" || ti.type_name == "Encoding_Error" || ti.type_name == "os.Error"
+	return ti.type_name == "Allocator_Error" || ti.type_name == "Encoding_Error" || ti.type_name == "os.Error" || ti.type_name == "image.Image_Error"
+}
+
+@(private = "file")
+is_definitely_int_expr :: proc(r: ^Rewriter, expr: ^ast.Expr) -> bool {
+	if expr == nil do return true
+	#partial switch e in expr.derived_expr {
+	case ^ast.Paren_Expr:
+		return is_definitely_int_expr(r, e.expr)
+	case ^ast.Basic_Lit:
+		return e.tok.kind == .Integer
+	case ^ast.Unary_Expr:
+		if e.op.kind == .Add || e.op.kind == .Sub || e.op.kind == .Xor {
+			return is_definitely_int_expr(r, e.expr)
+		}
+		return false
+	case ^ast.Binary_Expr:
+		#partial switch e.op.kind {
+		case .Add, .Sub, .Mul, .Quo, .Mod, .Mod_Mod, .And, .Or, .Xor, .And_Not, .Shl, .Shr:
+			return is_definitely_int_expr(r, e.left) && is_definitely_int_expr(r, e.right)
+		}
+		return false
+	case ^ast.Ternary_If_Expr:
+		return is_definitely_int_expr(r, e.x) && is_definitely_int_expr(r, e.y)
+	case ^ast.Ternary_When_Expr:
+		return is_definitely_int_expr(r, e.x) && is_definitely_int_expr(r, e.y)
+	case ^ast.Type_Cast:
+		if e.type != nil {
+			if id, is_id := e.type.derived_expr.(^ast.Ident); is_id && id.name == "int" {
+				return true
+			}
+		}
+		return false
+	case ^ast.Call_Expr:
+		if id, is_id := e.expr.derived_expr.(^ast.Ident); is_id && !scope_has_local(&r.scopes, id.name) {
+			switch id.name {
+			case "int", "len", "cap", "size_of", "align_of", "offset_of":
+				return true
+			case "min", "max", "clamp", "abs":
+				if len(e.args) == 0 do return false
+				for arg in e.args {
+					if !is_definitely_int_expr(r, arg) do return false
+				}
+				return true
+			}
+		}
+		ti := infer_expr(r, expr)
+		return !ti.is_ptr && (ti.raw_type == "int" || ti.type_name == "int")
+	}
+	ti := infer_expr(r, expr)
+	return !ti.is_ptr && (ti.raw_type == "int" || ti.type_name == "int")
+}
+
+@(private = "file")
+ensure_int_count_txt :: proc(r: ^Rewriter, expr: ^ast.Expr, txt: string) -> string {
+	if expr == nil || is_definitely_int_expr(r, expr) {
+		return txt
+	}
+	inc_rule(r.stats, "make_count_int_cast")
+	return fmt.aprintf("int(%s)", txt, allocator = context.temp_allocator)
+}
+
+@(private = "file")
+is_runtime_default_temp_proc_expr :: proc(r: ^Rewriter, expr: ^ast.Expr) -> bool {
+	if expr == nil do return false
+	if se, is_se := unwrap_parens(expr).derived_expr.(^ast.Selector_Expr); is_se && se.field != nil && se.field.name == "default_temp_allocator_proc" {
+		if pkg_id, is_id := se.expr.derived_expr.(^ast.Ident); is_id && pkg_id.name in r.runtime_aliases && !scope_has_local(&r.scopes, pkg_id.name) {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+is_string_const_expr :: proc(r: ^Rewriter, expr: ^ast.Expr) -> bool {
+	if expr == nil do return false
+	u := unwrap_parens(expr)
+	#partial switch e in u.derived_expr {
+	case ^ast.Ident:
+		if scope_has_local(&r.scopes, e.name) do return false
+		if r.pkg != nil && e.name in r.pkg.string_consts {
+			return true
+		}
+	case ^ast.Selector_Expr:
+		if e.field != nil && r.pkg != nil && r.pkg.project != nil {
+			if pkg_id, is_pkg := e.expr.derived_expr.(^ast.Ident); is_pkg && !scope_has_local(&r.scopes, pkg_id.name) {
+				if target_dir, has := r.import_pkg_dirs[pkg_id.name]; has {
+					if epkg, found := r.pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
+						if e.field.name in epkg.string_consts {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+@(private = "file")
+lookup_call_cstring_params :: proc(r: ^Rewriter, callee: ^ast.Expr) -> []int {
+	if callee == nil || r.pkg == nil do return nil
+	#partial switch e in callee.derived_expr {
+	case ^ast.Ident:
+		if !scope_has_local(&r.scopes, e.name) {
+			if idxs, ok := r.pkg.proc_cstring_params[e.name]; ok {
+				return idxs
+			}
+		}
+	case ^ast.Selector_Expr:
+		if e.field != nil && r.pkg.project != nil {
+			if pkg_id, is_pkg := e.expr.derived_expr.(^ast.Ident); is_pkg && !scope_has_local(&r.scopes, pkg_id.name) {
+				if target_dir, has := r.import_pkg_dirs[pkg_id.name]; has {
+					if epkg, found := r.pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
+						if idxs, ok := epkg.proc_cstring_params[e.field.name]; ok {
+							return idxs
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+@(private = "file")
+is_dot_fatal_expr :: proc(expr: ^ast.Expr) -> bool {
+	if expr == nil do return false
+	if isel, ok := unwrap_parens(expr).derived_expr.(^ast.Implicit_Selector_Expr); ok && isel.field != nil {
+		return isel.field.name == "Fatal"
+	}
+	return false
+}
+
+@(private = "file")
+is_already_rawptr_proc_expr :: proc(r: ^Rewriter, expr: ^ast.Expr) -> bool {
+	if expr == nil || is_nil_ident_expr(expr) do return true
+	u := unwrap_parens(expr)
+	if se, is_se := u.derived_expr.(^ast.Selector_Expr); is_se && se.field != nil && se.field.name == "procedure" {
+		owner := infer_expr(r, se.expr)
+		if owner.type_name == "Allocator" || owner.type_name == "Logger" {
+			return true
+		}
+	}
+	ti := infer_expr(r, u)
+	if ti.raw_type == "rawptr" || ti.type_name == "rawptr" {
+		return true
+	}
+	return false
 }
 
 @(private = "file")
@@ -4183,6 +4355,36 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		}
 
 	case ^ast.Comp_Lit:
+		// Lower `{runtime.default_temp_allocator_proc, &arena}` -> `os.growing_arena_allocator(&arena)`.
+		if len(e.elems) == 2 {
+			proc_expr: ^ast.Expr
+			data_expr: ^ast.Expr
+			fv0, is_fv0 := e.elems[0].derived_expr.(^ast.Field_Value)
+			fv1, is_fv1 := e.elems[1].derived_expr.(^ast.Field_Value)
+			if is_fv0 && is_fv1 {
+				id0, ok0 := fv0.field.derived_expr.(^ast.Ident)
+				id1, ok1 := fv1.field.derived_expr.(^ast.Ident)
+				if ok0 && ok1 {
+					if id0.name == "procedure" && id1.name == "data" {
+						proc_expr, data_expr = fv0.value, fv1.value
+					} else if id0.name == "data" && id1.name == "procedure" {
+						data_expr, proc_expr = fv0.value, fv1.value
+					}
+				}
+			} else if !is_fv0 && !is_fv1 {
+				proc_expr, data_expr = e.elems[0], e.elems[1]
+			}
+			if proc_expr != nil && data_expr != nil && is_runtime_default_temp_proc_expr(r, proc_expr) {
+				visit_expr(r, data_expr, false, false, depth + 1)
+				data_txt := edits_apply_range(r.src, data_expr.pos.offset, data_expr.end.offset, &r.edits, context.temp_allocator)
+				os_alias := use_auto_import(r, .Os)
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("%s.growing_arena_allocator(%s)", os_alias, data_txt))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "runtime_default_temp_allocator_lit_to_os")
+				return
+			}
+		}
 		// Compute exact array length for `[?]T{...}` inferred-length array literals.
 		if e.type != nil {
 			if arr, is_arr := e.type.derived_expr.(^ast.Array_Type); is_arr && arr.len != nil {
@@ -4197,9 +4399,65 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				}
 			}
 		}
+		cl_ti := type_from_expr(r, e.type) if e.type != nil else Type_Info{}
+		// Formula's prelude `Logger` has only `{procedure: rawptr, data: rawptr}`.
+		if cl_ti.type_name == "Logger" && len(e.elems) > 0 {
+			proc_expr: ^ast.Expr
+			data_expr: ^ast.Expr
+			dropped := false
+			for elem, elem_idx in e.elems {
+				if fv, is_fv := elem.derived_expr.(^ast.Field_Value); is_fv {
+					if fid, is_fid := fv.field.derived_expr.(^ast.Ident); is_fid {
+						switch fid.name {
+						case "procedure": proc_expr = fv.value
+						case "data":      data_expr = fv.value
+						case:             dropped = true
+						}
+						continue
+					}
+				}
+				switch elem_idx {
+				case 0: proc_expr = elem
+				case 1: data_expr = elem
+				case:   dropped = true
+				}
+			}
+			needs_proc_cast := proc_expr != nil && !is_already_rawptr_proc_expr(r, proc_expr)
+			if dropped || needs_proc_cast {
+				visit_expr(r, e.tag, false, false, depth + 1)
+				visit_expr(r, e.type, true, false, depth + 1)
+				if proc_expr != nil do visit_expr(r, proc_expr, false, false, depth + 1)
+				if data_expr != nil do visit_expr(r, data_expr, false, false, depth + 1)
+				b := strings.builder_make(context.temp_allocator)
+				strings.write_string(&b, "Logger{")
+				wrote := false
+				if proc_expr != nil {
+					ptxt := strings.trim_space(edits_apply_range(r.src, proc_expr.pos.offset, proc_expr.end.offset, &r.edits, context.temp_allocator))
+					if !needs_proc_cast || strings.has_prefix(ptxt, "transmute(") {
+						fmt.sbprintf(&b, "procedure = %s", ptxt)
+					} else {
+						fmt.sbprintf(&b, "procedure = transmute(rawptr)%s", ptxt)
+					}
+					wrote = true
+				}
+				if data_expr != nil {
+					if wrote do strings.write_string(&b, ", ")
+					dtxt := edits_apply_range(r.src, data_expr.pos.offset, data_expr.end.offset, &r.edits, context.temp_allocator)
+					fmt.sbprintf(&b, "data = %s", dtxt)
+				}
+				strings.write_byte(&b, '}')
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, strings.clone(strings.to_string(b)))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "runtime_logger_lit_to_prelude")
+				if dropped {
+					record_flag(r.stats, r.filename, e.pos, "logger_lit_dropped_fields", "Logger{...}")
+				}
+				return
+			}
+		}
 		visit_expr(r, e.tag, false, false, depth + 1)
 		visit_expr(r, e.type, true, false, depth + 1)
-		cl_ti := type_from_expr(r, e.type) if e.type != nil else Type_Info{}
 		is_pollfd_lit := cl_ti.pkg_dir == BUILTIN_POSIX_PKG && cl_ti.type_name == "pollfd"
 		posix_alias_for_poll, has_posix_alias := first_posix_alias(r)
 		if !is_pollfd_lit && has_posix_alias && e.type == nil {
@@ -4215,7 +4473,7 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 			}
 			is_pollfd_lit = has_fd && has_events
 		}
-		for elem in e.elems {
+		for elem, elem_idx in e.elems {
 			if fv, is_fv := elem.derived_expr.(^ast.Field_Value); is_fv {
 				if fid, is_fid := fv.field.derived_expr.(^ast.Ident); is_fid {
 					if is_pollfd_lit && has_posix_alias && fid.name == "events" {
@@ -4224,6 +4482,16 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 							continue
 						}
 						visit_expr(r, fv.value, false, false, depth + 2)
+						continue
+					}
+					if cl_ti.type_name == "Allocator" && fid.name == "procedure" && fv.value != nil && !is_already_rawptr_proc_expr(r, fv.value) {
+						visit_expr(r, fv.field, false, false, depth + 2)
+						visit_expr(r, fv.value, false, false, depth + 2)
+						ptxt := strings.trim_space(edits_apply_range(r.src, fv.value.pos.offset, fv.value.end.offset, &r.edits, context.temp_allocator))
+						if !strings.has_prefix(ptxt, "transmute(") {
+							edit_open(&r.edits, fv.value.pos.offset, "transmute(rawptr)", depth + 2)
+							inc_rule(r.stats, "allocator_lit_procedure_rawptr")
+						}
 						continue
 					}
 					if len(cl_ti.type_name) > 0 {
@@ -4249,6 +4517,13 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				}
 			}
 			visit_expr(r, elem, false, false, depth + 1)
+			if cl_ti.type_name == "Allocator" && elem_idx == 0 && !is_already_rawptr_proc_expr(r, elem) {
+				ptxt := strings.trim_space(edits_apply_range(r.src, elem.pos.offset, elem.end.offset, &r.edits, context.temp_allocator))
+				if !strings.has_prefix(ptxt, "transmute(") {
+					edit_open(&r.edits, elem.pos.offset, "transmute(rawptr)", depth + 2)
+					inc_rule(r.stats, "allocator_lit_procedure_rawptr")
+				}
+			}
 		}
 
 	case ^ast.Tag_Expr:
@@ -4461,8 +4736,20 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 			}
 		}
 		// Resolve `auto_cast` in comparisons using the peer operand's inferred type
-		// (e.g. `old.sa_handler == auto_cast posix.SIG_DFL`).
+		// (e.g. `old.sa_handler == auto_cast posix.SIG_DFL`), and map `log.Level` `.Fatal` -> `.Silent`.
 		if is_cmp_binary_op(e.op.kind) {
+			if is_dot_fatal_expr(e.right) && infer_expr(r, e.left).type_name == "log.Level" {
+				visit_expr(r, e.left, false, in_control_header, depth + 1)
+				edit_replace(&r.edits, e.right.pos.offset, e.right.end.offset, ".Silent", depth)
+				inc_rule(r.stats, "log_level_fatal_to_silent")
+				return
+			}
+			if is_dot_fatal_expr(e.left) && infer_expr(r, e.right).type_name == "log.Level" {
+				edit_replace(&r.edits, e.left.pos.offset, e.left.end.offset, ".Silent", depth)
+				visit_expr(r, e.right, false, in_control_header, depth + 1)
+				inc_rule(r.stats, "log_level_fatal_to_silent")
+				return
+			}
 			if ac, is_ac := unwrap_auto_cast(e.right); is_ac {
 				lhs_ti := infer_expr(r, e.left)
 				if target, tok := normalize_auto_cast_type(r, lhs_ti); tok {
@@ -4505,12 +4792,17 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 		}
 
 	case ^ast.Selector_Expr:
-		// Rewrite `context.temp_allocator` -> `context.allocator` with diagnostic counter for Pass 2.
-		if is_context_expr(e.expr) && e.field != nil && e.field.name == "temp_allocator" {
-			edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, "allocator", depth)
-			inc_rule(r.stats, "temp_allocator_to_allocator")
-			record_flag(r.stats, r.filename, e.pos, "temp_allocator", "context.temp_allocator")
-			return
+		// Rewrite `context.temp_allocator` (and `ctx.temp_allocator` on Context values) -> `.allocator`.
+		if e.field != nil && e.field.name == "temp_allocator" {
+			if is_context_expr(e.expr) || infer_expr(r, e.expr).type_name == "Context" {
+				if !is_context_expr(e.expr) {
+					visit_expr(r, e.expr, false, false, depth + 1)
+				}
+				edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, "allocator", depth)
+				inc_rule(r.stats, "temp_allocator_to_allocator")
+				record_flag(r.stats, r.filename, e.pos, "temp_allocator", "context.temp_allocator")
+				return
+			}
 		}
 		if pkg_id, is_id := e.expr.derived_expr.(^ast.Ident); is_id && e.field != nil && !scope_has_local(&r.scopes, pkg_id.name) {
 			if pkg_id.name in r.xlib_aliases && e.field.name == "IS_SUPPORTED" {
@@ -4578,6 +4870,25 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 					rep := rewriter_owned(r, fmt.aprintf("%s.Endian", tgt))
 					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
 					inc_rule(r.stats, "runtime_odin_endian_type_to_target")
+					return
+				}
+				if e.field.name == "Default_Temp_Allocator" {
+					os_alias := use_auto_import(r, .Os)
+					rep := rewriter_owned(r, fmt.aprintf("%s.Growing_Arena", os_alias))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "runtime_default_temp_allocator_to_os")
+					return
+				}
+				if e.field.name == "default_temp_allocator_proc" {
+					os_alias := use_auto_import(r, .Os)
+					rep := rewriter_owned(r, fmt.aprintf("transmute(rawptr)%s.growing_arena_allocator_proc", os_alias))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "runtime_default_temp_allocator_proc_to_os")
+					return
+				}
+				if e.field.name == "NO_DEFAULT_TEMP_ALLOCATOR" {
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, "true", depth)
+					inc_rule(r.stats, "runtime_no_default_temp_allocator_true")
 					return
 				}
 				if mapped, ok := map_runtime_arena_name(e.field.name); ok {
@@ -4717,8 +5028,30 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				inc_rule(r.stats, "strings_builder_type")
 				return
 			}
+			if pkg_id.name in r.image_aliases || pkg_id.name in r.image_png_aliases || pkg_id.name in r.image_bmp_aliases {
+				switch e.field.name {
+				case "Error":
+					edit_replace(&r.edits, e.field.pos.offset, e.field.end.offset, "Image_Error", depth)
+					inc_rule(r.stats, "image_error_type")
+					return
+				case "MAX_DIMENSIONS":
+					rep := rewriter_owned(r, fmt.aprintf("(%s.MAX_IMAGE_BYTES / 4)", pkg_id.name))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "image_max_dimensions")
+					return
+				}
+			}
 		}
 		if e.field != nil {
+			if e.field.name == "channels" || e.field.name == "depth" {
+				base_ti := infer_expr(r, e.expr)
+				if base_ti.pkg_dir == BUILTIN_IMAGE_PKG && base_ti.type_name == "Image" {
+					rep := "4" if e.field.name == "channels" else "8"
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "image_channels_const" if e.field.name == "channels" else "image_depth_const")
+					return
+				}
+			}
 			if e.field.name == "file_path" {
 				base_ti := infer_expr(r, e.expr)
 				if base_ti.kind == .Source_Place {
@@ -4958,9 +5291,30 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 				is_type_query_builtin = true
 			}
 		}
+		cstring_params := lookup_call_cstring_params(r, e.expr)
 		for arg, arg_idx in e.args {
 			arg_in_type := is_type_query_builtin && arg_idx == 0
 			visit_expr(r, arg, arg_in_type, false, depth + 1)
+			if len(cstring_params) > 0 && !arg_in_type {
+				wants_cstring := false
+				for ci in cstring_params {
+					if ci == arg_idx {
+						wants_cstring = true
+						break
+					}
+				}
+				if wants_cstring {
+					val_expr := arg
+					if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+						val_expr = fv.value
+					}
+					if is_string_const_expr(r, val_expr) {
+						edit_open(&r.edits, val_expr.pos.offset, "cstring(raw_data(", depth + 1)
+						edit_close(&r.edits, val_expr.end.offset, "))", depth + 1)
+						inc_rule(r.stats, "cstring_const_arg_cast")
+					}
+				}
+			}
 		}
 
 	case ^ast.Field_Value:
@@ -5630,6 +5984,7 @@ try_rewrite_make_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, depth: int, two_v
 			len_txt := "0"
 			if len_expr != nil {
 				len_txt = edits_apply_range(r.src, len_expr.pos.offset, len_expr.end.offset, &r.edits, context.temp_allocator)
+				len_txt = ensure_int_count_txt(r, len_expr, len_txt)
 			}
 			alloc_txt := "context.allocator"
 			if alloc_expr != nil {
@@ -5641,6 +5996,7 @@ try_rewrite_make_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, depth: int, two_v
 			rep: string
 			if cap_expr != nil && cap_expr != len_expr {
 				cap_txt := edits_apply_range(r.src, cap_expr.pos.offset, cap_expr.end.offset, &r.edits, context.temp_allocator)
+				cap_txt = ensure_int_count_txt(r, cap_expr, cap_txt)
 				rep = rewriter_owned(r, fmt.aprintf("%s.array_alloc_make_err(%s, %s, %s, %s)", coll, alloc_txt, elem_txt, len_txt, cap_txt))
 			} else {
 				rep = rewriter_owned(r, fmt.aprintf("%s.array_alloc_make_err(%s, %s, %s)", coll, alloc_txt, elem_txt, len_txt))
@@ -5667,6 +6023,7 @@ try_rewrite_make_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, depth: int, two_v
 		cap_txt := "0"
 		if cap_expr != nil {
 			cap_txt = edits_apply_range(r.src, cap_expr.pos.offset, cap_expr.end.offset, &r.edits, context.temp_allocator)
+			cap_txt = ensure_int_count_txt(r, cap_expr, cap_txt)
 		}
 		alloc_txt := "context.allocator"
 		if alloc_expr != nil {
@@ -5728,6 +6085,7 @@ try_rewrite_make_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, depth: int, two_v
 		cap_txt := "0"
 		if cap_expr != nil {
 			cap_txt = edits_apply_range(r.src, cap_expr.pos.offset, cap_expr.end.offset, &r.edits, context.temp_allocator)
+			cap_txt = ensure_int_count_txt(r, cap_expr, cap_txt)
 		}
 		alloc_txt := "context.allocator"
 		if alloc_expr != nil {
@@ -5799,6 +6157,7 @@ try_rewrite_make_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, depth: int, two_v
 		len_txt := "0"
 		if len_expr != nil {
 			len_txt = edits_apply_range(r.src, len_expr.pos.offset, len_expr.end.offset, &r.edits, context.temp_allocator)
+			len_txt = ensure_int_count_txt(r, len_expr, len_txt)
 		}
 		alloc_txt := "context.allocator"
 		if alloc_expr != nil {
@@ -6088,13 +6447,33 @@ try_rewrite_collection_builtin :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_
 	case "inject_at", "inject_at_elem":
 		if len(e.args) != 3 do return false
 		is_spread := e.ellipsis.kind == .Ellipsis
-		if !is_spread {
-			if _, is_el := e.args[2].derived_expr.(^ast.Ellipsis); is_el {
-				is_spread = true
+		slice_expr := e.args[2]
+		if el, is_el := e.args[2].derived_expr.(^ast.Ellipsis); is_el {
+			is_spread = true
+			if el.expr != nil {
+				slice_expr = el.expr
 			}
 		}
 		if is_spread {
 			record_flag(r.stats, r.filename, e.pos, "inject_at_spread", r.src[e.pos.offset:min(e.end.offset, e.pos.offset + 56)])
+			arr_ti := infer_expr(r, e.args[0])
+			if arr_ti.kind == .Dynamic_Array && len(arr_ti.elem_type) > 0 {
+				visit_expr(r, e.args[0], false, false, depth + 1)
+				visit_expr(r, e.args[1], false, false, depth + 1)
+				visit_expr(r, slice_expr, false, false, depth + 1)
+				arr_txt := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
+				idx_txt := edits_apply_range(r.src, e.args[1].pos.offset, e.args[1].end.offset, &r.edits, context.temp_allocator)
+				slice_txt := edits_apply_range(r.src, slice_expr.pos.offset, slice_expr.end.offset, &r.edits, context.temp_allocator)
+				coll := use_auto_import(r, .Collections)
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf(
+					"(proc(_arr: ^%s.Array(%s), _idx: int, _src: []%s) {{ for _item, _k in _src {{ %s.array_alloc_inject_at(_arr, _idx + _k, _item) }} }})(%s, %s, %s)",
+					coll, arr_ti.elem_type, arr_ti.elem_type, coll, arr_txt, idx_txt, slice_txt,
+				))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "inject_at_spread_dynamic_array")
+				return true
+			}
 			return false
 		}
 		for arg in e.args {
@@ -6531,6 +6910,7 @@ Fmt_Printf_Kind :: enum u8 {
 	Aprintf,
 	Tprintf,
 	Tprintfln,
+	Ctprintf,
 	Bprintf,
 	Printf,
 	Printfln,
@@ -6665,7 +7045,7 @@ rewrite_fmt_printf_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: stri
 		case .Printfln:  inc_rule(r.stats, "fmt_printfln")
 		case .Eprintf:   inc_rule(r.stats, "fmt_eprintf")
 		case .Eprintfln: inc_rule(r.stats, "fmt_eprintfln")
-		case .Sbprintf, .Sbprintfln, .Aprintf, .Tprintf, .Tprintfln, .Bprintf:
+		case .Sbprintf, .Sbprintfln, .Aprintf, .Tprintf, .Tprintfln, .Ctprintf, .Bprintf:
 		}
 	} else {
 		switch kind {
@@ -6695,6 +7075,10 @@ rewrite_fmt_printf_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: stri
 				fmt.sbprintf(&b, "%s.printf_alloc(context.allocator, %s", pkg_alias, pat_txt)
 			}
 			inc_rule(r.stats, "fmt_tprintf")
+		case .Ctprintf:
+			str_alias := use_auto_import(r, .Strings)
+			fmt.sbprintf(&b, "%s.clone_to_cstring(context.allocator, %s.printf_alloc(context.allocator, %s", str_alias, pkg_alias, pat_txt)
+			inc_rule(r.stats, "fmt_ctprintf")
 		case .Printf, .Printfln, .Eprintf, .Eprintfln:
 		}
 		for va in varargs {
@@ -6703,6 +7087,8 @@ rewrite_fmt_printf_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, pkg_alias: stri
 		strings.write_byte(&b, ')')
 		if wrap_nl {
 			strings.write_string(&b, "))")
+		} else if kind == .Ctprintf {
+			strings.write_byte(&b, ')')
 		}
 	}
 
@@ -7571,7 +7957,7 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 			}
 		case "mem_free_with_size":
 			return rewrite_runtime_mem_free_with_size_call(r, e, depth)
-		case "arena_init":
+		case "arena_init", "default_temp_allocator_init":
 			if len(e.args) >= 1 && len(e.args) <= 3 {
 				visit_expr(r, e.args[0], false, false, depth + 1)
 				arena_txt := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
@@ -7591,7 +7977,25 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 					rep = rewriter_owned(r, fmt.aprintf("%s.growing_arena_init(%s)", os_alias, arena_txt))
 				}
 				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
-				inc_rule(r.stats, "runtime_arena_init_to_os")
+				inc_rule(r.stats, "runtime_arena_init_to_os" if field == "arena_init" else "runtime_default_temp_allocator_init_to_os")
+				return true
+			}
+		case "default_temp_allocator_destroy":
+			if len(e.args) == 1 {
+				visit_expr(r, e.args[0], false, false, depth + 1)
+				os_alias := use_auto_import(r, .Os)
+				rep := rewriter_owned(r, fmt.aprintf("%s.growing_arena_destroy", os_alias))
+				edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, rep, depth)
+				inc_rule(r.stats, "runtime_default_temp_allocator_destroy_to_os")
+				return true
+			}
+		case "default_temp_allocator":
+			if len(e.args) == 1 {
+				visit_expr(r, e.args[0], false, false, depth + 1)
+				os_alias := use_auto_import(r, .Os)
+				rep := rewriter_owned(r, fmt.aprintf("%s.growing_arena_allocator", os_alias))
+				edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, rep, depth)
+				inc_rule(r.stats, "runtime_default_temp_allocator_to_os")
 				return true
 			}
 		case "new":
@@ -7607,6 +8011,124 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 				callee := rewriter_owned(r, fmt.aprintf("%s.array_alloc_clear", coll))
 				edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
 				inc_rule(r.stats, "clear_dynamic_array")
+				return true
+			}
+		}
+	}
+
+	if pkg_id.name in r.bits_aliases {
+		switch field {
+		case "count_ones", "count_leading_zeros", "count_trailing_zeros", "byte_swap":
+			if len(e.args) == 1 {
+				visit_expr(r, e.args[0], false, false, depth + 1)
+				intr := use_auto_import(r, .Intrinsics)
+				callee := rewriter_owned(r, fmt.aprintf("%s.%s", intr, field))
+				edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+				inc_rule(r.stats, "bits_to_intrinsics")
+				return true
+			}
+		case "log2":
+			if len(e.args) == 1 {
+				visit_expr(r, e.args[0], false, false, depth + 1)
+				arg_txt := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
+				intr := use_auto_import(r, .Intrinsics)
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("(proc \"contextless\" (_v: u64) -> u64 {{ if _v == 0 do return 0; return 63 - %s.count_leading_zeros(_v) }})(u64(%s))", intr, arg_txt))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "bits_log2_to_intrinsics")
+				return true
+			}
+		}
+	}
+
+	if pkg_id.name in r.image_aliases || pkg_id.name in r.image_png_aliases || pkg_id.name in r.image_bmp_aliases {
+		if field == "destroy" && len(e.args) >= 1 && len(e.args) <= 2 {
+			img_expr: ^ast.Expr
+			alloc_expr: ^ast.Expr
+			pos_args := make([dynamic]^ast.Expr, 0, len(e.args), context.temp_allocator)
+			for arg in e.args {
+				if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+					if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+						switch fid.name {
+						case "img":       img_expr = fv.value
+						case "allocator": alloc_expr = fv.value
+						}
+						continue
+					}
+				}
+				append(&pos_args, arg)
+			}
+			if img_expr == nil && len(pos_args) >= 1 do img_expr = pos_args[0]
+			if alloc_expr == nil && len(pos_args) >= 2 do alloc_expr = pos_args[1]
+			if img_expr != nil {
+				visit_expr(r, img_expr, false, false, depth + 1)
+				if alloc_expr != nil do visit_expr(r, alloc_expr, false, false, depth + 1)
+				img_txt := edits_apply_range(r.src, img_expr.pos.offset, img_expr.end.offset, &r.edits, context.temp_allocator)
+				alloc_txt := "context.allocator"
+				if alloc_expr != nil {
+					alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+				}
+				mem := use_auto_import(r, .Memory)
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf(
+					"(proc(_img: ^%s.Image, _alloc: Allocator) {{ if _img != nil {{ %s.allocator_free_slice(_alloc, _img.pixels); %s.allocator_free_ptr(_alloc, _img) }} }})(%s, %s)",
+					pkg_id.name, mem, mem, img_txt, alloc_txt,
+				))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "image_destroy")
+				return true
+			}
+		}
+		if field == "load_from_bytes" && (pkg_id.name in r.image_png_aliases || pkg_id.name in r.image_bmp_aliases) && len(e.args) >= 1 && len(e.args) <= 3 {
+			data_expr: ^ast.Expr
+			alloc_expr: ^ast.Expr
+			pos_args := make([dynamic]^ast.Expr, 0, len(e.args), context.temp_allocator)
+			for arg in e.args {
+				if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+					if fid, fok := fv.field.derived_expr.(^ast.Ident); fok {
+						switch fid.name {
+						case "data":      data_expr = fv.value
+						case "allocator": alloc_expr = fv.value
+						}
+						continue
+					}
+				}
+				append(&pos_args, arg)
+			}
+			if data_expr == nil && len(pos_args) >= 1 do data_expr = pos_args[0]
+			if alloc_expr == nil {
+				if len(pos_args) >= 3 {
+					alloc_expr = pos_args[2]
+				} else if len(pos_args) == 2 && is_allocator_expr(r, pos_args[1]) {
+					alloc_expr = pos_args[1]
+				}
+			}
+			if data_expr != nil {
+				visit_expr(r, data_expr, false, false, depth + 1)
+				if alloc_expr != nil do visit_expr(r, alloc_expr, false, false, depth + 1)
+				data_txt := edits_apply_range(r.src, data_expr.pos.offset, data_expr.end.offset, &r.edits, context.temp_allocator)
+				alloc_txt := "context.allocator"
+				if alloc_expr != nil {
+					alloc_txt = edits_apply_range(r.src, alloc_expr.pos.offset, alloc_expr.end.offset, &r.edits, context.temp_allocator)
+				}
+				mem := use_auto_import(r, .Memory)
+				img_mod := pkg_id.name
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep: string
+				if pkg_id.name in r.image_png_aliases {
+					rep = rewriter_owned(r, fmt.aprintf(
+						"(proc(_data: []u8, _alloc: Allocator) -> (^%s.Image, %s.Image_Error) {{ _hdr, _herr := %s.png_decode_header(_data); if _herr != .None do return nil, _herr; _scratch_len := _hdr.width * _hdr.height * 8 + len(_data) + 524288; _scratch, _sok := %s.allocator_allocate_bytes_non_zeroed(_alloc, _scratch_len, 8); if !_sok do return nil, .Out_Of_Memory; defer %s.allocator_free_slice(_alloc, _scratch); _arena := %s.arena_make(_scratch); _decoded, _derr := %s.png_decode(&_arena, _data); if _derr != .None do return nil, _derr; _pix := %s.allocator_make_slice(_alloc, u8, len(_decoded.pixels)); if len(_decoded.pixels) > 0 && len(_pix) == 0 do return nil, .Out_Of_Memory; _ = %s.bytes_copy(_pix, _decoded.pixels); _out := %s.allocator_new(_alloc, %s.Image); if _out == nil {{ %s.allocator_free_slice(_alloc, _pix); return nil, .Out_Of_Memory }}; _out^ = %s.Image{{width = _decoded.width, height = _decoded.height, pixels = _pix}}; return _out, .None }})(%s, %s)",
+						img_mod, img_mod, img_mod, mem, mem, mem, img_mod, mem, mem, mem, img_mod, mem, img_mod, data_txt, alloc_txt,
+					))
+					inc_rule(r.stats, "image_png_load_from_bytes")
+				} else {
+					rep = rewriter_owned(r, fmt.aprintf(
+						"(proc(_data: []u8, _alloc: Allocator) -> (^%s.Image, %s.Image_Error) {{ _scratch_len := len(_data) * 2 + 65536; _scratch, _sok := %s.allocator_allocate_bytes_non_zeroed(_alloc, _scratch_len, 8); if !_sok do return nil, .Out_Of_Memory; defer %s.allocator_free_slice(_alloc, _scratch); _arena := %s.arena_make(_scratch); _decoded, _derr := %s.bmp_decode(&_arena, _data); if _derr != .None do return nil, _derr; _pix := %s.allocator_make_slice(_alloc, u8, len(_decoded.pixels)); if len(_decoded.pixels) > 0 && len(_pix) == 0 do return nil, .Out_Of_Memory; _ = %s.bytes_copy(_pix, _decoded.pixels); _out := %s.allocator_new(_alloc, %s.Image); if _out == nil {{ %s.allocator_free_slice(_alloc, _pix); return nil, .Out_Of_Memory }}; _out^ = %s.Image{{width = _decoded.width, height = _decoded.height, pixels = _pix}}; return _out, .None }})(%s, %s)",
+						img_mod, img_mod, mem, mem, mem, img_mod, mem, mem, mem, img_mod, mem, img_mod, data_txt, alloc_txt,
+					))
+					inc_rule(r.stats, "image_bmp_load_from_bytes")
+				}
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
 				return true
 			}
 		}
@@ -7957,6 +8479,8 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 			return rewrite_fmt_printf_call(r, e, pkg_id.name, .Tprintf, is_expr_stmt, depth)
 		case "tprintfln":
 			return rewrite_fmt_printf_call(r, e, pkg_id.name, .Tprintfln, is_expr_stmt, depth)
+		case "ctprintf":
+			return rewrite_fmt_printf_call(r, e, pkg_id.name, .Ctprintf, is_expr_stmt, depth)
 		case "bprintf":
 			return rewrite_fmt_printf_call(r, e, pkg_id.name, .Bprintf, is_expr_stmt, depth)
 		case "printf":
@@ -7980,6 +8504,24 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 
 	if pkg_id.name in r.simd_aliases {
 		switch field {
+		case "shr", "shl", "abs", "saturating_add", "saturating_sub",
+		     "reduce_add_ordered", "reduce_mul_ordered", "reduce_min", "reduce_max",
+		     "reduce_or", "reduce_and", "reduce_xor", "clamp", "select":
+			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+			intr_alias := use_auto_import(r, .Intrinsics)
+			callee := rewriter_owned(r, fmt.aprintf("%s.simd_%s", intr_alias, field))
+			edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+			inc_rule(r.stats, "simd_op_to_intrinsics")
+			return true
+		case "min", "max":
+			if len(e.args) == 2 {
+				for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+				intr_alias := use_auto_import(r, .Intrinsics)
+				callee := rewriter_owned(r, fmt.aprintf("%s.simd_%s", intr_alias, field))
+				edit_replace(&r.edits, e.expr.pos.offset, e.expr.end.offset, callee, depth)
+				inc_rule(r.stats, "simd_op_to_intrinsics")
+				return true
+			}
 		case "shuffle":
 			if len(e.args) >= 3 {
 				for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
