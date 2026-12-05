@@ -20,6 +20,23 @@ BUILTIN_IMAGE_JPEG_PKG :: "formula:image/jpeg"
 BUILTIN_LINUX_PKG      :: "formula:linux"
 BUILTIN_DIFF_PKG       :: "core:diff"
 BUILTIN_NET_PKG        :: "formula:net"
+BUILTIN_IO_PKG         :: "formula:io"
+BUILTIN_FMT_PKG        :: "formula:format"
+
+OS_Tag :: enum u8 {
+	Linux,
+	Windows,
+	Darwin,
+	FreeBSD,
+	OpenBSD,
+	NetBSD,
+	Other,
+}
+
+OS_Mask :: bit_set[OS_Tag; u8]
+
+OS_MASK_ALL  :: OS_Mask{.Linux, .Windows, .Darwin, .FreeBSD, .OpenBSD, .NetBSD, .Other}
+OS_MASK_UNIX :: OS_Mask{.Linux, .Darwin, .FreeBSD, .OpenBSD, .NetBSD}
 
 Container_Kind :: enum u8 {
 	Other = 0,
@@ -78,6 +95,7 @@ Exported_Package :: struct {
 	proc_cstring_params: map[string][]int,
 	string_consts:       map[string]bool,
 	optional_ok_procs:   map[string]bool,
+	fmt_vararg_procs:    map[string]int,
 }
 
 Project_Index :: struct {
@@ -98,6 +116,7 @@ Package_Symtab :: struct {
 	proc_cstring_params: map[string][]int,
 	string_consts:       map[string]bool,
 	optional_ok_procs:   map[string]bool,
+	fmt_vararg_procs:    map[string]int,
 	defined_procs:       map[string]bool,
 	top_names:           map[string]bool,
 }
@@ -122,6 +141,7 @@ symtab_init :: proc(pkg: ^Package_Symtab, allocator := context.allocator) {
 	pkg.proc_cstring_params = make(map[string][]int, 32, allocator)
 	pkg.string_consts = make(map[string]bool, 32, allocator)
 	pkg.optional_ok_procs = make(map[string]bool, 16, allocator)
+	pkg.fmt_vararg_procs = make(map[string]int, 8, allocator)
 	pkg.defined_procs = make(map[string]bool, 64, allocator)
 	pkg.top_names = make(map[string]bool, 128, allocator)
 }
@@ -148,6 +168,7 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 	delete(pkg.proc_cstring_params)
 	delete(pkg.string_consts)
 	delete(pkg.optional_ok_procs)
+	delete(pkg.fmt_vararg_procs)
 	delete(pkg.defined_procs)
 	delete(pkg.top_names)
 }
@@ -370,6 +391,7 @@ project_index_destroy :: proc(idx: ^Project_Index) {
 		delete(epkg.proc_cstring_params)
 		delete(epkg.string_consts)
 		delete(epkg.optional_ok_procs)
+		delete(epkg.fmt_vararg_procs)
 		free(epkg)
 	}
 	delete(idx.packages_by_dir)
@@ -516,6 +538,12 @@ resolve_file_import_dirs :: proc(
 		case "core:net", "formula:net":
 			out^[alias] = BUILTIN_NET_PKG
 			continue
+		case "core:io", "formula:io":
+			out^[alias] = BUILTIN_IO_PKG
+			continue
+		case "core:fmt", "formula:format":
+			out^[alias] = BUILTIN_FMT_PKG
+			continue
 		}
 
 		if project == nil do continue
@@ -581,6 +609,7 @@ project_index_add_package :: proc(
 	epkg.proc_cstring_params = make(map[string][]int, len(local_pkg.proc_cstring_params))
 	epkg.string_consts = make(map[string]bool, len(local_pkg.string_consts))
 	epkg.optional_ok_procs = make(map[string]bool, len(local_pkg.optional_ok_procs))
+	epkg.fmt_vararg_procs = make(map[string]int, len(local_pkg.fmt_vararg_procs))
 
 	for sname, si in local_pkg.structs {
 		esi := Struct_Info{
@@ -625,6 +654,9 @@ project_index_add_package :: proc(
 	}
 	for pname in local_pkg.optional_ok_procs {
 		epkg.optional_ok_procs[project_index_own(idx, pname)] = true
+	}
+	for pname, va_idx in local_pkg.fmt_vararg_procs {
+		epkg.fmt_vararg_procs[project_index_own(idx, pname)] = va_idx
 	}
 
 	idx.packages_by_dir[clean_abs] = epkg
@@ -950,9 +982,16 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				if target_dir == BUILTIN_OS_PKG {
 					return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = raw}
 				}
+				if target_dir == BUILTIN_IO_PKG {
+					return Type_Info{kind = .Enum, type_name = "io.Error", raw_type = raw}
+				}
 				if target_dir == BUILTIN_IMAGE_PKG || target_dir == BUILTIN_IMAGE_PNG_PKG ||
 				   target_dir == BUILTIN_IMAGE_BMP_PKG || target_dir == BUILTIN_IMAGE_JPEG_PKG {
 					return Type_Info{kind = .Enum, type_name = "image.Image_Error", raw_type = raw}
+				}
+			case "Raw_Dynamic_Array":
+				if target_dir == BUILTIN_RUNTIME_PKG {
+					return Type_Info{pkg_dir = BUILTIN_RUNTIME_PKG, type_name = "Raw_Dynamic_Array", raw_type = raw}
 				}
 			case "Encoding_Error":
 				return Type_Info{kind = .Enum, type_name = "Encoding_Error", raw_type = raw}
@@ -985,7 +1024,8 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				}
 				if target_dir != BUILTIN_JSON_PKG && target_dir != BUILTIN_BUILTIN_PKG &&
 				   target_dir != BUILTIN_OS_PKG && target_dir != BUILTIN_BASE64_PKG &&
-				   target_dir != BUILTIN_DIFF_PKG && target_dir != BUILTIN_NET_PKG {
+				   target_dir != BUILTIN_DIFF_PKG && target_dir != BUILTIN_NET_PKG &&
+				   target_dir != BUILTIN_IO_PKG && target_dir != BUILTIN_FMT_PKG {
 					ti := Type_Info{pkg_dir = target_dir, type_name = e.field.name, raw_type = raw}
 					return symtab_resolve_alias(pkg, ti, ss)
 				}
@@ -1027,6 +1067,24 @@ symtab_elem_type :: proc(pkg: ^Package_Symtab, ti: Type_Info, file_imports: ^map
 	}
 	if elem == "string" {
 		return Type_Info{kind = .String, is_ptr = is_ptr, type_name = "string", raw_type = ti.elem_type}
+	}
+	if elem == "f16" {
+		return Type_Info{is_ptr = is_ptr, type_name = "f16", raw_type = ti.elem_type}
+	}
+	if strings.has_prefix(elem, "[") {
+		if close_b := strings.index_byte(elem, ']'); close_b > 1 {
+			len_str := strings.trim_space(elem[1:close_b])
+			if flen, fok := strconv.parse_int(len_str); fok && flen > 0 {
+				return Type_Info{
+					kind      = .Fixed_Array,
+					is_ptr    = is_ptr,
+					pkg_dir   = ti.pkg_dir,
+					elem_type = strings.trim_space(elem[close_b + 1:]),
+					fixed_len = flen,
+					raw_type  = ti.elem_type,
+				}
+			}
+		}
 	}
 	if strings.has_prefix(elem, "[dynamic]") {
 		return Type_Info{
@@ -1184,6 +1242,26 @@ symtab_infer_expr :: proc(
 			ti.raw_type = ""
 			return ti
 		}
+		if e.op.kind == .Add || e.op.kind == .Sub || e.op.kind == .Xor {
+			ti := symtab_infer_expr(pkg, ss, src, e.expr, file_globals, file_imports)
+			if ti.kind == .Fixed_Array && ti.fixed_len > 0 {
+				return ti
+			}
+		}
+		return {}
+
+	case ^ast.Binary_Expr:
+		#partial switch e.op.kind {
+		case .Add, .Sub, .Mul, .Quo, .Mod, .Mod_Mod, .And, .Or, .Xor, .And_Not, .Shl, .Shr:
+			lt := symtab_infer_expr(pkg, ss, src, e.left, file_globals, file_imports)
+			if lt.kind == .Fixed_Array && lt.fixed_len > 0 {
+				return lt
+			}
+			rt := symtab_infer_expr(pkg, ss, src, e.right, file_globals, file_imports)
+			if rt.kind == .Fixed_Array && rt.fixed_len > 0 {
+				return rt
+			}
+		}
 		return {}
 
 	case ^ast.Deref_Expr:
@@ -1239,6 +1317,18 @@ symtab_infer_expr :: proc(
 		if e.field != nil {
 			if base_ti.kind == .Source_Place && (e.field.name == "file_path" || e.field.name == "file" || e.field.name == "procedure") {
 				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
+			}
+			if base_ti.kind == .Fixed_Array && base_ti.fixed_len > 0 && len(e.field.name) >= 2 && len(e.field.name) <= 4 {
+				if _, sw_len, is_sw := parse_multi_swizzle(e.field.name, base_ti.fixed_len); is_sw {
+					return Type_Info{
+						kind       = .Fixed_Array,
+						pkg_dir    = base_ti.pkg_dir,
+						elem_type  = base_ti.elem_type,
+						fixed_len  = sw_len,
+						elem_expr  = base_ti.elem_expr,
+						origin_src = base_ti.origin_src,
+					}
+				}
 			}
 			if len(base_ti.type_name) > 0 {
 				if fti, ok := symtab_lookup_struct_field(pkg, base_ti.type_name, e.field.name, base_ti.pkg_dir); ok {
@@ -1324,7 +1414,7 @@ symtab_infer_expr :: proc(
 			if id.name == "string" {
 				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 			}
-			if id.name == "make" && len(e.args) >= 1 {
+			if (id.name == "make" || id.name == "make_soa") && len(e.args) >= 1 {
 				return symtab_type_from_expr(pkg, src, e.args[0], ss, file_imports)
 			}
 			if id.name == "new" && len(e.args) >= 1 {
@@ -1368,7 +1458,7 @@ symtab_infer_expr :: proc(
 					switch se.field.name {
 					case "string":
 						return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
-					case "make":
+					case "make", "make_soa":
 						if len(e.args) >= 1 do return symtab_type_from_expr(pkg, src, e.args[0], ss, file_imports)
 					case "new":
 						if len(e.args) >= 1 {
@@ -1411,6 +1501,12 @@ symtab_infer_expr :: proc(
 				}
 				if target_dir == BUILTIN_NET_PKG && se.field.name == "set_option" {
 					return Type_Info{kind = .Enum, type_name = "socket.Socket_Error", raw_type = "socket.Socket_Error"}
+				}
+				if target_dir == BUILTIN_IO_PKG {
+					switch se.field.name {
+					case "write_byte", "flush", "close", "destroy":
+						return Type_Info{kind = .Enum, type_name = "io.Error", raw_type = "io.Error"}
+					}
 				}
 				if target_dir == BUILTIN_RUNTIME_PKG && se.field.name == "arena_init" {
 					return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
@@ -1652,8 +1748,18 @@ symtab_infer_multi_rhs :: proc(
 					if target_dir == BUILTIN_OS_PKG && (se.field.name == "read_all_directory_by_path" || se.field.name == "read_directory_by_path") {
 						out := make([]Type_Info, 2, allocator)
 						out[0] = Type_Info{kind = .Slice, elem_type = "os.File_Info", raw_type = "[]os.File_Info"}
-						out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
+						out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 						return out
+					}
+					if target_dir == BUILTIN_IO_PKG {
+						switch se.field.name {
+						case "write", "read", "write_string", "write_full", "read_full",
+						     "read_at_least", "stream_write", "stream_read", "copy", "copy_n":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{type_name = "int", raw_type = "int"}
+							out[1] = Type_Info{kind = .Enum, type_name = "io.Error", raw_type = "io.Error"}
+							return out
+						}
 					}
 					if target_dir == BUILTIN_FILEPATH_PKG && (se.field.name == "join" || se.field.name == "abs") {
 						out := make([]Type_Info, 2, allocator)
@@ -1928,7 +2034,12 @@ symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 						}
 						pkg.enums[id.name] = variants
 					}
-				case ^ast.Proc_Lit, ^ast.Proc_Group:
+				case ^ast.Proc_Lit:
+					pkg.defined_procs[id.name] = true
+					if va_idx, is_fmt_va := proc_fmt_vararg_index(v, src, file_imports); is_fmt_va {
+						pkg.fmt_vararg_procs[id.name] = va_idx
+					}
+				case ^ast.Proc_Group:
 					pkg.defined_procs[id.name] = true
 				case:
 					if is_type_decl_rhs(val) {
@@ -2304,4 +2415,263 @@ scope_bind_proc_sig :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string,
 	}
 	bind_fl(pkg, ss, src, pt.params, file_imports)
 	bind_fl(pkg, ss, src, pt.results, file_imports)
+}
+
+// Parses a 2..4 component vector/array swizzle (e.g. "xy", "zw", "rgb", "xyz") valid for `[arr_len]T`.
+parse_multi_swizzle :: proc(name: string, arr_len: int) -> (indices: [4]int, count: int, ok: bool) {
+	n := len(name)
+	if n < 2 || n > 4 || arr_len < 2 || arr_len > 4 do return {}, 0, false
+	mode := u8(0) // 1 = xyzw, 2 = rgba
+	for i := 0; i < n; i += 1 {
+		ch := name[i]
+		idx := -1
+		ch_mode := u8(0)
+		switch ch {
+		case 'x': idx = 0; ch_mode = 1
+		case 'y': idx = 1; ch_mode = 1
+		case 'z': idx = 2; ch_mode = 1
+		case 'w': idx = 3; ch_mode = 1
+		case 'r': idx = 0; ch_mode = 2
+		case 'g': idx = 1; ch_mode = 2
+		case 'b': idx = 2; ch_mode = 2
+		case 'a': idx = 3; ch_mode = 2
+		case: return {}, 0, false
+		}
+		if mode == 0 {
+			mode = ch_mode
+		} else if mode != ch_mode {
+			return {}, 0, false
+		}
+		if idx >= arr_len do return {}, 0, false
+		indices[i] = idx
+	}
+	return indices, n, true
+}
+
+os_mask_popcount :: proc(m: OS_Mask) -> int {
+	n := 0
+	for tag in OS_Tag {
+		if tag in m do n += 1
+	}
+	return n
+}
+
+@(private = "file")
+os_tag_mask_from_name :: proc(name: string) -> (mask: OS_Mask, ok: bool) {
+	switch name {
+	case "linux":   return {.Linux}, true
+	case "windows": return {.Windows}, true
+	case "darwin":  return {.Darwin}, true
+	case "freebsd": return {.FreeBSD}, true
+	case "openbsd": return {.OpenBSD}, true
+	case "netbsd":  return {.NetBSD}, true
+	case "unix":    return OS_MASK_UNIX, true
+	}
+	return {}, false
+}
+
+// Computes the set of target OSes on which an Odin source file compiles, from its
+// filename suffix (`*_linux.odin`, `*_windows.odin`, `*_unix.odin`, ...) and leading `#+build` tags.
+file_os_mask :: proc(filename: string, src: string) -> OS_Mask {
+	mask := OS_MASK_ALL
+
+	// 1. Filename OS suffix (supports both `foo_linux.odin`, `foo_linux_test.odin`, and `foo_test_linux.odin`).
+	base := filepath.base(filename)
+	stem := strings.trim_suffix(base, ".odin")
+	check_suffix :: proc(s: string) -> (m: OS_Mask, ok: bool) {
+		if strings.has_suffix(s, "_linux")   do return {.Linux}, true
+		if strings.has_suffix(s, "_windows") do return {.Windows}, true
+		if strings.has_suffix(s, "_darwin")  do return {.Darwin}, true
+		if strings.has_suffix(s, "_freebsd") do return {.FreeBSD}, true
+		if strings.has_suffix(s, "_openbsd") do return {.OpenBSD}, true
+		if strings.has_suffix(s, "_netbsd")  do return {.NetBSD}, true
+		if strings.has_suffix(s, "_unix")    do return OS_MASK_UNIX, true
+		return {}, false
+	}
+	if sm, sok := check_suffix(stem); sok {
+		mask &= sm
+	} else if strings.has_suffix(stem, "_test") {
+		if sm2, sok2 := check_suffix(strings.trim_suffix(stem, "_test")); sok2 {
+			mask &= sm2
+		}
+	}
+
+	// 2. Leading `#+build` directives before `package`.
+	rest := src
+	for line in strings.split_lines_iterator(&rest) {
+		trimmed := strings.trim_space(line)
+		if len(trimmed) == 0 do continue
+		if strings.has_prefix(trimmed, "package ") || strings.has_prefix(trimmed, "package\t") ||
+		   strings.has_prefix(trimmed, "module ") || strings.has_prefix(trimmed, "module\t") {
+			break
+		}
+		if !strings.has_prefix(trimmed, "#+build") do continue
+		body := strings.trim_space(trimmed[len("#+build"):])
+		if cmt := strings.index(body, "//"); cmt >= 0 {
+			body = strings.trim_space(body[:cmt])
+		}
+		line_mask: OS_Mask
+		has_os_term := false
+		for part in strings.split_iterator(&body, ",") {
+			tok := strings.trim_space(part)
+			if len(tok) == 0 do continue
+			neg := false
+			if tok[0] == '!' {
+				neg = true
+				tok = strings.trim_space(tok[1:])
+			}
+			if tm, ok := os_tag_mask_from_name(tok); ok {
+				has_os_term = true
+				if neg {
+					line_mask |= (OS_MASK_ALL - tm)
+				} else {
+					line_mask |= tm
+				}
+			}
+		}
+		if has_os_term {
+			mask &= line_mask
+		}
+	}
+
+	if mask == {} do return OS_MASK_ALL
+	return mask
+}
+
+@(private = "file")
+is_fmt_printf_proc_name :: proc(name: string) -> bool {
+	switch name {
+	case "bprintf", "sbprintf", "aprintf", "tprintf", "printf", "eprintf",
+	     "printfln", "eprintfln", "fprintf", "wprintf",
+	     "printf_buffer", "printf_builder", "printf_alloc":
+		return true
+	}
+	return false
+}
+
+@(private = "file")
+stmt_forwards_vararg_to_fmt :: proc(stmt: ^ast.Stmt, vname: string, file_imports: ^map[string]string) -> bool {
+	if stmt == nil do return false
+	#partial switch s in stmt.derived_stmt {
+	case ^ast.Block_Stmt:
+		for child in s.stmts {
+			if stmt_forwards_vararg_to_fmt(child, vname, file_imports) do return true
+		}
+	case ^ast.Expr_Stmt:
+		return expr_forwards_vararg_to_fmt(s.expr, vname, file_imports)
+	case ^ast.Assign_Stmt:
+		for e in s.rhs {
+			if expr_forwards_vararg_to_fmt(e, vname, file_imports) do return true
+		}
+	case ^ast.Value_Decl:
+		for e in s.values {
+			if expr_forwards_vararg_to_fmt(e, vname, file_imports) do return true
+		}
+	case ^ast.Return_Stmt:
+		for e in s.results {
+			if expr_forwards_vararg_to_fmt(e, vname, file_imports) do return true
+		}
+	case ^ast.Defer_Stmt:
+		return stmt_forwards_vararg_to_fmt(s.stmt, vname, file_imports)
+	case ^ast.If_Stmt:
+		if stmt_forwards_vararg_to_fmt(s.init, vname, file_imports) do return true
+		if expr_forwards_vararg_to_fmt(s.cond, vname, file_imports) do return true
+		if stmt_forwards_vararg_to_fmt(s.body, vname, file_imports) do return true
+		if stmt_forwards_vararg_to_fmt(s.else_stmt, vname, file_imports) do return true
+	case ^ast.When_Stmt:
+		if stmt_forwards_vararg_to_fmt(s.body, vname, file_imports) do return true
+		if stmt_forwards_vararg_to_fmt(s.else_stmt, vname, file_imports) do return true
+	case ^ast.For_Stmt:
+		if stmt_forwards_vararg_to_fmt(s.body, vname, file_imports) do return true
+	case ^ast.Range_Stmt:
+		if stmt_forwards_vararg_to_fmt(s.body, vname, file_imports) do return true
+	case ^ast.Switch_Stmt:
+		if stmt_forwards_vararg_to_fmt(s.body, vname, file_imports) do return true
+	case ^ast.Case_Clause:
+		for child in s.body {
+			if stmt_forwards_vararg_to_fmt(child, vname, file_imports) do return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+expr_forwards_vararg_to_fmt :: proc(expr: ^ast.Expr, vname: string, file_imports: ^map[string]string) -> bool {
+	if expr == nil do return false
+	#partial switch e in expr.derived_expr {
+	case ^ast.Paren_Expr:
+		return expr_forwards_vararg_to_fmt(e.expr, vname, file_imports)
+	case ^ast.Type_Cast:
+		return expr_forwards_vararg_to_fmt(e.expr, vname, file_imports)
+	case ^ast.Auto_Cast:
+		return expr_forwards_vararg_to_fmt(e.expr, vname, file_imports)
+	case ^ast.Unary_Expr:
+		return expr_forwards_vararg_to_fmt(e.expr, vname, file_imports)
+	case ^ast.Binary_Expr:
+		return expr_forwards_vararg_to_fmt(e.left, vname, file_imports) || expr_forwards_vararg_to_fmt(e.right, vname, file_imports)
+	case ^ast.Ternary_If_Expr:
+		return expr_forwards_vararg_to_fmt(e.x, vname, file_imports) || expr_forwards_vararg_to_fmt(e.y, vname, file_imports)
+	case ^ast.Call_Expr:
+		if se, is_se := e.expr.derived_expr.(^ast.Selector_Expr); is_se && se.field != nil && is_fmt_printf_proc_name(se.field.name) {
+			if pid, is_pid := se.expr.derived_expr.(^ast.Ident); is_pid {
+				is_fmt := false
+				if file_imports != nil {
+					is_fmt = file_imports^[pid.name] == BUILTIN_FMT_PKG
+				} else {
+					is_fmt = pid.name == "fmt"
+				}
+				if is_fmt {
+					if e.ellipsis.kind == .Ellipsis && len(e.args) > 0 {
+						if aid, is_aid := e.args[len(e.args) - 1].derived_expr.(^ast.Ident); is_aid && aid.name == vname {
+							return true
+						}
+					}
+					for arg in e.args {
+						if el, is_el := arg.derived_expr.(^ast.Ellipsis); is_el && el.expr != nil {
+							if aid, is_aid := el.expr.derived_expr.(^ast.Ident); is_aid && aid.name == vname {
+								return true
+							}
+						}
+					}
+				}
+			}
+		}
+		for arg in e.args {
+			if expr_forwards_vararg_to_fmt(arg, vname, file_imports) do return true
+		}
+	}
+	return false
+}
+
+// Detects a procedure with a non-#c_vararg `..any` parameter that forwards `..args`
+// directly into a `fmt.*printf*` call, returning its positional parameter index and the `any` type expr.
+proc_fmt_vararg_info :: proc(lit: ^ast.Proc_Lit, src: string, file_imports: ^map[string]string = nil) -> (va_idx: int, any_expr: ^ast.Expr, ok: bool) {
+	if lit == nil || lit.type == nil || lit.type.params == nil || lit.body == nil do return 0, nil, false
+	pos := 0
+	for field in lit.type.params.list {
+		if field == nil do continue
+		count := max(len(field.names), 1)
+		if field.type != nil {
+			if el, is_el := field.type.derived_expr.(^ast.Ellipsis); is_el && el.expr != nil {
+				if tid, is_tid := el.expr.derived_expr.(^ast.Ident); is_tid && tid.name == "any" && len(field.names) == 1 {
+					lo := clamp(field.pos.offset, 0, len(src))
+					hi := clamp(field.end.offset, lo, len(src))
+					if !strings.contains(src[lo:hi], "#c_vararg") {
+						if nid, is_nid := field.names[0].derived_expr.(^ast.Ident); is_nid {
+							if stmt_forwards_vararg_to_fmt(lit.body, nid.name, file_imports) {
+								return pos, el.expr, true
+							}
+						}
+					}
+				}
+			}
+		}
+		pos += count
+	}
+	return 0, nil, false
+}
+
+proc_fmt_vararg_index :: proc(lit: ^ast.Proc_Lit, src: string, file_imports: ^map[string]string = nil) -> (va_idx: int, ok: bool) {
+	idx, _, found := proc_fmt_vararg_info(lit, src, file_imports)
+	return idx, found
 }

@@ -2265,10 +2265,10 @@ run_ops :: proc(dir: string, alloc: runtime.Allocator, opts: runtime.Logger_Opti
 
 	// os.exists and os.read_all_directory_by_path.
 	testing.expect(t, strings.contains(out, "if !os.path_exists(dir)"))
-	testing.expect(t, strings.contains(out, "e1, _ := os.read_directory_entries(context.allocator, dir)"))
-	testing.expect(t, strings.contains(out, "e2, _ := os.read_directory_entries(context.allocator, dir)"))
-	testing.expect(t, strings.contains(out, "e3, _ := os.read_directory_entries(alloc, dir)"))
-	testing.expect(t, strings.contains(out, "e4, _ := os.read_directory_entries(alloc, dir)"))
+	testing.expect(t, strings.contains(out, "e1, _ := os.read_directory_entries_err(context.allocator, dir)"))
+	testing.expect(t, strings.contains(out, "e2, _ := os.read_directory_entries_err(context.allocator, dir)"))
+	testing.expect(t, strings.contains(out, "e3, _ := os.read_directory_entries_err(alloc, dir)"))
+	testing.expect(t, strings.contains(out, "e4, _ := os.read_directory_entries_err(alloc, dir)"))
 
 	// queue.* lowering.
 	testing.expect(t, strings.contains(out, `import queue "formula:collections"`))
@@ -3187,7 +3187,7 @@ exercise :: proc(dir, name, text: string, seed, msg, sig_in: []u8, alloc := cont
 	testing.expect_value(t, stats.rule_counts["filepath_join_two_value"], 1)
 	testing.expect_value(t, stats.rule_counts["filepath_call"], 4)
 	testing.expect_value(t, stats.rule_counts["os_read_all_directory_by_path"], 1)
-	testing.expect_value(t, stats.rule_counts["os_write_bool_nil_cmp"], 2)
+	testing.expect_value(t, stats.rule_counts["os_write_bool_nil_cmp"], 1)
 	testing.expect_value(t, stats.rule_counts["sync_atomic_cas_single_val"], 1)
 	testing.expect_value(t, stats.rule_counts["sync_atomic_cas_discard"], 1)
 	testing.expect_value(t, stats.rule_counts["ed25519_symbol"], 4)
@@ -3201,8 +3201,8 @@ exercise :: proc(dir, name, text: string, seed, msg, sig_in: []u8, alloc := cont
 	testing.expectf(t, strings.contains(out, "b := filepath.base_name(p)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "e := filepath.extension(p)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "a := filepath.is_absolute(p)"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "entries, derr := os.read_directory_entries(context.allocator, dir)"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "if !derr { return false }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "entries, derr := os.read_directory_entries_err(context.allocator, dir)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if derr != .None { return false }"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_, _ = sync.atomic_compare_exchange_strong(&flag, old, u8(2))"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "priv: ed25519.Ed25519_Seed"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "pub_bytes: [ed25519.ED25519_PUBLIC_KEY_SIZE]u8"), "got:\n%s", out)
@@ -4283,5 +4283,248 @@ serve_once :: proc(raw_path: string) -> (int, bool) {
 	testing.expectf(t, strings.contains(out, "socket.tcp_read(socket.Tcp_Stream{handle = client}, buf[:])"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "socket.tcp_write(socket.Tcp_Stream{handle = client}, buf[:n])"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "net.percent_decode(_buf, _s)"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave18_fsx_os_mask_and_read_dir_err :: proc(t: ^testing.T) {
+	watch_common := `package fsx
+Watch :: struct {
+	native: Watch_Native,
+}
+`
+	watch_linux := `package fsx
+import "core:os"
+import "core:sys/linux"
+Watch_Native :: struct {
+	paths: map[linux.Wd]string,
+}
+close_linux :: proc(w: ^Watch) {
+	n := &w.native
+	for wd, p in w.native.paths {
+		_ = wd
+		delete(p)
+	}
+	delete(w.native.paths)
+	if old, ok := n.paths[0]; ok { _ = old }
+	n.paths[1] = "a"
+}
+read_dir :: proc(dir: string) -> ([]os.File_Info, os.Error) {
+	infos, err := os.read_all_directory_by_path(dir, context.allocator)
+	if err != nil { return nil, err }
+	return infos, nil
+}
+`
+	watch_windows := `package fsx
+Watch_Native :: struct {
+	paths: [dynamic]string,
+}
+close_windows :: proc(w: ^Watch) {
+	for p in w.native.paths { delete(p) }
+	delete(w.native.paths)
+}
+`
+	watch_other := `#+build !windows
+#+build !linux
+package fsx
+Watch_Native :: struct {}
+`
+	inputs := [?]Source_Input{
+		{filename = "src/fsx/watch.odin",         src = watch_common},
+		{filename = "src/fsx/watch_linux.odin",   src = watch_linux},
+		{filename = "src/fsx/watch_other.odin",   src = watch_other},
+		{filename = "src/fsx/watch_windows.odin", src = watch_windows},
+	}
+	imap, imap_ok := import_map_build("")
+	testing.expect(t, imap_ok)
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	outs, all_ok := translate_package_sources(inputs[:], &opts, &stats)
+	defer {
+		for o in outs do delete(o)
+		delete(outs)
+	}
+
+	testing.expect(t, all_ok)
+	linux_out := outs[1]
+	win_out := outs[3]
+	testing.expectf(t, strings.contains(linux_out, "for _me0 in w.native.paths.entries"), "linux:\n%s", linux_out)
+	testing.expectf(t, strings.contains(linux_out, "memory.allocator_free_string(context.allocator, p)"), "linux:\n%s", linux_out)
+	testing.expectf(t, strings.contains(linux_out, "collections.map_alloc_destroy(&w.native.paths)"), "linux:\n%s", linux_out)
+	testing.expectf(t, strings.contains(linux_out, "if old, ok := collections.map_alloc_get(&n.paths, 0); ok"), "linux:\n%s", linux_out)
+	testing.expectf(t, strings.contains(linux_out, `collections.map_alloc_set(&n.paths, 1, "a")`), "linux:\n%s", linux_out)
+	testing.expectf(t, strings.contains(linux_out, "os.read_directory_entries_err(context.allocator, dir)"), "linux:\n%s", linux_out)
+	testing.expectf(t, strings.contains(linux_out, "if err != .None { return nil, err }"), "linux:\n%s", linux_out)
+	testing.expectf(t, strings.contains(linux_out, "return infos, .None"), "linux:\n%s", linux_out)
+	testing.expectf(t, strings.contains(win_out, "collections.array_alloc_slice(&w.native.paths)"), "win:\n%s", win_out)
+	testing.expectf(t, strings.contains(win_out, "collections.array_alloc_destroy(&w.native.paths)"), "win:\n%s", win_out)
+}
+
+@(test)
+test_wave18_raw_layout_f16_strings_compare :: proc(t: ^testing.T) {
+	src := `package wave18_core
+
+import "base:runtime"
+import "core:strings"
+
+Holder :: struct {
+	props:  [dynamic]int,
+	curves: [dynamic][4]f16,
+}
+
+OFF_LEN :: u32(offset_of(runtime.Raw_Dynamic_Array, len))
+OFF_CAP :: u32(offset_of(runtime.Raw_Dynamic_Array, cap))
+OFF_DATA :: u32(offset_of(runtime.Raw_Dynamic_Array, data))
+SZ_DYN :: u32(size_of(runtime.Raw_Dynamic_Array))
+OFF_SLICE_DATA :: u32(offset_of(runtime.Raw_Slice, data))
+OFF_SLICE_LEN :: u32(offset_of(runtime.Raw_Slice, len))
+SZ_SLICE :: u32(size_of(runtime.Raw_Slice))
+
+touch :: proc(h: ^Holder, raw_ptr: rawptr, a, b: string) -> bool {
+	r := (^runtime.Raw_Dynamic_Array)(&h.props)
+	if r.len < r.cap { r.len += 1 }
+	(cast(^runtime.Raw_Dynamic_Array)&h.props).len = 0
+	r.allocator = runtime.Allocator{procedure = runtime.panic_allocator_proc}
+	x := f16(1.5)
+	append(&h.curves, [4]f16{f16(2.0), x, 0, 0})
+	t0 := h.curves[0]
+	v0 := f32(t0[0])
+	v1 := f32(transmute(f16)u16(0x3c00))
+	v2 := f64((^f16)(raw_ptr)^)
+	_ = v0; _ = v1; _ = v2
+	return strings.compare(a, b) < 0
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["offset_of_raw_dynamic_array"], 3)
+	testing.expect_value(t, stats.rule_counts["size_of_raw_dynamic_array"], 1)
+	testing.expect_value(t, stats.rule_counts["offset_of_raw_slice"], 2)
+	testing.expect_value(t, stats.rule_counts["size_of_raw_slice"], 1)
+	testing.expect_value(t, stats.rule_counts["raw_dynamic_array_cast_unwrap"], 2)
+	testing.expect_value(t, stats.rule_counts["raw_dynamic_array_field"], 4)
+	testing.expect_value(t, stats.rule_counts["runtime_panic_allocator_proc"], 1)
+	testing.expect_value(t, stats.rule_counts["f16_cast_to_f32_to_f16"], 2)
+	testing.expect_value(t, stats.rule_counts["f16_to_f32_cast"], 2)
+	testing.expect_value(t, stats.rule_counts["f16_to_f64_cast"], 1)
+	testing.expect_value(t, stats.rule_counts["strings_compare"], 1)
+
+	testing.expectf(t, strings.contains(out, "OFF_LEN :: u32(offset_of(collections.Array(u8), count))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "OFF_CAP :: u32(offset_of(collections.Array(u8), capacity))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "OFF_DATA :: u32(offset_of(collections.Array(u8), data))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "SZ_DYN :: u32(size_of(collections.Array(u8)))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "OFF_SLICE_DATA :: u32(0)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "OFF_SLICE_LEN :: u32(size_of(rawptr))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "SZ_SLICE :: u32(size_of([]u8))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "r := &h.props"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if r.count < r.capacity { r.count += 1 }"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "(&h.props).count = 0"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "x := math.f32_to_f16(f32(1.5))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "v0 := math.f16_to_f32(t0[0])"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "v1 := math.f16_to_f32(transmute(math.Float16)u16(0x3c00))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "v2 := f64(math.f16_to_f32((^math.Float16)(raw_ptr)^))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `((proc "contextless" (_a, _b: string) -> int { if _a < _b do return -1; if _a > _b do return 1; return 0 })(a, b)) < 0`), "got:\n%s", out)
+}
+
+@(test)
+test_wave18_platform_swizzles_and_soa_builtins :: proc(t: ^testing.T) {
+	src := `package wave18_ui
+
+import "core:fmt"
+import "core:io"
+import "core:unicode/utf8"
+
+Pdf_Out :: struct { w: io.Writer, ok: bool }
+
+pdf_put :: proc(p: ^Pdf_Out, bytes: []u8) {
+	n, err := io.write(p.w, bytes)
+	if err != nil || n != len(bytes) { p.ok = false }
+}
+
+pdf_putf :: proc(p: ^Pdf_Out, format: string, args: ..any) {
+	buf: [64]u8
+	pdf_put(p, transmute([]u8)fmt.bprintf(buf[:], format, ..args))
+}
+
+status_say :: proc(format: string, args: ..any, shown_ms := 3000) {
+	_ = fmt.aprintf(format, ..args)
+	_ = shown_ms
+}
+
+my_stream :: proc(data: rawptr, mode: io.Stream_Mode, p: []byte, offset: i64, whence: io.Seek_From) -> (n: i64, err: io.Error) {
+	return i64(len(p)), nil
+}
+
+Node :: struct { x: int }
+Dock :: struct { nodes: #soa[dynamic]Node }
+
+get_vec :: proc() -> [4]f32 { return {1, 2, 3, 4} }
+
+exercise :: proc(p: ^Pdf_Out, d: ^Dock, raw: []u8, src_rect: [4]f32, tex: f32) {
+	pdf_putf(p, "%d 0 obj\n", 42)
+	pdf_putf(p, "endobj\n")
+	status_say("item %d", 7, shown_ms = 500)
+
+	s := string(raw)
+	r1, _ := utf8.decode_rune(s)
+	r2, _ := utf8.decode_rune(string(raw))
+	r3, _ := utf8.decode_rune(raw)
+	_ = r1; _ = r2; _ = r3
+
+	srcn := src_rect / tex
+	s0 := srcn.xy * tex
+	s1 := srcn.zw * tex
+	p3 := get_vec().xy - s0
+	_ = s1; _ = p3
+
+	tmp := make_soa(#soa[dynamic]Node, 0, 8)
+	reserve_soa(&tmp, 16)
+	append_soa(&tmp, Node{x = 1})
+	resize_soa(&tmp, 2)
+	clear_soa(&d.nodes)
+	delete_soa(d.nodes)
+	delete_soa(tmp)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["fmt_vararg_proc_param"], 2)
+	testing.expect_value(t, stats.rule_counts["fmt_vararg_call_wrap"], 2)
+	testing.expect_value(t, stats.rule_counts["return_nil_to_enum_none"], 1)
+	testing.expect_value(t, stats.rule_counts["utf8_decode_rune_in_string"], 2)
+	testing.expect_value(t, stats.rule_counts["swizzle_read"], 3)
+
+	testing.expectf(t, strings.contains(out, "if err != .None || n != len(bytes)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "pdf_putf :: proc(p: ^Pdf_Out, format: string, args: ..fmt.Value)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "status_say :: proc(format: string, args: ..fmt.Value, shown_ms: int = 3000)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `pdf_putf(p, "%d 0 obj\n", fmt.value(42))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `pdf_putf(p, "endobj\n")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `status_say("item %d", fmt.value(7), shown_ms = 500)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "return i64(len(p)), .None"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "r1, _ := utf8.decode_rune_in_string(s)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "r2, _ := utf8.decode_rune_in_string(string(raw))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "r3, _ := utf8.decode_rune(raw)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "s0 := ([2]f32{srcn[0], srcn[1]}) * tex"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "s1 := ([2]f32{srcn[2], srcn[3]}) * tex"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `p3 := ((proc "contextless" (_v: [4]f32) -> [2]f32 { return {_v[0], _v[1]} })(get_vec())) - s0`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "tmp := collections.array_alloc_make(context.allocator, Node, 8)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_reserve(&tmp, 16)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_append(&tmp, Node{x = 1})"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_ = collections.array_alloc_resize(&tmp, 2)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_clear(&d.nodes)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_destroy(&d.nodes)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_destroy(&tmp)"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 }
