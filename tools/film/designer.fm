@@ -109,13 +109,11 @@ designer_shoot :: proc(path: string) -> string {
 		dtap(&rec, "seg1", within = vm, glide = 0.22, after = 0.65) // Live Done checkmarks + Last run card
 	}
 
-	// 5. Switch to Settings template, toggle Light mode, Layers outline & Mobile 390 viewport, back to Dark (~4.2 s).
+	// 5. Switch to Settings screen, toggle Light mode, Layers outline & Mobile 390 viewport, back to Dark (~4.2 s).
 	if vm := film.box(&rec, "view_mode"); vm != nil {
 		dtap(&rec, "seg0", within = vm, glide = 0.20, after = 0.16)
 	}
-	if dtap(&rec, "tpl_select", glide = 0.24, after = 0.12) {
-		dtap(&rec, "", "Settings", glide = 0.20, after = 0.45)
-	}
+	dtap(&rec, "scr_btn_1", glide = 0.24, after = 0.45) // Switch to Settings screen
 	dtap(&rec, "tb_theme", glide = 0.22, after = 0.70) // Light mode (auto-switches from Dark_Only Graphite)
 	if lt := film.box(&rec, "left_tab"); lt != nil {
 		dtap(&rec, "seg1", within = lt, glide = 0.22, after = 0.45) // Layers outline in Light mode

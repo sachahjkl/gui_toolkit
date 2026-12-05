@@ -19,7 +19,7 @@ ACTION_PORT_TEXT   :: flowgraph.Port_Kind(1)
 ACTION_PORT_NUMBER :: flowgraph.Port_Kind(2)
 ACTION_PORT_BOOL   :: flowgraph.Port_Kind(3)
 
-ACTION_NODE_COUNT :: 18
+ACTION_NODE_COUNT :: 19
 ACTION_MAX_STEPS  :: 64
 
 // Indices into `ACTION_CATALOG.nodes` (keep in exact catalog order).
@@ -46,6 +46,8 @@ Action_Node_Kind :: enum int {
 	If_Condition,
 	Format_Text,
 	Call_Proc,
+	// Navigation (grouped under "State & UI" in the palette)
+	Navigate_Screen,
 }
 
 ACTION_CATALOG := flowgraph.Catalog{
@@ -330,6 +332,19 @@ ACTION_CATALOG := flowgraph.Catalog{
 				{name = "args", title = "Arguments", type = .Text, placeholder = "s", default_text = "s"},
 			},
 		},
+		{
+			name    = "navigate_screen",
+			title   = "Navigate Screen",
+			group   = "State & UI",
+			icon    = lucide.ARROW_RIGHT_CIRCLE,
+			tags    = {"screen", "navigate", "route", "page", "switch"},
+			effect  = true,
+			inputs  = {{name = "when", kind = ACTION_PORT_FLOW, multiple = true}},
+			outputs = {{name = "done", kind = ACTION_PORT_FLOW, on = .Done}},
+			params  = {
+				{name = "screen", title = "Screen", type = .List, placeholder = "Select screen..."},
+			},
+		},
 	},
 }
 
@@ -346,6 +361,7 @@ Action_Effect_Kind :: enum u8 {
 	Set_Theme,
 	Log,
 	Call_Proc,
+	Navigate_Screen,
 }
 
 Action_Effect :: struct {
@@ -539,6 +555,25 @@ action_graph_rename_target :: proc(doc: ^Blueprint, node_id: i32, old_label, new
 	}
 }
 
+// Updates screen parameters in `doc.actions` when a project screen is renamed.
+action_graph_rename_screen :: proc(doc: ^Blueprint, old_name, new_name: string, allocator: Allocator) {
+	if doc == nil || old_name == "" || new_name == "" || old_name == new_name do return
+	ctx := context
+	ctx.allocator = allocator
+	push_context ctx {
+		for &n in collections.array_alloc_slice(&doc.actions.nodes) {
+			if Action_Node_Kind(n.kind) != .Navigate_Screen do continue
+			_, idx := flowgraph.param_def(&ACTION_CATALOG, &n, "screen")
+			if idx < 0 do continue
+			p := n.params[idx]
+			if p.text == old_name {
+				p.text = new_name
+				flowgraph.param_set(&n, idx, p)
+			}
+		}
+	}
+}
+
 // Concise subtitle summary rendered under a node's title in `ui.node_graph`.
 action_node_subtitle :: proc(n: ^flowgraph.Node, allocator: Allocator = context.temp_allocator) -> string {
 	if n == nil || n.kind < 0 || n.kind >= ACTION_NODE_COUNT do return ""
@@ -601,6 +636,9 @@ action_node_subtitle :: proc(n: ^flowgraph.Node, allocator: Allocator = context.
 		pn := flowgraph.param_text(&ACTION_CATALOG, n, "proc_name")
 		ar := flowgraph.param_text(&ACTION_CATALOG, n, "args")
 		return fmt.printf_alloc(allocator, "%s(%s)", fmt.value(pn), fmt.value(ar))
+	case .Navigate_Screen:
+		sc := flowgraph.param_text(&ACTION_CATALOG, n, "screen")
+		return sc != "" ? fmt.printf_alloc(allocator, "-> %s", fmt.value(sc)) : "no screen"
 	}
 	return ""
 }
@@ -778,6 +816,30 @@ action_graph_populate_template_inner :: proc(doc: ^Blueprint, tpl: Template_Kind
 		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_tog, 1, n_if, 2})
 		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_if, 0, n_then, 0})
 		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_if, 1, n_else, 0})
+
+	case .Blank:
+		// Empty canvas starts with an empty workflow graph.
+
+	case .Form:
+		n_sub := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 30})
+		set_param_target(doc, g, n_sub, "Submit", .On_Click)
+		n_toast := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Show_Toast), {260, 30})
+		set_param_number(g, n_toast, "intent", 1)
+		set_param_text(g, n_toast, "message", "Request submitted")
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_sub, 0, n_toast, 0})
+
+		n_rst := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 170})
+		set_param_target(doc, g, n_rst, "Reset", .On_Click)
+		n_rf := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Reset_Form), {260, 170})
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_rst, 0, n_rf, 0})
+
+	case .Auth:
+		n_in := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.On_Click), {0, 30})
+		set_param_target(doc, g, n_in, "Sign In", .On_Click)
+		n_toast := flowgraph.node_add(g, &ACTION_CATALOG, int(Action_Node_Kind.Show_Toast), {260, 30})
+		set_param_number(g, n_toast, "intent", 1)
+		set_param_text(g, n_toast, "message", "Signed in")
+		_, _ = flowgraph.link(g, &ACTION_CATALOG, {n_in, 0, n_toast, 0})
 	}
 }
 
@@ -1176,6 +1238,16 @@ action_graph_trigger :: proc(
 			})
 			collections.map_alloc_set(&ctx.states, nid, ui.Graph_Node_State.Done)
 			collections.map_alloc_set(&ctx.messages, nid, fmt.printf_alloc(context.temp_allocator, "%s(%s)", fmt.value(pn), fmt.value(ar)))
+			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
+
+		case .Navigate_Screen:
+			scr := flowgraph.param_text(&ACTION_CATALOG, n, "screen")
+			collections.array_alloc_append(&res.effects, Action_Effect{
+				kind = .Navigate_Screen,
+				text = strings.clone_or_empty(result_allocator, scr),
+			})
+			collections.map_alloc_set(&ctx.states, nid, ui.Graph_Node_State.Done)
+			collections.map_alloc_set(&ctx.messages, nid, scr != "" ? scr : "No screen")
 			enqueue_flow_out(&doc.actions, nid, 0, &flow_q)
 		}
 	}

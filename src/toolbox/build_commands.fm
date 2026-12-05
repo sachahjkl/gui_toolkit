@@ -47,7 +47,7 @@ Build_Mode :: enum u8 {
 // Beside the program, its mode ("<program>.mode"): Odin writes nothing in the executable that says how it was built.
 MODE_SUFFIX :: ".mode"
 // The project's pinned Odin (Build_Options.pinned_odin), and the variable that builds with another one anyway.
-ODIN_PIN_FILE :: ROOT_MARK_DEFAULT
+ODIN_PIN_FILE :: "odin.version"
 ANY_ODIN_ENV  :: "GT_ANY_ODIN"
 
 // A program's own check: true when it holds; else it said why.
@@ -320,7 +320,7 @@ check_step :: proc(o: Build_Options, step: Check_Step) -> bool {
 		_ = os.write_standard_error("check: no changelog command (Build_Options.changelog_command: changelog.command(project))\n")
 		return false
 	case .Scopes:
-		return check_scopes(project_src(p))
+		return check_scopes(project_src(p), fmt.printf_alloc(context.temp_allocator, "%s/src", fmt.value(toolkit_dir(p))))
 	case .Checks:
 		for c in o.checks {
 			if !c(p) { return false }

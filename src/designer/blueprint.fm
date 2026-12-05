@@ -81,6 +81,16 @@ Template_Kind :: enum u8 {
 	App_Shell,
 	Settings,
 	Dialog,
+	Blank,
+	Form,
+	Auth,
+}
+
+// Target placement when dragging a node or palette component onto the Layers tree or Canvas.
+Drop_Position :: enum u8 {
+	Before,
+	Inside,
+	After,
 }
 
 // Per-node styling uses Trame's native Intent, Button_Face, and Hue types.
@@ -256,6 +266,9 @@ blueprint_template_label :: proc(tpl: Template_Kind) -> string {
 	case .App_Shell: return "App Shell"
 	case .Settings:  return "Settings"
 	case .Dialog:    return "Dialog"
+	case .Blank:     return "Blank Screen"
+	case .Form:      return "Form"
+	case .Auth:      return "Sign In"
 	}
 	return "Dashboard"
 }
@@ -572,6 +585,15 @@ blueprint_default_node :: proc(kind: Node_Kind, parent_id: i32, id: i32, allocat
 	return n
 }
 
+// Replaces `doc.name` safely with a heap-owned copy.
+blueprint_set_name :: proc(doc: ^Blueprint, name: string, allocator: Allocator) -> bool {
+	if doc == nil || doc.name == name do return false
+	if len(doc.name) > 0 do memory.allocator_free_string(allocator, doc.name)
+	doc.name = strings.clone_or_empty(allocator, name)
+	doc.serial += 1
+	return true
+}
+
 // Replaces `doc.theme_name` safely with a heap-owned copy.
 blueprint_set_theme_name :: proc(doc: ^Blueprint, name: string, allocator: Allocator) -> bool {
 	if doc == nil || doc.theme_name == name do return false
@@ -839,6 +861,41 @@ blueprint_make_template :: proc(
 		_ = bp_add(&doc, btns, .Button, "Cancel", allocator, intent = .Neutral, face = .Ghost, width_mode = .Auto)
 		_ = bp_add(&doc, btns, .Primary_Button, "Export .fm", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
 		doc.selected_id = dlg
+
+	case .Blank:
+		root := bp_add(&doc, 0, .Root, "Blank Screen", allocator, padding = 20, gap = 14)
+		doc.selected_id = root
+
+	case .Form:
+		root := bp_add(&doc, 0, .Root, "Form", allocator, padding = 20, gap = 14)
+		_ = bp_add(&doc, root, .Heading, "Project Request", allocator, font_size = 19)
+		_ = bp_add(&doc, root, .Text, "Fill in the details below and submit to create a workspace.", allocator)
+		card := bp_add(&doc, root, .Card, "Details", allocator, padding = 16, gap = 10)
+		row := bp_add(&doc, card, .Row, "Identity Row", allocator, gap = 10)
+		_ = bp_add(&doc, row, .Input, "Full Name", allocator, placeholder = "Ada Lovelace")
+		_ = bp_add(&doc, row, .Input, "Email", allocator, placeholder = "ada@example.com")
+		_ = bp_add(&doc, card, .Dropdown, "Role", allocator, options = "Designer, Engineer, Product", selected_index = 0)
+		_ = bp_add(&doc, card, .Text_Area, "Notes", allocator, placeholder = "Describe goals and milestones...", height_mode = .Px, height_value = 84)
+		_ = bp_add(&doc, card, .Checkbox, "Send a copy to my inbox", allocator, width_mode = .Auto, checked = true)
+		actions := bp_add(&doc, card, .Row, "Form Actions", allocator, gap = 8)
+		_ = bp_add(&doc, actions, .Spacer, "Spacer", allocator)
+		_ = bp_add(&doc, actions, .Button, "Reset", allocator, face = .Ghost, width_mode = .Auto)
+		submit := bp_add(&doc, actions, .Primary_Button, "Submit", allocator, intent = .Primary, face = .Raised, width_mode = .Auto)
+		doc.selected_id = submit
+
+	case .Auth:
+		root := bp_add(&doc, 0, .Root, "Sign In", allocator, padding = 24, gap = 14)
+		card := bp_add(&doc, root, .Card, "Sign In", allocator, align = .Center, width_mode = .Px, width_value = 380, padding = 20, gap = 12)
+		hdr := bp_add(&doc, card, .Row, "Auth Header", allocator, gap = 8)
+		_ = bp_add(&doc, hdr, .Heading, "Welcome back", allocator, width_mode = .Auto, font_size = 18)
+		_ = bp_add(&doc, hdr, .Spacer, "Spacer", allocator)
+		_ = bp_add(&doc, hdr, .Badge, "SSO", allocator, hue = .Blue, width_mode = .Auto)
+		_ = bp_add(&doc, card, .Input, "Email", allocator, placeholder = "you@company.com")
+		_ = bp_add(&doc, card, .Input, "Password", allocator, placeholder = "Enter password...")
+		_ = bp_add(&doc, card, .Checkbox, "Keep me signed in", allocator, width_mode = .Auto, checked = true)
+		signin := bp_add(&doc, card, .Primary_Button, "Sign In", allocator, intent = .Primary, face = .Raised, width_mode = .Fill)
+		_ = bp_add(&doc, card, .Button, "Forgot password?", allocator, face = .Link, width_mode = .Auto)
+		doc.selected_id = signin
 	}
 	action_graph_populate_template(&doc, tpl, allocator)
 	return doc
@@ -1002,12 +1059,118 @@ blueprint_move :: proc(doc: ^Blueprint, node_id: i32, delta: int) -> bool {
 	return true
 }
 
+// Returns true when `candidate_id` is `ancestor_id` or lies inside its subtree.
+blueprint_is_descendant :: proc(doc: ^Blueprint, ancestor_id, candidate_id: i32) -> bool {
+	if doc == nil || ancestor_id <= 0 || candidate_id <= 0 do return false
+	cur := candidate_id
+	for _ in 0 ..< doc.nodes.count + 1 {
+		if cur == ancestor_id do return true
+		n := blueprint_find(doc, cur)
+		if n == nil || n.parent_id <= 0 do return false
+		cur = n.parent_id
+	}
+	return false
+}
+
+// Reorders or reparents `node_id` relative to `target_id` at `pos` (Before, Inside, After).
+// Rejects Root moves, drops onto itself or its own descendants, and `.Inside` on non-containers.
+blueprint_move_node :: proc(doc: ^Blueprint, node_id, target_id: i32, pos: Drop_Position) -> bool {
+	if doc == nil || doc.nodes.count == 0 do return false
+	src_idx := blueprint_index_of(doc, node_id)
+	if src_idx <= 0 do return false // Root cannot be moved.
+	if node_id == target_id do return false
+	if blueprint_is_descendant(doc, node_id, target_id) do return false
+
+	target := blueprint_find(doc, target_id)
+	if target == nil do return false
+	if pos == .Inside {
+		if !blueprint_is_container(target.kind) do return false
+	} else {
+		if target.id <= 1 do return false // Cannot place Before/After Root.
+	}
+
+	new_parent := pos == .Inside ? target.id : target.parent_id
+	moved := doc.nodes.data[src_idx]
+	moved.parent_id = new_parent
+
+	// Remove from old slot.
+	for i := src_idx; i + 1 < doc.nodes.count; i += 1 {
+		doc.nodes.data[i] = doc.nodes.data[i + 1]
+	}
+	doc.nodes.count -= 1
+
+	// Compute destination slot in array order (which defines sibling order).
+	insert_at := doc.nodes.count
+	if pos != .Inside {
+		t_idx := blueprint_index_of(doc, target_id)
+		if t_idx < 0 {
+			insert_at = doc.nodes.count
+		} else {
+			insert_at = pos == .Before ? t_idx : t_idx + 1
+		}
+	}
+
+	collections.array_alloc_append(&doc.nodes, moved)
+	for i := doc.nodes.count - 1; i > insert_at; i -= 1 {
+		doc.nodes.data[i] = doc.nodes.data[i - 1]
+	}
+	doc.nodes.data[insert_at] = moved
+	doc.selected_id = node_id
+	doc.serial += 1
+	return true
+}
+
+// Inserts a new component of `kind` relative to `target_id` at `pos` (used by Palette drag-and-drop).
+blueprint_insert_at :: proc(doc: ^Blueprint, kind: Node_Kind, target_id: i32, pos: Drop_Position, allocator: Allocator) -> i32 {
+	if doc == nil || doc.nodes.count == 0 do return 0
+	target := blueprint_find(doc, target_id)
+	if target == nil do return blueprint_insert(doc, kind, allocator)
+
+	actual_pos := pos
+	if actual_pos == .Inside && !blueprint_is_container(target.kind) {
+		actual_pos = .After
+	}
+	if actual_pos != .Inside && target.id <= 1 {
+		actual_pos = .Inside
+	}
+
+	parent_id := actual_pos == .Inside ? target.id : target.parent_id
+	id := doc.next_id
+	doc.next_id += 1
+	node := blueprint_default_node(kind, parent_id, id, allocator)
+
+	insert_at := doc.nodes.count
+	if actual_pos != .Inside {
+		if t_idx := blueprint_index_of(doc, target.id); t_idx >= 0 {
+			insert_at = actual_pos == .Before ? t_idx : t_idx + 1
+		}
+	}
+
+	collections.array_alloc_append(&doc.nodes, node)
+	for i := doc.nodes.count - 1; i > insert_at; i -= 1 {
+		doc.nodes.data[i] = doc.nodes.data[i - 1]
+	}
+	doc.nodes.data[insert_at] = node
+	doc.selected_id = id
+	doc.serial += 1
+	return id
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Branching undo session backed by `trame:undo` (`undo.Tree(Blueprint)`)
 
 @(private = "file")
 blueprint_free_heap :: proc(bp: ^Blueprint) {
-	blueprint_destroy(bp, os.heap_allocator())
+	a := os.heap_allocator()
+	blueprint_destroy(bp, a)
+}
+
+// Initializes a Live Designer blueprint session from an existing `Blueprint` (taking ownership of `doc`).
+blueprint_session_init_from :: proc(s: ^Blueprint_Session, doc: Blueprint, label: string, detail: string = "Initial layout", allocator: Allocator = {}) {
+	a := allocator.procedure != nil ? allocator : os.heap_allocator()
+	s^ = {allocator = a, doc = doc}
+	snap := blueprint_clone(&s.doc, a)
+	undo.tree_init(&s.history, snap, label, detail, a)
 }
 
 // Initializes a Live Designer blueprint session with starter template `tpl` as its history root.
@@ -1021,9 +1184,8 @@ blueprint_session_init :: proc(
 	rounding: f32 = 1.0,
 ) {
 	a := os.heap_allocator()
-	s^ = {allocator = a}
-	s.doc = blueprint_make_template(tpl, a, viewport, 1.0, dark_mode, theme_name, finish, rounding)
-	undo.tree_init(&s.history, blueprint_clone(&s.doc, a), blueprint_template_label(tpl), "Initial layout", a)
+	doc := blueprint_make_template(tpl, a, viewport, 1.0, dark_mode, theme_name, finish, rounding)
+	blueprint_session_init_from(s, doc, blueprint_template_label(tpl), "Initial layout", a)
 }
 
 // Frees the session's live document and entire branching history tree.
@@ -1098,6 +1260,29 @@ blueprint_session_move :: proc(s: ^Blueprint_Session, node_id: i32, delta: int) 
 	detail := n != nil ? n.label : ""
 	_ = blueprint_session_commit(s, delta < 0 ? "Move Up" : "Move Down", detail)
 	return true
+}
+
+// Reorders or reparents `node_id` relative to `target_id` at `pos` and commits a labeled node to the undo tree.
+blueprint_session_move_node :: proc(s: ^Blueprint_Session, node_id, target_id: i32, pos: Drop_Position) -> bool {
+	if s == nil do return false
+	if !blueprint_move_node(&s.doc, node_id, target_id, pos) do return false
+	n := blueprint_find(&s.doc, node_id)
+	t := blueprint_find(&s.doc, target_id)
+	n_lbl := n != nil ? n.label : "Layer"
+	t_lbl := t != nil ? t.label : "Container"
+	label := pos == .Inside ? fmt.printf_alloc(context.temp_allocator, "Move into %s", fmt.value(t_lbl)) : fmt.printf_alloc(context.temp_allocator, "Reorder %s", fmt.value(n_lbl))
+	_ = blueprint_session_commit(s, label, n_lbl)
+	return true
+}
+
+// Inserts a component from the palette at `target_id` / `pos` and commits a labeled node to the undo tree.
+blueprint_session_insert_at :: proc(s: ^Blueprint_Session, kind: Node_Kind, target_id: i32, pos: Drop_Position) -> i32 {
+	if s == nil do return 0
+	id := blueprint_insert_at(&s.doc, kind, target_id, pos, s.allocator)
+	if id > 0 {
+		_ = blueprint_session_commit(s, fmt.printf_alloc(context.temp_allocator, "Drop %s", fmt.value(blueprint_kind_label(kind))), s.doc.name)
+	}
+	return id
 }
 
 blueprint_session_can_undo :: proc(s: ^Blueprint_Session) -> bool {

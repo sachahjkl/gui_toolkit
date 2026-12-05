@@ -29,7 +29,7 @@ WINDOWS_FORCE_MULTIPLE :: "/FORCE:MULTIPLE"
 TRAME_DEFAULT :: "ext/gui_toolkit"
 TRAME_ENV     :: "TRAME"
 // What a project's tool looks for to find the project's root (tool_main's root_mark).
-ROOT_MARK_DEFAULT :: "odin.version"
+ROOT_MARK_DEFAULT :: "flake.nix"
 
 Project :: struct {
 	name:          string,        // the program ("classeur"): its archive's, its commit's, the launcher's answer

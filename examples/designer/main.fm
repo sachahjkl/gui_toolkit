@@ -18,12 +18,15 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
+#import "std:log"
 #import "std:math"
 #import "std:memory"
 #import "std:os"
 #import "std:text/strconv"
 #import "std:strings"
 #import "trame:ascii"
+config :: #import "trame:config"
+crash_bar :: #import "trame:crash_bar"
 #import "trame:designer"
 #import "trame:devtools"
 #import "trame:draw"
@@ -33,10 +36,12 @@ host :: #import "trame:host"
 lucide :: #import "trame:lucide"
 paint :: #import "trame:paint"
 #import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
 #import "trame:render"
 svg :: #import "trame:svg"
 syntax :: #import "trame:syntax"
 #import "trame:ui"
+update :: #import "trame:update"
 
 WINDOW_SIZE :: [2]int{1360, 820}
 
@@ -56,6 +61,17 @@ Left_Tab :: enum u8 {
 	Layers,
 }
 
+Drag_Source :: enum u8 {
+	None,
+	Layer,
+	Palette,
+}
+
+Code_Scope :: enum u8 {
+	Screen,
+	Project,
+}
+
 Palette_Item :: struct {
 	kind:     designer.Node_Kind,
 	category: designer.Palette_Category,
@@ -69,6 +85,7 @@ Open_Options :: struct {
 	headless: bool,
 	gpu:      bool,
 	size:     [2]int,
+	start:    ^host.Program_Start,
 }
 
 Preview_Line_Edit :: struct {
@@ -93,13 +110,51 @@ App :: struct {
 	main:              host.Host,
 	devtools:          ^devtools.Server,
 	announcer:         ui.Announcer,
-	bp:                designer.Blueprint_Session,
+	project:           designer.Project,
+	bp:                ^designer.Blueprint_Session, // always points to active screen's session
 	history_view:      ui.History_Tree_View,
+
+	// Product shell: crash reporting, preferences, Settings page, updater, About modal.
+	start:             ^host.Program_Start,
+	crash_bar:         crash_bar.Bar,
+	prefs:             config.Prefs,
+	prefs_writer:      config.User_Writer,
+	prefs_path:        string,
+	data_dir:          string,
+	log_path:          string,
+	persist_prefs:     bool,
+	standard_watch:    prefs_page.Standard_Watch,
+	themes_file:       prefs_page.Themes_File,
+	settings_page:     prefs_page.Page,
+	settings_open:     bool,
+	changelog:         prefs_page.Changelog,
+	updates:           prefs_page.Updates,
+	update_phase:      update.Phase,
+	about_open:        bool,
 
 	view_mode:         View_Mode,
 	left_tab:          Left_Tab,
 	left_width:        f32,
 	right_width:       f32,
+
+	// Multi-screen sidebar UI state.
+	new_screen_open:     bool,
+	renaming_screen_idx: int,
+	screen_rename_edit:  ui.Line_Edit,
+	screen_rename_focus: bool,
+
+	// Layers & Palette drag-and-drop state.
+	dnd_source:        Drag_Source,
+	dnd_active:        bool,
+	dnd_press_pos:     [2]f32,
+	dnd_node_id:       i32,
+	dnd_kind:          designer.Node_Kind,
+	dnd_label:         string,
+	dnd_icon:          string,
+	dnd_target_id:     i32,
+	dnd_drop_pos:      designer.Drop_Position,
+	dnd_target_rect:   ui.Rect,
+	dnd_just_dropped:  bool,
 
 	// Trame theme & look state (Graphite + Machined + glow = 1 by default, identical to showcase).
 	choice:            ui.Theme_Choice,
@@ -135,7 +190,8 @@ App :: struct {
 	drag_active:       bool,
 	drag_label:        string,
 
-	// Cached Formula code + syntax spans (recomputed only when `bp.doc.serial` changes).
+	// Cached Formula code + syntax spans (recomputed only when project/doc serial or scope changes).
+	code_scope:        Code_Scope,
 	code_text:         string,
 	code_serial:       u64,
 	code_spans:        collections.Array(syntax.Span),
@@ -164,6 +220,23 @@ App :: struct {
 	actions_filter_ready:     bool,
 	actions_inspector_typing: bool,
 	actions_last_run:         designer.Action_Run_Result,
+}
+
+active_session :: proc(app: ^App) -> ^designer.Blueprint_Session {
+	if app == nil do return nil
+	app.bp = designer.project_active_session(&app.project)
+	return app.bp
+}
+
+on_screen_switched :: proc(app: ^App) {
+	app.bp = designer.project_active_session(&app.project)
+	app.insp_node_id = 0
+	app.code_serial = 0
+	app.renaming_screen_idx = -1
+	if app.bp != nil {
+		sync_appearance_from_doc(app)
+	}
+	actions_reset_ui_state(app)
 }
 
 Stage_Grid :: struct {
@@ -324,13 +397,21 @@ ensure_palette_filter :: proc(app: ^App) {
 // Code cache, Theme/Finish/Rounding sync, Clipboard & Off-thread Export
 
 ensure_code_cache :: proc(app: ^App) {
-	if app.code_serial == app.bp.doc.serial && len(app.code_text) > 0 do return
+	if app.bp == nil do return
+	scope_tag := u64(app.code_scope) + 1
+	combined := (app.bp.doc.serial * 2654435761) ~ (app.project.serial * 1315423911) ~ (u64(app.project.active_index + 1) * 40503) ~ (scope_tag * 97)
+	if combined == 0 do combined = 1
+	if app.code_serial == combined && len(app.code_text) > 0 do return
 	a := os.heap_allocator()
 	if len(app.code_text) > 0 {
 		memory.allocator_free_string(a, app.code_text)
 	}
-	app.code_text = designer.blueprint_emit_formula(&app.bp.doc, a)
-	app.code_serial = app.bp.doc.serial
+	if app.code_scope == .Project && app.project.screens.count > 1 {
+		app.code_text = designer.project_emit_formula(&app.project, a)
+	} else {
+		app.code_text = designer.blueprint_emit_formula(&app.bp.doc, a)
+	}
+	app.code_serial = combined
 
 	app.code_spans.count = 0
 	if app.has_formula_lang {
@@ -358,10 +439,12 @@ set_mode :: proc(app: ^App, want_light: bool) {
 					app.choice.name = t.name
 					app.other_theme = ""
 					_ = designer.blueprint_set_theme_name(&app.bp.doc, t.name, app.bp.allocator)
+					settings_sync_from_doc(app)
 					return
 				}
 			}
 		}
+		settings_sync_from_doc(app)
 		return
 	}
 	app.other_theme = def.name
@@ -369,9 +452,11 @@ set_mode :: proc(app: ^App, want_light: bool) {
 		if want_light ? t.versions != .Dark_Only : t.versions != .Light_Only {
 			app.choice.name = t.name
 			_ = designer.blueprint_set_theme_name(&app.bp.doc, t.name, app.bp.allocator)
+			settings_sync_from_doc(app)
 			return
 		}
 	}
+	settings_sync_from_doc(app)
 }
 
 set_theme_by_index :: proc(app: ^App, idx: int) {
@@ -387,12 +472,14 @@ set_theme_by_index :: proc(app: ^App, idx: int) {
 		app.bp.doc.dark_mode = false
 	}
 	_ = designer.blueprint_set_theme_name(&app.bp.doc, t.name, app.bp.allocator)
+	settings_sync_from_doc(app)
 }
 
 set_finish :: proc(app: ^App, fin: ui.Finish) {
 	app.choice.finish = fin
 	app.bp.doc.finish = fin
 	app.bp.doc.serial += 1
+	settings_sync_from_doc(app)
 }
 
 set_rounding :: proc(app: ^App, r: f32) {
@@ -403,6 +490,7 @@ set_rounding :: proc(app: ^App, r: f32) {
 		ui.set_rounding(&app.main.state, clamped)
 		app.applied_rounding = clamped
 	}
+	settings_sync_from_doc(app)
 }
 
 sync_appearance_from_doc :: proc(app: ^App) {
@@ -490,7 +578,12 @@ export_job_free :: proc(data: rawptr) {
 
 @(private = "file")
 handle_shortcuts :: proc(app: ^App) {
-	if app.insp_label_focus || app.insp_ph_focus || app.insp_sec_focus || app.insp_opts_focus || app.pal_filter_focus || app.actions_filter_focus || app.actions_inspector_typing do return
+	if ui.key_press(.Comma, {.Ctrl}) {
+		settings_toggle(app)
+		return
+	}
+	if app.settings_open do return
+	if app.insp_label_focus || app.insp_ph_focus || app.insp_sec_focus || app.insp_opts_focus || app.pal_filter_focus || app.actions_filter_focus || app.actions_inspector_typing || app.screen_rename_focus do return
 	st := ui.current_state()
 	if st != nil && st.focus_key != 0 {
 		if fb := collections.map_alloc_get(&st.boxes, st.focus_key) or_else nil; fb != nil && (.Text_Input in fb.flags) {
@@ -498,97 +591,243 @@ handle_shortcuts :: proc(app: ^App) {
 		}
 	}
 
-	if ui.key_press(.Z, {.Ctrl}) {
-		if designer.blueprint_session_undo(&app.bp) {
+	if ui.key_press(.S, {.Ctrl}) {
+		project_save_dialog(app)
+	} else if ui.key_press(.O, {.Ctrl}) {
+		project_open_dialog(app)
+	} else if ui.key_press(.Z, {.Ctrl}) {
+		if designer.blueprint_session_undo(app.bp) {
 			sync_appearance_from_doc(app)
 			app.actions_inspector.node = 0
 		}
 	} else if ui.key_press(.Y, {.Ctrl}) || ui.key_press(.Z, {.Ctrl, .Shift}) {
-		if designer.blueprint_session_redo(&app.bp) {
+		if designer.blueprint_session_redo(app.bp) {
 			sync_appearance_from_doc(app)
 			app.actions_inspector.node = 0
 		}
 	} else if app.view_mode != .Actions && ui.key_press(.D, {.Ctrl}) {
-		_ = designer.blueprint_session_duplicate(&app.bp, app.bp.doc.selected_id)
+		_ = designer.blueprint_session_duplicate(app.bp, app.bp.doc.selected_id)
 	} else if app.view_mode != .Actions && ui.key_press(.Delete) {
-		_ = designer.blueprint_session_delete(&app.bp, app.bp.doc.selected_id)
+		_ = designer.blueprint_session_delete(app.bp, app.bp.doc.selected_id)
 	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// Root Layout & Showcase-Matched Top Bar
+// Drag-and-Drop Overlay & Lifecycle (Layers Reorder/Reparent + Palette-to-Tree/Canvas)
+
+@(private = "file")
+Dnd_Overlay :: struct {
+	has_target: bool,
+	pos:        designer.Drop_Position,
+	rect:       ui.Rect,
+	mouse:      [2]f32,
+	accent:     draw.Color,
+	fill:       draw.Color,
+	pill_bg:    draw.Color,
+	pill_fg:    draw.Color,
+	pill_bdr:   draw.Color,
+	sc:         f32,
+}
+
+@(private = "file")
+dnd_overlay_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	d := (^Dnd_Overlay)(user)
+	if !d.has_target do return
+	r := d.rect
+	switch d.pos {
+	case .Inside:
+		draw.rect(dc, r, d.fill, 4 * d.sc)
+		draw.rect(dc, r, d.accent, 4 * d.sc, 2 * d.sc)
+	case .Before:
+		y := r.min.y
+		h := max(2 * d.sc, f32(2))
+		draw.rect(dc, {{r.min.x + 4 * d.sc, y - h * 0.5}, {r.max.x - 4 * d.sc, y + h * 0.5}}, d.accent, h * 0.5)
+		cap := 3.5 * d.sc
+		draw.rect(dc, {{r.min.x + 2 * d.sc, y - cap}, {r.min.x + 2 * d.sc + cap * 2, y + cap}}, d.accent, cap)
+	case .After:
+		y := r.max.y
+		h := max(2 * d.sc, f32(2))
+		draw.rect(dc, {{r.min.x + 4 * d.sc, y - h * 0.5}, {r.max.x - 4 * d.sc, y + h * 0.5}}, d.accent, h * 0.5)
+		cap := 3.5 * d.sc
+		draw.rect(dc, {{r.min.x + 2 * d.sc, y - cap}, {r.min.x + 2 * d.sc + cap * 2, y + cap}}, d.accent, cap)
+	}
+}
+
+@(private = "file")
+rect_contains :: proc(r: ui.Rect, p: [2]f32) -> bool {
+	return p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y
+}
+
+@(private = "file")
+dnd_begin_frame :: proc(app: ^App, st: ^ui.State, sc: f32) {
+	app.dnd_just_dropped = false
+	mouse_down := st != nil && (.Left in st.buttons_down)
+	if app.dnd_source != .None && !app.dnd_active && mouse_down {
+		dx := st.mouse.x - app.dnd_press_pos.x
+		dy := st.mouse.y - app.dnd_press_pos.y
+		if dx * dx + dy * dy >= (5 * sc) * (5 * sc) {
+			app.dnd_active = true
+		}
+	}
+	if app.dnd_active && ui.key_press(.Escape) {
+		app.dnd_source = .None
+		app.dnd_active = false
+		app.dnd_target_id = 0
+	}
+	if !mouse_down && app.dnd_source != .None {
+		if app.dnd_active && app.dnd_target_id > 0 && app.bp != nil {
+			switch app.dnd_source {
+			case .Layer:
+				_ = designer.blueprint_session_move_node(app.bp, app.dnd_node_id, app.dnd_target_id, app.dnd_drop_pos)
+			case .Palette:
+				_ = designer.blueprint_session_insert_at(app.bp, app.dnd_kind, app.dnd_target_id, app.dnd_drop_pos)
+				if app.view_mode == .History { app.view_mode = .Canvas }
+			case .None:
+			}
+			app.dnd_just_dropped = true
+		}
+		app.dnd_source = .None
+		app.dnd_active = false
+		app.dnd_target_id = 0
+	}
+	if app.dnd_active {
+		app.dnd_target_id = 0
+	}
+}
+
+@(private = "file")
+dnd_build_overlay :: proc(app: ^App, size: host.Vec2, em, sc: f32) {
+	if !app.dnd_active do return
+	st := ui.current_state()
+	if st == nil do return
+
+	ov := ui.frame_new(Dnd_Overlay)
+	acc := ui.color("accent")
+	ov^ = Dnd_Overlay{
+		has_target = app.dnd_target_id > 0,
+		pos        = app.dnd_drop_pos,
+		rect       = app.dnd_target_rect,
+		mouse      = st.mouse,
+		accent     = acc,
+		fill       = {acc.r, acc.g, acc.b, 0.16},
+		sc         = sc,
+	}
+	ui.next({fixed_x = 0, fixed_y = 0, width = ui.px(size.x), height = ui.px(size.y)})
+	_ = ui.custom("###dnd_overlay", dnd_overlay_draw, ov, {.Floating_X, .Floating_Y})
+
+	// Floating drag preview pill near the pointer.
+	px := clamp(st.mouse.x + 14 * sc, 4 * sc, max(4 * sc, size.x - 160 * sc))
+	py := clamp(st.mouse.y + 12 * sc, 4 * sc, max(4 * sc, size.y - 32 * sc))
+	ui.next({
+		fixed_x = px,
+		fixed_y = py,
+		width   = ui.children_sum(),
+		height  = ui.px(math.round(em * 1.9)),
+		axis    = .X,
+		cross   = .Center,
+		bg      = ui.color("surface"),
+		border  = acc,
+		radius  = math.round(em * 0.45),
+	})
+	pill := ui.build_box({.Floating_X, .Floating_Y, .Draw_Background, .Draw_Border, .Plate}, "###dnd_pill")
+	if ui.parent(pill) {
+		ui.spacer(ui.px(math.round(em * 0.55)))
+		if app.dnd_icon != "" {
+			ui.icon(app.dnd_icon, math.round(em * 0.95), fg = acc)
+			ui.spacer(ui.px(math.round(em * 0.35)))
+		}
+		lbl := app.dnd_label != "" ? app.dnd_label : "Component"
+		ui.next({width = ui.text_size(2), height = ui.pct(1), font_size = math.round(em * 0.88), text_pad = 0})
+		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###dnd_pill_lbl", fmt.value(ui.text_shown(lbl))))
+		ui.spacer(ui.px(math.round(em * 0.6)))
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Root Layout & Authentic Trame Self-Rendered Title Bar
 
 build :: proc(h: ^host.Host, size: host.Vec2) {
 	app := (^App)(h.user)
+	_ = active_session(app)
 	sc := max(ui.scale(), f32(1))
 	em := ui.font_size()
 	total_w := size.x / sc
 
 	st := ui.current_state()
 	mouse_down := st != nil && (.Left in st.buttons_down)
-	if app.drag_active && !mouse_down {
-		_ = designer.blueprint_session_commit(&app.bp, app.drag_label != "" ? app.drag_label : "Adjust property", "")
+	if app.drag_active && !mouse_down && app.bp != nil {
+		_ = designer.blueprint_session_commit(app.bp, app.drag_label != "" ? app.drag_label : "Adjust property", "")
 		app.drag_active = false
 		app.drag_label = ""
 	}
-
+	dnd_begin_frame(app, st, sc)
 	handle_shortcuts(app)
 
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	if ui.column(.Start, {}, "###root_shell") {
 		build_toolbar(app, em, sc)
+		crash_bar_build(app)
 
-		// Main 3-pane workspace: Left Palette/Layers | Center (Canvas / Actions / History / Code) | Right Inspector.
-		ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
-		if ui.row(.Start, {}, "###workspace") {
-			if ui.tags("bar") {
-				ui.next({width = ui.px(math.round(app.left_width * sc)), height = ui.fill(), axis = .Y, radius = 0})
-				if ui.column(.Start, {.Draw_Background, .Clip}, "###left_col") {
-					if app.view_mode == .Actions {
-						build_actions_palette(app, em, sc)
-					} else {
-						build_left_sidebar(app, em, sc)
+		if app.settings_open {
+			ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+			if ui.column(.Start, {}, "###settings_wrap") {
+				settings_build(app, em)
+			}
+		} else if app.bp != nil {
+			// Main 3-pane workspace: Left Screens+Palette/Layers | Center (Canvas / Actions / History / Code) | Right Inspector.
+			ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
+			if ui.row(.Start, {}, "###workspace") {
+				if ui.tags("bar") {
+					ui.next({width = ui.px(math.round(app.left_width * sc)), height = ui.fill(), axis = .Y, radius = 0})
+					if ui.column(.Start, {.Draw_Background, .Clip}, "###left_col") {
+						if app.view_mode == .Actions {
+							build_actions_palette(app, em, sc)
+						} else {
+							build_left_sidebar(app, em, sc)
+						}
 					}
 				}
-			}
 
-			_ = ui.splitter("###left_split", .X, &app.left_width, 224, 320, {
-				default_size = 252,
-				total        = total_w,
-				min_other    = 500,
-				flush        = true,
-			})
+				_ = ui.splitter("###left_split", .X, &app.left_width, 224, 320, {
+					default_size = 252,
+					total        = total_w,
+					min_other    = 500,
+					flush        = true,
+				})
 
-			ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
-			if ui.column(.Start, {.Clip}, "###center_col") {
-				switch app.view_mode {
-				case .Canvas:  build_canvas_view(app, em, sc)
-				case .Actions: build_actions_view(app, em, sc)
-				case .History: build_history_view(app, em, sc)
-				case .Code:    build_code_view(app, em, sc)
+				ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+				if ui.column(.Start, {.Clip}, "###center_col") {
+					switch app.view_mode {
+					case .Canvas:  build_canvas_view(app, em, sc)
+					case .Actions: build_actions_view(app, em, sc)
+					case .History: build_history_view(app, em, sc)
+					case .Code:    build_code_view(app, em, sc)
+					}
 				}
-			}
 
-			_ = ui.splitter("###right_split", .X, &app.right_width, 276, 400, {
-				after        = true,
-				default_size = 308,
-				total        = total_w,
-				min_other    = 460,
-				flush        = true,
-			})
+				_ = ui.splitter("###right_split", .X, &app.right_width, 276, 400, {
+					after        = true,
+					default_size = 308,
+					total        = total_w,
+					min_other    = 460,
+					flush        = true,
+				})
 
-			if ui.tags("bar") {
-				ui.next({width = ui.px(math.round(app.right_width * sc)), height = ui.fill(), axis = .Y, radius = 0})
-				if ui.column(.Start, {.Draw_Background, .Clip}, "###right_col") {
-					if app.view_mode == .Actions {
-						build_actions_inspector(app, em, sc)
-					} else {
-						build_inspector(app, em, sc, mouse_down)
+				if ui.tags("bar") {
+					ui.next({width = ui.px(math.round(app.right_width * sc)), height = ui.fill(), axis = .Y, radius = 0})
+					if ui.column(.Start, {.Draw_Background, .Clip}, "###right_col") {
+						if app.view_mode == .Actions {
+							build_actions_inspector(app, em, sc)
+						} else {
+							build_inspector(app, em, sc, mouse_down)
+						}
 					}
 				}
 			}
 		}
 	}
+	dnd_build_overlay(app, size, em, sc)
+	about_build(app)
 	ui.set_toast_area({{0, ui.dense(em * 2.8)}, {size.x, size.y}})
 }
 
@@ -597,32 +836,34 @@ build_toolbar :: proc(app: ^App, em, sc: f32) {
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.8)), radius = 0})
 		if ui.title_bar("###top", {.Draw_Background, .Draw_Side_Bottom}) {
 			ctl_h := ui.control_height()
-			ui.spacer(ui.px(em * 0.7))
-			ui.logo("###logo", math.round(em * 1.45))
-			ui.spacer(ui.px(em * 0.4))
-			ui.next({width = ui.text_size(), height = ui.pct(1), font_size = math.round(em * 1.02), text_pad = 0})
-			ui.label("Trame###brand")
-			ui.spacer(ui.px(em * 0.35))
-			if ui.tags("weak") {
-				ui.next({width = ui.text_size(0, 0), height = ui.pct(1), text_pad = 0})
-				ui.label("designer###what")
-			}
-			ui.spacer(ui.px(em * 0.8))
+			icon_side := math.round(em * 2.05)
 
-			// Starter template switcher.
-			tpl_names := [4]string{"Dashboard", "App Shell", "Settings", "Dialog"}
-			tpl_idx := int(app.bp.doc.template)
-			ui.next({width = ui.px(math.round(em * 7.4)), height = ui.px(ctl_h)})
-			if ui.dropdown("###tpl_select", tpl_names[:], &tpl_idx) {
-				if tpl_idx >= 0 && tpl_idx < 4 && designer.Template_Kind(tpl_idx) != app.bp.doc.template {
-					_ = designer.blueprint_session_apply_template(&app.bp, designer.Template_Kind(tpl_idx))
-					actions_reset_ui_state(app)
+			// Clickable brand opens About modal cleanly.
+			ui.spacer(ui.px(em * 0.65))
+			ui.next({width = ui.children_sum(), height = ui.px(ctl_h), axis = .X, cross = .Center, radius = em * 0.4, cursor = .Hand})
+			brand := ui.build_box({.Clickable}, "###tb_brand")
+			if ui.parent(brand) {
+				ui.logo("###logo", math.round(em * 1.45))
+				ui.spacer(ui.px(em * 0.4))
+				ui.next({width = ui.text_size(), height = ui.pct(1), font_size = math.round(em * 1.02), text_pad = 0})
+				ui.label("Trame###brand")
+				ui.spacer(ui.px(em * 0.35))
+				if ui.tags("weak") {
+					ui.next({width = ui.text_size(0, 0), height = ui.pct(1), text_pad = 0})
+					ui.label("designer###what")
 				}
+			}
+			bsig := ui.signal(brand)
+			if ui.hovered_for(bsig) {
+				if ui.tooltip() { ui.tooltip_text("About Trame Live Designer") }
+			}
+			if bsig.clicked {
+				app.about_open = true
 			}
 
 			ui.spacer(ui.fill())
 
-			// View mode switcher: native Machined carved-well segmented control.
+			// View mode switcher: Canvas | Actions | History | Code.
 			vm_idx := int(app.view_mode)
 			vm_labels := [4]string{"Canvas", "Actions", "History", "Code"}
 			ui.next({height = ui.px(ctl_h)})
@@ -632,66 +873,73 @@ build_toolbar :: proc(app: ^App, em, sc: f32) {
 					app.actions_need_fit = true
 				}
 				app.view_mode = next_vm
+				app.settings_open = false
 			}
 
-			ui.spacer(ui.px(em * 0.6))
-
-			// Viewport preset switcher: native Machined carved-well segmented control.
-			vp_idx := int(app.bp.doc.viewport)
-			vp_labels := [4]string{"1280", "820", "390", "Fit"}
-			ui.next({height = ui.px(ctl_h)})
-			if ui.segmented("###vp_mode", vp_labels[:], &vp_idx) {
-				next_vp := designer.Viewport_Preset(clamp(vp_idx, 0, 3))
-				if next_vp != app.bp.doc.viewport {
-					app.bp.doc.viewport = next_vp
-					_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Viewport %s", fmt.value(designer.blueprint_viewport_label(next_vp))), "")
+			if !app.settings_open && app.bp != nil {
+				ui.spacer(ui.px(em * 0.5))
+				vp_idx := int(app.bp.doc.viewport)
+				vp_labels := [4]string{"1280", "820", "390", "Fit"}
+				ui.next({height = ui.px(ctl_h)})
+				if ui.segmented("###vp_mode", vp_labels[:], &vp_idx) {
+					next_vp := designer.Viewport_Preset(clamp(vp_idx, 0, 3))
+					if next_vp != app.bp.doc.viewport {
+						app.bp.doc.viewport = next_vp
+						_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Viewport %s", fmt.value(designer.blueprint_viewport_label(next_vp))), "")
+					}
 				}
 			}
 
 			ui.spacer(ui.fill())
 
-			// Undo / Redo + history counter.
-			icon_side := math.round(em * 2.05)
-			ui.next({width = ui.px(icon_side), height = ui.px(icon_side)})
-			if ui.button("###tb_undo", "", lucide.UNDO_2, {
-				face     = .Ghost,
-				disabled = !designer.blueprint_session_can_undo(&app.bp),
-				tip      = "Undo (Ctrl+Z)",
-			}).clicked {
-				if designer.blueprint_session_undo(&app.bp) {
-					sync_appearance_from_doc(app)
-					app.actions_inspector.node = 0
+			// Undo / Redo.
+			if app.bp != nil {
+				ui.next({width = ui.px(icon_side), height = ui.px(icon_side)})
+				if ui.button("###tb_undo", "", lucide.UNDO_2, {
+					face     = .Ghost,
+					disabled = !designer.blueprint_session_can_undo(app.bp),
+					tip      = "Undo (Ctrl+Z)",
+				}).clicked {
+					if designer.blueprint_session_undo(app.bp) {
+						sync_appearance_from_doc(app)
+						app.actions_inspector.node = 0
+					}
 				}
-			}
-			ui.spacer(ui.px(em * 0.15))
-			ui.next({width = ui.px(icon_side), height = ui.px(icon_side)})
-			if ui.button("###tb_redo", "", lucide.REDO_2, {
-				face     = .Ghost,
-				disabled = !designer.blueprint_session_can_redo(&app.bp),
-				tip      = "Redo (Ctrl+Y)",
-			}).clicked {
-				if designer.blueprint_session_redo(&app.bp) {
-					sync_appearance_from_doc(app)
-					app.actions_inspector.node = 0
+				ui.spacer(ui.px(em * 0.1))
+				ui.next({width = ui.px(icon_side), height = ui.px(icon_side)})
+				if ui.button("###tb_redo", "", lucide.REDO_2, {
+					face     = .Ghost,
+					disabled = !designer.blueprint_session_can_redo(app.bp),
+					tip      = "Redo (Ctrl+Y)",
+				}).clicked {
+					if designer.blueprint_session_redo(app.bp) {
+						sync_appearance_from_doc(app)
+						app.actions_inspector.node = 0
+					}
 				}
+				ui.spacer(ui.px(em * 0.25))
 			}
+
+			// Project Open / Save (`.trame.json`, off-thread).
+			ui.next({width = ui.px(icon_side), height = ui.px(icon_side)})
+			if ui.button("###tb_open", "", lucide.FOLDER_OPEN, {
+				face = .Ghost,
+				tip  = "Open project (Ctrl+O)",
+			}).clicked {
+				project_open_dialog(app)
+			}
+			ui.spacer(ui.px(em * 0.1))
+			ui.next({width = ui.px(icon_side), height = ui.px(icon_side)})
+			if ui.button("###tb_save", "", lucide.SAVE, {
+				face = .Ghost,
+				tip  = "Save project (Ctrl+S)",
+			}).clicked {
+				project_save_dialog(app)
+			}
+
 			ui.spacer(ui.px(em * 0.25))
 
-			n_nodes := designer.blueprint_session_history_count(&app.bp)
-			n_br := designer.blueprint_session_history_branches(&app.bp)
-			hist_lbl := fmt.printf_alloc(context.temp_allocator, "%d · %d br", fmt.value(n_nodes), fmt.value(n_br))
-			hist_tip := fmt.printf_alloc(context.temp_allocator, "%d history nodes, %d %s", fmt.value(n_nodes), fmt.value(n_br), fmt.value(n_br == 1 ? "branch" : "branches"))
-			if ui.button("###tb_hist_pill", hist_lbl, lucide.GIT_BRANCH, {
-				face = app.view_mode == .History ? .Toggled : .Ghost,
-				size = .Small,
-				tip  = hist_tip,
-			}).clicked {
-				app.view_mode = app.view_mode == .History ? .Canvas : .History
-			}
-
-			ui.spacer(ui.px(em * 0.25))
-
-			// Light / Dark theme toggle (same behavior as showcase).
+			// Light / Dark theme toggle.
 			light := app.shown.light
 			ui.next({width = ui.px(icon_side), height = ui.px(icon_side)})
 			if ui.button("###tb_theme", "", light ? lucide.MOON : lucide.SUN, {
@@ -699,19 +947,12 @@ build_toolbar :: proc(app: ^App, em, sc: f32) {
 				tip  = light ? "Dark" : "Light",
 			}).clicked {
 				set_mode(app, !light)
-				_ = designer.blueprint_session_commit(&app.bp, app.bp.doc.dark_mode ? "Dark mode" : "Light mode", app.choice.name)
+				if app.bp != nil {
+					_ = designer.blueprint_session_commit(app.bp, app.bp.doc.dark_mode ? "Dark mode" : "Light mode", app.choice.name)
+				}
 			}
 
-			ui.spacer(ui.px(em * 0.15))
-			ui.next({width = ui.px(icon_side), height = ui.px(icon_side)})
-			if ui.button("###tb_copy", "", lucide.COPY, {
-				face = .Ghost,
-				tip  = "Copy Formula code",
-			}).clicked {
-				copy_formula_code(app)
-			}
-
-			ui.spacer(ui.px(em * 0.35))
+			ui.spacer(ui.px(em * 0.25))
 			if ui.button("###tb_export", "Export .fm", lucide.DOWNLOAD, {
 				intent = .Primary,
 				face   = .Raised,
@@ -719,21 +960,49 @@ build_toolbar :: proc(app: ^App, em, sc: f32) {
 			}).clicked {
 				export_formula_file(app)
 			}
-			ui.spacer(ui.px(em * 0.6))
+
+			ui.spacer(ui.px(em * 0.25))
+
+			// Settings gear button (Ctrl+,).
+			ui.next({width = ui.px(icon_side), height = ui.px(icon_side)})
+			if ui.button("###tb_settings", "", lucide.SETTINGS, {
+				face = app.settings_open ? .Toggled : .Ghost,
+				tip  = "Settings (Ctrl+,)",
+			}).clicked {
+				settings_toggle(app)
+			}
+
+			// System vs program title bar toggle (same pattern as examples/showcase/shell.fm).
+			if platform.system_title_available(app.main.win) {
+				ui.spacer(ui.px(em * 0.1))
+				own := platform.is_integrated_title(app.main.win)
+				ui.next({width = ui.px(icon_side), height = ui.px(icon_side)})
+				if ui.button("###tb_title_bar", "", lucide.APP_WINDOW, {
+					face = own ? .Toggled : .Ghost,
+					tip  = own ? "The system's title bar" : "The program's title bar",
+				}).clicked {
+					_ = config.set_bool(&app.prefs, prefs_page.SYSTEM_TITLE_PREF, own)
+				}
+			}
+
+			ui.spacer(ui.px(em * 0.55))
 			ui.window_buttons()
 		}
 	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// Left Sidebar: Compact Native Components Palette & Layers Outline
+// Left Sidebar: Multi-Screen Project Manager + Components Palette & Layers Tree
 
 build_left_sidebar :: proc(app: ^App, em, sc: f32) {
 	pad := math.round(em * 0.65)
 	ctl_h := ui.control_height()
 
+	build_screens_section(app, em, sc, pad)
+	ui.hline(ui.fill())
+
 	// Top native segmented tab switcher: Components | Layers.
-	ui.spacer(ui.px(math.round(em * 0.55)))
+	ui.spacer(ui.px(math.round(em * 0.5)))
 	ui.next({width = ui.fill(), height = ui.px(ctl_h), axis = .X, cross = .Center})
 	if ui.row(.Center, {}, "###left_tab_row") {
 		ui.spacer(ui.px(pad))
@@ -745,7 +1014,7 @@ build_left_sidebar :: proc(app: ^App, em, sc: f32) {
 		}
 		ui.spacer(ui.px(pad))
 	}
-	ui.spacer(ui.px(math.round(em * 0.55)))
+	ui.spacer(ui.px(math.round(em * 0.5)))
 	ui.hline(ui.fill())
 
 	switch app.left_tab {
@@ -753,6 +1022,203 @@ build_left_sidebar :: proc(app: ^App, em, sc: f32) {
 		build_palette_tab(app, em, sc, pad)
 	case .Layers:
 		build_layers_tab(app, em, sc, pad)
+	}
+}
+
+@(private = "file")
+add_project_screen_and_close :: proc(app: ^App, name: string, tpl: designer.Template_Kind) {
+	_ = designer.project_add_screen(&app.project, name, tpl)
+	app.new_screen_open = false
+	on_screen_switched(app)
+}
+
+build_screens_section :: proc(app: ^App, em, sc, pad: f32) {
+	app.screen_rename_focus = false
+
+	// Header row: Screens + count + "+ New Screen" button.
+	ui.next({width = ui.fill(), height = ui.px(math.round(em * 2.15)), axis = .X, cross = .Center})
+	if ui.row(.Center, {}, "###screens_hdr") {
+		ui.spacer(ui.px(pad))
+		if ui.tags("weak") {
+			ui.next({width = ui.text_size(0), height = ui.pct(1), font_size = math.round(em * 0.84), text_pad = 0})
+			ui.label("Screens###scr_hdr_lbl")
+		}
+		ui.spacer(ui.px(math.round(em * 0.4)))
+		cnt := fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(app.project.screens.count))
+		if ui.tags("weak") {
+			ui.next({width = ui.text_size(0), height = ui.pct(1), font = ui.mono_font(), font_size = math.round(em * 0.8), text_pad = 0})
+			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###scr_hdr_cnt", fmt.value(cnt)))
+		}
+		ui.spacer(ui.fill())
+		if ui.button("###scr_new", "New", lucide.PLUS, {
+			size = .Small,
+			face = app.new_screen_open ? .Toggled : .Ghost,
+			tip  = "New Screen (Blank or Starter Layout)",
+		}).clicked {
+			app.new_screen_open = !app.new_screen_open
+		}
+		ui.spacer(ui.px(math.round(em * 0.35)))
+	}
+
+	// Collapsible "+ New Screen" picker: Blank Screen + 6 starter layouts.
+	if app.new_screen_open {
+		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+		if ui.row(.Start, {}, "###scr_new_pad") {
+			ui.spacer(ui.px(pad))
+			ui.next({width = ui.fill(), height = ui.children_sum(), radius = math.round(em * 0.45)})
+			if ui.well("###scr_new_well", .Y) {
+				ui.spacer(ui.px(math.round(em * 0.45)))
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+				if ui.row(.Start, {}, "###scr_blank_row") {
+					ui.spacer(ui.px(math.round(em * 0.45)))
+					if ui.button("###scr_add_blank", "Blank Screen", lucide.FILE_PLUS, {
+						intent = .Primary,
+						face   = .Raised,
+						size   = .Small,
+						width  = ui.fill(),
+						left   = true,
+					}).clicked {
+						add_project_screen_and_close(app, "Blank Screen", .Blank)
+					}
+					ui.spacer(ui.px(math.round(em * 0.45)))
+				}
+
+				ui.spacer(ui.px(math.round(em * 0.4)))
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+				if ui.row(.Start, {}, "###scr_st_lbl_r") {
+					ui.spacer(ui.px(math.round(em * 0.5)))
+					if ui.tags("weak") {
+						ui.next({width = ui.fill(), height = ui.text_size(1), font_size = math.round(em * 0.78), text_pad = 0})
+						ui.label("Starter layouts###scr_st_lbl")
+					}
+					ui.spacer(ui.px(math.round(em * 0.5)))
+				}
+				ui.spacer(ui.px(math.round(em * 0.25)))
+
+				Starter :: struct { id, title: string, tpl: designer.Template_Kind }
+				starters := [6]Starter{
+					{"scr_add_dash",     "Dashboard", .Dashboard},
+					{"scr_add_shell",    "App Shell", .App_Shell},
+					{"scr_add_settings", "Settings",  .Settings},
+					{"scr_add_dialog",   "Dialog",    .Dialog},
+					{"scr_add_form",     "Form",      .Form},
+					{"scr_add_auth",     "Sign In",   .Auth},
+				}
+				for r := 0; r < 6; r += 2 {
+					if r > 0 do ui.spacer(ui.px(math.round(em * 0.25)))
+					ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+					if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###scr_sr_%d", fmt.value(r))) {
+						ui.spacer(ui.px(math.round(em * 0.45)))
+						for c in 0 ..< 2 {
+							if c > 0 do ui.spacer(ui.px(math.round(em * 0.25)))
+							st := starters[r + c]
+							ui.next({width = ui.pct(0.5), height = ui.children_sum(), axis = .X})
+							if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###scr_sc_%s", fmt.value(st.id))) {
+								if ui.button(fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(st.id)), st.title, "", {
+									face  = .Raised,
+									size  = .Small,
+									width = ui.fill(),
+								}).clicked {
+									add_project_screen_and_close(app, st.title, st.tpl)
+								}
+							}
+						}
+						ui.spacer(ui.px(math.round(em * 0.45)))
+					}
+				}
+				ui.spacer(ui.px(math.round(em * 0.45)))
+			}
+			ui.spacer(ui.px(pad))
+		}
+		ui.spacer(ui.px(math.round(em * 0.45)))
+	}
+
+	// Screen list: exact height with zero scrollbar for <= 4 screens, scrollable beyond 4.
+	row_h := math.round(em * 2.15)
+	render_screen_rows :: proc(app: ^App, em, row_h: f32) {
+		pending_select := -1
+		pending_dup := -1
+		pending_del := -1
+		pending_rename_start := -1
+
+		ui.spacer(ui.px(math.round(em * 0.15)))
+		for i in 0 ..< app.project.screens.count {
+			sc_item := &app.project.screens.data[i]
+			active := i == app.project.active_index
+			ui.next({width = ui.fill(), height = ui.px(row_h), axis = .X, cross = .Center})
+			if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###scr_row_%d", fmt.value(i))) {
+				ui.spacer(ui.px(math.round(em * 0.35)))
+				if app.renaming_screen_idx == i {
+					ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.75))})
+					rres := ui.line_edit("###scr_rename_input", &app.screen_rename_edit)
+					prev_f := app.screen_rename_focus
+					app.screen_rename_focus = rres.focused
+					if rres.committed || (prev_f && !rres.focused) {
+						_ = designer.project_rename_screen(&app.project, i, ui.line_edit_string(&app.screen_rename_edit))
+						app.renaming_screen_idx = -1
+						app.code_serial = 0
+					} else if ui.key_press(.Escape) {
+						app.renaming_screen_idx = -1
+					}
+				} else {
+					btn := ui.button(
+						fmt.printf_alloc(context.temp_allocator, "###scr_btn_%d", fmt.value(i)),
+						sc_item.name,
+						lucide.LAYOUT_DASHBOARD,
+						{face = .Row, selected = active, size = .Small, width = ui.fill(), left = true},
+					)
+					if btn.double_clicked {
+						pending_rename_start = i
+					} else if btn.clicked && !active {
+						pending_select = i
+					}
+					if active {
+						if ui.button(fmt.printf_alloc(context.temp_allocator, "###scr_ren_%d", fmt.value(i)), "", lucide.PENCIL, {size = .Small, face = .Ghost, tip = "Rename screen"}).clicked {
+							pending_rename_start = i
+						}
+						if ui.button(fmt.printf_alloc(context.temp_allocator, "###scr_dup_%d", fmt.value(i)), "", lucide.COPY, {size = .Small, face = .Ghost, tip = "Duplicate screen"}).clicked {
+							pending_dup = i
+						}
+						if app.project.screens.count > 1 {
+							if ui.button(fmt.printf_alloc(context.temp_allocator, "###scr_del_%d", fmt.value(i)), "", lucide.TRASH_2, {size = .Small, face = .Ghost, tip = "Delete screen"}).clicked {
+								pending_del = i
+							}
+						}
+					}
+				}
+				ui.spacer(ui.px(math.round(em * 0.3)))
+			}
+		}
+
+		if pending_rename_start >= 0 && pending_rename_start < app.project.screens.count {
+			app.renaming_screen_idx = pending_rename_start
+			ui.line_edit_set(&app.screen_rename_edit, app.project.screens.data[pending_rename_start].name)
+		} else if pending_select >= 0 {
+			if designer.project_select_screen(&app.project, pending_select) {
+				on_screen_switched(app)
+			}
+		} else if pending_dup >= 0 {
+			if designer.project_duplicate_screen(&app.project, pending_dup) >= 0 {
+				on_screen_switched(app)
+			}
+		} else if pending_del >= 0 {
+			if designer.project_delete_screen(&app.project, pending_del) {
+				on_screen_switched(app)
+			}
+		}
+		ui.spacer(ui.px(math.round(em * 0.3)))
+	}
+
+	if app.project.screens.count <= 4 {
+		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
+		if ui.column(.Start, {}, "###screens_list") {
+			render_screen_rows(app, em, row_h)
+		}
+	} else {
+		ui.next({width = ui.fill(), height = ui.px(math.round(em * 9.5))})
+		if ui.scroll_y("###screens_scroll") {
+			render_screen_rows(app, em, row_h)
+		}
 	}
 }
 
@@ -847,13 +1313,23 @@ build_palette_tab :: proc(app: ^App, em, sc, pad: f32) {
 							it := items[cat_indices[pos]]
 							ui.next({width = ui.pct(0.5), height = ui.children_sum(), axis = .X})
 							if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###pc_%s", fmt.value(it.id))) {
-								if ui.button(
+								psig := ui.button(
 									fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(it.id)),
 									it.label,
 									it.icon,
 									{face = .Raised, size = .Small, width = ui.fill(), left = true},
-								).clicked {
-									_ = designer.blueprint_session_insert(&app.bp, it.kind)
+								)
+								if psig.pressed && app.dnd_source == .None {
+									st := ui.current_state()
+									app.dnd_source = .Palette
+									app.dnd_active = false
+									app.dnd_press_pos = st != nil ? st.mouse : {}
+									app.dnd_kind = it.kind
+									app.dnd_label = it.label
+									app.dnd_icon = it.icon
+								}
+								if psig.clicked && !app.dnd_just_dropped {
+									_ = designer.blueprint_session_insert(app.bp, it.kind)
 									if app.view_mode == .History {
 										app.view_mode = .Canvas
 									}
@@ -883,16 +1359,16 @@ build_layers_tab :: proc(app: ^App, em, sc, pad: f32) {
 			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###layers_cnt", fmt.value(cnt)))
 		}
 		if ui.button("###act_up", "", lucide.CHEVRON_UP, {size = .Small, face = .Ghost, disabled = !can_edit_sel, tip = "Move Up"}).clicked {
-			_ = designer.blueprint_session_move(&app.bp, app.bp.doc.selected_id, -1)
+			_ = designer.blueprint_session_move(app.bp, app.bp.doc.selected_id, -1)
 		}
 		if ui.button("###act_down", "", lucide.CHEVRON_DOWN, {size = .Small, face = .Ghost, disabled = !can_edit_sel, tip = "Move Down"}).clicked {
-			_ = designer.blueprint_session_move(&app.bp, app.bp.doc.selected_id, 1)
+			_ = designer.blueprint_session_move(app.bp, app.bp.doc.selected_id, 1)
 		}
 		if ui.button("###act_dup", "", lucide.COPY, {size = .Small, face = .Ghost, disabled = !can_edit_sel, tip = "Duplicate (Ctrl+D)"}).clicked {
-			_ = designer.blueprint_session_duplicate(&app.bp, app.bp.doc.selected_id)
+			_ = designer.blueprint_session_duplicate(app.bp, app.bp.doc.selected_id)
 		}
 		if ui.button("###act_del", "", lucide.TRASH_2, {size = .Small, face = .Ghost, disabled = !can_edit_sel, tip = "Delete (Del)"}).clicked {
-			_ = designer.blueprint_session_delete(&app.bp, app.bp.doc.selected_id)
+			_ = designer.blueprint_session_delete(app.bp, app.bp.doc.selected_id)
 		}
 		ui.spacer(ui.px(math.round(em * 0.3)))
 	}
@@ -916,17 +1392,60 @@ build_layer_rows :: proc(app: ^App, node_id: i32, depth: int, em, sc: f32) {
 	title := n.label != "" ? n.label : designer.blueprint_kind_label(n.kind)
 
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.9)), axis = .X, cross = .Center})
-	if ui.row(.Center, {}, fmt.printf_alloc(context.temp_allocator, "###lw_%d", fmt.value(n.id))) {
+	row_box := ui.build_box({}, fmt.printf_alloc(context.temp_allocator, "###lw_%d", fmt.value(n.id)))
+	if ui.parent(row_box) {
 		ui.spacer(ui.px(indent))
-		if ui.button(
+		lsig := ui.button(
 			fmt.printf_alloc(context.temp_allocator, "###layer_%d", fmt.value(n.id)),
 			title,
 			kind_icon(n.kind),
 			{face = .Row, selected = selected, size = .Small, width = ui.fill(), left = true},
-		).clicked {
+		)
+		if lsig.pressed && n.id > 1 && app.dnd_source == .None {
+			st := ui.current_state()
+			app.dnd_source = .Layer
+			app.dnd_active = false
+			app.dnd_press_pos = st != nil ? st.mouse : {}
+			app.dnd_node_id = n.id
+			app.dnd_label = title
+			app.dnd_icon = kind_icon(n.kind)
+		}
+		if lsig.clicked && !app.dnd_just_dropped {
 			app.bp.doc.selected_id = n.id
 		}
 		ui.spacer(ui.px(math.round(em * 0.35)))
+	}
+
+	// Track drop target while dragging a Layer row or a Palette component over the Layers tree.
+	if app.dnd_active {
+		st := ui.current_state()
+		if st != nil && rect_contains(row_box.rect, st.mouse) {
+			legal := true
+			if app.dnd_source == .Layer {
+				legal = n.id != app.dnd_node_id && !designer.blueprint_is_descendant(&app.bp.doc, app.dnd_node_id, n.id)
+			}
+			if legal {
+				r := row_box.rect
+				rel_y := (st.mouse.y - r.min.y) / max(r.max.y - r.min.y, f32(1))
+				pos := designer.Drop_Position.After
+				if n.kind == .Root {
+					pos = .Inside
+				} else if designer.blueprint_is_container(n.kind) {
+					if rel_y < 0.25 {
+						pos = .Before
+					} else if rel_y > 0.75 {
+						pos = .After
+					} else {
+						pos = .Inside
+					}
+				} else {
+					pos = rel_y < 0.5 ? .Before : .After
+				}
+				app.dnd_target_id = n.id
+				app.dnd_drop_pos = pos
+				app.dnd_target_rect = r
+			}
+		}
 	}
 
 	kids := designer.blueprint_children(&app.bp.doc, node_id, context.temp_allocator)
@@ -952,7 +1471,7 @@ build_canvas_view :: proc(app: ^App, em, sc: f32) {
 			ui.next({width = ui.px(math.round(em * 7.4)), height = ui.px(sub_h), font_size = math.round(em * 0.88)})
 			if ui.dropdown("###tb_theme_pick", t_names, &t_idx) {
 				set_theme_by_index(app, t_idx)
-				_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Theme: %s", fmt.value(app.choice.name)), "")
+				_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Theme: %s", fmt.value(app.choice.name)), "")
 			}
 
 			ui.spacer(ui.px(math.round(em * 0.45)))
@@ -967,7 +1486,7 @@ build_canvas_view :: proc(app: ^App, em, sc: f32) {
 						nf := ui.Finish(fin_idx)
 						if nf != app.choice.finish {
 							set_finish(app, nf)
-							_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Finish: %s", fmt.value(fin_names[fin_idx])), "")
+							_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Finish: %s", fmt.value(fin_names[fin_idx])), "")
 						}
 					}
 				}
@@ -1086,6 +1605,13 @@ build_canvas_view :: proc(app: ^App, em, sc: f32) {
 						if ui.signal(ab).clicked {
 							app.bp.doc.selected_id = root.id
 						}
+						if app.dnd_active && app.dnd_source == .Palette {
+							if st := ui.current_state(); st != nil && rect_contains(ab.rect, st.mouse) {
+								app.dnd_target_id = root.id
+								app.dnd_drop_pos = .Inside
+								app.dnd_target_rect = ab.rect
+							}
+						}
 						if ui.parent(ab) {
 							ui.spacer(ui.px(pad))
 							ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
@@ -1093,7 +1619,15 @@ build_canvas_view :: proc(app: ^App, em, sc: f32) {
 								ui.spacer(ui.px(pad))
 								ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
 								if ui.column(.Start, {}, "###ab_body") {
-									render_canvas_children(app, root.id, root.gap * sc * z, false, sc * z)
+									root_kids := designer.blueprint_children(&app.bp.doc, root.id, context.temp_allocator)
+									if len(root_kids) == 0 {
+										ui.next({width = ui.fill(), height = ui.px(math.round(em * 12)), border = ui.color("border"), radius = em * ui.shape_of(.Card), text_align = .Center})
+										if ui.tags("weak") {
+											ui.build_box({.Draw_Border, .Draw_Text}, "Click or drag components from the palette to build this screen###ab_empty")
+										}
+									} else {
+										render_canvas_children(app, root.id, root.gap * sc * z, false, sc * z)
+									}
 								}
 								ui.spacer(ui.px(pad))
 							}
@@ -1114,7 +1648,8 @@ preview_line_edit :: proc(app: ^App, id: i32) -> ^ui.Line_Edit {
 	for pe in collections.array_alloc_slice(&app.preview_edits) {
 		if pe.id == id && pe.edit != nil do return pe.edit
 	}
-	ed := memory.allocator_new(os.heap_allocator(), ui.Line_Edit)
+	a := os.heap_allocator()
+	ed := memory.allocator_new(a, ui.Line_Edit)
 	collections.array_alloc_append(&app.preview_edits, Preview_Line_Edit{id = id, edit = ed})
 	return ed
 }
@@ -1124,7 +1659,8 @@ preview_text_edit :: proc(app: ^App, id: i32) -> ^ui.Text_Edit {
 	for pe in collections.array_alloc_slice(&app.preview_areas) {
 		if pe.id == id && pe.edit != nil do return pe.edit
 	}
-	ed := memory.allocator_new(os.heap_allocator(), ui.Text_Edit)
+	a := os.heap_allocator()
+	ed := memory.allocator_new(a, ui.Text_Edit)
 	collections.array_alloc_append(&app.preview_areas, Preview_Text_Edit{id = id, edit = ed})
 	return ed
 }
@@ -1184,6 +1720,13 @@ render_canvas_node :: proc(app: ^App, node_id: i32, in_row: bool, sc: f32) {
 		ui.next({width = w, height = h, axis = .Y, cross = calign, border = sel_border, radius = em * ui.shape_of(.Control)})
 		box := ui.build_box(flags, fmt.printf_alloc(context.temp_allocator, "###cnode_%d", fmt.value(n.id)))
 		if ui.signal(box).clicked { app.bp.doc.selected_id = n.id }
+		if app.dnd_active && app.dnd_source == .Palette {
+			if st := ui.current_state(); st != nil && rect_contains(box.rect, st.mouse) {
+				app.dnd_target_id = n.id
+				app.dnd_drop_pos = .Inside
+				app.dnd_target_rect = box.rect
+			}
+		}
 		if ui.parent(box) {
 			kids := designer.blueprint_children(&app.bp.doc, n.id, context.temp_allocator)
 			if len(kids) == 0 {
@@ -1288,6 +1831,13 @@ render_canvas_node :: proc(app: ^App, node_id: i32, in_row: bool, sc: f32) {
 			ui.next(mod)
 			box := ui.build_box(flags, fmt.printf_alloc(context.temp_allocator, "###cnode_%d", fmt.value(n.id)))
 			if ui.signal(box).clicked { app.bp.doc.selected_id = n.id }
+			if app.dnd_active && app.dnd_source == .Palette {
+				if st := ui.current_state(); st != nil && rect_contains(box.rect, st.mouse) {
+					app.dnd_target_id = n.id
+					app.dnd_drop_pos = .Inside
+					app.dnd_target_rect = box.rect
+				}
+			}
 			if ui.parent(box) {
 				ui.spacer(ui.px(pad))
 				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
@@ -1489,7 +2039,7 @@ render_canvas_node :: proc(app: ^App, node_id: i32, in_row: bool, sc: f32) {
 			if ui.checkbox(fmt.printf_alloc(context.temp_allocator, "###cchk_%d", fmt.value(n.id)), n.label, &checked) {
 				n.checked = checked
 				app.bp.doc.selected_id = n.id
-				_ = designer.blueprint_session_commit(&app.bp, checked ? "Check option" : "Uncheck option", n.label)
+				_ = designer.blueprint_session_commit(app.bp, checked ? "Check option" : "Uncheck option", n.label)
 				execute_action_trigger(app, .On_Toggle, n.id, {flag = checked})
 			}
 		}
@@ -1507,7 +2057,7 @@ render_canvas_node :: proc(app: ^App, node_id: i32, in_row: bool, sc: f32) {
 			if ui.toggle(fmt.printf_alloc(context.temp_allocator, "###csw_%d", fmt.value(n.id)), n.label, &checked) {
 				n.checked = checked
 				app.bp.doc.selected_id = n.id
-				_ = designer.blueprint_session_commit(&app.bp, checked ? "Enable switch" : "Disable switch", n.label)
+				_ = designer.blueprint_session_commit(app.bp, checked ? "Enable switch" : "Disable switch", n.label)
 				execute_action_trigger(app, .On_Toggle, n.id, {flag = checked})
 			}
 		}
@@ -1528,7 +2078,7 @@ render_canvas_node :: proc(app: ^App, node_id: i32, in_row: bool, sc: f32) {
 				if ui.radio(fmt.printf_alloc(context.temp_allocator, "###crad_%d_%d", fmt.value(n.id), fmt.value(i)), opt, &sel_idx, i) {
 					n.selected_index = i32(sel_idx)
 					app.bp.doc.selected_id = n.id
-					_ = designer.blueprint_session_commit(&app.bp, "Radio choice", opts[sel_idx])
+					_ = designer.blueprint_session_commit(app.bp, "Radio choice", opts[sel_idx])
 					execute_action_trigger(app, .On_Select, n.id, {number = f64(sel_idx), text = opts[sel_idx]})
 				}
 			}
@@ -1611,7 +2161,7 @@ render_canvas_node :: proc(app: ^App, node_id: i32, in_row: bool, sc: f32) {
 			if ui.number(fmt.printf_alloc(context.temp_allocator, "###cst_%d", fmt.value(n.id)), &v, lo = lo, hi = hi, step = step, slider = n.width_mode != .Auto, disabled = !n.enabled) {
 				n.value = v
 				app.bp.doc.selected_id = n.id
-				_ = designer.blueprint_session_commit(&app.bp, "Number value", n.label)
+				_ = designer.blueprint_session_commit(app.bp, "Number value", n.label)
 				execute_action_trigger(app, .On_Change, n.id, {number = f64(v)})
 			}
 		}
@@ -1637,7 +2187,7 @@ render_canvas_node :: proc(app: ^App, node_id: i32, in_row: bool, sc: f32) {
 			if ui.dropdown(fmt.printf_alloc(context.temp_allocator, "###cdd_%d", fmt.value(n.id)), opts, &sel_idx) {
 				n.selected_index = i32(sel_idx)
 				app.bp.doc.selected_id = n.id
-				_ = designer.blueprint_session_commit(&app.bp, "Select option", opts[sel_idx])
+				_ = designer.blueprint_session_commit(app.bp, "Select option", opts[sel_idx])
 				execute_action_trigger(app, .On_Select, n.id, {number = f64(sel_idx), text = opts[sel_idx]})
 			}
 		}
@@ -1665,7 +2215,7 @@ render_canvas_node :: proc(app: ^App, node_id: i32, in_row: bool, sc: f32) {
 			if ui.segmented(fmt.printf_alloc(context.temp_allocator, "###cseg_%d", fmt.value(n.id)), opts, &sel_idx) {
 				n.selected_index = i32(sel_idx)
 				app.bp.doc.selected_id = n.id
-				_ = designer.blueprint_session_commit(&app.bp, "Segment choice", opts[sel_idx])
+				_ = designer.blueprint_session_commit(app.bp, "Segment choice", opts[sel_idx])
 				execute_action_trigger(app, .On_Select, n.id, {number = f64(sel_idx), text = opts[sel_idx]})
 			}
 		}
@@ -1897,7 +2447,7 @@ render_canvas_node :: proc(app: ^App, node_id: i32, in_row: bool, sc: f32) {
 			if ui.tabs_ex(fmt.printf_alloc(context.temp_allocator, "###ctabs_%d", fmt.value(n.id)), opts, nil, &sel_idx, {compact = true}).changed {
 				n.selected_index = i32(sel_idx)
 				app.bp.doc.selected_id = n.id
-				_ = designer.blueprint_session_commit(&app.bp, "Switch tab", opts[sel_idx])
+				_ = designer.blueprint_session_commit(app.bp, "Switch tab", opts[sel_idx])
 				execute_action_trigger(app, .On_Select, n.id, {number = f64(sel_idx), text = opts[sel_idx]})
 			}
 		}
@@ -2036,12 +2586,17 @@ actions_inspector_lists :: proc(user: rawptr, n: ^flowgraph.Node, param: flowgra
 	if param.name == "theme" {
 		return theme_names_temp()
 	}
+	if param.name == "screen" {
+		return designer.project_screen_names(&app.project, context.temp_allocator)
+	}
 	return designer.action_target_options(&app.bp.doc, designer.Action_Node_Kind(n.kind), context.temp_allocator)
 }
 
 @(private = "file")
 execute_action_trigger :: proc(app: ^App, trigger: designer.Action_Node_Kind, widget_id: i32, payload: designer.Action_Trigger_Payload = {}, announce_effects: bool = true) {
-	res := designer.action_graph_trigger(&app.bp.doc, trigger, widget_id, payload, app.bp.allocator, os.heap_allocator())
+	if app.bp == nil do return
+	res_alloc := os.heap_allocator()
+	res := designer.action_graph_trigger(&app.bp.doc, trigger, widget_id, payload, app.bp.allocator, res_alloc)
 	if !res.fired {
 		designer.action_run_result_destroy(&res)
 		return
@@ -2055,6 +2610,7 @@ execute_action_trigger :: proc(app: ^App, trigger: designer.Action_Node_Kind, wi
 	}
 	if !announce_effects do return
 
+	nav_target := ""
 	for ef in collections.array_alloc_slice(&app.actions_last_run.effects) {
 		switch ef.kind {
 		case .Toast:
@@ -2088,13 +2644,24 @@ execute_action_trigger :: proc(app: ^App, trigger: designer.Action_Node_Kind, wi
 			case 2: set_mode(app, true)
 			case 3: set_mode(app, !app.shown.light)
 			}
+		case .Navigate_Screen:
+			if ef.text != "" {
+				nav_target = strings.clone_or_empty(context.temp_allocator, ef.text)
+			}
 		case .Log, .Call_Proc:
+		}
+	}
+	if nav_target != "" {
+		if designer.project_select_screen_by_name(&app.project, nav_target) {
+			on_screen_switched(app)
+			ui.announce(&app.announcer, .Info, "Navigated to screen", nav_target, in_window = true)
 		}
 	}
 }
 
 @(private = "file")
 run_active_action_workflow :: proc(app: ^App) {
+	if app.bp == nil do return
 	trig: ^flowgraph.Node
 	if app.actions_selected.count > 0 {
 		if sel := flowgraph.graph_node(&app.bp.doc.actions, app.actions_selected.data[0]); sel != nil && designer.action_is_trigger(designer.Action_Node_Kind(sel.kind)) {
@@ -2121,9 +2688,11 @@ run_active_action_workflow :: proc(app: ^App) {
 		payload.text = wn.label
 		if wn.kind == .Dropdown || wn.kind == .Segmented || wn.kind == .Tabs || wn.kind == .Radio {
 			opts := designer.blueprint_parse_options(wn.options, context.temp_allocator)
-			si := clamp(int(wn.selected_index), 0, len(opts) - 1)
-			payload.number = f64(si)
-			payload.text = opts[si]
+			if len(opts) > 0 {
+				si := clamp(int(wn.selected_index), 0, len(opts) - 1)
+				payload.number = f64(si)
+				payload.text = opts[si]
+			}
 		}
 	}
 	execute_action_trigger(app, ak, wid, payload, true)
@@ -2254,7 +2823,7 @@ build_actions_palette :: proc(app: ^App, em, sc: f32) {
 							collections.array_alloc_clear(&app.actions_selected)
 							collections.array_alloc_append(&app.actions_selected, new_id)
 							app.actions_inspector.node = 0
-							_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Add %s", fmt.value(def.title)), "Actions")
+							_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Add %s", fmt.value(def.title)), "Actions")
 						}
 					}
 					ui.spacer(ui.px(pad))
@@ -2366,7 +2935,7 @@ apply_actions_events :: proc(app: ^App, events: []ui.Graph_Event) {
 	}
 	if commit_lbl != "" {
 		app.actions_flow_serial = 0
-		_ = designer.blueprint_session_commit(&app.bp, commit_lbl, "Actions")
+		_ = designer.blueprint_session_commit(app.bp, commit_lbl, "Actions")
 	}
 }
 
@@ -2419,7 +2988,7 @@ build_actions_inspector :: proc(app: ^App, em, sc: f32) {
 								app.bp.doc.serial += 1
 								app.actions_flow_serial = 0
 								if res.new_step || pdef.type == .Choice || pdef.type == .List || pdef.type == .Bool {
-									_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Edit %s", fmt.value(def.title)), pdef.title)
+									_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Edit %s", fmt.value(def.title)), pdef.title)
 								}
 							}
 						}
@@ -2488,7 +3057,7 @@ build_history_view :: proc(app: ^App, em, sc: f32) {
 		}
 	}
 
-	if designer.blueprint_history_panel(&app.bp, &app.history_view) {
+	if designer.blueprint_history_panel(app.bp, &app.history_view) {
 		sync_appearance_from_doc(app)
 	}
 }
@@ -2503,13 +3072,24 @@ build_code_view :: proc(app: ^App, em, sc: f32) {
 			ui.spacer(ui.px(pad))
 			ui.icon(lucide.CODE_2, math.round(em * 1.1), fg = ui.color("accent"))
 			ui.spacer(ui.px(math.round(em * 0.4)))
+			fname := app.code_scope == .Project && app.project.screens.count > 1 ? "designed_app.fm###code_file" : "designed_view.fm###code_file"
 			ui.next({width = ui.text_size(0), height = ui.pct(1), font = ui.mono_font(), text_pad = 0})
-			ui.label("designed_view.fm###code_file")
+			ui.label(fname)
 			ui.spacer(ui.px(math.round(em * 0.55)))
 			fill, ink := ui.soft_pair(ui.hue_color(.Accent))
 			ui.next({width = ui.text_size(em * 0.5), height = ui.px(math.round(em * 1.35)), bg = fill, fg = ink, radius = math.round(em * 0.68), font = ui.mono_font(), font_size = math.round(em * 0.8), text_align = .Center})
 			ui.build_box({.Draw_Background, .Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%d lines###code_lines", fmt.value(app.code_line_count)))
 			ui.spacer(ui.fill())
+			if app.project.screens.count > 1 {
+				cs_idx := int(app.code_scope)
+				cs_labels := [2]string{"Screen", "Full App"}
+				ui.next({height = ui.px(math.round(em * 1.85))})
+				if ui.segmented("###code_scope", cs_labels[:], &cs_idx) {
+					app.code_scope = Code_Scope(clamp(cs_idx, 0, 1))
+					app.code_serial = 0
+				}
+				ui.spacer(ui.px(math.round(em * 0.45)))
+			}
 			if ui.button("###code_copy", "Copy", lucide.COPY, {size = .Small, face = .Ghost}).clicked {
 				copy_formula_code(app)
 			}
@@ -2616,11 +3196,11 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###insp_kind", fmt.value(n != nil ? designer.blueprint_kind_label(n.kind) : "Inspector")))
 			if n != nil && n.id > 1 {
 				if ui.button("###insp_dup", "", lucide.COPY, {size = .Small, face = .Ghost, tip = "Duplicate (Ctrl+D)"}).clicked {
-					_ = designer.blueprint_session_duplicate(&app.bp, n.id)
+					_ = designer.blueprint_session_duplicate(app.bp, n.id)
 					return
 				}
 				if ui.button("###insp_del", "", lucide.TRASH_2, {size = .Small, face = .Ghost, tip = "Delete (Del)"}).clicked {
-					_ = designer.blueprint_session_delete(&app.bp, n.id)
+					_ = designer.blueprint_session_delete(app.bp, n.id)
 					return
 				}
 			}
@@ -2651,7 +3231,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 				ui.next({width = ui.fill(), height = ui.px(row_h)})
 				if ui.dropdown("###insp_theme", t_names, &t_idx) {
 					set_theme_by_index(app, t_idx)
-					_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Theme: %s", fmt.value(app.choice.name)), "")
+					_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Theme: %s", fmt.value(app.choice.name)), "")
 				}
 				insp_row_end(pad)
 
@@ -2661,7 +3241,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 				ui.next({width = ui.fill(), height = ui.px(row_h)})
 				if ui.segmented("###insp_mode", m_labels[:], &m_idx) {
 					set_mode(app, m_idx == 1)
-					_ = designer.blueprint_session_commit(&app.bp, m_idx == 1 ? "Light mode" : "Dark mode", app.choice.name)
+					_ = designer.blueprint_session_commit(app.bp, m_idx == 1 ? "Light mode" : "Dark mode", app.choice.name)
 				}
 				insp_row_end(pad)
 
@@ -2674,7 +3254,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 						if f_idx >= 0 && f_idx < 4 {
 							nf := ui.Finish(f_idx)
 							set_finish(app, nf)
-							_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Finish: %s", fmt.value(designer.blueprint_finish_label(nf))), "")
+							_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Finish: %s", fmt.value(designer.blueprint_finish_label(nf))), "")
 						}
 					}
 				}
@@ -2730,7 +3310,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 					app.insp_label_dirty = true
 				}
 				if app.insp_label_dirty && (lres.committed || (prev_focus && !lres.focused)) {
-					_ = designer.blueprint_session_commit(&app.bp, "Edit Label", n.label)
+					_ = designer.blueprint_session_commit(app.bp, "Edit Label", n.label)
 					app.insp_serial = app.bp.doc.serial
 					app.insp_label_dirty = false
 				}
@@ -2748,7 +3328,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 						app.insp_sec_dirty = true
 					}
 					if app.insp_sec_dirty && (sres.committed || (prev_sf && !sres.focused)) {
-						_ = designer.blueprint_session_commit(&app.bp, "Edit Detail", n.secondary_text)
+						_ = designer.blueprint_session_commit(app.bp, "Edit Detail", n.secondary_text)
 						app.insp_serial = app.bp.doc.serial
 						app.insp_sec_dirty = false
 					}
@@ -2767,7 +3347,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 						app.insp_ph_dirty = true
 					}
 					if app.insp_ph_dirty && (pres.committed || (prev_pf && !pres.focused)) {
-						_ = designer.blueprint_session_commit(&app.bp, "Edit Hint", n.placeholder)
+						_ = designer.blueprint_session_commit(app.bp, "Edit Hint", n.placeholder)
 						app.insp_serial = app.bp.doc.serial
 						app.insp_ph_dirty = false
 					}
@@ -2786,7 +3366,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 						app.insp_opts_dirty = true
 					}
 					if app.insp_opts_dirty && (ores.committed || (prev_of && !ores.focused)) {
-						_ = designer.blueprint_session_commit(&app.bp, "Edit Items", n.options)
+						_ = designer.blueprint_session_commit(app.bp, "Edit Items", n.options)
 						app.insp_serial = app.bp.doc.serial
 						app.insp_opts_dirty = false
 					}
@@ -2826,7 +3406,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 									{intent = it, face = on ? .Toggled : .Raised, size = .Small, width = ui.fill()},
 								).clicked {
 									n.intent = it
-									_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Intent: %s", fmt.value(designer.blueprint_intent_label(it))), n.label)
+									_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Intent: %s", fmt.value(designer.blueprint_intent_label(it))), n.label)
 								}
 							}
 							ui.spacer(ui.px(pad))
@@ -2842,7 +3422,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 						ui.next({width = ui.fill(), height = ui.px(row_h)})
 						if ui.segmented("###insp_face", f_labels[:], &fi) {
 							n.face = ui.Button_Face(clamp(fi, 0, 3))
-							_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Face: %s", fmt.value(f_labels[fi])), n.label)
+							_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Face: %s", fmt.value(f_labels[fi])), n.label)
 						}
 					}
 					insp_row_end(pad)
@@ -2874,7 +3454,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 						}
 						if sig.clicked && !on {
 							n.hue = h
-							_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Hue: %s", fmt.value(designer.blueprint_hue_label(h))), n.label)
+							_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Hue: %s", fmt.value(designer.blueprint_hue_label(h))), n.label)
 						}
 					}
 					ui.spacer(ui.fill())
@@ -2900,7 +3480,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 					ui.next({width = ui.fill(), height = ui.px(row_h)})
 					if ui.segmented("###insp_align", al_labels[:], &ai) {
 						n.align = designer.Node_Align(clamp(ai, 0, 2))
-						_ = designer.blueprint_session_commit(&app.bp, "Alignment", n.label)
+						_ = designer.blueprint_session_commit(app.bp, "Alignment", n.label)
 					}
 					insp_row_end(pad)
 				}
@@ -2912,7 +3492,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 					ui.next({width = ui.fill(), height = ui.px(row_h)})
 					if ui.segmented("###insp_rad_mode", r_labels[:], &rm) {
 						n.radius = rm == 0 ? -1 : 8
-						_ = designer.blueprint_session_commit(&app.bp, rm == 0 ? "Theme corners" : "Custom radius", n.label)
+						_ = designer.blueprint_session_commit(app.bp, rm == 0 ? "Theme corners" : "Custom radius", n.label)
 					}
 					insp_row_end(pad)
 
@@ -2944,7 +3524,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 						n.width_mode = designer.Size_Mode(clamp(wm, 0, 3))
 						if n.width_mode == .Px && n.width_value < 24 { n.width_value = 220 }
 						if n.width_mode == .Em && n.width_value > 40 { n.width_value = 14 }
-						_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Width %s", fmt.value(designer.blueprint_size_mode_label(n.width_mode))), n.label)
+						_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Width %s", fmt.value(designer.blueprint_size_mode_label(n.width_mode))), n.label)
 					}
 				}
 				insp_row_end(pad)
@@ -2970,7 +3550,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 						n.height_mode = designer.Size_Mode(clamp(hm, 0, 3))
 						if n.height_mode == .Px && n.height_value < 4 { n.height_value = 32 }
 						if n.height_mode == .Em && (n.height_value < 0.5 || n.height_value > 20) { n.height_value = 2.2 }
-						_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Height %s", fmt.value(designer.blueprint_size_mode_label(n.height_mode))), n.label)
+						_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Height %s", fmt.value(designer.blueprint_size_mode_label(n.height_mode))), n.label)
 					}
 				}
 				insp_row_end(pad)
@@ -3001,7 +3581,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 					ui.next({width = ui.fill(), height = ui.px(row_h)})
 					if ui.segmented("###insp_cols", col_labels[:], &ci) {
 						n.columns = i32(ci + 2)
-						_ = designer.blueprint_session_commit(&app.bp, fmt.printf_alloc(context.temp_allocator, "Grid %d cols", fmt.value(n.columns)), n.label)
+						_ = designer.blueprint_session_commit(app.bp, fmt.printf_alloc(context.temp_allocator, "Grid %d cols", fmt.value(n.columns)), n.label)
 					}
 					insp_row_end(pad)
 				}
@@ -3032,7 +3612,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 				ui.next({width = ui.fill(), height = ui.px(row_h)})
 				if ui.segmented("###insp_align", al_labels[:], &ai) {
 					n.align = designer.Node_Align(clamp(ai, 0, 2))
-					_ = designer.blueprint_session_commit(&app.bp, "Alignment", n.label)
+					_ = designer.blueprint_session_commit(app.bp, "Alignment", n.label)
 				}
 				insp_row_end(pad)
 				ui.spacer(ui.px(math.round(insp_em * 0.6)))
@@ -3053,7 +3633,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 					chk := n.checked
 					if ui.check_mark("###insp_checked", &chk) {
 						n.checked = chk
-						_ = designer.blueprint_session_commit(&app.bp, chk ? "Checked" : "Unchecked", n.label)
+						_ = designer.blueprint_session_commit(app.bp, chk ? "Checked" : "Unchecked", n.label)
 					}
 					ui.spacer(ui.fill())
 					insp_row_end(pad)
@@ -3115,7 +3695,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 					ui.next({width = ui.fill(), height = ui.px(row_h)})
 					if ui.dropdown("###insp_sel_idx", opts, &si) {
 						n.selected_index = i32(si)
-						_ = designer.blueprint_session_commit(&app.bp, "Active item", opts[si])
+						_ = designer.blueprint_session_commit(app.bp, "Active item", opts[si])
 					}
 					insp_row_end(pad)
 				}
@@ -3125,7 +3705,7 @@ build_inspector :: proc(app: ^App, em, sc: f32, mouse_down: bool) {
 					en := n.enabled
 					if ui.check_mark("###insp_enabled", &en) {
 						n.enabled = en
-						_ = designer.blueprint_session_commit(&app.bp, en ? "Enable" : "Disable", n.label)
+						_ = designer.blueprint_session_commit(app.bp, en ? "Enable" : "Disable", n.label)
 					}
 					ui.spacer(ui.fill())
 					insp_row_end(pad)
@@ -3143,7 +3723,7 @@ commit_or_defer_drag :: proc(app: ^App, mouse_down: bool, label: string) {
 		app.drag_active = true
 		app.drag_label = label
 	} else {
-		_ = designer.blueprint_session_commit(&app.bp, label, "")
+		_ = designer.blueprint_session_commit(app.bp, label, "")
 	}
 }
 
@@ -3194,13 +3774,13 @@ apply_demo_morph :: proc(app: ^App) {
 		_ = designer.blueprint_set_label(&app.bp.doc, btn.id, "Ship v1.0", app.bp.allocator)
 		btn.intent = .Success
 		btn.face = .Raised
-		_ = designer.blueprint_session_commit(&app.bp, "Polish CTA", "Success · Raised")
+		_ = designer.blueprint_session_commit(app.bp, "Polish CTA", "Success · Raised")
 	}
 	bid := designer.blueprint_insert(&app.bp.doc, .Badge, app.bp.allocator)
 	if b := designer.blueprint_find(&app.bp.doc, bid); b != nil {
 		_ = designer.blueprint_set_label(&app.bp.doc, b.id, "verified", app.bp.allocator)
 		b.hue = .Green
-		_ = designer.blueprint_session_commit(&app.bp, "Add verified", "Green pill")
+		_ = designer.blueprint_session_commit(app.bp, "Add verified", "Green pill")
 	}
 	app.bp.doc.selected_id = cta_id
 }
@@ -3212,7 +3792,7 @@ apply_demo_branches :: proc(app: ^App) {
 		_ = designer.blueprint_set_label(&app.bp.doc, b.id, "canary", app.bp.allocator)
 		b.hue = .Yellow
 	}
-	canary_node := designer.blueprint_session_commit(&app.bp, "Canary badge", "Yellow soft pair")
+	canary_node := designer.blueprint_session_commit(app.bp, "Canary badge", "Yellow soft pair")
 
 	rb := designer.blueprint_insert(&app.bp.doc, .Button, app.bp.allocator)
 	if b := designer.blueprint_find(&app.bp.doc, rb); b != nil {
@@ -3220,11 +3800,11 @@ apply_demo_branches :: proc(app: ^App) {
 		b.intent = .Danger
 		b.face = .Raised
 	}
-	_ = designer.blueprint_session_commit(&app.bp, "Add Rollback", "Danger button")
+	_ = designer.blueprint_session_commit(app.bp, "Add Rollback", "Danger button")
 
-	_ = designer.blueprint_session_jump(&app.bp, canary_node)
+	_ = designer.blueprint_session_jump(app.bp, canary_node)
 	app.bp.doc.viewport = .Mobile
-	_ = designer.blueprint_session_commit(&app.bp, "Mobile 390", "Responsive layout")
+	_ = designer.blueprint_session_commit(app.bp, "Mobile 390", "Responsive layout")
 
 	cta := designer.blueprint_insert(&app.bp.doc, .Primary_Button, app.bp.allocator)
 	if b := designer.blueprint_find(&app.bp.doc, cta); b != nil {
@@ -3232,7 +3812,7 @@ apply_demo_branches :: proc(app: ^App) {
 		b.intent = .Primary
 		b.face = .Raised
 	}
-	_ = designer.blueprint_session_commit(&app.bp, "Mobile CTA", "Primary button")
+	_ = designer.blueprint_session_commit(app.bp, "Mobile CTA", "Primary button")
 
 	app.view_mode = .History
 	app.left_tab = .Layers
@@ -3292,16 +3872,19 @@ parse_size :: proc(s: string) -> (sz: [2]int, ok: bool) {
 
 // Opens a Live Designer application instance (also callable by `tools/film` for headless recordings).
 open :: proc(o: Open_Options = {}) -> ^App {
+	heap := os.heap_allocator()
 	app := memory.allocator_new(context.allocator, App)
+	app.start = o.start
 	// Exact same default theme & finish as examples/showcase/main.fm!
 	app.choice = {name = "Graphite", mode = .Dark, finish = .Machined, glow = 1}
 	app.applied_rounding = 1.0
 	app.left_width = 252
 	app.right_width = 308
-	app.code_spans = collections.array_alloc_make(os.heap_allocator(), syntax.Span, 0)
-	app.preview_edits = collections.array_alloc_make(os.heap_allocator(), Preview_Line_Edit, 8)
-	app.preview_areas = collections.array_alloc_make(os.heap_allocator(), Preview_Text_Edit, 4)
-	app.actions_selected = collections.array_alloc_make(os.heap_allocator(), u64, 4)
+	app.renaming_screen_idx = -1
+	app.code_spans = collections.array_alloc_make(heap, syntax.Span, 0)
+	app.preview_edits = collections.array_alloc_make(heap, Preview_Line_Edit, 8)
+	app.preview_areas = collections.array_alloc_make(heap, Preview_Text_Edit, 4)
+	app.actions_selected = collections.array_alloc_make(heap, u64, 4)
 	app.actions_need_fit = true
 	app.formula_lang, app.has_formula_lang = syntax.language("formula", nil)
 
@@ -3310,10 +3893,12 @@ open :: proc(o: Open_Options = {}) -> ^App {
 	demo_morphed := false
 	demo_branches := false
 	demo_actions := false
+	has_tpl_override := false
 	start_tpl := designer.Template_Kind.Dashboard
 	start_view := View_Mode.Canvas
 	start_left := Left_Tab.Components
 	start_rounding := f32(1.0)
+	theme_override, mode_override, finish_override, rounding_override := false, false, false, false
 
 	for a in o.args {
 		switch {
@@ -3321,21 +3906,28 @@ open :: proc(o: Open_Options = {}) -> ^App {
 		case a == "--demo-morphed":  demo_morphed = true
 		case a == "--demo-branches": demo_branches = true
 		case a == "--demo-actions":  demo_actions = true
-		case a == "--light":         app.choice.mode = .Light
-		case a == "--template=dashboard": start_tpl = .Dashboard
-		case a == "--template=appshell":  start_tpl = .App_Shell
-		case a == "--template=settings":  start_tpl = .Settings
-		case a == "--template=dialog":    start_tpl = .Dialog
+		case a == "--light":         app.choice.mode = .Light; mode_override = true
+		case a == "--settings":      app.settings_open = true
+		case a == "--template=dashboard": start_tpl = .Dashboard; has_tpl_override = true
+		case a == "--template=appshell":  start_tpl = .App_Shell; has_tpl_override = true
+		case a == "--template=settings":  start_tpl = .Settings; has_tpl_override = true
+		case a == "--template=dialog":    start_tpl = .Dialog; has_tpl_override = true
+		case a == "--template=blank":     start_tpl = .Blank; has_tpl_override = true
+		case a == "--template=form":      start_tpl = .Form; has_tpl_override = true
+		case a == "--template=auth":      start_tpl = .Auth; has_tpl_override = true
 		case a == "--view=canvas":   start_view = .Canvas
 		case a == "--view=actions":  start_view = .Actions
 		case a == "--view=history":  start_view = .History
 		case a == "--view=code":     start_view = .Code
 		case a == "--left=components": start_left = .Components
 		case a == "--left=layers":     start_left = .Layers
-		case strings.has_prefix(a, "--theme="): app.choice.name = a[len("--theme="):]
-		case strings.has_prefix(a, "--finish="): app.choice.finish = ui.finish_of(a[len("--finish="):])
+		case strings.has_prefix(a, "--theme="): app.choice.name = a[len("--theme="):]; theme_override = true
+		case strings.has_prefix(a, "--finish="): app.choice.finish = ui.finish_of(a[len("--finish="):]); finish_override = true
 		case strings.has_prefix(a, "--rounding="):
-			if v, ok := strconv.parse_f64(a[len("--rounding="):]); ok { start_rounding = clamp(f32(v), 0, 2) }
+			if v, ok := strconv.parse_f64(a[len("--rounding="):]); ok {
+				start_rounding = clamp(f32(v), 0, 2)
+				rounding_override = true
+			}
 		case strings.has_prefix(a, "--size="):
 			if sz, ok := parse_size(a[len("--size="):]); ok { win_size = sz }
 		}
@@ -3349,7 +3941,13 @@ open :: proc(o: Open_Options = {}) -> ^App {
 		}
 	}
 
-	if !host.host_open(&app.main, &app.shared, {title = "Trame Live Designer", size = win_size, headless = headless, headless_gpu = o.gpu}, build, app) {
+	persist := !headless && !demo_morphed && !demo_branches && !demo_actions
+	shell_settings_init(app, persist, theme_override, mode_override, finish_override, rounding_override, start_rounding)
+	sys_title := config.bool_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF)
+
+	platform.set_app_id(APP_NAME)
+	if !host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = win_size, headless = headless, headless_gpu = o.gpu, integrated_title = !sys_title}, build, app) {
+		shell_close(app)
 		collections.array_alloc_destroy(&app.code_spans)
 		collections.array_alloc_destroy(&app.preview_edits)
 		collections.array_alloc_destroy(&app.preview_areas)
@@ -3362,13 +3960,18 @@ open :: proc(o: Open_Options = {}) -> ^App {
 	h.state.icon_font = ui.lucide_icons()
 	logo_init(&app.logo_pngs, &h.state)
 	ui.set_animations(&h.state, .On)
-	ui.set_rounding(&h.state, start_rounding)
-	app.applied_rounding = start_rounding
+	ui.set_rounding(&h.state, app.applied_rounding)
 	ui.set_file_dialogs(&h.state, .System)
 	ui.set_toast_position(&h.state, .Bottom_Right)
 	app.announcer = {mode = .Window, window = h.win, state = &h.state}
 
-	designer.blueprint_session_init(&app.bp, start_tpl, .Desktop, app.choice.mode != .Light, app.choice.name, app.choice.finish, start_rounding)
+	if has_tpl_override {
+		designer.project_init_template(&app.project, start_tpl, .Desktop, app.choice.mode != .Light, app.choice.name, app.choice.finish, app.applied_rounding)
+	} else {
+		designer.project_init(&app.project, .Desktop, app.choice.mode != .Light, app.choice.name, app.choice.finish, app.applied_rounding)
+	}
+	_ = active_session(app)
+	shell_window_bind(app)
 	actions_reset_ui_state(app)
 	app.view_mode = start_view
 	app.left_tab = start_left
@@ -3383,7 +3986,9 @@ open :: proc(o: Open_Options = {}) -> ^App {
 	h.background = ui.theme_lookup(&app.shared.theme, {}, "background")
 	h.params = proc(h: ^host.Host, p: ^ui.Build_Params) {
 		app := (^App)(h.user)
-		if ui.theme_show(&app.shared.theme, ui.THEMES[:], app.choice, &app.shown, render.blend_space(&app.shared.r)) {
+		themes := collections.array_alloc_slice(&app.themes_file.all)
+		if len(themes) == 0 do themes = ui.THEMES[:]
+		if ui.theme_show(&app.shared.theme, themes, app.choice, &app.shown, render.blend_space(&app.shared.r)) {
 			platform.set_dark_title(h.win, !app.shown.light)
 			h.background = ui.theme_lookup(&app.shared.theme, {}, "background")
 		}
@@ -3392,11 +3997,12 @@ open :: proc(o: Open_Options = {}) -> ^App {
 		app := (^App)(h.user)
 		devtools.service(app.devtools, &h.state, &app.shared.r)
 	}
-	app.devtools = devtools.start_from_env(h.win, "Trame Live Designer")
+	app.devtools = devtools.start_from_env(h.win, APP_TITLE)
 	return app
 }
 
 frame :: proc(app: ^App) {
+	shell_updates_follow(app)
 	host.host_frame(&app.main)
 }
 
@@ -3404,7 +4010,10 @@ close :: proc(app: ^App) {
 	if app == nil do return
 	a := os.heap_allocator()
 	devtools.stop(app.devtools)
-	designer.blueprint_session_destroy(&app.bp)
+	shell_close(app)
+	designer.project_destroy(&app.project)
+	app.bp = nil
+	ui.line_edit_destroy(&app.screen_rename_edit)
 	ui.line_edit_destroy(&app.pal_filter_edit)
 	if len(app.pal_filter_cache) > 0 do memory.allocator_free_string(a, app.pal_filter_cache)
 	ui.line_edit_destroy(&app.actions_filter_edit)
@@ -3441,13 +4050,32 @@ close :: proc(app: ^App) {
 
 main :: proc() {
 	frames := -1
+	headless := false
 	for a in os.args[1:] {
-		if strings.has_prefix(a, "--frames=") {
+		if a == "--headless" {
+			headless = true
+		} else if strings.has_prefix(a, "--frames=") {
 			frames, _ = strconv.parse_int(a[len("--frames="):])
 		}
 	}
 
-	app := open({args = os.args[1:]})
+	start: host.Program_Start
+	start_ptr: ^host.Program_Start
+	if !headless && frames < 0 {
+		start = host.program_start({
+			name    = APP_NAME,
+			folder  = APP_FOLDER,
+			version = ui.VERSION,
+			quiet   = true,
+		})
+		ctx := context
+		ctx.logger = start.logger
+		context = ctx
+		start_ptr = &start
+	}
+	defer if start_ptr != nil { host.program_end(start_ptr) }
+
+	app := open({args = os.args[1:], start = start_ptr})
 	if app == nil {
 		os.exit_process(1)
 	}
@@ -3458,11 +4086,12 @@ main :: proc() {
 		for _ in 0 ..< frames { frame(app) }
 		_ = os.write_standard_output(fmt.printf_alloc(
 			context.allocator,
-			"designer: %d frames, %d boxes, nodes=%d, history=%d\n",
+			"designer: %d frames, %d boxes, screens=%d, nodes=%d, history=%d\n",
 			fmt.value(frames),
 			fmt.value(h.state.boxes_built),
+			fmt.value(app.project.screens.count),
 			fmt.value(app.bp.doc.nodes.count),
-			fmt.value(designer.blueprint_session_history_count(&app.bp)),
+			fmt.value(designer.blueprint_session_history_count(app.bp)),
 		))
 		return
 	}

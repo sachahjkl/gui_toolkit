@@ -1,0 +1,513 @@
+// Product shell for Trame Live Designer: Settings (`trame:prefs_page`), Crash Bar (`trame:crash_bar`),
+// Built-in Updater (`trame:update`), Diagnostics + Live Log Tail (`trame:log`), About Modal (`ui.about_modal`),
+// and off-thread `.trame.json` project Save / Open (`ui.file_dialog` + `ui.task`).
+#module designer_example
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+config :: #import "trame:config"
+crash_bar :: #import "trame:crash_bar"
+#import "trame:designer"
+#import "trame:fsx"
+host :: #import "trame:host"
+tk_log :: #import "trame:log"
+lucide :: #import "trame:lucide"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:render"
+#import "trame:ui"
+update :: #import "trame:update"
+
+APP_NAME   :: "trame-designer"
+APP_TITLE  :: "Trame Live Designer"
+APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + "TrameLiveDesigner"
+APP_REPO   :: "sachahjkl/gui_toolkit"
+
+DESIGNER_PRODUCT :: update.Product{
+	name         = "trame-designer",
+	sign_context = "trame-designer-update-v1\n",
+}
+
+DESIGNER_CHANGELOG_MD :: #load("../../CHANGELOG.md", string)
+
+@(private = "file")
+SETTINGS_PAGES := [8]prefs_page.Page_Info{
+	{category = "general",    title = "General",    icon = lucide.SETTINGS},
+	{category = "appearance", title = "Appearance", icon = lucide.PALETTE},
+	{category = "window",     title = "Window",     icon = lucide.APP_WINDOW},
+	{category = "scrolling",  title = "Scrolling",  icon = lucide.MOUSE_POINTER_2},
+	{category = "input",      title = "Input",      icon = lucide.KEYBOARD},
+	{category = "timing",     title = "Timing",     icon = lucide.TIMER},
+	{category = "update",     title = "Updates",    icon = lucide.DOWNLOAD},
+	{category = "rendering",  title = "Rendering",  icon = lucide.CPU},
+}
+
+@(private = "file")
+prefs_file_path :: proc(allocator: Allocator) -> string {
+	dir := platform.user_dir(.Config, APP_FOLDER, context.temp_allocator)
+	s, _ := strings.concatenate(allocator, []string{dir, "/settings.txt"})
+	return s
+}
+
+@(private = "file")
+themes_file_path :: proc(allocator: Allocator) -> string {
+	dir := platform.user_dir(.Config, APP_FOLDER, context.temp_allocator)
+	s, _ := strings.concatenate(allocator, []string{dir, "/themes.txt"})
+	return s
+}
+
+// Initializes preferences, standard_watch, themes_file, changelog, and optional off-thread user writer.
+shell_settings_init :: proc(app: ^App, persist: bool, theme_override, mode_override, finish_override, rounding_override: bool, start_rounding: f32) {
+	a := os.heap_allocator()
+	app.persist_prefs = persist
+	app.prefs = config.prefs_make()
+
+	d := prefs_page.STANDARD_DEFAULTS
+	d.app_name = APP_TITLE
+	d.theme = app.choice.name
+	d.mode = app.choice.mode == .Light ? "light" : "dark"
+	d.finish = ui.FINISH_NAMES[app.choice.finish]
+	d.system_title = false
+	prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL, d)
+	prefs_page.changelog_register(&app.prefs)
+
+	if persist {
+		app.prefs_path = prefs_file_path(a)
+		app.data_dir = strings.clone_or_empty(a, platform.user_dir(.State, APP_FOLDER, context.temp_allocator))
+		_, _ = config.load_file(&app.prefs, app.prefs_path, .User)
+		config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
+	}
+
+	// Command-line overrides win over persisted preferences for this run.
+	if theme_override  { _ = config.set_string(&app.prefs, prefs_page.THEME_PREF, app.choice.name, .Command_Line) }
+	if mode_override   { _ = config.set_string(&app.prefs, prefs_page.MODE_PREF, app.choice.mode == .Light ? "light" : "dark", .Command_Line) }
+	if finish_override { _ = config.set_string(&app.prefs, prefs_page.FINISH_PREF, ui.FINISH_NAMES[app.choice.finish], .Command_Line) }
+	if rounding_override { _ = config.set_float(&app.prefs, "appearance.rounding", f64(start_rounding), .Command_Line) }
+
+	// Apply loaded appearance preferences onto `app.choice` and `app.applied_rounding`.
+	ap := prefs_page.appearance_read(&app.prefs, context.temp_allocator)
+	c := prefs_page.appearance_choice(ap)
+	if def, _, ok := ui.theme_find(ui.THEMES[:], c.name); ok {
+		c.name = def.name
+	} else {
+		c.name = app.choice.name
+	}
+	app.choice = c
+	app.applied_rounding = clamp(f32(config.float_of(&app.prefs, "appearance.rounding")), 0, 2)
+
+	tf_path := persist ? themes_file_path(context.temp_allocator) : "~/.config/TrameLiveDesigner/themes.txt"
+	prefs_page.themes_file_init(&app.themes_file, tf_path, ui.THEMES[:])
+	app.changelog = {english = DESIGNER_CHANGELOG_MD}
+}
+
+// Connects standard_watch and integrated title bar after the window is opened.
+shell_window_bind :: proc(app: ^App) {
+	h := &app.main
+	sys_title := config.bool_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF)
+	platform.set_integrated_title(h.win, !sys_title)
+	prefs_page.standard_watch(&app.standard_watch, &app.prefs, &h.state, {
+		renderer       = &app.shared.r,
+		fonts          = &app.shared.fonts,
+		window         = h.win,
+		partial_redraw = &h.partial_redraw,
+	})
+	if app.start != nil {
+		if app.start.last_crash != "" {
+			crash_bar.init(&app.crash_bar, app.start.last_crash)
+		}
+		if app.start.logger.data != nil {
+			a := os.heap_allocator()
+			app.log_path = strings.clone_or_empty(a, tk_log.path(app.start.logger))
+		}
+	}
+	if app.persist_prefs && !platform.is_offscreen(h.win) {
+		shell_updates_start(app)
+	}
+}
+
+shell_close :: proc(app: ^App) {
+	a := os.heap_allocator()
+	prefs_page.updates_stop(&app.updates)
+	if app.persist_prefs {
+		config.user_writer_save(&app.prefs_writer, &app.prefs)
+		_ = config.user_writer_stop(&app.prefs_writer, &app.prefs)
+	}
+	prefs_page.standard_unwatch(&app.standard_watch)
+	prefs_page.themes_file_destroy(&app.themes_file)
+	prefs_page.destroy(&app.settings_page)
+	config.prefs_destroy(&app.prefs)
+	crash_bar.destroy(&app.crash_bar)
+	if len(app.prefs_path) > 0 do memory.allocator_free_string(a, app.prefs_path)
+	if len(app.data_dir) > 0   do memory.allocator_free_string(a, app.data_dir)
+	if len(app.log_path) > 0   do memory.allocator_free_string(a, app.log_path)
+}
+
+// Background update checker (trame:update) targeting GitHub Releases of sachahjkl/gui_toolkit.
+shell_updates_start :: proc(app: ^App) {
+	prefs_page.updates_start(&app.updates, {
+		product    = DESIGNER_PRODUCT,
+		repository = APP_REPO,
+		version    = ui.VERSION,
+		prefs      = &app.prefs,
+		state      = &app.main.state,
+		window     = app.main.win,
+	})
+	if app.updates.updater != nil && config.bool_of(&app.prefs, prefs_page.UPDATE_AUTO_PREF) {
+		update.set_auto(app.updates.updater, .Check)
+	}
+}
+
+shell_updates_follow :: proc(app: ^App) {
+	if app.persist_prefs {
+		config.user_writer_save(&app.prefs_writer, &app.prefs)
+	}
+	changed, st := prefs_page.updates_follow(&app.updates)
+	if !changed do return
+	app.update_phase = st.phase
+	host.host_settle(&app.main)
+	if words, bad := update.notice(st); words != "" {
+		ui.announce(&app.announcer, bad ? .Bad : .Good, words, "", in_window = true)
+	} else if st.asked && !st.install && st.phase == .Idle {
+		if st.failed {
+			ui.announce(&app.announcer, .Bad, "Update check failed", st.result, in_window = true)
+		} else {
+			ui.announce(&app.announcer, .Good, "Trame Live Designer is up to date", ui.VERSION, in_window = true)
+		}
+	}
+}
+
+shell_restart :: proc(app: ^App) {
+	if app.start != nil {
+		host.restart_after_exit(app.start)
+	}
+	platform.request_close(app.main.win)
+}
+
+settings_toggle :: proc(app: ^App) {
+	app.settings_open = !app.settings_open
+	if app.settings_open {
+		prefs_page.focus_search(&app.settings_page)
+	}
+}
+
+settings_open_whats_new :: proc(app: ^App) {
+	app.settings_open = true
+	prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
+}
+
+settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
+	return {
+		user         = app,
+		pages        = SETTINGS_PAGES[:],
+		icon_font    = ui.lucide_icons(),
+		search_icon  = lucide.SEARCH,
+		reset_icon   = lucide.ROTATE_CCW,
+		file         = app.prefs_path,
+		version      = APP_TITLE + " " + ui.VERSION,
+		themes       = collections.array_alloc_slice(&app.themes_file.all),
+		themes_light = app.shown.light,
+		themes_file  = &app.themes_file,
+		updater      = app.updates.updater,
+		restart      = proc(user: rawptr) { shell_restart((^App)(user)) },
+		diagnostics  = prefs_page.diagnostics_of(&app.main),
+		changelog    = &app.changelog,
+		changed      = settings_changed,
+		page_foot    = settings_page_foot,
+	}
+}
+
+@(private = "file")
+settings_changed :: proc(user: rawptr, name: string) {
+	app := (^App)(user)
+	if app == nil do return
+	if strings.has_prefix(name, "appearance.") {
+		ap := prefs_page.appearance_read(&app.prefs, context.temp_allocator)
+		c := prefs_page.appearance_choice(ap)
+		kept := app.choice.name
+		for t in collections.array_alloc_slice(&app.themes_file.all) {
+			if t.name == c.name {
+				kept = t.name
+				break
+			}
+		}
+		c.name = kept
+		app.choice = c
+		rnd := clamp(f32(config.float_of(&app.prefs, "appearance.rounding")), 0, 2)
+		app.applied_rounding = rnd
+		if sess := active_session(app); sess != nil {
+			_ = designer.blueprint_set_theme_name(&sess.doc, c.name, sess.allocator)
+			sess.doc.dark_mode = c.mode != .Light
+			sess.doc.finish = c.finish
+			sess.doc.rounding = rnd
+			sess.doc.serial += 1
+		}
+	} else if name == prefs_page.UPDATE_AUTO_PREF && app.updates.updater != nil {
+		on := config.bool_of(&app.prefs, prefs_page.UPDATE_AUTO_PREF)
+		update.set_auto(app.updates.updater, on ? .Check : .Off)
+	}
+}
+
+// Syncs live Designer theme/mode/finish/rounding edits back into the preferences registry so Settings stays in sync.
+settings_sync_from_doc :: proc(app: ^App) {
+	if app == nil do return
+	_ = config.set_string(&app.prefs, prefs_page.THEME_PREF, app.choice.name)
+	_ = config.set_string(&app.prefs, prefs_page.MODE_PREF, app.choice.mode == .Light ? "light" : "dark")
+	_ = config.set_string(&app.prefs, prefs_page.FINISH_PREF, ui.FINISH_NAMES[app.choice.finish])
+	_ = config.set_float(&app.prefs, "appearance.rounding", f64(app.applied_rounding))
+}
+
+// Extra controls under the Diagnostics page: live in-memory log tail viewer, Open Data Folder, Open Log File, About.
+@(private = "file")
+settings_page_foot :: proc(user: rawptr, category: string, em: f32) {
+	app := (^App)(user)
+	if app == nil do return
+	if category != prefs_page.DIAGNOSTICS_PAGE do return
+
+	ui.spacer(ui.px(math.round(em * 0.9)))
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center, gap = ui.Vec2{math.round(em * 0.45), 0}})
+	if ui.row(.Center, {}, "###diag_foot_btns") {
+		if app.data_dir != "" {
+			if ui.button("###diag_open_data", "Open Data Folder", lucide.FOLDER_OPEN, {face = .Raised, size = .Small}).clicked {
+				ui.open(app.data_dir)
+			}
+		}
+		if app.log_path != "" {
+			if ui.button("###diag_open_log", "Open Log File", lucide.FILE_TEXT, {face = .Raised, size = .Small}).clicked {
+				ui.open(app.log_path)
+			}
+		}
+		if ui.button("###diag_about", "About", lucide.INFO, {face = .Ghost, size = .Small}).clicked {
+			app.about_open = true
+		}
+	}
+
+	// Lock-free in-memory log tail viewer (reads trame:log's memory ring with zero disk I/O).
+	if app.start != nil && app.start.logger.data != nil {
+		ui.spacer(ui.px(math.round(em * 0.9)))
+		if ui.tags("weak") {
+			ui.next({width = ui.fill(), height = ui.text_size(1), font_size = math.round(em * 0.88), text_pad = 0})
+			ui.label("Recent Log###diag_log_hdr")
+		}
+		ui.spacer(ui.px(math.round(em * 0.3)))
+		buf := memory.allocator_make_slice(context.temp_allocator, u8, 8192)
+		n := tk_log.tail(app.start.logger.data, buf)
+		tail_text := n > 0 ? strings.trim_space(string(buf[:n])) : "No log entries recorded yet."
+		ui.next({width = ui.fill(), height = ui.px(math.round(em * 10)), radius = math.round(em * 0.4)})
+		if ui.well("###diag_log_well", .Y) {
+			ui.next({width = ui.fill(), height = ui.fill()})
+			if ui.scroll_y("###diag_log_scroll") {
+				ui.spacer(ui.px(math.round(em * 0.4)))
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+				if ui.row(.Start, {}, "###diag_log_pad") {
+					ui.spacer(ui.px(math.round(em * 0.6)))
+					ui.next({width = ui.fill(), font = ui.mono_font(), font_size = math.round(em * 0.84), text_pad = 0})
+					ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###diag_log_txt", fmt.value(ui.text_shown(tail_text))))
+					ui.spacer(ui.px(math.round(em * 0.6)))
+				}
+				ui.spacer(ui.px(math.round(em * 0.4)))
+			}
+		}
+	}
+}
+
+settings_build :: proc(app: ^App, em: f32) {
+	if prefs_page.escape_leaves(&app.settings_page) {
+		app.settings_open = false
+		return
+	}
+	o := settings_options(app)
+	if prefs_page.back_bar(&app.settings_page, o, "Settings", "Back to Designer (Escape)", em) {
+		app.settings_open = false
+		return
+	}
+	ui.next({width = ui.fill(), height = ui.fill()})
+	prefs_page.build(&app.settings_page, &app.prefs, o)
+}
+
+about_build :: proc(app: ^App) {
+	if !app.about_open do return
+	links := [1]ui.About_Link{
+		{label = "GitHub", url = "https://github.com/sachahjkl/gui_toolkit", icon = lucide.EXTERNAL_LINK},
+	}
+	a := render.adapter_info(&app.shared.r)
+	diag := fmt.printf_alloc(
+		context.temp_allocator,
+		"Project: %s (%d screens)\nRenderer: %s (%s)",
+		fmt.value(app.project.name),
+		fmt.value(app.project.screens.count),
+		fmt.value(a.name != "" ? a.name : "unknown"),
+		fmt.value(a.api != "" ? a.api : render.backend_name()),
+	)
+	ui.about_modal("about", &app.about_open, {
+		name         = APP_TITLE,
+		version      = ui.VERSION,
+		tagline      = "Visual immediate-mode GUI designer with live Actions and Formula codegen.",
+		licence      = "MIT",
+		copyright    = "© 2026 Froment Software",
+		on_whats_new = proc(user: rawptr) { settings_open_whats_new((^App)(user)) },
+		website_url  = "https://trame.froment.software/",
+		links        = links[:],
+		diagnostics  = diag,
+		user         = app,
+	})
+}
+
+crash_bar_build :: proc(app: ^App) {
+	_ = crash_bar.bar(&app.crash_bar, {
+		name       = APP_TITLE,
+		version    = ui.VERSION,
+		repository = APP_REPO,
+	})
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Off-Thread `.trame.json` Project Save & Open
+
+@(private = "file")
+Save_Project_Job :: struct {
+	app:  ^App,
+	path: string,
+	data: string,
+	ok:   bool,
+}
+
+@(private = "file")
+save_project_job_free :: proc(data: rawptr) {
+	a := os.heap_allocator()
+	j := (^Save_Project_Job)(data)
+	memory.allocator_free_string(a, j.path)
+	memory.allocator_free_string(a, j.data)
+	memory.allocator_free_ptr(a, j)
+}
+
+project_save_dialog :: proc(app: ^App) {
+	filters := []platform.File_Filter{{name = "Trame Designer project", patterns = {"*.trame.json", "*.json"}}}
+	ui.file_dialog(
+		&app.main.state,
+		.Save,
+		{
+			owner          = app.main.win,
+			title          = "Save Designer Project",
+			suggested_name = "app.trame.json",
+			default_ext    = "trame.json",
+			filters        = filters,
+			all_files      = true,
+		},
+		on_project_save_chosen,
+		app,
+	)
+}
+
+@(private = "file")
+on_project_save_chosen :: proc(res: platform.Dialog_Result, user: rawptr) {
+	app := (^App)(user)
+	if app == nil || res.status != .Chosen || len(res.paths) == 0 do return
+
+	a := os.heap_allocator()
+	job := memory.allocator_new(a, Save_Project_Job)
+	job^ = {
+		app  = app,
+		path = strings.clone_or_empty(a, res.paths[0]),
+		data = designer.project_to_json(&app.project, a),
+	}
+	work :: proc(data: rawptr) {
+		j := (^Save_Project_Job)(data)
+		j.ok = fsx.write_atomic(j.path, transmute([]u8)j.data)
+	}
+	done :: proc(data: rawptr, _: u64) {
+		j := (^Save_Project_Job)(data)
+		if j.ok {
+			log.info(fmt.printf_alloc(context.temp_allocator, "saved project %s", fmt.value(j.path)))
+			ui.announce(&j.app.announcer, .Good, "Project saved", j.path, in_window = true)
+		} else {
+			log.error(fmt.printf_alloc(context.temp_allocator, "failed to save project %s", fmt.value(j.path)))
+			ui.announce(&j.app.announcer, .Bad, "Save failed", j.path, in_window = true)
+		}
+		save_project_job_free(data)
+	}
+	ui.task(&app.main.state, work, done, job, save_project_job_free)
+}
+
+@(private = "file")
+Load_Project_Job :: struct {
+	app:  ^App,
+	path: string,
+	proj: designer.Project,
+	ok:   bool,
+}
+
+@(private = "file")
+load_project_job_free :: proc(data: rawptr) {
+	a := os.heap_allocator()
+	j := (^Load_Project_Job)(data)
+	if j.ok do designer.project_destroy(&j.proj)
+	memory.allocator_free_string(a, j.path)
+	memory.allocator_free_ptr(a, j)
+}
+
+project_open_dialog :: proc(app: ^App) {
+	filters := []platform.File_Filter{{name = "Trame Designer project", patterns = {"*.trame.json", "*.json"}}}
+	ui.file_dialog(
+		&app.main.state,
+		.Open,
+		{
+			owner     = app.main.win,
+			title     = "Open Designer Project",
+			filters   = filters,
+			all_files = true,
+		},
+		on_project_open_chosen,
+		app,
+	)
+}
+
+@(private = "file")
+on_project_open_chosen :: proc(res: platform.Dialog_Result, user: rawptr) {
+	app := (^App)(user)
+	if app == nil || res.status != .Chosen || len(res.paths) == 0 do return
+
+	a := os.heap_allocator()
+	job := memory.allocator_new(a, Load_Project_Job)
+	job^ = {
+		app  = app,
+		path = strings.clone_or_empty(a, res.paths[0]),
+	}
+	work :: proc(data: rawptr) {
+		j := (^Load_Project_Job)(data)
+		file, opened := os.file_open_handle(j.path, {.Read})
+		if !opened do return
+		defer _ = os.file_close_handle(&file)
+		ta := context.temp_allocator
+		buf := collections.array_alloc_make(ta, u8, 4096)
+		chunk: [4096]u8
+		for {
+			n, rok := os.file_read_handle(&file, chunk[:])
+			if !rok do return
+			if n == 0 do break
+			if !collections.array_alloc_append_slice(&buf, chunk[:n]) do return
+		}
+		alloc := os.heap_allocator()
+		j.proj, j.ok = designer.project_from_json(collections.array_alloc_slice(&buf), alloc)
+	}
+	done :: proc(data: rawptr, _: u64) {
+		j := (^Load_Project_Job)(data)
+		if j.ok {
+			designer.project_destroy(&j.app.project)
+			j.app.project = j.proj
+			j.ok = false // ownership moved to app.project
+			on_screen_switched(j.app)
+			log.info(fmt.printf_alloc(context.temp_allocator, "opened project %s", fmt.value(j.path)))
+			ui.announce(&j.app.announcer, .Good, "Project opened", j.app.project.name, in_window = true)
+		} else {
+			log.error(fmt.printf_alloc(context.temp_allocator, "failed to parse project %s", fmt.value(j.path)))
+			ui.announce(&j.app.announcer, .Bad, "Invalid project file", j.path, in_window = true)
+		}
+		load_project_job_free(data)
+	}
+	ui.task(&app.main.state, work, done, job, load_project_job_free)
+}

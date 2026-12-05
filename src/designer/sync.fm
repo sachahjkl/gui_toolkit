@@ -363,13 +363,15 @@ snapshot_destroy :: proc(snap: ^Snapshot, allocator: Allocator) {
 
 @(private = "file")
 snapshot_free_heap :: proc(snap: ^Snapshot) {
-	snapshot_destroy(snap, os.heap_allocator())
+	a := os.heap_allocator()
+	snapshot_destroy(snap, a)
 }
 
 // Commits the current live struct state as a new child node in the branching undo tree.
 session_commit_edit :: proc(sess: ^Session, label: string, detail: string = "") -> i32 {
 	if sess == nil do return undo.NO_NODE
-	snap := snapshot_capture(sess, os.heap_allocator())
+	a := os.heap_allocator()
+	snap := snapshot_capture(sess, a)
 	id := undo.tree_commit(&sess.history, snap, label, detail, UNDO_LIMIT, snapshot_free_heap)
 	session_mark_dirty(sess)
 	return id
@@ -881,7 +883,8 @@ worker_deliver :: proc(shared: ^Worker_Shared, res: ^Worker_Result) {
 worker_shared_release :: proc(w: ^Worker_Shared) {
 	if w == nil do return
 	if sync.atomic_sub(&w.refs, 1) == 1 {
-		memory.allocator_free_ptr(os.heap_allocator(), w)
+		a := os.heap_allocator()
+		memory.allocator_free_ptr(a, w)
 	}
 }
 

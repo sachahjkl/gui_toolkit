@@ -12,6 +12,9 @@ toolbox :: #import "../../src/toolbox"
 
 GITHUB :: "https://github.com/sachahjkl/gui_toolkit"
 
+// Applied synchronously inside <head> to avoid a theme flash on initial paint.
+THEME_INIT_SCRIPT :: "<script id=\"theme-init\">(function(){try{var t=localStorage.getItem('trame-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>\n"
+
 run_site_docs :: proc(args: []string) -> string {
 	return build_docs(join({toolkit_root(), "docs"}), toolbox.plain_args(args)[0], toolbox.plain_args(args)[1])
 }
@@ -38,7 +41,7 @@ build_docs :: proc(docs_dir, site, out: string) -> string {
 		repository = GITHUB,
 		branch     = "master",
 		note       = "<!-- Made by trame site_docs from docs/*.md: edit those. -->",
-		head       = "<link rel=\"icon\" href=\"/img/logo.png\">\n<link rel=\"stylesheet\" href=\"/style.css\">\n<link rel=\"stylesheet\" href=\"/docs/docs.css\">\n",
+		head       = "<link rel=\"icon\" href=\"/img/logo.png\">\n<link rel=\"stylesheet\" href=\"/style.css\">\n<link rel=\"stylesheet\" href=\"/docs/docs.css\">\n" + THEME_INIT_SCRIPT,
 		header     = fmt.printf_alloc(context.temp_allocator, "<header class=\"bar\">%s</header>\n", fmt.value(header_active)),
 		footer     = proc(d: ^tk_site.Docs, p: ^tk_site.Doc_Page) -> string { return (^string)(d.user)^ },
 		assets     = {"screenshots"},

@@ -732,8 +732,8 @@ blueprint_branching_undo_fork_jump_and_prune :: proc(t: ^testing.T) {
 @(test)
 actions_catalog_integrity_and_template_starters :: proc(t: ^testing.T) {
 	testing.expect(t, len(designer.ACTION_CATALOG.kinds) == 4, "4 typed port kinds defined")
-	testing.expect(t, len(designer.ACTION_CATALOG.nodes) == designer.ACTION_NODE_COUNT, "all 18 action node kinds defined")
-	testing.expect(t, designer.ACTION_NODE_COUNT == 18, "ACTION_NODE_COUNT is 18")
+	testing.expect(t, len(designer.ACTION_CATALOG.nodes) == designer.ACTION_NODE_COUNT, "all 19 action node kinds defined")
+	testing.expect(t, designer.ACTION_NODE_COUNT == 19, "ACTION_NODE_COUNT is 19")
 
 	triggers, state_ui, feedback, logic := 0, 0, 0, 0
 	for def, i in designer.ACTION_CATALOG.nodes {
@@ -752,7 +752,7 @@ actions_catalog_integrity_and_template_starters :: proc(t: ^testing.T) {
 		}
 		_ = i
 	}
-	testing.expect(t, triggers == 4 && state_ui == 6 && feedback == 5 && logic == 3, "4 Triggers, 6 State & UI, 5 Feedback, 3 Logic")
+	testing.expect(t, triggers == 4 && state_ui == 7 && feedback == 5 && logic == 3, "4 Triggers, 7 State & UI, 5 Feedback, 3 Logic")
 
 	// Every starter template creates a non-empty, wired workflow graph.
 	tpls := [4]designer.Template_Kind{.Dashboard, .App_Shell, .Settings, .Dialog}
@@ -901,4 +901,179 @@ actions_formula_codegen_emits_idiomatic_handlers :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(dcode, `platform.set_clipboard(st.win, "#module designed_view")`), "Dialog codegen emits platform.set_clipboard")
 	testing.expect(t, strings.contains(dcode, "if ui.checkbox("), "Dialog codegen wraps wired checkbox")
 	testing.expect(t, strings.contains(dcode, "} else {"), "Dialog codegen emits if/else for If_Condition")
+}
+
+@(test)
+multi_screen_project_lifecycle_and_rename_sync :: proc(t: ^testing.T) {
+	proj: designer.Project
+	designer.project_init(&proj)
+	defer designer.project_destroy(&proj)
+
+	testing.expect(t, proj.screens.count == 2, "default project starts with Dashboard and Settings")
+	testing.expect(t, proj.active_index == 0 && proj.screens.data[0].name == "Dashboard", "Dashboard active first")
+	testing.expect(t, proj.screens.data[1].name == "Settings", "Settings screen second")
+
+	// Add a Blank screen (empty canvas: root node only, zero children, empty action graph).
+	blank_idx := designer.project_add_screen(&proj, "Blank Canvas", .Blank)
+	testing.expect(t, blank_idx == 2 && proj.active_index == 2, "Blank screen added and selected")
+	blank_sess := designer.project_active_session(&proj)
+	testing.expect(t, blank_sess != nil && blank_sess.doc.nodes.count == 1 && blank_sess.doc.actions.nodes.count == 0, "Blank screen has empty canvas and empty actions")
+
+	// Add a Form preset screen.
+	form_idx := designer.project_add_screen(&proj, "Feedback", .Form)
+	testing.expect(t, form_idx == 3 && proj.screens.count == 4, "Form screen added")
+	testing.expect(t, designer.project_active_session(&proj).doc.nodes.count > 5, "Form preset populated")
+
+	// Wire a Navigate_Screen action on Dashboard -> "Settings", then rename "Settings" -> "Preferences".
+	testing.expect(t, designer.project_select_screen(&proj, 0), "switch back to Dashboard")
+	dash_doc := &designer.project_active_session(&proj).doc
+	ctx := context
+	ctx.allocator = designer.project_active_session(&proj).allocator
+	nav_id: u64
+	push_context ctx {
+		nav_id = flowgraph.node_add(&dash_doc.actions, &designer.ACTION_CATALOG, int(designer.Action_Node_Kind.Navigate_Screen), {720, 60})
+		an := flowgraph.graph_node(&dash_doc.actions, nav_id)
+		_, pidx := flowgraph.param_def(&designer.ACTION_CATALOG, an, "screen")
+		p := an.params[pidx]
+		p.text = "Settings"
+		flowgraph.param_set(an, pidx, p)
+	}
+	testing.expect(t, designer.project_rename_screen(&proj, 1, "Preferences"), "rename Settings -> Preferences")
+	testing.expect(t, proj.screens.data[1].name == "Preferences", "screen name updated")
+	nav_node := flowgraph.graph_node(&dash_doc.actions, nav_id)
+	testing.expect(t, nav_node != nil && flowgraph.param_text(&designer.ACTION_CATALOG, nav_node, "screen") == "Preferences", "Navigate_Screen param synced on screen rename")
+
+	// Duplicate screen and delete screens down to 1 (last screen cannot be deleted).
+	dup_idx := designer.project_duplicate_screen(&proj, 1)
+	testing.expect(t, dup_idx == 4 && proj.screens.count == 5, "duplicated Preferences screen")
+	testing.expect(t, designer.project_delete_screen(&proj, 4), "delete duplicate")
+	testing.expect(t, designer.project_delete_screen(&proj, 3), "delete Feedback")
+	testing.expect(t, designer.project_delete_screen(&proj, 2), "delete Blank Canvas")
+	testing.expect(t, designer.project_delete_screen(&proj, 1), "delete Preferences")
+	testing.expect(t, proj.screens.count == 1 && !designer.project_delete_screen(&proj, 0), "cannot delete last remaining screen")
+}
+
+@(test)
+project_json_roundtrip_preserves_screens_widgets_and_actions :: proc(t: ^testing.T) {
+	proj: designer.Project
+	designer.project_init(&proj)
+	defer designer.project_destroy(&proj)
+
+	_ = designer.project_set_name(&proj, "Release Console")
+	_ = designer.project_add_screen(&proj, "Auth Gate", .Auth)
+	_ = designer.project_select_screen(&proj, 0)
+
+	// Mutate a widget and verify it survives JSON round-trip.
+	sess0 := designer.project_active_session(&proj)
+	cta := designer.blueprint_find(&sess0.doc, sess0.doc.selected_id)
+	testing.expect(t, cta != nil, "selected widget found")
+	_ = designer.blueprint_set_label(&sess0.doc, cta.id, "Launch Now", sess0.allocator)
+	cta.intent = .Warning
+
+	json_text := designer.project_to_json(&proj, context.allocator)
+	defer memory.allocator_free_string(context.allocator, json_text)
+	testing.expect(t, len(json_text) > 200 && strings.contains(json_text, `"Release Console"`), "serialized project JSON")
+
+	loaded, ok := designer.project_from_json(transmute([]u8)json_text, context.allocator)
+	defer designer.project_destroy(&loaded)
+	testing.expect(t, ok, "parsed project JSON cleanly")
+	testing.expect(t, loaded.name == "Release Console", "project name preserved")
+	testing.expect(t, loaded.screens.count == proj.screens.count, "screen count preserved")
+	testing.expect(t, loaded.active_index == proj.active_index, "active screen index preserved")
+
+	for i in 0 ..< proj.screens.count {
+		s_orig := &proj.screens.data[i]
+		s_load := &loaded.screens.data[i]
+		testing.expect(t, s_orig.name == s_load.name, "screen name preserved")
+		testing.expect(t, s_orig.session.doc.nodes.count == s_load.session.doc.nodes.count, "widget count preserved")
+		testing.expect(t, s_orig.session.doc.actions.nodes.count == s_load.session.doc.actions.nodes.count, "action node count preserved")
+		testing.expect(t, s_orig.session.doc.actions.links.count == s_load.session.doc.actions.links.count, "action link count preserved")
+	}
+
+	lcta := designer.blueprint_find(&loaded.screens.data[0].session.doc, cta.id)
+	testing.expect(t, lcta != nil && lcta.label == "Launch Now" && lcta.intent == .Warning, "widget label and intent preserved")
+}
+
+@(test)
+navigate_screen_action_execution_and_codegen :: proc(t: ^testing.T) {
+	proj: designer.Project
+	designer.project_init(&proj)
+	defer designer.project_destroy(&proj)
+
+	sess := designer.project_active_session(&proj)
+	cta_id := sess.doc.selected_id
+	ctx := context
+	ctx.allocator = sess.allocator
+	push_context ctx {
+		nav_id := flowgraph.node_add(&sess.doc.actions, &designer.ACTION_CATALOG, int(designer.Action_Node_Kind.Navigate_Screen), {720, 40})
+		an := flowgraph.graph_node(&sess.doc.actions, nav_id)
+		_, pidx := flowgraph.param_def(&designer.ACTION_CATALOG, an, "screen")
+		p := an.params[pidx]
+		p.text = "Settings"
+		flowgraph.param_set(an, pidx, p)
+		_, linked := flowgraph.link(&sess.doc.actions, &designer.ACTION_CATALOG, {sess.doc.actions.nodes.data[0].id, 0, nav_id, 0})
+		testing.expect(t, linked, "linked On_Click -> Navigate_Screen")
+	}
+
+	res_alloc := context.allocator
+	res := designer.action_graph_trigger(&sess.doc, .On_Click, cta_id, {}, sess.allocator, res_alloc)
+	defer designer.action_run_result_destroy(&res)
+	testing.expect(t, res.fired, "trigger fired")
+
+	nav_target := ""
+	for ef in res.effects.data[:res.effects.count] {
+		if ef.kind == .Navigate_Screen {
+			nav_target = ef.text
+		}
+	}
+	testing.expect(t, nav_target == "Settings", "Navigate_Screen effect targets Settings")
+	testing.expect(t, designer.project_select_screen_by_name(&proj, nav_target) && proj.active_index == 1, "project switched active screen to Settings")
+
+	// Single-screen codegen emits `active_screen: Screen_Id` and `st.active_screen = .Settings`.
+	single_code := designer.blueprint_emit_formula(&proj.screens.data[0].session.doc, context.allocator)
+	defer memory.allocator_free_string(context.allocator, single_code)
+	testing.expect(t, strings.contains(single_code, "active_screen: Screen_Id,"), "single-screen codegen declares active_screen")
+	testing.expect(t, strings.contains(single_code, "st.active_screen = .Settings"), "single-screen codegen emits navigation assignment")
+
+	// Multi-screen project codegen emits Screen_Id enum, App_State, per-screen builders, and build_app switch.
+	app_code := designer.project_emit_formula(&proj, context.allocator)
+	defer memory.allocator_free_string(context.allocator, app_code)
+	testing.expect(t, strings.contains(app_code, "Screen_Id :: enum {"), "project codegen emits Screen_Id enum")
+	testing.expect(t, strings.contains(app_code, "build_app :: proc(app: ^App_State)"), "project codegen emits build_app switch")
+	testing.expect(t, strings.contains(app_code, "build_screen_dashboard :: proc"), "project codegen emits Dashboard builder")
+	testing.expect(t, strings.contains(app_code, "build_screen_settings :: proc"), "project codegen emits Settings builder")
+}
+
+@(test)
+layers_tree_move_node_reparent_reorder_and_cycle_rejection :: proc(t: ^testing.T) {
+	sess: designer.Blueprint_Session
+	designer.blueprint_session_init(&sess, .Blank)
+	defer designer.blueprint_session_destroy(&sess)
+
+	// Build: Root(1) -> [CardA(2) -> [Btn1(3), Btn2(4)], CardB(5)]
+	card_a := designer.blueprint_insert_at(&sess.doc, .Card, 1, .Inside, sess.allocator)
+	btn1 := designer.blueprint_insert_at(&sess.doc, .Button, card_a, .Inside, sess.allocator)
+	btn2 := designer.blueprint_insert_at(&sess.doc, .Button, card_a, .Inside, sess.allocator)
+	card_b := designer.blueprint_insert_at(&sess.doc, .Card, 1, .Inside, sess.allocator)
+	_ = designer.blueprint_session_commit(&sess, "Setup tree", "")
+
+	// Reorder Btn2 before Btn1 inside CardA.
+	testing.expect(t, designer.blueprint_session_move_node(&sess, btn2, btn1, .Before), "move Btn2 before Btn1")
+	kids_a := designer.blueprint_children(&sess.doc, card_a, context.temp_allocator)
+	testing.expect(t, len(kids_a) == 2 && kids_a[0] == btn2 && kids_a[1] == btn1, "Btn2 is now first child of CardA")
+
+	// Reparent Btn1 into CardB.
+	testing.expect(t, designer.blueprint_session_move_node(&sess, btn1, card_b, .Inside), "reparent Btn1 into CardB")
+	testing.expect(t, designer.blueprint_find(&sess.doc, btn1).parent_id == card_b, "Btn1 parent updated to CardB")
+
+	// Reject invalid drops: Root move, drop onto self, drop into own descendant, drop Inside a leaf.
+	testing.expect(t, !designer.blueprint_move_node(&sess.doc, 1, card_a, .Inside), "Root cannot be moved")
+	testing.expect(t, !designer.blueprint_move_node(&sess.doc, card_a, card_a, .Inside), "cannot drop node onto itself")
+	testing.expect(t, !designer.blueprint_move_node(&sess.doc, card_a, btn2, .Inside), "cannot drop container into its own descendant")
+	testing.expect(t, !designer.blueprint_move_node(&sess.doc, card_b, btn2, .Inside), "cannot drop Inside a non-container leaf")
+	testing.expect(t, !designer.blueprint_move_node(&sess.doc, card_a, 1, .Before), "cannot drop Before Root")
+
+	// Undo restores Btn1 back into CardA cleanly.
+	testing.expect(t, designer.blueprint_session_undo(&sess), "undo reparent")
+	testing.expect(t, designer.blueprint_find(&sess.doc, btn1).parent_id == card_a, "Btn1 restored to CardA after undo")
 }

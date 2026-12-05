@@ -11,8 +11,8 @@ filepath :: #import "std:path"
 #import "std:strings"
 #import "std:collections"
 
-// The toolkit's packages, beside this one: where their scopes are read.
-TOOLKIT_SRC_DEFAULT :: "src/toolbox" + "/.."
+// The toolkit's packages, where their scopes are read when checked from the toolkit's root.
+TOOLKIT_SRC_DEFAULT :: "src"
 
 // A procedure with a deferred end (`@(deferred_out = section_end) section :: proc ...`): its call opens a scope that ends
 // where the scope of the call ends. `dir`: the folder of its package.
@@ -191,8 +191,12 @@ scopes_in :: proc(dirs: []string, allocator: Allocator = context.temp_allocator)
 // in `toolkit_dir`: ui.menu, debug.section, ...) and of the program's own (read in `src_dir`). Each misuse is said with its
 // file and line and the right form. True when there is none.
 check_scopes :: proc(src_dir: string, toolkit_dir := TOOLKIT_SRC_DEFAULT) -> bool {
-	scopes := scopes_in({toolkit_dir, src_dir})
-	if len(scopes) == 0 { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "check_scopes: no scope found in %s\n", fmt.value(toolkit_dir))); return false }
+	tk_dir := toolkit_dir
+	if tk_dir == TOOLKIT_SRC_DEFAULT && !os.path_exists("src/ui") && os.path_exists(TRAME_DEFAULT + "/src") {
+		tk_dir = TRAME_DEFAULT + "/src"
+	}
+	scopes := scopes_in({tk_dir, src_dir})
+	if len(scopes) == 0 { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "check_scopes: no scope found in %s\n", fmt.value(tk_dir))); return false }
 	qualified := collections.array_alloc_make(context.temp_allocator, string, 0)
 	for s in scopes { if !slice.contains(collections.array_alloc_slice(&qualified), s.name) { collections.array_alloc_append(&qualified, s.name) } }
 	ok := true

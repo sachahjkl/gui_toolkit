@@ -129,6 +129,27 @@ prepare_program_prereqs :: proc(root: string) -> string {
 	}
 }
 
+// Compiles `<root>/<folder>/<name>/<name>.rc` to `<root>/build/<name>.res` on Windows using `rc.exe` or `llvm-rc`.
+// Falls back to a precompiled `.res` beside the `.rc` if present.
+@(private = "file")
+compile_windows_res :: proc(root, folder, name: string, allocator: Allocator) -> string {
+	dir := fmt.printf_alloc(context.temp_allocator, "%s/%s/%s", fmt.value(root), fmt.value(folder), fmt.value(name))
+	rc := fmt.printf_alloc(context.temp_allocator, "%s/%s.rc", fmt.value(dir), fmt.value(name))
+	if os.path_exists(rc) {
+		out_res := fmt.printf_alloc(allocator, "%s/build/%s.res", fmt.value(root), fmt.value(name))
+		rc_name := fmt.printf_alloc(context.temp_allocator, "%s.rc", fmt.value(name))
+		if toolbox.run({"rc.exe", "/nologo", "/fo", out_res, rc_name}, {dir = dir}) && os.path_exists(out_res) {
+			return out_res
+		}
+		if toolbox.run({"llvm-rc", "/FO", out_res, rc_name}, {dir = dir}) && os.path_exists(out_res) {
+			return out_res
+		}
+	}
+	res := fmt.printf_alloc(allocator, "%s/%s.res", fmt.value(dir), fmt.value(name))
+	if os.path_exists(res) { return res }
+	return ""
+}
+
 // Builds Formula_Build_Options for one example or app. Caller owns returned strings under `allocator`.
 @(private = "file")
 build_program_opts :: proc(root, folder, name: string, debug, devtools, minimal: bool, exe: string = "", allocator: Allocator = context.temp_allocator) -> (opts: toolbox.Formula_Build_Options, out: string) {
@@ -140,8 +161,7 @@ build_program_opts :: proc(root, folder, name: string, debug, devtools, minimal:
 	if devtools { collections.array_alloc_append(&defs, "GT_ELEVATED_UNRESTRICTED=true") }
 	win_res := ""
 	#if fm_target.OS == .Windows {
-		res := fmt.printf_alloc(allocator, "%s/%s/%s/%s.res", fmt.value(root), fmt.value(folder), fmt.value(name), fmt.value(name))
-		if os.path_exists(res) { win_res = res }
+		win_res = compile_windows_res(root, folder, name, allocator)
 	} else {
 		// (the picker shows WebP thumbnails and previews: the native library has the part webp here; on Windows the
 		// system's thumbnailer reads WebP, and the release builds no native library there)

@@ -7,17 +7,24 @@
 <meta name="description" content="Immediate-mode GUI toolkit for native desktop applications in Formula.">
 <link rel="icon" href="img/logo.png">
 <link rel="stylesheet" href="style.css">
+<script id="theme-init">(function(){try{var t=localStorage.getItem('trame-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
 </head>
 <body>
 <header class="bar">
   <a class="brand" href="#"><img src="img/logo.svg" alt="" width="26" height="26">Trame</a>
-  <button class="burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><span></span></button>
-  <nav id="nav">
-    <a href="docs/">Guides</a>
-    <a href="ref/">Reference</a>
-    <a href="changelog/">Changelog</a>
-    <a href="https://github.com/sachahjkl/gui_toolkit">GitHub</a>
-  </nav>
+  <div class="bar-end">
+    <nav id="nav">
+      <a href="docs/">Guides</a>
+      <a href="ref/">Reference</a>
+      <a href="changelog/">Changelog</a>
+      <a href="https://github.com/sachahjkl/gui_toolkit">GitHub</a>
+    </nav>
+    <button class="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle color theme">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+    </button>
+    <button class="burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><span></span></button>
+  </div>
 </header>
 
 <main>
@@ -181,6 +188,24 @@ formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection ven
   bar.querySelectorAll('nav a').forEach(a => a.addEventListener('click', shut));
   document.addEventListener('click', e => { if (!bar.contains(e.target)) shut(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
+  const themeBtn = bar.querySelector('.theme-toggle');
+  if (themeBtn) {
+    const root = document.documentElement;
+    const sysLight = () => window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+    const curTheme = () => root.getAttribute('data-theme') || (sysLight() ? 'light' : 'dark');
+    const syncBtn = () => {
+      const next = curTheme() === 'dark' ? 'light' : 'dark';
+      themeBtn.setAttribute('aria-label', 'Switch to ' + next + ' theme');
+      themeBtn.setAttribute('title', 'Switch to ' + next + ' theme');
+    };
+    syncBtn();
+    themeBtn.addEventListener('click', () => {
+      const next = curTheme() === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      try { localStorage.setItem('trame-theme', next); } catch (e) {}
+      syncBtn();
+    });
+  }
 </script>
 <script src="gallery.js" defer></script>
 </body>
