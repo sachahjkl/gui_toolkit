@@ -329,7 +329,7 @@ the_notices_of_a_programs_crates_and_works :: proc(t: ^testing.T) {
 	text := string(data)
 	testing.expect(t, strings.contains(text, "- a terminal library: MIT\n- a font: OFL-1.1\n"), "the works in the list")
 	testing.expect(t, strings.contains(text, "The terminal library's licence.") && strings.contains(text, "The font's licence."), "the works' texts")
-	testing.expect(t, strings.contains(text, fmt.printf_alloc(context.temp_allocator, "(gui_toolkit's native/text, %s/app):", fmt.value(dir))), "the program's library beside the toolkit's")
+	testing.expect(t, strings.contains(text, fmt.printf_alloc(context.temp_allocator, "(Trame's native/text, %s/app):", fmt.value(dir))), "the program's library beside the toolkit's")
 	crate := fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(name), fmt.value(version))
 	testing.expect(t, strings.contains(text, fmt.printf_alloc(context.temp_allocator, "  - %s: ", fmt.value(crate))), "the program's crate, linked on Windows only, in the list")
 	// (its licence texts' headings name it: the list once, a heading per text at least)

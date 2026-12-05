@@ -1,5 +1,5 @@
 #+build linux
-// What platform.open_url calls in the desktop tests (tk desktop_tests puts it first on the PATH as xdg-open): it writes its
+// What platform.open_url calls in the desktop tests (trame desktop_tests puts it first on the PATH as xdg-open): it writes its
 // argument to /tmp/gt_opened, whole (written beside, then renamed), for the test to read.
 #module xdg_open
 
@@ -7,6 +7,6 @@
 
 main :: proc() {
 	if len(os.args) < 2 { os.exit_process(1) }
-	if !os.write_entire_file("/tmp/gt_opened.tmp", os.args[1]) { os.exit_process(1) }
+	if !os.write_entire_file("/tmp/gt_opened.tmp", transmute([]u8)os.args[1]) { os.exit_process(1) }
 	if os.rename_err("/tmp/gt_opened.tmp", "/tmp/gt_opened") != .None { os.exit_process(1) }
 }

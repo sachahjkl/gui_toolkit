@@ -5,8 +5,8 @@ cli :: #import "../cli"
 // THIRD-PARTY-NOTICES: the licences of what a program's executable holds besides its own code, as a binary's distribution
 // must give them:
 //
-//   - gui_toolkit (MIT) and its attributions (NOTICE.md), the fonts it embeds (Roboto, Paper Mono), Lucide's icons;
-//   - Odin's core library (the compiler's root, `odin root`);
+//   - Trame (MIT) and its attributions (NOTICE.md), the fonts it embeds (Roboto, Paper Mono), Lucide's icons;
+//   - Formula's standard library (MIT, beside the compiler or in FORMULA_ROOT);
 //   - the toolkit's works of the program's features (FEATURE_NOTICES: libghostty-vt with Feature.Vt);
 //   - the works the program states (Project.works): a library it links or a font it embeds, with its licence's text;
 //   - the Rust crates of the toolkit's native libraries the program links (native_crates of Project.features) and of its
@@ -26,6 +26,7 @@ fmt :: #import "std:format"
 tk_json :: #import "../json"
 #import "std:collections"
 #import "std:memory"
+#import "base:target"
 
 NOTICES_FILE :: "THIRD-PARTY-NOTICES"
 // The targets whose crates the notices give: those the programs ship.
@@ -64,8 +65,8 @@ Notice_Crate :: struct {
 
 // The toolkit's files of a notice: the work, its licence, the file in the toolkit's checkout.
 @(rodata) TOOLKIT_NOTICES := [6][3]string{
-	{"gui_toolkit", "MIT", "LICENSE"},
-	{"gui_toolkit's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT)", "MIT", "NOTICE.md"},
+	{"Trame", "MIT", "LICENSE"},
+	{"Trame's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT)", "MIT", "NOTICE.md"},
 	{"Roboto (the embedded interface font)", "Apache-2.0", "src/font/data/Roboto-LICENSE.txt"},
 	{"Paper Mono (the embedded monospace font)", "OFL-1.1", "src/font/data/PaperMono-OFL.txt"},
 	{"Lucide (the icons)", "ISC", "src/lucide/LICENSE.txt"},
@@ -106,13 +107,60 @@ TOOLKIT_CRATE_LICENCES := [12]struct{ crate: string, files: []string }{
 // The `notices` command of a project's tool: `notices` writes THIRD-PARTY-NOTICES, `notices --check` fails when it is not
 // what it would write (`p` copied).
 notices_command :: proc(p: Project) -> Command {
-	return {name = "notices", usage = "[--check]: " + NOTICES_FILE + ", the licences of the toolkit, its fonts and icons, Odin's core library, the program's works and the native libraries' crates", run_with = notices_run, user = (proc(_alloc: Allocator, _val: Project) -> ^Project { _p := memory.allocator_new(_alloc, Project); if _p != nil do _p^ = _val; return _p })(context.allocator, p)}
+	return {name = "notices", usage = "[--check]: " + NOTICES_FILE + ", the licences of the toolkit, its fonts and icons, Formula's standard library, the program's works and the native libraries' crates", run_with = notices_run, user = (proc(_alloc: Allocator, _val: Project) -> ^Project { _p := memory.allocator_new(_alloc, Project); if _p != nil do _p^ = _val; return _p })(context.allocator, p)}
 }
 
 @(private = "file")
 notices_run :: proc(args: []string, user: rawptr) -> cli.Exit {
 	if len(args) > 1 || len(args) == 1 && args[0] != "--check" { _ = os.write_standard_error("notices [--check]\n"); return .Usage }
 	return done(third_party_notices((^Project)(user)^, NOTICES_FILE, len(args) == 1))
+}
+
+// Reads Formula's MIT LICENSE from `FORMULA_ROOT` or beside the `formula` executable on `PATH`.
+@(private = "file")
+formula_licence_text :: proc() -> (text: string, path_tried: string, ok: bool) {
+	read_file :: proc(p: string) -> (string, bool) {
+		file, opened := os.file_open_handle(p, {.Read})
+		if !opened do return "", false
+		defer _ = os.file_close_handle(&file)
+		out := collections.array_alloc_make(context.temp_allocator, u8)
+		chunk: [4096]u8
+		for {
+			n, read_ok := os.file_read_handle(&file, chunk[:])
+			if !read_ok do return "", false
+			if n == 0 do break
+			if !collections.array_alloc_append_slice(&out, chunk[:n]) do return "", false
+		}
+		return string(collections.array_alloc_slice(&out)), true
+	}
+	candidates := collections.array_alloc_make(context.temp_allocator, string, 8)
+	if root := strings.trim_right(strings.trim_space(os.get_env(context.temp_allocator, "FORMULA_ROOT")), "/\\"); root != "" {
+		collections.array_alloc_append(&candidates, fmt.printf_alloc(context.temp_allocator, "%s/LICENSE", fmt.value(root)))
+		collections.array_alloc_append(&candidates, fmt.printf_alloc(context.temp_allocator, "%s/share/doc/formula/LICENSE", fmt.value(root)))
+	}
+	path_env := os.get_env(context.temp_allocator, "PATH")
+	sep := ":"
+	exe := "formula"
+	#if target.OS == .Windows {
+		sep = ";"
+		exe = "formula.exe"
+	}
+	for dir in strings.split_alloc(context.temp_allocator, path_env, sep) {
+		d := strings.trim_right(strings.trim_space(dir), "/\\")
+		if d == "" do continue
+		bin := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(d), fmt.value(exe))
+		if !os.path_exists(bin) do continue
+		collections.array_alloc_append(&candidates, fmt.printf_alloc(context.temp_allocator, "%s/LICENSE", fmt.value(d)))
+		collections.array_alloc_append(&candidates, fmt.printf_alloc(context.temp_allocator, "%s/../share/doc/formula/LICENSE", fmt.value(d)))
+		break
+	}
+	for c in collections.array_alloc_slice(&candidates) {
+		if data, got := read_file(c); got && len(data) > 0 {
+			return data, c, true
+		}
+	}
+	tried := candidates.count > 0 ? candidates.data[0] : "FORMULA_ROOT/LICENSE"
+	return "", tried, false
 }
 
 // Where two texts part, for a person: the first line that differs, as each has it.
@@ -137,11 +185,9 @@ third_party_notices :: proc(p: Project, out: string, check_only: bool = false) -
 		if err != .None { return fmt.printf_alloc(context.temp_allocator, "%s/%s cannot be read", fmt.value(gt), fmt.value(f[2])) }
 		collections.array_alloc_append(&works, Notice_Work{f[0], f[1], slice.clone_or_nil(context.temp_allocator, []string{string(data)})})
 	}
-	root, code := capture({"odin", "root"})
-	odin_licence := fmt.printf_alloc(context.temp_allocator, "%s/LICENSE", fmt.value(strings.trim_right(strings.trim_space(root), "/\\")))
-	odin_text, oerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, odin_licence)
-	if code != 0 || oerr != .None { return fmt.printf_alloc(context.temp_allocator, "Odin's licence cannot be read (%s)", fmt.value(odin_licence)) }
-	collections.array_alloc_append(&works, Notice_Work{"Odin's core library", "BSD-3-Clause", slice.clone_or_nil(context.temp_allocator, []string{string(odin_text)})})
+	formula_text, formula_licence, formula_ok := formula_licence_text()
+	if !formula_ok { return fmt.printf_alloc(context.temp_allocator, "Formula's licence cannot be read (%s)", fmt.value(formula_licence)) }
+	collections.array_alloc_append(&works, Notice_Work{"Formula standard library", "MIT", slice.clone_or_nil(context.temp_allocator, []string{formula_text})})
 	for f in FEATURE_NOTICES {
 		if f.feature not_in p.features { continue }
 		data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(gt), fmt.value(f.work[2])))
@@ -178,7 +224,7 @@ third_party_notices :: proc(p: Project, out: string, check_only: bool = false) -
 	// are not built, and their lock files want crates its vendoring does not have)
 	for dir in native_crates(p.features) {
 		if p.native_carried { break }
-		collections.array_alloc_append(&libraries, fmt.printf_alloc(context.temp_allocator, "gui_toolkit's %s", fmt.value(dir)))
+		collections.array_alloc_append(&libraries, fmt.printf_alloc(context.temp_allocator, "Trame's %s", fmt.value(dir)))
 		collections.array_alloc_append(&manifests, fmt.printf_alloc(context.temp_allocator, "%s/%s/Cargo.toml", fmt.value(gt), fmt.value(dir)))
 	}
 	for m in p.crates {

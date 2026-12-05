@@ -69,11 +69,13 @@ create_process :: proc(desc: os.Process_Desc, resolved: string, suspended: bool,
 	cl, cerr := windows_command_line(resolved, desc.command, system_dir, context.temp_allocator)
 	if cerr != .None { return nil, nil, 0, os.General_Error.Invalid_Command }
 
-	env := desc.env
-	if env == nil { env, _ = os.environ_list(context.temp_allocator) }
-	block := environment_block(env)
+	env_block: rawptr
+	if desc.env != nil {
+		block := environment_block(desc.env)
+		env_block = raw_data(block)
+	}
 
-	if console != nil { return create_console_process(cl, raw_data(block), desc.working_dir, suspended, console) }
+	if console != nil { return create_console_process(cl, ([^]u16)(env_block), desc.working_dir, suspended, console) }
 	null: win.HANDLE
 	if desc.stdin == nil || desc.stdout == nil || desc.stderr == nil {
 		sa := win.SECURITY_ATTRIBUTES{nLength = size_of(win.SECURITY_ATTRIBUTES), bInheritHandle = true}
@@ -123,7 +125,7 @@ create_process :: proc(desc: os.Process_Desc, resolved: string, suspended: bool,
 	app := win.utf8_to_wstring(cl.application, context.temp_allocator)
 	line := win.utf8_to_wstring(cl.line, context.temp_allocator)
 	// (count 0: nothing to inherit, and no list)
-	if !win.CreateProcessW(app, line, nil, nil, win.BOOL(count > 0), flags, raw_data(block), dir, &si.StartupInfo, &pi) {
+	if !win.CreateProcessW(app, line, nil, nil, win.BOOL(count > 0), flags, env_block, dir, &si.StartupInfo, &pi) {
 		return nil, nil, 0, os.Platform_Error(win.GetLastError())
 	}
 	return pi.hProcess, pi.hThread, pi.dwProcessId, .None

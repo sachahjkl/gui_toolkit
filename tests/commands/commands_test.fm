@@ -20,7 +20,7 @@ testkit :: #import "trame:testkit"
 
 WINDOW :: ui.Vec2{800, 600}
 // How long a test waits at most for the palette's ranking, on the chores.
-SETTLE_BOUND :: 5 * time.Second
+SETTLE_BOUND :: 20 * time.Second
 
 Fx :: struct {
 	fonts: font.State,

@@ -1306,7 +1306,7 @@ a_drag_released_over_nothing_has_no_effect :: proc(t: ^testing.T) {
 	nowhere := x11() ? "xdotool mousemove 1200 900; sleep 0.2; xdotool mouseup 1" : "sleep 0.2; swaymsg -q seat seat0 cursor release button1"
 	r := drag_between(t, a, a, platform.Drag_Data{text = "lost"}, nil, press_in_a(a), nowhere)
 	testing.expect(t, r.ok)
-	testing.expect_value(t, r.effect, (proc(_v: platform.Drop_Effect) -> Maybe(platform.Drop_Effect) { return _v })(nil))
+	testing.expect_value(t, r.effect, Maybe(platform.Drop_Effect){})
 }
 
 // XdndProxy: a window that is not aware itself but names one that is; the messages go through it and name the target.
@@ -1536,7 +1536,7 @@ escape_gives_a_drag_up_on_x11 :: proc(t: ^testing.T) {
 	script := fmt.printf_alloc(context.temp_allocator, "%v %v", fmt.value(moves_in_b(b, 3, "0.1")), fmt.value("xdotool key Escape; sleep 0.2; xdotool mouseup 1"))
 	r := drag_between(t, a, b, {text = "no"}, nil, press_in_a(a), script)
 	testing.expect(t, r.ok)
-	testing.expect_value(t, r.effect, (proc(_v: platform.Drop_Effect) -> Maybe(platform.Drop_Effect) { return _v })(nil))
+	testing.expect_value(t, r.effect, Maybe(platform.Drop_Effect){})
 	enters, leaves, drops, _, _ := kinds(b, 200)
 	testing.expect_value(t, enters, 1)
 	testing.expect_value(t, leaves, 1)
@@ -1610,7 +1610,7 @@ a_drop_on_a_hung_target_ends_soon_on_x11 :: proc(t: ^testing.T) {
 	start := os.tick_now()
 	effect, ok := platform.drag_start(a, {text = "to a program that hangs"}, {.Copy})
 	testing.expect(t, ok)
-	testing.expect_value(t, effect, (proc(_v: platform.Drop_Effect) -> Maybe(platform.Drop_Effect) { return _v })(nil))
+	testing.expect_value(t, effect, Maybe(platform.Drop_Effect){})
 	testing.expect(t, time.duration_seconds(os.tick_since(start)) < 10, "given up well before the limit of a drag")
 }
 

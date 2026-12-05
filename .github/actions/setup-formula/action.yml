@@ -14,13 +14,13 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/formula-dist
-        key: formula-windows-x64-f003ad1a5232478b1664341ef22f97755f94d40a
+        key: formula-windows-x64-4741aa92cc5db115d95d4a3059a8140050f4da30
 
     - name: Bootstrap Formula from pinned commit (on cache miss)
       if: steps.cache-formula.outputs.cache-hit != 'true'
       shell: pwsh
       env:
-        FORMULA_REV: f003ad1a5232478b1664341ef22f97755f94d40a
+        FORMULA_REV: 4741aa92cc5db115d95d4a3059a8140050f4da30
       run: |
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'
@@ -44,6 +44,7 @@ runs:
           .\build\stage1\stage1.exe build --release src\driver -o (Join-Path $dist 'formula.exe')
           if ($LASTEXITCODE -ne 0) { throw "stage1 release self-host failed ($LASTEXITCODE)" }
           Copy-Item -Recurse -Force library (Join-Path $dist 'library')
+          Copy-Item -Force LICENSE (Join-Path $dist 'LICENSE')
         } finally {
           Pop-Location
         }
