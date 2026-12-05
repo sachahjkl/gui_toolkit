@@ -108,22 +108,33 @@ update_seed :: proc() -> (seed: [32]byte, ok: bool) {
 	return
 }
 
+@(private = "file")
+is_path_root :: proc(p: string) -> bool {
+	if len(p) == 0 { return true }
+	if len(p) == 1 { return p[0] == '/' || p[0] == '\\' }
+	if len(p) == 2 && p[1] == ':' { return true }
+	if len(p) == 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\') { return true }
+	return false
+}
+
 // Whether `path` is in a git work tree: a signing key there could be committed.
 @(private)
 in_git_tree :: proc(path: string) -> bool {
 	// (from the nearest folder that exists: the key's file, and maybe its folder, do not exist yet, and abs reads the file system)
 	start := filepath.parent(path)
 	for !os.path_exists(start) {
+		if is_path_root(start) { break }
 		parent := filepath.parent(start)
-		if parent == start { break }
+		if parent == start || parent == "." { break }
 		start = parent
 	}
 	dir, err := os.path_abs(context.temp_allocator, start)
 	if !err { return true }
 	for {
 		if os.path_exists(fmt.printf_alloc(context.temp_allocator, "%s/.git", fmt.value(dir))) { return true }
+		if is_path_root(dir) { return false }
 		parent := filepath.parent(dir)
-		if parent == dir { return false }
+		if parent == dir || parent == "." { return false }
 		dir = parent
 	}
 }

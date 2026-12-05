@@ -97,7 +97,7 @@ runs_from_threads_are_made_once :: proc(t: ^testing.T) { unwatched.run(t, proc(t
 	s := setup(t)
 	defer teardown(s)
 	ui := sys(t, s, "Segoe UI")
-	sh := font.shape(s, ui, LOCK_SIZE, LOCK_LINES[0] + " " + LOCK_LINES[3], {}, context.temp_allocator)
+	sh := font.shape(s, ui, LOCK_SIZE, fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(LOCK_LINES[0]), fmt.value(LOCK_LINES[3])), {}, context.temp_allocator)
 	testing.expect(t, len(sh.glyphs) > 0)
 	job := Run_Job{s = s, glyphs = sh.glyphs}
 	steps := s.settings.subpixel_steps

@@ -211,7 +211,7 @@ a11y_selection :: proc(u: ^A11y_Update, anchor_node: u64, anchor_index: int, foc
 }
 
 a11y_graft :: proc(u: ^A11y_Update, tree: A11y_Tree_Id) {
-	t := tree
+	t := ([A11Y_TREE_ID_BYTES]u8)(tree)
 	a11y_bytes(u, .Tree_Id, t[:])
 }
 

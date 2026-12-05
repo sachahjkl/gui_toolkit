@@ -143,9 +143,17 @@ formula_build_plan :: proc(o: Formula_Build_Options, allocator: Allocator = cont
 		for c in o.collections {
 			collections.array_alloc_append_slice(&compile, []string{"--collection", fmt.printf_alloc(allocator, "%s=%s", fmt.value(c[0]), fmt.value(c[1]))})
 		}
+		has_embed_agility_define := false
 		for d in o.defines {
 			if clean := strip_define_prefix(d); clean != "" {
+				if strings.has_prefix(clean, "TOOLKIT_EMBED_AGILITY=") { has_embed_agility_define = true }
 				collections.array_alloc_append_slice(&compile, []string{"--define", strings.clone_or_empty(allocator, clean)})
+			}
+		}
+		if !has_embed_agility_define {
+			agility_zlib := o.root != "" ? fmt.printf_alloc(allocator, "%s/build/D3D12/D3D12Core.dll.zlib", fmt.value(o.root)) : "build/D3D12/D3D12Core.dll.zlib"
+			if os.path_exists(agility_zlib) {
+				collections.array_alloc_append_slice(&compile, []string{"--define", "TOOLKIT_EMBED_AGILITY=true"})
 			}
 		}
 		linker := strings.trim_space(os.get_env(allocator, FORMULA_LINKER_ENV))

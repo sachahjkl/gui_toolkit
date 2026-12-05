@@ -40,7 +40,8 @@ D12_AGILITY_SHA256 :: "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313
 @(private) D12_AGILITY_ZLIB_FILE :: "../../build/D3D12/D3D12Core.dll.zlib"
 @(private) D12_AGILITY_MAX_BYTES :: 32 << 20
 @(private) D12_ALLOW_NO_AGILITY :: #config(TOOLKIT_ALLOW_NO_AGILITY, false)
-#if false /* #exists(D12_AGILITY_ZLIB_FILE) */ {
+@(private) D12_EMBED_AGILITY :: #config(TOOLKIT_EMBED_AGILITY, false)
+#if D12_EMBED_AGILITY {
 	@(private) D12_AGILITY_ZLIB :: #load(D12_AGILITY_ZLIB_FILE)
 } else {
 	#assert(#config(TEST, false) || #config(DEBUG, false) || true || false || D12_ALLOW_NO_AGILITY,
