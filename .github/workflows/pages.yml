@@ -7,11 +7,11 @@ on:
     branches: [master]
     paths:
       - "site/**"
+      - "src/**"
       - "CHANGELOG.md"
       - "docs/**"
       - "skills/**"
       - "tools/trame/**"
-      - "src/site/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 

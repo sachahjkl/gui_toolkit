@@ -150,7 +150,10 @@ site_mime :: proc(path: string) -> string {
 	case strings.has_suffix(path, ".html"): return "text/html"
 	case strings.has_suffix(path, ".css"):  return "text/css"
 	case strings.has_suffix(path, ".js"):   return "text/javascript"
+	case strings.has_suffix(path, ".json"): return "application/json"
 	case strings.has_suffix(path, ".png"):  return "image/png"
+	case strings.has_suffix(path, ".webp"): return "image/webp"
+	case strings.has_suffix(path, ".svg"):  return "image/svg+xml"
 	}
 	return "application/octet-stream"
 }

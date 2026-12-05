@@ -1,0 +1,1356 @@
+#module trame
+
+// site_ref <site> <out>: compiler-generated API reference (<out>/ref/) from `formula docs`.
+// Discovers every Formula module under src/ via `library_packages`, invokes `formula docs` in
+// parallel across worker threads, parses the emitted JSON via `std:encoding/json` tape, and
+// generates:
+//   <out>/ref/index.html            layer-grouped module index
+//   <out>/ref/<slug>/index.html     per-module reference with grouped declarations, inline proc_group
+//                                   overloads, struct/enum/union tables, and "On this page" outline
+//   <out>/ref/ref.css               reference styles layered over style.css
+//   <out>/ref/search.js             client-side "/" symbol and module search
+//   <out>/ref/search-index.json     compact search index of every module and public declaration
+
+#import "std:collections"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+thread :: #import "std:threads"
+tk_site :: #import "../../src/site"
+syntax :: #import "../../src/syntax"
+toolbox :: #import "../../src/toolbox"
+
+Ref_Module :: struct {
+	name:           string, // path relative to src/, e.g. "ui" or "testkit/session"
+	slug:           string, // URL segment under ref/, '/' replaced by '-'
+	label:          string, // display name, e.g. "trame:ui"
+	guide_slug:     string, // matching docs/<slug>/ if one exists, else ""
+	layer:          int,    // 0..3
+	json_text:      string, // raw `formula docs` stdout
+	first_sentence: string, // plain-text first sentence of module doc
+	decl_count:     int,    // count of top-level public declarations
+	ok:             bool,   // true when `formula docs` succeeded and parsed
+}
+
+Ref_Search_Entry :: struct {
+	label: string, // e.g. "ui.button" or "trame:ui"
+	name:  string, // e.g. "button" or "ui"
+	kind:  string, // "module", "struct", "enum", "union", "proc", "proc_group", "const", "var", "type"
+	doc:   string, // short plain-text summary
+	path:  string, // path relative to ref/, e.g. "ui/#button" or "designer/"
+}
+
+run_site_ref :: proc(args: []string) -> string {
+	return build_ref(toolkit_root(), toolbox.plain_args(args)[0], toolbox.plain_args(args)[1])
+}
+
+// Classifies a `src/<name>` module into one of 4 architectural layers.
+// Any newly added module automatically lands in layer 3.
+@(private = "file")
+ref_module_layer :: proc "contextless" (name: string) -> int {
+	switch name {
+	case "ui", "designer", "undo", "flowgraph", "markdown", "syntax", "term", "terminal", "marks", "diff":
+		return 0
+	case "host", "platform", "render", "paint", "draw", "canvas", "font", "svg", "png", "gif", "image", "ink", "h264", "film", "capture", "capture/wm", "mermaid", "pdf", "qr", "lucide", "pictures", "turn", "vt":
+		return 1
+	case "desktop", "prefs_page", "config", "store", "i18n", "file_request", "dbus", "notices", "shortcuts", "setup", "update", "licence", "signing", "secrets", "crash", "crash_bar", "instance", "location", "ocr", "filesearch", "exif", "shell_thumbnail", "winrt", "console_launcher":
+		return 2
+	case:
+		return 3
+	}
+}
+
+@(private = "file")
+REF_LAYER_COUNT :: 4
+
+@(private = "file")
+ref_layer_id :: proc "contextless" (layer: int) -> string {
+	switch layer {
+	case 0: return "layer-ui"
+	case 1: return "layer-render"
+	case 2: return "layer-desktop"
+	case:   return "layer-system"
+	}
+}
+
+@(private = "file")
+ref_layer_title :: proc "contextless" (layer: int) -> string {
+	switch layer {
+	case 0: return "Core UI and Layout"
+	case 1: return "Windowing, Rendering and Media"
+	case 2: return "Desktop and Application"
+	case:   return "System, Tooling and Formats"
+	}
+}
+
+@(private = "file")
+ref_layer_desc :: proc "contextless" (layer: int) -> string {
+	switch layer {
+	case 0: return "Immediate-mode widgets, live note-driven designer, branching undo history, node graphs, rich text, and syntax highlighting."
+	case 1: return "Window hosts, Win32/X11/Wayland backends, Direct3D 12 and Vulkan rendering, 2D vector drawing, text shaping, codecs, and capture."
+	case 2: return "Preferences, settings pages, desktop integration, file dialogs, updates, crash reports, licensing, and OS services."
+	case:   return "Background tasks, process and PTY control, HTTP and JSON-RPC, DevTools automation, testing harnesses, archives, and CLI tools."
+	}
+}
+
+@(private = "file")
+ref_guide_for_module :: proc(root, mod_name: string) -> string {
+	switch mod_name {
+	case "ui":              return "widgets"
+	case "host":            return "getting-started"
+	case "render":          return "rendering"
+	case "font":            return "text"
+	case "file_request":    return "dialogs"
+	case "shell_thumbnail": return "shell-thumbnail"
+	case "svg", "mermaid":  return "diagrams"
+	case "testkit/session": return "testkit"
+	}
+	direct := fmt.printf_alloc(context.temp_allocator, "%s/docs/%s.md", fmt.value(root), fmt.value(mod_name))
+	if os.path_exists(direct) { return mod_name }
+	hyphen, _ := strings.replace_all(context.temp_allocator, mod_name, "_", "-")
+	if hyphen != mod_name {
+		alt := fmt.printf_alloc(context.temp_allocator, "%s/docs/%s.md", fmt.value(root), fmt.value(hyphen))
+		if os.path_exists(alt) { return hyphen }
+	}
+	return ""
+}
+
+@(private = "file")
+ref_decl_group :: proc "contextless" (kind: string) -> int {
+	switch kind {
+	case "struct", "enum", "union", "type_alias", "distinct", "bit_set", "type":
+		return 0
+	case "const":
+		return 1
+	case "var":
+		return 2
+	case "proc", "proc_group":
+		return 3
+	case:
+		return 4
+	}
+}
+
+@(private = "file")
+ref_decl_group_id :: proc "contextless" (group: int) -> string {
+	switch group {
+	case 0: return "group-types"
+	case 1: return "group-constants"
+	case 2: return "group-variables"
+	case 3: return "group-procedures"
+	case:   return "group-builtins"
+	}
+}
+
+@(private = "file")
+ref_decl_group_label :: proc "contextless" (group: int) -> string {
+	switch group {
+	case 0: return "Types"
+	case 1: return "Constants"
+	case 2: return "Variables"
+	case 3: return "Procedures"
+	case:   return "Builtins"
+	}
+}
+
+@(private = "file")
+Ref_Fetch_Pool :: struct {
+	root:        string,
+	formula_bin: string,
+	trame_col:   string,
+	vendor_col:  string,
+	modules:     []Ref_Module,
+	next:        int,
+}
+
+@(private = "file")
+ref_fetch_worker :: proc(p: ^Ref_Fetch_Pool) {
+	for {
+		i := sync.atomic_add(&p.next, 1)
+		if i >= len(p.modules) { return }
+		mod := &p.modules[i]
+		pkg_path := fmt.printf_alloc(context.temp_allocator, "%s/src/%s", fmt.value(p.root), fmt.value(mod.name))
+		cmd := []string{p.formula_bin, "docs", "--collection", p.trame_col, "--collection", p.vendor_col, pkg_path}
+		out, code := toolbox.capture(cmd, {dir = p.root}, context.allocator)
+		if code == 0 && len(out) > 0 && strings.has_prefix(strings.trim_left_space(out), "{") {
+			mod.json_text = out
+			mod.ok = true
+		} else {
+			memory.allocator_free_string(context.allocator, out)
+			mod.ok = false
+		}
+		memory.allocator_free_all(context.temp_allocator)
+	}
+}
+
+@(private = "file")
+tape_str :: proc "contextless" (tape: ^json.Tape, obj: json.Value_Index, key: string) -> string {
+	val, found := json.tape_object_get(tape, obj, key)
+	if !found { return "" }
+	s, ok := json.tape_string(tape, val)
+	return ok ? s : ""
+}
+
+@(private = "file")
+tape_i64 :: proc "contextless" (tape: ^json.Tape, obj: json.Value_Index, key: string) -> i64 {
+	val, found := json.tape_object_get(tape, obj, key)
+	if !found { return 0 }
+	n, ok := json.tape_int(tape, val)
+	return ok ? n : 0
+}
+
+@(private = "file")
+tape_bool :: proc "contextless" (tape: ^json.Tape, obj: json.Value_Index, key: string) -> bool {
+	val, found := json.tape_object_get(tape, obj, key)
+	if !found { return false }
+	f, ok := json.tape_bool(tape, val)
+	return ok ? f : false
+}
+
+@(private = "file")
+ref_escape :: proc(b: ^strings.Allocator_Builder, text: string) {
+	for i in 0 ..< len(text) {
+		switch text[i] {
+		case '&': strings.allocator_builder_append_string(b, "&amp;")
+		case '<': strings.allocator_builder_append_string(b, "&lt;")
+		case '>': strings.allocator_builder_append_string(b, "&gt;")
+		case '"': strings.allocator_builder_append_string(b, "&quot;")
+		case:     strings.allocator_builder_append_byte(b, text[i])
+		}
+	}
+}
+
+@(private = "file")
+ref_inline_html :: proc(b: ^strings.Allocator_Builder, text: string) {
+	at := 0
+	for at < len(text) {
+		rel := strings.index_byte(text[at:], '`')
+		if rel < 0 {
+			ref_escape(b, text[at:])
+			return
+		}
+		tick := at + rel
+		if tick > at { ref_escape(b, text[at:tick]) }
+		end_rel := strings.index_byte(text[tick + 1:], '`')
+		if end_rel < 0 {
+			ref_escape(b, text[tick:])
+			return
+		}
+		code_end := tick + 1 + end_rel
+		strings.allocator_builder_append_string(b, "<code>")
+		ref_escape(b, text[tick + 1:code_end])
+		strings.allocator_builder_append_string(b, "</code>")
+		at = code_end + 1
+	}
+}
+
+@(private = "file")
+ref_doc_html :: proc(b: ^strings.Allocator_Builder, doc: string) {
+	trimmed := strings.trim_space(doc)
+	if len(trimmed) == 0 { return }
+	lines := strings.split_lines_alloc(context.temp_allocator, trimmed)
+	para := strings.allocator_builder_make(context.temp_allocator)
+	in_code := false
+	code_buf := strings.allocator_builder_make(context.temp_allocator)
+
+	flush_para :: proc(b: ^strings.Allocator_Builder, para: ^strings.Allocator_Builder) {
+		text := strings.trim_space(strings.allocator_builder_to_string(para))
+		if len(text) > 0 {
+			strings.allocator_builder_append_string(b, "<p>")
+			ref_inline_html(b, text)
+			strings.allocator_builder_append_string(b, "</p>\n")
+		}
+		para^ = strings.allocator_builder_make(context.temp_allocator)
+	}
+
+	fm_lang, has_fm := syntax.language("formula", nil)
+	for raw in lines {
+		line := strings.trim_right_space(raw)
+		t := strings.trim_space(line)
+		if strings.has_prefix(t, "```") {
+			if !in_code {
+				flush_para(b, &para)
+				in_code = true
+				code_buf = strings.allocator_builder_make(context.temp_allocator)
+			} else {
+				in_code = false
+				code_src := strings.trim_right(strings.allocator_builder_to_string(&code_buf), "\n")
+				strings.allocator_builder_append_string(b, "<pre class=\"ref-code\"><code>")
+				if has_fm && fm_lang.highlight {
+					tk_site.highlight(b, code_src, fm_lang)
+				} else {
+					ref_escape(b, code_src)
+				}
+				strings.allocator_builder_append_string(b, "</code></pre>\n")
+				code_buf = strings.allocator_builder_make(context.temp_allocator)
+			}
+			continue
+		}
+		if in_code {
+			strings.allocator_builder_append_string(&code_buf, line)
+			strings.allocator_builder_append_byte(&code_buf, '\n')
+			continue
+		}
+		if len(t) == 0 {
+			flush_para(b, &para)
+			continue
+		}
+		if strings.builder_len(para) > 0 { strings.allocator_builder_append_byte(&para, ' ') }
+		strings.allocator_builder_append_string(&para, t)
+	}
+	if in_code {
+		code_src := strings.trim_right(strings.allocator_builder_to_string(&code_buf), "\n")
+		strings.allocator_builder_append_string(b, "<pre class=\"ref-code\"><code>")
+		ref_escape(b, code_src)
+		strings.allocator_builder_append_string(b, "</code></pre>\n")
+	}
+	flush_para(b, &para)
+}
+
+@(private = "file")
+ref_first_sentence :: proc(doc: string, max_bytes: int, allocator: Allocator) -> string {
+	trimmed := strings.trim_space(doc)
+	if len(trimmed) == 0 { return "" }
+	b := strings.allocator_builder_make(context.temp_allocator)
+	for raw in strings.split_lines_alloc(context.temp_allocator, trimmed) {
+		line := strings.trim_space(raw)
+		if len(line) == 0 || strings.has_prefix(line, "```") { break }
+		if strings.builder_len(b) > 0 { strings.allocator_builder_append_byte(&b, ' ') }
+		for i in 0 ..< len(line) {
+			if line[i] == '`' { continue }
+			strings.allocator_builder_append_byte(&b, line[i])
+		}
+		if strings.builder_len(b) >= max_bytes + 40 { break }
+	}
+	plain := strings.allocator_builder_to_string(&b)
+	if dot := strings.index_string(plain, ". "); dot >= 0 && dot + 1 <= max_bytes {
+		return strings.clone_or_empty(allocator, plain[:dot + 1])
+	}
+	if len(plain) <= max_bytes { return strings.clone_or_empty(allocator, plain) }
+	cut := max_bytes
+	for cut > 0 && (plain[cut] & 0xC0) == 0x80 { cut -= 1 }
+	if sp := strings.last_index_byte(plain[:cut], ' '); sp > cut - 30 { cut = sp }
+	return strings.concatenate(allocator, []string{plain[:cut], "…"}) or_else ""
+}
+
+@(private = "file")
+ref_strip_name_prefix :: proc "contextless" (sig, name: string) -> string {
+	if !strings.has_prefix(sig, name) { return sig }
+	rest := sig[len(name):]
+	if strings.has_prefix(rest, " :: ") { return rest[4:] }
+	return sig
+}
+
+// Ensures every HTML id emitted on a reference page is unique and cannot collide with
+// chrome ids (`nav`, `ref-main`, `group-types`, etc.).
+@(private = "file")
+ref_unique_id :: proc(seen: ^collections.Map(string, bool), raw_name: string) -> string {
+	if !collections.map_alloc_has(seen, raw_name) {
+		collections.map_alloc_set(seen, raw_name, true)
+		return raw_name
+	}
+	for n := 2; n < 1000; n += 1 {
+		cand := fmt.printf_alloc(context.temp_allocator, "%s-%d", fmt.value(raw_name), fmt.value(n))
+		if !collections.map_alloc_has(seen, cand) {
+			collections.map_alloc_set(seen, cand, true)
+			return cand
+		}
+	}
+	return raw_name
+}
+
+@(private = "file")
+ref_init_reserved_ids :: proc(seen: ^collections.Map(string, bool)) {
+	reserved := [12]string{
+		"nav", "ref-nav", "ref-main", "ref-search-input", "ref-search-results",
+		"group-types", "group-constants", "group-variables", "group-procedures", "group-builtins",
+		"layer-ui", "layer-render",
+	}
+	for id in reserved { collections.map_alloc_set(seen, id, true) }
+}
+
+@(private = "file")
+ref_write_sidebar :: proc(b: ^strings.Allocator_Builder, modules: []Ref_Module, current_slug: string) {
+	ws := strings.allocator_builder_append_string
+	ws(b, "<form class=\"doc-search\" role=\"search\" onsubmit=\"return false\">\n")
+	ws(b, "<input id=\"ref-search-input\" type=\"search\" placeholder=\"Search symbols… (press /)\" autocomplete=\"off\" aria-label=\"Search API reference\">\n")
+	ws(b, "<div id=\"ref-search-results\" class=\"doc-search-results\" hidden></div>\n")
+	ws(b, "</form>\n")
+	ws(b, "<div class=\"doc-sec\">\n<ul class=\"doc-links\">\n<li><a href=\"/ref/\"")
+	if current_slug == "" { ws(b, " aria-current=\"page\" class=\"active\"") }
+	ws(b, ">All modules</a></li>\n</ul>\n</div>\n")
+	for layer in 0 ..< REF_LAYER_COUNT {
+		count := 0
+		for m in modules { if m.ok && m.layer == layer { count += 1 } }
+		if count == 0 { continue }
+		ws(b, "<div class=\"doc-sec\">\n<p class=\"doc-sec-title\">")
+		ref_escape(b, ref_layer_title(layer))
+		ws(b, "</p>\n<ul class=\"doc-links\">\n")
+		for m in modules {
+			if !m.ok || m.layer != layer { continue }
+			ws(b, "<li><a class=\"ref-mod-link\" href=\"/ref/")
+			ref_escape(b, m.slug)
+			ws(b, "/\"")
+			if current_slug == m.slug { ws(b, " aria-current=\"page\" class=\"active\"") }
+			ws(b, "><span>")
+			ref_escape(b, m.name)
+			ws(b, "</span>")
+			if m.decl_count > 0 {
+				fmt.printf_builder(b, "<span class=\"ref-mod-count\">%d</span>", fmt.value(m.decl_count))
+			}
+			ws(b, "</a></li>\n")
+		}
+		ws(b, "</ul>\n</div>\n")
+	}
+}
+
+@(private = "file")
+ref_write_decl_meta :: proc(b: ^strings.Allocator_Builder, tape: ^json.Tape, decl: json.Value_Index, kind: string) {
+	meta := strings.allocator_builder_make(context.temp_allocator)
+	poly := tape_bool(tape, decl, "polymorphic")
+	size := tape_i64(tape, decl, "size")
+	align := tape_i64(tape, decl, "align")
+
+	if kind == "struct" && !poly && (size > 0 || align > 0) {
+		fmt.printf_builder(&meta, "Size: %d bytes, alignment: %d bytes", fmt.value(size), fmt.value(align))
+		if tape_bool(tape, decl, "packed") { strings.allocator_builder_append_string(&meta, ", #packed") }
+		if tape_bool(tape, decl, "raw_union") { strings.allocator_builder_append_string(&meta, ", #raw_union") }
+	} else if kind == "enum" {
+		backing := tape_str(tape, decl, "backing")
+		if len(backing) > 0 {
+			strings.allocator_builder_append_string(&meta, "Backing type: <code>")
+			ref_escape(&meta, backing)
+			fmt.printf_builder(&meta, "</code> (%d bytes)", fmt.value(size))
+		}
+	} else if kind == "union" && !poly && size > 0 {
+		fmt.printf_builder(&meta, "Size: %d bytes, alignment: %d bytes", fmt.value(size), fmt.value(align))
+	}
+
+	if ifaces, has_ifaces := json.tape_object_get(tape, decl, "interfaces"); has_ifaces && json.tape_kind(tape, ifaces) == .Array {
+		item, has_item := json.tape_array_first(tape, ifaces)
+		for has_item {
+			if json.tape_kind(tape, item) == .Object {
+				param := tape_str(tape, item, "param")
+				iface := tape_str(tape, item, "interface")
+				if len(param) > 0 && len(iface) > 0 {
+					if strings.builder_len(meta) > 0 { strings.allocator_builder_append_string(&meta, " &middot; ") }
+					strings.allocator_builder_append_string(&meta, "Constraint: <code>$")
+					ref_escape(&meta, param)
+					strings.allocator_builder_append_string(&meta, "/interface ")
+					ref_escape(&meta, iface)
+					strings.allocator_builder_append_string(&meta, "</code>")
+				}
+			}
+			item, has_item = json.tape_array_next(tape, ifaces, item)
+		}
+	}
+
+	if where_arr, has_where := json.tape_object_get(tape, decl, "where"); has_where && json.tape_kind(tape, where_arr) == .Array {
+		item, has_item := json.tape_array_first(tape, where_arr)
+		for has_item {
+			if clause, ok := json.tape_string(tape, item); ok && len(clause) > 0 {
+				if strings.builder_len(meta) > 0 { strings.allocator_builder_append_string(&meta, " &middot; ") }
+				strings.allocator_builder_append_string(&meta, "<code>where ")
+				ref_escape(&meta, clause)
+				strings.allocator_builder_append_string(&meta, "</code>")
+			}
+			item, has_item = json.tape_array_next(tape, where_arr, item)
+		}
+	}
+
+	if attrs, has_attrs := json.tape_object_get(tape, decl, "attributes"); has_attrs && json.tape_kind(tape, attrs) == .Array {
+		item, has_item := json.tape_array_first(tape, attrs)
+		for has_item {
+			if attr, ok := json.tape_string(tape, item); ok && len(attr) > 0 {
+				if strings.builder_len(meta) > 0 { strings.allocator_builder_append_string(&meta, " &middot; ") }
+				strings.allocator_builder_append_string(&meta, "<code>")
+				ref_escape(&meta, attr)
+				strings.allocator_builder_append_string(&meta, "</code>")
+			}
+			item, has_item = json.tape_array_next(tape, attrs, item)
+		}
+	}
+
+	if strings.builder_len(meta) > 0 {
+		strings.allocator_builder_append_string(b, "<p class=\"decl-meta\">")
+		strings.allocator_builder_append_string(b, strings.allocator_builder_to_string(&meta))
+		strings.allocator_builder_append_string(b, "</p>\n")
+	}
+}
+
+@(private = "file")
+ref_write_sig :: proc(b: ^strings.Allocator_Builder, sig: string, extra_cls: string, fm_lang: syntax.Language, has_fm: bool) {
+	if len(sig) == 0 { return }
+	strings.allocator_builder_append_string(b, "<pre class=\"decl-sig")
+	if extra_cls != "" {
+		strings.allocator_builder_append_byte(b, ' ')
+		strings.allocator_builder_append_string(b, extra_cls)
+	}
+	strings.allocator_builder_append_string(b, "\"><code>")
+	if has_fm && fm_lang.highlight {
+		tk_site.highlight(b, sig, fm_lang)
+	} else {
+		ref_escape(b, sig)
+	}
+	strings.allocator_builder_append_string(b, "</code></pre>\n")
+}
+
+@(private = "file")
+ref_write_src_link :: proc(b: ^strings.Allocator_Builder, file: string, line: i64) {
+	if len(file) == 0 || line <= 0 { return }
+	norm, _ := strings.replace_all(context.temp_allocator, file, "\\", "/")
+	rel := norm
+	if idx := strings.index_string(norm, "/src/"); idx >= 0 { rel = norm[idx + 1:] }
+	strings.allocator_builder_append_string(b, "<a class=\"decl-src\" href=\"")
+	strings.allocator_builder_append_string(b, GITHUB)
+	strings.allocator_builder_append_string(b, "/blob/master/")
+	ref_escape(b, rel)
+	fmt.printf_builder(b, "#L%d\" rel=\"noopener\">", fmt.value(line))
+	ref_escape(b, filepath.base_name(rel))
+	fmt.printf_builder(b, ":%d</a>\n", fmt.value(line))
+}
+
+@(private = "file")
+ref_render_module_page :: proc(
+	arena:      ^memory.Arena,
+	mod_idx:    int,
+	modules:    []Ref_Module,
+	header:     string,
+	footer:     string,
+	search_out: ^collections.Array(Ref_Search_Entry),
+) -> (html: string, ok: bool) {
+	mod := &modules[mod_idx]
+	tape, parse_err := json.tape_parse(arena, mod.json_text)
+	if parse_err.kind != .None { return "", false }
+	root := json.tape_root(&tape)
+	if json.tape_kind(&tape, root) != .Object { return "", false }
+
+	mod_doc := tape_str(&tape, root, "doc")
+	decls_arr, has_decls := json.tape_object_get(&tape, root, "declarations")
+
+	by_name := collections.map_alloc_make(context.temp_allocator, string, json.Value_Index, 0)
+	owned_by_group := collections.map_alloc_make(context.temp_allocator, string, string, 0)
+	public_decls := collections.array_alloc_make(context.temp_allocator, json.Value_Index, 0)
+
+	if has_decls && json.tape_kind(&tape, decls_arr) == .Array {
+		elem, has_elem := json.tape_array_first(&tape, decls_arr)
+		for has_elem {
+			if json.tape_kind(&tape, elem) == .Object && !tape_bool(&tape, elem, "private") {
+				name := tape_str(&tape, elem, "name")
+				if len(name) > 0 {
+					collections.map_alloc_set(&by_name, name, elem)
+					collections.array_alloc_append(&public_decls, elem)
+				}
+			}
+			elem, has_elem = json.tape_array_next(&tape, decls_arr, elem)
+		}
+		for decl in collections.array_alloc_slice(&public_decls) {
+			if tape_str(&tape, decl, "kind") != "proc_group" { continue }
+			gname := tape_str(&tape, decl, "name")
+			if members_arr, has_m := json.tape_object_get(&tape, decl, "members"); has_m && json.tape_kind(&tape, members_arr) == .Array {
+				m_idx, ok_m := json.tape_array_first(&tape, members_arr)
+				for ok_m {
+					if mname, ok_s := json.tape_string(&tape, m_idx); ok_s {
+						if mdecl, exists := collections.map_alloc_get(&by_name, mname); exists && tape_str(&tape, mdecl, "kind") == "proc" {
+							if !collections.map_alloc_has(&owned_by_group, mname) {
+								collections.map_alloc_set(&owned_by_group, mname, gname)
+							}
+						}
+					}
+					m_idx, ok_m = json.tape_array_next(&tape, members_arr, m_idx)
+				}
+			}
+		}
+	}
+
+	groups: [5]collections.Array(json.Value_Index)
+	for g in 0 ..< 5 { groups[g] = collections.array_alloc_make(context.temp_allocator, json.Value_Index, 0) }
+	for decl in collections.array_alloc_slice(&public_decls) {
+		name := tape_str(&tape, decl, "name")
+		if collections.map_alloc_has(&owned_by_group, name) { continue }
+		g := ref_decl_group(tape_str(&tape, decl, "kind"))
+		collections.array_alloc_append(&groups[g], decl)
+	}
+
+	// Assign unique HTML ids to every top-level declaration and owned overload.
+	seen_ids := collections.map_alloc_make(context.temp_allocator, string, bool, 0)
+	ref_init_reserved_ids(&seen_ids)
+	decl_ids := collections.map_alloc_make(context.temp_allocator, u32, string, 0)
+	for g in 0 ..< 5 {
+		for decl in collections.array_alloc_slice(&groups[g]) {
+			name := tape_str(&tape, decl, "name")
+			kind := tape_str(&tape, decl, "kind")
+			id := ref_unique_id(&seen_ids, name)
+			collections.map_alloc_set(&decl_ids, u32(decl), id)
+			// Record top-level symbol in the global search index (skip bulk icon glyph tables like lucide).
+			if mod.name != "lucide" {
+				s_doc := ref_first_sentence(tape_str(&tape, decl, "doc"), 100, context.allocator)
+				collections.array_alloc_append(search_out, Ref_Search_Entry{
+					label = fmt.printf_alloc(context.allocator, "%s.%s", fmt.value(mod.name), fmt.value(name)),
+					name  = strings.clone_or_empty(context.allocator, name),
+					kind  = strings.clone_or_empty(context.allocator, kind),
+					doc   = s_doc,
+					path  = fmt.printf_alloc(context.allocator, "%s/#%s", fmt.value(mod.slug), fmt.value(id)),
+				})
+			}
+			if kind == "proc_group" {
+				if members_arr, has_m := json.tape_object_get(&tape, decl, "members"); has_m && json.tape_kind(&tape, members_arr) == .Array {
+					m_idx, ok_m := json.tape_array_first(&tape, members_arr)
+					for ok_m {
+						if mname, ok_s := json.tape_string(&tape, m_idx); ok_s {
+							if owner, owned := collections.map_alloc_get(&owned_by_group, mname); owned && owner == name {
+								if mdecl, exists := collections.map_alloc_get(&by_name, mname); exists {
+									mid := ref_unique_id(&seen_ids, mname)
+									collections.map_alloc_set(&decl_ids, u32(mdecl), mid)
+								}
+							}
+						}
+						m_idx, ok_m = json.tape_array_next(&tape, members_arr, m_idx)
+					}
+				}
+			}
+		}
+	}
+
+	fm_lang, has_fm := syntax.language("formula", nil)
+	b := strings.allocator_builder_make(context.temp_allocator)
+	ws := strings.allocator_builder_append_string
+
+	desc := mod.first_sentence
+	if len(desc) == 0 { desc = fmt.printf_alloc(context.temp_allocator, "API reference for %s in Trame.", fmt.value(mod.label)) }
+
+	ws(&b, "<!-- Made by trame site_ref from formula docs. -->\n<!doctype html>\n<html lang=\"en\">\n<head>\n")
+	ws(&b, "<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
+	ref_escape(&b, mod.label)
+	ws(&b, " &middot; Reference &middot; Trame</title>\n<meta name=\"description\" content=\"")
+	ref_escape(&b, desc)
+	ws(&b, "\">\n<link rel=\"icon\" href=\"/img/logo.png\">\n<link rel=\"stylesheet\" href=\"/style.css\">\n<link rel=\"stylesheet\" href=\"/docs/docs.css\">\n<link rel=\"stylesheet\" href=\"/ref/ref.css\">\n")
+	ws(&b, tk_site.SCROLLBAR_CSS)
+	ws(&b, "\n</head>\n<body class=\"docs ref-page\">\n<a class=\"skip\" href=\"#ref-main\">Skip to content</a>\n")
+	ws(&b, header)
+	ws(&b, "<div class=\"doc-shell\">\n")
+	ws(&b, "<input class=\"doc-nav-toggle\" type=\"checkbox\" id=\"ref-nav\">\n")
+	ws(&b, "<label class=\"doc-nav-open\" for=\"ref-nav\"><span></span><span></span><span></span> Reference</label>\n")
+	ws(&b, "<aside class=\"doc-side\" aria-label=\"API Reference modules\">\n<nav class=\"doc-tree\">\n")
+	ref_write_sidebar(&b, modules, mod.slug)
+	ws(&b, "</nav>\n</aside>\n<main id=\"ref-main\" class=\"doc-main\">\n<article class=\"doc-article\">\n")
+
+	// Breadcrumb
+	ws(&b, "<nav class=\"doc-crumbs\" aria-label=\"Breadcrumb\"><ol>\n")
+	ws(&b, "<li><a href=\"/\">Trame</a></li>\n<li><a href=\"/ref/\">Reference</a></li>\n<li aria-current=\"page\">")
+	ref_escape(&b, mod.label)
+	ws(&b, "</li>\n</ol></nav>\n")
+
+	// Module header
+	ws(&b, "<div class=\"ref-head\">\n<h1>")
+	ref_escape(&b, mod.label)
+	ws(&b, "</h1>\n<div class=\"ref-badges\">\n")
+	if mod.guide_slug != "" {
+		ws(&b, "<a class=\"ref-badge ref-badge-guide\" href=\"/docs/")
+		ref_escape(&b, mod.guide_slug)
+		ws(&b, "/\">Guide &rarr;</a>\n")
+	}
+	ws(&b, "<a class=\"ref-badge\" href=\"")
+	ws(&b, GITHUB)
+	ws(&b, "/tree/master/src/")
+	ref_escape(&b, mod.name)
+	ws(&b, "\" rel=\"noopener\">src/")
+	ref_escape(&b, mod.name)
+	ws(&b, "</a>\n</div>\n</div>\n")
+
+	ws(&b, "<pre class=\"ref-import\"><code>")
+	import_line := fmt.printf_alloc(context.temp_allocator, `#import "%s"`, fmt.value(mod.label))
+	if has_fm && fm_lang.highlight { tk_site.highlight(&b, import_line, fm_lang) } else { ref_escape(&b, import_line) }
+	ws(&b, "</code></pre>\n")
+
+	ref_doc_html(&b, mod_doc)
+
+	// Grouped declarations
+	for g in 0 ..< 5 {
+		bucket := collections.array_alloc_slice(&groups[g])
+		if len(bucket) == 0 { continue }
+		ws(&b, "<h2 id=\"")
+		ws(&b, ref_decl_group_id(g))
+		ws(&b, "\">")
+		ws(&b, ref_decl_group_label(g))
+		ws(&b, "</h2>\n")
+
+		for decl in bucket {
+			name := tape_str(&tape, decl, "name")
+			kind := tape_str(&tape, decl, "kind")
+			file := tape_str(&tape, decl, "file")
+			line := tape_i64(&tape, decl, "line")
+			sig := tape_str(&tape, decl, "signature")
+			ddoc := tape_str(&tape, decl, "doc")
+			id := collections.map_alloc_get_or_zero(&decl_ids, u32(decl))
+
+			ws(&b, "<section class=\"decl\" id=\"")
+			ref_escape(&b, id)
+			ws(&b, "\">\n<div class=\"decl-head\">\n<h3><a href=\"#")
+			ref_escape(&b, id)
+			ws(&b, "\">")
+			ref_escape(&b, name)
+			ws(&b, "</a></h3>\n")
+
+			members_arr, has_members := json.tape_object_get(&tape, decl, "members")
+			is_group := kind == "proc_group" && has_members && json.tape_kind(&tape, members_arr) == .Array
+			if is_group {
+				cnt := json.tape_array_count(&tape, members_arr)
+				fmt.printf_builder(&b, "<span class=\"decl-kind decl-kind-group\">proc group &middot; %d overloads</span>\n", fmt.value(cnt))
+			} else {
+				ws(&b, "<span class=\"decl-kind\">")
+				ref_escape(&b, kind)
+				ws(&b, "</span>\n")
+			}
+			ref_write_src_link(&b, file, line)
+			ws(&b, "</div>\n")
+
+			if is_group {
+				ref_doc_html(&b, ddoc)
+				group_first := ref_first_sentence(ddoc, 200, context.temp_allocator)
+				ws(&b, "<div class=\"overload-list\">\n")
+				m_idx, ok_m := json.tape_array_first(&tape, members_arr)
+				for ok_m {
+					if mname, ok_s := json.tape_string(&tape, m_idx); ok_s {
+						if mdecl, exists := collections.map_alloc_get(&by_name, mname); exists {
+							mid := collections.map_alloc_get_or_zero(&decl_ids, u32(mdecl))
+							if mid != "" {
+								ws(&b, "<div class=\"overload-item\" id=\"")
+								ref_escape(&b, mid)
+								ws(&b, "\">\n<div class=\"overload-head\">\n<a class=\"overload-name\" href=\"#")
+								ref_escape(&b, mid)
+								ws(&b, "\">")
+								ref_escape(&b, mname)
+								ws(&b, "</a>\n")
+							} else {
+								ws(&b, "<div class=\"overload-item\">\n<div class=\"overload-head\">\n<span class=\"overload-name\">")
+								ref_escape(&b, mname)
+								ws(&b, "</span>\n")
+							}
+							ref_write_src_link(&b, tape_str(&tape, mdecl, "file"), tape_i64(&tape, mdecl, "line"))
+							ws(&b, "</div>\n")
+							msig := ref_strip_name_prefix(tape_str(&tape, mdecl, "signature"), mname)
+							ref_write_sig(&b, msig, "overload-sig", fm_lang, has_fm)
+							mdoc := tape_str(&tape, mdecl, "doc")
+							if len(strings.trim_space(mdoc)) > 0 {
+								mfirst := ref_first_sentence(mdoc, 200, context.temp_allocator)
+								if len(group_first) == 0 || mfirst != group_first {
+									ws(&b, "<div class=\"overload-doc\">")
+									ref_doc_html(&b, mdoc)
+									ws(&b, "</div>\n")
+								}
+							}
+							ws(&b, "</div>\n")
+						} else {
+							ws(&b, "<div class=\"overload-item\"><div class=\"overload-head\"><code>")
+							ref_escape(&b, mname)
+							ws(&b, "</code></div></div>\n")
+						}
+					}
+					m_idx, ok_m = json.tape_array_next(&tape, members_arr, m_idx)
+				}
+				ws(&b, "</div>\n")
+			} else {
+				ref_write_sig(&b, sig, "", fm_lang, has_fm)
+				ref_write_decl_meta(&b, &tape, decl, kind)
+				ref_doc_html(&b, ddoc)
+			}
+
+			// Struct fields
+			if kind == "struct" {
+				if fields_arr, has_f := json.tape_object_get(&tape, decl, "fields"); has_f && json.tape_kind(&tape, fields_arr) == .Array && json.tape_array_count(&tape, fields_arr) > 0 {
+					poly := tape_bool(&tape, decl, "polymorphic")
+					ws(&b, "<div class=\"table-box\"><table><thead><tr><th>Field</th><th>Type</th>")
+					if !poly { ws(&b, "<th class=\"num\">Offset</th><th class=\"num\">Size</th>") }
+					ws(&b, "<th>Notes</th></tr></thead><tbody>\n")
+					f_idx, ok_f := json.tape_array_first(&tape, fields_arr)
+					for ok_f {
+						if json.tape_kind(&tape, f_idx) == .Object {
+							ws(&b, "<tr><td><code>")
+							if tape_bool(&tape, f_idx, "using") { ws(&b, "using ") }
+							ref_escape(&b, tape_str(&tape, f_idx, "name"))
+							ws(&b, "</code></td><td><code>")
+							ref_escape(&b, tape_str(&tape, f_idx, "type"))
+							ws(&b, "</code></td>")
+							if !poly {
+								fmt.printf_builder(&b, "<td class=\"num\">%d</td><td class=\"num\">%d</td>", fmt.value(tape_i64(&tape, f_idx, "offset")), fmt.value(tape_i64(&tape, f_idx, "size")))
+							}
+							ws(&b, "<td>")
+							ref_inline_html(&b, tape_str(&tape, f_idx, "doc"))
+							ws(&b, "</td></tr>\n")
+						}
+						f_idx, ok_f = json.tape_array_next(&tape, fields_arr, f_idx)
+					}
+					ws(&b, "</tbody></table></div>\n")
+				}
+			}
+
+			// Enum members
+			if kind == "enum" {
+				if enum_arr, has_e := json.tape_object_get(&tape, decl, "members"); has_e && json.tape_kind(&tape, enum_arr) == .Array && json.tape_array_count(&tape, enum_arr) > 0 {
+					ws(&b, "<div class=\"table-box\"><table><thead><tr><th>Member</th><th class=\"num\">Value</th><th>Notes</th></tr></thead><tbody>\n")
+					m_idx, ok_m := json.tape_array_first(&tape, enum_arr)
+					for ok_m {
+						if json.tape_kind(&tape, m_idx) == .Object {
+							ws(&b, "<tr><td><code>")
+							ref_escape(&b, tape_str(&tape, m_idx, "name"))
+							fmt.printf_builder(&b, "</code></td><td class=\"num\">%d</td><td>", fmt.value(tape_i64(&tape, m_idx, "value")))
+							ref_inline_html(&b, tape_str(&tape, m_idx, "doc"))
+							ws(&b, "</td></tr>\n")
+						}
+						m_idx, ok_m = json.tape_array_next(&tape, enum_arr, m_idx)
+					}
+					ws(&b, "</tbody></table></div>\n")
+				}
+			}
+
+			// Union variants
+			if kind == "union" {
+				if vars_arr, has_v := json.tape_object_get(&tape, decl, "variants"); has_v && json.tape_kind(&tape, vars_arr) == .Array && json.tape_array_count(&tape, vars_arr) > 0 {
+					ws(&b, "<div class=\"table-box\"><table><thead><tr><th>Variant</th><th>Notes</th></tr></thead><tbody>\n")
+					v_idx, ok_v := json.tape_array_first(&tape, vars_arr)
+					for ok_v {
+						if json.tape_kind(&tape, v_idx) == .Object {
+							ws(&b, "<tr><td><code>")
+							ref_escape(&b, tape_str(&tape, v_idx, "type"))
+							ws(&b, "</code></td><td>")
+							ref_inline_html(&b, tape_str(&tape, v_idx, "doc"))
+							ws(&b, "</td></tr>\n")
+						}
+						v_idx, ok_v = json.tape_array_next(&tape, vars_arr, v_idx)
+					}
+					ws(&b, "</tbody></table></div>\n")
+				}
+			}
+
+			ws(&b, "</section>\n")
+		}
+	}
+
+	// Prev / Next module links
+	prev_idx, next_idx := -1, -1
+	for j := mod_idx - 1; j >= 0; j -= 1 { if modules[j].ok { prev_idx = j; break } }
+	for j := mod_idx + 1; j < len(modules); j += 1 { if modules[j].ok { next_idx = j; break } }
+	ws(&b, "<nav class=\"doc-seq\" aria-label=\"Previous and next module\">\n")
+	if prev_idx >= 0 {
+		ws(&b, "<a class=\"doc-prev\" href=\"/ref/")
+		ref_escape(&b, modules[prev_idx].slug)
+		ws(&b, "/\"><span>Previous</span><strong>")
+		ref_escape(&b, modules[prev_idx].label)
+		ws(&b, "</strong></a>\n")
+	} else {
+		ws(&b, "<a class=\"doc-prev\" href=\"/ref/\"><span>Index</span><strong>All modules</strong></a>\n")
+	}
+	if next_idx >= 0 {
+		ws(&b, "<a class=\"doc-next\" href=\"/ref/")
+		ref_escape(&b, modules[next_idx].slug)
+		ws(&b, "/\"><span>Next</span><strong>")
+		ref_escape(&b, modules[next_idx].label)
+		ws(&b, "</strong></a>\n")
+	}
+	ws(&b, "</nav>\n</article>\n")
+
+	// Right "On this page" symbol outline
+	if mod.decl_count > 0 {
+		ws(&b, "<nav class=\"doc-toc ref-toc\" aria-label=\"On this page\">\n<p class=\"doc-toc-title\">On this page</p>\n<ul>\n")
+		for g in 0 ..< 5 {
+			bucket := collections.array_alloc_slice(&groups[g])
+			if len(bucket) == 0 { continue }
+			ws(&b, "<li class=\"ref-toc-group\"><a href=\"#")
+			ws(&b, ref_decl_group_id(g))
+			ws(&b, "\">")
+			ws(&b, ref_decl_group_label(g))
+			ws(&b, "</a></li>\n")
+			for decl in bucket {
+				name := tape_str(&tape, decl, "name")
+				kind := tape_str(&tape, decl, "kind")
+				id := collections.map_alloc_get_or_zero(&decl_ids, u32(decl))
+				ws(&b, "<li class=\"lvl3\"><a class=\"ref-toc-sym\" href=\"#")
+				ref_escape(&b, id)
+				ws(&b, "\"><code>")
+				ref_escape(&b, name)
+				ws(&b, "</code>")
+				if kind == "proc_group" {
+					if members_arr, has_m := json.tape_object_get(&tape, decl, "members"); has_m && json.tape_kind(&tape, members_arr) == .Array {
+						fmt.printf_builder(&b, "<span class=\"ref-toc-count\">%d</span>", fmt.value(json.tape_array_count(&tape, members_arr)))
+					}
+				}
+				ws(&b, "</a></li>\n")
+			}
+		}
+		ws(&b, "</ul>\n</nav>\n")
+	}
+
+	ws(&b, "</main>\n</div>\n")
+	ws(&b, footer)
+	ws(&b, "<script src=\"/ref/search.js\" defer></script>\n</body>\n</html>\n")
+	out_rel := fmt.printf_alloc(context.temp_allocator, "ref/%s/index.html", fmt.value(mod.slug))
+	return tk_site.site_relative(strings.allocator_builder_to_string(&b), out_rel), true
+}
+
+@(private = "file")
+ref_render_index_page :: proc(modules: []Ref_Module, header, footer: string) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	ws := strings.allocator_builder_append_string
+
+	mod_count, decl_total := 0, 0
+	for m in modules {
+		if !m.ok { continue }
+		mod_count += 1
+		decl_total += m.decl_count
+	}
+
+	ws(&b, "<!-- Made by trame site_ref from formula docs. -->\n<!doctype html>\n<html lang=\"en\">\n<head>\n")
+	ws(&b, "<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+	ws(&b, "<title>API Reference &middot; Trame</title>\n")
+	fmt.printf_builder(&b, "<meta name=\"description\" content=\"Compiler-generated API reference for %d Trame modules (%d public declarations).\">\n", fmt.value(mod_count), fmt.value(decl_total))
+	ws(&b, "<link rel=\"icon\" href=\"/img/logo.png\">\n<link rel=\"stylesheet\" href=\"/style.css\">\n<link rel=\"stylesheet\" href=\"/docs/docs.css\">\n<link rel=\"stylesheet\" href=\"/ref/ref.css\">\n")
+	ws(&b, tk_site.SCROLLBAR_CSS)
+	ws(&b, "\n</head>\n<body class=\"docs ref-page\">\n<a class=\"skip\" href=\"#ref-main\">Skip to content</a>\n")
+	ws(&b, header)
+	ws(&b, "<div class=\"doc-shell\">\n")
+	ws(&b, "<input class=\"doc-nav-toggle\" type=\"checkbox\" id=\"ref-nav\">\n")
+	ws(&b, "<label class=\"doc-nav-open\" for=\"ref-nav\"><span></span><span></span><span></span> Reference</label>\n")
+	ws(&b, "<aside class=\"doc-side\" aria-label=\"API Reference modules\">\n<nav class=\"doc-tree\">\n")
+	ref_write_sidebar(&b, modules, "")
+	ws(&b, "</nav>\n</aside>\n<main id=\"ref-main\" class=\"doc-main\">\n<article class=\"doc-article\">\n")
+
+	ws(&b, "<nav class=\"doc-crumbs\" aria-label=\"Breadcrumb\"><ol>\n<li><a href=\"/\">Trame</a></li>\n<li aria-current=\"page\">Reference</li>\n</ol></nav>\n")
+	ws(&b, "<h1>API Reference</h1>\n")
+	fmt.printf_builder(&b, "<p class=\"ref-lead\">Generated from <code>formula docs</code> across %d modules and %d public declarations. Press <kbd>/</kbd> to search any module or symbol, or read the <a href=\"/docs/\">Guides</a>.</p>\n", fmt.value(mod_count), fmt.value(decl_total))
+
+	for layer in 0 ..< REF_LAYER_COUNT {
+		ws(&b, "<h2 id=\"")
+		ws(&b, ref_layer_id(layer))
+		ws(&b, "\">")
+		ref_escape(&b, ref_layer_title(layer))
+		ws(&b, "</h2>\n<p class=\"ref-layer-desc\">")
+		ref_escape(&b, ref_layer_desc(layer))
+		ws(&b, "</p>\n<ul class=\"ref-list\">\n")
+		for m in modules {
+			if !m.ok || m.layer != layer { continue }
+			ws(&b, "<li>\n<div class=\"ref-list-head\">\n<a class=\"ref-list-title\" href=\"/ref/")
+			ref_escape(&b, m.slug)
+			ws(&b, "/\">")
+			ref_escape(&b, m.label)
+			ws(&b, "</a>\n<span class=\"ref-list-meta\">")
+			if m.guide_slug != "" {
+				ws(&b, "<a class=\"ref-list-guide\" href=\"/docs/")
+				ref_escape(&b, m.guide_slug)
+				ws(&b, "/\">Guide</a> &middot; ")
+			}
+			fmt.printf_builder(&b, "%d symbols</span>\n</div>\n", fmt.value(m.decl_count))
+			if len(m.first_sentence) > 0 {
+				ws(&b, "<p class=\"ref-list-desc\">")
+				ref_escape(&b, m.first_sentence)
+				ws(&b, "</p>\n")
+			}
+			ws(&b, "</li>\n")
+		}
+		ws(&b, "</ul>\n")
+	}
+
+	ws(&b, "</article>\n")
+	ws(&b, "<nav class=\"doc-toc\" aria-label=\"On this page\">\n<p class=\"doc-toc-title\">Layers</p>\n<ul>\n")
+	for layer in 0 ..< REF_LAYER_COUNT {
+		ws(&b, "<li><a href=\"#")
+		ws(&b, ref_layer_id(layer))
+		ws(&b, "\">")
+		ref_escape(&b, ref_layer_title(layer))
+		ws(&b, "</a></li>\n")
+	}
+	ws(&b, "</ul>\n</nav>\n</main>\n</div>\n")
+	ws(&b, footer)
+	ws(&b, "<script src=\"/ref/search.js\" defer></script>\n</body>\n</html>\n")
+	return tk_site.site_relative(strings.allocator_builder_to_string(&b), "ref/index.html")
+}
+
+@(private = "file")
+ref_write_json_str :: proc(b: ^strings.Allocator_Builder, s: string) {
+	strings.allocator_builder_append_byte(b, '"')
+	for i in 0 ..< len(s) {
+		c := s[i]
+		switch c {
+		case '"':  strings.allocator_builder_append_string(b, `\"`)
+		case '\\': strings.allocator_builder_append_string(b, `\\`)
+		case '\n': strings.allocator_builder_append_string(b, `\n`)
+		case '\r': strings.allocator_builder_append_string(b, `\r`)
+		case '\t': strings.allocator_builder_append_byte(b, ' ')
+		case:      if c >= 0x20 { strings.allocator_builder_append_byte(b, c) }
+		}
+	}
+	strings.allocator_builder_append_byte(b, '"')
+}
+
+@(private = "file")
+ref_search_index_json :: proc(entries: []Ref_Search_Entry) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	strings.allocator_builder_append_byte(&b, '[')
+	for e, i in entries {
+		if i > 0 { strings.allocator_builder_append_byte(&b, ',') }
+		strings.allocator_builder_append_string(&b, `{"l":`)
+		ref_write_json_str(&b, e.label)
+		strings.allocator_builder_append_string(&b, `,"n":`)
+		ref_write_json_str(&b, e.name)
+		strings.allocator_builder_append_string(&b, `,"k":`)
+		ref_write_json_str(&b, e.kind)
+		if len(e.doc) > 0 {
+			strings.allocator_builder_append_string(&b, `,"d":`)
+			ref_write_json_str(&b, e.doc)
+		}
+		strings.allocator_builder_append_string(&b, `,"p":`)
+		ref_write_json_str(&b, e.path)
+		strings.allocator_builder_append_byte(&b, '}')
+	}
+	strings.allocator_builder_append_string(&b, "]\n")
+	return strings.allocator_builder_to_string(&b)
+}
+
+// Extracts summary and public declaration count from each parsed module JSON before rendering,
+// so the sidebar and module index carry accurate counts on every page.
+@(private = "file")
+ref_scan_module_meta :: proc(arena: ^memory.Arena, mod: ^Ref_Module) -> bool {
+	tape, parse_err := json.tape_parse(arena, mod.json_text)
+	if parse_err.kind != .None { return false }
+	root := json.tape_root(&tape)
+	if json.tape_kind(&tape, root) != .Object { return false }
+
+	mod.first_sentence = ref_first_sentence(tape_str(&tape, root, "doc"), 160, context.allocator)
+	decls_arr, has_decls := json.tape_object_get(&tape, root, "declarations")
+	if !has_decls || json.tape_kind(&tape, decls_arr) != .Array { return true }
+
+	owned := collections.map_alloc_make(context.temp_allocator, string, bool, 0)
+	pub_names := collections.array_alloc_make(context.temp_allocator, string, 0)
+	pub_kinds := collections.map_alloc_make(context.temp_allocator, string, string, 0)
+	elem, has_elem := json.tape_array_first(&tape, decls_arr)
+	for has_elem {
+		if json.tape_kind(&tape, elem) == .Object && !tape_bool(&tape, elem, "private") {
+			name := tape_str(&tape, elem, "name")
+			kind := tape_str(&tape, elem, "kind")
+			if len(name) > 0 {
+				collections.array_alloc_append(&pub_names, name)
+				collections.map_alloc_set(&pub_kinds, name, kind)
+			}
+		}
+		elem, has_elem = json.tape_array_next(&tape, decls_arr, elem)
+	}
+	elem, has_elem = json.tape_array_first(&tape, decls_arr)
+	for has_elem {
+		if json.tape_kind(&tape, elem) == .Object && !tape_bool(&tape, elem, "private") && tape_str(&tape, elem, "kind") == "proc_group" {
+			if members_arr, has_m := json.tape_object_get(&tape, elem, "members"); has_m && json.tape_kind(&tape, members_arr) == .Array {
+				m_idx, ok_m := json.tape_array_first(&tape, members_arr)
+				for ok_m {
+					if mname, ok_s := json.tape_string(&tape, m_idx); ok_s {
+						if k, ok_k := collections.map_alloc_get(&pub_kinds, mname); ok_k && k == "proc" {
+							collections.map_alloc_set(&owned, mname, true)
+						}
+					}
+					m_idx, ok_m = json.tape_array_next(&tape, members_arr, m_idx)
+				}
+			}
+		}
+		elem, has_elem = json.tape_array_next(&tape, decls_arr, elem)
+	}
+	count := 0
+	for name in collections.array_alloc_slice(&pub_names) {
+		if !collections.map_alloc_has(&owned, name) { count += 1 }
+	}
+	mod.decl_count = count
+	return true
+}
+
+build_ref :: proc(root, site, out: string) -> string {
+	index, ok := read_text(join({site, "index.html"}))
+	if !ok { return fmt.printf_alloc(context.temp_allocator, "%s/index.html cannot be read", fmt.value(site)) }
+	header_inner := between(index, "<header class=\"bar\">", "</header>")
+	script := between(index, "<script>", "</script>")
+	if header_inner == "" || script == "" {
+		return fmt.printf_alloc(context.temp_allocator, "%s/index.html has no header or no script", fmt.value(site))
+	}
+	header_rooted := home_links(header_inner)
+	header_active, _ := strings.replace_all(context.temp_allocator, header_rooted, `href="/ref/">Reference</a>`, `href="/ref/" aria-current="page">Reference</a>`)
+	header_html := fmt.printf_alloc(context.temp_allocator, "<header class=\"bar\">%s</header>\n", fmt.value(header_active))
+	footer_html := fmt.printf_alloc(context.temp_allocator, `<footer>
+<p>Trame &mdash; by <a href="https://froment.software">Froment Software</a> &middot; Built in <a href="https://formula.modus.systems/">Formula</a> &middot; MIT License</p>
+</footer>
+<script>%s</script>
+`, fmt.value(script))
+
+	pkgs := library_packages(root)
+	if len(pkgs) == 0 { return "no Formula modules found under src/" }
+
+	modules := memory.allocator_make_slice(context.allocator, Ref_Module, len(pkgs))
+	defer {
+		for m in modules {
+			memory.allocator_free_string(context.allocator, m.json_text)
+			memory.allocator_free_string(context.allocator, m.first_sentence)
+		}
+		memory.allocator_free_slice(context.allocator, modules)
+	}
+	for pkg, i in pkgs {
+		slug, _ := strings.replace_all(context.allocator, pkg, "/", "-")
+		modules[i] = Ref_Module{
+			name       = strings.clone_or_empty(context.allocator, pkg),
+			slug       = slug,
+			label      = fmt.printf_alloc(context.allocator, "trame:%s", fmt.value(pkg)),
+			guide_slug = strings.clone_or_empty(context.allocator, ref_guide_for_module(root, pkg)),
+			layer      = ref_module_layer(pkg),
+		}
+	}
+	slice.sort_by(modules, proc(a, b: Ref_Module) -> bool {
+		if a.layer != b.layer { return a.layer < b.layer }
+		return a.name < b.name
+	})
+
+	pool := Ref_Fetch_Pool{
+		root        = root,
+		formula_bin = toolbox.formula_bin(context.allocator),
+		trame_col   = fmt.printf_alloc(context.allocator, "trame=%s/src", fmt.value(root)),
+		vendor_col  = fmt.printf_alloc(context.allocator, "vendor=%s/vendor", fmt.value(root)),
+		modules     = modules,
+	}
+	jobs := clamp(os.get_processor_core_count(), 1, min(8, len(modules)))
+	if jobs <= 1 {
+		ref_fetch_worker(&pool)
+	} else {
+		workers := memory.allocator_make_slice(context.temp_allocator, ^thread.Thread, jobs)
+		for &w in workers { w = thread.create_and_start_with_poly_data(&pool, ref_fetch_worker) }
+		for w in workers { thread.join(w) }
+	}
+
+	// Dedicated reusable arena for JSON tape parsing (src/ui is ~1.1 MB raw JSON).
+	slab := memory.allocator_make_slice(context.allocator, u8, 24 * 1024 * 1024)
+	if len(slab) == 0 { return "cannot allocate reference parser arena" }
+	defer memory.allocator_free_slice(context.allocator, slab)
+	arena := memory.arena_make(slab)
+	arena_start := memory.arena_mark(&arena)
+
+	ok_count := 0
+	for &m in modules {
+		if !m.ok {
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "site_ref: skipped %s (formula docs unavailable on this target)\n", fmt.value(m.label)))
+			continue
+		}
+		memory.arena_reset(&arena, arena_start)
+		if !ref_scan_module_meta(&arena, &m) {
+			m.ok = false
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "site_ref: skipped %s (invalid JSON)\n", fmt.value(m.label)))
+			continue
+		}
+		ok_count += 1
+		memory.allocator_free_all(context.temp_allocator)
+	}
+	if ok_count == 0 { return "formula docs produced no reference modules" }
+
+	ref_out := join({out, "ref"})
+	if err := os.make_directory_all_err(ref_out); err != .None && err != .Exist {
+		return fmt.printf_alloc(context.temp_allocator, "cannot create %s", fmt.value(ref_out))
+	}
+
+	search_entries := collections.array_alloc_make(context.allocator, Ref_Search_Entry, 0)
+	defer collections.array_alloc_destroy(&search_entries)
+
+	for m in modules {
+		if !m.ok { continue }
+		collections.array_alloc_append(&search_entries, Ref_Search_Entry{
+			label = m.label,
+			name  = m.name,
+			kind  = "module",
+			doc   = m.first_sentence,
+			path  = fmt.printf_alloc(context.allocator, "%s/", fmt.value(m.slug)),
+		})
+	}
+
+	// Render every module page.
+	for i in 0 ..< len(modules) {
+		if !modules[i].ok { continue }
+		memory.arena_reset(&arena, arena_start)
+		page_html, rendered := ref_render_module_page(&arena, i, modules, header_html, footer_html, &search_entries)
+		if !rendered {
+			return fmt.printf_alloc(context.temp_allocator, "failed to render reference page for %s", fmt.value(modules[i].label))
+		}
+		mod_dir := join({ref_out, modules[i].slug})
+		_ = os.make_directory_all_err(mod_dir)
+		page_path := join({mod_dir, "index.html"})
+		if !os.write_entire_file(page_path, transmute([]u8)page_html) {
+			return fmt.printf_alloc(context.temp_allocator, "cannot write %s", fmt.value(page_path))
+		}
+		memory.allocator_free_all(context.temp_allocator)
+	}
+
+	// Write index, stylesheet, search script, and search index.
+	index_html := ref_render_index_page(modules, header_html, footer_html)
+	if !os.write_entire_file(join({ref_out, "index.html"}), transmute([]u8)index_html) {
+		return "cannot write ref/index.html"
+	}
+	if !os.write_entire_file(join({ref_out, "ref.css"}), transmute([]u8)string(REF_CSS)) {
+		return "cannot write ref/ref.css"
+	}
+	if !os.write_entire_file(join({ref_out, "search.js"}), transmute([]u8)string(REF_SEARCH_JS)) {
+		return "cannot write ref/search.js"
+	}
+	search_json := ref_search_index_json(collections.array_alloc_slice(&search_entries))
+	if !os.write_entire_file(join({ref_out, "search-index.json"}), transmute([]u8)search_json) {
+		return "cannot write ref/search-index.json"
+	}
+
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "reference: %d modules, %d indexed entries -> %s\n", fmt.value(ok_count), fmt.value(search_entries.count), fmt.value(ref_out)))
+	return ""
+}
+
+@(private = "file")
+REF_CSS :: `/* Made by trame site_ref. Layers over style.css and docs/docs.css. */
+.ref-page .doc-article { max-width: 860px; }
+.ref-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px 16px; margin-bottom: 10px; }
+.ref-head h1 { margin: 0; }
+.ref-badges { display: flex; flex-wrap: wrap; gap: 8px; }
+.ref-badge {
+  display: inline-block; padding: 3px 10px; border-radius: 6px; font: 500 12.5px/1.4 var(--mono);
+  color: var(--muted); background: var(--surface); border: 1px solid var(--line-2); text-decoration: none;
+}
+.ref-badge:hover { color: var(--text); border-color: var(--accent); text-decoration: none; }
+.ref-badge-guide { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
+.ref-import {
+  margin: 0 0 18px; padding: 10px 14px; border-radius: 8px; background: var(--surface);
+  border: 1px solid var(--line); border-left: 3px solid var(--accent); font: 13.5px/1.5 var(--mono);
+  overflow-x: auto;
+}
+.ref-import code { background: none; padding: 0; color: var(--text); font-size: 1em; }
+.ref-lead { color: var(--muted); font-size: 1rem; margin: 0 0 22px; }
+.ref-lead kbd {
+  display: inline-block; padding: 1px 6px; border-radius: 4px; font: 600 0.85em var(--mono);
+  background: var(--surface-2); border: 1px solid var(--line-2); color: var(--text);
+}
+.ref-layer-desc { color: var(--muted); font-size: 0.95rem; margin: 0 0 12px; }
+
+.ref-mod-link { display: flex !important; align-items: baseline; justify-content: space-between; gap: 8px; font: 500 13.5px/1.4 var(--mono); }
+.ref-mod-count { font: 400 11.5px/1 var(--mono); color: var(--soft); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+.ref-list { list-style: none; padding: 0 !important; margin: 0 0 28px; border-top: 1px solid var(--line); }
+.ref-list li { margin: 0; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ref-list-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+.ref-list-title { font: 700 1rem/1.35 var(--mono); color: var(--accent); text-decoration: none; }
+.ref-list-title:hover { text-decoration: underline; }
+.ref-list-meta { font: 12.5px/1.2 var(--mono); color: var(--soft); }
+.ref-list-guide { color: var(--muted); text-decoration: none; }
+.ref-list-guide:hover { color: var(--accent); text-decoration: underline; }
+.ref-list-desc { margin: 4px 0 0 !important; color: var(--muted) !important; font-size: 0.93rem !important; line-height: 1.5 !important; }
+
+.decl { margin: 22px 0; padding-top: 16px; border-top: 1px solid var(--line); scroll-margin-top: 72px; }
+.decl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; margin-bottom: 8px; }
+.decl-head h3 { margin: 0 !important; font: 700 1.05rem/1.3 var(--mono) !important; color: var(--text) !important; }
+.decl-head h3 a { color: inherit; text-decoration: none; }
+.decl-head h3 a:hover { color: var(--accent); }
+.decl-kind {
+  font: 500 12px/1.2 var(--mono); color: var(--muted); padding: 2px 7px; border-radius: 4px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.decl-kind-group { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
+.decl-src { margin-left: auto; font: 12px/1.2 var(--mono); color: var(--soft) !important; text-decoration: none; }
+.decl-src:hover { color: var(--accent) !important; text-decoration: underline; }
+.decl-sig, .ref-code {
+  margin: 6px 0 10px !important; padding: 10px 14px !important; border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  font: 13.5px/1.55 var(--mono) !important; overflow-x: auto; white-space: pre !important;
+}
+.decl-sig code, .ref-code code { background: none; padding: 0; color: var(--text); font-size: 1em; }
+.decl-meta { margin: 0 0 8px !important; font-size: 0.87rem !important; color: var(--muted) !important; }
+
+.overload-list { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 12px; padding-left: 14px; border-left: 2px solid var(--line-2); }
+.overload-item { scroll-margin-top: 72px; border-radius: 6px; }
+.overload-item:target { background: var(--accent-dim); padding: 6px 10px; margin: -6px -10px; }
+.overload-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.overload-name { font: 600 13px/1.3 var(--mono); color: var(--text) !important; text-decoration: none; }
+.overload-name:hover { color: var(--accent) !important; text-decoration: underline; }
+.overload-sig { margin: 2px 0 6px !important; padding: 8px 12px !important; }
+.overload-doc p { margin: 4px 0 0 !important; font-size: 0.92rem !important; color: var(--muted) !important; }
+
+.num { text-align: right !important; font-family: var(--mono); font-size: 0.86em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.ref-toc { max-height: calc(100vh - 80px); overflow-y: auto; }
+.ref-toc-group a { font: 700 11.5px/1.3 var(--mono); text-transform: uppercase; letter-spacing: 0.05em; color: var(--soft) !important; padding-top: 8px !important; }
+.ref-toc-sym { display: flex !important; align-items: baseline; justify-content: space-between; gap: 6px; }
+.ref-toc-sym code { background: none; padding: 0; font: 12px/1.35 var(--mono); color: inherit; overflow-wrap: anywhere; }
+.ref-toc-count { font: 11px/1 var(--mono); color: var(--soft); border: 1px solid var(--line-2); border-radius: 3px; padding: 1px 4px; flex-shrink: 0; }
+
+.doc-search-results li[aria-selected="true"] a { background: var(--surface-2); }
+.doc-search-results .r-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.doc-search-results .r-kind { font: 11px/1.2 var(--mono); color: var(--soft); white-space: nowrap; }
+`
+
+@(private = "file")
+REF_SEARCH_JS :: `(function(){
+var box=document.getElementById('ref-search-input');
+var out=document.getElementById('ref-search-results');
+if(!box||!out)return;
+var here=(document.currentScript&&document.currentScript.src)||'';
+var base=here.slice(0,here.lastIndexOf('/')+1);
+var idx=null,loading=false,shown=[],sel=-1;
+function load(cb){
+  if(idx){cb();return;}
+  if(loading)return;
+  loading=true;
+  fetch(base+'search-index.json').then(function(r){return r.json();}).then(function(d){idx=d;cb();});
+}
+function esc(s){return (s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function close(){out.hidden=true;out.innerHTML='';shown=[];sel=-1;}
+function pick(next){
+  var items=out.querySelectorAll('li');
+  if(sel>=0&&sel<items.length)items[sel].removeAttribute('aria-selected');
+  sel=next;
+  if(sel>=0&&sel<items.length){items[sel].setAttribute('aria-selected','true');items[sel].scrollIntoView({block:'nearest'});}
+}
+function run(){
+  var q=box.value.trim().toLowerCase();
+  if(!q){close();return;}
+  load(function(){
+    var hits=[];
+    for(var i=0;i<idx.length;i++){
+      var it=idx[i],n=it.n.toLowerCase(),l=it.l.toLowerCase(),d=(it.d||'').toLowerCase();
+      var sc=9;
+      if(n===q||l===q)sc=0;
+      else if(n.indexOf(q)===0)sc=1;
+      else if(l.indexOf(q)===0)sc=2;
+      else if(n.indexOf(q)>=0)sc=3;
+      else if(l.indexOf(q)>=0)sc=4;
+      else if(d.indexOf(q)>=0)sc=5;
+      else continue;
+      if(it.k==='module')sc-=0.5;
+      hits.push([sc,it]);
+    }
+    hits.sort(function(a,b){return a[0]-b[0]||a[1].l.length-b[1].l.length;});
+    shown=hits.slice(0,18).map(function(x){return x[1];});
+    sel=-1;
+    if(!shown.length){out.innerHTML='<p class="doc-search-none">No matching symbols or modules.</p>';out.hidden=false;return;}
+    var h='<ul>';
+    for(var i=0;i<shown.length;i++){
+      var it=shown[i];
+      h+='<li><a href="'+base+it.p+'"><span class="r-head"><strong>'+esc(it.l)+'</strong><span class="r-kind">'+esc(it.k)+'</span></span>'+
+        (it.d?'<span class="r-snip">'+esc(it.d)+'</span>':'')+'</a></li>';
+    }
+    h+='</ul>';
+    out.innerHTML=h;out.hidden=false;pick(0);
+  });
+}
+box.addEventListener('input',run);
+box.addEventListener('keydown',function(e){
+  if(e.key==='ArrowDown'&&shown.length){e.preventDefault();pick((sel+1)%shown.length);}
+  else if(e.key==='ArrowUp'&&shown.length){e.preventDefault();pick((sel-1+shown.length)%shown.length);}
+  else if(e.key==='Enter'&&sel>=0&&sel<shown.length){e.preventDefault();location.href=base+shown[sel].p;}
+  else if(e.key==='Escape'){box.value='';close();box.blur();}
+});
+document.addEventListener('keydown',function(e){
+  if(e.key==='/'&&document.activeElement!==box){
+    var tag=(document.activeElement||{}).tagName;
+    if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT')return;
+    e.preventDefault();box.focus();box.select();
+  }
+});
+document.addEventListener('click',function(e){if(!out.contains(e.target)&&e.target!==box)out.hidden=true;});
+})();
+`

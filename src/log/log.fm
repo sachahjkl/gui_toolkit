@@ -87,8 +87,16 @@ install :: proc(o: Install_Options, allocator: Allocator = context.allocator) ->
 	if dir == "" { dir = default_dir(o.program, context.temp_allocator) }
 	l.o.dir = strings.clone_or_empty(allocator, dir)
 	l.o.program = strings.clone_or_empty(allocator, o.program)
-	// (filepath.join: a program shows and opens this path, which on Windows must have "\" only)
-	if dir != "" { l.path, _ = strings.join(allocator, []string{dir, (strings.concatenate(context.temp_allocator, []string{o.program, EXTENSION}) or_else "")}, "/") }
+	// (a program shows and opens this path, which on Windows must use "\" only)
+	if dir != "" {
+		#if fm_target.OS == .Windows {
+			win_dir, _ := strings.replace_all(context.temp_allocator, dir, "/", "\\")
+			win_dir = strings.trim_right(win_dir, "\\")
+			l.path = strings.concatenate(allocator, []string{win_dir, "\\", o.program, EXTENSION}) or_else ""
+		} else {
+			l.path, _ = strings.join(allocator, []string{dir, (strings.concatenate(context.temp_allocator, []string{o.program, EXTENSION}) or_else "")}, "/")
+		}
+	}
 	l.pending = collections.array_alloc_make(allocator, u8, 0)
 	l.chunk = collections.array_alloc_make(allocator, u8, 0)
 	l.job = tasks.Job{work = drain, data = l}

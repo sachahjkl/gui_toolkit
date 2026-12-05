@@ -23,8 +23,10 @@ build_docs :: proc(docs_dir, site, out: string) -> string {
 	header := between(index, "<header class=\"bar\">", "</header>")
 	script := between(index, "<script>", "</script>")
 	if header == "" || script == "" { return fmt.printf_alloc(context.temp_allocator, "%s/index.html has no header or no script", fmt.value(site)) }
+	header_rooted := home_links(header)
+	header_active, _ := strings.replace_all(context.temp_allocator, header_rooted, `href="/docs/">Guides</a>`, `href="/docs/" aria-current="page">Guides</a>`)
 	footer := fmt.printf_alloc(context.temp_allocator, `<footer>
-<p>Trame, MIT licence. These pages are the Markdown files of <a href="%s/tree/master/docs">docs/</a>.</p>
+<p>Trame &mdash; by <a href="https://froment.software">Froment Software</a> &middot; Built in <a href="https://formula.modus.systems/">Formula</a> &middot; MIT License &middot; <a href="%s/tree/master/docs">Source on GitHub</a></p>
 </footer>
 <script>%s</script>
 `, fmt.value(GITHUB), fmt.value(script))
@@ -35,9 +37,9 @@ build_docs :: proc(docs_dir, site, out: string) -> string {
 		site_url   = SITE_META.url,
 		repository = GITHUB,
 		branch     = "master",
-		note       = "<!-- Made by tk site_docs from docs/*.md: edit those. -->",
+		note       = "<!-- Made by trame site_docs from docs/*.md: edit those. -->",
 		head       = "<link rel=\"icon\" href=\"/img/logo.png\">\n<link rel=\"stylesheet\" href=\"/style.css\">\n<link rel=\"stylesheet\" href=\"/docs/docs.css\">\n",
-		header     = fmt.printf_alloc(context.temp_allocator, "<header class=\"bar\">%s</header>\n", fmt.value(home_links(header))),
+		header     = fmt.printf_alloc(context.temp_allocator, "<header class=\"bar\">%s</header>\n", fmt.value(header_active)),
 		footer     = proc(d: ^tk_site.Docs, p: ^tk_site.Doc_Page) -> string { return (^string)(d.user)^ },
 		assets     = {"screenshots"},
 		css        = {note = "/* Made by tk site_docs. Layers over style.css. */", bar = DOCS_BAR, theme = DOCS_THEME, extra = DOCS_CODE_AND_LOOK},
@@ -68,31 +70,36 @@ between :: proc(s, open, close: string) -> string {
 }
 
 // The height of the site's bar (.bar in site/style.css), in px: the menu and the table of contents stay under it.
-DOCS_BAR :: 50
+DOCS_BAR :: 52
 
 // The colours the docs' style sheet reads, from the site's own (site/style.css).
-DOCS_THEME :: `/* the toolkit's colours, under the names the docs' style sheet reads */
+DOCS_THEME :: `/* Trame's palette mapped to docs.css variables, with light and dark support */
 :root {
   --bg: var(--bg0);
   --surface: var(--bg1);
   --surface-2: var(--bg2);
-  --line: #262626;
-  --line-2: #3a3a3a;
+  --line: var(--rule);
+  --line-2: var(--rule-strong);
   --muted: var(--weak);
   --soft: var(--faint);
-  --accent-dim: rgba(111, 156, 240, 0.14);
+  --accent-dim: var(--accent-soft);
 }
 `
 
 DOCS_CODE_AND_LOOK :: tk_site.DOCS_CODE_CSS + `
-/* the toolkit's look: headings in its monospace face; a page's <main> is not centred by the site's rule for main */
+/* Trame docs layout and light/dark syntax token palette */
 .doc-main { max-width: none; margin: 0; }
 .doc-article { overflow-wrap: break-word; }
-.doc-article h1 { font: 700 clamp(1.6rem, 4vw, 2.2rem) var(--mono); overflow-wrap: anywhere; }
-.doc-article h2 { font: 700 1.35rem var(--mono); }
-.doc-article h3 { font: 700 1.05rem var(--mono); color: var(--cyan); }
+.doc-article h1 { font: 700 clamp(1.65rem, 3.6vw, 2.2rem)/1.2 var(--mono); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.doc-article h2 { font: 700 1.32rem/1.3 var(--mono); letter-spacing: -0.01em; }
+.doc-article h3 { font: 700 1.05rem/1.35 var(--mono); color: var(--cyan); }
 .doc-article h4, .doc-article h5, .doc-article h6 { font: 700 0.95rem var(--mono); }
 .doc-article img { max-width: 100%; height: auto; }
 .doc-seq a { min-width: 0; }
 .doc-sec-title, .doc-toc-title { font-family: var(--mono); }
+.k { color: var(--tok-kw); font-weight: 600; }
+.s { color: var(--tok-str); }
+.c { color: var(--tok-cm); font-style: italic; }
+.f { color: var(--tok-fn); }
+.t { color: var(--tok-ty); }
 `

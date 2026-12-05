@@ -2,13 +2,13 @@
 
 // The toolkit's site, made when it is deployed (.github/workflows/pages.yml) so that it cannot be behind a release. The steps are
 // src/site's; this file says what the toolkit's site is (its address, names, colours).
-//   site_build <site> <out>        the three steps below, in order, the skills'
-//                                  catalog (skills/, skills.odin), the pictures made
-//                                  light (site.build_images, cwebp), then the links of <out> (site.check_links): <out> is what
-//                                  is published
+//   site_build <site> <out>        site_changelog, the skills catalog (skills/), site_docs (docs/),
+//                                  site_ref (ref/), site_meta, the pictures made light (site.build_images,
+//                                  cwebp), then the links of <out> (site.check_links): <out> is what is published
 //   site_changelog <site> <out>    <out> gets a copy of <site>, the history and the classic pages (site.build_changelog)
 //   site_meta <site> <out>         what a page says when it is shared, the feed, the sitemap, the files around the pages (site.build_meta)
-//   site_docs <site> <out>         docs/*.md as pages, docs/_nav.txt their menu (site.build_docs; site_docs.odin)
+//   site_docs <site> <out>         docs/*.md as pages, docs/_nav.txt their menu (site.build_docs; site_docs.fm)
+//   site_ref <site> <out>          src/* API reference from formula docs (site_ref.fm)
 //   site_card                      draws site/img/card.png, once, by hand, in a local Chromium (CHROME, or the usual places)
 //   site_check [--site folder] [--shot file.png] [--browser program]
 //                                  the site as published (site_build) in a real browser with no window, served on 127.0.0.1 (site.check)
@@ -23,7 +23,7 @@ SITE_META :: tk_site.Meta{
 	url         = "https://trame.froment.software/",
 	name        = "Trame",
 	repository  = "https://github.com/sachahjkl/gui_toolkit",
-	tagline     = "A fast, native, immediate-mode GUI toolkit in Formula",
+	tagline     = "Immediate-mode GUI toolkit for native desktop applications in Formula",
 	card        = "img/card.png",
 	logo        = "img/logo.png",
 	theme       = "#111111",
@@ -83,8 +83,9 @@ site_build :: proc(site, out: string) -> string {
 	if !site_changelog(site, out) { return "the changelog's pages were not made" }
 	// (the catalog opencode reads at https://trame.froment.software/skills/: rebuilt with the site, so it is the checkout's)
 	if why := skills_catalog(toolkit_root(), join({out, SKILLS_DIR})); why != "" { return fmt.printf_alloc(context.temp_allocator, "the skills' catalog: %s", fmt.value(why)) }
-	if !tk_site.build_meta(site_meta(toolkit_root()), out, out) { return "what the pages say when shared was not made" }
 	if why := build_docs(join({toolkit_root(), "docs"}), site, out); why != "" { return why }
+	if why := build_ref(toolkit_root(), site, out); why != "" { return why }
+	if !tk_site.build_meta(site_meta(toolkit_root()), out, out) { return "what the pages say when shared was not made" }
 	encoder, why := toolbox.webp_encoder(join({toolkit_root(), "build"}))
 	if why != "" { return why }
 	if !tk_site.build_images(out, {dir = "img", widths = SITE_IMAGE_WIDTHS, keep = SITE_IMAGES_KEPT, encoder = encoder}) { return "the pictures were not made light" }

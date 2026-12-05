@@ -1,7 +1,6 @@
 # About modal
 
-`ui.about_modal` (`src/ui/about.fm`) shows a standard About dialog for any program built with Trame. The
-intent is [src/md/features/about-modal.md](../src/md/features/about-modal.md).
+`ui.about_modal` (`src/ui/about.fm`) displays a standard About dialog for any application built with Trame. The design notes live in [src/md/features/about-modal.md](../src/md/features/about-modal.md).
 
 ## Usage
 
@@ -24,18 +23,19 @@ ui.about_modal("about", &app.about_open, {
 
 | Symbol | Role |
 |---|---|
-| `about_modal(id, showing, info)` | Builds the modal while `showing^` is true. Closes on Escape, Close button, corner cross, or scrim click. |
-| `About_Info` | Program metadata: `name`, `version`, `tagline`, `licence`, `copyright`, `logo` (`render.Texture`), `logo_draw` / `logo_user`, `icon` / `icon_font` (the logo, in this order: `logo_draw`, `logo`, the State's logo given once by `ui.set_logo`, the glyph `icon`), `on_whats_new` (primary in-app "What's new" action), `website_url`, `releases_url` (secondary "Online release notes"), `links`, `diagnostics` (shows "Copy diagnostics" when non-empty), `on_link` / `user`. |
-| `About_Link` | A link button: `label`, `url`, optional `icon` (defaults to `lucide.EXTERNAL_LINK`). Opens via `on_link` or `ui.open(url, .Url)`. |
-| `about_version_text(info)` | Formats the one-line version string copied by "Copy version". |
-| `about_diagnostics_text(info)` | Formats the multi-line diagnostics text copied by "Copy diagnostics" (program version, `ui.VERSION`, compiler version, OS, licence, and `info.diagnostics`). |
+| `ui.about_modal(id, showing, info)` | Displays the modal while `showing^` is true. Users can close it with Escape, the Close button, the corner cross, or a click on the backdrop. |
+| `ui.About_Info` | Holds application metadata: `name`, `version`, `tagline`, `licence`, `copyright`, `logo` (`render.Texture`), `logo_draw`, `logo_user`, `icon`, `icon_font`, `on_whats_new`, `website_url`, `releases_url`, `links`, `diagnostics`, `on_link`, and `user`. |
+| `ui.About_Link` | Describes a link button with `label`, `url`, and optional `icon` (defaults to `lucide.EXTERNAL_LINK`). Activates through `on_link` or `ui.open(url, .Url)`. |
+| `ui.about_version_text(info)` | Formats the single-line version string copied by the "Copy version" button. |
+| `ui.about_diagnostics_text(info)` | Formats the multi-line diagnostics text copied by "Copy diagnostics", including the program version, `ui.VERSION`, compiler version, OS, licence, and `info.diagnostics`. |
 
-## The program's logo
+When resolving the logo to display, `ui.about_modal` checks `logo_draw`, then `logo`, then the logo registered on `ui.State` via `ui.set_logo`, and finally the glyph `icon`. Setting `diagnostics` to a non-empty string enables the "Copy diagnostics" button.
 
-`ui.set_logo(state, files)` gives the program's logo once: the PNG files of its desktop icons, one per size (the
-program's constants). They are decoded on a chore. `ui.logo(id, side)` draws it in a box `side` pixels square, in the
-title bar for one, from the smallest picture that covers the box; before it is decoded the box keeps its room.
-`ui.logo_ready(state)` says whether it is. The About modal draws it when `About_Info` gives no `logo_draw` and no `logo`.
+## Application logo
+
+Call `ui.set_logo(state, files)` once at startup with the PNG buffers of your desktop icons at each size. Trame decodes those PNG buffers on a background worker thread so startup never blocks the interface thread.
+
+Call `ui.logo(id, side)` to draw the logo inside a square box of `side` pixels, for example in a title bar. The widget selects the smallest decoded image that covers the requested box size and reserves layout space until decoding finishes. `ui.logo_ready(state)` reports whether the decoded textures are ready.
 
 ```formula
 ui.set_logo(&app.main.state, {ICON_PNGS[2].png, ICON_PNGS[4].png, ICON_PNGS[6].png})

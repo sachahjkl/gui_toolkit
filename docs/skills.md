@@ -1,18 +1,18 @@
 # Agent skills
 
-One skill teaches a coding agent to work with the toolkit. opencode and Claude Code load it when a task needs it.
-The skill is a `SKILL.md` and the references it names: pages of this documentation,
-copied when the skill is published.
+Trame ships one agent skill that teaches coding agents how to build and modify Trame applications. OpenCode and Claude Code load this skill automatically when a task involves Trame.
 
-| Skill | What it is for |
+The skill consists of a `SKILL.md` entry file and the documentation pages it references. Both are copied directly from the repository when the skill catalog is built so they stay synchronized with the codebase.
+
+| Skill | Scope |
 |---|---|
-| `trame` | Building or changing a program on Trame: where state lives, work off the interface's thread, the tests, the changelog, and which page of this documentation to read for each subject. |
+| `trame` | Building and modifying Formula applications on Trame: state ownership, off-thread tasks, headless session tests, changelog fragments, and a topic index of this documentation. |
 
-Its source is [skills/trame/SKILL.md](../skills/trame/SKILL.md).
+The skill source lives in [skills/trame/SKILL.md](../skills/trame/SKILL.md).
 
-## Install them in opencode
+## Install in OpenCode
 
-Add the site's catalog to `opencode.json`, in your project or in `~/.config/opencode/opencode.json`:
+Add the Trame skill catalog URL to `opencode.json` in your project or in `~/.config/opencode/opencode.json`:
 
 ```json
 {
@@ -20,25 +20,22 @@ Add the site's catalog to `opencode.json`, in your project or in `~/.config/open
 }
 ```
 
-opencode downloads the skills from there. The catalog's version is the toolkit's last release: opencode downloads
-them again after each release.
+OpenCode fetches the skill catalog from that URL and refreshes it whenever the toolkit release version changes.
 
-Or unpack `trame-skills.zip` from the [latest release](https://github.com/sachahjkl/gui_toolkit/releases/latest) into
-`~/.config/opencode/skills`. It holds the folder `trame/`.
+Alternatively, download `trame-skills.zip` from the [latest release](https://github.com/sachahjkl/gui_toolkit/releases/latest) and unpack its `trame/` directory into `~/.config/opencode/skills`.
 
-## Install them in Claude Code
+## Install in Claude Code
 
-Unpack `trame-skills.zip` into `~/.claude/skills` (all your projects), or into the `.claude/skills` folder of one project.
+Download `trame-skills.zip` from the [latest release](https://github.com/sachahjkl/gui_toolkit/releases/latest) and unpack `trame/` into `~/.claude/skills` for all projects, or into `.claude/skills` inside one repository.
 
-## Pin them to a version
+## Pin to a release version
 
-The site's catalog is made from the toolkit's master branch, as the rest of the site. If your program pins an older
-version of the toolkit, unpack the `trame-skills.zip` of that release: its references are the documentation of that
-version.
+The online catalog tracks the `master` branch of Trame. If your project pins an older release tag, unpack the `trame-skills.zip` attached to that GitHub release so the agent reads the exact documentation for your pinned version.
 
-## Make them
+## Build and verify the skill catalog
 
-`./build/trame skills <out>` writes the catalog into `<out>`. `-zip:<file>` writes the zip, and `-check`
-checks the skills without writing. `trame site_build` writes the catalog to the site's `skills/` folder, and `trame demos`
-writes `trame-skills.zip` for the release. The reasons are in
-[src/md/infrastructure/skills.md](../src/md/infrastructure/skills.md).
+- Run `./build/trame skills <out>` to write the OpenCode HTTP catalog (`index.json` and skill files) into `<out>`.
+- Run `./build/trame skills -zip:<file>` to pack `trame-skills.zip` for offline installation.
+- Run `./build/trame skills -check` to validate frontmatter and every referenced `docs/*.md` file without writing output.
+
+`trame site_build` writes the catalog into `<out>/skills/`, and `trame demos` writes `trame-skills.zip` for GitHub Releases. See [src/md/infrastructure/skills.md](../src/md/infrastructure/skills.md) for the packaging design.

@@ -102,6 +102,9 @@ SHOWCASE_SHOTS := []Shot {
 	// (its Flight panel: the drone's curves and its landing's easing)
 	{name = "debug_curves", example = "debug_panel", args = {"--headless", "--still", "--debug=Flight"}, webp = true},
 	{name = "debug_curves_light", example = "debug_panel", args = {"--headless", "--still", "--debug=Flight", "--theme=Glacier", "--light"}, webp = true},
+	// (examples/designer: live @(...) GUI designer and branching undo history tree)
+	{name = "designer_live", example = "designer", args = {"--headless", "--demo-morphed"}, webp = true},
+	{name = "designer_history", example = "designer", args = {"--headless", "--demo-branches"}, webp = true},
 }
 
 SHOTS := []Shot {

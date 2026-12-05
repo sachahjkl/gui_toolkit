@@ -4,19 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Trame</title>
-<meta name="description" content="A fast, native, immediate-mode GUI toolkit in Formula.">
+<meta name="description" content="Immediate-mode GUI toolkit for native desktop applications in Formula.">
 <link rel="icon" href="img/logo.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="bar">
-  <a class="brand" href="#"><img src="img/logo.png" alt="" width="28" height="28">Trame</a>
+  <a class="brand" href="#"><img src="img/logo.svg" alt="" width="26" height="26">Trame</a>
   <button class="burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><span></span></button>
   <nav id="nav">
-    <a href="#features">Features</a>
-    <a href="#start">Start</a>
-    <a href="https://github.com/sachahjkl/gui_toolkit/releases">Releases</a>
-    <a href="docs/">Docs</a>
+    <a href="docs/">Guides</a>
+    <a href="ref/">Reference</a>
     <a href="changelog/">Changelog</a>
     <a href="https://github.com/sachahjkl/gui_toolkit">GitHub</a>
   </nav>
@@ -24,124 +22,157 @@
 
 <main>
   <section class="hero">
-    <img class="mark" src="img/logo.png" alt="Trame logo" width="112" height="112">
+    <img class="mark" src="img/logo.svg" alt="Trame logo" width="88" height="88">
     <h1>Trame</h1>
-    <p class="lead">A fast, native, immediate-mode GUI toolkit in <a href="https://formula.modus.systems/">Formula</a>.</p>
+    <p class="lead">Immediate-mode GUI toolkit for native desktop applications in <a href="https://formula.modus.systems/">Formula</a>.</p>
     <div class="actions">
-      <a class="btn accent" href="https://github.com/sachahjkl/gui_toolkit/blob/master/docs/getting-started.md">Get started</a>
-      <a class="btn" href="https://github.com/sachahjkl/gui_toolkit">Source on GitHub</a>
+      <a class="btn accent" href="docs/">Guides</a>
+      <a class="btn" href="ref/">API Reference</a>
+      <a class="btn" href="https://github.com/sachahjkl/gui_toolkit">GitHub</a>
     </div>
-    <p class="small">Windows 10+ &nbsp;·&nbsp; Linux (X11, Wayland) &nbsp;·&nbsp; MIT</p>
+    <p class="small">Direct3D 12 on Windows &nbsp;&middot;&nbsp; Vulkan on Linux (X11, Wayland) &nbsp;&middot;&nbsp; MIT License</p>
+  </section>
+
+  <section class="split-card" aria-label="Minimal Formula example and toolkit properties">
+    <div class="split-pane">
+      <div class="split-head"><span>examples/hello/main.fm</span></div>
+      <div class="split-body">
+        <pre><code><span class="f">#module</span> app
+
+host :: <span class="f">#import</span> <span class="s">"trame:host"</span>
+<span class="f">#import</span> <span class="s">"trame:ui"</span>
+
+build :: <span class="k">proc</span>(h: ^host.Host, size: host.Vec2) {
+    app := (^App)(h.user)
+    <span class="k">if</span> ui.<span class="f">column</span>() {
+        ui.<span class="f">label</span>(<span class="s">"Trame###title"</span>)
+        <span class="k">if</span> ui.<span class="f">button</span>(<span class="s">"inc"</span>, <span class="s">"Click"</span>, o = {intent = .Primary}).clicked {
+            app.clicks += <span class="t">1</span>
+        }
+    }
+}</code></pre>
+      </div>
+    </div>
+    <div class="split-pane split-pane-out">
+      <div class="split-head"><span>Properties</span></div>
+      <div class="split-body">
+        <dl class="split-facts">
+          <div>
+            <dt>Architecture</dt>
+            <dd>Plain procedures rebuild the tree each frame while widget state persists by key.</dd>
+          </div>
+          <div>
+            <dt>Rendering</dt>
+            <dd>Direct3D 12 and Vulkan sleep at 0% CPU at rest and redraw only damaged boxes.</dd>
+          </div>
+          <div>
+            <dt>Live Designer</dt>
+            <dd>Compile-time <code>@(...)</code> notes drive an inspector, canvas handles, and AST patching.</dd>
+          </div>
+          <div>
+            <dt>Typography</dt>
+            <dd>Shaping, bidirectional layout, color emoji, and GPU Slug outline rendering run natively.</dd>
+          </div>
+        </dl>
+      </div>
+    </div>
   </section>
 
   <figure class="shot wide">
-    <a class="frame" href="img/showcase_graph.webp"><img src="img/showcase_graph.webp" alt="examples/showcase: a node graph of a workflow, its nodes in the states of a run, and the inspector of the selected node" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="800"></a>
-    <figcaption>examples/showcase: under a millisecond of CPU a frame, 0 % at rest.</figcaption>
+    <a class="frame" href="img/designer_live.webp"><img src="img/designer_live.webp" alt="Trame live designer showing direct canvas handles, a typed property inspector, and an AST diff preview" sizes="(max-width: 1100px) 100vw, 1100px" width="1360" height="820"></a>
+    <figcaption><strong>Live <code>@(...)</code> designer</strong> &mdash; direct canvas manipulation, property inspector, and identity-anchored source patching in <code>examples/designer</code>.</figcaption>
   </figure>
 
-  <h2 class="gallery-title">What it looks like</h2>
-  <p class="gallery-lead">Scenes of <code>examples/showcase</code>. <span class="hint">Arrow keys or a swipe go through them.</span></p>
+  <div class="section-head">
+    <h2 class="gallery-title">Screenshots</h2>
+    <p class="gallery-lead">Captured headless from <code>examples/designer</code>, <code>examples/showcase</code>, and <code>examples/fidget</code>. <span class="hint">Use arrow keys or swipe to browse.</span></p>
+  </div>
   <section class="gallery">
-    <figure class="shot"><a class="frame" href="img/showcase_intents.webp"><img src="img/showcase_intents.webp" alt="Buttons of every intent in raised, ghost and toggled faces; each hue of the theme in eleven shades and its soft pair; dots, a spinner, keys, hint actions, a well" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
-      <figcaption><strong>Intents and hues</strong> <span class="api"><code>ui.button</code> <code>ui.shade</code> <code>ui.soft_pair</code> <a href="docs/widgets/">Buttons and small widgets</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_intents_light.webp"><img src="img/showcase_intents_light.webp" alt="The same buttons and hues in Midnight's light version" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
-      <figcaption><strong>The same, by day</strong> <span class="api"><code>ui.theme_show</code> <code>ui.Theme_Choice</code> <a href="docs/themes/">Themes and finishes</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_controls.webp"><img src="img/showcase_controls.webp" alt="Numbers with their tracks, a range of two thumbs, a slider, a segmented choice, switches, check boxes, radios, a spinner and a well of facts" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
-      <figcaption><strong>Numbers and ranges</strong> <span class="api"><code>ui.number</code> <code>ui.range_slider</code> <code>ui.well</code> <a href="docs/widgets/">Buttons, numbers and small widgets</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_controls_light.webp"><img src="img/showcase_controls_light.webp" alt="The numbers and ranges in Champagne's light version, machined" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
-      <figcaption><strong>Machined, light</strong> <span class="api"><code>Finish.Machined</code> <code>ui.machined_bevel</code> <a href="docs/themes/">Themes and finishes</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_controls_edged.webp"><img src="img/showcase_controls_edged.webp" alt="The numbers and ranges in Kernel, edged: crisp reliefs and square corners" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
-      <figcaption><strong>Edged</strong> <span class="api"><code>Finish.Edged</code> <code>ui.edged</code> <a href="docs/themes/">Themes and finishes</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_controls_gradient.webp"><img src="img/showcase_controls_gradient.webp" alt="The numbers and ranges in Bootstrap, the gradient finish" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
-      <figcaption><strong>Gradient</strong> <span class="api"><code>Finish.Gradient</code> <a href="docs/themes/">Themes and finishes</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_palette.webp"><img src="img/showcase_palette.webp" alt="The command palette open over the page: commands under their groups, with icons and keys" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
-      <figcaption><strong>Command palette</strong> <span class="api"><code>ui.palette_commands</code> <code>ui.Palette_Source</code> <code>prefs_page.palette_settings_add</code> <a href="docs/palette/">Command palette</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_menus.webp"><img src="img/showcase_menus.webp" alt="A context menu open on a file: icons, words, keys, two submenus, a check and a disabled row" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="720" loading="lazy"></a>
-      <figcaption><strong>Menus</strong> <span class="api"><code>ui.ctx_menu</code> <code>ui.menu_item</code> <code>ui.menu_submenu</code> <a href="docs/menus/">Menus</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_menu_search.webp"><img src="img/showcase_menu_search.webp" alt="The same menu with co typed: a search band at its top and the rows that match, one from a submenu" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="720" loading="lazy"></a>
-      <figcaption><strong>A menu that searches</strong> <span class="api"><code>ui.ctx_menu_open</code> <a href="docs/menus/">Menus</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_dialog.webp"><img src="img/showcase_dialog.webp" alt="An export dialog: its header with an icon and the close button in its corner, a form, a well of facts, Cancel and Export" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
-      <figcaption><strong>Dialogs</strong> <span class="api"><code>ui.view_register</code> <code>ui.view_open</code> <code>ui.dialog_buttons</code> <a href="docs/views/">Views</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_confirm.webp"><img src="img/showcase_confirm.webp" alt="A confirmation: delete four pictures for good, the four names, Cancel and Delete" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
-      <figcaption><strong>A confirmation</strong> <span class="api"><code>ui.confirm_open</code> <code>ui.confirm_answer</code> <a href="docs/views/">Views</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_prompt.webp"><img src="img/showcase_prompt.webp" alt="A prompt for a PIN: a secret field with its eye, Cancel and Unlock" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
-      <figcaption><strong>A prompt</strong> <span class="api"><code>ui.prompt_open</code> <code>ui.prompt_answer</code> <a href="docs/views/">Views</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_file_browser.webp"><img src="img/showcase_file_browser.webp" alt="The file browser over the page: the places at the left, a project's folders and files in a sortable list, the README's text in the preview, Cancel and Open" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="720" loading="lazy"></a>
-      <figcaption><strong>The file browser</strong> <span class="api"><code>ui.file_dialog</code> <code>ui.File_Source</code> <code>ui.local_files</code> <a href="docs/file-browser/">The file browser</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_path_bar.webp"><img src="img/showcase_path_bar.webp" alt="The file browser's path bar typed in: the folder's children that match the letters typed, lit, then the places" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="720" loading="lazy"></a>
-      <figcaption><strong>The path bar</strong> <span class="api"><code>ui.path_bar</code> <code>ui.path_bar_children</code> <code>ui.path_bar_suggestions</code> <a href="docs/path-bar/">The path bar</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_settings.webp"><img src="img/showcase_settings.webp" alt="The settings page: a sidebar of pages, the themes as cards with two of the user's own, the light or dark choice, the finish, the glow, the text size" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="1180" loading="lazy"></a>
-      <figcaption><strong>Settings</strong> <span class="api"><code>prefs_page.build</code> <code>prefs_page.standard_register</code> <code>prefs_page.Themes_File</code> <a href="docs/prefs_page/">prefs_page</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_settings_advanced.webp"><img src="img/showcase_settings_advanced.webp" alt="The Scrolling page: its preferences, the middle button's group, and the Advanced part unfolded" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="800" loading="lazy"></a>
-      <figcaption><strong>Groups and Advanced</strong> <span class="api"><code>prefs_page.STANDARD_ALL</code> <code>prefs_page.export_to</code> <a href="docs/settings/">The standard settings</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_settings_search.webp"><img src="img/showcase_settings_search.webp" alt="The settings searched for scroll: the preferences that match, from every page" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="800" loading="lazy"></a>
-      <figcaption><strong>Search the settings</strong> <span class="api"><code>config.Search</code> <a href="docs/prefs_page/">prefs_page</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_graph_light.webp"><img src="img/showcase_graph_light.webp" alt="The node graph and its inspector in Glacier's light version, edged" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="800" loading="lazy"></a>
-      <figcaption><strong>A node graph</strong> <span class="api"><code>ui.node_graph</code> <code>ui.node_inspector</code> <code>ui.flow_nodes_make</code> <a href="docs/flowgraph/">flowgraph</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_toasts.webp"><img src="img/showcase_toasts.webp" alt="Four toasts over the node graph: a workflow saved, a link copied, a slow host, an upload that failed with its reason" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="800" loading="lazy"></a>
-      <figcaption><strong>Toasts</strong> <span class="api"><code>ui.announce</code> <code>ui.toast_titled</code> <a href="docs/notifications/">Notifications</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/showcase_themes.webp"><img src="img/showcase_themes.webp" alt="Every theme as a card in its own colours, with the finish and the version to choose" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="590" loading="lazy"></a>
-      <figcaption><strong>Every theme</strong> <span class="api"><code>ui.THEMES</code> <code>ui.themes_read</code> <code>prefs_page.theme_cards</code> <a href="docs/themes/">Themes and finishes</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/data.png"><img src="img/data.png" alt="fidget's data page: a table of 20,000 rows in groups with their totals, and a tree" sizes="(max-width: 1100px) 100vw, 1100px" loading="lazy"></a>
-      <figcaption><strong>Data</strong> <span class="api"><code>ui.Table_Layout</code> <code>ui.vlist</code> <a href="docs/data-views/">Data views</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/effects.png"><img src="img/effects.png" alt="Blurs, backdrops, shadows and masks drawn by the renderer" sizes="(max-width: 1100px) 100vw, 1100px" loading="lazy"></a>
-      <figcaption><strong>Effects</strong> <span class="api"><code>draw.backdrop</code> <code>draw.box_shadow</code> <code>draw.filter_blur</code> <a href="docs/draw/">Drawing</a></span></figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/playground.png"><img src="img/playground.png" alt="fidget's playground: balls in a box, a spinner, an accent picked live" sizes="(max-width: 1100px) 100vw, 1100px" loading="lazy"></a>
-      <figcaption><strong>Playground</strong> <span class="api"><code>ui.color_picker</code> <a href="docs/getting-started/">Getting started</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/designer_history.webp"><img src="img/designer_history.webp" alt="Branching undo history tree with pan, zoom, minimap, and active path highlighting" sizes="(max-width: 1100px) 100vw, 1100px" width="1360" height="820" loading="lazy"></a>
+      <figcaption><strong>Branching undo tree</strong> <span class="api"><a href="docs/undo/">Guide</a> <a href="ref/undo/">trame:undo</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_graph.webp"><img src="img/showcase_graph.webp" alt="Workflow node graph with typed ports, status colors, and node property inspector" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="800" loading="lazy"></a>
+      <figcaption><strong>Node graph and inspector</strong> <span class="api"><a href="docs/flowgraph/">Guide</a> <a href="ref/flowgraph/">trame:flowgraph</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_themes.webp"><img src="img/showcase_themes.webp" alt="Built-in Trame themes displayed as cards with light, dark, and finish selectors" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="590" loading="lazy"></a>
+      <figcaption><strong>Themes and finishes</strong> <span class="api"><a href="docs/themes/">Guide</a> <a href="ref/ui/">trame:ui</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_controls.webp"><img src="img/showcase_controls.webp" alt="Numeric inputs, range slider, segmented control, switches, checkboxes, and radio buttons" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
+      <figcaption><strong>Numeric controls and sliders</strong> <span class="api"><a href="docs/widgets/">Guide</a> <a href="ref/ui/">trame:ui</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_controls_light.webp"><img src="img/showcase_controls_light.webp" alt="Controls rendered in Champagne light theme with machined surface bevels" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
+      <figcaption><strong>Light mode with machined finish</strong> <span class="api"><a href="docs/themes/">Guide</a> <a href="ref/ui/">trame:ui</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_intents.webp"><img src="img/showcase_intents.webp" alt="Raised, ghost, and toggled buttons across semantic intents and theme hue ramps" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
+      <figcaption><strong>Semantic intents and color ramps</strong> <span class="api"><a href="docs/widgets/">Guide</a> <a href="ref/ui/">trame:ui</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_palette.webp"><img src="img/showcase_palette.webp" alt="Command palette overlay listing grouped commands with icons and keyboard shortcuts" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
+      <figcaption><strong>Command palette</strong> <span class="api"><a href="docs/palette/">Guide</a> <a href="ref/ui/">trame:ui</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_menus.webp"><img src="img/showcase_menus.webp" alt="Context menu with icons, keyboard shortcuts, submenus, checkboxes, and search filtering" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="720" loading="lazy"></a>
+      <figcaption><strong>Context menus and submenus</strong> <span class="api"><a href="docs/menus/">Guide</a> <a href="ref/ui/">trame:ui</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_dialog.webp"><img src="img/showcase_dialog.webp" alt="Export dialog modal with form layout, summary well, and action buttons" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="680" loading="lazy"></a>
+      <figcaption><strong>Dialogs and dockable views</strong> <span class="api"><a href="docs/views/">Guide</a> <a href="ref/ui/">trame:ui</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_file_browser.webp"><img src="img/showcase_file_browser.webp" alt="Integrated file browser with places sidebar, sortable file table, and text preview" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="720" loading="lazy"></a>
+      <figcaption><strong>File browser and path bar</strong> <span class="api"><a href="docs/file-browser/">Guide</a> <a href="ref/ui/">trame:ui</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_settings.webp"><img src="img/showcase_settings.webp" alt="Standard settings interface with category sidebar, theme picker, finish, and font controls" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="1180" loading="lazy"></a>
+      <figcaption><strong>Standard settings page</strong> <span class="api"><a href="docs/prefs_page/">Guide</a> <a href="ref/prefs_page/">trame:prefs_page</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/showcase_toasts.webp"><img src="img/showcase_toasts.webp" alt="Stacked toast notifications displaying status icons and action details" sizes="(max-width: 1100px) 100vw, 1100px" width="1280" height="800" loading="lazy"></a>
+      <figcaption><strong>Toast notifications</strong> <span class="api"><a href="docs/notifications/">Guide</a> <a href="ref/ui/">trame:ui</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/data.png"><img src="img/data.png" alt="Virtualized data table with 20,000 grouped rows and hierarchical tree view" sizes="(max-width: 1100px) 100vw, 1100px" loading="lazy"></a>
+      <figcaption><strong>Virtualized tables and trees</strong> <span class="api"><a href="docs/data-views/">Guide</a> <a href="ref/ui/">trame:ui</a></span></figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/effects.png"><img src="img/effects.png" alt="GPU backdrop blur, drop shadows, and rounded clip masks rendered natively" sizes="(max-width: 1100px) 100vw, 1100px" loading="lazy"></a>
+      <figcaption><strong>GPU effects and masks</strong> <span class="api"><a href="docs/draw/">Guide</a> <a href="ref/draw/">trame:draw</a></span></figcaption></figure>
+  </section>
+
+  <section id="features" class="grid" aria-label="Core capabilities">
+    <article class="card">
+      <h3>Immediate-mode UI</h3>
+      <p>Build layouts with plain Formula procedures while Trame retains focus, scroll, and animation state by key. <a href="docs/widgets/">Guide</a> &middot; <a href="ref/ui/">trame:ui</a></p>
+    </article>
+    <article class="card">
+      <h3>Live <code>@(...)</code> designer</h3>
+      <p>Annotate structs at compile time to edit layouts on canvas with branching undo and source patching. <a href="docs/designer/">Guide</a> &middot; <a href="ref/designer/">trame:designer</a></p>
+    </article>
+    <article class="card">
+      <h3>Native GPU rendering</h3>
+      <p>Direct3D 12 on Windows and Vulkan on Linux draw shadows, blurs, masks, and GPU Slug text. <a href="docs/rendering/">Guide</a> &middot; <a href="ref/render/">trame:render</a></p>
+    </article>
+    <article class="card">
+      <h3>Desktop integration</h3>
+      <p>Win32, X11, and Wayland backends provide DPI scaling, IME, rich clipboard, tray icons, and accessibility. <a href="docs/platform/">Guide</a> &middot; <a href="ref/platform/">trame:platform</a></p>
+    </article>
+    <article class="card">
+      <h3>Application infrastructure</h3>
+      <p>Ship settings pages, signed updates, crash reports, virtual tables, node graphs, and terminals from one library. <a href="docs/desktop/">Guide</a> &middot; <a href="ref/">Reference</a></p>
+    </article>
+    <article class="card">
+      <h3>Headless verification</h3>
+      <p>Run deterministic offscreen pixel tests and automate windows over the Chrome DevTools Protocol. <a href="docs/testing/">Guide</a> &middot; <a href="ref/testkit/">trame:testkit</a></p>
+    </article>
   </section>
 
   <!-- whats-new -->
-
-  <section id="features" class="grid">
-    <article class="card">
-      <h3>Immediate mode, retained state</h3>
-      <p>Plain procedures each frame; state kept by key.</p>
-    </article>
-    <article class="card">
-      <h3>Its own renderer</h3>
-      <p>Direct3D 12 on Windows, Vulkan on Linux. Shadows, blurs, masks, Slug text.</p>
-    </article>
-    <article class="card">
-      <h3>Text done properly</h3>
-      <p>Shaping, bidi, line breaking, colour emoji, fallback fonts.</p>
-    </article>
-    <article class="card">
-      <h3>Widgets</h3>
-      <p>Editors, menus, pickers, virtual tables and trees, dialogs, charts.</p>
-    </article>
-    <article class="card">
-      <h3>The platform</h3>
-      <p>Title bars, DPI, IME, clipboard, tray, accessibility; X11 and Wayland.</p>
-    </article>
-    <article class="card">
-      <h3>Tested</h3>
-      <p>Windowless pixel tests; programs driven over the Chrome DevTools Protocol.</p>
-    </article>
-  </section>
 
   <section id="start" class="download">
     <h2>Start</h2>
     <div class="cols">
       <div class="well">
-        <h3>As a submodule</h3>
-        <p>Add it as a submodule; <code>examples/hello</code> is a window in a few lines.</p>
-        <code>formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor src -o build/app.o</code>
+        <h3>Add as a submodule</h3>
+        <p>Import any module through the <code>trame:</code> collection.</p>
+        <pre><code>git submodule add https://github.com/sachahjkl/gui_toolkit ext/gui_toolkit
+formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor app -o build/app.o</code></pre>
       </div>
       <div class="well">
-        <h3>Built with it</h3>
-        <p><a href="https://tower.froment.software/">Tower</a>, <a href="https://sachahjkl.github.io/wren/">Wren</a> and the Froment Software apps.</p>
+        <h3>Documentation and resources</h3>
+        <ul class="start-links">
+          <li><a href="docs/getting-started/">Getting started guide</a> &mdash; project setup, build options, and threading rules.</li>
+          <li><a href="ref/">API Reference</a> &mdash; auto-generated docs and symbol search for every module.</li>
+          <li><a href="skills/trame/SKILL.md">Agent skill (<code>SKILL.md</code>)</a> &mdash; rules and reference map for AI coding agents.</li>
+          <li><a href="changelog/">Changelog</a> &mdash; release history and <a href="roadmap/">roadmap</a>.</li>
+        </ul>
       </div>
     </div>
-    <p><a class="btn accent" href="https://github.com/sachahjkl/gui_toolkit/blob/master/docs/getting-started.md">Getting started</a></p>
   </section>
 </main>
 
 <footer>
-  <p>Trame, MIT licence. The design of its UI layers follows the <a href="https://github.com/EpicGamesExt/raddebugger">RAD Debugger</a>'s;
-    this project is the toolkit and the apps built on it, not a port of the debugger.<br><a href="classic/">Classic version</a></p>
+  <p>Trame &mdash; by <a href="https://froment.software">Froment Software</a> &middot; Built in <a href="https://formula.modus.systems/">Formula</a> &middot; MIT License &middot; <a href="classic/">Classic version</a></p>
 </footer>
 <script>
-  // the bar's menu on narrow screens: the button opens it, a link or a click elsewhere closes it
   const bar = document.querySelector('.bar'), burger = bar.querySelector('.burger');
   const shut = () => { bar.classList.remove('open'); burger.setAttribute('aria-expanded', 'false'); };
   burger.addEventListener('click', e => { e.stopPropagation(); burger.setAttribute('aria-expanded', String(bar.classList.toggle('open'))); });

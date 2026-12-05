@@ -1,136 +1,140 @@
-# The menu of the site's Docs section (tk site_docs, src/site: docs/site.md says the format).
-#   Section             a section of the menu (at the start of the line)
-#     page.md  Label    a page of it, in this order; without a label, its first heading
-# A document no line names is still a page: it goes to a last section, "More".
+# Navigation menu for Trame Guides (trame site_docs, docs/site.md).
+#   Section             menu section heading
+#     page.md  Label    page entry in display order
 
 Start
+  index.md            Overview
   getting-started.md  Getting started
-  builds.md           What a build holds
+  builds.md           Build options and binary size
   skills.md           Agent skills
 
-Drawing and text
-  draw.md             Drawing
-  turn.md             turn: angles in turns
-  canvas.md           The 2D canvas
-  text.md             Text
-  font-backend.md     Text backends
-  slug-small-text.md  Slug's small text
-  shaders.md          Application shaders
-  rendering.md        Rendering backends
-  paint.md            paint: vector pictures
-  ink.md              ink: pen strokes as ink
-  diagrams.md         Diagrams: svg and mermaid
-  pictures.md         pictures: a cache of decoded pictures
-
-Widgets and layout
-  widgets.md          Buttons and numbers
+Interface and Layout
+  widgets.md          Buttons, fields, and controls
   themes.md           Themes and finishes
-  feel.md             Feel: delays, repeats, steps
-  zoom-zones.md       Zoom zones
-  docking.md          Docking
-  panes.md            Splitter and panes
-  menus.md            Menus
-  views.md            Views: dialogs, panels, windows
+  feel.md             Feel, delays, and motion
+  views.md            Views, dialogs, and windows
   about.md            About modal
-  commands.md         Commands, keys
+  docking.md          Docking
+  panes.md            Splitters and panes
+  tab-drag-out.md     Tab drag-out
+  menus.md            Menus
+  commands.md         Commands and shortcuts
   palette.md          Command palette
+  data-views.md       Tables, graphs, and meters
+  tree.md             Tree view and file tree
+  file-browser.md     File browser
+  path-bar.md         Path bar
+  font-picker.md      Font picker
+  find.md             Find in view
+  strip.md            Scrollable strips
+  cell-row.md         Virtualized cell rows
+  scroll-bar.md       Scroll bars
+  scroll-marks.md     Scroll bar marks
   autoscroll.md       Middle-click autoscroll
-  wheel.md            The wheel and the touchpad
-  scroll-bar.md       The scroll bar
-  strip.md            Strips: rows of choices that scroll
-  cell-row.md         A row of cells: only those in view built
-  scroll-marks.md     Marks on a scroll bar
-  find.md             Find in a view
-  data-views.md       Tables, graphs and meters
-  term.md             term: a terminal's grid
-  preview.md          Preview: zoom and pan
-  mark-editor.md      Mark editor: draw on a picture
-  licence-card.md     The licence card
-  node_graph.md       Node graph
-  flowgraph.md        flowgraph: graphs a person edits and runs
-  undo.md             undo: linear stacks and branching trees
-  designer.md         designer: live @(...) GUI designer
-  markdown.md         markdown: Markdown in a window
+  wheel.md            Wheel and touchpad input
+  zoom-zones.md       Zoom zones
+  preview.md          Zoom and pan preview
+  mark-editor.md      Image annotation editor
+  markdown.md         Markdown view
+  syntax.md           Syntax highlighting
+  diff.md             Unified diff view
+  term.md             Terminal grid
   dragdrop.md         Drag and drop
   accessibility.md    Accessibility
-  i18n.md             i18n: the text shown
+  i18n.md             Internationalization
+  licence-card.md     Licence card
 
-Platform and system
+Live Designer and History
+  designer.md         Live @(...) GUI designer
+  undo.md             Linear stacks and branching trees
+  node_graph.md       Node graph widget
+  flowgraph.md        Flowgraph model and runner
+
+Rendering, Text and Media
+  rendering.md        Rendering backends
+  draw.md             2D drawing primitives
+  canvas.md           2D vector canvas
+  paint.md            Software vector painter
+  ink.md              Pen strokes and ink
+  shaders.md          Application shaders
+  text.md             Text layout and shaping
+  font-backend.md     Font backends
+  slug-small-text.md  Slug text at small sizes
+  lucide.md           Lucide icon font
+  diagrams.md         SVG and Mermaid diagrams
+  pictures.md         Decoded image cache
+  image.md            Image transforms
+  png.md              PNG codec
+  gif.md              Animated GIF codec
+  exif.md             EXIF metadata
+  pdf.md              PDF rendering and export
+  qr.md               QR codes
+  ocr.md              Optical character recognition
+  capture.md          Screen and window capture
+  film.md             Interface video recording
+  h264.md             H.264 encoding
+  mux.md              MP4 and WebM muxing
+  turn.md             Angles in turns
+
+Desktop and Application
   platform.md         Platform backends
+  desktop.md          Desktop integration
+  prefs_page.md       Settings page builder
+  settings.md         Standard settings
+  config.md           Configuration and preferences
+  store.md            Key-value store
   clipboard.md        Rich clipboard
-  file-browser.md     The file browser
-  path-bar.md         The path bar
-  tree.md             The tree view and the file tree
-  font-picker.md      The font picker
-  dialogs.md          The system's file dialogs
-  printing.md         Printing a picture
-  tray.md             Notification area icon
-  overlays.md         Overlay windows
+  dialogs.md          System file dialogs
   notifications.md    System notifications
+  notices.md          Missed notices
+  tray.md             System tray icon
+  overlays.md         Overlay windows
+  shortcuts.md        Global shortcuts
+  printing.md         Printing
+  instance.md         Single instance
+  setup.md            Self-installer
+  update.md           Signed updates
+  licence.md          Paid licences
+  signing.md          Ed25519 key signing
+  secrets.md          OS credential store
+  crash.md            Crash reports
+  crash_bar.md        Crash recovery bar
+  log.md              Structured logging
+  cli.md              Command-line parsing
   dbus.md             D-Bus client
-  fsx.md              fsx: file helpers
-  archive.md          archive: zip and tar
-  syntax.md           syntax: the colours of code
-  diff.md             diff: a unified diff, read and shown
-  remote.md           remote: a value read from a server
-  ascii.md            ascii: the case of names
-  utf8.md             utf8: portable SIMD UTF-8 validation
-  base.md             base: what every package stands on
-  timefmt.md          timefmt: times as people read them
-  instance.md         instance: one running copy
-  winrt.md            winrt: Windows Runtime APIs
-  shell-thumbnail.md  shell_thumbnail: thumbnails in Explorer
-  setup.md            setup: a program installs itself
-  update.md           update: signed updates
-  licence.md          licence: a paid licence
-  signing.md          signing: keys as text
-  http.md             http: requests
-  secrets.md          secrets: secrets sealed for the user
-  desktop.md          desktop: the program on the desktop
-  process.md          process: the program's process
-  rpc.md              rpc: a JSON-RPC peer over a child's pipes
-  pty.md              pty: a child on a pseudo-terminal
-  terminal.md         terminal: a local terminal
-  crash.md            crash: crash reports
-  crash_bar.md        crash_bar: the last crash, said at the start
-  log.md              log: a program's log
-  config.md           config: preferences
-  store.md            store: small files of keys and values
-  json.md             json: JSON read and written
-  notices.md          notices: what the user missed
-  capture.md          capture: screens and windows as pictures
-  film.md             film: videos of an interface
-  cli.md              cli: the command line
-  prefs_page.md       prefs_page: the settings page
-  settings.md         The common settings of every program
+  winrt.md            Windows Runtime APIs
+  shell-thumbnail.md  Explorer thumbnails
 
-Frames and threads
-  pacing.md           The cadence model
-  frame_gate.md       The frame gate
-  post.md             Calls from other threads
-  tasks.md            Work off the interface's thread
-  locks.md            Locks
-  flate.md            flate: DEFLATE streams
-  png.md              png: the PNG codec
-  gif.md              gif: animated GIF encoder and decoder
-  image.md            image: transformations of pictures
-  exif.md             exif: a camera's metadata
-  pdf.md              pdf: open, render and write PDF files
-  filesearch.md       filesearch: find files by name
-  h264.md             h264: H.264 with the system's encoders
-  mux.md              mux: MP4 and WebM files
-  qr.md               qr: QR Codes, written and read
-  ocr.md              ocr: the text in a picture
-  shortcuts.md        shortcuts: global shortcuts
-  lucide.md           lucide: the Lucide icons
+Concurrency, System and Formats
+  pacing.md           Frame cadence model
+  frame_gate.md       Frame gate
+  post.md             Posting from worker threads
+  tasks.md            Background tasks
+  locks.md            Locking primitives
+  base.md             Base utilities
+  process.md          Process execution
+  pty.md              Pseudo-terminals
+  terminal.md         Local terminal
+  vt.md               VT terminal emulation
+  rpc.md              JSON-RPC over pipes
+  http.md             HTTP client
+  remote.md           Remote values
+  fsx.md              Filesystem helpers
+  filesearch.md       File search
+  archive.md          ZIP and TAR archives
+  flate.md            DEFLATE streams
+  json.md             JSON codec
+  utf8.md             SIMD UTF-8 validation
+  ascii.md            ASCII case folding
+  timefmt.md          Human-readable times
 
-Tools and tests
-  testing.md          Testing
-  testkit.md          testkit
-  devtools.md         devtools
-  debug.md            debug: a program's debug panels
-  cdp.md              cdp: DevTools protocol client
-  site.md             site: a project's website
-  toolbox.md          toolbox: what tools share
-  release.md          release: a program's release
-  changelog.md        changelog: fragments of a CHANGELOG
+Tooling and Testing
+  testing.md          Testing interfaces
+  testkit.md          Testkit helpers
+  devtools.md         DevTools endpoint
+  cdp.md              DevTools protocol client
+  debug.md            Debug window and panels
+  toolbox.md          Shared project CLI tools
+  site.md             Project websites
+  release.md          Release automation
+  changelog.md        Changelog fragments
