@@ -5,6 +5,11 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.382.1] - 2026-12-05 20:59
+
+### Added
+- **Multi-screen projects, drag-and-drop layers, and full product shell in Trame Live Designer.** Replaced the single-screen template switcher with multi-screen projects (Blank screens, starter layouts, inline rename, duplicate, delete, `.trame.json` save and open off the UI thread, and `Navigate Screen` actions with multi-screen Formula code generation). Added drag-and-drop reordering and container reparenting in the Layers tree and drag-from-palette drops onto the Canvas and Layers tree. Wired Trame's self-rendered integrated title bar, full Settings view (`trame:prefs_page`), crash recovery bar (`trame:crash` + `trame:crash_bar`), built-in updater (`trame:update`), live log tail diagnostics (`trame:log`), About modal (`ui.about_modal`), Windows executable icon, and a fix for the Windows `--release` `Actions -> Run` crash. Fixed `trame:toolbox` downstream `check_scopes` toolkit path resolution and updated `ROOT_MARK_DEFAULT` to `flake.nix`.
+
 ## [0.382.0] - 2026-12-05 19:47
 
 ### Added
@@ -5673,6 +5678,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.382.1]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.382.1
 [0.382.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.382.0
 [0.381.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.381.0
 [0.380.3]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.3
