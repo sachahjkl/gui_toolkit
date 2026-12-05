@@ -10142,7 +10142,12 @@ emit_fmt_value_arg :: proc(r: ^Rewriter, b: ^strings.Builder, pkg_alias: string,
 		fmt.sbprintf(b, ", %s.value((%s).data)", pkg_alias, val_txt)
 		inc_rule(r.stats, "fmt_value_any")
 	} else if (va_ti.type_name == "typeid" || va_ti.raw_type == "typeid") && !va_ti.is_ptr {
-		fmt.sbprintf(b, ", %s.value(transmute(u64)(%s))", pkg_alias, val_txt)
+		fmt.sbprintf(
+			b,
+			", %s.value((proc \"contextless\" (_id: typeid) -> string {{ switch _id {{ case typeid_of(bool): return \"bool\"; case typeid_of(string): return \"string\"; case typeid_of(cstring): return \"cstring\"; case typeid_of(rune): return \"rune\"; case typeid_of(rawptr): return \"rawptr\"; case typeid_of(int): return \"int\"; case typeid_of(uint): return \"uint\"; case typeid_of(uintptr): return \"uintptr\"; case typeid_of(i8): return \"i8\"; case typeid_of(i16): return \"i16\"; case typeid_of(i32): return \"i32\"; case typeid_of(i64): return \"i64\"; case typeid_of(u8): return \"u8\"; case typeid_of(u16): return \"u16\"; case typeid_of(u32): return \"u32\"; case typeid_of(u64): return \"u64\"; case typeid_of(f32): return \"f32\"; case typeid_of(f64): return \"f64\"; }}; return \"typeid\" }})(%s))",
+			pkg_alias,
+			val_txt,
+		)
 		inc_rule(r.stats, "fmt_value_typeid")
 	} else if va_ti.kind == .Fixed_Array && !va_ti.is_ptr && va_ti.fixed_len >= 1 && va_ti.fixed_len <= 4 {
 		base_txt := postfix_base_text(r, expr)

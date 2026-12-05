@@ -51,7 +51,7 @@ a_log_rotates_past_its_size :: proc(t: ^testing.T) {
 		for i in 0 ..< 60 { log.infof("line %03d", i) }
 	}
 	tk_log.flush(logger)
-	path := tk_log.path(logger)
+	path := strings.clone(tk_log.path(logger), context.temp_allocator)
 	tk_log.close(logger)
 
 	older := [3]string{fmt.tprintf("%s.1", path), fmt.tprintf("%s.2", path), fmt.tprintf("%s.3", path)}
@@ -97,7 +97,7 @@ lines_keep_their_order_from_several_threads :: proc(t: ^testing.T) {
 	tk_log.flush(w.logger)
 	tail: [tk_log.TAIL_BYTES]u8
 	tail_len := tk_log.tail(w.logger.data, tail[:])
-	path := tk_log.path(w.logger)
+	path := strings.clone(tk_log.path(w.logger), context.temp_allocator)
 	tk_log.close(w.logger)
 
 	lines := file_lines(path)
@@ -151,7 +151,7 @@ a_level_below_the_lowest_is_not_written :: proc(t: ^testing.T) {
 		log.error("this\nand its second line")
 	}
 	tk_log.flush(logger)
-	path := tk_log.path(logger)
+	path := strings.clone(tk_log.path(logger), context.temp_allocator)
 	tk_log.close(logger)
 	lines := file_lines(path)
 	if !testing.expect_value(t, len(lines), 2) { return }

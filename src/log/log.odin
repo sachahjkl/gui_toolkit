@@ -192,7 +192,8 @@ tail :: proc "contextless" (user: rawptr, buf: []u8) -> int {
 @(private)
 logger_proc :: proc(data: rawptr, level: runtime.Logger_Level, text: string, options: runtime.Logger_Options, location := #caller_location) {
 	l := (^Log)(data)
-	line := format_line(level, text, options, location, time.now())
+	if level < l.o.level { return }
+	line := format_line(level, text, options | l.o.options, location, time.now())
 	sync.lock(&l.lock)
 	append(&l.pending, ..transmute([]u8)line)
 	l.queued += 1

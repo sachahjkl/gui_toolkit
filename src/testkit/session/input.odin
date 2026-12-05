@@ -55,6 +55,9 @@ release :: proc(s: ^Session, at: [2]f32, button := platform.Mouse_Button.Left) {
 // context_take and the hover read) comes from the last frame, and a press with no move before it met an old one (the
 // pointer left the window since, or the boxes under it moved).
 click_at :: proc(s: ^Session, at: [2]f32, button := platform.Mouse_Button.Left, count := 1) {
+	// A click on a child view window (e.g. its Close button) can close and free `s` during `frame(s)`,
+	// so keep the root session for trailing frames.
+	root := s.parent != nil ? s.parent : s
 	move(s, at)
 	for _ in 0 ..< count {
 		s.buttons += {button}
@@ -64,7 +67,7 @@ click_at :: proc(s: ^Session, at: [2]f32, button := platform.Mouse_Button.Left, 
 		event(s, {kind = .Mouse_Release, button = button, pos = at})
 		frame(s)
 	}
-	frames(s, INPUT_FRAMES)
+	frames(root, INPUT_FRAMES)
 }
 
 // A click on the box with this name (the deepest clickable box around it, its middle). No such box ends the test.

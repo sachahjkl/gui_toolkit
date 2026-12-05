@@ -5269,7 +5269,7 @@ log_fmt :: proc(format: string, args: ..any) -> string {
 	testing.expectf(t, strings.contains(out, `fmt.value((reflect.Any{v.data, ti.id}).data)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `s := (^_Raw_Slice)(v.data)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_Raw_Slice :: struct`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `fmt.value(transmute(u64)(ti.id))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `case typeid_of(string): return "string"`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `reflect.type_info_of(typeid_of(T)), reflect.type_info_of(typeid_of(f32)), reflect.type_info_of(typeid_of([]Point)), reflect.type_info_of(id)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `log_fmt :: proc(format: string, args: ..fmt.Value) -> string`), "vararg ..any must stay fmt.Value:\n%s", out)
 }
