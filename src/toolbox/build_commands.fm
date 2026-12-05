@@ -119,24 +119,34 @@ program_build :: proc(o: Build_Options, release: bool = false, debug: bool = fal
 	out := o.program
 	if o.fresh { out, _ = fresh_paths(o.project) }
 	extra_flags := collections.array_alloc_make(context.temp_allocator, string, 2)
+	win_res := ""
 	#if target.OS == .Linux {
 		if mode == .Release && o.link.strip { collections.array_alloc_append(&extra_flags, "-s") }
 	} else #if target.OS == .Windows {
 		if o.link.static_vcruntime { collections.array_alloc_append(&extra_flags, WINDOWS_STATIC_VCRUNTIME) }
 		if o.link.force_multiple { collections.array_alloc_append(&extra_flags, WINDOWS_FORCE_MULTIPLE) }
+		res_ok: bool
+		win_res, res_ok = compile_windows_resource(o.project)
+		if !res_ok { return false }
+	}
+	defs := collections.array_alloc_make(context.temp_allocator, string, 12)
+	collections.array_alloc_append_slice(&defs, project_defines(o.project, target.OS, linked = true, lucide = lucide_subset_path()))
+	if mode == .Debug {
+		collections.array_alloc_append(&defs, "DEBUG=true")
 	}
 	opts := Formula_Build_Options{
 		pkg              = project_src(o.project),
 		out              = out,
 		root             = toolkit_dir(o.project),
 		collections      = project_collections(o.project),
-		defines          = project_defines(o.project, target.OS, linked = true, lucide = lucide_subset_path()),
+		defines          = collections.array_alloc_slice(&defs),
 		release          = mode == .Release,
 		link_native      = true,
 		link_vt          = .Vt in o.features,
 		link_fontconfig  = target.OS == .Linux,
 		windows_gui      = mode != .Debug && target.OS == .Windows,
 		windows_system32 = target.OS == .Windows,
+		windows_res      = win_res,
 		extra_link_flags = collections.array_alloc_slice(&extra_flags),
 	}
 	if !formula_build_exe(opts, {echo = true}) { return false }

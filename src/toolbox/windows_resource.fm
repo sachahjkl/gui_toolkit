@@ -16,12 +16,31 @@ fmt :: #import "std:format"
 #import "std:text/strconv"
 #import "std:strings"
 #import "../fsx"
+fm_target :: #import "base:target"
 
 // Where build_windows writes the resource script and the manifest (<name>.rc, <name>.manifest), in the project.
 WINDOWS_RESOURCE_DIR :: "build/windows"
 
-// The resource script build_windows writes in `dir`, and odin_command passes to the linker.
+// The resource script build_windows writes in `dir`, and compile_windows_resource compiles for the linker.
 windows_resource_path :: proc(p: Project, dir := WINDOWS_RESOURCE_DIR) -> string { return fmt.printf_alloc(context.temp_allocator, "%s/%s.rc", fmt.value(dir), fmt.value(p.name)) }
+
+// The compiled Windows resource (.res) beside windows_resource_path(p, dir).
+windows_compiled_resource_path :: proc(p: Project, dir := WINDOWS_RESOURCE_DIR) -> string { return fmt.printf_alloc(context.temp_allocator, "%s/%s.res", fmt.value(dir), fmt.value(p.name)) }
+
+// Compiles windows_resource_path(p, dir) into windows_compiled_resource_path(p, dir) on Windows using rc.exe or llvm-rc.
+// Returns the .res path on success, or "" when no resource script exists or on non-Windows systems.
+compile_windows_resource :: proc(p: Project, dir := WINDOWS_RESOURCE_DIR) -> (res: string, ok: bool) {
+	#if fm_target.OS == .Windows {
+		rc := windows_resource_path(p, dir)
+		if !os.path_exists(rc) { return "", true }
+		out := windows_compiled_resource_path(p, dir)
+		if run({"rc", "/nologo", "/fo", out, rc}, {echo = true}) { return out, true }
+		if run({"llvm-rc", "/fo", out, rc}, {echo = true}) { return out, true }
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%s: neither rc nor llvm-rc compiled %s\n", fmt.value(p.name), fmt.value(rc)))
+		return "", false
+	}
+	return "", true
+}
 
 // The program's icon: Project.icon, else assets/<name>.ico (what a tool's logo command writes).
 project_icon :: proc(p: Project) -> string { return p.icon != "" ? p.icon : fmt.printf_alloc(context.temp_allocator, "assets/%s.ico", fmt.value(p.name)) }

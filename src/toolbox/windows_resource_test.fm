@@ -88,4 +88,5 @@ the_launcher_is_beside_the_program :: proc(t: ^testing.T) {
 	testing.expect_value(t, launcher_path(p), "build/opencode-native.com")
 	testing.expect_value(t, launcher_mark(p), "(opencode-native console launcher)")
 	testing.expect_value(t, project_icon(p), "assets/opencode-native.ico")
+	testing.expect_value(t, windows_compiled_resource_path(p), "build/windows/opencode-native.res")
 }
