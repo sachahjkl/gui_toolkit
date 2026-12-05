@@ -5,6 +5,34 @@ project follows [semantic versioning](https://semver.org); while the version is 
 is also available in code as `ui.VERSION`. What is not released yet is in `changelog.d/`, not under "Unreleased": two branches never
 conflict on this file.
 
+## [0.382.0] - 2026-12-05 19:47
+
+### Added
+- **Standalone Trame Live Designer and release binaries (`trame-designer`)**: upgraded `examples/designer` into a full immediate-mode GUI designer aligned with Trame's `Graphite` + `Finish.Machined` aesthetic (`examples/showcase`), with starter templates (`Dashboard`, `App Shell`, `Settings`, `Dialog`), live controls for built-in `ui.THEMES`, surface finishes (`Flat`, `Gradient`, `Machined`, `Edged`), Dark/Light mode, and global corner rounding (`0.0`–`2.0`), a searchable 28-component palette across 4 categories (`Layout`, `Controls`, `Display`, `Navigation`), a `Components`/`Layers` sidebar switcher with reorder/duplicate/delete, live editing of `ui.Intent`, `ui.Button_Face`, 8-swatch `ui.Hue` soft pairs, explicit Width and Height sizing (`Auto`, `Fill`, `Px`, `Em`), inherited or custom corner radius, viewport presets (`1280`, `820`, `390`, `Fit`), canvas zoom (`75%`–`150%`), a node-based `Actions` workflow definer powered by `trame:flowgraph`, `ui.node_graph`, and `ui.node_inspector` (18 typed action nodes across `Triggers`, `State & UI`, `Feedback`, and `Logic`, starter workflows per template, live execution from the canvas with `Last run` traces, and idiomatic Formula event handler generation), an interactive branching undo tree (`trame:undo`), syntax-highlighted `trame:ui` Formula code preview (`trame:syntax`), off-thread `.fm` export, and prebuilt Linux and Windows GitHub Release binaries (`trame-designer-linux-x64`, `trame-designer-windows-x64.exe`).
+- **Branching undo tree (`undo.Tree($T)`) and `ui.history_tree` canvas widget**: added a generic branching undo tree in `gt:undo` that preserves alternate redo futures across forks, a generalized pan/zoom history tree canvas widget in `gt:ui` with cubic Bezier links, LOD node cards, Horizontal/Vertical layout toggle, and minimap, and wired both into `gt:designer` and `examples/designer`.
+- **Live `@(...)` note-driven GUI designer (`gt:designer`)**: adds compile-time schema extraction (`#run designer.schema_of`), an identity-anchored `.fm` AST patcher preserving comments and surrounding whitespace, an off-thread `gt:tasks` async sync FSM with BLAKE3 conflict detection and `fsx.write_atomic`, a dense inspector with `gt:undo` history and live Source Morph diff pane, direct-manipulation canvas overlay handles, and the `examples/designer` interactive demo.
+- **`plugins.test_linger`**: a test's hook. The plugin's runtime ends at its next turn, and its process stays until the program closes its input.
+
+### Changed
+- **Website redesign with Guides and compiler-generated API Reference**: redesigned `trame.froment.software` with light and dark theme support, a Formula example and screenshot showcase including the live `@(...)` designer and branching history tree, reorganized Guides navigation (`docs/`), and a new `trame site_ref` generator that builds `/ref/` API reference pages and client-side `/` symbol search directly from `formula docs` for every module under `src/`.
+- **Renamed `gui_toolkit` to Trame**: the Formula collection prefix is now `trame:` (`--collection trame=<toolkit>/src`), the toolkit CLI moved to `tools/trame` (`./build/trame`), the native library crate moved to `native/trame` (`trame_native`, `libtrame_native.a` / `trame_native.lib`, `TRAME_NATIVE_PREBUILT`), release artifacts use `trame-file-picker` and `trame-skills.zip`, build defines and environment variables use `TRAME_DEVTOOLS`, `TRAME_DEBUG_WINDOW`, `TRAME_TEST_LAVAPIPE`, and `TRAME_TEST_DISPLAY`, the project site and agent skill catalog moved to <https://trame.froment.software/> (with skill `trame`), and the new transparent RGB layered-pane logo (`brand/logo/trame.svg`) is wired natively into `examples/showcase`, `examples/designer`, and `trame make_logo`.
+- **Migrated `gui_toolkit` from Odin to Formula**: all modules, examples, tests, tools, and apps now use `.fm` sources and the Formula compiler. Pass `--collection gt=src --collection vendor=vendor` when compiling against the toolkit. Build shortcuts (`build.sh`, `build.bat`), the Nix flake, and CI workflows now compile with `formula build --emit-obj` and link with `cc` or `lld-link`.
+- **`toolbox.vt_dedup` links a copy, never the Rust library itself**: on Windows with `Feature.Vt`, a program's build
+writes `build/vt_dedup/<name>.lib` without the builtins libghostty-vt defines, beside a stamp of both libraries and the
+strip rule, and writes it again only when one of them changes. The link names the copy through
+`-define:<STEM>_LIB=trame_vt_dedup:<name>.lib` (`windows_flags`, `vt_dedup_flags`). `trame_native.lib` and a program's
+`Link.rust_libs` stay as cargo or the release archive made them, so a CI cache keyed on the Rust library's inputs is
+safe without vt_dedup's code in its key. A program's own Rust library must read its path from `<STEM>_LIB` in its
+foreign import (`TOWER_NATIVE_LIB :: #config(TOWER_NATIVE_LIB, "../build/native/tower_native.lib")`), else its link
+stops on the builtins. `coff_dedup_file` takes the copy's path and says whether it wrote it.
+
+### Removed
+- **Unused JavaScript engine, plugin system, `gt-runtime`, and `arena` package.** Removed `gt:js`, `gt:plugins`, `gt:plugin_api`, `gt:arena`, `apps/gt-runtime`, the `gt-plugin` agent skill, and their examples, tests, tools, and generated API definitions.
+
+### Fixed
+- **The file picker and the file tree show a folder's changes on a busy computer** (Windows). The thread that follows the folder ran at the lowest priority, and a busy computer did not run it for more than 20 s.
+- **A plugin's view renders after Start** when the plugin's last process is slow to exit. The view kept its last content: the old process received the new process's first message.
+
 ## [0.381.0] - 2026-12-03 23:21
 
 ### Removed
@@ -5645,6 +5673,7 @@ First release.
 - `build.bat`, embedded exe icons, scripted interaction tests (`tools/fidget_test.ps1`, `tools/ui_test.ps1`),
   screenshot generator (`tools/screenshots.ps1`), icon generator (`tools/make_icon.ps1`).
 
+[0.382.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.382.0
 [0.381.0]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.381.0
 [0.380.3]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.3
 [0.380.2]: https://github.com/sachahjkl/gui_toolkit/releases/tag/v0.380.2
