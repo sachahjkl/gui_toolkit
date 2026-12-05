@@ -10,9 +10,9 @@ what_the_report_says :: proc(t: ^testing.T) {
 	testing.expect_value(t, kind_of("/s/crashes/crash-20261113-170300-4242.txt"), Kind.Crash)
 	testing.expect_value(t, kind_of(`C:\s\crashes\unclean-20261113-170300-4242.txt`), Kind.Unclean)
 	testing.expect_value(t, kind_of("exit-20261113-170300-4242.txt"), Kind.Exit)
-	report := "gt-crash-report: 1\nprogram: fidget\nreason: segmentation fault (an invalid memory access)\n[log]\n  reason: not this\n[end]\n"
+	report := "trame-crash-report: 1\nprogram: fidget\nreason: segmentation fault (an invalid memory access)\n[log]\n  reason: not this\n[end]\n"
 	testing.expect_value(t, reason_of(report), "segmentation fault (an invalid memory access)")
-	testing.expect_value(t, reason_of("gt-crash-report: 1\n[log]\n  reason: no\n"), "")
+	testing.expect_value(t, reason_of("trame-crash-report: 1\n[log]\n  reason: no\n"), "")
 }
 
 // The issue's address escapes what a URL cannot hold and stays under GitHub's limit, the report cut on a line.

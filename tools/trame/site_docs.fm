@@ -10,7 +10,7 @@ toolbox :: #import "../../src/toolbox"
 // docs/_nav.txt. This file says what is the toolkit's: the home page's header and menu script (from <site>/index.html, so a
 // change there reaches the docs without a second copy), its footer, its colours and its headings.
 
-GITHUB :: "https://github.com/sachahjkl/gui_toolkit"
+GITHUB :: "https://github.com/sachahjkl/trame"
 
 // Applied synchronously inside <head> to avoid a theme flash on initial paint.
 THEME_INIT_SCRIPT :: "<script id=\"theme-init\">(function(){try{var t=localStorage.getItem('trame-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>\n"

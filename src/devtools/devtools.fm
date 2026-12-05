@@ -377,7 +377,7 @@ handle :: proc(srv: ^Server, s: ^ui.State, r: ^render.Renderer, m: Message) {
 cmd_browser :: proc(c: ^Cmd) -> Answer {
 	switch c.method {
 	case "Browser.getVersion":
-		fmt.printf_builder(&c.sb, `{"protocolVersion":"1.3","product":"gui_toolkit/%s","revision":"","userAgent":"gui_toolkit","jsVersion":""}`, fmt.value(VERSION))
+		fmt.printf_builder(&c.sb, `{"protocolVersion":"1.3","product":"trame/%s","revision":"","userAgent":"trame","jsVersion":""}`, fmt.value(VERSION))
 	case "Browser.getWindowForTarget":
 		fmt.printf_builder(&c.sb, `{"windowId":1,"bounds":{"left":0,"top":0,"width":%d,"height":%d,"windowState":"normal"}}`, fmt.value(c.srv.win.size.x), fmt.value(c.srv.win.size.y))
 	case "Browser.close":

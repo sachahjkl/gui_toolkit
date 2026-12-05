@@ -1750,7 +1750,7 @@ libc_wl :: #foreign "system:c"
 wl_shm_buffer :: proc(size: [2]int, bgra: []u8 = nil, opaque: bool = false) -> Wl_Proxy {
 	if wlc.shm == nil { return nil }
 	stride, bytes := size.x * 4, size.x * size.y * 4
-	fd := memfd_create("gui_toolkit", 0)
+	fd := memfd_create("trame", 0)
 	if fd < 0 { return nil }
 	defer posix.close(posix.FD(fd))
 	if posix.ftruncate(posix.FD(fd), posix.off_t(bytes)) != .OK { return nil }
@@ -1847,7 +1847,7 @@ wl_send_hotkey :: proc(w: ^Window, hk: Hotkey) -> bool {
 	sym := keysym_of(hk)
 	if sym == "" { return false }
 	keymap := fmt.printf_alloc(context.temp_allocator, "xkb_keymap {\nxkb_keycodes \"papier\" { minimum = 8; maximum = 9; <K1> = 9; };\nxkb_types \"papier\" { include \"complete\" };\nxkb_compatibility \"papier\" { include \"complete\" };\nxkb_symbols \"papier\" { key <K1> { [ %s ] }; };\n};\n", fmt.value(sym))
-	fd := memfd_create("gui_toolkit_keymap", 0)
+	fd := memfd_create("trame_keymap", 0)
 	if fd < 0 { return false }
 	defer posix.close(posix.FD(fd))
 	data := transmute([]u8)keymap

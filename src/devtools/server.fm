@@ -51,7 +51,7 @@ Local_Client :: struct { conn: ^Conn }
 start_local :: proc(win: ^platform.Window, title: string = "") -> ^Server {
 	srv := memory.allocator_new(context.allocator, Server)
 	srv.win = win
-	srv.title = strings.clone_or_empty(context.allocator, title != "" ? title : "gui_toolkit window")
+	srv.title = strings.clone_or_empty(context.allocator, title != "" ? title : "Trame window")
 	srv.id = strings.clone_or_empty(context.allocator, "local")
 	return srv
 }
@@ -264,7 +264,7 @@ conn_loop :: proc(c: ^Conn) {
 		srv := c.srv
 		switch {
 		case strings.has_prefix(path, "/json/version"):
-			http_reply(c, "200 OK", "application/json", fmt.printf_alloc(context.temp_allocator, `{"Browser":"gui_toolkit/%s","Protocol-Version":"1.3","User-Agent":"gui_toolkit","webSocketDebuggerUrl":"ws://127.0.0.1:%d/devtools/browser/%s"}`, fmt.value(VERSION), fmt.value(srv.port), fmt.value(srv.id)))
+			http_reply(c, "200 OK", "application/json", fmt.printf_alloc(context.temp_allocator, `{"Browser":"trame/%s","Protocol-Version":"1.3","User-Agent":"trame","webSocketDebuggerUrl":"ws://127.0.0.1:%d/devtools/browser/%s"}`, fmt.value(VERSION), fmt.value(srv.port), fmt.value(srv.id)))
 		case path == "/json" || strings.has_prefix(path, "/json/list"):
 			http_reply(c, "200 OK", "application/json", fmt.printf_alloc(context.temp_allocator, `[{"description":"","devtoolsFrontendUrl":"devtools://devtools/bundled/inspector.html?ws=127.0.0.1:%d/devtools/page/%s","id":"%s","title":%s,"type":"page","url":"toolkit://window","webSocketDebuggerUrl":"ws://127.0.0.1:%d/devtools/page/%s"}]`, fmt.value(srv.port), fmt.value(srv.id), fmt.value(srv.id), fmt.value(tk_json.quote(srv.title, context.temp_allocator)), fmt.value(srv.port), fmt.value(srv.id)))
 		case:

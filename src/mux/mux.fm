@@ -127,7 +127,7 @@ Muxer :: struct {
 }
 
 // The muxing app named in the files (the MP4 compressor name holds 31 bytes).
-MUXING_APP :: "gui_toolkit mux"
+MUXING_APP :: "trame mux"
 
 @(private) MAX_TRACKS :: 126   // a WebM block's track number is one byte of EBML varint
 

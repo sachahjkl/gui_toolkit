@@ -26,7 +26,7 @@ update :: #import "trame:update"
 APP_NAME   :: "trame-designer"
 APP_TITLE  :: "Trame Live Designer"
 APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + "TrameLiveDesigner"
-APP_REPO   :: "sachahjkl/gui_toolkit"
+APP_REPO   :: "sachahjkl/trame"
 
 DESIGNER_PRODUCT :: update.Product{
 	name         = "trame-designer",
@@ -332,7 +332,7 @@ settings_build :: proc(app: ^App, em: f32) {
 about_build :: proc(app: ^App) {
 	if !app.about_open do return
 	links := [1]ui.About_Link{
-		{label = "GitHub", url = "https://github.com/sachahjkl/gui_toolkit", icon = lucide.EXTERNAL_LINK},
+		{label = "GitHub", url = "https://github.com/sachahjkl/trame", icon = lucide.EXTERNAL_LINK},
 	}
 	a := render.adapter_info(&app.shared.r)
 	diag := fmt.printf_alloc(

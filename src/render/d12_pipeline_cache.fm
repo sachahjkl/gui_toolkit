@@ -33,7 +33,7 @@ d12_cache_dir :: proc(allocator: Allocator = context.allocator) -> string {
 	#if #config(TEST, false) { return "" } else {
 		base := platform.user_dir(.Cache, "", context.temp_allocator)
 		if base == "" { return "" }
-		dir, _ := strings.join(allocator, []string{base, "gui_toolkit", "d3d12"}, "/")
+		dir, _ := strings.join(allocator, []string{base, "trame", "d3d12"}, "/")
 		return dir
 	}
 }

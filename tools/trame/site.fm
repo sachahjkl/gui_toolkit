@@ -22,7 +22,7 @@ toolbox :: #import "../../src/toolbox"
 SITE_META :: tk_site.Meta{
 	url         = "https://trame.froment.software/",
 	name        = "Trame",
-	repository  = "https://github.com/sachahjkl/gui_toolkit",
+	repository  = "https://github.com/sachahjkl/trame",
 	tagline     = "Immediate-mode GUI toolkit for native desktop applications in Formula",
 	card        = "img/card.png",
 	logo        = "img/logo.png",
@@ -41,7 +41,7 @@ SITE_META :: tk_site.Meta{
 // What the home's structured data says besides its names.
 @(private = "file") SITE_LD :: [3][2]string{
 	{"programmingLanguage", "Formula"},
-	{"codeRepository", "https://github.com/sachahjkl/gui_toolkit"},
+	{"codeRepository", "https://github.com/sachahjkl/trame"},
 	{"license", "https://opensource.org/license/mit"},
 }
 

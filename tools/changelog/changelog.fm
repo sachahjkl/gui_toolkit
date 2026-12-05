@@ -19,7 +19,7 @@ toolbox :: #import "trame:toolbox"
 changelog :: #import "trame:changelog"
 #import "std:collections"
 
-LINK :: "https://github.com/sachahjkl/gui_toolkit/releases/tag/v%s"
+LINK :: "https://github.com/sachahjkl/trame/releases/tag/v%s"
 VERSION_FILE :: "src/ui/version.fm"
 
 // Resolves the toolkit's version file under `root`: `src/ui/version.fm` once promoted, or `build/odin2fm_out/src/ui/version.fm` while staging.

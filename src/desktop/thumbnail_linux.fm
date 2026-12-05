@@ -34,7 +34,7 @@ time :: #import "std:temporal"
 #import "base:target"
 
 // What the thumbnails written here say made them (Software), and the name of their folder of failures.
-THUMBNAIL_SOFTWARE :: "gui_toolkit"
+THUMBNAIL_SOFTWARE :: "trame"
 
 // How long a thumbnailer may run: past it, it is stopped and the file counts as a failure (a video it cannot read can hang).
 @(private = "file") THUMBNAILER_LIMIT :: 30 * time.Second

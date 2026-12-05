@@ -411,7 +411,7 @@ a11y_end_build :: proc(s: ^State) {
 	}
 	out := platform.a11y_diff(&s.a11y.diff, u, state == .Full)
 	if out.nodes.count == 0 && out.focus == s.a11y.sent_focus { return }
-	switch platform.a11y_send(s.window, out, "gui_toolkit", VERSION) {
+	switch platform.a11y_send(s.window, out, "Trame", VERSION) {
 	case .Applied:
 		s.a11y.updates += 1
 		s.a11y.sent_focus = out.focus

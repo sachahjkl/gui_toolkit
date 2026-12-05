@@ -201,7 +201,7 @@ slice_equal :: proc(a, b: []$T) -> bool {
 @(test)
 a_report_as_the_handler_writes_it :: proc(t: ^testing.T) {
 	_ctx_0 := context; _ctx_0.allocator = context.temp_allocator; context = _ctx_0   // (what the reports and the children's output hold: freed with the test)
-	text := "gt-crash-report: 2\nprogram: p\nnew-key: value\n\n[thread 7]\n  crashed: yes\n  #00\t0x1000\tp\t0x0\t?\n  #01\t0x2000\tlibc.so.6\t0x10\t?\n[symbols]\n  0x2000\tabort+0x10\n"
+	text := "trame-crash-report: 2\nprogram: p\nnew-key: value\n\n[thread 7]\n  crashed: yes\n  #00\t0x1000\tp\t0x0\t?\n  #01\t0x2000\tlibc.so.6\t0x10\t?\n[symbols]\n  0x2000\tabort+0x10\n"
 	r, ok := crash.report_parse(text, context.temp_allocator)
 	testing.expect(t, ok)
 	testing.expect_value(t, r.format, 2)

@@ -103,7 +103,7 @@ set_app_id :: proc(id: string) { app_id = id }
 app_id_or_exe :: proc() -> string {
 	if app_id != "" { return app_id }
 	exe, err := posix_readlink_self()
-	if err || exe == "" { return "gui_toolkit" }
+	if err || exe == "" { return "trame" }
 	return exe[strings.last_index_byte(exe, '/') + 1:]
 }
 

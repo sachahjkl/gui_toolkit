@@ -44,7 +44,7 @@ NATIVE_PREBUILT_ENV :: "TRAME_NATIVE_PREBUILT"
 NATIVE_BUILD_LOCAL_ENV :: "TRAME_NATIVE_BUILD_LOCAL"
 // Optional override for GitHub Release download base URL (default NATIVE_RELEASE_URL_DEFAULT).
 NATIVE_RELEASE_URL_ENV :: "TRAME_NATIVE_RELEASE_URL"
-NATIVE_RELEASE_URL_DEFAULT :: "https://github.com/sachahjkl/gui_toolkit/releases/download"
+NATIVE_RELEASE_URL_DEFAULT :: "https://github.com/sachahjkl/trame/releases/download"
 #if fm_target.OS == .Windows {
 	NATIVE_ARCHIVE_NAME :: "trame-native-windows-x64.zip"
 } else {

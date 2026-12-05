@@ -73,13 +73,13 @@ about_logo_draw :: proc(b: ^Box, user: rawptr, dc: ^draw.Context) {
 about_version_text :: proc(info: About_Info, allocator: Allocator = context.temp_allocator) -> string {
 	switch {
 	case info.name != "" && info.version != "":
-		return fmt.printf_alloc(allocator, "%s %s (gui_toolkit %s)", fmt.value(info.name), fmt.value(info.version), fmt.value(VERSION))
+		return fmt.printf_alloc(allocator, "%s %s (Trame %s)", fmt.value(info.name), fmt.value(info.version), fmt.value(VERSION))
 	case info.name != "":
-		return fmt.printf_alloc(allocator, "%s (gui_toolkit %s)", fmt.value(info.name), fmt.value(VERSION))
+		return fmt.printf_alloc(allocator, "%s (Trame %s)", fmt.value(info.name), fmt.value(VERSION))
 	case info.version != "":
-		return fmt.printf_alloc(allocator, "%s (gui_toolkit %s)", fmt.value(info.version), fmt.value(VERSION))
+		return fmt.printf_alloc(allocator, "%s (Trame %s)", fmt.value(info.version), fmt.value(VERSION))
 	case:
-		return fmt.printf_alloc(allocator, "gui_toolkit %s", fmt.value(VERSION))
+		return fmt.printf_alloc(allocator, "Trame %s", fmt.value(VERSION))
 	}
 }
 
@@ -96,9 +96,9 @@ about_diagnostics_text :: proc(info: About_Info, allocator: Allocator = context.
 	} else if info.version != "" {
 		fmt.printf_builder(&b, "Version: %s\n", fmt.value(info.version))
 	}
-	fmt.printf_builder(&b, "Toolkit: gui_toolkit %s\n", fmt.value(VERSION))
-	fmt.printf_builder(&b, "Compiler: Odin %s\n", fmt.value("formula-0.5"))
-	fmt.printf_builder(&b, "OS: %v", fmt.value(int(target.OS)))
+	fmt.printf_builder(&b, "Toolkit: Trame %s\n", fmt.value(VERSION))
+	fmt.printf_builder(&b, "Compiler: Formula\n")
+	fmt.printf_builder(&b, "OS: %s", fmt.value(target.OS == .Windows ? "Windows" : (target.OS == .Linux ? "Linux" : "Other")))
 	if info.licence != "" { fmt.printf_builder(&b, "\nLicence: %s", fmt.value(info.licence)) }
 	if info.diagnostics != "" {
 		strings.allocator_builder_append_byte(&b, '\n')

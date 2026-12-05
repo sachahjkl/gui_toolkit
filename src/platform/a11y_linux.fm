@@ -115,7 +115,7 @@ a11y_state :: proc(w: ^Window) -> A11y_State {
 
 // Hands an update to the bridge, making the bridge on the first call. We keep the whole tree (the a11y bus is pull-based: a
 // client asks for a node's properties, so we must be able to answer from it at any time): an update holds what changed.
-a11y_send :: proc(w: ^Window, u: ^A11y_Update, toolkit_name: string = "gui_toolkit", toolkit_version: string = "") -> A11y_Send {
+a11y_send :: proc(w: ^Window, u: ^A11y_Update, toolkit_name: string = "Trame", toolkit_version: string = "") -> A11y_Send {
 	if w == nil || w.offscreen || a11y_bus_state() != .Listening { return .Inactive }
 	if w.a11y == nil {
 		conn := dbus.connect_bus_address(session.a11y_address)
@@ -252,7 +252,7 @@ a11y_root_name :: proc(u: ^A11y_Update) -> string {
 			if s := a11y_node_string(u, i, .Label); s != "" { return s }
 		}
 	}
-	return "gui_toolkit"
+	return "Trame"
 }
 
 _ :: runtime

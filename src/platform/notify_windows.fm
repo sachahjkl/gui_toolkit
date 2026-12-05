@@ -341,7 +341,7 @@ exe_stem :: proc() -> string {
 	for i in 0 ..< len(path) { if path[i] == '\\' || path[i] == '/' { start = i + 1 } }
 	stem := path[start:]
 	for i := len(stem) - 1; i > 0; i -= 1 { if stem[i] == '.' { stem = stem[:i]; break } }
-	return stem != "" ? stem : "gui_toolkit"
+	return stem != "" ? stem : "trame"
 }
 
 // HKCU\Software\Classes\AppUserModelId\<aumid>: the name and the icon the notification centre shows for the id.

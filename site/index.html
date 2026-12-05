@@ -17,7 +17,7 @@
       <a href="docs/">Guides</a>
       <a href="ref/">Reference</a>
       <a href="changelog/">Changelog</a>
-      <a href="https://github.com/sachahjkl/gui_toolkit">GitHub</a>
+      <a href="https://github.com/sachahjkl/trame">GitHub</a>
     </nav>
     <button class="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle color theme">
       <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -35,7 +35,7 @@
     <div class="actions">
       <a class="btn accent" href="docs/">Guides</a>
       <a class="btn" href="ref/">API Reference</a>
-      <a class="btn" href="https://github.com/sachahjkl/gui_toolkit">GitHub</a>
+      <a class="btn" href="https://github.com/sachahjkl/trame">GitHub</a>
     </div>
     <p class="small">Direct3D 12 on Windows &nbsp;&middot;&nbsp; Vulkan on Linux (X11, Wayland) &nbsp;&middot;&nbsp; MIT License</p>
   </section>
@@ -162,8 +162,8 @@ build :: <span class="k">proc</span>(h: ^host.Host, size: host.Vec2) {
       <div class="well">
         <h3>Add as a submodule</h3>
         <p>Import any module through the <code>trame:</code> collection.</p>
-        <pre><code>git submodule add https://github.com/sachahjkl/gui_toolkit ext/gui_toolkit
-formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor app -o build/app.o</code></pre>
+        <pre><code>git submodule add https://github.com/sachahjkl/trame ext/trame
+formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor app -o build/app.o</code></pre>
       </div>
       <div class="well">
         <h3>Documentation and resources</h3>

@@ -166,7 +166,7 @@ d12_cache_dir_ansi :: proc() -> (dir: string, ansi: cstring, ok: bool) {
 	}
 	for root in roots {
 		if root == "" { continue }
-		cand, _ := strings.join(context.temp_allocator, []string{root, "gui_toolkit", "d3d12", D12_AGILITY_SHA256}, "/")
+		cand, _ := strings.join(context.temp_allocator, []string{root, "trame", "d3d12", D12_AGILITY_SHA256}, "/")
 		_ = os.make_directory_all_err(cand)
 		if p, fits := d12_ansi_path(cand); fits { return cand, p, true }
 	}

@@ -402,7 +402,7 @@ vk_open_instance :: proc() {
 			if has_layer_settings { extensions[n_extensions] = cstring(raw_data(vk.EXT_LAYER_SETTINGS_EXTENSION_NAME)); n_extensions += 1 }
 		}
 	}
-	app := vk.ApplicationInfo{sType = .APPLICATION_INFO, pApplicationName = "gui_toolkit", pEngineName = "gui_toolkit", apiVersion = vk.API_VERSION_1_3}
+	app := vk.ApplicationInfo{sType = .APPLICATION_INFO, pApplicationName = "trame", pEngineName = "trame", apiVersion = vk.API_VERSION_1_3}
 	debug := vk.DebugUtilsMessengerCreateInfoEXT{
 		sType = .DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
 		messageSeverity = {.WARNING, .ERROR},

@@ -3,7 +3,7 @@
 // The report: one text file per crash, read by a person and by a program (report_parse). The first line names the format and its
 // version; a reader that meets a newer version reads the keys it knows and keeps the others in Report.extra.
 //
-//	gt-crash-report: 1
+//	trame-crash-report: 1
 //	program: fidget
 //	version: 0.51.0
 //	commit: 1a2b3c4
@@ -45,7 +45,7 @@
 #import "std:os"
 
 FORMAT_VERSION :: 1
-FORMAT_MAGIC :: "gt-crash-report"
+FORMAT_MAGIC :: "trame-crash-report"
 // What a crash and its kin are called in a report's "kind" line.
 KIND_SIGNAL :: "signal"       // Linux: a signal (code: its name)
 KIND_EXCEPTION :: "exception" // Windows: an exception (code: 0x...)

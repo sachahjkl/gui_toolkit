@@ -8,5 +8,5 @@
 
 a11y_available :: proc() -> bool { return false }
 a11y_state :: proc(w: ^Window) -> A11y_State { return .Off }
-a11y_send :: proc(w: ^Window, u: ^A11y_Update, toolkit_name: string = "gui_toolkit", toolkit_version: string = "") -> A11y_Send { return .Inactive }
+a11y_send :: proc(w: ^Window, u: ^A11y_Update, toolkit_name: string = "Trame", toolkit_version: string = "") -> A11y_Send { return .Inactive }
 a11y_take_request :: proc(w: ^Window) -> (r: A11y_Request, ok: bool) { return }

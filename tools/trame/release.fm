@@ -34,10 +34,10 @@ run_release :: proc(args: []string) -> string {
 	tag := fmt.printf_alloc(context.temp_allocator, "v%s", fmt.value(version))
 	if toolbox.has_flag(args, "no-push") { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "committed and tagged %s (not pushed)\n", fmt.value(tag))); return "" }
 
-	notes := join({job.root, "build", fmt.printf_alloc(context.temp_allocator, "gui_toolkit-%s-notes.md", fmt.value(version))})
+	notes := join({job.root, "build", fmt.printf_alloc(context.temp_allocator, "trame-%s-notes.md", fmt.value(version))})
 	if !toolbox.run({job.changelog, "-section", fmt.printf_alloc(context.temp_allocator, "-version:%s", fmt.value(version)), fmt.printf_alloc(context.temp_allocator, "-out:%s", fmt.value(notes))}, {dir = job.root}) { return "reading the CHANGELOG section failed" }
 	defer os.remove(notes)
-	if !toolbox.run({"gh", "release", "create", tag, "--title", fmt.printf_alloc(context.temp_allocator, "gui_toolkit %s", fmt.value(version)), "--notes-file", notes, "--verify-tag", "--latest"}, {dir = job.root}) { return "gh release create failed" }
+	if !toolbox.run({"gh", "release", "create", tag, "--title", fmt.printf_alloc(context.temp_allocator, "Trame %s", fmt.value(version)), "--notes-file", notes, "--verify-tag", "--latest"}, {dir = job.root}) { return "gh release create failed" }
 	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "released %s\n", fmt.value(tag)))
 	return ""
 }

@@ -34,7 +34,7 @@ shield_gdi32 :: #foreign "system:Gdi32.lib"
 	DeleteObject :: proc(object: win.HGDIOBJ) -> win.BOOL ---
 }
 
-@(private) SHIELD_CLASS_NAME :: "gui_toolkit_input_shield"
+@(private) SHIELD_CLASS_NAME :: "trame_input_shield"
 @(private = "file") SHIELD_RGN_OR :: 2
 @(private = "file") SHIELD_MA_NOACTIVATE :: 3
 @(private = "file") SHIELD_XBUTTON1 :: 1

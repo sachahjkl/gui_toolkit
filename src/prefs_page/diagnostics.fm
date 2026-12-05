@@ -174,7 +174,7 @@ diagnostics_rows :: proc(s: Diagnostics_Source, version, system: string) -> (row
 	out := collections.array_alloc_make(context.temp_allocator, Diagnostics_Row, 0)
 	add :: proc(out: ^collections.Array(Diagnostics_Row), key, value: string) { collections.array_alloc_append(out, Diagnostics_Row{key, value}) }
 	if version != "" { add(&out, i18n.tr("Program"), version) }
-	add(&out, "gui_toolkit", ui.VERSION)   // (a product's name: never translated)
+	add(&out, "Trame", ui.VERSION)   // (a product's name: never translated)
 	add(&out, i18n.tr("System"), fmt.printf_alloc(context.temp_allocator, "%s (%v %v)", fmt.value(system != "" ? system : "…"), fmt.value(int(target.OS)), fmt.value(int(target.ARCH))))
 	if s.renderer != nil {
 		a := render.adapter_info(s.renderer)

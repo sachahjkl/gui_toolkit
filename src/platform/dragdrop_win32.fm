@@ -316,7 +316,7 @@ registered_format :: proc(name: string) -> u16 {
 	return u16(win.RegisterClipboardFormatW(win.utf8_to_wstring(name, context.temp_allocator)))
 }
 
-CUSTOM_FORMAT_NAME :: "gui_toolkit drag entries"
+CUSTOM_FORMAT_NAME :: "trame drag entries"
 
 // The bytes of one format (HGLOBAL), nil when absent.
 @(private)
