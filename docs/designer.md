@@ -10,11 +10,11 @@ Download the prebuilt `trame-designer-linux-x64` or `trame-designer-windows-x64.
 
 The standalone designer provides:
 
-- **Workspace controls:** starter templates (`Dashboard`, `App Shell`, `Settings`, `Dialog`), viewport presets (`1280`, `820`, `390`, `Fit`), canvas zoom (`75%` to `150%`), and a Light/Dark theme toggle.
-- **Component palette and layers:** insert `Heading`, `Text`, `Button`, `Primary`, `Input`, `Checkbox`, `Badge`, `Divider`, `Card`, `Row`, and `Spacer` nodes, then reorder, duplicate (`Ctrl+D`), or delete (`Delete`) them.
-- **Live Property Inspector:** edit labels, placeholders, variants, alignment, corner radius, width mode, padding, and gap with instant preview updates.
-- **Branching Undo Tree:** switch to `History Tree` to jump to any prior state, fork a new branch from an earlier node, or right-click to prune inactive branches (`Ctrl+Z` / `Ctrl+Y`).
-- **Live Formula Code:** switch to `Formula Code` to view syntax-highlighted `trame:ui` code from `blueprint_emit_formula`, copy it to the clipboard, or export a `.fm` file off the interface thread.
+- **Workspace controls:** starter templates (`Dashboard`, `App Shell`, `Settings`, `Dialog`), viewport presets (`1280`, `820`, `390`, `Fit`), canvas zoom (`75%` to `150%`), and a Light/Dark theme toggle with high-contrast active pills in both themes.
+- **Categorized component palette and layers:** switch between `Components` and `Layers` in the left sidebar. Filter 24 components across 4 categories (`Layout`: `Column`, `Row`, `Card`, `Grid`, `Spacer`, `Divider`; `Controls`: `Button`, `Primary`, `Input`, `Text Area`, `Checkbox`, `Switch`, `Slider`, `Stepper`, `Dropdown`, `Segmented`; `Display`: `Heading`, `Text`, `Badge`, `Progress`, `Stat`, `Alert`; `Navigation`: `Tabs`, `Breadcrumb`). Reorder, duplicate (`Ctrl+D`), or delete (`Delete`) any node.
+- **Live Property Inspector:** edit content, explicit Width and Height sizing (`Auto`, `Fill`, `Px`, `Em`), container layout (`Padding`, `Gap`, `Align`, `Grid` columns), typography (`Font`), visual style (`Variant`, `Radius`), and interactive control values (`Checked`, `Value`, `Min`, `Max`, `Step`, `Items`, `Active`, `Enabled`) with instant preview updates.
+- **Branching Undo Tree:** switch to `History` to jump to any prior state, fork a new branch from an earlier node, or right-click to prune inactive branches (`Ctrl+Z` / `Ctrl+Y`).
+- **Live Formula Code:** switch to `Code` to view syntax-highlighted `trame:ui` code from `blueprint_emit_formula`, copy it to the clipboard, or export a `.fm` file off the interface thread.
 
 ![Live designer showing canvas, component palette, layers, and property inspector](screenshots/designer_live.webp)
 

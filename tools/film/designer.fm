@@ -9,7 +9,7 @@ designer_app :: #import "../../examples/designer"
 #import "trame:ui"
 
 @(private = "file")
-dtap :: proc(rec: ^film.Recorder, name: string, text: string = "", within: ^ui.Box = nil, at: [2]f32 = [2]f32{0.5, 0.5}, glide: f64 = 0.28, after: f64 = 0.16) -> bool {
+dtap :: proc(rec: ^film.Recorder, name: string, text: string = "", within: ^ui.Box = nil, at: [2]f32 = [2]f32{0.5, 0.5}, glide: f64 = 0.26, after: f64 = 0.16) -> bool {
 	b := film.box(rec, name, text, within = within)
 	if b == nil {
 		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "designer film: no box %q %q\n", fmt.value(name), fmt.value(text)))
@@ -22,7 +22,7 @@ dtap :: proc(rec: ^film.Recorder, name: string, text: string = "", within: ^ui.B
 	return true
 }
 
-// Shoots a crisp 1280x720 30 fps H.264 tour (~15.5 s) of the Trame Live Designer without opening any desktop window.
+// Shoots a crisp 1280x720 30 fps H.264 tour (~17.5 s) of the Trame Live Designer without opening any desktop window.
 designer_shoot :: proc(path: string) -> string {
 	app := designer_app.open({headless = true, size = {1280, 720}})
 	if app == nil do return "the Live Designer does not open"
@@ -50,65 +50,68 @@ designer_shoot :: proc(path: string) -> string {
 		return why
 	}
 
-	// 1. Opening tour: RGB logo, live Dashboard canvas, component palette, layers, and inspector (~1.2 s).
+	// 1. Opening tour: crisp white-on-blue toggles, organized 4-category palette, live Dashboard with Alert, KPI Grid, Progress & Switch (~1.2 s).
 	film.pointer_show(&rec, true, {640, 360})
 	film.hold(&rec, 1.1)
 
-	// 2. Insert a Badge from the palette, rename to "CANARY", pick Warning variant, add Button "Rollback" (~4.2 s).
-	dtap(&rec, "pal_Badge", glide = 0.30, after = 0.16)
-	if dtap(&rec, "insp_label", glide = 0.30, after = 0.08) {
+	// 2. Edit selected Primary Button height live (Em -> Px), then filter palette for "badge", insert Badge, rename "CANARY", set Warning (~4.4 s).
+	if hm := film.box(&rec, "insp_h_mode"); hm != nil {
+		dtap(&rec, "seg2", within = hm, glide = 0.28, after = 0.25) // Switch Height mode to Px
+	}
+	if dtap(&rec, "pal_filter", glide = 0.28, after = 0.08) {
+		film.type_text(&rec, "badge", 20)
+		film.hold(&rec, 0.25)
+	}
+	dtap(&rec, "pal_Badge", glide = 0.26, after = 0.16)
+	dtap(&rec, "pal_clear", glide = 0.20, after = 0.12)
+	if dtap(&rec, "insp_label", glide = 0.26, after = 0.08) {
 		film.key(&rec, .A, {.Ctrl}, after = 0.05)
 		film.type_text(&rec, "CANARY", 22)
-		film.key(&rec, .Return, after = 0.15)
+		film.key(&rec, .Return, after = 0.14)
 	}
 	if dtap(&rec, "insp_variant", glide = 0.22, after = 0.14) {
-		dtap(&rec, "", "Warning", glide = 0.20, after = 0.22)
-	}
-	dtap(&rec, "pal_Button", glide = 0.30, after = 0.16)
-	if dtap(&rec, "insp_label", glide = 0.30, after = 0.08) {
-		film.key(&rec, .A, {.Ctrl}, after = 0.05)
-		film.type_text(&rec, "Rollback", 22)
-		film.key(&rec, .Return, after = 0.22)
+		dtap(&rec, "", "Warning", glide = 0.20, after = 0.24)
 	}
 
-	// 3. Switch viewport presets (Desktop -> Mobile 390 -> Desktop) and toggle Light / Dark theme (~3.6 s).
-	if vp := film.box(&rec, "vp_mode"); vp != nil {
-		dtap(&rec, "seg2", within = vp, glide = 0.26, after = 0.65) // Mobile 390 responsive layout
+	// 3. Switch to Settings template (Tabs, Segmented, Dropdown, Slider, Switch, Stepper), toggle Light theme & Layers tab (~4.8 s).
+	if dtap(&rec, "tpl_select", glide = 0.28, after = 0.14) {
+		dtap(&rec, "", "Settings", glide = 0.20, after = 0.55)
 	}
-	dtap(&rec, "tb_theme", glide = 0.25, after = 0.85) // Crisp Light mode
+	dtap(&rec, "tb_theme", glide = 0.26, after = 0.85) // High-contrast Light mode
+	if lt := film.box(&rec, "left_tab"); lt != nil {
+		dtap(&rec, "seg1", within = lt, glide = 0.28, after = 0.60) // Layers tab in Light mode
+	}
 	if vp := film.box(&rec, "vp_mode"); vp != nil {
-		dtap(&rec, "seg0", within = vp, glide = 0.26, after = 0.50) // Desktop 1280 in Light mode
+		dtap(&rec, "seg2", within = vp, glide = 0.26, after = 0.55) // Mobile 390 responsive layout
 	}
 	dtap(&rec, "tb_theme", glide = 0.24, after = 0.35) // Back to Dark mode
 
-	// 4. Branching Undo Tree: switch to History Tree, time-travel back, fork a second branch, and fit graph (~3.8 s).
+	// 4. Branching Undo Tree: switch to History view, undo back, fork Branch 2 (Tablet 820), zoom in (~3.6 s).
 	if vm := film.box(&rec, "view_mode"); vm != nil {
-		dtap(&rec, "seg1", within = vm, glide = 0.28, after = 0.55)
+		dtap(&rec, "seg1", within = vm, glide = 0.26, after = 0.50)
 	}
-	dtap(&rec, "tb_undo", glide = 0.25, after = 0.12)
+	dtap(&rec, "tb_undo", glide = 0.24, after = 0.12)
 	dtap(&rec, "tb_undo", glide = 0.04, after = 0.12)
-	dtap(&rec, "tb_undo", glide = 0.04, after = 0.12)
-	dtap(&rec, "tb_undo", glide = 0.04, after = 0.25)
+	dtap(&rec, "tb_undo", glide = 0.04, after = 0.22)
 	if vp := film.box(&rec, "vp_mode"); vp != nil {
-		dtap(&rec, "seg1", within = vp, glide = 0.25, after = 0.35) // Forks Branch 2: Viewport Tablet 820
+		dtap(&rec, "seg1", within = vp, glide = 0.24, after = 0.35) // Fork Branch 2: Tablet 820
 	}
 	if ht := film.box(&rec, "blueprint_history_tree"); ht != nil {
-		// Zoom in slightly on the fork so every label on both branches stays razor-sharp.
-		dtap(&rec, "", "+", within = ht, glide = 0.24, after = 0.90)
+		dtap(&rec, "", "+", within = ht, glide = 0.22, after = 0.85)
 	} else {
-		film.hold(&rec, 0.90)
+		film.hold(&rec, 0.85)
 	}
 
 	// 5. Live syntax-highlighted Formula Code view + smooth scroll + copy toast (~2.8 s).
 	if vm := film.box(&rec, "view_mode"); vm != nil {
-		dtap(&rec, "seg2", within = vm, glide = 0.28, after = 0.50)
+		dtap(&rec, "seg2", within = vm, glide = 0.26, after = 0.45)
 	}
 	if cs := film.box(&rec, "code_scroll"); cs != nil {
 		film.move_to(&rec, film.center(cs), 0.22)
-		film.wheel(&rec, {0, -5}, 0.45)
-		film.hold(&rec, 0.30)
+		film.wheel(&rec, {0, -6}, 0.45)
+		film.hold(&rec, 0.28)
 	}
-	dtap(&rec, "code_copy", glide = 0.24, after = 0.85)
+	dtap(&rec, "code_copy", glide = 0.22, after = 0.80)
 
 	return film.finish(&rec)
 }

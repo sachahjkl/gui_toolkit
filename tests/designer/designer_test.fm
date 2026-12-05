@@ -528,11 +528,44 @@ blueprint_viewport_theme_and_formula_codegen :: proc(t: ^testing.T) {
 	sess.doc.zoom = 1.25
 	sess.doc.dark_mode = false
 
-	// Edit selected node label and insert an Input + Checkbox to verify generated Formula code.
+	// Edit selected node label and insert rich controls with explicit Width & Height sizing to verify Formula codegen.
 	_ = designer.blueprint_set_label(&sess.doc, sess.doc.selected_id, "Launch App", sess.allocator)
 	in_id := designer.blueprint_session_insert(&sess, .Input)
 	_ = designer.blueprint_set_label(&sess.doc, in_id, "API Endpoint", sess.allocator)
 	_ = designer.blueprint_set_placeholder(&sess.doc, in_id, "https://api.example.com", sess.allocator)
+	if inp := designer.blueprint_find(&sess.doc, in_id); inp != nil {
+		inp.width_mode = .Px
+		inp.width_value = 320
+		inp.height_mode = .Px
+		inp.height_value = 42
+	}
+
+	sw_id := designer.blueprint_session_insert(&sess, .Switch)
+	_ = designer.blueprint_set_label(&sess.doc, sw_id, "Auto deploy", sess.allocator)
+	sl_id := designer.blueprint_session_insert(&sess, .Slider)
+	if sl := designer.blueprint_find(&sess.doc, sl_id); sl != nil {
+		sl.min_value = 10
+		sl.max_value = 90
+		sl.value = 50
+		sl.step = 5
+	}
+	st_id := designer.blueprint_session_insert(&sess, .Stepper)
+	_ = st_id
+	dd_id := designer.blueprint_session_insert(&sess, .Dropdown)
+	_ = designer.blueprint_set_options(&sess.doc, dd_id, "Alpha, Beta, Stable", sess.allocator)
+	seg_id := designer.blueprint_session_insert(&sess, .Segmented)
+	_ = designer.blueprint_set_options(&sess.doc, seg_id, "Day, Week, Month", sess.allocator)
+	ta_id := designer.blueprint_session_insert(&sess, .Text_Area)
+	if ta := designer.blueprint_find(&sess.doc, ta_id); ta != nil {
+		ta.height_mode = .Px
+		ta.height_value = 140
+	}
+	tab_id := designer.blueprint_session_insert(&sess, .Tabs)
+	_ = designer.blueprint_set_options(&sess.doc, tab_id, "Overview, Logs, Metrics", sess.allocator)
+	bc_id := designer.blueprint_session_insert(&sess, .Breadcrumb)
+	_ = designer.blueprint_set_options(&sess.doc, bc_id, "Home, Projects, Trame", sess.allocator)
+	chk_id := designer.blueprint_session_insert(&sess, .Checkbox)
+	_ = chk_id
 
 	code := designer.blueprint_emit_formula(&sess.doc, context.allocator)
 	defer memory.allocator_free_string(context.allocator, code)
@@ -544,9 +577,71 @@ blueprint_viewport_theme_and_formula_codegen :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(code, "Mobile 390"), "codegen records active viewport preset")
 	testing.expect(t, strings.contains(code, `"Launch App"`), "codegen reflects live label edit")
 	testing.expect(t, strings.contains(code, "ui.line_edit("), "codegen emits ui.line_edit")
+	testing.expect(t, strings.contains(code, "ui.px(math.round(320 * sc))"), "codegen emits explicit Px width")
+	testing.expect(t, strings.contains(code, "ui.px(math.round(42 * sc))"), "codegen emits explicit Px height")
+	testing.expect(t, strings.contains(code, "ui.px(math.round(140 * sc))"), "codegen emits explicit Text_Area height")
 	testing.expect(t, strings.contains(code, `placeholder = "https://api.example.com"`), "codegen emits placeholder option")
-	testing.expect(t, strings.contains(code, "ui.check_mark("), "codegen emits ui.check_mark")
+	testing.expect(t, strings.contains(code, "ui.text_edit("), "codegen emits ui.text_edit for Text_Area")
+	testing.expect(t, strings.contains(code, "ui.checkbox("), "codegen emits ui.checkbox")
+	testing.expect(t, strings.contains(code, "ui.toggle("), "codegen emits ui.toggle for Switch")
+	testing.expect(t, strings.contains(code, "ui.slider("), "codegen emits ui.slider for Slider")
+	testing.expect(t, strings.contains(code, "ui.number("), "codegen emits ui.number for Stepper")
+	testing.expect(t, strings.contains(code, "ui.dropdown("), "codegen emits ui.dropdown")
+	testing.expect(t, strings.contains(code, "ui.segmented("), "codegen emits ui.segmented")
+	testing.expect(t, strings.contains(code, "ui.tabs("), "codegen emits ui.tabs")
+	testing.expect(t, strings.contains(code, "ui.progress("), "codegen emits ui.progress")
 	testing.expect(t, strings.contains(code, "ui.pill("), "codegen emits ui.pill for badges")
+	testing.expect(t, !strings.contains(code, "ui.em(2)"), "codegen never hardcodes ui.em(2)")
+}
+
+@(test)
+blueprint_all_kinds_containers_and_sizing_modes :: proc(t: ^testing.T) {
+	sess: designer.Blueprint_Session
+	designer.blueprint_session_init(&sess, .Settings)
+	defer designer.blueprint_session_destroy(&sess)
+
+	// Verify all container kinds are recognized.
+	testing.expect(t, designer.blueprint_is_container(.Root), "Root is container")
+	testing.expect(t, designer.blueprint_is_container(.Column), "Column is container")
+	testing.expect(t, designer.blueprint_is_container(.Row), "Row is container")
+	testing.expect(t, designer.blueprint_is_container(.Card), "Card is container")
+	testing.expect(t, designer.blueprint_is_container(.Grid), "Grid is container")
+	testing.expect(t, !designer.blueprint_is_container(.Button), "Button is leaf")
+	testing.expect(t, !designer.blueprint_is_container(.Slider), "Slider is leaf")
+
+	// Nest a Column and Stat inside a 3-column Grid, duplicate the Grid, then delete the duplicate.
+	sess.doc.selected_id = sess.doc.nodes.data[0].id
+	grid_id := designer.blueprint_session_insert(&sess, .Grid)
+	if g := designer.blueprint_find(&sess.doc, grid_id); g != nil {
+		g.columns = 3
+		g.width_mode = .Fill
+		g.height_mode = .Auto
+	}
+	col_id := designer.blueprint_session_insert(&sess, .Column)
+	col := designer.blueprint_find(&sess.doc, col_id)
+	testing.expect(t, col != nil && col.parent_id == grid_id, "Column nests inside Grid")
+
+	stat_id := designer.blueprint_session_insert(&sess, .Stat)
+	stat := designer.blueprint_find(&sess.doc, stat_id)
+	testing.expect(t, stat != nil && stat.parent_id == col_id, "Stat nests inside Column")
+	_ = designer.blueprint_set_secondary_text(&sess.doc, stat_id, "Requests · +18%", sess.allocator)
+	if st := designer.blueprint_find(&sess.doc, stat_id); st != nil {
+		st.height_mode = .Em
+		st.height_value = 6.5
+		st.font_size = 26
+	}
+
+	before := sess.doc.nodes.count
+	dup_grid := designer.blueprint_session_duplicate(&sess, grid_id)
+	testing.expect(t, dup_grid > 0 && sess.doc.nodes.count == before + 3, "Grid subtree duplicated cleanly")
+	testing.expect(t, designer.blueprint_session_delete(&sess, dup_grid), "Grid duplicate deleted cleanly")
+	testing.expect(t, sess.doc.nodes.count == before, "Node count restored after subtree delete")
+
+	// Verify codegen reflects Em sizing and secondary text cleanly.
+	code := designer.blueprint_emit_formula(&sess.doc, context.allocator)
+	defer memory.allocator_free_string(context.allocator, code)
+	testing.expect(t, strings.contains(code, "ui.px(math.round(6.5 * em))"), "codegen emits explicit Em height")
+	testing.expect(t, strings.contains(code, "Requests · +18%"), "codegen emits Stat secondary text")
 }
 
 @(test)

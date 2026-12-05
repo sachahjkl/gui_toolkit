@@ -12,17 +12,41 @@ undo :: #import "../undo"
 // Component types available in the Live Designer palette.
 Node_Kind :: enum u8 {
 	Root,
-	Heading,
-	Text,
+	// Layout
+	Column,
+	Row,
+	Card,
+	Grid,
+	Spacer,
+	Divider,
+	// Controls
 	Button,
 	Primary_Button,
 	Input,
+	Text_Area,
 	Checkbox,
+	Switch,
+	Slider,
+	Stepper,
+	Dropdown,
+	Segmented,
+	// Display
+	Heading,
+	Text,
 	Badge,
-	Divider,
-	Card,
-	Row,
-	Spacer,
+	Progress,
+	Stat,
+	Alert,
+	// Navigation
+	Tabs,
+	Breadcrumb,
+}
+
+Palette_Category :: enum u8 {
+	Layout,
+	Controls,
+	Display,
+	Navigation,
 }
 
 Node_Variant :: enum u8 {
@@ -35,15 +59,18 @@ Node_Variant :: enum u8 {
 }
 
 Node_Align :: enum u8 {
-	Left,
+	Start,
 	Center,
-	Right,
+	End,
+	Stretch,
 }
 
-Width_Mode :: enum u8 {
-	Fill,
+// Explicit sizing mode for both width and height of any blueprint node.
+Size_Mode :: enum u8 {
 	Auto,
-	Fixed,
+	Fill,
+	Px,
+	Em,
 }
 
 Viewport_Preset :: enum u8 {
@@ -61,21 +88,31 @@ Template_Kind :: enum u8 {
 }
 
 Blueprint_Node :: struct {
-	id:          i32,
-	parent_id:   i32,
-	kind:        Node_Kind,
-	label:       string,
-	placeholder: string,
-	variant:     Node_Variant,
-	align:       Node_Align,
-	width_mode:  Width_Mode,
-	fixed_width: f32,
-	padding:     f32,
-	gap:         f32,
-	radius:      f32,
-	spacer_size: f32,
-	checked:     bool,
-	enabled:     bool,
+	id:             i32,
+	parent_id:      i32,
+	kind:           Node_Kind,
+	label:          string,
+	placeholder:    string,
+	secondary_text: string,
+	options:        string,
+	variant:        Node_Variant,
+	align:          Node_Align,
+	width_mode:     Size_Mode,
+	width_value:    f32,
+	height_mode:    Size_Mode,
+	height_value:   f32,
+	font_size:      f32,
+	padding:        f32,
+	gap:            f32,
+	radius:         f32,
+	columns:        i32,
+	checked:        bool,
+	enabled:        bool,
+	value:          f32,
+	min_value:      f32,
+	max_value:      f32,
+	step:           f32,
+	selected_index: i32,
 }
 
 Blueprint :: struct {
@@ -101,29 +138,87 @@ BLUEPRINT_UNDO_LIMIT :: 128
 // Returns true for node kinds that can hold child components.
 blueprint_is_container :: proc(kind: Node_Kind) -> bool {
 	#partial switch kind {
-	case .Root, .Card, .Row:
+	case .Root, .Column, .Row, .Card, .Grid:
 		return true
 	}
 	return false
+}
+
+// Returns the palette category for a component kind.
+blueprint_kind_category :: proc(kind: Node_Kind) -> Palette_Category {
+	switch kind {
+	case .Root, .Column, .Row, .Card, .Grid, .Spacer, .Divider:
+		return .Layout
+	case .Button, .Primary_Button, .Input, .Text_Area, .Checkbox, .Switch, .Slider, .Stepper, .Dropdown, .Segmented:
+		return .Controls
+	case .Heading, .Text, .Badge, .Progress, .Stat, .Alert:
+		return .Display
+	case .Tabs, .Breadcrumb:
+		return .Navigation
+	}
+	return .Layout
+}
+
+blueprint_category_label :: proc(cat: Palette_Category) -> string {
+	switch cat {
+	case .Layout:     return "LAYOUT"
+	case .Controls:   return "CONTROLS"
+	case .Display:    return "DISPLAY"
+	case .Navigation: return "NAVIGATION"
+	}
+	return "LAYOUT"
 }
 
 // Human-readable name for a component kind.
 blueprint_kind_label :: proc(kind: Node_Kind) -> string {
 	switch kind {
 	case .Root:           return "Screen"
-	case .Heading:        return "Heading"
-	case .Text:           return "Text"
+	case .Column:         return "Column"
+	case .Row:            return "Row"
+	case .Card:           return "Card"
+	case .Grid:           return "Grid"
+	case .Spacer:         return "Spacer"
+	case .Divider:        return "Divider"
 	case .Button:         return "Button"
 	case .Primary_Button: return "Primary Button"
 	case .Input:          return "Input"
+	case .Text_Area:      return "Text Area"
 	case .Checkbox:       return "Checkbox"
+	case .Switch:         return "Switch"
+	case .Slider:         return "Slider"
+	case .Stepper:        return "Stepper"
+	case .Dropdown:       return "Dropdown"
+	case .Segmented:      return "Segmented"
+	case .Heading:        return "Heading"
+	case .Text:           return "Text"
 	case .Badge:          return "Badge"
-	case .Divider:        return "Divider"
-	case .Card:           return "Card"
-	case .Row:            return "Row"
-	case .Spacer:         return "Spacer"
+	case .Progress:       return "Progress"
+	case .Stat:           return "Stat"
+	case .Alert:          return "Alert"
+	case .Tabs:           return "Tabs"
+	case .Breadcrumb:     return "Breadcrumb"
 	}
 	return "Component"
+}
+
+blueprint_size_mode_label :: proc(mode: Size_Mode) -> string {
+	switch mode {
+	case .Auto: return "Auto"
+	case .Fill: return "Fill"
+	case .Px:   return "Px"
+	case .Em:   return "Em"
+	}
+	return "Auto"
+}
+
+blueprint_align_label :: proc(a: Node_Align) -> string {
+	switch a {
+	case .Start:   return "Start"
+	case .Center:  return "Center"
+	case .End:     return "End"
+	case .Stretch: return "Stretch"
+	}
+	return "Start"
 }
 
 // Returns the target width in logical pixels for a viewport preset (0 for Fit).
@@ -169,13 +264,37 @@ blueprint_variant_label :: proc(v: Node_Variant) -> string {
 	return "Neutral"
 }
 
+// Splits a comma-separated option list into trimmed non-empty strings.
+blueprint_parse_options :: proc(raw: string, allocator: Allocator = context.temp_allocator) -> []string {
+	out := collections.array_alloc_make(allocator, string, 4)
+	rest := raw
+	for part in strings.split_iterator(&rest, ",") {
+		t := strings.trim_space(part)
+		if len(t) > 0 {
+			collections.array_alloc_append(&out, t)
+		}
+	}
+	if out.count == 0 {
+		collections.array_alloc_append(&out, "Option 1")
+		collections.array_alloc_append(&out, "Option 2")
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+@(private = "file")
+free_node_strings :: proc(n: ^Blueprint_Node, allocator: Allocator) {
+	if len(n.label) > 0 do memory.allocator_free_string(allocator, n.label)
+	if len(n.placeholder) > 0 do memory.allocator_free_string(allocator, n.placeholder)
+	if len(n.secondary_text) > 0 do memory.allocator_free_string(allocator, n.secondary_text)
+	if len(n.options) > 0 do memory.allocator_free_string(allocator, n.options)
+}
+
 // Releases all heap memory owned by `doc`.
 blueprint_destroy :: proc(doc: ^Blueprint, allocator: Allocator) {
 	if doc == nil do return
 	if len(doc.name) > 0 do memory.allocator_free_string(allocator, doc.name)
-	for n in collections.array_alloc_slice(&doc.nodes) {
-		if len(n.label) > 0 do memory.allocator_free_string(allocator, n.label)
-		if len(n.placeholder) > 0 do memory.allocator_free_string(allocator, n.placeholder)
+	for &n in collections.array_alloc_slice(&doc.nodes) {
+		free_node_strings(&n, allocator)
 	}
 	collections.array_alloc_destroy(&doc.nodes)
 	doc^ = {}
@@ -198,6 +317,8 @@ blueprint_clone :: proc(src: ^Blueprint, allocator: Allocator) -> Blueprint {
 		cn := n
 		cn.label = strings.clone_or_empty(allocator, n.label)
 		cn.placeholder = strings.clone_or_empty(allocator, n.placeholder)
+		cn.secondary_text = strings.clone_or_empty(allocator, n.secondary_text)
+		cn.options = strings.clone_or_empty(allocator, n.options)
 		collections.array_alloc_append(&out.nodes, cn)
 	}
 	return out
@@ -239,19 +360,27 @@ blueprint_children :: proc(doc: ^Blueprint, parent_id: i32, allocator: Allocator
 // Returns the default node prototype for a component palette kind.
 blueprint_default_node :: proc(kind: Node_Kind, parent_id: i32, id: i32, allocator: Allocator) -> Blueprint_Node {
 	n := Blueprint_Node{
-		id          = id,
-		parent_id   = parent_id,
-		kind        = kind,
-		variant     = .Neutral,
-		align       = .Left,
-		width_mode  = .Fill,
-		fixed_width = 220,
-		padding     = 0,
-		gap         = 10,
-		radius      = 8,
-		spacer_size = 16,
-		checked     = false,
-		enabled     = true,
+		id             = id,
+		parent_id      = parent_id,
+		kind           = kind,
+		variant        = .Neutral,
+		align          = .Start,
+		width_mode     = .Fill,
+		width_value    = 220,
+		height_mode    = .Auto,
+		height_value   = 36,
+		font_size      = 0,
+		padding        = 0,
+		gap            = 10,
+		radius         = 8,
+		columns        = 2,
+		checked        = false,
+		enabled        = true,
+		value          = 50,
+		min_value      = 0,
+		max_value      = 100,
+		step           = 1,
+		selected_index = 0,
 	}
 	switch kind {
 	case .Root:
@@ -259,44 +388,133 @@ blueprint_default_node :: proc(kind: Node_Kind, parent_id: i32, id: i32, allocat
 		n.padding = 24
 		n.gap = 16
 		n.radius = 12
-	case .Heading:
-		n.label = strings.clone_or_empty(allocator, "Section Heading")
-	case .Text:
-		n.label = strings.clone_or_empty(allocator, "Clear supporting copy with immediate-mode layout.")
-	case .Button:
-		n.label = strings.clone_or_empty(allocator, "Action")
-		n.width_mode = .Auto
-	case .Primary_Button:
-		n.label = strings.clone_or_empty(allocator, "Continue")
-		n.variant = .Primary
-		n.width_mode = .Auto
-	case .Input:
-		n.label = strings.clone_or_empty(allocator, "Field Label")
-		n.placeholder = strings.clone_or_empty(allocator, "Enter value...")
-	case .Checkbox:
-		n.label = strings.clone_or_empty(allocator, "Enable option")
-		n.checked = true
-		n.width_mode = .Auto
-	case .Badge:
-		n.label = strings.clone_or_empty(allocator, "STATUS")
-		n.variant = .Accent
-		n.width_mode = .Auto
-		n.radius = 6
-	case .Divider:
-		n.label = strings.clone_or_empty(allocator, "Divider")
+	case .Column:
+		n.label = strings.clone_or_empty(allocator, "Column")
+		n.padding = 0
+		n.gap = 10
+	case .Row:
+		n.label = strings.clone_or_empty(allocator, "Row")
+		n.padding = 0
+		n.gap = 12
 	case .Card:
 		n.label = strings.clone_or_empty(allocator, "Card")
 		n.padding = 18
 		n.gap = 12
 		n.radius = 10
-	case .Row:
-		n.label = strings.clone_or_empty(allocator, "Row")
+	case .Grid:
+		n.label = strings.clone_or_empty(allocator, "Grid")
 		n.padding = 0
 		n.gap = 12
-		n.radius = 8
+		n.columns = 2
 	case .Spacer:
 		n.label = strings.clone_or_empty(allocator, "Spacer")
-		n.spacer_size = 16
+		n.height_mode = .Px
+		n.height_value = 16
+	case .Divider:
+		n.label = strings.clone_or_empty(allocator, "Divider")
+		n.height_mode = .Px
+		n.height_value = 1
+	case .Button:
+		n.label = strings.clone_or_empty(allocator, "Action")
+		n.width_mode = .Auto
+		n.height_mode = .Em
+		n.height_value = 2.2
+	case .Primary_Button:
+		n.label = strings.clone_or_empty(allocator, "Continue")
+		n.variant = .Primary
+		n.width_mode = .Auto
+		n.height_mode = .Em
+		n.height_value = 2.2
+	case .Input:
+		n.label = strings.clone_or_empty(allocator, "Field Label")
+		n.placeholder = strings.clone_or_empty(allocator, "Enter value...")
+		n.height_mode = .Em
+		n.height_value = 2.2
+	case .Text_Area:
+		n.label = strings.clone_or_empty(allocator, "Notes")
+		n.placeholder = strings.clone_or_empty(allocator, "Write multi-line details...")
+		n.height_mode = .Px
+		n.height_value = 112
+	case .Checkbox:
+		n.label = strings.clone_or_empty(allocator, "Enable option")
+		n.width_mode = .Auto
+		n.checked = true
+	case .Switch:
+		n.label = strings.clone_or_empty(allocator, "Live updates")
+		n.checked = true
+	case .Slider:
+		n.label = strings.clone_or_empty(allocator, "Opacity")
+		n.height_mode = .Em
+		n.height_value = 2.0
+		n.value = 72
+		n.min_value = 0
+		n.max_value = 100
+		n.step = 1
+	case .Stepper:
+		n.label = strings.clone_or_empty(allocator, "Workers")
+		n.width_mode = .Auto
+		n.height_mode = .Em
+		n.height_value = 2.2
+		n.value = 4
+		n.min_value = 1
+		n.max_value = 32
+		n.step = 1
+	case .Dropdown:
+		n.label = strings.clone_or_empty(allocator, "Profile")
+		n.options = strings.clone_or_empty(allocator, "Auto, Balanced, Performance")
+		n.selected_index = 1
+		n.height_mode = .Em
+		n.height_value = 2.2
+	case .Segmented:
+		n.label = strings.clone_or_empty(allocator, "Range")
+		n.options = strings.clone_or_empty(allocator, "Day, Week, Month")
+		n.selected_index = 1
+		n.width_mode = .Auto
+		n.height_mode = .Em
+		n.height_value = 2.2
+	case .Heading:
+		n.label = strings.clone_or_empty(allocator, "Section Heading")
+		n.font_size = 18
+	case .Text:
+		n.label = strings.clone_or_empty(allocator, "Clear supporting copy with immediate-mode layout.")
+		n.font_size = 13
+	case .Badge:
+		n.label = strings.clone_or_empty(allocator, "STATUS")
+		n.variant = .Accent
+		n.width_mode = .Auto
+		n.radius = 6
+	case .Progress:
+		n.label = strings.clone_or_empty(allocator, "Upload progress")
+		n.variant = .Primary
+		n.height_mode = .Px
+		n.height_value = 8
+		n.value = 68
+		n.min_value = 0
+		n.max_value = 100
+		n.step = 1
+	case .Stat:
+		n.label = strings.clone_or_empty(allocator, "0.8 ms")
+		n.secondary_text = strings.clone_or_empty(allocator, "Frame time · -12%")
+		n.variant = .Accent
+		n.padding = 16
+		n.radius = 10
+		n.font_size = 24
+	case .Alert:
+		n.label = strings.clone_or_empty(allocator, "Checks passed")
+		n.secondary_text = strings.clone_or_empty(allocator, "Signed release manifest verified cleanly.")
+		n.variant = .Success
+		n.padding = 14
+		n.radius = 10
+	case .Tabs:
+		n.label = strings.clone_or_empty(allocator, "Sections")
+		n.options = strings.clone_or_empty(allocator, "Overview, Analytics, Billing")
+		n.selected_index = 0
+		n.height_mode = .Em
+		n.height_value = 2.2
+	case .Breadcrumb:
+		n.label = strings.clone_or_empty(allocator, "Path")
+		n.options = strings.clone_or_empty(allocator, "Workspace, Trame, Designer")
+		n.selected_index = 2
 	}
 	return n
 }
@@ -321,28 +539,95 @@ blueprint_set_placeholder :: proc(doc: ^Blueprint, id: i32, text: string, alloca
 	return true
 }
 
-// Appends a node to `doc` with `parent_id` and returns its new ID.
+// Replaces `node.secondary_text` safely with a heap-owned copy.
+blueprint_set_secondary_text :: proc(doc: ^Blueprint, id: i32, text: string, allocator: Allocator) -> bool {
+	n := blueprint_find(doc, id)
+	if n == nil || n.secondary_text == text do return false
+	if len(n.secondary_text) > 0 do memory.allocator_free_string(allocator, n.secondary_text)
+	n.secondary_text = strings.clone_or_empty(allocator, text)
+	doc.serial += 1
+	return true
+}
+
+// Replaces `node.options` safely with a heap-owned copy.
+blueprint_set_options :: proc(doc: ^Blueprint, id: i32, text: string, allocator: Allocator) -> bool {
+	n := blueprint_find(doc, id)
+	if n == nil || n.options == text do return false
+	if len(n.options) > 0 do memory.allocator_free_string(allocator, n.options)
+	n.options = strings.clone_or_empty(allocator, text)
+	doc.serial += 1
+	return true
+}
+
+// Appends a node initialized from `blueprint_default_node` with optional overrides.
 @(private = "file")
-bp_add :: proc(doc: ^Blueprint, parent_id: i32, kind: Node_Kind, label: string, allocator: Allocator, placeholder: string = "", variant: Node_Variant = .Neutral, align: Node_Align = .Left, width_mode: Width_Mode = .Fill, fixed_width: f32 = 220, padding: f32 = 0, gap: f32 = 10, radius: f32 = 8, spacer_size: f32 = 16, checked: bool = false, enabled: bool = true) -> i32 {
+bp_add :: proc(
+	doc: ^Blueprint,
+	parent_id: i32,
+	kind: Node_Kind,
+	label: string,
+	allocator: Allocator,
+	placeholder: string = "",
+	secondary_text: string = "",
+	options: string = "",
+	variant: Maybe(Node_Variant) = nil,
+	align: Node_Align = .Start,
+	width_mode: Maybe(Size_Mode) = nil,
+	width_value: f32 = -1,
+	height_mode: Maybe(Size_Mode) = nil,
+	height_value: f32 = -1,
+	font_size: f32 = -1,
+	padding: f32 = -1,
+	gap: f32 = -1,
+	radius: f32 = -1,
+	columns: i32 = 0,
+	checked: Maybe(bool) = nil,
+	enabled: bool = true,
+	value: Maybe(f32) = nil,
+	min_value: Maybe(f32) = nil,
+	max_value: Maybe(f32) = nil,
+	step: f32 = 0,
+	selected_index: i32 = -1,
+) -> i32 {
 	id := doc.next_id
 	doc.next_id += 1
-	collections.array_alloc_append(&doc.nodes, Blueprint_Node{
-		id          = id,
-		parent_id   = parent_id,
-		kind        = kind,
-		label       = strings.clone_or_empty(allocator, label),
-		placeholder = strings.clone_or_empty(allocator, placeholder),
-		variant     = variant,
-		align       = align,
-		width_mode  = width_mode,
-		fixed_width = fixed_width,
-		padding     = padding,
-		gap         = gap,
-		radius      = radius,
-		spacer_size = spacer_size,
-		checked     = checked,
-		enabled     = enabled,
-	})
+	n := blueprint_default_node(kind, parent_id, id, allocator)
+	if label != "" {
+		if len(n.label) > 0 do memory.allocator_free_string(allocator, n.label)
+		n.label = strings.clone_or_empty(allocator, label)
+	}
+	if placeholder != "" {
+		if len(n.placeholder) > 0 do memory.allocator_free_string(allocator, n.placeholder)
+		n.placeholder = strings.clone_or_empty(allocator, placeholder)
+	}
+	if secondary_text != "" {
+		if len(n.secondary_text) > 0 do memory.allocator_free_string(allocator, n.secondary_text)
+		n.secondary_text = strings.clone_or_empty(allocator, secondary_text)
+	}
+	if options != "" {
+		if len(n.options) > 0 do memory.allocator_free_string(allocator, n.options)
+		n.options = strings.clone_or_empty(allocator, options)
+	}
+	if v, ok := variant.?; ok do n.variant = v
+	n.align = align
+	if wm, ok := width_mode.?; ok do n.width_mode = wm
+	if width_value >= 0 do n.width_value = width_value
+	if hm, ok := height_mode.?; ok do n.height_mode = hm
+	if height_value >= 0 do n.height_value = height_value
+	if font_size >= 0 do n.font_size = font_size
+	if padding >= 0 do n.padding = padding
+	if gap >= 0 do n.gap = gap
+	if radius >= 0 do n.radius = radius
+	if columns > 0 do n.columns = columns
+	if c, ok := checked.?; ok do n.checked = c
+	n.enabled = enabled
+	if val, ok := value.?; ok do n.value = val
+	if mn, ok := min_value.?; ok do n.min_value = mn
+	if mx, ok := max_value.?; ok do n.max_value = mx
+	if step > 0 do n.step = step
+	if selected_index >= 0 do n.selected_index = selected_index
+
+	collections.array_alloc_append(&doc.nodes, n)
 	return id
 }
 
@@ -350,7 +635,7 @@ bp_add :: proc(doc: ^Blueprint, parent_id: i32, kind: Node_Kind, label: string, 
 blueprint_make_template :: proc(tpl: Template_Kind, allocator: Allocator, viewport: Viewport_Preset = .Desktop, zoom: f32 = 1.0, dark_mode: bool = true) -> Blueprint {
 	doc := Blueprint{
 		name        = strings.clone_or_empty(allocator, blueprint_template_label(tpl)),
-		nodes       = collections.array_alloc_make(allocator, Blueprint_Node, 16),
+		nodes       = collections.array_alloc_make(allocator, Blueprint_Node, 20),
 		next_id     = 1,
 		selected_id = 1,
 		viewport    = viewport,
@@ -364,51 +649,46 @@ blueprint_make_template :: proc(tpl: Template_Kind, allocator: Allocator, viewpo
 	case .Dashboard:
 		root := bp_add(&doc, 0, .Root, "Dashboard", allocator, padding = 24, gap = 16, radius = 12)
 		hdr := bp_add(&doc, root, .Row, "Header Row", allocator, gap = 12)
-		_ = bp_add(&doc, hdr, .Heading, "Telemetry Overview", allocator, width_mode = .Auto)
+		_ = bp_add(&doc, hdr, .Heading, "Telemetry Overview", allocator, width_mode = .Auto, font_size = 19)
 		_ = bp_add(&doc, hdr, .Badge, "LIVE", allocator, variant = .Success, width_mode = .Auto, radius = 6)
 		_ = bp_add(&doc, hdr, .Spacer, "Spacer", allocator)
-		cta := bp_add(&doc, hdr, .Primary_Button, "Deploy Release", allocator, variant = .Primary, width_mode = .Auto)
-		_ = bp_add(&doc, root, .Divider, "Divider", allocator)
+		cta := bp_add(&doc, hdr, .Primary_Button, "Deploy Release", allocator, variant = .Primary, width_mode = .Auto, height_mode = .Em, height_value = 2.3)
 
-		kpis := bp_add(&doc, root, .Row, "Metrics Row", allocator, gap = 14)
-		c1 := bp_add(&doc, kpis, .Card, "Frame Card", allocator, padding = 16, gap = 6, radius = 10)
-		_ = bp_add(&doc, c1, .Badge, "FRAME TIME", allocator, variant = .Accent, width_mode = .Auto, radius = 6)
-		_ = bp_add(&doc, c1, .Heading, "0.8 ms", allocator)
-		_ = bp_add(&doc, c1, .Text, "Damaged-rect GPU pass with Slug text.", allocator)
+		_ = bp_add(&doc, root, .Alert, "Pipeline healthy", allocator, secondary_text = "Damaged-rect GPU pass active with Slug text and zero dropped frames.", variant = .Success)
 
-		c2 := bp_add(&doc, kpis, .Card, "Idle Card", allocator, padding = 16, gap = 6, radius = 10)
-		_ = bp_add(&doc, c2, .Badge, "IDLE CPU", allocator, variant = .Success, width_mode = .Auto, radius = 6)
-		_ = bp_add(&doc, c2, .Heading, "0.0 %", allocator)
-		_ = bp_add(&doc, c2, .Text, "Sleeps cleanly until next input event.", allocator)
+		kpis := bp_add(&doc, root, .Grid, "KPI Grid", allocator, gap = 14, columns = 2)
+		_ = bp_add(&doc, kpis, .Stat, "0.8 ms", allocator, secondary_text = "FRAME TIME · -14% vs baseline", variant = .Accent, padding = 16, radius = 10, font_size = 24)
+		_ = bp_add(&doc, kpis, .Stat, "0.0 %", allocator, secondary_text = "IDLE CPU · event-driven wake", variant = .Success, padding = 16, radius = 10, font_size = 24)
 
 		panel := bp_add(&doc, root, .Card, "Release Panel", allocator, padding = 18, gap = 12, radius = 10)
-		_ = bp_add(&doc, panel, .Heading, "Quick Release", allocator)
-		_ = bp_add(&doc, panel, .Input, "Version Tag", allocator, placeholder = "v0.9.4")
-		_ = bp_add(&doc, panel, .Checkbox, "Verify Minisign checksums", allocator, width_mode = .Auto, checked = true)
+		_ = bp_add(&doc, panel, .Heading, "Quick Release", allocator, font_size = 16)
+		_ = bp_add(&doc, panel, .Progress, "Rollout completion", allocator, variant = .Primary, height_mode = .Px, height_value = 8, value = 78)
+		_ = bp_add(&doc, panel, .Input, "Version Tag", allocator, placeholder = "v0.9.4", height_mode = .Em, height_value = 2.3)
+		_ = bp_add(&doc, panel, .Switch, "Verify Minisign checksums", allocator, checked = true)
 		actions := bp_add(&doc, panel, .Row, "Action Row", allocator, gap = 10)
-		_ = bp_add(&doc, actions, .Primary_Button, "Publish", allocator, variant = .Primary, width_mode = .Auto)
-		_ = bp_add(&doc, actions, .Button, "Dry Run", allocator, variant = .Neutral, width_mode = .Auto)
+		_ = bp_add(&doc, actions, .Primary_Button, "Publish", allocator, variant = .Primary, width_mode = .Auto, height_mode = .Em, height_value = 2.3)
+		_ = bp_add(&doc, actions, .Button, "Dry Run", allocator, variant = .Neutral, width_mode = .Auto, height_mode = .Em, height_value = 2.3)
 		doc.selected_id = cta
 
 	case .App_Shell:
 		root := bp_add(&doc, 0, .Root, "App Shell", allocator, padding = 20, gap = 14, radius = 12)
 		bar := bp_add(&doc, root, .Row, "Top Bar", allocator, gap = 10)
-		_ = bp_add(&doc, bar, .Heading, "Workspace", allocator, width_mode = .Auto)
-		_ = bp_add(&doc, bar, .Badge, "NATIVE", allocator, variant = .Accent, width_mode = .Auto, radius = 6)
+		_ = bp_add(&doc, bar, .Breadcrumb, "Path", allocator, options = "Workspace, Trame, Designer", selected_index = 2, width_mode = .Auto)
 		_ = bp_add(&doc, bar, .Spacer, "Spacer", allocator)
 		_ = bp_add(&doc, bar, .Button, "Share", allocator, width_mode = .Auto)
 		_ = bp_add(&doc, bar, .Primary_Button, "New File", allocator, variant = .Primary, width_mode = .Auto)
-		_ = bp_add(&doc, root, .Divider, "Divider", allocator)
+
+		_ = bp_add(&doc, root, .Tabs, "Workspace Tabs", allocator, options = "Overview, Components, Builds", selected_index = 0)
 
 		body := bp_add(&doc, root, .Row, "Split Body", allocator, gap = 16)
-		nav := bp_add(&doc, body, .Card, "Sidebar", allocator, width_mode = .Fixed, fixed_width = 190, padding = 14, gap = 8, radius = 10)
-		_ = bp_add(&doc, nav, .Text, "Views", allocator)
-		_ = bp_add(&doc, nav, .Button, "Overview", allocator, variant = .Accent)
-		_ = bp_add(&doc, nav, .Button, "Documents", allocator)
-		_ = bp_add(&doc, nav, .Button, "History", allocator)
+		nav := bp_add(&doc, body, .Card, "Sidebar", allocator, width_mode = .Px, width_value = 186, padding = 14, gap = 8, radius = 10)
+		_ = bp_add(&doc, nav, .Badge, "NATIVE", allocator, variant = .Accent, width_mode = .Auto)
+		_ = bp_add(&doc, nav, .Button, "Overview", allocator, variant = .Primary, width_mode = .Fill)
+		_ = bp_add(&doc, nav, .Button, "Documents", allocator, width_mode = .Fill)
+		_ = bp_add(&doc, nav, .Button, "History", allocator, width_mode = .Fill)
 
 		main_card := bp_add(&doc, body, .Card, "Main View", allocator, padding = 18, gap = 12, radius = 10)
-		_ = bp_add(&doc, main_card, .Heading, "Active Project", allocator)
+		_ = bp_add(&doc, main_card, .Heading, "Active Project", allocator, font_size = 18)
 		_ = bp_add(&doc, main_card, .Text, "Plain Formula procedures rebuild layout each frame while focus and scroll persist by key.", allocator)
 		_ = bp_add(&doc, main_card, .Input, "Quick Filter", allocator, placeholder = "Filter modules...")
 		row := bp_add(&doc, main_card, .Row, "Footer Row", allocator, gap = 10)
@@ -418,18 +698,18 @@ blueprint_make_template :: proc(tpl: Template_Kind, allocator: Allocator, viewpo
 
 	case .Settings:
 		root := bp_add(&doc, 0, .Root, "Settings", allocator, padding = 24, gap = 16, radius = 12)
-		_ = bp_add(&doc, root, .Heading, "Preferences", allocator)
-		_ = bp_add(&doc, root, .Text, "All settings take effect immediately with zero restart.", allocator)
-		_ = bp_add(&doc, root, .Divider, "Divider", allocator)
+		_ = bp_add(&doc, root, .Heading, "Preferences", allocator, font_size = 20)
+		_ = bp_add(&doc, root, .Tabs, "Settings Sections", allocator, options = "Appearance, Performance, Updates", selected_index = 0)
 
 		c1 := bp_add(&doc, root, .Card, "Appearance", allocator, padding = 18, gap = 12, radius = 10)
-		_ = bp_add(&doc, c1, .Heading, "Appearance", allocator)
-		_ = bp_add(&doc, c1, .Checkbox, "Follow system light and dark mode", allocator, width_mode = .Auto, checked = true)
-		_ = bp_add(&doc, c1, .Checkbox, "Reduce motion animations", allocator, width_mode = .Auto, checked = false)
-		_ = bp_add(&doc, c1, .Input, "Monospace Font", allocator, placeholder = "Paper Mono")
+		_ = bp_add(&doc, c1, .Segmented, "Density", allocator, options = "Compact, Balanced, Relaxed", selected_index = 1, width_mode = .Fill)
+		_ = bp_add(&doc, c1, .Dropdown, "Theme Family", allocator, options = "Midnight, Ember, Glacier, Nord", selected_index = 0)
+		_ = bp_add(&doc, c1, .Slider, "Interface Scale", allocator, value = 100, min_value = 75, max_value = 150, step = 5)
+		_ = bp_add(&doc, c1, .Switch, "Follow system light and dark mode", allocator, checked = true)
+		_ = bp_add(&doc, c1, .Switch, "Reduce motion animations", allocator, checked = false)
 
-		c2 := bp_add(&doc, root, .Card, "Updates", allocator, padding = 18, gap = 12, radius = 10)
-		_ = bp_add(&doc, c2, .Heading, "Updates", allocator)
+		c2 := bp_add(&doc, root, .Card, "Worker Pool", allocator, padding = 18, gap = 12, radius = 10)
+		_ = bp_add(&doc, c2, .Stepper, "Background Threads", allocator, value = 4, min_value = 1, max_value = 16, step = 1)
 		_ = bp_add(&doc, c2, .Checkbox, "Verify signed release manifests", allocator, width_mode = .Auto, checked = true)
 		row := bp_add(&doc, c2, .Row, "Save Row", allocator, gap = 10)
 		_ = bp_add(&doc, row, .Primary_Button, "Save Changes", allocator, variant = .Primary, width_mode = .Auto)
@@ -438,16 +718,16 @@ blueprint_make_template :: proc(tpl: Template_Kind, allocator: Allocator, viewpo
 
 	case .Dialog:
 		root := bp_add(&doc, 0, .Root, "Dialog", allocator, padding = 24, gap = 16, radius = 12)
-		dlg := bp_add(&doc, root, .Card, "Export Dialog", allocator, align = .Center, width_mode = .Fixed, fixed_width = 440, padding = 22, gap = 14, radius = 12)
+		dlg := bp_add(&doc, root, .Card, "Export Dialog", allocator, align = .Center, width_mode = .Px, width_value = 460, padding = 22, gap = 14, radius = 12)
 		top := bp_add(&doc, dlg, .Row, "Title Row", allocator, gap = 10)
-		_ = bp_add(&doc, top, .Heading, "Export Formula Module", allocator, width_mode = .Auto)
+		_ = bp_add(&doc, top, .Heading, "Export Formula Module", allocator, width_mode = .Auto, font_size = 18)
 		_ = bp_add(&doc, top, .Spacer, "Spacer", allocator)
 		_ = bp_add(&doc, top, .Badge, "READY", allocator, variant = .Success, width_mode = .Auto, radius = 6)
-		_ = bp_add(&doc, dlg, .Text, "Generate clean trame:ui source code matching your component tree.", allocator)
-		_ = bp_add(&doc, dlg, .Divider, "Divider", allocator)
-		_ = bp_add(&doc, dlg, .Input, "Module Name", allocator, placeholder = "designer_view")
+		_ = bp_add(&doc, dlg, .Alert, "Atomic off-thread export", allocator, secondary_text = "Writes generated trame:ui source without blocking the interface thread.", variant = .Accent)
+		_ = bp_add(&doc, dlg, .Input, "Module Name", allocator, placeholder = "designed_view")
+		_ = bp_add(&doc, dlg, .Text_Area, "Header Comment", allocator, placeholder = "Optional license or usage note...", height_mode = .Px, height_value = 84)
 		_ = bp_add(&doc, dlg, .Checkbox, "Include standalone main entry point", allocator, width_mode = .Auto, checked = true)
-		_ = bp_add(&doc, dlg, .Spacer, "Spacer", allocator, spacer_size = 8)
+		_ = bp_add(&doc, dlg, .Divider, "Divider", allocator)
 		btns := bp_add(&doc, dlg, .Row, "Dialog Buttons", allocator, gap = 10)
 		_ = bp_add(&doc, btns, .Spacer, "Spacer", allocator)
 		_ = bp_add(&doc, btns, .Button, "Cancel", allocator, width_mode = .Auto)
@@ -519,6 +799,8 @@ dup_subtree :: proc(doc: ^Blueprint, src_id: i32, new_parent_id: i32, insert_at:
 	copy_node.parent_id = new_parent_id
 	copy_node.label = strings.clone_or_empty(allocator, src.label)
 	copy_node.placeholder = strings.clone_or_empty(allocator, src.placeholder)
+	copy_node.secondary_text = strings.clone_or_empty(allocator, src.secondary_text)
+	copy_node.options = strings.clone_or_empty(allocator, src.options)
 
 	// Capture existing children before mutating `doc.nodes`.
 	child_ids := blueprint_children(doc, src_id, context.temp_allocator)
@@ -572,12 +854,11 @@ blueprint_delete :: proc(doc: ^Blueprint, node_id: i32, allocator: Allocator) ->
 
 	write := 0
 	for read in 0 ..< doc.nodes.count {
-		n := doc.nodes.data[read]
+		n := &doc.nodes.data[read]
 		if collections.map_alloc_get_or_zero(&remove_set, n.id) {
-			if len(n.label) > 0 do memory.allocator_free_string(allocator, n.label)
-			if len(n.placeholder) > 0 do memory.allocator_free_string(allocator, n.placeholder)
+			free_node_strings(n, allocator)
 		} else {
-			doc.nodes.data[write] = n
+			doc.nodes.data[write] = n^
 			write += 1
 		}
 	}

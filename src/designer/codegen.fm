@@ -7,7 +7,7 @@ fmt :: #import "std:format"
 
 // Emits clean, copy-ready `trame:ui` Formula source code corresponding to `doc`.
 blueprint_emit_formula :: proc(doc: ^Blueprint, allocator: Allocator = context.allocator) -> string {
-	b := strings.allocator_builder_make(allocator, 1024)
+	b := strings.allocator_builder_make(allocator, 1536)
 	if doc == nil || doc.nodes.count == 0 {
 		strings.allocator_builder_append_string(&b, "#module designed_view\n")
 		return strings.allocator_builder_to_string(&b)
@@ -19,21 +19,37 @@ blueprint_emit_formula :: proc(doc: ^Blueprint, allocator: Allocator = context.a
 	strings.allocator_builder_append_string(&b, "#import \"std:math\"\n")
 	strings.allocator_builder_append_string(&b, "#import \"trame:ui\"\n\n")
 
-	// Emit state struct for interactive fields (inputs and checkboxes).
+	// Emit state struct for interactive controls.
 	has_state := false
 	for n in doc.nodes.data[:doc.nodes.count] {
-		if n.kind == .Input || n.kind == .Checkbox {
+		#partial switch n.kind {
+		case .Input, .Text_Area, .Checkbox, .Switch, .Slider, .Stepper, .Dropdown, .Segmented, .Tabs:
 			has_state = true
-			break
 		}
+		if has_state do break
 	}
 	if has_state {
 		strings.allocator_builder_append_string(&b, "View_State :: struct {\n")
 		for n in doc.nodes.data[:doc.nodes.count] {
-			if n.kind == .Input {
+			#partial switch n.kind {
+			case .Input:
 				strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "\tinput_%d: ui.Line_Edit,\n", fmt.value(n.id)))
-			} else if n.kind == .Checkbox {
+			case .Text_Area:
+				strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "\ttextarea_%d: ui.Text_Edit,\n", fmt.value(n.id)))
+			case .Checkbox:
 				strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "\tcheck_%d: bool,\n", fmt.value(n.id)))
+			case .Switch:
+				strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "\tswitch_%d: bool,\n", fmt.value(n.id)))
+			case .Slider:
+				strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "\tslider_%d: f32,\n", fmt.value(n.id)))
+			case .Stepper:
+				strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "\tstepper_%d: f32,\n", fmt.value(n.id)))
+			case .Dropdown:
+				strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "\tdropdown_%d: int,\n", fmt.value(n.id)))
+			case .Segmented:
+				strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "\tsegmented_%d: int,\n", fmt.value(n.id)))
+			case .Tabs:
+				strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "\ttabs_%d: int,\n", fmt.value(n.id)))
 			}
 		}
 		strings.allocator_builder_append_string(&b, "}\n\n")
@@ -46,6 +62,7 @@ blueprint_emit_formula :: proc(doc: ^Blueprint, allocator: Allocator = context.a
 		strings.allocator_builder_append_string(&b, "build_view :: proc() {\n")
 	}
 	strings.allocator_builder_append_string(&b, "\tsc := max(ui.scale(), f32(1))\n")
+	strings.allocator_builder_append_string(&b, "\tem := ui.font_size()\n")
 	if vp_w > 0 {
 		strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "\t// Viewport preset: %s (%.0f px)\n", fmt.value(blueprint_viewport_label(doc.viewport)), fmt.value(vp_w)))
 	}
@@ -80,21 +97,34 @@ escaped_str :: proc(s: string) -> string {
 }
 
 @(private = "file")
-width_expr :: proc(n: ^Blueprint_Node) -> string {
-	switch n.width_mode {
-	case .Fill:  return "ui.fill()"
-	case .Auto:  return "ui.children_sum()"
-	case .Fixed: return fmt.printf_alloc(context.temp_allocator, "ui.px(math.round(%.0f * sc))", fmt.value(n.fixed_width))
+fmt_num :: proc(v: f32) -> string {
+	if math.absolute(v - math.round(v)) < 0.005 {
+		return fmt.printf_alloc(context.temp_allocator, "%.0f", fmt.value(math.round(v)))
 	}
-	return "ui.fill()"
+	if math.absolute(v * 10 - math.round(v * 10)) < 0.05 {
+		return fmt.printf_alloc(context.temp_allocator, "%.1f", fmt.value(v))
+	}
+	return fmt.printf_alloc(context.temp_allocator, "%.2f", fmt.value(v))
+}
+
+@(private = "file")
+size_expr :: proc(mode: Size_Mode, val: f32, auto_expr: string = "ui.children_sum()") -> string {
+	switch mode {
+	case .Auto: return auto_expr
+	case .Fill: return "ui.fill()"
+	case .Px:   return fmt.printf_alloc(context.temp_allocator, "ui.px(math.round(%s * sc))", fmt.value(fmt_num(val)))
+	case .Em:   return fmt.printf_alloc(context.temp_allocator, "ui.px(math.round(%s * em))", fmt.value(fmt_num(val)))
+	}
+	return auto_expr
 }
 
 @(private = "file")
 align_cross :: proc(a: Node_Align) -> string {
 	switch a {
-	case .Left:   return ".Start"
-	case .Center: return ".Center"
-	case .Right:  return ".End"
+	case .Start:   return ".Start"
+	case .Center:  return ".Center"
+	case .End:     return ".End"
+	case .Stretch: return ".Start"
 	}
 	return ".Start"
 }
@@ -102,9 +132,10 @@ align_cross :: proc(a: Node_Align) -> string {
 @(private = "file")
 align_text :: proc(a: Node_Align) -> string {
 	switch a {
-	case .Left:   return ".Left"
-	case .Center: return ".Center"
-	case .Right:  return ".Right"
+	case .Start:   return ".Left"
+	case .Center:  return ".Center"
+	case .End:     return ".Right"
+	case .Stretch: return ".Left"
 	}
 	return ".Left"
 }
@@ -114,7 +145,7 @@ variant_intent :: proc(v: Node_Variant) -> string {
 	switch v {
 	case .Neutral: return ".Neutral"
 	case .Primary: return ".Primary"
-	case .Accent:  return ".Primary"
+	case .Accent:  return ".Info"
 	case .Success: return ".Success"
 	case .Warning: return ".Warning"
 	case .Danger:  return ".Danger"
@@ -127,7 +158,7 @@ variant_color_expr :: proc(v: Node_Variant) -> string {
 	switch v {
 	case .Neutral: return `ui.color("border")`
 	case .Primary: return `ui.color("accent")`
-	case .Accent:  return `ui.hue(.Cyan)`
+	case .Accent:  return "ui.hue(.Cyan)"
 	case .Success: return "ui.hue(.Green)"
 	case .Warning: return "ui.hue(.Yellow)"
 	case .Danger:  return "ui.hue(.Red)"
@@ -136,111 +167,184 @@ variant_color_expr :: proc(v: Node_Variant) -> string {
 }
 
 @(private = "file")
+options_slice_expr :: proc(raw: string) -> string {
+	opts := blueprint_parse_options(raw, context.temp_allocator)
+	b := strings.allocator_builder_make(context.temp_allocator, 64)
+	strings.allocator_builder_append_string(&b, "[]string{")
+	for opt, i in opts {
+		if i > 0 do strings.allocator_builder_append_string(&b, ", ")
+		strings.allocator_builder_append_string(&b, escaped_str(opt))
+	}
+	strings.allocator_builder_append_byte(&b, '}')
+	return strings.allocator_builder_to_string(&b)
+}
+
+@(private = "file")
+emit_padded_children :: proc(b: ^strings.Allocator_Builder, doc: ^Blueprint, n: ^Blueprint_Node, depth: int, has_state: bool, prefix: string) {
+	pad := math.round(n.padding)
+	inner_h := n.kind == .Root ? "ui.fill()" : "ui.children_sum()"
+	if pad > 0 {
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = ui.fill(), height = %s, axis = .X})\n", fmt.value(inner_h)))
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.row(.Start, {}, \"###%s_in_%d\") {\n", fmt.value(prefix), fmt.value(n.id)))
+		append_indent(b, depth + 1)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
+		append_indent(b, depth + 1)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = ui.fill(), height = %s, axis = .Y})\n", fmt.value(inner_h)))
+		append_indent(b, depth + 1)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.column(%s, {}, \"###%s_body_%d\") {\n", fmt.value(align_cross(n.align)), fmt.value(prefix), fmt.value(n.id)))
+		emit_children(b, doc, n, depth + 2, has_state)
+		append_indent(b, depth + 1)
+		strings.allocator_builder_append_string(b, "}\n")
+		append_indent(b, depth + 1)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, "}\n")
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
+	} else {
+		emit_children(b, doc, n, depth, has_state)
+	}
+}
+
+@(private = "file")
 emit_node :: proc(b: ^strings.Allocator_Builder, doc: ^Blueprint, n: ^Blueprint_Node, depth: int, has_state: bool) {
 	switch n.kind {
 	case .Root:
-		pad := math.round(n.padding)
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, bg = ui.color(\"background\")})\n"))
+		strings.allocator_builder_append_string(b, "ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, bg = ui.color(\"background\")})\n")
 		append_indent(b, depth)
 		strings.allocator_builder_append_string(b, "if ui.column(.Start, {.Draw_Background}, \"###root\") {\n")
-		if pad > 0 {
-			append_indent(b, depth + 1)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
-			append_indent(b, depth + 1)
-			strings.allocator_builder_append_string(b, "ui.next({width = ui.fill(), height = ui.fill(), axis = .X})\n")
-			append_indent(b, depth + 1)
-			strings.allocator_builder_append_string(b, "if ui.row(.Start, {}, \"###root_pad\") {\n")
-			append_indent(b, depth + 2)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
-			append_indent(b, depth + 2)
-			strings.allocator_builder_append_string(b, "ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})\n")
-			append_indent(b, depth + 2)
-			strings.allocator_builder_append_string(b, "if ui.column(.Start, {}, \"###root_body\") {\n")
-			emit_children(b, doc, n, depth + 3, has_state)
-			append_indent(b, depth + 2)
-			strings.allocator_builder_append_string(b, "}\n")
-			append_indent(b, depth + 2)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
-			append_indent(b, depth + 1)
-			strings.allocator_builder_append_string(b, "}\n")
-			append_indent(b, depth + 1)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
-		} else {
-			emit_children(b, doc, n, depth + 1, has_state)
-		}
+		emit_padded_children(b, doc, n, depth + 1, has_state, "root")
 		append_indent(b, depth)
 		strings.allocator_builder_append_string(b, "}\n")
 
-	case .Card:
-		pad := math.round(n.padding)
-		rad := math.round(n.radius)
+	case .Column:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(
-			context.temp_allocator,
-			"ui.next({width = %s, height = ui.children_sum(), axis = .Y, bg = ui.color(\"well\"), border = ui.color(\"border\"), radius = math.round(%.0f * sc)})\n",
-			fmt.value(width_expr(n)),
-			fmt.value(rad),
-		))
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s, axis = .Y})\n", fmt.value(w), fmt.value(h)))
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.column(%s, {.Draw_Background, .Draw_Border, .Fixed_Radius}, \"###card_%d\") {\n", fmt.value(align_cross(n.align)), fmt.value(n.id)))
-		if pad > 0 {
-			append_indent(b, depth + 1)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
-			append_indent(b, depth + 1)
-			strings.allocator_builder_append_string(b, "ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})\n")
-			append_indent(b, depth + 1)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.row(.Start, {}, \"###card_in_%d\") {\n", fmt.value(n.id)))
-			append_indent(b, depth + 2)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
-			append_indent(b, depth + 2)
-			strings.allocator_builder_append_string(b, "ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})\n")
-			append_indent(b, depth + 2)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.column(%s, {}, \"###card_body_%d\") {\n", fmt.value(align_cross(n.align)), fmt.value(n.id)))
-			emit_children(b, doc, n, depth + 3, has_state)
-			append_indent(b, depth + 2)
-			strings.allocator_builder_append_string(b, "}\n")
-			append_indent(b, depth + 2)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
-			append_indent(b, depth + 1)
-			strings.allocator_builder_append_string(b, "}\n")
-			append_indent(b, depth + 1)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(pad)))
-		} else {
-			emit_children(b, doc, n, depth + 1, has_state)
-		}
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.column(%s, {}, \"###col_%d\") {\n", fmt.value(align_cross(n.align)), fmt.value(n.id)))
+		emit_padded_children(b, doc, n, depth + 1, has_state, "col")
 		append_indent(b, depth)
 		strings.allocator_builder_append_string(b, "}\n")
 
 	case .Row:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = ui.children_sum(), axis = .X, cross = .Center})\n", fmt.value(width_expr(n))))
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s, axis = .X, cross = %s})\n", fmt.value(w), fmt.value(h), fmt.value(align_cross(n.align))))
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.row(.Center, {}, \"###row_%d\") {\n", fmt.value(n.id)))
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.row(%s, {}, \"###row_%d\") {\n", fmt.value(align_cross(n.align)), fmt.value(n.id)))
 		emit_children(b, doc, n, depth + 1, has_state)
 		append_indent(b, depth)
 		strings.allocator_builder_append_string(b, "}\n")
 
-	case .Heading:
-		w := n.width_mode == .Auto ? "ui.text_size(0)" : width_expr(n)
+	case .Card:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		rad := math.round(n.radius)
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = ui.text_size(2), font_size = math.round(18 * sc), text_align = %s})\n", fmt.value(w), fmt.value(align_text(n.align))))
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(
+			context.temp_allocator,
+			"ui.next({width = %s, height = %s, axis = .Y, bg = ui.color(\"well\"), border = ui.color(\"border\"), radius = math.round(%.0f * sc)})\n",
+			fmt.value(w),
+			fmt.value(h),
+			fmt.value(rad),
+		))
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.build_box({.Draw_Text, .No_Text_Trunc}, %s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###h_%d", fmt.value(n.label), fmt.value(n.id))))))
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.column(%s, {.Draw_Background, .Draw_Border, .Fixed_Radius}, \"###card_%d\") {\n", fmt.value(align_cross(n.align)), fmt.value(n.id)))
+		emit_padded_children(b, doc, n, depth + 1, has_state, "card")
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, "}\n")
 
-	case .Text:
-		w := n.width_mode == .Auto ? "ui.text_size(0)" : width_expr(n)
+	case .Grid:
+		cols := clamp(int(n.columns), 1, 4)
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		gap := math.round(n.gap)
+		kids := blueprint_children(doc, n.id, context.temp_allocator)
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = ui.text_size(2), text_align = %s})\n", fmt.value(w), fmt.value(align_text(n.align))))
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s, axis = .Y})\n", fmt.value(w), fmt.value(h)))
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.tags(\"weak\") { ui.build_box({.Draw_Text, .Text_Wrap}, %s) }\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###t_%d", fmt.value(n.label), fmt.value(n.id))))))
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.column(.Start, {}, \"###grid_%d\") {\n", fmt.value(n.id)))
+		row_idx := 0
+		for start := 0; start < len(kids); start += cols {
+			if row_idx > 0 && gap > 0 {
+				append_indent(b, depth + 1)
+				strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(gap)))
+			}
+			append_indent(b, depth + 1)
+			strings.allocator_builder_append_string(b, "ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})\n")
+			append_indent(b, depth + 1)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.row(.Start, {}, \"###grid_%d_r%d\") {\n", fmt.value(n.id), fmt.value(row_idx)))
+			for c in 0 ..< cols {
+				if c > 0 && gap > 0 {
+					append_indent(b, depth + 2)
+					strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(gap)))
+				}
+				idx := start + c
+				if idx < len(kids) {
+					if child := blueprint_find(doc, kids[idx]); child != nil {
+						emit_node(b, doc, child, depth + 2, has_state)
+					}
+				} else {
+					append_indent(b, depth + 2)
+					strings.allocator_builder_append_string(b, "ui.spacer(ui.fill())\n")
+				}
+			}
+			append_indent(b, depth + 1)
+			strings.allocator_builder_append_string(b, "}\n")
+			row_idx += 1
+		}
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, "}\n")
+
+	case .Spacer:
+		append_indent(b, depth)
+		in_row := false
+		if n.parent_id > 0 {
+			if p := blueprint_find(doc, n.parent_id); p != nil && p.kind == .Row {
+				in_row = true
+			}
+		}
+		if in_row {
+			sp := size_expr(n.width_mode, n.width_value, "ui.fill()")
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(%s)\n", fmt.value(sp)))
+		} else {
+			sp := size_expr(n.height_mode, n.height_value, "ui.px(math.round(16 * sc))")
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(%s)\n", fmt.value(sp)))
+		}
+
+	case .Divider:
+		w := size_expr(n.width_mode, n.width_value, "ui.fill()")
+		append_indent(b, depth)
+		if n.height_mode == .Px && math.round(n.height_value) > 1 {
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = ui.px(math.round(%.0f * sc)), bg = ui.color(\"border\")})\n", fmt.value(w), fmt.value(math.round(n.height_value))))
+			append_indent(b, depth)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.build_box({.Draw_Background}, \"###div_%d\")\n", fmt.value(n.id)))
+		} else {
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.hline(%s)\n", fmt.value(w)))
+		}
 
 	case .Button, .Primary_Button:
 		intent := n.kind == .Primary_Button && n.variant == .Neutral ? ".Primary" : variant_intent(n.variant)
-		if n.width_mode != .Auto {
-			append_indent(b, depth)
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, radius = math.round(%.0f * sc)})\n", fmt.value(width_expr(n)), fmt.value(math.round(n.radius))))
-		}
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		append_indent(b, depth)
+		fs := n.font_size > 0 ? fmt.printf_alloc(context.temp_allocator, ", font_size = math.round(%s * sc)", fmt.value(fmt_num(n.font_size))) : ""
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(
+			context.temp_allocator,
+			"ui.next({width = %s, height = %s, radius = math.round(%.0f * sc)%s})\n",
+			fmt.value(w),
+			fmt.value(h),
+			fmt.value(math.round(n.radius)),
+			fmt.value(fs),
+		))
 		append_indent(b, depth)
 		dis := n.enabled ? "" : ", disabled = true"
 		strings.allocator_builder_append_string(b, fmt.printf_alloc(
@@ -253,28 +357,170 @@ emit_node :: proc(b: ^strings.Allocator_Builder, doc: ^Blueprint, n: ^Blueprint_
 		))
 
 	case .Input:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		if n.label != "" {
+			append_indent(b, depth)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###in_lbl_%d", fmt.value(n.label), fmt.value(n.id))))))
+		}
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###in_lbl_%d", fmt.value(n.label), fmt.value(n.id))))))
-		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s})\n", fmt.value(width_expr(n))))
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s, radius = math.round(%.0f * sc)})\n", fmt.value(w), fmt.value(h), fmt.value(math.round(n.radius))))
 		append_indent(b, depth)
 		if has_state {
 			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "_ = ui.line_edit(\"###in_%d\", &st.input_%d, {placeholder = %s})\n", fmt.value(n.id), fmt.value(n.id), fmt.value(escaped_str(n.placeholder))))
 		}
 
-	case .Checkbox:
-		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.row(.Center, {}, \"###chk_row_%d\") {\n", fmt.value(n.id)))
-		append_indent(b, depth + 1)
-		if has_state {
-			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "_ = ui.check_mark(\"###chk_%d\", &st.check_%d)\n", fmt.value(n.id), fmt.value(n.id)))
+	case .Text_Area:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value, "ui.px(math.round(112 * sc))")
+		if n.label != "" {
+			append_indent(b, depth)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###ta_lbl_%d", fmt.value(n.label), fmt.value(n.id))))))
 		}
-		append_indent(b, depth + 1)
-		strings.allocator_builder_append_string(b, "ui.spacer(ui.px(math.round(8 * sc)))\n")
-		append_indent(b, depth + 1)
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###chk_lbl_%d", fmt.value(n.label), fmt.value(n.id))))))
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, "}\n")
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s, radius = math.round(%.0f * sc)})\n", fmt.value(w), fmt.value(h), fmt.value(math.round(n.radius))))
+		append_indent(b, depth)
+		if has_state {
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "_ = ui.text_edit(\"###ta_%d\", &st.textarea_%d, {placeholder = %s, wrap = true})\n", fmt.value(n.id), fmt.value(n.id), fmt.value(escaped_str(n.placeholder))))
+		}
+
+	case .Checkbox:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s})\n", fmt.value(w), fmt.value(h)))
+		append_indent(b, depth)
+		if has_state {
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "_ = ui.checkbox(\"###chk_%d\", %s, &st.check_%d)\n", fmt.value(n.id), fmt.value(escaped_str(n.label)), fmt.value(n.id)))
+		}
+
+	case .Switch:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s})\n", fmt.value(w), fmt.value(h)))
+		append_indent(b, depth)
+		if has_state {
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "_ = ui.toggle(\"###sw_%d\", %s, &st.switch_%d)\n", fmt.value(n.id), fmt.value(escaped_str(n.label)), fmt.value(n.id)))
+		}
+
+	case .Slider:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		if n.label != "" {
+			append_indent(b, depth)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###sl_lbl_%d", fmt.value(n.label), fmt.value(n.id))))))
+		}
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s})\n", fmt.value(w), fmt.value(h)))
+		append_indent(b, depth)
+		if has_state {
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(
+				context.temp_allocator,
+				"_ = ui.slider(\"###sl_%d\", &st.slider_%d, %s, %s, %s, \"%%.0f\")\n",
+				fmt.value(n.id),
+				fmt.value(n.id),
+				fmt.value(fmt_num(n.min_value)),
+				fmt.value(fmt_num(n.max_value)),
+				fmt.value(fmt_num(n.step)),
+			))
+		}
+
+	case .Stepper:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		if n.label != "" {
+			append_indent(b, depth)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###st_lbl_%d", fmt.value(n.label), fmt.value(n.id))))))
+		}
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s})\n", fmt.value(w), fmt.value(h)))
+		append_indent(b, depth)
+		if has_state {
+			dis := n.enabled ? "" : ", disabled = true"
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(
+				context.temp_allocator,
+				"_ = ui.number(\"###step_%d\", &st.stepper_%d, lo = f32(%s), hi = f32(%s), step = f32(%s)%s)\n",
+				fmt.value(n.id),
+				fmt.value(n.id),
+				fmt.value(fmt_num(n.min_value)),
+				fmt.value(fmt_num(n.max_value)),
+				fmt.value(fmt_num(max(n.step, f32(1)))),
+				fmt.value(dis),
+			))
+		}
+
+	case .Dropdown:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		if n.label != "" {
+			append_indent(b, depth)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###dd_lbl_%d", fmt.value(n.label), fmt.value(n.id))))))
+		}
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s})\n", fmt.value(w), fmt.value(h)))
+		append_indent(b, depth)
+		if has_state {
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(
+				context.temp_allocator,
+				"_ = ui.dropdown(\"###dd_%d\", %s, &st.dropdown_%d)\n",
+				fmt.value(n.id),
+				fmt.value(options_slice_expr(n.options)),
+				fmt.value(n.id),
+			))
+		}
+
+	case .Segmented:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		if n.label != "" {
+			append_indent(b, depth)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###seg_lbl_%d", fmt.value(n.label), fmt.value(n.id))))))
+		}
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s})\n", fmt.value(w), fmt.value(h)))
+		append_indent(b, depth)
+		if has_state {
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(
+				context.temp_allocator,
+				"_ = ui.segmented(\"###seg_%d\", %s, &st.segmented_%d)\n",
+				fmt.value(n.id),
+				fmt.value(options_slice_expr(n.options)),
+				fmt.value(n.id),
+			))
+		}
+
+	case .Heading:
+		w := size_expr(n.width_mode, n.width_value, "ui.text_size(0)")
+		h := size_expr(n.height_mode, n.height_value, "ui.text_size(2)")
+		fs := n.font_size > 0 ? n.font_size : 18
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(
+			context.temp_allocator,
+			"ui.next({width = %s, height = %s, font_size = math.round(%s * sc), text_align = %s})\n",
+			fmt.value(w),
+			fmt.value(h),
+			fmt.value(fmt_num(fs)),
+			fmt.value(align_text(n.align)),
+		))
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.build_box({.Draw_Text, .No_Text_Trunc}, %s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###h_%d", fmt.value(n.label), fmt.value(n.id))))))
+
+	case .Text:
+		w := size_expr(n.width_mode, n.width_value, "ui.text_size(0)")
+		h := size_expr(n.height_mode, n.height_value, "ui.text_size(2)")
+		fs := n.font_size > 0 ? fmt.printf_alloc(context.temp_allocator, ", font_size = math.round(%s * sc)", fmt.value(fmt_num(n.font_size))) : ""
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(
+			context.temp_allocator,
+			"ui.next({width = %s, height = %s%s, text_align = %s})\n",
+			fmt.value(w),
+			fmt.value(h),
+			fmt.value(fs),
+			fmt.value(align_text(n.align)),
+		))
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.tags(\"weak\") { ui.build_box({.Draw_Text, .Text_Wrap}, %s) }\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###t_%d", fmt.value(n.label), fmt.value(n.id))))))
 
 	case .Badge:
 		append_indent(b, depth)
@@ -286,20 +532,95 @@ emit_node :: proc(b: ^strings.Allocator_Builder, doc: ^Blueprint, n: ^Blueprint_
 			fmt.value(variant_color_expr(n.variant)),
 		))
 
-	case .Divider:
+	case .Progress:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value, "ui.px(math.round(8 * sc))")
+		span := max(n.max_value - n.min_value, f32(1))
+		frac := clamp((n.value - n.min_value) / span, 0, 1)
+		if n.label != "" {
+			append_indent(b, depth)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###pr_lbl_%d", fmt.value(n.label), fmt.value(n.id))))))
+		}
 		append_indent(b, depth)
-		strings.allocator_builder_append_string(b, "ui.hline(ui.fill())\n")
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s})\n", fmt.value(w), fmt.value(h)))
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.progress(\"###prog_%d\", %s)\n", fmt.value(n.id), fmt.value(fmt_num(frac))))
 
-	case .Spacer:
+	case .Stat:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		rad := math.round(n.radius)
+		fs := n.font_size > 0 ? n.font_size : 24
 		append_indent(b, depth)
-		if n.parent_id > 0 {
-			p := blueprint_find(doc, n.parent_id)
-			if p != nil && p.kind == .Row {
-				strings.allocator_builder_append_string(b, "ui.spacer(ui.fill())\n")
-				return
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s, axis = .Y, bg = ui.color(\"well\"), border = ui.color(\"border\"), radius = math.round(%.0f * sc)})\n", fmt.value(w), fmt.value(h), fmt.value(rad)))
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.column(.Start, {.Draw_Background, .Draw_Border, .Fixed_Radius}, \"###stat_%d\") {\n", fmt.value(n.id)))
+		append_indent(b, depth + 1)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = ui.fill(), height = ui.text_size(2), font_size = math.round(%s * sc)})\n", fmt.value(fmt_num(fs))))
+		append_indent(b, depth + 1)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.build_box({.Draw_Text, .No_Text_Trunc}, %s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###sv_%d", fmt.value(n.label), fmt.value(n.id))))))
+		if n.secondary_text != "" {
+			append_indent(b, depth + 1)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.tags(\"weak\") { ui.label(%s) }\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###sd_%d", fmt.value(n.secondary_text), fmt.value(n.id))))))
+		}
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, "}\n")
+
+	case .Alert:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		rad := math.round(n.radius)
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s, axis = .Y, bg = ui.color(\"well\"), border = %s, radius = math.round(%.0f * sc)})\n", fmt.value(w), fmt.value(h), fmt.value(variant_color_expr(n.variant)), fmt.value(rad)))
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.column(.Start, {.Draw_Background, .Draw_Border, .Fixed_Radius}, \"###alert_%d\") {\n", fmt.value(n.id)))
+		append_indent(b, depth + 1)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###at_%d", fmt.value(n.label), fmt.value(n.id))))))
+		if n.secondary_text != "" {
+			append_indent(b, depth + 1)
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.tags(\"weak\") { ui.label(%s) }\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###ab_%d", fmt.value(n.secondary_text), fmt.value(n.id))))))
+		}
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, "}\n")
+
+	case .Tabs:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s})\n", fmt.value(w), fmt.value(h)))
+		append_indent(b, depth)
+		if has_state {
+			strings.allocator_builder_append_string(b, fmt.printf_alloc(
+				context.temp_allocator,
+				"_ = ui.tabs(\"###tabs_%d\", %s, nil, &st.tabs_%d)\n",
+				fmt.value(n.id),
+				fmt.value(options_slice_expr(n.options)),
+				fmt.value(n.id),
+			))
+		}
+
+	case .Breadcrumb:
+		w := size_expr(n.width_mode, n.width_value)
+		h := size_expr(n.height_mode, n.height_value)
+		opts := blueprint_parse_options(n.options, context.temp_allocator)
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.next({width = %s, height = %s, axis = .X, cross = .Center})\n", fmt.value(w), fmt.value(h)))
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.row(.Center, {}, \"###bc_%d\") {\n", fmt.value(n.id)))
+		for opt, i in opts {
+			if i > 0 {
+				append_indent(b, depth + 1)
+				strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.tags(\"weak\") { ui.label(\"/###bcs_%d_%d\") }\n", fmt.value(n.id), fmt.value(i)))
+			}
+			append_indent(b, depth + 1)
+			if i + 1 == len(opts) {
+				strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.label(%s)\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###bci_%d_%d", fmt.value(opt), fmt.value(n.id), fmt.value(i))))))
+			} else {
+				strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "if ui.tags(\"weak\") { ui.label(%s) }\n", fmt.value(escaped_str(fmt.printf_alloc(context.temp_allocator, "%s###bci_%d_%d", fmt.value(opt), fmt.value(n.id), fmt.value(i))))))
 			}
 		}
-		strings.allocator_builder_append_string(b, fmt.printf_alloc(context.temp_allocator, "ui.spacer(ui.px(math.round(%.0f * sc)))\n", fmt.value(math.round(n.spacer_size))))
+		append_indent(b, depth)
+		strings.allocator_builder_append_string(b, "}\n")
 	}
 }
 
