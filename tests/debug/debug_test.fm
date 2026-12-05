@@ -10,12 +10,12 @@ fmt :: #import "formula:format"
 mem :: #import "formula:memory"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:debug"
-#import "gt:devtools"
-#import "gt:platform"
-#import "gt:testkit/session"
-testkit :: #import "gt:testkit"
-#import "gt:ui"
+#import "trame:debug"
+#import "trame:devtools"
+#import "trame:platform"
+#import "trame:testkit/session"
+testkit :: #import "trame:testkit"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:os"
 #import "formula:reflect"
@@ -127,7 +127,7 @@ a_closed_window_runs_nothing :: proc(t: ^testing.T) {
 @(test)
 escape_closes_the_debug_window_the_key_opened :: proc(t: ^testing.T) {
 	s := session.start(t, {size = WINDOW, build = page})
-	_ = debug.attach(s.state)   // (as gt:host does for every window)
+	_ = debug.attach(s.state)   // (as trame:host does for every window)
 	session.frames(s, 2)
 	session.key(s, .D, {.Ctrl, .Alt, .Shift})
 	testing.expect(t, debug.shown(s.state), "the key opens it")

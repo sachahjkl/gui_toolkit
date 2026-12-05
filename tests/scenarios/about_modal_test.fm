@@ -5,10 +5,10 @@
 
 #import "formula:strings"
 #import "formula:testing"
-lucide :: #import "gt:lucide"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+lucide :: #import "trame:lucide"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 #import "formula:memory"
 
 @(private = "file")

@@ -18,7 +18,7 @@ finds one as it is typed. Every program has it, through the settings page; a pro
   (single-story a, slashed zero, duospace glyphs, narrow space, small arrows) with coding ligatures (`ss01`) off by
   default; `PAPER_MONO_GRID_FEATURES` leaves duospace and narrow space off for fixed-cell terminals.
 - **A default is a family, named.** "" in the settings file means "the program's", but the field shows the family the
-  program draws in, marked: "Paper Mono (default)". The name comes from gt:font (`font.family_of`), from the program's
+  program draws in, marked: "Paper Mono (default)". The name comes from trame:font (`font.family_of`), from the program's
   own face (`ui.program_text_face`), which the State keeps beside the chosen one: a family chosen does not rename the
   default.
 - **The family of a face is read from its `name` table when nothing else says it.** A face loaded by family
@@ -29,7 +29,7 @@ finds one as it is typed. Every program has it, through the settings page; a pro
 - **The families come with a monospace flag and weight count** (`font.Family`). fontconfig's `spacing` (mono, dual,
   charcell) and distinct `weight` values; DirectWrite's `IDWriteFont1::IsMonospacedFont` and distinct font weights on
   Windows. CoreText marks none (macOS is not a target): the picker then shows one list. `font.system_families` returns
-  them; there is one list of families in gt:font, not a second one without the metadata.
+  them; there is one list of families in trame:font, not a second one without the metadata.
 - **The list is read on a chore, once, and kept** (`ui.Font_Families`, the caller's, shared by the pickers of a page).
   A fontconfig or DirectWrite listing reads the disk. It is read at the first opening, not at the page's: a person who
   never opens a picker costs nothing. A family installed during the run shows at the next start; refused: a watcher of

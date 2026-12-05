@@ -1,6 +1,6 @@
 # setup: a program installs itself
 
-`import setup "gt:setup"` (the package is named `tk_setup`). A program downloaded as one file installs itself for the
+`import setup "trame:setup"` (the package is named `tk_setup`). A program downloaded as one file installs itself for the
 user from a dialog of its own: Install, Repair, Upgrade, Update the shortcuts, Uninstall, Open the installed copy. It is
 the layer over [desktop.md](desktop.md): the state of the install, what Install and Uninstall do, and the dialog.
 

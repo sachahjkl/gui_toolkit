@@ -74,7 +74,7 @@ check_launcher :: proc(p: Project) -> bool {
 	exe, _ = strings.replace_all(context.temp_allocator, exe, "/", "\\")
 	if !exe_has_icon(exe) { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%s has no icon (resource 1 of %s)\n", fmt.value(p.program), fmt.value(windows_resource_path(p)))); return false }
 	l, launcher := p.launcher, launcher_path(p)
-	// (--version, not `version`: gt:cli's form, the one every program answers; a bare word is a program's own command)
+	// (--version, not `version`: trame:cli's form, the one every program answers; a bare word is a program's own command)
 	out, code := capture({launcher, "--version"})
 	want := fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(p.name), fmt.value(project_version(p)))
 	if code != 0 || strings.trim_space(out) != want {

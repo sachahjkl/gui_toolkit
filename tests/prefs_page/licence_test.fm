@@ -5,11 +5,11 @@
 
 #import "formula:strings"
 #import "formula:testing"
-config :: #import "gt:config"
-licence :: #import "gt:licence"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:testkit/session"
-#import "gt:ui"
+config :: #import "trame:config"
+licence :: #import "trame:licence"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "base:target"
 #import "base:intrinsics"
 

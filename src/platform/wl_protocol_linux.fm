@@ -407,7 +407,7 @@ raw_types :: proc(s: []^Wl_Interface) -> [^]^Wl_Interface { return len(s) > 0 ? 
 @(private = "file") t_lsh_get: [5]^Wl_Interface
 @(private = "file") t_lsu_popup: [1]^Wl_Interface
 
-// xdg-output-unstable-v1: an output's place on the desktop in logical units (what gt:capture and a program's regions
+// xdg-output-unstable-v1: an output's place on the desktop in logical units (what trame:capture and a program's regions
 // use), which wl_output alone does not give under a fractional scale.
 @(private) ZXDG_OUTPUT_MANAGER_GET_XDG_OUTPUT :: 1
 @(private) ZXDG_OUTPUT_DESTROY :: 0

@@ -4,7 +4,7 @@
 #module color_native_test
 
 #import "formula:testing"
-#import "gt:font"
+#import "trame:font"
 #import "formula:memory"
 #import "formula:os"
 fmt :: #import "formula:format"

@@ -6,9 +6,9 @@
 #import "formula:os"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:testkit"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:testkit"
+#import "trame:testkit/session"
+#import "trame:ui"
 
 @(test)
 delete_moves_to_the_trash_and_its_undo_puts_back :: proc(t: ^testing.T) {

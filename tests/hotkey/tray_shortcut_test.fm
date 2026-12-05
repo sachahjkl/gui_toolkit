@@ -4,7 +4,7 @@
 // item's text after a tab on Windows.
 
 #import "formula:testing"
-#import "gt:platform"
+#import "trame:platform"
 
 @(test)
 a_shortcut_becomes_dbusmenu_keys :: proc(t: ^testing.T) {

@@ -8,10 +8,10 @@
 
 fmt :: #import "formula:format"
 #import "formula:math"
-config :: #import "gt:config"
-lucide :: #import "gt:lucide"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:ui"
+config :: #import "trame:config"
+lucide :: #import "trame:lucide"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:ui"
 #import "formula:os"
 
 Fonts_Demo :: struct {

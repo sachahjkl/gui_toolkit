@@ -1,11 +1,11 @@
 // Tests of the Slug glyph data: outlines from DirectWrite, bands, the cache.
-//   odin test tests/slug -collection:gt=src -vet
+//   odin test tests/slug -collection:trame=src -vet
 #module slug_test
 
 fmt :: #import "formula:format"
 #import "formula:math"
 #import "formula:testing"
-#import "gt:font"
+#import "trame:font"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

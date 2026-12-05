@@ -1,6 +1,6 @@
 # cdp: a client of the DevTools protocol for tools
 
-`src/cdp` (package `tk_cdp`; import it as `cdp "<toolkit>/src/cdp"`, or `cdp "gt:cdp"` with the collection) drives a toolkit
+`src/cdp` (package `tk_cdp`; import it as `cdp "<toolkit>/src/cdp"`, or `cdp "trame:cdp"` with the collection) drives a toolkit
 window over the Chrome DevTools Protocol, or a browser's pages. A window serves the protocol when it runs with
 `TOOLKIT_DEVTOOLS=<port>` ([devtools.md](devtools.md)). The package is for tools and tests: `tk cdp`, `tk screenshots`,
 `tk timeline_test`, `site.check`, and the tools of the programs built on the toolkit. It names no product.
@@ -29,7 +29,7 @@ cdp.shot(&c, "out.png")
   that starts its program uses it with `toolbox.free_port` ([toolbox.md](toolbox.md), "A program driven by its tool").
 - `connect(port)`: the WebSocket of the first target of `/json/list`. `open(port, path)`: the WebSocket at a path (a browser's
   own, `/devtools/browser/...`, whose pages are sessions of one connection: set `c.session`). `targets(port)` lists them.
-  The WebSocket is `gt:http`'s ([http.md](http.md)): WinHTTP on Windows; on Linux a TCP connection of its own to
+  The WebSocket is `trame:http`'s ([http.md](http.md)): WinHTTP on Windows; on Linux a TCP connection of its own to
   127.0.0.1, so no libcurl is needed (a tool's Nix shell without curl drives a window).
 - `set_read_limit(c, limit)`: how long a call waits for its answer (`READ_LIMIT`, 75 s, unless told). A call whose answer
   is late fails; the connection stays, and the late answer is dropped when it comes.
@@ -54,7 +54,7 @@ cdp.shot(&c, "out.png")
   [debug.md](debug.md)): a value set by its path as text ("1, 2, 3"), an act pressed, every value listed. In a script:
   `debug-set <path> <value>` and `debug-press <path>`.
 - `screenshot` (the PNG's bytes) and `shot` (a file), optionally a `Clip` in CSS pixels. `window_size`.
-- `json.quote(text)` of `gt:json` ([json.md](json.md)) writes a string as JSON for a call's parameters. `number`,
+- `json.quote(text)` of `trame:json` ([json.md](json.md)) writes a string as JSON for a call's parameters. `number`,
   `integer` and `str` read a JSON value. `stringify` writes a value as
   `JSON.stringify` does, whole numbers without `.0`.
 

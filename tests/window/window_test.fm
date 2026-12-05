@@ -1,7 +1,7 @@
 // Windows and their messages, without a person at the mouse: the window procedure is fed the messages the system would
 // send (SendMessage / PostMessage), the results are read from the windows' event lists. Needs a desktop session (the
 // repaint tests show a small window without activating it).
-//   odin test tests/window -collection:gt=src -vet
+//   odin test tests/window -collection:trame=src -vet
 #module window_test
 
 #import "formula:os"
@@ -9,9 +9,9 @@ thread :: #import "formula:threads"
 #import "formula:testing"
 time :: #import "formula:temporal"
 win :: #import "formula:windows"
-base :: #import "gt:base"
-#import "gt:platform"
-#import "gt:render"
+base :: #import "trame:base"
+#import "trame:platform"
+#import "trame:render"
 #import "formula:collections"
 #import "formula:memory"
 fmt :: #import "formula:format"

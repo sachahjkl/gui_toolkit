@@ -6,7 +6,7 @@ machine, a broken driver) ends with a sentence for the person and the exit code 
 ## What aborted
 
 wgpu-native, the renderer of Linux before Vulkan (gpu-backends.md), ended the process on some errors: a Rust `panic!`
-cannot unwind through the C ABI, so the process aborted (SIGABRT, and `gt:crash` wrote a crash report). Making a window's
+cannot unwind through the C ABI, so the process aborted (SIGABRT, and `trame:crash` wrote a crash report). Making a window's
 surface on an instance with no driver was one of them. Our Vulkan backend calls the loader itself, and every call that can
 fail returns a result the renderer reads: no call ends the process.
 

@@ -4,7 +4,7 @@ mem :: #import "formula:memory"
 #import "formula:sync"
 #import "formula:testing"
 thread :: #import "formula:threads"
-testkit :: #import "gt:testkit"
+testkit :: #import "trame:testkit"
 
 @(test)
 tracking_allocator_counts_allocations_peak_and_bad_frees :: proc(t: ^testing.T) {

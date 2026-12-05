@@ -1,9 +1,9 @@
-# gui_toolkit
+# Trame
 
 A native, immediate-mode GUI toolkit in Formula: Win32 and Direct3D 12 on Windows, X11 or Wayland and Vulkan on
-Linux. The library's modules are in `src/` (a program passes `--collection gt=<toolkit>/src --collection vendor=<toolkit>/vendor`); the
+Linux. The library's modules are in `src/` (a program passes `--collection trame=<toolkit>/src --collection vendor=<toolkit>/vendor`); the
 examples, tests, tools and docs are beside it. The examples and the tests import the modules as a program does
-(`#import "gt:ui"`, never `"../../src/ui"`); `run_tests` and `tk ci` pass them the collections. Twelve programs use it as their
+(`#import "trame:ui"`, never `"../../src/ui"`); `run_tests` and `tk ci` pass them the collections. Twelve programs use it as their
 `ext/gui_toolkit` submodule: papier, classeur, inspecteur, cliche, atelier, feuille, socle, plume, galerie, ardoise, Tower and Wren.
 
 Read first: [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) (a change, publishing a version),
@@ -18,7 +18,7 @@ of design changes its intent file in the same commit. Documentation for a progra
 ## Build and test
 
 Every step is a command of `tools/tk` (the head of `tools/tk/main.fm` lists them), on Windows and Linux. Build `tools/tk` once:
-`formula build --emit-obj --collection gt=src --collection vendor=vendor tools/tk -o build/tk.o && cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk && rm -f build/tk.o`
+`formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o && cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk && rm -f build/tk.o`
 (on Windows, pass `--target windows` and link with `lld-link`, or run `build.bat`).
 
 - `./build/tk build <example> [-debug]` builds an example. `build.bat` and `./build.sh` are its shortcuts.

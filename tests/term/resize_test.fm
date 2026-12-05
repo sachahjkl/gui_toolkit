@@ -4,10 +4,10 @@
 // their size, its columns and rows keep their number until the box rests, and the program behind it is told one new size.
 
 #import "formula:testing"
-#import "gt:term"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:term"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 fmt :: #import "formula:format"

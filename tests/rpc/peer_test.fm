@@ -1,4 +1,4 @@
-// gt:rpc's peer driving a real child: this test program, started again in a child mode (child.odin). Requests and
+// trame:rpc's peer driving a real child: this test program, started again in a child mode (child.odin). Requests and
 // answers both ways, notifications, batches, bad messages, time limits, cancellation, back-pressure, the standard
 // error's tail, the end by an exit code, a crash or a stop. Every wait is bounded and waits for a condition.
 //   odin run tools/run_tests -- rpc
@@ -11,9 +11,9 @@ fmt :: #import "formula:format"
 #import "formula:sync"
 #import "formula:testing"
 time :: #import "formula:temporal"
-tk_json :: #import "gt:json"
-process :: #import "gt:process"
-rpc :: #import "gt:rpc"
+tk_json :: #import "trame:json"
+process :: #import "trame:process"
+rpc :: #import "trame:rpc"
 #import "formula:collections"
 #import "base:target"
 #import "base:intrinsics"

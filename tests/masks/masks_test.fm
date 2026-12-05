@@ -1,12 +1,12 @@
 // Pixel tests of masks (CSS Masking 1 §7: mask-image, mask-mode, mask-composite; background-clip: text) on an
-// offscreen renderer (WARP), in both blend spaces.   odin test tests/masks -collection:gt=src -vet
+// offscreen renderer (WARP), in both blend spaces.   odin test tests/masks -collection:trame=src -vet
 #module masks_test
 
 #import "formula:math"
 #import "formula:testing"
-#import "gt:draw"
-#import "gt:font"
-#import "gt:render"
+#import "trame:draw"
+#import "trame:font"
+#import "trame:render"
 #import "formula:memory"
 #import "formula:os"
 fmt :: #import "formula:format"

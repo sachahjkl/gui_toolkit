@@ -2,7 +2,7 @@
 #module hotkey_test
 
 #import "formula:testing"
-#import "gt:platform"
+#import "trame:platform"
 #import "formula:os"
 
 // Windows has no launcher's activation token.

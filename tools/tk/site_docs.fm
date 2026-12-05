@@ -24,14 +24,14 @@ build_docs :: proc(docs_dir, site, out: string) -> string {
 	script := between(index, "<script>", "</script>")
 	if header == "" || script == "" { return fmt.printf_alloc(context.temp_allocator, "%s/index.html has no header or no script", fmt.value(site)) }
 	footer := fmt.printf_alloc(context.temp_allocator, `<footer>
-<p>gui_toolkit, MIT licence. These pages are the Markdown files of <a href="%s/tree/master/docs">docs/</a>.</p>
+<p>Trame, MIT licence. These pages are the Markdown files of <a href="%s/tree/master/docs">docs/</a>.</p>
 </footer>
 <script>%s</script>
 `, fmt.value(GITHUB), fmt.value(script))
 	d := tk_site.Docs{
 		source     = docs_dir,
 		out        = join({out, "docs"}),
-		name       = "gui_toolkit",
+		name       = "Trame",
 		site_url   = SITE_META.url,
 		repository = GITHUB,
 		branch     = "master",

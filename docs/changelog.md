@@ -1,6 +1,6 @@
 # changelog: a CHANGELOG made of fragments
 
-`import changelog "gt:changelog"` (the package is named `tk_changelog`; a tool imports it by a relative path). A project's
+`import changelog "trame:changelog"` (the package is named `tk_changelog`; a tool imports it by a relative path). A project's
 `CHANGELOG.md` is made of fragments: one file per change in `changelog.d/`, beside `CHANGELOG.md`. A branch adds its
 fragment and never edits `CHANGELOG.md` nor the version, so two branches never conflict on them. When a version is
 published, `assemble` writes the fragments into that version's section and deletes them. Pure Odin with `core:os`.

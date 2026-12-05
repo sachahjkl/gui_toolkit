@@ -4,11 +4,11 @@
 // uninstall from the Installation page keeps "standalone": the next start offers nothing.
 
 #import "formula:testing"
-config :: #import "gt:config"
-prefs_page :: #import "gt:prefs_page"
-setup :: #import "gt:setup"
-#import "gt:testkit/session"
-#import "gt:ui"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+setup :: #import "trame:setup"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:os"
 fmt :: #import "formula:format"
 

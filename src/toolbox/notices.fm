@@ -75,7 +75,7 @@ Notice_Crate :: struct {
 // The toolkit's works a feature links that are not Rust crates: the feature, the work, its licence, the file in the
 // toolkit's checkout.
 @(rodata) FEATURE_NOTICES := [1]struct{ feature: Feature, work: [3]string }{
-	{.Vt, {"libghostty-vt (Ghostty's terminal emulation, gt:vt)", "MIT", "src/vt/GHOSTTY-LICENSE.txt"}},
+	{.Vt, {"libghostty-vt (Ghostty's terminal emulation, trame:vt)", "MIT", "src/vt/GHOSTTY-LICENSE.txt"}},
 }
 
 // The licence texts of crates the toolkit links that ship no licence file in their package (their repositories have

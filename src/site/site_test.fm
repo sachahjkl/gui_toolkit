@@ -475,6 +475,7 @@ the_nav_and_the_footer_are_the_metas :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(footer, `<img src="img/maker.png" alt="" width="16" height="16"><a href="https://example.org">Some Co</a>`), "the maker")
 	testing.expect(t, strings.contains(footer, `<a href="pricing/">Pricing</a> · <a href="privacy/">Privacy</a> · <a href="terms/">Terms</a> · <a href="refunds/">Refunds</a> · <a href="imprint/">Imprint</a> · <a href="https://example.org/repo">GitHub</a>`), "the shop's pages, in Wren's order, and the source")
 	testing.expect(t, strings.contains(footer, `<span>MIT License</span> · <span>Not <a href="https://a.org">theirs</a></span> · `), "the licence and the note")
+	testing.expect(t, strings.contains(footer, `Built in <a href="https://formula.modus.systems/">Formula</a> on <a href="https://trame.froment.software/">Trame</a>`), "the toolkit credit")
 	testing.expect(t, strings.contains(footer, CLASSIC_LINK), "the classic version")
 	testing.expect(t, !strings.contains(framed, NAV_MARK) && !strings.contains(framed, FOOTER_MARK), "no mark left")
 	testing.expect(t, strings.contains(llms_txt(m), cat("[Pricing](", m.url, "pricing/)")), "llms.txt names the pricing page")

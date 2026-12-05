@@ -1,6 +1,6 @@
 # terminal: a local terminal
 
-`import terminal "gt:terminal"`. The package is named `tk_terminal`. A shell or a command on this machine, in a
+`import terminal "trame:terminal"`. The package is named `tk_terminal`. A shell or a command on this machine, in a
 pseudo-terminal ([pty.md](pty.md)), emulated by Ghostty ([vt.md](vt.md)), shown in the grid ([term.md](term.md)): one
 call to start it, one per build to show it, one per event. The design:
 [src/md/features/local-terminal.md](../src/md/features/local-terminal.md).
@@ -99,7 +99,7 @@ grid's box does until the next build.
 
 ## Tests
 
-`tests/terminal` (Linux, `odin run tools/run_tests -collection:gt=src -- terminal`, after `tk build_native
+`tests/terminal` (Linux, `odin run tools/run_tests -collection:trame=src -- terminal`, after `tk build_native
 -features:text,vt`): a command's output and its code, a shell typed into, `stty size` that answers the grid's size, a
 drag of thirty sizes that tells the child one, destroy while `yes` writes and before the start answered (its threads end,
 its process is gone), the child's `TERM`, a command that does not exist.

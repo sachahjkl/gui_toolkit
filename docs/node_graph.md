@@ -184,9 +184,9 @@ Each node in view is an accessibility group named by its title, with its subtitl
 package flow
 
 import "core:fmt"
-import host "gt:host"
-import "gt:platform"
-import "gt:ui"
+import host "trame:host"
+import "trame:platform"
+import "trame:ui"
 
 Kind :: enum u8 { Picture, File }
 

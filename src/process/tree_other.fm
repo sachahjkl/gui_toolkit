@@ -14,7 +14,7 @@ tree_start :: proc(desc: os.Process_Desc, loc := #caller_location) -> (t: Tree, 
 	return Tree{process = p, pid = int(p.pid)}, .None
 }
 
-// No pseudo-terminal here yet: gt:pty is Linux's and Windows'.
+// No pseudo-terminal here yet: trame:pty is Linux's and Windows'.
 tree_start_terminal :: proc(desc: os.Process_Desc, terminal: uintptr, loc := #caller_location) -> (t: Tree, err: os.Error) {
 	return {}, os.Error.Unsupported
 }

@@ -5,10 +5,10 @@
 // program's back. The top panel's line shows only while the frame has a top zone.
 
 #import "formula:testing"
-config :: #import "gt:config"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:testkit/session"
-#import "gt:ui"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 fmt :: #import "formula:format"
 

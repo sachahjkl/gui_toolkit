@@ -114,7 +114,7 @@ overlay_move :: proc(w: ^Window, area: [4]int) -> bool {
 // Whether the window is an overlay (open_overlay).
 is_overlay :: proc(w: ^Window) -> bool { return w != nil && w.overlay }
 
-// The name of the monitor the window is on, as gt:capture names it ("\\\\.\\DISPLAY1"); "" when it cannot be read.
+// The name of the monitor the window is on, as trame:capture names it ("\\\\.\\DISPLAY1"); "" when it cannot be read.
 window_output_name :: proc(w: ^Window) -> string {
 	if w == nil || w.offscreen { return "" }
 	mon := win.MonitorFromWindow(w.hwnd, .MONITOR_DEFAULTTONEAREST)
@@ -127,7 +127,7 @@ window_output_name :: proc(w: ^Window) -> string {
 	return s
 }
 
-// The physical rect of the monitor whose logical place (as gt:capture gives it) is `area`; the primary monitor's when
+// The physical rect of the monitor whose logical place (as trame:capture gives it) is `area`; the primary monitor's when
 // none is (or `area` is all zero).
 @(private = "file")
 overlay_monitor_place :: proc(area: [4]int) -> [4]int {

@@ -11,7 +11,7 @@ fmt :: #import "formula:format"
 //
 //   ui.set_wireframe(s, true)              a program's own switch
 //   Ctrl+Alt+Shift+W                       in a build with the debug window (DEBUG_WINDOW), any window
-//   Overlay.setShowDebugBorders            Chrome DevTools' Rendering panel, "Layer borders" (gt:devtools)
+//   Overlay.setShowDebugBorders            Chrome DevTools' Rendering panel, "Layer borders" (trame:devtools)
 
 set_wireframe :: proc(s: ^State, on: bool) {
 	if s.wireframe == on { return }

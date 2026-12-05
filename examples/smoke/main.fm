@@ -2,10 +2,10 @@
 #module smoke
 
 fmt :: #import "formula:format"
-#import "gt:draw"
-#import "gt:font"
-#import "gt:platform"
-#import "gt:render"
+#import "trame:draw"
+#import "trame:font"
+#import "trame:platform"
+#import "trame:render"
 #import "formula:memory"
 #import "formula:os"
 

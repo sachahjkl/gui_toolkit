@@ -1,13 +1,13 @@
 // The notices package: a log of what the user missed, one open entry per key, a history of what was acknowledged, its
-// groups kept between changes, its file through gt:store.
-//   odin test tests/notices -collection:gt=src -vet
+// groups kept between changes, its file through trame:store.
+//   odin test tests/notices -collection:trame=src -vet
 #module notices_test
 
 fmt :: #import "formula:format"
 #import "formula:os"
 #import "formula:testing"
-#import "gt:fsx"
-notices :: #import "gt:notices"
+#import "trame:fsx"
+notices :: #import "trame:notices"
 #import "formula:collections"
 
 recount :: proc(log: ^notices.Log) -> (c: [notices.State]int) {

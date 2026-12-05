@@ -13,7 +13,8 @@ time :: #import "formula:temporal"
 
 @(test)
 linux_context_menu_parses_kio_nemo_and_thunar :: proc(t: ^testing.T) {
-	base := fmt.printf_alloc(context.temp_allocator, "%s/gt_ctxmenu_%d", fmt.value((proc(_a: Allocator) -> string { _d, _ := os.temp_directory(_a); return _d })(context.temp_allocator)), fmt.value(os.get_pid()))
+	tmp_dir, _ := os.temp_directory(context.temp_allocator)
+	base := fmt.printf_alloc(context.temp_allocator, "%s/gt_ctxmenu_%d", fmt.value(tmp_dir), fmt.value(os.get_pid()))
 	_ = os.remove_tree(base)
 	defer _ = os.remove_tree(base)
 
@@ -114,7 +115,7 @@ Extensions=txt;
 	deadline := time.tick_add(os.tick_now(), 2 * time.Second)
 	ran := ""
 	for os.tick_diff(os.tick_now(), deadline) > 0 {
-		if data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, out_file); err == .None && len(data) > 0 {
+		if data, ok := read_test_file(context.temp_allocator, out_file); ok && len(data) > 0 {
 			ran = string(data)
 			break
 		}
@@ -135,4 +136,26 @@ Extensions=txt;
 	defer context_items_destroy(dir_items, context.allocator)
 	testing.expect_value(t, len(dir_items), 1)
 	if len(dir_items) == 1 { testing.expect_value(t, dir_items[0].label, "Open Terminal Here") }
+}
+
+@(private = "file")
+read_test_file :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
+	file, opened := os.file_open_handle(path, {.Read})
+	if !opened { return nil, false }
+	defer _ = os.file_close_handle(&file)
+	out := collections.array_alloc_make(allocator, u8)
+	chunk: [4096]u8
+	for {
+		n, read_ok := os.file_read_handle(&file, chunk[:])
+		if !read_ok {
+			collections.array_alloc_destroy(&out)
+			return nil, false
+		}
+		if n == 0 { break }
+		if !collections.array_alloc_append_slice(&out, chunk[:n]) {
+			collections.array_alloc_destroy(&out)
+			return nil, false
+		}
+	}
+	return collections.array_alloc_slice(&out), true
 }

@@ -127,8 +127,7 @@ d12_agility_make :: proc() {
 		raw, ok := d12_agility_decompress(D12_AGILITY_ZLIB, os.heap_allocator())
 		if !ok { a.why = "the embedded D3D12Core.dll.zlib cannot be decompressed"; return }
 		defer memory.allocator_free_slice(os.heap_allocator(), raw)
-		digest := (proc(_alloc: Allocator, _in: []u8) -> []u8 { _d := hash.sha256_hash_bytes(_in); _out := memory.allocator_make_slice(_alloc, u8, hash.SHA256_DIGEST_SIZE); _ = memory.bytes_copy(_out, _d[:]); return _out })(context.temp_allocator, raw)
-		if string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(digest, context.temp_allocator)) != D12_AGILITY_SHA256 { a.why = "the embedded D3D12Core.dll is not the pinned one"; return }
+		if render_sha256_hex_bytes(raw) != D12_AGILITY_SHA256 { a.why = "the embedded D3D12Core.dll is not the pinned one"; return }
 		if !d12_file_write(dir, core, raw) { a.why = "the runtime cannot be written to the cache"; return }
 		a.wrote = true
 	}
@@ -180,19 +179,17 @@ d12_cache_dir_ansi :: proc() -> (dir: string, ansi: cstring, ok: bool) {
 d12_agility_layers :: proc(dir: string) -> bool {
 	dst, _ := strings.join(context.temp_allocator, []string{dir, D12_LAYERS_DLL}, "/")
 	// Verify an existing cached copy against the pinned SHA-256 before trusting it.
-	if existing, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(os.heap_allocator(), dst); err == .None {
+	if existing, ok := render_read_file(os.heap_allocator(), dst); ok {
 		defer memory.allocator_free_slice(os.heap_allocator(), existing)
-		digest := (proc(_alloc: Allocator, _in: []u8) -> []u8 { _d := hash.sha256_hash_bytes(_in); _out := memory.allocator_make_slice(_alloc, u8, hash.SHA256_DIGEST_SIZE); _ = memory.bytes_copy(_out, _d[:]); return _out })(context.temp_allocator, existing)
-		if string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(digest, context.temp_allocator)) == D12_LAYERS_SHA256 { return true }
+		if render_sha256_hex_bytes(existing) == D12_LAYERS_SHA256 { return true }
 	}
 	exe := d12_exe_dir()
 	for sub in ([2]string{"D3D12", ""}) {
 		src, _ := strings.join(context.temp_allocator, []string{exe, sub, D12_LAYERS_DLL}, "/")
-		data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(os.heap_allocator(), src)
-		if err != .None { continue }
+		data, ok := render_read_file(os.heap_allocator(), src)
+		if !ok { continue }
 		defer memory.allocator_free_slice(os.heap_allocator(), data)
-		digest := (proc(_alloc: Allocator, _in: []u8) -> []u8 { _d := hash.sha256_hash_bytes(_in); _out := memory.allocator_make_slice(_alloc, u8, hash.SHA256_DIGEST_SIZE); _ = memory.bytes_copy(_out, _d[:]); return _out })(context.temp_allocator, data)
-		if string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(digest, context.temp_allocator)) != D12_LAYERS_SHA256 { continue }
+		if render_sha256_hex_bytes(data) != D12_LAYERS_SHA256 { continue }
 		return d12_file_is(dst, data) || d12_file_write(dir, dst, data)
 	}
 	return false
@@ -224,18 +221,17 @@ d12_agility_decompress :: proc(compressed: []u8, allocator: Allocator = context.
 // Whether `path` on disk hashes to `expected_sha256` (heap read freed immediately: zero temp_allocator bloat, zero decompression).
 @(private)
 d12_file_sha256_is :: proc(path, expected_sha256: string) -> bool {
-	got, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(os.heap_allocator(), path)
-	if err != .None { return false }
+	got, ok := render_read_file(os.heap_allocator(), path)
+	if !ok { return false }
 	defer memory.allocator_free_slice(os.heap_allocator(), got)
-	digest := (proc(_alloc: Allocator, _in: []u8) -> []u8 { _d := hash.sha256_hash_bytes(_in); _out := memory.allocator_make_slice(_alloc, u8, hash.SHA256_DIGEST_SIZE); _ = memory.bytes_copy(_out, _d[:]); return _out })(context.temp_allocator, got)
-	return string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(digest, context.temp_allocator)) == expected_sha256
+	return render_sha256_hex_bytes(got) == expected_sha256
 }
 
 // Whether the file holds these bytes, read back (explicitly freed from heap so multi-MB reads never bloat temp_allocator).
 @(private)
 d12_file_is :: proc(path: string, data: []u8) -> bool {
-	got, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(os.heap_allocator(), path)
-	if err != .None { return false }
+	got, ok := render_read_file(os.heap_allocator(), path)
+	if !ok { return false }
 	defer memory.allocator_free_slice(os.heap_allocator(), got)
 	return len(got) == len(data) && string(got) == string(data)
 }

@@ -127,7 +127,7 @@
       '';
     };
 
-    # Ghostty's terminal emulation (libghostty-vt, gt:vt), as tools/tk/native_vt.odin builds it: the commit of its tag
+    # Ghostty's terminal emulation (libghostty-vt, trame:vt), as tools/tk/native_vt.fm builds it: the commit of its tag
     # vt-1.0.0, ReleaseFast, for the target Odin links with. Its VT_STAMP is the one tk writes (VT_STAMP there).
     ghosttyCommit = "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec";
     ghosttySrc = pkgs.fetchFromGitHub {

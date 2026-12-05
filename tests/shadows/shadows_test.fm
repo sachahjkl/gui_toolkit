@@ -1,14 +1,14 @@
 // Box shadows (draw.box_shadow, draw.inset_shadow) against a numeric reference: the coverage of the rounded rect,
 // supersampled, convolved with the gaussian. Offscreen renderer (WARP), sRGB blending (a black shadow over white is
-// 255 * (1 - coverage)).   odin test tests/shadows -collection:gt=src -vet
+// 255 * (1 - coverage)).   odin test tests/shadows -collection:trame=src -vet
 #module shadows_test
 
 #import "formula:log"
 #import "formula:math"
 #import "formula:testing"
-#import "gt:draw"
-#import "gt:font"
-#import "gt:render"
+#import "trame:draw"
+#import "trame:font"
+#import "trame:render"
 #import "formula:memory"
 #import "formula:os"
 fmt :: #import "formula:format"

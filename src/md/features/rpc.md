@@ -1,4 +1,4 @@
-# A JSON-RPC peer over a child's pipes (`gt:rpc`, package `tk_rpc`)
+# A JSON-RPC peer over a child's pipes (`trame:rpc`, package `tk_rpc`)
 
 ## Purpose
 
@@ -63,7 +63,7 @@ Four threads per peer, none of them the interface's:
   a drain to its interface (`ui.post`) or wakes its loop. A drain that stops at its budget calls the wake again.
 - A message lives in memory of its own (an arena per message); it is valid during the handler only. The program
   clones what it keeps. The reader parses a message once, into its arena, and nothing copies it after.
-- `gt:rpc` does not import `ui`: the wake is a procedure. A tool, a test or a server without an interface drains in
+- `trame:rpc` does not import `ui`: the wake is a procedure. A tool, a test or a server without an interface drains in
   its own loop.
 
 ## Bounds (memory)

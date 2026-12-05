@@ -4,8 +4,8 @@
 // line graph and a meter bar built without a window.
 
 #import "formula:testing"
-#import "gt:font"
-#import "gt:ui"
+#import "trame:font"
+#import "trame:ui"
 #import "formula:memory"
 #import "formula:os"
 

@@ -4,9 +4,9 @@
 // integrated title (the program draws it), they are there; switched back, gone again.
 
 #import "formula:testing"
-#import "gt:platform"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:platform"
+#import "trame:testkit/session"
+#import "trame:ui"
 
 @(test)
 window_buttons_follow_the_title_bar :: proc(t: ^testing.T) {

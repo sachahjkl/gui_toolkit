@@ -8,10 +8,10 @@
 // per key, and a put of a key already open updates it (count + 1) instead of adding one. Acknowledged entries stay as a
 // history, the oldest dropped past `cap`; an open entry is never dropped.
 //
-// The log is the interface thread's: no lock. Its file is a gt:store, written by the store's worker: nothing here waits on
+// The log is the interface thread's: no lock. Its file is a trame:store, written by the store's worker: nothing here waits on
 // the disk after `open`.
 //
-// The package is named `tk_notices` (the directory is `notices`, imported as `gt:notices`), as the toolkit's others.
+// The package is named `tk_notices` (the directory is `notices`, imported as `trame:notices`), as the toolkit's others.
 #module tk_notices
 
 #import "base:runtime"
@@ -90,7 +90,7 @@ Kept_Groups :: struct {
 	entries: []^Entry,   // the groups' entries, one slice cut into each group's
 }
 
-// Reads the log's file at `path` (a gt:store beside the program's preferences; "": in memory only) and starts its worker.
+// Reads the log's file at `path` (a trame:store beside the program's preferences; "": in memory only) and starts its worker.
 // `loaded` is false when there was no file. Call it at the program's start, before the window: it reads on this thread.
 open :: proc(log: ^Log, path: string, cap := CAP, allocator: Allocator = context.allocator) -> (loaded: bool) {
 	log^ = {}
@@ -402,7 +402,7 @@ drop_kept :: proc(log: ^Log, k: ^Kept_Groups) {
 
 ////////////////////////////////
 // The file: one line per entry, `<id>\t<state>\t<count>\t<at>\t<kind>\t<outcome>\t<user>\t<key>\t<group>\t<title>\t<text>`,
-// the strings escaped (\\, \t, \n, \r): a gt:store line holds no line break, and a tab parts the fields.
+// the strings escaped (\\, \t, \n, \r): a trame:store line holds no line break, and a tab parts the fields.
 
 @(private)
 FIELDS :: 10

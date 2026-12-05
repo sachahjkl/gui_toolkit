@@ -1,20 +1,20 @@
-// A restricted process (gt:base's restrict: here an elevated program's restriction, which this test process takes for
+// A restricted process (trame:base's restrict: here an elevated program's restriction, which this test process takes for
 // itself, whatever its token) starts, opens, installs, updates and loads nothing that a user can write, at each place of the toolkit that
 // would (src/md/features/elevated-process.md). The restriction is for the whole process and is never lifted: this
 // package holds only tests that want it, and run_tests runs it alone.
-//   odin test tests/restricted -collection:gt=src -vet
+//   odin test tests/restricted -collection:trame=src -vet
 #module restricted_test
 
 #import "formula:io"
 #import "formula:os"
 #import "formula:testing"
-base :: #import "gt:base"
-desktop :: #import "gt:desktop"
-devtools :: #import "gt:devtools"
-platform :: #import "gt:platform"
-process :: #import "gt:process"
-setup :: #import "gt:setup"
-update :: #import "gt:update"
+base :: #import "trame:base"
+desktop :: #import "trame:desktop"
+devtools :: #import "trame:devtools"
+platform :: #import "trame:platform"
+process :: #import "trame:process"
+setup :: #import "trame:setup"
+update :: #import "trame:update"
 #import "base:target"
 fmt :: #import "formula:format"
 #import "formula:temporal"

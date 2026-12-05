@@ -1,6 +1,6 @@
 # winrt: Windows Runtime APIs from Odin
 
-`import winrt "gt:winrt"` (the package is named `tk_winrt`). It calls Windows Runtime APIs with no projection: a program
+`import winrt "trame:winrt"` (the package is named `tk_winrt`). It calls Windows Runtime APIs with no projection: a program
 declares the vtables of the interfaces it uses (in the order of the SDK's headers, or of `windows-rs`), and this package
 gives the rest.
 

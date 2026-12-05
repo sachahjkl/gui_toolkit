@@ -62,7 +62,7 @@ Standard_Defaults :: struct {
 	menu:         bool,     // in the application menu
 	autostart:    bool,     // started with the session
 	update_auto:  bool,     // updates come by themselves
-	// a program whose releases come on channels (gt:update's Channel): their names, in the order shown, and their words
+	// a program whose releases come on channels (trame:update's Channel): their names, in the order shown, and their words
 	// (i18n.later; nil: the names). None: update.channel is not registered. Literals: the registry keeps them.
 	update_channels:       []string,
 	update_channel_labels: []string,
@@ -213,7 +213,7 @@ standard_register :: proc(prefs: ^config.Prefs, sets: Standard, defaults: Standa
 	if d.font_size <= 0 { d.font_size = 14 }
 	name := d.app_name != "" ? d.app_name : i18n.later("the program")
 	a := allocator
-	// (the launcher's place in the user's words, as gt:desktop's menu_name says it: the page does not import it)
+	// (the launcher's place in the user's words, as trame:desktop's menu_name says it: the page does not import it)
 	menu_description := i18n.later("Put %[0]s in the application menu, with its icon. The desktop then knows %[0]s by its name: its shortcuts and its windows' places come from that.")
 	#if START_MENU {
 		menu_description = i18n.later("Put %[0]s in the Start menu, with its icon. The desktop then knows %[0]s by its name: its shortcuts and its windows' places come from that.")

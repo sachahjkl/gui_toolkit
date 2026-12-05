@@ -5,9 +5,9 @@
 
 fmt :: #import "formula:format"
 #import "formula:math"
-#import "gt:draw"
-lucide :: #import "gt:lucide"
-#import "gt:ui"
+#import "trame:draw"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
 #import "formula:os"
 
 BAR_TOOLS :: [8]string{lucide.MOUSE_POINTER, lucide.PENCIL, lucide.HIGHLIGHTER, lucide.MOVE_UP_RIGHT, lucide.SQUARE, lucide.CIRCLE, lucide.TYPE, lucide.CROP}

@@ -1,11 +1,11 @@
 // Docking, the model (ui/dock_model.odin): splitting, joining, floating and docking back, closing, moving along a strip,
 // folds, the layout and the drop targets under a point, the text and its round trip, texts that are not one.
-//   odin test tests/docking -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/docking -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module docking_test
 
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:ui"
+#import "trame:ui"
 #import "formula:memory"
 fmt :: #import "formula:format"
 

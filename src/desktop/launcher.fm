@@ -6,7 +6,7 @@
 // output nor its exit code. cmd.exe and PowerShell prefer `<stem>.com` to `<stem>.exe` when `<stem>` is typed: the
 // launcher, which the program provides, starts the program and gives its output and code through.
 //
-// The program's build embeds it (gt:toolbox, odin_command on Windows: -define:GT_CONSOLE_LAUNCHER=<file> and
+// The program's build embeds it (trame:toolbox, odin_command on Windows: -define:GT_CONSOLE_LAUNCHER=<file> and
 // GT_CONSOLE_LAUNCHER_MARK=<mark>): it is the default of `Integration_Options.launcher`, and its mark the default of
 // `Identity.launcher_mark`, so the release stays one file and the program writes nothing for it. It is written only next
 // to the executable of an integration whose PATH part is on: never in another folder, never without the PATH entry that

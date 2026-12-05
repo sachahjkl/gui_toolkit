@@ -32,20 +32,20 @@ The smallest application is `examples/hello` (a label, a text field, a button th
 the toolkit's packages imported through a collection named `gt`:
 
 ```powershell
-(Get-Content libs\gui_toolkit\examples\hello\main.odin) -replace '"\.\./\.\./src/', '"gt:' -replace '^package hello', 'package myapp' | Set-Content app\main.odin
-odin build app -collection:gt=libs/gui_toolkit/src -vet -out:build/myapp.exe -subsystem:windows
+(Get-Content libs\gui_toolkit\examples\hello\main.odin) -replace '"\.\./\.\./src/', '"trame:' -replace '^package hello', 'package myapp' | Set-Content app\main.odin
+odin build app -collection:trame=libs/gui_toolkit/src -vet -out:build/myapp.exe -subsystem:windows
 build\myapp.exe                  # the window
 build\myapp.exe --frames=3       # three frames of the hidden window, prints "hello: 3 frames, 11 boxes", exits 0
 ```
 
-`import "gt:ui"`, `"gt:draw"`, `"gt:render"`, `"gt:font"`, `"gt:platform"` (and `"gt:flate"`, `"gt:base"`, whose package is named `gt_base` so that a program keeps its own `base`) are the
+`import "trame:ui"`, `"trame:draw"`, `"trame:render"`, `"trame:font"`, `"trame:platform"` (and `"trame:flate"`, `"trame:base"`, whose package is named `gt_base` so that a program keeps its own `base`) are the
 packages, in the toolkit's `src` folder; they import each other by relative paths, so any collection name works. `-o:speed` for a release build
 (about 9 s for hello), `-debug` for a debugger (and the Direct3D debug layer: `D3D_DEBUG` follows `-debug`).
 `-subsystem:windows` gives no console: what the program prints is lost unless it is redirected
 (`Start-Process build\myapp.exe -RedirectStandardOutput out.txt -Wait`); leave it out while developing to see it.
 
-`examples/hello/main.fm` is a window as an object, `host.Host` (the `gt:host` package, above `ui` and `render`; its
-package name is `tk_host`, so a program imports it as `import host "gt:host"`):
+`examples/hello/main.fm` is a window as an object, `host.Host` (the `trame:host` package, above `ui` and `render`; its
+package name is `tk_host`, so a program imports it as `import host "trame:host"`):
 
 ```odin
 App :: struct { shared: host.Shared, main: host.Host }          // what the windows share; one window
@@ -235,7 +235,7 @@ if ui.input_frame("###search") {
 ## 3. What `tk build` does
 
 `odin run tools/tk -- build <example> [-debug]` (in the toolkit's folder; `build.bat` and `./build.sh` are its shortcuts) is
-`odin build examples/<example> -collection:gt=src -out:build/<example> -o:speed -vet` (or `-debug` instead of `-o:speed`). On Windows it adds
+`odin build examples/<example> -collection:trame=src -out:build/<example> -o:speed -vet` (or `-debug` instead of `-o:speed`). On Windows it adds
 `-subsystem:windows` and `-resource:examples/<example>/<example>.rc` when the example has an icon; on Linux it builds the native
 text backend first (the default backend there). It builds the examples only; your project calls `odin build` itself as
 above.
@@ -274,8 +274,8 @@ the shaders) are for the toolkit's own work, not for an application.
 In the toolkit's folder (the CI runs the same: `.github/workflows/ci.yml`):
 
 ```powershell
-odin test tests/flate -collection:gt=src -vet                                         # one package
-odin test tests/keyboard -collection:gt=src -vet -define:ODIN_TEST_THREADS=1           # packages that build interfaces: one test at a time
+odin test tests/flate -collection:trame=src -vet                                         # one package
+odin test tests/keyboard -collection:trame=src -vet -define:ODIN_TEST_THREADS=1           # packages that build interfaces: one test at a time
 odin run tools/run_tests                                           # every package, on a desktop of its own (needs the native libraries)
 ```
 
@@ -311,7 +311,7 @@ session bus: a window's procedures are called on the thread that opened it, as o
 
 `tools/globals_allowed.txt` lists every global of the packages with its class and why; `tests/globals` (in `odin run tools/run_tests`)
 fails on a global that is not listed, on one listed that is gone, and on a class the code contradicts (`@(thread_local)` is
-`thread`, and only it). `odin test tests/globals -collection:gt=src -define:GLOBALS_WRITE=true` rewrites the list from the code, keeping the classes
+`thread`, and only it). `odin test tests/globals -collection:trame=src -define:GLOBALS_WRITE=true` rewrites the list from the code, keeping the classes
 known; a new one gets `?` until it is classified, or moved into its struct.
 
 ## 8. Pitfalls
@@ -319,7 +319,7 @@ known; a new one gets `?` until it is classified, or moved into its struct.
 - **The output folder must exist**: `odin build ... -out:build/x.exe` fails with "Error(013): don't have access to write"
   when `build\` is missing.
 - **`odin test` deletes its exe** after the run. To run a test program several times (to chase an unstable test):
-  `odin build tests/<name> -collection:gt=src -build-mode:test -out:build/<name>_test.exe`, then run the exe.
+  `odin build tests/<name> -collection:trame=src -build-mode:test -out:build/<name>_test.exe`, then run the exe.
 - **A `render.Surface` (second window) in a local variable**: it is several kilobytes; with `-o:speed -debug` LLVM spent
   more than ten minutes on the module that copied one. Make it where it lives: `render.surface_init(&r, &app.surface,
   hwnd, size)`, not `s, ok := render.surface_create(...)`.

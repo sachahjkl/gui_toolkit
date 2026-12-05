@@ -1,6 +1,6 @@
 # A program's updates
 
-`gt:update`'s Updater checks, downloads and places a release. Around it, five programs wrote the same glue:
+`trame:update`'s Updater checks, downloads and places a release. Around it, five programs wrote the same glue:
 the same `updater_start` options, the rule of `update.auto`, the serial compare, and a call of `setup.updated` on a worker,
 written four ways. `prefs_page.Updates` is that glue; a program keeps its words (`update.notice` in its status line or a
 toast) and its restart (when and how it gives way to the new copy differs in each).
@@ -46,6 +46,6 @@ them are `prefs_page`'s already, and `update` stays a package with no interface.
 
 ## Refused
 
-- `update.app_start` in `gt:update`: it would pull `setup`, `config` and `ui` into the release tools.
+- `update.app_start` in `trame:update`: it would pull `setup`, `config` and `ui` into the release tools.
 - A settle in `updates_follow`: which window shows the change is the program's (cliche's settings are in a window that
   may be hidden); `changed` says when, and `host.host_settle` does it.

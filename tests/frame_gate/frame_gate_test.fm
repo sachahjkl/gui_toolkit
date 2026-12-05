@@ -1,11 +1,11 @@
 // The state machine of a thread's frames (platform/frame_gate.odin): which frame may begin where, which moves a frame may make,
 // and what a frame begun inside another puts back. The logic alone: no window, no clock.
-//   odin test tests/frame_gate -collection:gt=src -vet
+//   odin test tests/frame_gate -collection:trame=src -vet
 #module frame_gate_test
 
 #import "formula:testing"
 thread :: #import "formula:threads"
-#import "gt:platform"
+#import "trame:platform"
 fmt :: #import "formula:format"
 
 // The admission table, every stage against both kinds.

@@ -2,7 +2,7 @@
 
 `image.Stitcher` makes one tall picture of a page that scrolls, from screens of it taken one after the other. cliche's
 scrolling capture is its first user (cliche `docs/sharex.md`, "Decisions"): scroll the window, capture it, add the
-frame, until a frame adds nothing. The stitcher is pure: no capture, no scroll, no clock. It is in `gt:image` because
+frame, until a frame adds nothing. The stitcher is pure: no capture, no scroll, no clock. It is in `trame:image` because
 any program that captures a view that scrolls needs the same join.
 
 ## Decisions

@@ -1,4 +1,4 @@
-// gt:process's trees: a child and its grandchild end with the tree, with its child's end, and with the program that
+// trame:process's trees: a child and its grandchild end with the tree, with its child's end, and with the program that
 // started them, even when that program is killed. The processes are this test program, started again with MODE_ENV
 // set: its @(init) acts before the test runner starts (a package of tests/, as process_start: an @(init) in a test file
 // of src would run in every program).
@@ -13,7 +13,7 @@ fmt :: #import "formula:format"
 #import "formula:testing"
 thread :: #import "formula:threads"
 time :: #import "formula:temporal"
-#import "gt:process"
+#import "trame:process"
 #import "formula:collections"
 #import "base:target"
 

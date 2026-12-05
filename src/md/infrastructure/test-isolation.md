@@ -21,7 +21,7 @@ EGL, VA-API). Each is found through the environment. So the toolkit rewrites the
   - the session bus is the test's own (`GT_TEST_BUS`), else an address where nothing answers: always set, so the
     default in `XDG_RUNTIME_DIR` is never tried;
   - Vulkan's drivers are lavapipe's manifest alone and the implicit layers are off (NVIDIA's optimus layer loads its
-    driver into every Vulkan program); EGL's vendor is Mesa's file alone; VA-API finds no driver (`gt:h264` then
+    driver into every Vulkan program); EGL's vendor is Mesa's file alone; VA-API finds no driver (`trame:h264` then
     encodes in software). A setting that already narrows is kept: a test of a machine without a driver names files
     that do not exist, and an isolation that widened it would give it Mesa.
   `gpu` (a demo a person watches, `Program_Options.gpu`) keeps the drivers and still isolates the display and the bus.

@@ -133,8 +133,8 @@ STEPS := []Step{
 	// (text = true: watermark_text's test draws the embedded face; WebP: the native library's part webp, built in)
 	{name = "image", text = true, need = .Native_Lib, defines = {"IMAGE_WEBP=true", "IMAGE_JPEG=true"}, oses = EVERYWHERE},
 	{name = "pdf", need = .Native_Lib, defines = {"GT_PDF=true"}, oses = EVERYWHERE},   // (the native library's part pdf, built in)
-	{name = "vt", need = .Vt, text = true, defines = {"GT_VT=true"}, oses = EVERYWHERE},   // (libghostty-vt, the native library's part vt; gt:term links the text backend)
-	// (gt:terminal: children on pseudo-terminals shown in a session's grid; one at a time: one session, live() is the process's)
+	{name = "vt", need = .Vt, text = true, defines = {"GT_VT=true"}, oses = EVERYWHERE},   // (libghostty-vt, the native library's part vt; trame:term links the text backend)
+	// (trame:terminal: children on pseudo-terminals shown in a session's grid; one at a time: one session, live() is the process's)
 	{name = "terminal", need = .Vt, one = true, text = true, defines = {"GT_VT=true"}, oses = LINUX_ONLY},
 	{name = "filesearch", need = .Native_Lib, one = true, text = true, defines = {"GT_FILESEARCH=true"}, oses = EVERYWHERE},   // (the native library's part filesearch, fff-search)
 	{name = "h264", oses = EVERYWHERE},
@@ -150,12 +150,12 @@ STEPS := []Step{
 	{name = "i18n", oses = EVERYWHERE, one = true},   // (the language in use is one for the process)
 	{name = "ime", oses = EVERYWHERE},
 	{name = "instance", oses = EVERYWHERE},   // (the launch message's encoding is every system's)
-	// (gt:process's children: this test program started again; one at a time: a test counts the process's open handles,
+	// (trame:process's children: this test program started again; one at a time: a test counts the process's open handles,
 	// and the pipes of another test would be among them)
 	{name = "process_start", oses = EVERYWHERE, one = true},
-	// (gt:process's trees and gt:rpc's peer: the test program started again as the tree's child, the peer's child)
+	// (trame:process's trees and trame:rpc's peer: the test program started again as the tree's child, the peer's child)
 	{name = "process_tree", oses = EVERYWHERE},
-	// (gt:pty's children on pseudo-terminals; one at a time: a test counts the process's open descriptors)
+	// (trame:pty's children on pseudo-terminals; one at a time: a test counts the process's open descriptors)
 	{name = "pty", oses = LINUX_ONLY, one = true},
 	{name = "rpc", oses = EVERYWHERE},
 	{name = "hotkey", oses = EVERYWHERE},
@@ -199,8 +199,8 @@ STEPS := []Step{
 	{name = "status_line", one = true, oses = EVERYWHERE, text = true},   // (ui.Status_Line on the session's clock)
 	{name = "states", one = true, oses = EVERYWHERE, text = true},
 	{name = "stepper", one = true, oses = EVERYWHERE, text = true},
-	{name = "debug", one = true, oses = EVERYWHERE, text = true, weight = 61},   // (gt:debug: the debug panel, the dense drag field)
-	{name = "designer", oses = EVERYWHERE},   // (gt:designer: compile-time @(...) schema, AST patcher, async sync FSM)
+	{name = "debug", one = true, oses = EVERYWHERE, text = true, weight = 61},   // (trame:debug: the debug panel, the dense drag field)
+	{name = "designer", oses = EVERYWHERE},   // (trame:designer: compile-time @(...) schema, AST patcher, async sync FSM)
 	{name = "chrome", oses = EVERYWHERE},
 	{name = "ui_robust", one = true},
 	{name = "a11y", one = true},
@@ -309,7 +309,7 @@ FAILURE_LINES :: 40
 MAX_JOBS :: 12
 BUILD_DIR :: "build/tests"
 LOG_DIR :: "build/test_logs"
-// The crash reports of a test package (gt:crash's report_dir): build/crashes/<package>, named to it by CRASH_DIR_ENV.
+// The crash reports of a test package (trame:crash's report_dir): build/crashes/<package>, named to it by CRASH_DIR_ENV.
 CRASH_DIR :: "build/crashes"
 CRASH_DIR_ENV :: "TOOLKIT_TEST_CRASH_DIR"
 THIS_OS :: Os.Windows #if target.OS == .Windows else Os.Linux
@@ -689,7 +689,7 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 		}
 	case .Test, .Build:
 		// On Linux, pass libgt_native.a and -lfontconfig (--as-needed) whenever present so any package importing
-		// gt:font or native bindings links cleanly without duplicating link flags across test entries.
+		// trame:font or native bindings links cleanly without duplicating link flags across test entries.
 		link_native := target.OS == .Linux ? os.path_exists("build/native/libgt_native.a") : (s.need == .Native_Lib)
 		link_vt := s.need == .Vt
 		plan := toolbox.formula_build_plan({
@@ -716,7 +716,7 @@ carry_out :: proc(s: ^Step, o: ^Run_Options, r: ^Result) {
 		}
 	}
 	if s.kind == .Test {
-		// (a test package that installs gt:crash writes its reports there: a crash's stack then reaches the log, which
+		// (a test package that installs trame:crash writes its reports there: a crash's stack then reaches the log, which
 		// is all a CI run keeps)
 		crash_dir := fmt.printf_alloc(context.temp_allocator, "%s/%s/%s", fmt.value(here), fmt.value(CRASH_DIR), fmt.value(s.name))
 		_ = os.remove_tree(crash_dir)

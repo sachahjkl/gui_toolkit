@@ -1,7 +1,7 @@
 // The settings page of a program's preferences (prefs_page): the search keeps what matches, a switch flips and resets,
 // a choice is chosen, a field refuses a value out of range with its reason and takes a good one, a page is shown; the
 // program hears of each change.
-//   odin test tests/prefs_page -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/prefs_page -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module prefs_page_test
 
 fmt :: #import "formula:format"
@@ -9,11 +9,11 @@ fmt :: #import "formula:format"
 #import "formula:strings"
 time :: #import "formula:temporal"
 #import "formula:testing"
-config :: #import "gt:config"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:testkit/session"
-#import "gt:ui"
-update :: #import "gt:update"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit/session"
+#import "trame:ui"
+update :: #import "trame:update"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:threads"

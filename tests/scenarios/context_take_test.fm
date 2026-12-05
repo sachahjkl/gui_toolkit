@@ -4,9 +4,9 @@
 // asks keeps it, one box a build; a field that opened its own menu on that press keeps it; a left press is nobody's.
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 
 @(private = "file")
 Ctx_Run :: struct { inner, outer: int, field: ui.Line_Edit }

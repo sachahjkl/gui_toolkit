@@ -22,19 +22,19 @@ file: classeur made them first (its `thumbs.odin`); the toolkit's file browser a
   replies). A thumbnail of a file is good for any dialog that shows the file; the ticket finds its entry, or nothing
   (dropped). A source answers every ask, a failure too (`file_reply_failed` with the reply): an ask without an answer
   holds one of the cache's slots.
-- **The local source decodes what `gt:image` reads, else asks the system.** PNG, JPEG, BMP, WebP and a GIF's first
+- **The local source decodes what `trame:image` reads, else asks the system.** PNG, JPEG, BMP, WebP and a GIF's first
   frame are decoded on the chores and reduced (a box filter: each pixel the mean of what it covers, the fastest
   reduction and good enough at a card's size). A picture larger than `FILE_THUMB_CACHED_BYTES` is read from the
   system's cache first (`desktop.thumbnail_cached`) and kept there once decoded (`desktop.thumbnail_store`): decoding
   it again costs more than reading the cached one. Another type, or a picture larger than `FILE_THUMB_DECODE_BYTES`,
   gets the system's thumbnail (`desktop.thumbnail`: its cache, else its thumbnailer). The key of a file's thumbnail is
-  its path, its size and its date: a file changed gets a new one. A picture `gt:image` fails to decode (a WebP in a
+  its path, its size and its date: a file changed gets a new one. A picture `trame:image` fails to decode (a WebP in a
   program built without `IMAGE_WEBP`, a damaged file) asks the system's thumbnailer too: listing WebP by the build
   was refused, a damaged file needs the same way out.
 - **A thumbnail stands as the picture was held, and a drawing is drawn.** The decode asks for the EXIF orientation
   (`Decode_Options.orient`): classeur showed a phone's photos sideways, while the system's thumbnailers turn them. A
   JPEG is decoded at the least of 1/2, 1/4, 1/8 that covers the side (`need_side`) when the program has the native
-  decoder. An SVG is drawn by `gt:svg` at the side asked, its texts left out (a worker has no fonts): the system's
+  decoder. An SVG is drawn by `trame:svg` at the side asked, its texts left out (a worker has no fonts): the system's
   thumbnailer is often missing for SVG. `File_Thumbnail.picture` is the size shown (turned), not the scaled decode's.
 - **The local work is public: `file_thumbnail_make(path, side, system, allocator)`.** The local source calls it on the
   chores; a program with its own pool of workers (classeur) calls it there, so the rules above are written once.
@@ -61,12 +61,12 @@ file: classeur made them first (its `thumbs.odin`); the toolkit's file browser a
   computer's too, for a change of one source, and the asks in flight of the old server would land as the new one's);
   an identity string beside `user` (a second field for what a number already separates); the browser forgetting a
   folder's thumbnails at F5 (a local file's key has its size and date already; F5 reads the folder, not the pictures).
-- **`ui` imports `gt:desktop`** for that. `desktop` imports neither `ui` nor what imports it, so there is no cycle;
+- **`ui` imports `trame:desktop`** for that. `desktop` imports neither `ui` nor what imports it, so there is no cycle;
   its install code is not reached from the browser.
-- **The cache is in `ui` (`Thumb_Cache`), not `gt:pictures`.** `gt:pictures` imports `ui` (its answers come through
+- **The cache is in `ui` (`Thumb_Cache`), not `trame:pictures`.** `trame:pictures` imports `ui` (its answers come through
   `ui.task`): `ui` cannot import it. Moving it into `ui` was refused: it takes encoded bytes and decodes them itself,
   by size classes, while a thumbnail comes from its source as pixels already at its size (a remote source's too).
-  Giving `gt:pictures` a pixels input was refused too: its ask is a key and bytes at each frame, a source's answer is a
+  Giving `trame:pictures` a pixels input was refused too: its ask is a key and bytes at each frame, a source's answer is a
   reply that comes once. The two caches share their rules: textures made on the interface's thread, a budget, what is
   shown never evicted, the last asked first.
 - **Only the cards built ask** (`thumb_cache_get`), at each build that shows them. The asks wait in a stack and leave it

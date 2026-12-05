@@ -1,4 +1,4 @@
-// Branching history tree panel for `gt:designer`, connecting `undo.Tree(Snapshot)` to `ui.history_tree`.
+// Branching history tree panel for `trame:designer`, connecting `undo.Tree(Snapshot)` to `ui.history_tree`.
 #module designer
 
 #import "formula:memory"

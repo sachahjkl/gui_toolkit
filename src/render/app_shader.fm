@@ -1,7 +1,5 @@
 #module render
 
-hash :: #import "formula:crypto"
-hex :: #import "formula:encoding"
 #import "formula:strings"
 vk :: #import "vendor:vulkan"
 #import "formula:collections"
@@ -83,8 +81,7 @@ app_module_source :: proc(app_bento: string, allocator: Allocator = context.allo
 // The SHA-256 of app_module_source_texts, in hex (tools/shaders hashes the sources read from disk).
 app_module_hash_sources :: proc(rect_bento, app_entry_bento, app_bento: string, allocator: Allocator = context.allocator) -> string {
 	src := app_module_source_texts(rect_bento, app_entry_bento, app_bento, context.temp_allocator)
-	digest := (proc(_alloc: Allocator, _in: string) -> []u8 { _d := hash.sha256_hash_string(_in); _out := memory.allocator_make_slice(_alloc, u8, hash.SHA256_DIGEST_SIZE); _ = memory.bytes_copy(_out, _d[:]); return _out })(context.temp_allocator, src)
-	return string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(digest, allocator))
+	return render_sha256_hex_string(src, allocator)
 }
 
 // The SHA-256 of app_module_source(app_bento), in hex: what the blobs of the shader record.

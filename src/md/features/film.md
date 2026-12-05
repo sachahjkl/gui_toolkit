@@ -1,6 +1,6 @@
 # Films of an interface
 
-`gt:film` records a program made with the toolkit as a video file. The program draws its own frames, with no window of
+`trame:film` records a program made with the toolkit as a video file. The program draws its own frames, with no window of
 the system. A script drives it as a person would: a pointer that glides, clicks, keys, typed words. A video presents a
 tool, shows a change, or goes on a site.
 

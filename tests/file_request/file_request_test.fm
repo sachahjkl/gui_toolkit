@@ -1,4 +1,4 @@
-// gt:file_request: a picker's request and answer as text. A command line, JSON both ways, and the XDG portal's
+// trame:file_request: a picker's request and answer as text. A command line, JSON both ways, and the XDG portal's
 // FileChooser calls marshalled as a portal frontend sends them, read back; the reply written and read as a caller reads
 // it. What breaks first: a filter with no name, a value after "=", a MIME filter, a GTK mnemonic, SaveFiles' names in
 // the folder chosen, a path with a space in its URI.
@@ -8,9 +8,9 @@
 virtual :: #import "formula:os"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:dbus"
-req :: #import "gt:file_request"
-#import "gt:platform"
+#import "trame:dbus"
+req :: #import "trame:file_request"
+#import "trame:platform"
 #import "formula:collections"
 fmt :: #import "formula:format"
 

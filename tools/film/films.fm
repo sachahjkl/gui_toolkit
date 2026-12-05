@@ -4,8 +4,8 @@ fmt :: #import "formula:format"
 #import "formula:math"
 #import "formula:reflect"
 #import "../../examples/showcase"
-#import "gt:film"
-#import "gt:ui"
+#import "trame:film"
+#import "trame:ui"
 #import "formula:os"
 
 // The films' scripts: what a person does, at a person's pace. A box is found by its name in the last build (`within`:

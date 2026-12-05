@@ -1,7 +1,7 @@
 #module text_test
 
 #import "formula:testing"
-#import "gt:font"
+#import "trame:font"
 #import "formula:os"
 
 // A band under the baseline: `p` goes down through it, `x` stops above it.

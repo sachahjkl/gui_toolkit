@@ -1,5 +1,5 @@
-// Unit tests for `gt:designer`: compile-time `#run designer.schema_of`, identity-anchored AST patcher,
-// literal formatting, undo/redo snapshots, and off-thread `gt:tasks` sync FSM.
+// Unit tests for `trame:designer`: compile-time `#run designer.schema_of`, identity-anchored AST patcher,
+// literal formatting, undo/redo snapshots, and off-thread `trame:tasks` sync FSM.
 #module designer_test
 
 #import "formula:crypto"
@@ -9,10 +9,10 @@ fmt :: #import "formula:format"
 #import "formula:reflect"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:designer"
-#import "gt:fsx"
-#import "gt:tasks"
-#import "gt:ui"
+#import "trame:designer"
+#import "trame:fsx"
+#import "trame:tasks"
+#import "trame:ui"
 
 Sample_Align :: enum u8 {
 	Left,

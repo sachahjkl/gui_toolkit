@@ -1,10 +1,10 @@
 // The auto-repeat of a held key (platform/key_repeat.odin), for a system that leaves it to the client: a delay, then a
 // rate; only the last key pressed repeats; missed repeats are dropped. The clock is a number.
-//   odin test tests/key_repeat -collection:gt=src -vet
+//   odin test tests/key_repeat -collection:trame=src -vet
 #module key_repeat_test
 
 #import "formula:testing"
-#import "gt:platform"
+#import "trame:platform"
 
 @(test)
 a_held_key_repeats_after_the_delay_at_the_rate :: proc(t: ^testing.T) {

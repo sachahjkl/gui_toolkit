@@ -1,6 +1,6 @@
 # json: JSON read and written
 
-`import tk_json "gt:json"` (or the relative path of the submodule). Pure Odin, any target. The design is in
+`import tk_json "trame:json"` (or the relative path of the submodule). Pure Odin, any target. The design is in
 [src/md/features/json.md](../src/md/features/json.md).
 
 Parse with `core:encoding/json` (`json.parse_string(text, parse_integers = true)`); read the value with the path reads

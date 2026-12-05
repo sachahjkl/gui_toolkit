@@ -1,9 +1,9 @@
-# Connections reused by `gt:http`'s requests
+# Connections reused by `trame:http`'s requests
 
 `http.request` and `http.get` keep their connections open and reuse them for the next request to the same server. Each
 request made its own connection before (0.287.0 to 0.288.1): libcurl's easy handle was made and cleaned per request,
 and WinHTTP's session was opened and closed per request, and each one holds its connection cache. opencode native moved
-from ureq (a connection pool) to `gt:http` in its 0.63.0, and a remote server behind a TLS tunnel became slow: a TCP
+from ureq (a connection pool) to `trame:http` in its 0.63.0, and a remote server behind a TLS tunnel became slow: a TCP
 connection and a TLS handshake per request, dozens of requests per screen.
 
 ## Decisions

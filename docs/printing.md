@@ -69,7 +69,7 @@ status := platform.print_document(owner_window, doc)
 - **Linux**: the XDG print portal (`org.freedesktop.portal.Print`), on a connection of its own on the calling thread.
   `PreparePrint` shows the dialog and answers on its request's `Response` with a token and the page setup (the paper's
   width and height in millimetres, its margins, its orientation); `Print` then gets the file in a memory file
-  (`memfd_create`) passed as a descriptor (gt:dbus `call_with_fds`), with that token: no second dialog.
+  (`memfd_create`) passed as a descriptor (trame:dbus `call_with_fds`), with that token: no second dialog.
   - A picture: the page as a PDF (`print_pdf`); A4 with 12 mm margins when the portal says nothing of the page.
   - A document: `pdf` as it is, else `print_document_pdf` at 300 dots an inch, written into the memory file as the
     pages are rendered. The pages keep their own sizes; the print system fits them to its paper and applies the range
@@ -99,5 +99,5 @@ pixel or no room gives nothing; the PDF has one page of the size asked, a cross-
 objects', and its pixels inflate back to RGB with the alpha over white. A document's page keeps its size centred on the
 sheet, a large one shrinks into the printable area with its ratio, each axis takes its own resolution; a document of two
 pages becomes a PDF with two `/Page` objects of their sizes, every row rendered once, correct offsets, and its pixels
-inflate back. The dialog needs a person: it is never shown, and nothing goes to a printer. gt:dbus's own test passes a
+inflate back. The dialog needs a person: it is never shown, and nothing goes to a printer. trame:dbus's own test passes a
 descriptor over a socket pair (`a_descriptor_goes_with_its_call`). `odin run tools/run_tests -- print`.

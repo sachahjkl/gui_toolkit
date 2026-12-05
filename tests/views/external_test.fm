@@ -8,10 +8,10 @@
 
 fmt :: #import "formula:format"
 #import "formula:testing"
-#import "gt:platform"
-store :: #import "gt:store"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:platform"
+store :: #import "trame:store"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:os"
 

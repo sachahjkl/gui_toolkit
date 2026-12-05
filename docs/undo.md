@@ -1,6 +1,6 @@
 # undo: the undo and redo steps of a model
 
-`gt:undo` (package `tk_undo`, `import undo "gt:undo"`) keeps the steps of a model as snapshots: a text field's text
+`trame:undo` (package `tk_undo`, `import undo "trame:undo"`) keeps the steps of a model as snapshots: a text field's text
 (`ui.Line_Edit`, `ui.Text_Edit`), a graph (`flowgraph.Graph`), a drawing. The owner says what a snapshot is, how it is
 made and how it is freed; the stack keeps them in order.
 

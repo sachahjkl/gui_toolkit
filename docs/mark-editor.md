@@ -1,15 +1,15 @@
 # Mark editor: draw on a picture
 
 A person draws on a picture before they send it: boxes, ellipses, arrows, lines, ink, a highlighter, text, pixelated
-or blurred parts, and a crop. `gt:marks` is the model (no window); `ui.Mark_Editor` is its widget, which a program puts
+or blurred parts, and a crop. `trame:marks` is the model (no window); `ui.Mark_Editor` is its widget, which a program puts
 in any box; `ui.mark_editor_dialog` shows it in a dialog with one call. The design and the migration of cliche are in
 [src/md/features/mark-editor.md](../src/md/features/mark-editor.md).
 
 ## In a program's layout
 
 ```odin
-import "gt:ui"
-import "gt:marks"
+import "trame:ui"
+import "trame:marks"
 
 App :: struct { marks: ui.Mark_Editor, open: bool }
 
@@ -119,9 +119,9 @@ path is the tool's (`Style.path`): it changes the next arrow, never a drawn one.
 scale, as the pen's ink.
 The keys act while the keyboard is in the editor (its canvas takes it at the first build).
 
-## gt:marks without the widget
+## trame:marks without the widget
 
-`gt:marks` (package `tk_marks`) is pure Odin: a program that draws its own canvas uses the model alone.
+`trame:marks` (package `tk_marks`) is pure Odin: a program that draws its own canvas uses the model alone.
 
 - `init(&m, size, options)`, `destroy(&m)`; `step(&m, event)` for the pointer (`Press`, `Move`, `Release`, `Wheel`,
   `Typed`, `Type_End`, in window pixels); `view_place(&m, canvas)` each frame.
@@ -145,4 +145,4 @@ The keys act while the keyboard is in the editor (its canvas takes it at the fir
 - A picture larger than the renderer's largest texture shows grey on the screen; its flattening is whole.
 - The mosaic is drawn as one rectangle per cell: a pixelated box over a large picture with small cells draws many.
 - Speech balloons, step numbers, the magnifier, stickers, shadows and the picture's own operations (turn, mirror,
-  resize) are not in `gt:marks` yet.
+  resize) are not in `trame:marks` yet.

@@ -1,16 +1,16 @@
 // Keyboard behaviour of menus, lists and line edits, without a window: synthetic input events, builds, assertions on
 // the results and on the laid-out boxes. The ui state of a build is global: one test thread.
-//   odin test tests/keyboard -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/keyboard -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module keyboard_test
 
 #import "base:runtime"
 #import "formula:sync"
 fmt :: #import "formula:format"
 #import "formula:testing"
-#import "gt:font"
-#import "gt:platform"
-store :: #import "gt:store"
-#import "gt:ui"
+#import "trame:font"
+#import "trame:platform"
+store :: #import "trame:store"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

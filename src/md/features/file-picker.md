@@ -29,7 +29,7 @@ asks the person to choose a file. One picker serves the three, with the same loo
 5. **The hosts outside the toolkit's programs** (`apps/file-picker`, `gt-file-picker`): a program that serves one
    request with the picker in a window of its own. Its command line is the first interface (as zenity's and kdialog's);
    the XDG desktop portal's FileChooser backend is the second (Linux). Both are clients of layer 4, served by layer 2.
-   The codecs between the values and their texts are pure procedures of `gt:file_request`.
+   The codecs between the values and their texts are pure procedures of `trame:file_request`.
 
 ## Which state lives where
 

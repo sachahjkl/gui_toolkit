@@ -1,4 +1,4 @@
-# System shell context menu (`gt:desktop`)
+# System shell context menu (`trame:desktop`)
 
 Every file manager and file browser needs the system's third-party context-menu actions (on Windows: 7-Zip, Git, VS Code,
 Send to, TortoiseGit; on Linux: KIO service menus, Nemo actions, Thunar custom actions) without freezing the interface

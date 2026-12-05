@@ -15,7 +15,7 @@ vmem :: #import "formula:os"
 #import "formula:slice"
 #import "formula:strings"
 #import "formula:testing"
-ascii :: #import "gt:ascii"
+ascii :: #import "trame:ascii"
 #import "formula:collections"
 
 // The package that holds the radians: the only place they are not a boundary.
@@ -318,7 +318,7 @@ every_angle_is_in_turns :: proc(t: ^testing.T) {
 			continue
 		}
 		for p in collections.array_alloc_slice(&src.problems) {
-			testing.expectf(t, false, "%s. Every angle is in turns (gt:turn); a boundary (a system's, a file format's, a shader's unit) is listed in tools/angles_allowed.txt with its reason", fmt.value(p))
+			testing.expectf(t, false, "%s. Every angle is in turns (trame:turn); a boundary (a system's, a file format's, a shader's unit) is listed in tools/angles_allowed.txt with its reason", fmt.value(p))
 		}
 	}
 	for _me0 in allowed.entries {

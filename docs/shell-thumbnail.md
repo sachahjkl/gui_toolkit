@@ -1,6 +1,6 @@
 # shell_thumbnail: thumbnails in Windows Explorer
 
-`import shell_thumbnail "gt:shell_thumbnail"`. A program's own thumbnail provider for Explorer: Explorer shows the
+`import shell_thumbnail "trame:shell_thumbnail"`. A program's own thumbnail provider for Explorer: Explorer shows the
 program's documents (a PDF's first page) as thumbnails that the program draws. Explorer loads a thumbnail provider
 only from an in-process COM DLL, so the program has a small DLL of its own. This package does its COM plumbing; the
 program gives the render. The reasons are in
@@ -9,9 +9,9 @@ program gives the render. The reasons are in
 The whole chain:
 
 1. The program's DLL package (below) calls `set` with its CLSID and its render.
-2. `gt:toolbox` builds it as a DLL when the `Project` names it (`thumbnailer`: the folder of that package, in the program's tree), before the
+2. `trame:toolbox` builds it as a DLL when the `Project` names it (`thumbnailer`: the folder of that package, in the program's tree), before the
    program, and the program embeds it ([toolbox.md](toolbox.md)).
-3. The program's install writes it beside the executable and registers it: the Thumbnails part of `gt:desktop`
+3. The program's install writes it beside the executable and registers it: the Thumbnails part of `trame:desktop`
    ([desktop.md](desktop.md#thumbnails-in-the-file-managers)).
 
 ## The program's DLL package
@@ -19,7 +19,7 @@ The whole chain:
 ```odin
 package thumbnailer
 
-import shell_thumbnail "gt:shell_thumbnail"
+import shell_thumbnail "trame:shell_thumbnail"
 
 // The program's own CLSID: made once (any GUID generator), never changed. The install registers the same string.
 CLSID :: "{0b6a3f3e-2d1c-4b8e-9a7f-5c4d3e2f1a0b}"
@@ -68,7 +68,7 @@ lock: keep them to `set`. A package the DLL imports runs its own `@(init)` there
 ## The render runs on several threads
 
 Explorer runs the provider in a surrogate process (`dllhost.exe`), which may ask several thumbnails at once on
-several threads. The render must be thread-safe: `gt:pdf` is. A render that panics ends the surrogate, never
+several threads. The render must be thread-safe: `trame:pdf` is. A render that panics ends the surrogate, never
 Explorer.
 
 On other systems the package compiles: `set` keeps its values, `dll_get_class_object` refuses. Linux's file managers

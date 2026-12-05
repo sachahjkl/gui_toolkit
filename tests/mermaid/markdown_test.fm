@@ -4,10 +4,10 @@
 // then its diagram, drawn, once the chore answers.
 
 #import "formula:testing"
-#import "gt:markdown"
-mermaid :: #import "gt:mermaid"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:markdown"
+mermaid :: #import "trame:mermaid"
+#import "trame:testkit/session"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file")

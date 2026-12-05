@@ -6,7 +6,7 @@
 // the words of the memory.
 
 #import "formula:testing"
-#import "gt:ui"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 // (units of one em: the panel open at 14, the content's least 26, the gap 1; the threshold is a room of 40)

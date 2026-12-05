@@ -1,12 +1,12 @@
 // Middle-click autoscroll, the pure parts (no window): the acceleration curve (dead zone, monotone, capped, symmetric),
 // the engage/latch/end state machine (hold and toggle modes), the direction cursor, and that integrating the velocity
 // against dt gives the same travel at 60 Hz and at 180 Hz (frame-rate independence).
-//   odin test tests/autoscroll -collection:gt=src -vet
+//   odin test tests/autoscroll -collection:trame=src -vet
 #module autoscroll_test
 
 #import "formula:math"
 #import "formula:testing"
-#import "gt:ui"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 CFG :: ui.DEFAULT_AUTOSCROLL

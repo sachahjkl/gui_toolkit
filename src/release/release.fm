@@ -13,7 +13,7 @@
 //	                    changelog.d/ assembled into the changelog's section with today's date, the sources' version
 //	                    set, the project's checks, a commit, the tag v<version>, master and the tag pushed at once
 //
-// The changelog is made of fragments, one file per change in changelog.d/ beside CHANGELOG.md (gt:changelog,
+// The changelog is made of fragments, one file per change in changelog.d/ beside CHANGELOG.md (trame:changelog,
 // docs/changelog.md); CHANGELOG.md follows Keep a Changelog: `## [x.y.z] - yyyy-mm-dd` sections, the versions' links at
 // its end. An [Unreleased] section written by hand is assembled with the fragments, then removed.
 #module tk_release
@@ -39,7 +39,7 @@ Release_Options :: struct {
 	dist:         string,        // where the archive goes ("build/dist")
 	files:        [][2]string,   // what goes beside the program: a file and its name in the archive
 	check:        proc() -> cli.Exit, // the project's checks, run by ship before it commits (.Done: they passed)
-	// a program that updates itself (gt:update; its name set): package_ writes the program alone, what an installed copy
+	// a program that updates itself (trame:update; its name set): package_ writes the program alone, what an installed copy
 	// downloads, and its manifest signed by $UPDATE_SIGNING_KEY (toolbox.UPDATE_KEY_ENV)
 	update:       update.Product,
 }
@@ -86,7 +86,7 @@ read_text :: proc(path: string) -> (string, bool) {
 	return string(data), err == .None
 }
 
-// The folder of the changelog and its fragments, for gt:changelog. A bare "CHANGELOG.md" is in the current folder:
+// The folder of the changelog and its fragments, for trame:changelog. A bare "CHANGELOG.md" is in the current folder:
 // os.dir gives "" for it, and the changelog was then looked for at the root of the disk.
 @(private)
 changelog_options :: proc(o: Release_Options) -> changelog.Project_Options {

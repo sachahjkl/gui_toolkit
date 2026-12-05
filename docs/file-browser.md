@@ -11,7 +11,7 @@ A program uses it in three ways:
 - **In its own layout**: a `ui.File_Picker` it owns and builds at each build ("A picker in a program's layout").
 - **From outside the toolkit**: `gt-file-picker`, a program any other calls by its command line or through the XDG
   desktop portal ([apps/file-picker/README.md](../apps/file-picker/README.md)); its request and answer are values
-  (`platform.File_Request`, `platform.Dialog_Result`) that `gt:file_request` reads and writes ("The request as a
+  (`platform.File_Request`, `platform.Dialog_Result`) that `trame:file_request` reads and writes ("The request as a
   value").
 
 `ui.file_dialog` shows it in a view, `"file_dialog"` ([views.md](views.md)), one per window: the toolkit builds it
@@ -121,7 +121,7 @@ if ev.selection_changed { show_details(app, ui.file_picker_selected(&app.picker)
   Alt+P, which the dialog's `remember_id` keeps; hidden when the dialog is narrower than
   `FILE_PREVIEW_SHOWN_EM` beside the places, and when the source cannot read): the selected file's text, coloured by its
   kind (`syntax`), its first `FILE_PREVIEW_BYTES` and `FILE_PREVIEW_LINES` lines; a picture (PNG, JPEG, BMP, WebP:
-  `gt:image`, at most `FILE_PREVIEW_IMAGE_BYTES`) fitted and zoomable (`ui.preview`); otherwise its icon, its name, its
+  `trame:image`, at most `FILE_PREVIEW_IMAGE_BYTES`) fitted and zoomable (`ui.preview`); otherwise its icon, its name, its
   size and its date. Read through the source and made ready on the chores, the latest selection only (a ticket: an older
   reading answers nothing). A picture's texture is made at the first draw that shows it, and freed when another file is
   selected or the dialog closes.
@@ -240,8 +240,8 @@ the call), on the interface's thread, through the reply: `file_reply_listed(repl
 `file_reply_failed(reply, message, refused = false, missing = false)`.
 
 `resolve` takes a place typed in the path bar that is no path: `smb://nas/docs`, `sftp://me@host/`, `file:///a%20b`
-(`gt:location.is_uri`). The path bar sends it as typed; the source answers the path it stands for, and the picker goes
-there as if it were typed. The computer's source mounts the share first when it must (`gt:location`, on the chores:
+(`trame:location.is_uri`). The path bar sends it as typed; the source answers the path it stands for, and the picker goes
+there as if it were typed. The computer's source mounts the share first when it must (`trame:location`, on the chores:
 Linux's gvfs may ask for a password through the session's agent). A place not reached keeps the folder shown and says
 why in the list.
 
@@ -311,11 +311,11 @@ ui.file_dialog(s, .Open, d, done, app, source = &app.source)
 A card without a thumbnail (a folder, a file the source has none of) shows its kind's icon at half the picture's
 height (`table_card_icon_size`), at every card size.
 
-`local_files()`'s, on the chores: PNG, JPEG, BMP, WebP and a GIF's first frame are decoded (`gt:image`), turned as
+`local_files()`'s, on the chores: PNG, JPEG, BMP, WebP and a GIF's first frame are decoded (`trame:image`), turned as
 their EXIF orientation says and reduced (a JPEG at 1/2, 1/4 or 1/8 when the program has the native decoder); an SVG
 drawing is drawn at the side asked (its texts left out); a picture over `FILE_THUMB_CACHED_BYTES` (2 MiB) is read from the system's cache first (`desktop.thumbnail_cached`) and
 kept there once made (`desktop.thumbnail_store`, Linux); another type, a picture over `FILE_THUMB_DECODE_BYTES`
-(64 MiB), or a picture `gt:image` fails to decode (a WebP in a program built without `IMAGE_WEBP`), gets the system's
+(64 MiB), or a picture `trame:image` fails to decode (a WebP in a program built without `IMAGE_WEBP`), gets the system's
 thumbnail (`desktop.thumbnail`: its cache, else its thumbnailer).
 
 That work is `file_thumbnail_make(path, side, system, allocator) -> (File_Thumbnail, ok)`, for a program that makes
@@ -369,7 +369,7 @@ A request is `platform.File_Request`: `kind` (`platform.File_Dialog_Kind`: `.Ope
 `dialog` (`platform.File_Dialog`). Its answer is `platform.Dialog_Result`. `platform.file_dialog_clone` and
 `file_dialog_free` copy and free the options; `dialog_result_clone` and `dialog_result_destroy` an answer.
 
-`gt:file_request` reads and writes them as text, with no file, process or bus:
+`trame:file_request` reads and writes them as text, with no file, process or bus:
 
 | Procedure | |
 |---|---|

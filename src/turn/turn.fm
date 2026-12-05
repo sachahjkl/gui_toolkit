@@ -1,4 +1,4 @@
-// gt:turn: angles in turns (a whole circle is 1), the one unit of every angle the toolkit takes or gives.
+// trame:turn: angles in turns (a whole circle is 1), the one unit of every angle the toolkit takes or gives.
 // The design: src/md/infrastructure/angles.md. Radians exist only here, at the calls to core:math.
 #module tk_turn
 

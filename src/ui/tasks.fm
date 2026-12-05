@@ -6,7 +6,7 @@
 //   ui.task(s, work, done, data)   // work(data) on a thread of the chores; then done(data, 0) at the start of s's next
 //                                  // build, on its thread (ui.post). The window wakes for it.
 //
-// The chores are the program's one pool for that (gt:tasks: a few threads, more while some hang), started at its first
+// The chores are the program's one pool for that (trame:tasks: a few threads, more while some hang), started at its first
 // use. A program that has its own (a pool per connection, newest first) makes a tasks.Pool and posts with ui.post.
 
 #import "base:runtime"

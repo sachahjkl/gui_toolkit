@@ -6,7 +6,7 @@ it on Windows, and a folder opened by another application opens it on Linux. The
 
 ## A part of the integration, not a preference
 
-The option is `Part.File_Manager` of gt:desktop, beside the launcher and the PATH. Its state is the presence of
+The option is `Part.File_Manager` of trame:desktop, beside the launcher and the PATH. Its state is the presence of
 registry keys or of one line of `mimeapps.list`, read each time; the program keeps no flag of its own. So the box of the
 install shows what the system does, and a change made elsewhere (the person's settings, another program that takes the
 default) shows at the next read. A setup `Choice` is tied to the part (`Choice.parts`) for this reason: when an install

@@ -2,7 +2,7 @@
 #module lucide_subset_test
 
 #import "formula:testing"
-lucide :: #import "gt:lucide"
+lucide :: #import "trame:lucide"
 fmt :: #import "formula:format"
 
 @(test)

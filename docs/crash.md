@@ -1,6 +1,6 @@
 # crash: crash reports
 
-`import crash "gt:crash"` (the package is `tk_crash`). Windows and Linux; on other systems `install` returns false.
+`import crash "trame:crash"` (the package is `tk_crash`). Windows and Linux; on other systems `install` returns false.
 
 When a program crashes, it writes a report of the crash as it dies: one text file per crash, in the program's folder. The next
 start can learn of it and offer to open or copy the report. Nothing is sent anywhere.

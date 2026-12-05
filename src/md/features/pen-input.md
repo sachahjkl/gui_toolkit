@@ -1,6 +1,6 @@
 # A pen's pressure in a program
 
-A drawing program (feuille's signature pad over `gt:ink`) needs the pressure of a pen at each sample. The user docs are
+A drawing program (feuille's signature pad over `trame:ink`) needs the pressure of a pen at each sample. The user docs are
 [docs/dragdrop.md](../../../docs/dragdrop.md) ("Fingers and pens") and [docs/ink.md](../../../docs/ink.md).
 
 ## One path for every system
@@ -23,7 +23,7 @@ feuille samples per build.
 ## Two meanings of "no pressure"
 
 Pointer Events say 0.5 for a contact whose device measures nothing, and `Pointer_Info.pressure` keeps that.
-`gt:ink`'s `Sample.pressure` says 0 for "unknown", and then follows the speed. A constant 0.5 would give a constant
+`trame:ink`'s `Sample.pressure` says 0 for "unknown", and then follows the speed. A constant 0.5 would give a constant
 width, which is worse than the speed. So `Pointer_Info.measured` says whether the device gave the value, and
 `ui.pointer_pressure` returns 0 unless it did and the tip is down.
 

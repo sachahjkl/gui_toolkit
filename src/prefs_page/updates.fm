@@ -1,6 +1,6 @@
 #module tk_prefs_page
 
-// A program's updates, the same in every program: its Updater (gt:update) started from the program's release and the
+// A program's updates, the same in every program: its Updater (trame:update) started from the program's release and the
 // standard Updates set (update.base_url), the rule of update.auto (only the installed copy updates by itself: a build or a
 // copy run where it was unpacked waits for Check now), each change said once, and the installed copy's manifest given the
 // new version on a chore. What is left to the program is its own words (update.notice in its status line or a toast) and

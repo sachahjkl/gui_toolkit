@@ -8,7 +8,7 @@
 #import "base:runtime"
 mem :: #import "formula:memory"
 #import "formula:testing"
-mux :: #import "gt:mux"
+mux :: #import "trame:mux"
 #import "formula:collections"
 #import "formula:os"
 fmt :: #import "formula:format"

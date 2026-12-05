@@ -1,7 +1,7 @@
 #module tk_toolbox
 
 // A program driven by its tool (live, shots, bench): on a desktop nobody sees (sway.odin), with its DevTools server on a
-// port the system has free, its window reached over gt:cdp, then asked to quit. src/md/infrastructure/program-session.md
+// port the system has free, its window reached over trame:cdp, then asked to quit. src/md/infrastructure/program-session.md
 // says why each part is so. The desktop is Linux's: elsewhere program_session_start says why it does not run.
 
 fmt :: #import "formula:format"

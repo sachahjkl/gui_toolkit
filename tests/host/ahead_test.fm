@@ -6,8 +6,8 @@
 #import "formula:sync"
 #import "formula:testing"
 time :: #import "formula:temporal"
-host :: #import "gt:host"
-#import "gt:render"
+host :: #import "trame:host"
+#import "trame:render"
 #import "formula:os"
 #import "formula:threads"
 

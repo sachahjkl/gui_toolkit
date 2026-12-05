@@ -1,6 +1,6 @@
 # secrets: secrets sealed for the user
 
-`import secrets "gt:secrets"` (the package is named `tk_secrets`: a program may have a `secrets` package of its own).
+`import secrets "trame:secrets"` (the package is named `tk_secrets`: a program may have a `secrets` package of its own).
 It seals a secret (a password, a token) for the user's account. The program keeps in its own file only a field that
 stands for the secret.
 
@@ -10,7 +10,7 @@ stands for the secret.
   `secret-service:v1:<name>`: the secret stays in the service's item, and the field names that item.
 - Other systems: no store. `seal` is `.Unavailable`, `open` of a sealed field is `.Refused`.
 
-Every call can wait on the system (a D-Bus round trip, DPAPI). Call it on a worker (`gt:tasks`, `ui.task`), never in a
+Every call can wait on the system (a D-Bus round trip, DPAPI). Call it on a worker (`trame:tasks`, `ui.task`), never in a
 frame. The package keeps no state.
 
 ## Seal and open

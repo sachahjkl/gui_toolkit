@@ -7,7 +7,7 @@
 
 rand :: #import "formula:random"
 #import "formula:testing"
-#import "gt:gif"
+#import "trame:gif"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

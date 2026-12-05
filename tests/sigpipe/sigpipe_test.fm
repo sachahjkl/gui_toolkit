@@ -1,11 +1,11 @@
 // platform.sigpipe_ignore: a write to a pipe whose reader is gone is an error of that write; the process goes on (a
 // plugin's process that died, a compositor's reader that closed its end).
-//   odin test tests/sigpipe -collection:gt=src -vet
+//   odin test tests/sigpipe -collection:trame=src -vet
 #module sigpipe_test
 
 #import "formula:os"
 #import "formula:testing"
-#import "gt:platform"
+#import "trame:platform"
 fmt :: #import "formula:format"
 
 @(test)

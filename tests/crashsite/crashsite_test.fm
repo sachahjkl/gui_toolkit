@@ -4,7 +4,7 @@
 
 #import "formula:strings"
 #import "formula:testing"
-crashsite :: #import "gt:testkit/crashsite"
+crashsite :: #import "trame:testkit/crashsite"
 
 @(test)
 a_site_says_signal_module_offset_and_symbol :: proc(t: ^testing.T) {

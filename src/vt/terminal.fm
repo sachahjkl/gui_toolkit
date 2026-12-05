@@ -1,6 +1,6 @@
-// A terminal's emulation, libghostty-vt (Ghostty's), as the source of gt:term's grid: the bytes of a child go in (feed),
+// A terminal's emulation, libghostty-vt (Ghostty's), as the source of trame:term's grid: the bytes of a child go in (feed),
 // a grid of cells, a scrollback, modes and a selection come out, and its encoders turn keys and the mouse into bytes as
-// Ghostty does. The program owns the child (gt:pty, a socket, anything that carries bytes): what the emulation sends
+// Ghostty does. The program owns the child (trame:pty, a socket, anything that carries bytes): what the emulation sends
 // back (what is typed, a paste, the mouse, the answers to a program's queries) goes to Callbacks.send.
 //
 // The library is the native library's part vt (toolbox.Feature.Vt: -define:GT_VT=true, tk build_native -features:vt).
@@ -34,7 +34,7 @@ Callbacks :: struct {
 	send:    proc(user: rawptr, bytes: string),
 	// The child set its title (OSC 0 or 2). `title` is read during the call.
 	title:   proc(user: rawptr, title: string),
-	// The grid took a new size, once it rested (gt:term's rule): the emulation has it already, the child is to be told.
+	// The grid took a new size, once it rested (trame:term's rule): the emulation has it already, the child is to be told.
 	resized: proc(user: rawptr, cols, rows: int, cell: [2]int),
 }
 
@@ -187,7 +187,7 @@ text :: proc(t: ^Terminal, allocator: Allocator = context.temp_allocator) -> str
 	}
 }
 
-// The grid's source (gt:term): term.init(&view, vt.source(t), cols, rows).
+// The grid's source (trame:term): term.init(&view, vt.source(t), cols, rows).
 source :: proc(t: ^Terminal) -> term.Source {
 	return {
 		data           = t,
@@ -379,7 +379,7 @@ source_scroll :: proc(data: rawptr, delta: int, bottom: bool) {
 	}
 }
 
-// The grid took a new size once it rested (gt:term tells it once): the emulation wraps its rows, the program tells
+// The grid took a new size once it rested (trame:term tells it once): the emulation wraps its rows, the program tells
 // the child.
 @(private = "file")
 source_resize :: proc(data: rawptr, cols, rows: int, cell: [2]int, changed: bool) {

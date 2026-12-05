@@ -15,8 +15,8 @@
 fmt :: #import "formula:format"
 #import "formula:os"
 #import "formula:strings"
-toolbox :: #import "gt:toolbox"
-changelog :: #import "gt:changelog"
+toolbox :: #import "trame:toolbox"
+changelog :: #import "trame:changelog"
 #import "formula:collections"
 
 LINK :: "https://github.com/sachahjkl/gui_toolkit/releases/tag/v%s"

@@ -3,10 +3,10 @@
 fmt :: #import "formula:format"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:debug"
-host :: #import "gt:host"
-#import "gt:platform"
-#import "gt:ui"
+#import "trame:debug"
+host :: #import "trame:host"
+#import "trame:platform"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"
@@ -60,7 +60,7 @@ every_window_has_the_debug_window :: proc(t: ^testing.T) {
 }
 
 // The debug window sent to a window of its own: its key there closes it, as in its owner's window. That window is a
-// view's, which gt:host opens with a debug surface of its own: the key must not open a debug window of the debug window.
+// view's, which trame:host opens with a debug surface of its own: the key must not open a debug window of the debug window.
 @(test)
 the_debug_key_in_the_debug_window_s_own_window_closes_it :: proc(t: ^testing.T) {
 	p: Probe

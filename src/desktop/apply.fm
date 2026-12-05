@@ -4,7 +4,7 @@ base :: #import "../base"
 #import "formula:os"
 
 // What a program's settings ask of the desktop, made so: the launcher (general.menu) and the start with the session
-// (general.autostart, gt:prefs_page's standard preferences) as `o` has them. A program calls it at each start and after
+// (general.autostart, trame:prefs_page's standard preferences) as `o` has them. A program calls it at each start and after
 // each change of those preferences, on a worker: it reads the disk, and writes it only when something differs.
 
 // Nothing on (no launcher, no shortcut, no PATH, no start with the session, no browser): the integration is taken away

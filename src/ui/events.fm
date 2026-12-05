@@ -493,7 +493,7 @@ mouse_pos :: proc() -> Vec2 { return gs().mouse }
 // with its pressure, tilt, eraser and barrel button (platform.Pointer_Info). Several moves in one frame: the last one's.
 pointer_device :: proc() -> platform.Pointer_Info { return gs().pointer }
 
-// The pressure of the pen or the finger on the screen, 0..1, as gt:ink's Sample.pressure takes it: 0 when it is
+// The pressure of the pen or the finger on the screen, 0..1, as trame:ink's Sample.pressure takes it: 0 when it is
 // unknown (a mouse, a device that does not measure it) or nothing is in contact.
 pointer_pressure :: proc() -> f32 {
 	p := gs().pointer

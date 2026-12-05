@@ -4,9 +4,9 @@
 // menu of a number's field ("Reset to 10"), set the default given; with no default, a double click is a press.
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file")

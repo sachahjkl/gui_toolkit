@@ -2,6 +2,7 @@
 
 hash :: #import "formula:crypto"
 hex :: #import "formula:encoding"
+#import "formula:collections"
 #import "formula:strings"
 #import "formula:memory"
 #import "formula:os"
@@ -123,8 +124,53 @@ bento_hash_sources :: proc(texts: [Bento_File]string, allocator: Allocator = con
 		strings.allocator_builder_append_byte(&b, '\n')
 		strings.allocator_builder_append_string(&b, texts[f])
 	}
-	digest := (proc(_alloc: Allocator, _in: string) -> []u8 { _d := hash.sha256_hash_string(_in); _out := memory.allocator_make_slice(_alloc, u8, hash.SHA256_DIGEST_SIZE); _ = memory.bytes_copy(_out, _d[:]); return _out })(context.temp_allocator, strings.allocator_builder_to_string(&b))
-	return string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(digest, allocator))
+	return render_sha256_hex_string(strings.allocator_builder_to_string(&b), allocator)
+}
+
+@(private)
+render_hex_encode :: proc(src: []u8, allocator: Allocator = context.temp_allocator) -> string {
+	dst, ok := memory.allocator_allocate_bytes_non_zeroed(allocator, len(src) * 2, 1)
+	if !ok { return "" }
+	out, err := hex.hex_encode(dst, src)
+	if err != .None {
+		memory.allocator_free_bytes(allocator, dst)
+		return ""
+	}
+	return string(out)
+}
+
+@(private)
+render_sha256_hex_bytes :: proc(data: []u8, allocator: Allocator = context.temp_allocator) -> string {
+	digest := hash.sha256_hash_bytes(data)
+	return render_hex_encode(digest[:], allocator)
+}
+
+@(private)
+render_sha256_hex_string :: proc(s: string, allocator: Allocator = context.temp_allocator) -> string {
+	digest := hash.sha256_hash_string(s)
+	return render_hex_encode(digest[:], allocator)
+}
+
+@(private)
+render_read_file :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
+	file, opened := os.file_open_handle(path, {.Read})
+	if !opened { return nil, false }
+	defer _ = os.file_close_handle(&file)
+	out := collections.array_alloc_make(allocator, u8)
+	chunk: [4096]u8
+	for {
+		n, read_ok := os.file_read_handle(&file, chunk[:])
+		if !read_ok {
+			collections.array_alloc_destroy(&out)
+			return nil, false
+		}
+		if n == 0 { break }
+		if !collections.array_alloc_append_slice(&out, chunk[:n]) {
+			collections.array_alloc_destroy(&out)
+			return nil, false
+		}
+	}
+	return collections.array_alloc_slice(&out), true
 }
 // The SHA-256 (hex) of every embedded Bento source of the renderer, in BENTO's order, with Shokado's version and skd-llc flags.
 bento_hash :: proc(allocator: Allocator = context.allocator) -> string {

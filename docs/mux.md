@@ -1,8 +1,8 @@
 # mux: MP4 and WebM files
 
-`import mux "gt:mux"` (the package is named `tk_mux`). Encoded video and audio packets in, a playable file out: MP4
+`import mux "trame:mux"` (the package is named `tk_mux`). Encoded video and audio packets in, a playable file out: MP4
 (ISOBMFF) or WebM (Matroska), in memory, in a file, or through a writer procedure. What a screen recorder needs to write
-its H.264 (`gt:h264`) with no ffmpeg. Pure Odin, any target. Every procedure blocks on its output: call them on a
+its H.264 (`trame:h264`) with no ffmpeg. Pure Odin, any target. Every procedure blocks on its output: call them on a
 worker.
 
 ```odin
@@ -56,6 +56,6 @@ come from: a change to them stays under the MPL-2.0. `mux.odin` (the API and the
 
 Left out: QuickTime (`.mov`), CMAF, fast start "reserve", subtitles, PCM, metadata tags, rotation.
 
-Tests: `odin test tests/mux -collection:gt=src -vet` (synthetic H.264 access units muxed and the files walked back: an MP4 in memory, one
+Tests: `odin test tests/mux -collection:trame=src -vet` (synthetic H.264 access units muxed and the files walked back: an MP4 in memory, one
 without fast start through a stream, a fragmented one, the composition offsets of B-frames, AAC and Opus tracks; WebM in
 memory and append only; the errors; no write into a sample already freed, with an allocator that keeps what is freed).

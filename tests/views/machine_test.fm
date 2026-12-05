@@ -4,7 +4,7 @@
 // its memory (views_format, views_parse). Pure: no State, no window.
 
 #import "formula:testing"
-#import "gt:ui"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file")

@@ -3,7 +3,7 @@
 
 #import "formula:os"
 #import "formula:testing"
-#import "gt:platform"
+#import "trame:platform"
 
 // The launcher's activation token is read once and taken out of the environment.
 @(test)

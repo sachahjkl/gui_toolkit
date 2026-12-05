@@ -1,7 +1,7 @@
 #module store_test
 
 #import "formula:testing"
-store :: #import "gt:store"
+store :: #import "trame:store"
 
 // Kept values: read once as numbers (clamped; a line that is no number left out), a value at its rest forgotten and its
 // line gone from the file, another kept and written so that it reads back the same.

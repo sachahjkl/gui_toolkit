@@ -5,11 +5,11 @@
 
 #import "formula:strconv"
 #import "formula:testing"
-#import "gt:platform"
-store :: #import "gt:store"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:platform"
+store :: #import "trame:store"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file") WINDOW :: [2]int{400, 300}

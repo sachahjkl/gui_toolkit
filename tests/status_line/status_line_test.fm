@@ -4,8 +4,8 @@
 #module status_line_test
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file")

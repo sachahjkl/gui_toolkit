@@ -8,9 +8,9 @@ fmt :: #import "formula:format"
 #import "formula:sync"
 #import "formula:testing"
 thread :: #import "formula:threads"
-config :: #import "gt:config"
-i18n :: #import "gt:i18n"
-prefs_page :: #import "gt:prefs_page"
+config :: #import "trame:config"
+i18n :: #import "trame:i18n"
+prefs_page :: #import "trame:prefs_page"
 #import "formula:os"
 
 @(test)

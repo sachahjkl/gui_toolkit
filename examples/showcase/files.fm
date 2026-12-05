@@ -6,9 +6,9 @@
 
 mem :: #import "formula:memory"
 #import "formula:strings"
-lucide :: #import "gt:lucide"
-#import "gt:platform"
-#import "gt:ui"
+lucide :: #import "trame:lucide"
+#import "trame:platform"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:os"
 

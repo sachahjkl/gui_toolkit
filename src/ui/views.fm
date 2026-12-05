@@ -2,7 +2,7 @@
 
 // Views: one content, four presentations (docs/views.md). A view is a build procedure and its data, declared once by
 // an id. The program opens and closes it and reads its answer; the toolkit decides where it is built and remembers the
-// presentation the user chose, per id, in a gt:store file.
+// presentation the user chose, per id, in a trame:store file.
 //
 // Every ui.State has a Views: its own, made on first use, or one the program gives it (set_views: one Views shared by
 // the windows of a program, kept in a file). A zero Views works: nothing is to be called before the first view.

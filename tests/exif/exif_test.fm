@@ -1,12 +1,12 @@
 #module exif_test
 
-// gt:exif (moved from galerie with its tests): what a camera writes is read, damage reads as none, the orientation is
+// trame:exif (moved from galerie with its tests): what a camera writes is read, damage reads as none, the orientation is
 // written without touching a pixel, the embedded thumbnail is found; a fuzz test with a fixed seed.
 
 rand :: #import "formula:random"
 #import "formula:testing"
-exif :: #import "gt:exif"
-image :: #import "gt:image"
+exif :: #import "trame:exif"
+image :: #import "trame:image"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

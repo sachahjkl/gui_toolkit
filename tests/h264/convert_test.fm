@@ -1,9 +1,9 @@
-// Differential, guard-byte, extreme-value, and opt-in benchmark tests for gt:h264 colour conversion.
+// Differential, guard-byte, extreme-value, and opt-in benchmark tests for trame:h264 colour conversion.
 // Run tests:
-//   odin test tests/h264 -collection:gt=src -vet
-//   odin test tests/h264 -collection:gt=src -vet -define:GT_H264_NO_AVX2=true
+//   odin test tests/h264 -collection:trame=src -vet
+//   odin test tests/h264 -collection:trame=src -vet -define:GT_H264_NO_AVX2=true
 // Run opt-in benchmark:
-//   odin test tests/h264 -collection:gt=src -o:speed -define:H264_BENCH=true -define:ODIN_TEST_NAMES=convert_bench
+//   odin test tests/h264 -collection:trame=src -o:speed -define:H264_BENCH=true -define:ODIN_TEST_NAMES=convert_bench
 #module h264_test
 
 fmt :: #import "formula:format"
@@ -11,8 +11,8 @@ fmt :: #import "formula:format"
 #import "formula:testing"
 thread :: #import "formula:threads"
 time :: #import "formula:temporal"
-h264 :: #import "gt:h264"
-testkit :: #import "gt:testkit"
+h264 :: #import "trame:h264"
+testkit :: #import "trame:testkit"
 #import "formula:memory"
 #import "formula:os"
 

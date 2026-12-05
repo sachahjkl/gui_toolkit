@@ -1,4 +1,4 @@
-# A camera's metadata (`gt:exif`)
+# A camera's metadata (`trame:exif`)
 
 The metadata a camera writes in a picture, read and, for one value, written. Moved from galerie (its
 `src/exif`), where it was written to show a photo's details and turn it losslessly; classeur needs the orientation
@@ -6,7 +6,7 @@ for its thumbnails, and `image.decode` for `Decode_Options.orient`.
 
 ## Decisions
 
-- **A package of its own, under `gt:image`, not in it.** `image` imports `exif` (to turn the pixels); `exif`
+- **A package of its own, under `trame:image`, not in it.** `image` imports `exif` (to turn the pixels); `exif`
   imports nothing of the toolkit, so a tool that reads a photo's date links no decoder. It reads bytes, it never
   decodes pixels.
 - **Read what a program shows, not every tag.** `Info` holds the fields a viewer's details show (camera, lens, date,

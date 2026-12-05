@@ -1,15 +1,15 @@
 // Pixel tests of the cost-saving paths of filters (WARP, both blend spaces, both filter precisions): blurs on reduced
 // images against the exact gaussian, kept filter results against drawn ones (hits, whole-pixel moves, invalidation),
 // color matrices applied by the composite, kept backdrops, pooled textures reused without clearing, the per-step GPU
-// profile, the GPU time of a frame (set_gpu_timing).   odin test tests/gpufx -collection:gt=src -vet
+// profile, the GPU time of a frame (set_gpu_timing).   odin test tests/gpufx -collection:trame=src -vet
 #module gpufx_test
 
 #import "formula:math"
 #import "formula:testing"
-base :: #import "gt:base"
-#import "gt:draw"
-#import "gt:font"
-#import "gt:render"
+base :: #import "trame:base"
+#import "trame:draw"
+#import "trame:font"
+#import "trame:render"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

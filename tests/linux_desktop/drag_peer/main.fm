@@ -6,7 +6,7 @@
 #module drag_peer
 
 #import "formula:os"
-#import "gt:platform"
+#import "trame:platform"
 
 PEER_SIZE :: [2]int{300, 200}
 PUMP_WAIT_MS :: 20

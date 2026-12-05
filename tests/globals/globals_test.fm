@@ -368,7 +368,7 @@ every_global_is_listed_with_its_class :: proc(t: ^testing.T) {
 }
 
 // A test file of src that runs code at a program's start or end: Odin builds a package's _test files into every program
-// that imports it, so an @(init) there ran in each of them (gt:process's child mode did, until Wren's lint found it). A
+// that imports it, so an @(init) there ran in each of them (trame:process's child mode did, until Wren's lint found it). A
 // test that needs one is a package of tests/.
 @(test)
 no_test_file_of_src_runs_at_start_or_end :: proc(t: ^testing.T) {

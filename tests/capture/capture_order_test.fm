@@ -4,7 +4,7 @@
 // frame's channels put in another order.
 
 #import "formula:testing"
-#import "gt:capture"
+#import "trame:capture"
 #import "formula:os"
 
 // Two pixels a row, two rows, with four bytes of padding after each row; B, G, R, A.

@@ -1,5 +1,5 @@
 // The log package: lines written off the thread that logs, in their order, rotated past a size; the last lines for a crash report.
-//   odin test tests/log -collection:gt=src -vet
+//   odin test tests/log -collection:trame=src -vet
 #module log_test
 
 fmt :: #import "formula:format"
@@ -9,8 +9,8 @@ fmt :: #import "formula:format"
 #import "formula:strings"
 #import "formula:testing"
 thread :: #import "formula:threads"
-tk_log :: #import "gt:log"
-#import "gt:testkit"
+tk_log :: #import "trame:log"
+#import "trame:testkit"
 #import "formula:collections"
 #import "base:target"
 

@@ -59,7 +59,7 @@ One rule, for every program:
   without Alt on =, keypad +, -, keypad - or 0, whatever Shift says. That holds every chord of the standard tables
   (Ctrl+Shift+= is AZERTY's Ctrl++), and the Shift forms the window took before zones (Ctrl+Shift+-), so a program
   without zones behaves as it did.
-- **The terminal's grid is a zone.** `gt:term` had its own zoom keys and Ctrl+wheel in `term.event`, before the
+- **The terminal's grid is a zone.** `trame:term` had its own zoom keys and Ctrl+wheel in `term.event`, before the
   interface: a second routing. Its `View` now holds a zone; `event` leaves the zoom keys and Ctrl+wheel to the
   interface; `build` marks its box and follows the zone's zoom, with the rest before a new grid size as before.
 

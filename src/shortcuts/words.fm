@@ -1,6 +1,6 @@
 #module tk_shortcuts
 
-// What a settings page says of a shortcut, plainly: the same words in every program (gt:prefs_page shows them under a
+// What a settings page says of a shortcut, plainly: the same words in every program (trame:prefs_page shows them under a
 // shortcut's line). Pure: `asked` is the keys the program asked for (its preference, as platform.hotkey_parse reads it;
 // "": none), `st` what the system said (status).
 

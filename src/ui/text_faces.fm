@@ -48,7 +48,7 @@ family_face_destroy :: proc(ff: ^Family_Face) {
 
 // Asks for the face of `family` in `s`'s builds ("": none, at once). The same family asked again (by ASCII fold) changes
 // nothing. The face is loaded by `source.face` on a chore (zero source: the system's, font_system_source), with its bold
-// and italic faces when they come from the system: a bold word drawn then reads them from gt:font's cache, not the disk.
+// and italic faces when they come from the system: a bold word drawn then reads them from trame:font's cache, not the disk.
 family_face_set :: proc(s: ^State, ff: ^Family_Face, family: string, source: Font_Source = Font_Source{}) {
 	a := os.heap_allocator()
 	if ascii.equal_fold(family, ff.family) && (family == "" || ff.face != 0 || ff.loading || ff.missing) { return }

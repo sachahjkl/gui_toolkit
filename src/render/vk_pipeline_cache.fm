@@ -2,7 +2,6 @@
 
 #import "base:runtime"
 hash :: #import "formula:crypto"
-hex :: #import "formula:encoding"
 fmt :: #import "formula:format"
 #import "formula:os"
 filepath :: #import "formula:path"
@@ -73,9 +72,9 @@ vk_cache_dir :: proc(allocator: Allocator = context.allocator) -> string {
 vk_cache_path :: proc(dir: string, props: ^vk.PhysicalDeviceProperties, allocator: Allocator = context.allocator) -> string {
 	sources := strings.allocator_builder_make(context.temp_allocator)
 	strings.allocator_builder_append_string(&sources, BENTO_BLOBS_HASH)
-	digest := (proc(_alloc: Allocator, _in: string) -> []u8 { _d := hash.sha256_hash_string(_in); _out := memory.allocator_make_slice(_alloc, u8, hash.SHA256_DIGEST_SIZE); _ = memory.bytes_copy(_out, _d[:]); return _out })(context.temp_allocator, strings.allocator_builder_to_string(&sources))
-	shaders := string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(digest[:8], context.temp_allocator))
-	uuid := string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(props.pipelineCacheUUID[:], context.temp_allocator))
+	digest := hash.sha256_hash_string(strings.allocator_builder_to_string(&sources))
+	shaders := render_hex_encode(digest[:8])
+	uuid := render_hex_encode(props.pipelineCacheUUID[:])
 	name := fmt.printf_alloc(context.temp_allocator, "%s-%x-%x-%x-%s.bin", fmt.value(uuid), fmt.value(props.vendorID), fmt.value(props.deviceID), fmt.value(props.driverVersion), fmt.value(shaders))
 	path, _ := strings.join(allocator, []string{dir, name}, "/")
 	return path
@@ -109,7 +108,7 @@ vk_cache_open :: proc(v: ^Vk_State, props: ^vk.PhysicalDeviceProperties, dir: st
 	c := &v.pcache
 	if dir != "" { c.path = vk_cache_path(dir, props, os.heap_allocator()) }
 	data: []u8
-	if on_worker && c.path != "" { data, _ = (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, c.path) }
+	if on_worker && c.path != "" { data, _ = render_read_file(context.temp_allocator, c.path) }
 	info := vk.PipelineCacheCreateInfo{sType = .PIPELINE_CACHE_CREATE_INFO, initialDataSize = len(data), pInitialData = raw_data(data)}
 	if vk.CreatePipelineCache(v.device, &info, nil, &c.cache) != .SUCCESS {
 		// (a blob it refuses: an empty cache instead)
@@ -130,8 +129,7 @@ vk_cache_open :: proc(v: ^Vk_State, props: ^vk.PhysicalDeviceProperties, dir: st
 				sync.futex_broadcast(&job.done)
 				vk_cache_read_release(job)
 			}
-			data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(os.heap_allocator(), job.path)
-			if err == .None { job.data = data }
+			if data, ok := render_read_file(os.heap_allocator(), job.path); ok { job.data = data }
 		}, self_cleanup = true)
 		if t == nil {
 			memory.allocator_free_string(os.heap_allocator(), job.path)

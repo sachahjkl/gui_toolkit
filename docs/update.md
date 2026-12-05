@@ -1,6 +1,6 @@
 # update: signed updates of a program
 
-`import update "gt:update"` (or the relative path of the submodule). Pure Odin (`core:` and the toolkit's nothing else), any
+`import update "trame:update"` (or the relative path of the submodule). Pure Odin (`core:` and the toolkit's nothing else), any
 target; the placement of a new program is written for Windows and Linux.
 
 The package is named `tk_update` (the directory is `update`): a program may have an `update` package of its own, and Odin

@@ -1,6 +1,6 @@
 # lucide: the Lucide icons
 
-`import lucide "gt:lucide"` (the package is named `tk_lucide`). The [Lucide](https://lucide.dev) icons as a font (ISC
+`import lucide "trame:lucide"` (the package is named `tk_lucide`). The [Lucide](https://lucide.dev) icons as a font (ISC
 licence, `src/lucide/LICENSE.txt`): `DATA` is the face, and each constant is the character of one icon in it, named as
 Lucide names it.
 

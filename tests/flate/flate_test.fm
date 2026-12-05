@@ -1,6 +1,6 @@
 // The streaming codec: .NET's gzip (dynamic codes) in chunks of any size, cut, corrupted and followed by junk; round trips
 // of every format through the deflater in chunks; the bound on the output; dynamic codes made by the deflater.
-//   odin test tests/flate -collection:gt=src -vet
+//   odin test tests/flate -collection:trame=src -vet
 #module flate_test
 
 #import "formula:compress"
@@ -10,9 +10,9 @@ mem :: #import "formula:memory"
 #import "formula:strings"
 #import "formula:testing"
 time :: #import "formula:temporal"
-base :: #import "gt:base"
-#import "gt:flate"
-testkit :: #import "gt:testkit"
+base :: #import "trame:base"
+#import "trame:flate"
+testkit :: #import "trame:testkit"
 #import "formula:collections"
 #import "formula:os"
 

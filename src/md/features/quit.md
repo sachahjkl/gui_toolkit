@@ -18,7 +18,7 @@ the person's agreement, and to close it so that it keeps its work.
 
 ## Decisions
 
-- **A callback in `Setup_Options`, not a fixed message sent by gt:setup.** Each program owns its single instance's name
+- **A callback in `Setup_Options`, not a fixed message sent by trame:setup.** Each program owns its single instance's name
   (a channel, a profile) and its handler. `quit` sits beside `running`, which already has that shape. The shared
   constants `MESSAGE_PING` and `MESSAGE_QUIT` make the handlers the same in every program.
 - **`quit: yes` in `--status`, read from the installed copy.** The copy that runs must understand the request, not the new

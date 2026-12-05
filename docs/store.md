@@ -1,6 +1,6 @@
 # store: small files of keys and values
 
-`import store "gt:store"` (the package is `tk_store`). Pure Odin (`core:` and the toolkit's `fsx`), any target.
+`import store "trame:store"` (the package is `tk_store`). Pure Odin (`core:` and the toolkit's `fsx`), any target.
 
 A program remembers small things outside its preferences: the last session, the server chosen, what a list ranks first, a
 zoom per item. Each is a file of lines. `store` reads such a file once, keeps it in memory, and writes it later on a thread

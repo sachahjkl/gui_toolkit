@@ -1,9 +1,9 @@
 // Tests of draw.path_dash: the dashes' ends along a line and around a corner, dots as contours of one point, a closed
-// contour dashed across its last line, the offset, an odd pattern, a pattern of no length.   odin test tests/path_dash -collection:gt=src -vet
+// contour dashed across its last line, the offset, an odd pattern, a pattern of no length.   odin test tests/path_dash -collection:trame=src -vet
 #module path_dash_test
 
 #import "formula:testing"
-#import "gt:draw"
+#import "trame:draw"
 #import "formula:collections"
 #import "formula:os"
 

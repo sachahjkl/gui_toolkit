@@ -9,7 +9,7 @@
   that the toolkit has goes. Tower: its colour helpers, PNG read, JSON helpers, key/value rows, pill,
   spinner, time words, segmented control, model picker (the palette's `#` source). Wren: its re-exporting `config` and
   `i18n` packages, header parsing, size and duration words, JSON quoters and writer, crash bar and crash marker, command
-  line (`gt:cli`), licence, install, diagnostics and update pages and its own updater, syntax colours, changelog and
+  line (`trame:cli`), licence, install, diagnostics and update pages and its own updater, syntax colours, changelog and
   release tools. The smallest first; each session has the list with its files.
 
 - **The programs' trees on `ui.tree`.** plume's side tree becomes `ui.file_tree` (its hand-made rows and their
@@ -18,6 +18,15 @@
 
 ## Next
 
+- **Realign `froment.software`, `sacha.house`, downstream repos, and GitHub repository rename.** Rename
+  `sachahjkl/gui_toolkit` to `sachahjkl/trame` (with a classic English tombstone notice at the old name), update
+  `froment.software` and `sacha.house` descriptions to reference Trame, and realign all 12 downstream programs onto
+  `trame:` and `https://trame.froment.software/`.
+- **Consistent Windows install folder across every Froment Software program.** Audit every program so each configures
+  `desktop.identity_of("Froment Software", ...)` (setting `vendor_key = "FromentSoftware"`) and installs cleanly under
+  `%LOCALAPPDATA%\Programs\FromentSoftware\<name>` rather than directly under `%LOCALAPPDATA%\Programs\`.
+- **Markdown syntax highlighting in `trame:syntax`.** Add a dedicated `Markup.Markdown` lexer for headings, fences,
+  inline code, links, emphasis, lists, and blockquotes so Plume and every editor highlight Markdown source natively.
 - **A group of any grids.** `terminal.Group` routes a window's events to the toolkit's local terminals only; a
   program with grids of its own (Tower's remote shells and command outputs) keeps its own routing. A group of
   `term.View`s, the local terminal one case of it, with Tower's rules: no pointer under a floating window or a veil, the
@@ -63,7 +72,7 @@
   the toolkit's and keeps its window, its words and its outputs; Tower opens the editor on a picture of its
   viewer or of its composer, and the result replaces the attachment. Intent:
   [src/md/features/mark-editor.md](src/md/features/mark-editor.md).
-- **The rest of cliche's marks in `gt:marks`.** Speech balloons, step numbers, the magnifier, stickers, shadows and the
+- **The rest of cliche's marks in `trame:marks`.** Speech balloons, step numbers, the magnifier, stickers, shadows and the
   picture's own operations (turn, mirror, resize, margins, cut out a band), each with its figures and its tests, when a
   program needs it. Intent: [src/md/features/mark-editor.md](src/md/features/mark-editor.md).
 - **gt-file-picker as a Nix package.** The flake builds the compiler and the test fonts, no program of the
@@ -74,7 +83,7 @@
   `wayland:<handle>`); the picker's window then stays over it and moves with it. It needs `xdg-foreign` on Wayland
   and `WM_TRANSIENT_FOR` on X11 in the platform layer, and a `--parent` option of gt-file-picker. Intent:
   [src/md/features/file-picker.md](src/md/features/file-picker.md).
-- **Measure `gt:filesearch` on a Windows home folder.** classeur's search and palette use `gt:filesearch` and
+- **Measure `trame:filesearch` on a Windows home folder.** classeur's search and palette use `trame:filesearch` and
   `ui.Palette_Files` already. Left: the time and the memory of an index of a whole Windows home, before a whole home
   is the default there. Intent: [src/md/features/file-search.md](src/md/features/file-search.md).
 - **X11's vblank timing seen on a real screen.** The Present extension's answers are read, but the virtual desktop's
@@ -101,7 +110,7 @@
 - **Tower on the toolkit's pieces.** Its branch `toolkit-0.266` takes the toolkit's JSON, rich paste
   (`ui.paste_answer`: its menu's Paste attaches an image as Ctrl+V does), kept zooms (`store.Kept`), context menus
   (`ui.context_take`), window place and standard folders in place of its own; it waits for its merge and release.
-- **One image decoder.** Tower decodes pictures with the toolkit's `gt:image` instead of its Rust crate. The
+- **One image decoder.** Tower decodes pictures with the toolkit's `trame:image` instead of its Rust crate. The
   switch is written (`ocn-views/build/gt-image-only.patch`), and WebP is now inside the toolkit's native library on
   every system: it waits only for Tower to move up from toolkit 0.266. Intent:
   [src/md/features/image-decode.md](src/md/features/image-decode.md).
@@ -118,7 +127,7 @@
   check) that no local run made again: once in `plugins`, twice in `process` (`each_signal_is_its_own`, each time
   while another test of the package started a child). Every start of the toolkit now goes through `process.start`'s
   one lock ([src/md/features/child-processes.md](src/md/features/child-processes.md)). A crash now names its place on Linux too
-  (`gt:testkit/crashsite`); left: the next such run's report read and its cause fixed.
+  (`trame:testkit/crashsite`); left: the next such run's report read and its cause fixed.
 
 - **The programs on the shared start, restart, order and status pieces.** Each program replaces its own copy:
   `process.run` and `process.start` for its children (socle, atelier, inspecteur, classeur), `host.restart_after_exit`
@@ -127,7 +136,7 @@
   [src/md/features/program-start.md](src/md/features/program-start.md).
 - **The programs on the shared second start, files, Mermaid, "Open with" and watcher.** Each program drops its own
   copy: `instance.Launch` and `host.instance_serve` for its second start (seven programs),
-  `prefs_page.program_files` and `prefs_open` for its settings' start (six), `gt:markdown`'s Mermaid (papier,
+  `prefs_page.program_files` and `prefs_open` for its settings' start (six), `trame:markdown`'s Mermaid (papier,
   Tower), `ui.Open_With` for its file menu (papier, classeur, feuille) and `fsx.Watch` for its folders
   (classeur, feuille). Intent: [src/md/features/second-start.md](src/md/features/second-start.md),
   [src/md/features/program-files.md](src/md/features/program-files.md).
@@ -137,7 +146,7 @@
 - **papier's size words from `timefmt.size`.** papier's `size_text` gives way to the toolkit's words, so a size reads
   the same in every program.
 - **A free file name.** A saved or downloaded file never overwrites another, and its number looks the same in every
-  program. A procedure of `gt:fsx` creates the file with the next free number in one step (`O_EXCL`, `CREATE_NEW`); classeur, cliche,
+  program. A procedure of `trame:fsx` creates the file with the next free number in one step (`O_EXCL`, `CREATE_NEW`); classeur, cliche,
   Tower, Wren and the toolkit's trash drop their three styles.
 - **One report for the live tests.** (Developer) `toolbox.Checks` and `check` give every program's live test the
   same report and exit code; papier, inspecteur, atelier and Tower drop their own.
@@ -176,28 +185,28 @@
 - **A frame scrubber in the debug window.** The last seconds of a program's panel values kept per frame, and a timeline
   to step back and forth through them: a glitch is seen again frame by frame. Intent:
   [src/md/features/debug-panel.md](src/md/features/debug-panel.md).
-- **A log console in the debug window.** The program's log (`gt:log`) as a tab: filtered by level and words, the last
+- **A log console in the debug window.** The program's log (`trame:log`) as a tab: filtered by level and words, the last
   lines kept in a ring, a line's source opened. Intent: [src/md/features/debug-panel.md](src/md/features/debug-panel.md).
 - **A value recorder in the debug window.** Any number of a panel plotted over time on demand, with no
   `ui.Value_History` written by the program: the surface samples the values it is asked to follow each frame.
   Intent: [src/md/features/debug-panel.md](src/md/features/debug-panel.md).
 - **Debug panels of a program on another machine.** The debug window of one program drives the panels of the same
-  program on another machine through the devtools' `Toolkit.debug*` over `gt:remote`. Intent:
+  program on another machine through the devtools' `Toolkit.debug*` over `trame:remote`. Intent:
   [src/md/features/debug-panel.md](src/md/features/debug-panel.md).
 
 - **Natural order that folds Latin accents.** Names sort as a French reader expects ("été" before "Étude"): a
   sibling of `ascii.compare_natural` folds Latin-1 and Latin Extended-A for display order, and classeur drops its own
   `fs.name_compare`. It needs an entry in `tools/unicode_case_allowed.txt`.
-- **A launcher, a program of the suite.** One key, anywhere, opens a palette: a program, a file (`gt:filesearch`), a
+- **A launcher, a program of the suite.** One key, anywhere, opens a palette: a program, a file (`trame:filesearch`), a
   sum, a command of the suite's programs, papier's history; the first result in a few milliseconds and the keyboard
   never lost. It is worth doing only very well, so its design comes first, and a system each: the global key and the
   list of programs come from the Start menu on Windows, from `.desktop` files and the compositor on Linux (Wayland and
-  X11 differ), from `/Applications` on macOS. Its intent comes after `gt:filesearch`.
+  X11 differ), from `/Applications` on macOS. Its intent comes after `trame:filesearch`.
 - **An image viewer, a program of the suite.** A picture opens at once and the folder's others follow with the arrows;
-  crop, turn and mark it. `gt:image`'s decoders, the thumbnails and the picture cache are there; it sits between cliche
+  crop, turn and mark it. `trame:image`'s decoders, the thumbnails and the picture cache are there; it sits between cliche
   (capturing) and classeur (filing). After the launcher.
 - **An archive as a file source.** A zip or a tar opens as a folder in every program's file dialog, and its files are
-  copied out. classeur already browses zip, tar and tar.gz read-only over `gt:archive` (`fs/archive.odin`); the
+  copied out. classeur already browses zip, tar and tar.gz read-only over `trame:archive` (`fs/archive.odin`); the
   toolkit side is a `ui.File_Source` wrapper over another source, its reads off the interface's thread. Intent to
   write: the formats, read only or written, the index of a large archive.
 - **Tab tear-off and a tab dropped on another window.** A tab dragged out of its row opens in a new window; dropped on
@@ -210,9 +219,9 @@
   only floats inside its window.
 - **Places, volumes and network locations in the file picker.** The places column shows the drives with their free
   space and the mounted shares, and the path bar opens `smb://`, `sftp://` and `trash:///`. classeur's volumes,
-  locations and mDNS reader move to `gt:platform` and `gt:fsx`.
+  locations and mDNS reader move to `trame:platform` and `trame:fsx`.
 - **An application catalog.** The programs found from the desktop's menu entries, with their icons, and a process tied
-  to its application. inspecteur's reader moves to `gt:desktop` (`apps`, `app_of`); the launcher uses it.
+  to its application. inspecteur's reader moves to `trame:desktop` (`apps`, `app_of`); the launcher uses it.
 - **A picture view.** A picture or a diagram opens in a view fitted to the window, zoomed, panned, copied or saved.
   A view of `ui` over `ui.preview_image`; Tower, papier, cliche and classeur drop their own wrappers.
 - **A log view.** Entries with their time, level and source, a filter by level with counts, follow, search and copy.
@@ -222,17 +231,17 @@
 - **A recent list.** Recent documents and folders: the newest first, capped, a removed item forgotten. `store.Recent`
   over `store.Kept` for feuille, classeur, the file picker and cliche's tray.
 - **Wren's crash stacks and poison allocator for every program.** A crash report with a named stack in every program,
-  and freed memory caught in the checks. Wren's `crashtrace` and `poison.odin` move to `gt:crash` and `gt:testkit`.
+  and freed memory caught in the checks. Wren's `crashtrace` and `poison.odin` move to `trame:crash` and `trame:testkit`.
 - **socle's disk size words from `timefmt.size`.** Its `size_words` gives way to the toolkit's, with a rounding
   option if socle's "512 GB" needs one.
 - **papier's thumbnails on `ui.Thumb_Cache`.** papier keys a thumbnail by its content's hash: the cache takes a key
   that is not a path, and papier drops `thumbs.odin`.
 - **cliche's history grid on the table's cards.** Its grid and thumbnails become a `ui.Table` card view and
   `ui.Thumb_Cache`.
-- **feuille's marks on `gt:marks`.** Once the mark editor is in, feuille's text and shapes on a page use it, in page
+- **feuille's marks on `trame:marks`.** Once the mark editor is in, feuille's text and shapes on a page use it, in page
   points, and its PDF writer stamps them.
 - **Wren on the toolkit's lints, test scheduler and DevTools server.** Wren drops its globals and case lints, its test
-  scheduler and its CDP server for `tests/globals`, `tools/run_tests` and `gt:devtools`.
+  scheduler and its CDP server for `tests/globals`, `tools/run_tests` and `trame:devtools`.
 - **classeur's tab reorder on `ui/reorder.odin`.** Its own slot and drag code goes; its drop onto another panel stays,
   with the tear-off above.
 - **inspecteur's duration words from `timefmt`.** Its `duration_words` and `bits_text` give way to
@@ -241,14 +250,14 @@
 - **A node graph's links from the keyboard and in the accessibility tree.** A selected node's links listed for a screen
   reader, and a key that walks them and selects one (Delete removes it), as Alt+wheel does for the pointer. Intent:
   [src/md/features/node-graph.md](src/md/features/node-graph.md).
-- **Image nodes for a second program.** cliche's node catalogue of image transformations moves next to `gt:flowgraph`
+- **Image nodes for a second program.** cliche's node catalogue of image transformations moves next to `trame:flowgraph`
   when papier or classeur gets workflows of its own; the graph's add palette (`ui.flow_palette`, a right click, a link
   dropped in the void) is the toolkit's already.
 
 - **Personal keys and aliases in Wren.** A person sets a key or an alias for a command the same way in every program:
   papier, classeur, inspecteur, cliche and Tower read the toolkit's keymap; Wren moves to it last (its
   `Command.name` becomes `ui.Command.id`). Intent: [src/md/features/keymap.md](src/md/features/keymap.md), "Migration".
-- **Binary delta updates.** Releases ship a signed binary patch alongside the full executable so `gt:update` downloads
+- **Binary delta updates.** Releases ship a signed binary patch alongside the full executable so `trame:update` downloads
   only the changed bytes between versions and reconstructs the verified target binary locally, cutting update download
   size and wait time on slow connections. Intent: [src/md/features/updates.md](src/md/features/updates.md).
 
@@ -256,12 +265,12 @@
 
 - **Native SFTP and SMB sources.** A `File_Source` over an SFTP client and one over SMB, built into the native
   library: `sftp://` on Windows too, and no gvfs on Linux. Today a share is mounted by the system and read as a path
-  (`gt:location`). It waits for a need the mounts do not meet; its cost is keys, agents, `known_hosts` and passwords.
+  (`trame:location`). It waits for a need the mounts do not meet; its cost is keys, agents, `known_hosts` and passwords.
   Intent: [src/md/features/locations.md](src/md/features/locations.md).
 
 - **A whole-disk file index on Windows.** What Everything does: NTFS's master file table read once and its change
   journal followed, every file of every disk found in milliseconds. It needs a privileged reader, a service installed
-  with the program; it waits for a decision on whether the suite installs a service at all, and for `gt:filesearch` on
+  with the program; it waits for a decision on whether the suite installs a service at all, and for `trame:filesearch` on
   trees to be in use. Intent: [src/md/features/file-search.md](src/md/features/file-search.md), "Windows".
 - **A video and audio player inside a program.** A program plays a video or a sound in place, not in the system's
   program. The way open: decode with the system (Media Foundation on Windows, VA-API on Linux) into

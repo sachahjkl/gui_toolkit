@@ -5,10 +5,10 @@
 
 #import "formula:strings"
 #import "formula:testing"
-config :: #import "gt:config"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:testkit/session"
-#import "gt:ui"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit/session"
+#import "trame:ui"
 
 @(private = "file")
 SAMPLE_CHANGELOG :: "# Changelog\n\n## [1.2.0] - 2026-11-15\n\n### Added\n\n- **A thing that is new.** It does this.\n\n## [1.1.0] - 2026-11-01\n\n### Fixed\n\n- **An old thing.** It works.\n"

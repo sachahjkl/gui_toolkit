@@ -39,7 +39,7 @@ recovered device is drawn).
 
 ## The cull before the GPU
 
-`gt:draw` makes no instance of a rectangle or an image wholly outside the current clip (plus one pixel for an antialiased
+`trame:draw` makes no instance of a rectangle or an image wholly outside the current clip (plus one pixel for an antialiased
 edge and a clip off the pixel grid), when nothing is recorded: a picture is replayed elsewhere. Text did this already. A
 program that draws a row per line of a long text stays bounded by what the view shows, with no cull of its own. Only
 the simple transform (scale and offset) is culled: a rotated rectangle's bounds cost more to compute than the instance.

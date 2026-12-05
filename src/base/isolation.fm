@@ -60,7 +60,7 @@ isolated_env :: proc(env: []string, gpu: bool = false) -> []string {
 			mesa, found := mesa_egl_vendor(get(env, "TOOLKIT_TEST_MESA_EGL"), get(env, "__EGL_VENDOR_LIBRARY_DIRS"), get(env, "XDG_DATA_DIRS"))
 			collections.array_alloc_append(&set, (strings.concatenate(context.temp_allocator, []string{"__EGL_VENDOR_LIBRARY_FILENAMES=", found ? mesa : ISOLATION_NO_EGL}) or_else ""))
 		}
-		// VA-API (gt:h264's encoder on the GPU): none, its software encoder draws the film
+		// VA-API (trame:h264's encoder on the GPU): none, its software encoder draws the film
 		collections.array_alloc_append(&drop, "LIBVA_DRIVER_NAME")
 		collections.array_alloc_append(&set, (strings.concatenate(context.temp_allocator, []string{"LIBVA_DRIVERS_PATH=", ISOLATION_NO_VA}) or_else ""))
 	}

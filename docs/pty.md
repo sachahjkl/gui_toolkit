@@ -1,6 +1,6 @@
 # pty: a child on a pseudo-terminal
 
-`import pty "gt:pty"` (or the relative path of the submodule). The package is named `tk_pty`. Linux and Windows;
+`import pty "trame:pty"` (or the relative path of the submodule). The package is named `tk_pty`. Linux and Windows;
 elsewhere `start` answers `io.Error.Unsupported`. The design is in
 [src/md/features/local-terminal.md](../src/md/features/local-terminal.md).
 

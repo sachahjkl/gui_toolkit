@@ -298,7 +298,7 @@ laid_destroy :: proc(l: ^Laid, allocator: Allocator = context.allocator) {
 // the non-zero rule, in order, the ink's colour at the level's alpha. Free with `levels_destroy`.
 levels :: proc(laid: Laid, level_count: int, allocator: Allocator = context.allocator) -> []Level {
 	// (each contour grown a little about its centre, `overlap`: two neighbouring pieces of a level overlap instead of
-	// meeting on an edge. A renderer that smooths every edge it is near, as gt:draw's path fill, measures distance to
+	// meeting on an edge. A renderer that smooths every edge it is near, as trame:draw's path fill, measures distance to
 	// edges where the fill changes; two pieces that only touch put two opposite edges on one line, each of which looks
 	// like a boundary on its own, and the seam showed as a hatching across the stroke. Overlapping, each such edge lies
 	// inside the other piece. The union, the PDF's fill, grows by LEVEL_OVERLAP of a piece: nothing seen.)

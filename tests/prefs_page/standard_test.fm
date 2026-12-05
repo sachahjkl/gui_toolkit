@@ -4,11 +4,11 @@
 // reset rule (a user's value that is not the default); the themes' cards from Page_Options.themes; the back bar.
 
 #import "formula:testing"
-config :: #import "gt:config"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:render"
-#import "gt:testkit/session"
-#import "gt:ui"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:render"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:os"
 fmt :: #import "formula:format"
 

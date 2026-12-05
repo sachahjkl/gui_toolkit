@@ -2,10 +2,10 @@
 
 fmt :: #import "formula:format"
 #import "formula:testing"
-config :: #import "gt:config"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:testkit/session"
-#import "gt:ui"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:os"
 
 @(private = "file")

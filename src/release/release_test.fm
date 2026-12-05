@@ -25,7 +25,7 @@ versions_compare_as_numbers :: proc(t: ^testing.T) {
 	testing.expect(t, !ok, "two numbers")
 }
 
-// The notes of a release are its section of the changelog (gt:changelog reads it, beside Release_Options.changelog); a version
+// The notes of a release are its section of the changelog (trame:changelog reads it, beside Release_Options.changelog); a version
 // without one is refused.
 @(test)
 the_notes_are_the_section :: proc(t: ^testing.T) {

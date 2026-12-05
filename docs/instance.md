@@ -1,6 +1,6 @@
 # instance: one running copy of an application per named resource
 
-`import "gt:instance"` (or the relative path of the submodule). One running copy of an application per name (a
+`import "trame:instance"` (or the relative path of the submodule). One running copy of an application per name (a
 profile, a document set). The first process to start with a name owns it; a second start with the same name does not open a
 second copy on the same state: it hands an opaque message to the first one, which comes to the front, and ends.
 
@@ -111,7 +111,7 @@ l, ok := instance.launch_decode(message)   // in the handler: ok = false for a P
 
 ## Served for a window: host.instance_serve
 
-A program on `gt:host` gives its window and two procedures; the host does the rest: it answers PING, hands QUIT and each
+A program on `trame:host` gives its window and two procedures; the host does the rest: it answers PING, hands QUIT and each
 launch to the window's thread, and raises the window with the launch's token
 ([src/md/features/second-start.md](../src/md/features/second-start.md)).
 
@@ -151,7 +151,7 @@ Returns `Forwarded`, `Other_Instance`, or `Unresponsive` (no owner, a different 
 ## The messages every program understands
 
 The message is the program's own, with two exceptions that every program's handler takes the same way, so that another
-program (an installer, gt:setup's `--status` and `--quit`) can talk to any of them:
+program (an installer, trame:setup's `--status` and `--quit`) can talk to any of them:
 
 | Message | What the owner does |
 |---|---|

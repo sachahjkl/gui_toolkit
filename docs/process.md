@@ -1,6 +1,6 @@
 # process: the program's process, and the others
 
-`import process "gt:process"` (or the relative path of the submodule). The package is named `tk_process`. Pure Odin and the
+`import process "trame:process"` (or the relative path of the submodule). The package is named `tk_process`. Pure Odin and the
 system's own calls, any target.
 
 ```odin
@@ -36,7 +36,7 @@ every child; do not call `os.process_start`, `os.process_exec` or `os.pipe` for 
 |---|---|
 | `start(desc) -> (os.Process, os.Error)` | starts a child. A bare name is found in the absolute folders of `PATH`, never in the current folder (`Not_Exist` otherwise). On Windows the ends in `desc.stdin`, `stdout` and `stderr` are inheritable during the spawn only, then as they were; the child has no console window and inherits no other handle of the program; a `.bat` or `.cmd` script runs through cmd.exe with quoting it cannot misread (an argument it cannot carry: `Invalid_Command`). In a restricted process (`base.restricted`: elevated) only a full path in an administrator's folder starts; else `io.Error.Permission_Denied` and nothing runs |
 | `tree_start(desc) -> (Tree, os.Error)` | starts a child as a process tree (below) |
-| `tree_start_terminal(desc, terminal) -> (Tree, os.Error)` | the same on a pseudo-terminal: `terminal` is Linux's secondary end (a descriptor) or Windows' pseudo console (`HPCON`). It replaces `desc.stdin`, `stdout` and `stderr`, and becomes the child's controlling terminal. The caller keeps it. `gt:pty` starts its children so ([pty.md](pty.md)) |
+| `tree_start_terminal(desc, terminal) -> (Tree, os.Error)` | the same on a pseudo-terminal: `terminal` is Linux's secondary end (a descriptor) or Windows' pseudo console (`HPCON`). It replaces `desc.stdin`, `stdout` and `stderr`, and becomes the child's controlling terminal. The caller keeps it. `trame:pty` starts its children so ([pty.md](pty.md)) |
 | `run(command, Run_Options{dir, env, input}, allocator) -> Ran` | starts it and waits for its end. Its standard output and error are read at once (neither blocks the other) and `input` is written on a thread of its own, then closed ("": the null device). `env` is its whole environment (nil: this process's) |
 | `ran_destroy(&r, allocator)` | frees `r.stdout` and `r.stderr` |
 | `pipe() -> (r, w: ^os.File, os.Error)` | a pipe whose ends no child inherits until `start` gives one to a child |
@@ -108,7 +108,7 @@ process.tree_close(&tree)                     // kills what is left, waits TREE_
 | `ended`, `end` | once `tree_wait` saw the end: `end.code` (the exit code, or the signal when `end.signaled`) |
 
 - **Linux.** `tree_start` starts the program's own executable again as the tree's *keeper* (`--gt-process-keeper`,
-  run by `gt:process`'s `@(init)` before `main`: nothing to ship). The keeper forks the child into a session (and a
+  run by `trame:process`'s `@(init)` before `main`: nothing to ship). The keeper forks the child into a session (and a
   process group) of its own with `PR_SET_PDEATHSIG(SIGKILL)`, so no terminal of the program's stops it, then waits
   on the child and on a pipe whose other end only the program holds. The pipe closes when the program ends, however it ends: the keeper kills the group and ends. When the child
   ends, the keeper kills what it left in the group and ends with the child's status. A tree started from a thread
@@ -120,7 +120,7 @@ process.tree_close(&tree)                     // kills what is left, waits TREE_
   not sent (`tree_signal` returns false). `tree_wait` that sees the child's end ends the rest of the job.
 - **Elsewhere** the tree is the child alone.
 
-`tree_start` is a blocking call (`base.blocking`): run it on a worker. `gt:rpc` runs its child as a tree
+`tree_start` is a blocking call (`base.blocking`): run it on a worker. `trame:rpc` runs its child as a tree
 ([rpc.md](rpc.md)).
 
 ## Other processes

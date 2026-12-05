@@ -1,6 +1,6 @@
 # syntax: the colours of source code
 
-`import syntax "gt:syntax"` (the package is named `tk_syntax`). A lexer, not a parser: it puts runs of characters in
+`import syntax "trame:syntax"` (the package is named `tk_syntax`). A lexer, not a parser: it puts runs of characters in
 classes, and the program colours each class: the site's code blocks (`site.write_code_block`, spans of the style sheet),
 a file manager's preview of a text (runs of rich text). Pure Odin, any target.
 

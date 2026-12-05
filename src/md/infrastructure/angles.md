@@ -22,7 +22,7 @@ the CSS Values `turn` unit.
    direction and its zero are said beside it, as before (clockwise on screen with y down, from +x, unless a format the
    API mirrors says otherwise: a CSS gradient's 0 is up). A count of quarter turns (an integer) is named `quarters`; an
    angle is named `turns`.
-2. **Trigonometry takes turns**: `gt:turn`'s `sin`, `cos`, `sincos`, `atan2` (which gives turns). They reduce the
+2. **Trigonometry takes turns**: `trame:turn`'s `sin`, `cos`, `sincos`, `atan2` (which gives turns). They reduce the
    argument to the nearest quarter turn first, so a multiple of a quarter gives 0, 1 or -1 exactly; radians exist only
    inside them, at the call to `core:math`.
 3. **Degrees and radians live only at the boundaries**, converted once on the way in or out, with

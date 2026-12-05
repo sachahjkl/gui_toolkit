@@ -1,5 +1,5 @@
 // The model of marks on a picture with no window: the state machine, the undo steps, the figures and the flattening.
-// Ported from cliche's editor_model_test.odin, adapted to gt:marks. What breaks first: a click that leaves an undo
+// Ported from cliche's editor_model_test.odin, adapted to trame:marks. What breaks first: a click that leaves an undo
 // step; a slider that leaves one step a frame; a pen whose ink is not made again after a move; a flattened box whose
 // pixels are not the box's colour.
 //   odin run tools/run_tests -- marks
@@ -528,7 +528,7 @@ crop_handles_adjust_it :: proc(t: ^testing.T) {
 	testing.expect(t, !m.doc.has_crop)
 }
 
-// The pen keeps its samples (time, pressure) and its ink from gt:ink; a move shifts the ink, an undo brings it back.
+// The pen keeps its samples (time, pressure) and its ink from trame:ink; a move shifts the ink, an undo brings it back.
 @(test)
 the_pen_lays_ink :: proc(t: ^testing.T) {
 	m: Model

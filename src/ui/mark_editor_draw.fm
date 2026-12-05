@@ -1,6 +1,6 @@
 #module ui
 
-// The canvas of ui.Mark_Editor: the picture, the shapes as their figures (gt:marks: the same geometry the flattening
+// The canvas of ui.Mark_Editor: the picture, the shapes as their figures (trame:marks: the same geometry the flattening
 // fills), the texts' letters, the mosaics and blurred copies, then the crop, the selection and its handles. The figures
 // are made again here, in the draw, when the model changed: the draw comes after every change of the build, so no
 // figure points at a pen's ink that an undo of this build freed.
@@ -17,10 +17,10 @@ marks :: #import "../marks"
 
 @(private = "file") MARK_HANDLE_SIDE :: 8     // a handle's side, logical pixels
 @(private = "file") MARK_CROP_DIM :: 0.55     // how dark the picture is outside the crop
-// gt:draw's polygon fill takes this many points at most: a longer ink is drawn as its triangles
+// trame:draw's polygon fill takes this many points at most: a longer ink is drawn as its triangles
 @(private = "file") MARK_FILL_POINTS_MOST :: 4000
 
-// A figure's colour (straight sRGB) for gt:draw.
+// A figure's colour (straight sRGB) for trame:draw.
 @(private = "file")
 mark_draw_color :: proc(c: [4]f32) -> draw.Color { return draw.srgb(c[0], c[1], c[2], c[3]) }
 

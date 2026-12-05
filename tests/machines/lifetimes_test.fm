@@ -4,9 +4,9 @@
 // that comes with a new dialog, a style given to nothing, the links of a paragraph.
 
 #import "formula:testing"
-#import "gt:platform"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:platform"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:os"
 fmt :: #import "formula:format"
 

@@ -1,6 +1,6 @@
 # vt: a terminal's emulation
 
-`import vt "gt:vt"`. libghostty-vt, Ghostty's terminal emulation, as the source of [`gt:term`](term.md)'s grid. The bytes of
+`import vt "trame:vt"`. libghostty-vt, Ghostty's terminal emulation, as the source of [`trame:term`](term.md)'s grid. The bytes of
 a child go in, a grid of cells, a scrollback, modes and a selection come out, and Ghostty's encoders turn the keys and the
 mouse into bytes. The program owns the child (a pseudo-terminal, a socket): what the emulation sends back goes to its
 callback. Why one emulator, and why this one: [src/md/features/local-terminal.md](../src/md/features/local-terminal.md).
@@ -37,7 +37,7 @@ A program declares `toolbox.Feature.Vt` in its `Project` ([toolbox.md](toolbox.m
 - in `THIRD-PARTY-NOTICES`, libghostty-vt with Ghostty's MIT licence (`src/vt/GHOSTTY-LICENSE.txt`).
 
 Without the define, `vt.AVAILABLE` is false, `create` returns nil and nothing of Ghostty is linked: a package may import
-`gt:vt` for a program that does not want a terminal.
+`trame:vt` for a program that does not want a terminal.
 
 ## The API
 
@@ -77,7 +77,7 @@ when the grid is wrapped again. `term.selection_text(&v)` reads it through Ghost
 
 ## The binding
 
-`src/vt/vt_gen.fm` holds the numbers and the calls of libghostty-vt's C API that `gt:vt` uses. `tk gen_vt` writes it
+`src/vt/vt_gen.fm` holds the numbers and the calls of libghostty-vt's C API that `trame:vt` uses. `tk gen_vt` writes it
 from the headers of the built library (`build/vt/ghostty/include/ghostty/vt`). `tk gen_vt -check` fails when it differs.
 A name that went from the headers, or a type the generator does not know, stops it. The layouts of the structures passed
 by value are in `src/vt/vt.fm`, written by hand: `tests/vt` checks their sizes on the real library. A program may call

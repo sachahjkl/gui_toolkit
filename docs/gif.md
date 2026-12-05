@@ -3,7 +3,7 @@
 An animated GIF encoder (GIF89a) for screen recordings, and a decoder of a GIF's frames. Pure Odin, any target.
 
 ```odin
-import "gt:gif"
+import "trame:gif"
 
 e: gif.Encoder
 gif.begin(&e, width, height, loop_count = 0)        // 0: loops for ever

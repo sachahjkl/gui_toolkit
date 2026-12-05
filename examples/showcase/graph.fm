@@ -1,14 +1,14 @@
 #module showcase
 
-// The graph scene: a workflow of gt:flowgraph (capture, annotate, encode, then save, upload and copy the link) shown by
+// The graph scene: a workflow of trame:flowgraph (capture, annotate, encode, then save, upload and copy the link) shown by
 // ui.node_graph, its nodes in the states of a run, and the selected node's parameters in ui.node_inspector. The run is
 // fixed: each node's state is written below, not computed.
 
 fmt :: #import "formula:format"
 #import "formula:math"
-flowgraph :: #import "gt:flowgraph"
-lucide :: #import "gt:lucide"
-#import "gt:ui"
+flowgraph :: #import "trame:flowgraph"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:os"
 

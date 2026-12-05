@@ -11,7 +11,7 @@ cli :: #import "../cli"
 //   licence secrets <secrets.yaml> <out.env> [-keys:A,B]   the worker's secrets, decrypted by sops, to a git-ignored file
 //   licence worker <out.jsonc> [-origin:URL] [-mail:"Name <address>"]   the Worker's file of the product (licence_worker.odin)
 //   paddle [-apply] [-environment:sandbox|live] [-name:N] [-description:D] [-amounts:ID=CENTS,...] [-currency:EUR]
-// keygen, pubkey, issue and verify need no network; paddle talks to Paddle's API (gt:http) only with -apply.
+// keygen, pubkey, issue and verify need no network; paddle talks to Paddle's API (trame:http) only with -apply.
 
 #import "formula:crypto"
 #import "formula:json"
@@ -403,7 +403,7 @@ paddle_apply :: proc(p: licence.Product, c: Paddle_Catalog, amounts: []Paddle_Am
 	return ""
 }
 
-// A call of Paddle's API (gt:http); `data` as a list (an object answered is a list of one). why: "" when it answered data.
+// A call of Paddle's API (trame:http); `data` as a list (an object answered is a list of one). why: "" when it answered data.
 @(private = "file")
 paddle_call :: proc(base, key, method, path, body: string) -> (data: []json.Value, why: string) {
 	headers := []http.Header{{"Authorization", fmt.printf_alloc(context.temp_allocator, "Bearer %s", fmt.value(key))}, {"Content-Type", "application/json"}, {"Paddle-Version", "1"}}

@@ -1,10 +1,10 @@
 // Moved here with the port-block logic it covers (was Wren's src/tools/testenv/testenv_test.odin), adapted to the neutral
 // Ports value (an application passes its own base port and span).
-//   odin test tests/testkit -collection:gt=src -vet
+//   odin test tests/testkit -collection:trame=src -vet
 #module testkit_test
 
 #import "formula:testing"
-tk :: #import "gt:testkit"
+tk :: #import "trame:testkit"
 
 @(test)
 url_moves_default_ports :: proc(t: ^testing.T) {

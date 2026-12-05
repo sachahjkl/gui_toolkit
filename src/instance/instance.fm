@@ -77,16 +77,16 @@ wait_of :: proc(o: Instance_Options) -> int {
 	return o.wait_ms > 0 ? o.wait_ms : WAIT_MS_DEFAULT
 }
 
-// Whether a copy owns the name and answers: an installer's --status (gt:setup's Setup_Options.running). The PING asks
+// Whether a copy owns the name and answers: an installer's --status (trame:setup's Setup_Options.running). The PING asks
 // it nothing.
 running :: proc(o: Instance_Options) -> bool { return send(o, transmute([]byte)string(MESSAGE_PING)) == .Forwarded }
 
-// Asks the copy that owns the name to end, as its own Quit does (gt:setup's Setup_Options.quit, an installer before it
+// Asks the copy that owns the name to end, as its own Quit does (trame:setup's Setup_Options.quit, an installer before it
 // replaces the program). Whether it took the message.
 quit :: proc(o: Instance_Options) -> bool { return send(o, transmute([]byte)string(MESSAGE_QUIT)) == .Forwarded }
 
 // The messages every program's handler takes the same way (docs/instance.md), so that another program reaches any of
-// them: an installer, gt:setup's --status (Setup_Options.running) and --quit (Setup_Options.quit). The byte 0x02 first:
+// them: an installer, trame:setup's --status (Setup_Options.running) and --quit (Setup_Options.quit). The byte 0x02 first:
 // no path, launcher's token or word of a command line starts with it.
 MESSAGE_PING :: "\x02ping"   // nothing to do: the answer alone says that a copy runs
 MESSAGE_QUIT :: "\x02quit"   // end, as the program's own Quit does

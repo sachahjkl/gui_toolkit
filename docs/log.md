@@ -1,6 +1,6 @@
 # log: a program's log
 
-`import tk_log "gt:log"` (the package is `tk_log`: `core:log` is `log`). Pure Odin, any target.
+`import tk_log "trame:log"` (the package is `tk_log`: `core:log` is `log`). Pure Odin, any target.
 
 A program's log is a file of lines, written by a thread of its own: the thread that logs never waits on the disk. The log is a
 `runtime.Logger`: the program sets it as `context.logger` once, and `core:log`'s procedures (`log.info`, `log.warnf`...) write
@@ -8,7 +8,7 @@ there.
 
 ```odin
 import "core:log"
-import tk_log "gt:log"
+import tk_log "trame:log"
 
 logger := tk_log.install({program = "myapp", echo = ODIN_DEBUG})
 context.logger = logger

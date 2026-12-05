@@ -1,5 +1,5 @@
 // The store package: a file of keys and values read once, kept in memory, written later on its worker, atomically.
-//   odin test tests/store -collection:gt=src -vet
+//   odin test tests/store -collection:trame=src -vet
 #module store_test
 
 fmt :: #import "formula:format"
@@ -9,8 +9,8 @@ fmt :: #import "formula:format"
 #import "formula:testing"
 thread :: #import "formula:threads"
 time :: #import "formula:temporal"
-#import "gt:fsx"
-store :: #import "gt:store"
+#import "trame:fsx"
+store :: #import "trame:store"
 #import "formula:memory"
 
 // Long enough that a write cannot come by itself while a test looks: only flush and close write.

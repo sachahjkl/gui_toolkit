@@ -6,9 +6,9 @@
 
 fmt :: #import "formula:format"
 #import "formula:math"
-#import "gt:draw"
-#import "gt:platform"
-#import "gt:ui"
+#import "trame:draw"
+#import "trame:platform"
+#import "trame:ui"
 #import "formula:os"
 
 spawn_ball :: proc(app: ^App, p, v: [2]f32) {

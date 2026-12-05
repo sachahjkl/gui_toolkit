@@ -1,6 +1,6 @@
 # desktop: the program on the user's desktop
 
-`import desktop "gt:desktop"` (or the relative path of the submodule). The package is named `tk_desktop` (the directory is
+`import desktop "trame:desktop"` (or the relative path of the submodule). The package is named `tk_desktop` (the directory is
 `desktop`): a program may have a `desktop` package of its own, and Odin package names are unique within a build.
 
 The package makes a portable program part of the user's desktop, and installs a copy of it in a folder of its own: in
@@ -30,7 +30,7 @@ them with a job on another thread.
 | `name` | `Wren` | the menu entry, the shortcut's file name (`<name>.lnk`), the name in the system's lists |
 | `key` | `Wren` | the registry key and ProgID stem (letters and digits) |
 | `slug` | `wren` | the `.desktop` file, the icon name, the window class (lower case, digits, hyphens) |
-| `aumid` | `FromentSoftware.Wren.Dev` | the Windows AppUserModelID; `set_process_identity` gives it to the process's windows (`""`: `identity_aumid` derives it from `vendor` and `name`, as gt:toolbox's `project_aumid` derives the build's from the Project's publisher and title: `Froment Software` and `Wren` give `FromentSoftware.Wren`; give one only for an id of another rule) |
+| `aumid` | `FromentSoftware.Wren.Dev` | the Windows AppUserModelID; `set_process_identity` gives it to the process's windows (`""`: `identity_aumid` derives it from `vendor` and `name`, as trame:toolbox's `project_aumid` derives the build's from the Project's publisher and title: `Froment Software` and `Wren` give `FromentSoftware.Wren`; give one only for an id of another rule) |
 | `description`, `vendor` | | the menu entry's comment (in English); the publisher in Settings > Apps. setup's dialog shows the description through `i18n.tr`: the program's catalogue translates it |
 | `exe_name` | `wren.exe` | the executable's name in an install folder (`""`: the slug, with `.exe` on Windows) |
 | `entry_marker` | `X-Wren-Integration` | the key that marks the `.desktop` file (begins with `X-`) |
@@ -138,7 +138,7 @@ launcher must contain `launcher_mark`, which is how removal tells it from anothe
 
 The toolkit has the launcher: `tools/console_launcher` (what it does: `src/console_launcher`). For a console command it
 waits for the program, hands it its standard input, output and error, and ends with its exit code; for the rest (a window
-that stays) it lets go of it. A program writes nothing for it: its tool's build (gt:toolbox, `build_windows`) makes
+that stays) it lets go of it. A program writes nothing for it: its tool's build (trame:toolbox, `build_windows`) makes
 `<name>.com` with the mark `(<name> console launcher)` and the rules of `Project.launcher`, and `odin_command` embeds it
 here (`-define:GT_CONSOLE_LAUNCHER=<file>`, `GT_CONSOLE_LAUNCHER_MARK=<mark>`). That launcher and its mark are the
 defaults of `Integration_Options.launcher` and `Identity.launcher_mark` (`launcher_bytes(o)`, `launcher_mark_of(id)`);
@@ -297,7 +297,7 @@ o.thumbnail_clsid = "{0b6a3f3e-2d1c-4b8e-9a7f-5c4d3e2f1a0b}"   // Windows: the p
 | `thumbnailers_dir` | Linux: where the `.thumbnailer` goes (default `$XDG_DATA_HOME/thumbnailers`; `<prefix>THUMBNAILERS_DIR`) |
 
 - Windows: Explorer loads a thumbnail provider only from an in-process COM DLL. The program has its own, a small Odin
-  package built as a DLL around `gt:shell_thumbnail` ([shell-thumbnail.md](shell-thumbnail.md)); its `Project` names
+  package built as a DLL around `trame:shell_thumbnail` ([shell-thumbnail.md](shell-thumbnail.md)); its `Project` names
   it (`thumbnailer`), and its tool builds it and embeds it ([toolbox.md](toolbox.md)). `install` writes it beside the
   executable as `thumbnail_dll_file(exe)` (`feuille.exe`: `feuille_thumbnails.dll`) and registers it in `HKCU` (the
   table above). The part is partial while the DLL is not the embedded bytes: after an update, the installed copy's
@@ -529,7 +529,7 @@ per file placed; a hand-edited one never reaches outside its folder.
 
 ## The command line
 
-A program's install command line is gt:setup's (`--install`, `--uninstall`, `--setup`, `--status`, `--quit`, and
+A program's install command line is trame:setup's (`--install`, `--uninstall`, `--setup`, `--status`, `--quit`, and
 `--system install|uninstall`, the elevated verb of an install for everyone:
 `setup.command_of`, `setup.command_run`, [setup.md](setup.md)). This package has none of its own.
 

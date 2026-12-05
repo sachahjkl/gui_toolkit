@@ -5,8 +5,8 @@
 // per opening (view_icon).
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file") FRAMES_MAX :: 40

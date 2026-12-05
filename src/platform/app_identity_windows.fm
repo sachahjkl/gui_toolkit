@@ -2,7 +2,7 @@
 #module platform
 
 // What every window of the program shows and groups under, with no code of the program's: the icon of its executable
-// (resource 1, which gt:toolbox's build_windows writes from the Project) and the AppUserModelID its build gives
+// (resource 1, which trame:toolbox's build_windows writes from the Project) and the AppUserModelID its build gives
 // (-define:GT_AUMID=<Project.aumid>, the same its shortcuts carry: desktop.Identity.aumid). window_class_register takes
 // both, once, before the first window.
 

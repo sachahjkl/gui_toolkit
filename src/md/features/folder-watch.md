@@ -7,7 +7,7 @@ folder each picker shows (`File_Source.watch`).
 ## Purpose
 
 classeur had the only watcher of the suite. The file picker, feuille (a PDF changed on disk) and the toolkit's own
-files (themes.txt, the preferences) need the same thing. One watcher in `gt:fsx` replaces the copies.
+files (themes.txt, the preferences) need the same thing. One watcher in `trame:fsx` replaces the copies.
 
 ## Decisions
 

@@ -3,14 +3,14 @@
 // the image of the image-data hint, the toast's XML and the arguments of its activation. notify_test_linux.odin runs the
 // Linux side against a notification server of its own, on a bus of its own; notify_test_windows.odin runs the Windows
 // side's notification thread with a hook in place of the system.
-//   odin test tests/notify -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/notify -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module notify_test
 
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:dbus"
-#import "gt:platform"
-#import "gt:png"
+#import "trame:dbus"
+#import "trame:platform"
+#import "trame:png"
 #import "formula:collections"
 #import "formula:os"
 

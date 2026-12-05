@@ -1,7 +1,7 @@
 // tools/tk in process: its command line, ppm_diff on two small pictures, the font with a table dropped, the stamps that make a second
 // build nothing, font/emoji_data.odin from a small emoji-data.txt, the
 // board's list and cells, and the logo and the icon (drawn by the paint package).
-//   odin test tests/tk -collection:gt=src -vet
+//   odin test tests/tk -collection:trame=src -vet
 #module tk_test
 
 cli :: #import "../../src/cli"
@@ -15,8 +15,8 @@ filepath :: #import "formula:path"
 #import "formula:strings"
 #import "formula:testing"
 tk :: #import "../../tools/tk"
-#import "gt:testkit"
-archive :: #import "gt:archive"
+#import "trame:testkit"
+archive :: #import "trame:archive"
 toolbox :: #import "../../src/toolbox"
 #import "formula:collections"
 #import "formula:memory"
@@ -433,7 +433,7 @@ site_docs_writes_pages_in_the_sites_header :: proc(t: ^testing.T) {
 	testing.expect_value(t, tk.build_docs(docs, site, out), "")
 
 	page := string(read(fmt.printf_alloc(context.temp_allocator, "%s/docs/getting-started/index.html", fmt.value(out))))
-	has(t, page, "<title>Getting started · gui_toolkit docs</title>")
+	has(t, page, "<title>Getting started · Trame docs</title>")
 	has(t, page, `<header class="bar"><a href="../../#features">F</a> <a href="../../changelog.html">C</a> <img src="../../img/l.png"> <a href="https://x.y/z">G</a></header>`)
 	has(t, page, `<label class="doc-nav-open" for="doc-nav"><span></span><span></span><span></span> Documentation</label>`)
 	has(t, page, `<a href="../../docs/getting-started/" aria-current="page" class="active">Getting started</a>`)
@@ -506,7 +506,7 @@ the_skills_catalog :: proc(t: ^testing.T) {
 		testing.expectf(t, len(s.files) > 1 && s.files[0] == "SKILL.md", "%s: SKILL.md and its references", fmt.value(s.name))
 		for f in s.files { testing.expectf(t, os.path_exists(fmt.printf_alloc(context.temp_allocator, "%s/%s/%s", fmt.value(out), fmt.value(s.name), fmt.value(f))), "%s/%s is written", fmt.value(s.name), fmt.value(f)) }
 	}
-	testing.expect_value(t, (strings.join(context.temp_allocator, collections.array_alloc_slice(&names), ",") or_else ""), "gui-toolkit")
+	testing.expect_value(t, (strings.join(context.temp_allocator, collections.array_alloc_slice(&names), ",") or_else ""), "trame")
 
 	zip := fmt.printf_alloc(context.temp_allocator, "%s/gt-skills.zip", fmt.value(dir))
 	testing.expect_value(t, tk.skills_zip(root, zip), "")
@@ -519,12 +519,12 @@ the_skills_catalog :: proc(t: ^testing.T) {
 
 	// a copy of skills/ with one SKILL.md broken at a time
 	copy_skills := proc(root, to: string) {
-		for name in ([1]string{"gui-toolkit"}) {
+		for name in ([1]string{"trame"}) {
 			_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(to), fmt.value(name)))
 			write(fmt.printf_alloc(context.temp_allocator, "%s/%s/SKILL.md", fmt.value(to), fmt.value(name)), read(fmt.printf_alloc(context.temp_allocator, "%s/skills/%s/SKILL.md", fmt.value(root), fmt.value(name))))
 		}
 	}
-	skill := string(read(fmt.printf_alloc(context.temp_allocator, "%s/skills/gui-toolkit/SKILL.md", fmt.value(root))))
+	skill := string(read(fmt.printf_alloc(context.temp_allocator, "%s/skills/trame/SKILL.md", fmt.value(root))))
 	no_description, _ := strings.replace(skill, "\ndescription:", "\nsummary:", 1, context.temp_allocator)
 	broken := [][2]string{
 		{fmt.printf_alloc(context.temp_allocator, "%s\nRead `references/no-such-page.md`.\n", fmt.value(skill)), "references/no-such-page.md has no source"},
@@ -535,7 +535,7 @@ the_skills_catalog :: proc(t: ^testing.T) {
 		copy_skills(root, skills)
 		_, _, why := tk.skills_read(root, skills)
 		testing.expectf(t, why == "", "the copy as it is passes: %q", fmt.value(why))
-		write(fmt.printf_alloc(context.temp_allocator, "%s/gui-toolkit/SKILL.md", fmt.value(skills)), transmute([]byte)b[0])
+		write(fmt.printf_alloc(context.temp_allocator, "%s/trame/SKILL.md", fmt.value(skills)), transmute([]byte)b[0])
 		_, _, why = tk.skills_read(root, skills)
 		testing.expectf(t, strings.contains(why, b[1]), "%q, not %q", fmt.value(why), fmt.value(b[1]))
 	}

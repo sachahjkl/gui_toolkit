@@ -8,7 +8,7 @@
 #import "formula:os"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:font"
+#import "trame:font"
 #import "formula:memory"
 fmt :: #import "formula:format"
 

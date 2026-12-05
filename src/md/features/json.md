@@ -1,4 +1,4 @@
-# One JSON helper (`gt:json`, package `tk_json`)
+# One JSON helper (`trame:json`, package `tk_json`)
 
 ## Purpose
 

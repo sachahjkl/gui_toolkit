@@ -16,7 +16,6 @@ filepath :: #import "formula:path"
 #import "formula:strings"
 #import "formula:collections"
 #import "formula:memory"
-#import "formula:utf8"
 
 HOME_PAGE         :: "index.html"
 CHANGELOG         :: "changelog"                         // the changelog's folder
@@ -87,7 +86,7 @@ blocks :: proc(lines: []string) -> []^Block {
 	list, para: ^Block
 	item: ^Item
 	for raw in lines {
-		l := (proc(_s: string, _p: proc(rune) -> bool) -> string { _t := _s; for len(_t) > 0 { _r, _w := utf8.decode_last_rune_string(_t); if _w <= 0 || !_p(rune(_r)) do break; _t = _t[:len(_t) - _w] }; return _t })(raw, is_js_space)
+		l := js_trim_right(raw)
 		if js_trim(l) == "" {
 			list, para, item = nil, nil, nil
 			continue
@@ -158,7 +157,7 @@ parse_changelog :: proc(text: string) -> []^Release {
 	for l in lines {
 		name, rest, ok := bracket(l)
 		if !ok || !strings.has_prefix(rest, ":") { continue }
-		url := first_word((proc(_s: string, _p: proc(rune) -> bool) -> string { _t := _s; for len(_t) > 0 { _r, _w := utf8.decode_rune_string(_t); if _w <= 0 || !_p(rune(_r)) do break; _t = _t[_w:] }; return _t })(rest[1:], is_js_space))
+		url := first_word(js_trim_left(rest[1:]))
 		if url != "" { collections.map_alloc_set(&links, name, url) }
 	}
 	releases := collections.array_alloc_make(context.temp_allocator, ^Release, 0)
@@ -456,7 +455,7 @@ feature_cards :: proc(section: string) -> []Card {
 		at := strings.index_string(section[from:], OPEN)
 		if at < 0 { break }
 		from += at + len(OPEN)
-		h := (proc(_s: string, _p: proc(rune) -> bool) -> string { _t := _s; for len(_t) > 0 { _r, _w := utf8.decode_rune_string(_t); if _w <= 0 || !_p(rune(_r)) do break; _t = _t[_w:] }; return _t })(section[from:], is_js_space)
+		h := js_trim_left(section[from:])
 		if !strings.has_prefix(h, "<h3>") { continue }
 		h = h[len("<h3>"):]
 		title_end := strings.index_string(h, "</h3>")

@@ -285,7 +285,7 @@ local_list :: proc(src: ^File_Source, path: string, reply: File_Reply) {
 	task(reply.state, work, local_job_done, local_job(path, 0, reply), local_job_free)
 }
 
-// A share's or a file's URI typed (gt:location): its path, the share mounted first when it is not (Linux: gvfs, which
+// A share's or a file's URI typed (trame:location): its path, the share mounted first when it is not (Linux: gvfs, which
 // may ask for a password through the session's agent). On the chores: the mounts are read, a mount may take long.
 @(private = "file")
 local_resolve :: proc(src: ^File_Source, text: string, reply: File_Reply) {

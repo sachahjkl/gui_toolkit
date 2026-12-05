@@ -4,10 +4,10 @@
 // What the host does with a real window of the system and the window the renderer holds.
 
 #import "formula:testing"
-host :: #import "gt:host"
-#import "gt:platform"
-#import "gt:render"
-#import "gt:ui"
+host :: #import "trame:host"
+#import "trame:platform"
+#import "trame:render"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 fmt :: #import "formula:format"

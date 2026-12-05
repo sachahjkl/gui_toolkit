@@ -1,6 +1,6 @@
 # notices: what the user missed
 
-`import notices "gt:notices"` (the package is `tk_notices`). Odin, any target; it uses [store](store.md) for its file and
+`import notices "trame:notices"` (the package is `tk_notices`). Odin, any target; it uses [store](store.md) for its file and
 `platform.Notification_Id` for the system notification of an entry.
 
 A program that runs long tasks keeps a log of what its user missed: a run ended, a permission or a question waits, a

@@ -6,11 +6,11 @@
 
 fmt :: #import "formula:format"
 #import "formula:testing"
-#import "gt:draw"
-#import "gt:platform"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:draw"
+#import "trame:platform"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 #import "formula:memory"
 #import "formula:os"
 

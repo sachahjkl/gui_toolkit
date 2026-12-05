@@ -9,9 +9,9 @@
 
 fmt :: #import "formula:format"
 #import "formula:math"
-#import "gt:draw"
-lucide :: #import "gt:lucide"
-#import "gt:ui"
+#import "trame:draw"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
 #import "formula:os"
 
 // What the scene opens with it (--views=).

@@ -7,7 +7,7 @@ fmt :: #import "formula:format"
 #import "formula:strings"
 #import "formula:testing"
 time :: #import "formula:temporal"
-#import "gt:process"
+#import "trame:process"
 #import "formula:collections"
 
 // The tree's child leads a session and a group of its own from the moment tree_start returns: no terminal of the

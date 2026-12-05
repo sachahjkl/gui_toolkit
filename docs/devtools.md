@@ -8,7 +8,7 @@ go straight into its queue (`platform.inject_event`), as the system's would.
 ## In an application
 
 ```odin
-import "gt:devtools"
+import "trame:devtools"
 
 srv := devtools.start_from_env(win, "My app")   // TOOLKIT_DEVTOOLS=9222 in the environment, else nil
 defer devtools.stop(srv)

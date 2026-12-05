@@ -6,9 +6,9 @@
 
 #import "formula:os"
 #import "formula:testing"
-base :: #import "gt:base"
-#import "gt:dbus"
-#import "gt:platform"
+base :: #import "trame:base"
+#import "trame:dbus"
+#import "trame:platform"
 
 @(test)
 no_window_opens_on_a_display_the_test_did_not_start :: proc(t: ^testing.T) {

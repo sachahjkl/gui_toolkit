@@ -22,7 +22,7 @@ BUILD_DIR :: "build"
 Build_Options :: struct {
 	using project:     Project,
 	// the project's `changelog` command (changelog.command(project)): check runs its `check`, the fragments and the
-	// roadmap (gt:changelog imports this package, which cannot call it)
+	// roadmap (trame:changelog imports this package, which cannot call it)
 	changelog_command: Command,
 	tests:             []Test_Package,              // the test packages (nil: the program's package alone)
 	tool:              string,                      // the tool's package ("": tools/<name>tool): checked, and tested when in tests

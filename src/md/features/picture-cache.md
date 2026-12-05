@@ -1,6 +1,6 @@
 # Picture cache
 
-`gt:pictures` keeps the textures of picture files (PNG, JPEG, WebP, BMP, a GIF's first frame) under a byte budget. A
+`trame:pictures` keeps the textures of picture files (PNG, JPEG, WebP, BMP, a GIF's first frame) under a byte budget. A
 program asks for a picture each frame it shows it. The cache decodes it off the interface's thread and gives its texture
 once it is ready. opencode native kept one for its images, and Wren one each for pages' images, favicons and system
 icons; the toolkit's replaces them.

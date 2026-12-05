@@ -1,7 +1,7 @@
 #module tk_marks
 
 // The picture with its marks, flattened: what a program gets at Done. It reads and writes every pixel: the widget runs
-// it on the chores. Each shape is painted with gt:paint on a canvas of its own bounds (16 bytes a pixel: a canvas of a
+// it on the chores. Each shape is painted with trame:paint on a canvas of its own bounds (16 bytes a pixel: a canvas of a
 // whole 4K picture would hold 130 MB), then laid over the picture's bytes, source over.
 //
 // Pixelate draws a mosaic: the picture's mean colour by cells of its pixel size, on one grid for the whole picture.
@@ -322,7 +322,7 @@ flatten_shape :: proc(out: []u8, size: [2]int, doc: ^Doc, s: ^Shape, glyphs: ^pa
 	}
 }
 
-// A polyline as a path of gt:paint (temp allocator).
+// A polyline as a path of trame:paint (temp allocator).
 @(private = "file")
 polyline_path :: proc(pts: [][2]f32, closed: bool) -> paint.Path {
 	p := paint.Path{verbs = collections.array_alloc_make(context.temp_allocator, paint.Verb, 0), points = collections.array_alloc_make(context.temp_allocator, [2]f32, 0)}

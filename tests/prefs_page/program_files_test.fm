@@ -9,9 +9,9 @@
 filepath :: #import "formula:path"
 #import "formula:strings"
 #import "formula:testing"
-config :: #import "gt:config"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:testkit"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit"
 fmt :: #import "formula:format"
 
 @(private = "file")

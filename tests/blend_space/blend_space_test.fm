@@ -1,14 +1,14 @@
 // Pixel tests of the two blend spaces (render.Blend_Space) on an offscreen renderer (WARP): blending, antialiased
 // edges, gradients and their interpolation space, RGBA textures (premultiplication, filtering, mips, a texture of the
 // other space), layers of either space in a frame of the other, set_blend_space, the clear color and the text
-// correction. Srgb results are those of web browsers (CSS Color 4, Compositing 1).   odin test tests/blend_space -collection:gt=src -vet
+// correction. Srgb results are those of web browsers (CSS Color 4, Compositing 1).   odin test tests/blend_space -collection:trame=src -vet
 #module blend_space_test
 
 #import "formula:math"
 #import "formula:testing"
-#import "gt:draw"
-#import "gt:font"
-#import "gt:render"
+#import "trame:draw"
+#import "trame:font"
+#import "trame:render"
 #import "formula:os"
 fmt :: #import "formula:format"
 

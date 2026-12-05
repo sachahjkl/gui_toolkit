@@ -1,6 +1,6 @@
 #module ui
 
-// The one link between a State and the debug surface of gt:debug (src/md/features/debug-panel.md): the surface is the
+// The one link between a State and the debug surface of trame:debug (src/md/features/debug-panel.md): the surface is the
 // debug package's, which imports ui; ui reads its key at the end of a build and destroys it with the State.
 Debug_Hook :: struct {
 	data:    rawptr,
@@ -9,7 +9,7 @@ Debug_Hook :: struct {
 }
 
 // Whether the debug window is in this build: its key (Ctrl+Alt+Shift+D), its View tab, the wireframe's and the exploded
-// view's keys, the program's panels (gt:debug). In every build, a release too, unless the program builds with
+// view's keys, the program's panels (trame:debug). In every build, a release too, unless the program builds with
 // -define:TOOLKIT_DEBUG_WINDOW=false. The devtools' endpoint is another define, TOOLKIT_DEVTOOLS (debug-panel.md).
 DEBUG_WINDOW :: #config(TOOLKIT_DEBUG_WINDOW, true)
 

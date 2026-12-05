@@ -4,7 +4,7 @@
 #module font_features_test
 
 #import "formula:testing"
-#import "gt:font"
+#import "trame:font"
 fmt :: #import "formula:format"
 
 @(private = "file")

@@ -1,6 +1,6 @@
 // The archive package (src/archive): a zip's index (a stored entry, a deflated one, a folder named only by its file),
 // a tar's and a gzipped tar's (a GNU long name), their files read back, a name that would leave its folder refused.
-//   odin test tests/archive -collection:gt=src -vet
+//   odin test tests/archive -collection:trame=src -vet
 #module archive_test
 
 fmt :: #import "formula:format"
@@ -8,9 +8,9 @@ fmt :: #import "formula:format"
 #import "formula:slice"
 #import "formula:strings"
 #import "formula:testing"
-archive :: #import "gt:archive"
-flate :: #import "gt:flate"
-#import "gt:testkit"
+archive :: #import "trame:archive"
+flate :: #import "trame:flate"
+#import "trame:testkit"
 #import "formula:collections"
 #import "formula:memory"
 

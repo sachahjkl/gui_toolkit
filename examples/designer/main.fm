@@ -1,4 +1,4 @@
-// gui_toolkit example: live `@(...)` note-driven GUI designer (`gt:designer`, src/md/features/designer.md).
+// Trame example: live `@(...)` note-driven GUI designer (`trame:designer`, src/md/features/designer.md).
 // A plain Formula struct annotated with `@(designer.Editable)` and field notes (`Section`, `Label`, `Range`,
 // `Color`, `Rect_Handle`, `Padding`) compiles its static schema via `#run designer.schema_of(Card_Style)`.
 // Drag handles directly on the live preview card or tweak values in the dense inspector to see the live
@@ -18,14 +18,16 @@ fmt :: #import "formula:format"
 #import "formula:os"
 #import "formula:strconv"
 #import "formula:strings"
-#import "gt:designer"
-#import "gt:devtools"
-#import "gt:draw"
-host :: #import "gt:host"
-lucide :: #import "gt:lucide"
-#import "gt:platform"
-#import "gt:render"
-#import "gt:ui"
+#import "trame:designer"
+#import "trame:devtools"
+#import "trame:draw"
+host :: #import "trame:host"
+lucide :: #import "trame:lucide"
+paint :: #import "trame:paint"
+#import "trame:platform"
+#import "trame:render"
+svg :: #import "trame:svg"
+#import "trame:ui"
 
 WINDOW_SIZE :: [2]int{1360, 820}
 
@@ -104,6 +106,7 @@ CARD_SCHEMA :: #run designer.schema_of(Card_Style)
 
 // Embedded pristine source for deterministic zero-I/O `--demo-morphed` preview mode.
 EMBEDDED_SOURCE :: #load("main.fm", string)
+TRAME_LOGO_SVG :: #load("../../brand/logo/trame.svg", string)
 
 App :: struct {
 	shared:       host.Shared,
@@ -120,6 +123,7 @@ App :: struct {
 	cta_clicks:    int,
 	choice:       ui.Theme_Choice,
 	shown:        ui.Theme_Shown,
+	logo_pngs:    [3][]u8,
 }
 
 Stage_Grid :: struct {
@@ -178,10 +182,10 @@ build :: proc(h: ^host.Host, size: host.Vec2) {
 			ui.next({width = ui.fill(), height = ui.px(math.round(36 * sc)), axis = .X, cross = .Center, bg = ui.color("well")})
 			if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom}, "###stage_hdr") {
 				ui.spacer(ui.px(math.round(14 * sc)))
-				ui.icon(lucide.PENCIL_RULER, math.round(15 * sc), icon_font = ui.lucide_icons())
+				ui.logo("###logo", math.round(20 * sc))
 				ui.spacer(ui.px(math.round(8 * sc)))
 				ui.next({width = ui.text_size(0), height = ui.pct(1)})
-				ui.build_box({.Draw_Text, .No_Text_Trunc}, "Live Canvas###stage_title")
+				ui.build_box({.Draw_Text, .No_Text_Trunc}, "Trame Live Designer###stage_title")
 				ui.spacer(ui.px(math.round(10 * sc)))
 				mode_pill := app.demo_branches ? "Demo Branches" : (app.demo_morphed ? "Demo Morphed" : "@(designer.Editable)")
 				ui.pill("stage_mode", mode_pill, "", ui.color("accent"), {mono = true})
@@ -507,6 +511,22 @@ apply_demo_branches :: proc(app: ^App) {
 	app.diff_height = 310
 }
 
+@(private = "file")
+logo_init :: proc(logo_pngs: ^[3][]u8, st: ^ui.State) {
+	doc, ok := svg.parse(TRAME_LOGO_SVG)
+	if !ok { return }
+	defer svg.destroy(&doc)
+	sizes := [3]int{32, 64, 128}
+	bg := draw.Color{0, 0, 0, 0}
+	for sz, i in sizes {
+		scale := f32(sz) / max(doc.view[2], f32(1))
+		canvas := svg.raster(&doc, scale, nil, {}, bg)
+		logo_pngs[i] = paint.png_encode(canvas)
+		paint.canvas_destroy(&canvas)
+	}
+	ui.set_logo(st, logo_pngs[:])
+}
+
 main :: proc() {
 	frames := -1
 	headless := false
@@ -533,12 +553,16 @@ main :: proc() {
 	app.demo_morphed = demo_morphed
 	app.demo_branches = demo_branches
 
-	if !host.host_open(&app.main, &app.shared, {title = "Live Designer", size = WINDOW_SIZE, headless = headless}, build, app) {
+	if !host.host_open(&app.main, &app.shared, {title = "Trame Live Designer", size = WINDOW_SIZE, headless = headless}, build, app) {
 		os.exit_process(1)
 	}
-	defer host.host_close(&app.main)
+	defer {
+		host.host_close(&app.main)
+		for p in app.logo_pngs { memory.allocator_free_slice(context.allocator, p) }
+	}
 
 	h := &app.main
+	logo_init(&app.logo_pngs, &h.state)
 	// In demo modes we seed from `EMBEDDED_SOURCE` in memory and never touch disk.
 	demo_mode := demo_morphed || demo_branches
 	designer.session_init(&app.sess, CARD_SCHEMA, &app.card, ui_state = &h.state, auto_load = !demo_mode)
@@ -561,7 +585,7 @@ main :: proc() {
 		app := (^App)(h.user)
 		devtools.service(app.devtools, &h.state, &app.shared.r)
 	}
-	app.devtools = devtools.start_from_env(h.win, "Live Designer")
+	app.devtools = devtools.start_from_env(h.win, "Trame Live Designer")
 	defer devtools.stop(app.devtools)
 
 	if frames >= 0 {

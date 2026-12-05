@@ -1,11 +1,11 @@
 ---
-name: gui-toolkit
-description: Build or change a program in Odin on gui_toolkit, the immediate-mode GUI toolkit (papier, classeur, inspecteur, cliche, atelier, opencode native, Wren, or a new program with gui_toolkit as its ext/gui_toolkit submodule). Use this skill whenever Odin code imports `gt:` packages (`import "gt:ui"`, `gt:host`, `gt:platform`, `gt:testkit/session`), builds with `-collection:gt=...`, or touches `ui.` immediate-mode widgets, `host.Host`, `ui.task` or `ui.post`, `prefs_page`, the standard settings, `ui.vlist` and tables, views, dialogs and panels, the command palette, commands and keys, themes, a program's tool (`toolbox.Project`), its changelog fragments, or a headless test of its interface.
+name: trame
+description: Build or change a program in Formula on Trame, the immediate-mode GUI toolkit (papier, classeur, inspecteur, cliche, atelier, opencode native, Wren, or a new program with Trame as its ext/gui_toolkit submodule). Use this skill whenever Formula code imports trame packages (#import "trame:ui", trame:host, trame:platform, trame:testkit/session), builds with --collection trame=..., or touches ui. immediate-mode widgets, host.Host, ui.task or ui.post, prefs_page, the standard settings, ui.vlist and tables, views, dialogs and panels, the command palette, commands and keys, themes, a program's tool (toolbox.Project), its changelog fragments, or a headless test of its interface.
 ---
 
-# A program on gui_toolkit
+# A program on Trame
 
-gui_toolkit is an immediate-mode interface in Odin, over its own platform layer, renderer and text. A program
+Trame is an immediate-mode interface in Formula, over its own platform layer, renderer and text. A program
 builds its widgets in a procedure that runs at each frame. The toolkit keeps the state of the widgets between frames
 (hover, focus, scroll, animation) by their ids.
 
@@ -23,26 +23,26 @@ documentation: read the reference before you write code in its subject.
 1. Find the subject in the table "Where each subject is", and read its reference.
 2. Find how another part of the toolkit or another program does it. Reuse a part before you write one.
 3. Write the code. Keep the state in the program's structs (see "Where state lives").
-4. Write its test with `gt:testkit/session`.
+4. Write its test with `trame:testkit/session`.
 5. Write a changelog fragment for a change the user can see.
 
 ## The collection
 
-A program has the toolkit as its submodule `ext/gui_toolkit`. It imports the packages through the collection `gt`:
+A program has the toolkit as its submodule `ext/gui_toolkit`. It imports the packages through the collection `trame`:
 
-```odin
-import "gt:ui"
-import host "gt:host"
-import "gt:platform"
+```formula
+#import "trame:ui"
+host :: #import "trame:host"
+#import "trame:platform"
 ```
 
 ```
-odin build app -collection:gt=ext/gui_toolkit/src -vet -out:build/myapp
+formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor app -o build/myapp.o
 ```
 
 - Never import the toolkit by a relative path (`"../ext/gui_toolkit/src/ui"`). The collection is the one form.
-- Some packages have another name than their folder (`gt:host` is `tk_host`, `gt:base` is `gt_base`). Import them
-  with a name: `import host "gt:host"`.
+- Some packages have another name than their folder (`trame:host` is `tk_host`, `trame:base` is `gt_base`). Import them
+  with a name: `host :: #import "trame:host"`.
 - The output folder must exist before `odin build`: the compiler does not make it.
 - A program builds with its own tool (`odin run tools/<tool> -- build`), made of `toolbox` commands. See
   `references/toolbox.md`, "A project's tool".
@@ -134,11 +134,11 @@ Each row names the reference to read. The list follows the toolkit's documentati
 | Changelog fragments | `references/changelog.md` |
 
 A package that this table does not name has its page in the toolkit's `docs/` folder, or on
-<https://gt.sacha.house/docs/>.
+<https://trame.froment.software/docs/>.
 
 ## Tests
 
-A test of an interface is an `@(test)` procedure that drives the program with `gt:testkit/session`:
+A test of an interface is an `@(test)` procedure that drives the program with `trame:testkit/session`:
 
 - **Headless.** The window is offscreen and input goes through the event path. No window opens on the desktop, and
   the clipboard is the process's own.

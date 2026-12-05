@@ -20,7 +20,7 @@ types are the program's `document_types`: one list says what the program opens a
   `IThumbnailProvider`. An executable cannot be one. Refused: a local server (`LocalServer32`, an executable that
   serves COM): the shell does not ask one for thumbnails.
 - The DLL is the program's own: a small Odin package of the program (`src/thumbnailer`), built with
-  `-build-mode:dll`, that gives its render procedure to `gt:shell_thumbnail` and exports `DllGetClassObject` and
+  `-build-mode:dll`, that gives its render procedure to `trame:shell_thumbnail` and exports `DllGetClassObject` and
   `DllCanUnloadNow`. The toolkit's package does the COM plumbing: the class factory, `IInitializeWithStream`,
   `IThumbnailProvider`, the counts. The render is the program's, so the thumbnail is the page the program shows.
 - Odin's runtime gives a DLL its `DllMain`, which runs the `@(init)` procedures at `DLL_PROCESS_ATTACH`, under the
@@ -29,8 +29,8 @@ types are the program's `document_types`: one list says what the program opens a
 
 ## Embedded, then written by the install
 
-- The release stays one file. `gt:toolbox` builds the DLL before the program and passes
-  `-define:GT_THUMBNAIL_DLL=<file>`; `gt:desktop` `#load`s it, as it does the console launcher (`GT_CONSOLE_LAUNCHER`).
+- The release stays one file. `trame:toolbox` builds the DLL before the program and passes
+  `-define:GT_THUMBNAIL_DLL=<file>`; `trame:desktop` `#load`s it, as it does the console launcher (`GT_CONSOLE_LAUNCHER`).
   A check from Linux has no DLL and builds without one.
 - The install writes it beside the executable: `<install folder>\<executable's stem>_thumbnails.dll`
   (`thumbnail_dll_file`). A constant rule: removal and status find it from the executable alone.
@@ -57,7 +57,7 @@ types are the program's `document_types`: one list says what the program opens a
   (`dllhost.exe`), so a crash of the provider never takes Explorer down. The DLL never sees Explorer's memory, and the
   document comes as an `IStream` (`IInitializeWithStream`), not a path: the provider reads what the stream gives.
 - The surrogate keeps the DLL loaded for some time after the last thumbnail, and may call the provider from several
-  threads. The program's render must be thread-safe (`gt:pdf` is). `DllCanUnloadNow` says `S_OK` only when no object
+  threads. The program's render must be thread-safe (`trame:pdf` is). `DllCanUnloadNow` says `S_OK` only when no object
   and no lock is left.
 
 ## The size cap
@@ -78,5 +78,5 @@ The freedesktop.org thumbnailers are programs, not libraries: a `.thumbnailer` f
 `$XDG_DATA_HOME/thumbnailers` names a command line (`Exec` with `%i`, `%o`, `%s`) and the types. The program's own
 executable is that command (`thumbnail_arguments`, default `--thumbnail %i %o %s`): nothing more to build or ship.
 The file carries a marker comment (`# <name> thumbnailer`), and removal deletes only a file that has it. `TryExec` is
-the executable, so a file left by a program that was deleted is ignored by the readers, gt:desktop's included
+the executable, so a file left by a program that was deleted is ignored by the readers, trame:desktop's included
 (`thumbnail_linux.odin`).

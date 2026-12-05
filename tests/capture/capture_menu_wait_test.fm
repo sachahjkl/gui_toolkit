@@ -3,7 +3,7 @@
 #module capture_test
 
 #import "formula:testing"
-#import "gt:capture"
+#import "trame:capture"
 
 @(private = "file")
 Fake :: struct {

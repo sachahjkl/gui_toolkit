@@ -6,7 +6,7 @@ picture of an output, of a window, or of the whole desktop. For a recording, a s
 window or a region ([Streams](#streams)).
 
 ```odin
-import "gt:capture"
+import "trame:capture"
 
 s, err := capture.open()                  // the system's capture, once
 outs := capture.outputs(s)                // the screens, in desktop coordinates
@@ -235,5 +235,5 @@ window shows in the picture. A minimized window gives `.Failed`.
 
 ### Tests
 
-- `odin test tests/capture -collection:gt=src` checks the pure parts on every system.
+- `odin test tests/capture -collection:trame=src` checks the pure parts on every system.
 - `CAPTURE_LIVE=1` adds a test on the real desktop (Windows only).

@@ -4,8 +4,8 @@
 // with the dialog's, the header's controls (view_header_tools) clear of it and centered with it, the grips out of its way.
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(test)

@@ -1,4 +1,4 @@
-# Marks on a picture (`gt:marks`, `ui.Mark_Editor`, `ui.mark_editor_dialog`)
+# Marks on a picture (`trame:marks`, `ui.Mark_Editor`, `ui.mark_editor_dialog`)
 
 ## Purpose
 
@@ -9,12 +9,12 @@ the model and the widget are the toolkit's; a program keeps its words around it 
 
 ## Layers
 
-- **`gt:marks` (package `tk_marks`): the model, pure.** The document (the picture's size, the shapes, the selection,
+- **`trame:marks` (package `tk_marks`): the model, pure.** The document (the picture's size, the shapes, the selection,
   the crop, the undo steps), the view (zoom and pan), the tools and their styles, the interaction as one state machine
   (`step`), the geometry of each shape as figures, and the flattening. No window, no renderer, no font: its tests run
-  with no window. It imports `gt:undo`, `gt:ink` and `gt:paint`, all pure Odin.
+  with no window. It imports `trame:undo`, `trame:ink` and `trame:paint`, all pure Odin.
 - **`ui.Mark_Editor`: the widget.** It builds the tool bar, the canvas and the end buttons in the box the program
-  gives. It turns the pointer and the keys into the model's events, draws the figures with `gt:draw`, and runs the
+  gives. It turns the pointer and the keys into the model's events, draws the figures with `trame:draw`, and runs the
   flattening on the chores. A program embeds it in a panel, a view or a dialog.
 - **`ui.mark_editor_dialog`: the dialog.** The widget in a view of its own, one per window, as `ui.file_dialog` shows
   the file picker. Its answer comes once, to a procedure.
@@ -45,11 +45,11 @@ The widget has two more machines of its own:
 - **One geometry for the screen and the file.** `figures(doc, shape)` gives each shape as polylines to stroke and
   polygons to fill, in the picture's pixels: a rectangle's outline (its corners rounded by its radius), an ellipse's,
   a line, an arrow's shaft and heads, the dashes, a highlighter's box, a text's background box, a pen's ink. The screen
-  draws them with `gt:draw` at the view's zoom; the flattening fills them with `gt:paint`. The file looks as the canvas
-  did, and a new shape is written once. Refused: cliche's single painter over `gt:draw`, flattened by an offscreen
+  draws them with `trame:draw` at the view's zoom; the flattening fills them with `trame:paint`. The file looks as the canvas
+  did, and a new shape is written once. Refused: cliche's single painter over `trame:draw`, flattened by an offscreen
   target read back from the GPU. A test with no renderer could not check a pixel, and the readback takes frames of the
   interface's thread.
-- **The flattening runs on the chores, with `gt:paint`.** Each shape is painted on a canvas of its own bounds only,
+- **The flattening runs on the chores, with `trame:paint`.** Each shape is painted on a canvas of its own bounds only,
   then laid over the picture's bytes (source over). A canvas of the whole picture holds 16 bytes a pixel: 130 MB for a
   4K screenshot. Pixelate and Blur read the picture as it came, as the screen shows them: a shape under a blurred box
   is hidden by it, not blurred into it.
@@ -57,9 +57,9 @@ The widget has two more machines of its own:
   `licence_card_engrave.odin` knows). At Done, the widget shapes each text and takes its glyphs' outlines into paths in
   the picture's pixels: a few dozen glyphs, once. The chore fills them. The measure of a text (its box, its hit test)
   is a procedure that the program's font answers (`Measure`), so the model knows no font.
-- **The pen is `gt:ink`.** A pen shape keeps its samples (position, time, pressure, tilt). The model keeps its ink
+- **The pen is `trame:ink`.** A pen shape keeps its samples (position, time, pressure, tilt). The model keeps its ink
   outline as a polygon and as triangles, made again only when its samples or its width change; a move shifts them.
-  The screen draws the triangles (`draw.triangle`: a long stroke passes the points that `gt:draw` takes in one fill);
+  The screen draws the triangles (`draw.triangle`: a long stroke passes the points that `trame:draw` takes in one fill);
   the flattening fills the polygon with the non-zero rule. The pen's look is the program's (`Options.pen`, a
   `tk_ink.Pen`); its width is the style's. cliche's pen was a polyline of constant width with an optional head: the
   head is left out, the Arrow tool draws an arrow (a freehand one too, below).
@@ -90,7 +90,7 @@ The widget has two more machines of its own:
 - **The curves are flattened finer than a box's corners.** `CURVE_FINE` (0.02 picture pixels) keeps the polyline
   within a third of a window pixel of the curve at the largest zoom: the screen and the file draw the same points, so
   the curve is not made again at each zoom. The pieces of each Bézier come from Wang's bound (no recursion).
-- **gt:marks has no file of its own.** The marks live in the model (its undo steps copy the shapes) and leave it
+- **trame:marks has no file of its own.** The marks live in the model (its undo steps copy the shapes) and leave it
   flattened in the picture. The new fields are copied, compared and freed with the shape (`shape_clone`,
   `shapes_equal`, `shape_free`): an undo step, a copy for the flattening and a duplicate keep them. A zero bend and
   no points is a straight arrow, as before.
@@ -142,14 +142,14 @@ cliche keeps its words, its window (the title bar, the palette, the sheet of key
 the picture: Copy, Save, Save as, Upload, Pin, Print, the workflow's Done, the files dropped, the history. These are
 the parts of a screenshot tool, not of an annotator.
 
-`gt:marks` does not have these parts of cliche's editor: speech balloons, step numbers, the smart eraser, the
+`trame:marks` does not have these parts of cliche's editor: speech balloons, step numbers, the smart eraser, the
 magnifier, the pictures pasted or inserted, the mouse pointer, the stickers, the shadows, the picture's own operations
 (turn, mirror, resize, margins, cut out a band), the auto crop and the pen's head. A program that needs one adds it to
-`gt:marks` first, with its figures and its tests; then cliche uses it there.
+`trame:marks` first, with its figures and its tests; then cliche uses it there.
 
 | cliche | The toolkit |
 |---|---|
-| `editor_model.odin` (`Edit_Model`, `edit_step`, the undo) | `gt:marks` (`Model`, `step`, `undo`, `redo`) |
+| `editor_model.odin` (`Edit_Model`, `edit_step`, the undo) | `trame:marks` (`Model`, `step`, `undo`, `redo`) |
 | `editor_model_test.odin` | `src/marks/marks_test.odin` (ported); cliche keeps the tests of what it adds |
 | `editor_export.odin` (the painting, the GPU export, the mosaics, the blurred copies) | `marks.figures`, `marks.flatten`, `marks.mosaic_make`, `marks.blur_make`; the screen's painting is the widget's |
 | `editor.odin` (the canvas, its input, the text field, the tool and property bars) | `ui.mark_editor` in cliche's window; cliche keeps its title bar, palette, menus and actions bar |
@@ -161,7 +161,7 @@ The steps:
    call `mark_editor_done` and remember which action asked; the result of `.Done` goes to that action.
 2. Its saved tool and styles (`edit_choices_*`) read and write `Mark_Editor.model.tool` and `.styles`.
 3. It deletes `editor_model.odin`, `editor_model_test.odin`, `editor_export.odin` and the canvas parts of
-   `editor.odin`. What it gives up (the list above) waits for `gt:marks` to have it.
+   `editor.odin`. What it gives up (the list above) waits for `trame:marks` to have it.
 
 ## Refused
 

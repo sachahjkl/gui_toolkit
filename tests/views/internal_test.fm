@@ -6,9 +6,9 @@
 // in front of each other by a press.
 
 #import "formula:testing"
-store :: #import "gt:store"
-#import "gt:testkit/session"
-#import "gt:ui"
+store :: #import "trame:store"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 fmt :: #import "formula:format"
 

@@ -39,7 +39,7 @@ views_register :: proc(vs: ^ui.Views) {
 	})
 }
 
-// The State building the debug window of `sf` now: in a view's own window (gt:host gives that window a surface of its
+// The State building the debug window of `sf` now: in a view's own window (trame:host gives that window a surface of its
 // own), its key acts on `sf`, the window it shows. A debug window of the debug window is nobody's wish, and the key
 // that opened it must close it from where the person is.
 @(private = "file")
@@ -194,11 +194,14 @@ view_panel :: proc(sf: ^Surface) {
 	if section("Frame") {
 		plot("frame ms", &sf.frame_ms)
 		watch("build", reflect.Any{data = &(s.build_index), id = typeid_of(u64)})
-		watch("boxes", ((proc(_v: int) -> reflect.Any { _p := memory.allocator_new(context.allocator, int); _p^ = _v; return reflect.Any{data = _p, id = typeid_of(int)} })(ui.boxes_built(s))))
+		boxes := ui.boxes_built(s)
+		watch("boxes", reflect.Any{data = &boxes, id = typeid_of(int)})
 	}
 	if section("Input") {
-		watch("focus", ((proc(_v: string) -> reflect.Any { _p := memory.allocator_new(context.allocator, string); _p^ = _v; return reflect.Any{data = _p, id = typeid_of(string)} })(fmt.printf_alloc(context.temp_allocator, "%x", fmt.value(u64(ui.focus_key_of(s)))))))
-		watch("hot", ((proc(_v: string) -> reflect.Any { _p := memory.allocator_new(context.allocator, string); _p^ = _v; return reflect.Any{data = _p, id = typeid_of(string)} })(fmt.printf_alloc(context.temp_allocator, "%x", fmt.value(u64(ui.hot_key_of(s)))))))
+		focus := fmt.printf_alloc(context.temp_allocator, "%x", fmt.value(u64(ui.focus_key_of(s))))
+		hot := fmt.printf_alloc(context.temp_allocator, "%x", fmt.value(u64(ui.hot_key_of(s))))
+		watch("focus", reflect.Any{data = &focus, id = typeid_of(string)})
+		watch("hot", reflect.Any{data = &hot, id = typeid_of(string)})
 	}
 }
 

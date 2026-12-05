@@ -1,8 +1,8 @@
 # Where a test crashed, on Linux
 
 Two CI runs stopped on an illegal instruction with nothing in the log but the test runner's own line: no address, no
-module, no thread. On Windows `gt:testkit/unwatched` catches the exception and names its module and offset. Linux
-had nothing. `gt:testkit/crashsite` gives the same fact there.
+module, no thread. On Windows `trame:testkit/unwatched` catches the exception and names its module and offset. Linux
+had nothing. `trame:testkit/crashsite` gives the same fact there.
 
 ## What Odin's runner does
 

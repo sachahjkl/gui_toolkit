@@ -73,9 +73,9 @@ What is read once a process is read before the first frame, and the frames read 
 dark (`platform.dark_mode_preferred`, read by `host_open`, then told by the portal), the person's folders
 (`platform.known_folder_path`: `$HOME` waits on nothing, `user-dirs.dirs` is read once).
 
-## gt:tasks: pools and jobs
+## trame:tasks: pools and jobs
 
-`import tasks "gt:tasks"`. A `tasks.Pool` is a few threads; `ui.chores()` is one. A program makes its own for work of its
+`import tasks "trame:tasks"`. A `tasks.Pool` is a few threads; `ui.chores()` is one. A program makes its own for work of its
 own order (a pool per connection; the pictures last asked for first).
 
 | Procedure | |

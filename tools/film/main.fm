@@ -1,4 +1,4 @@
-// film: the toolkit's films, each a tool of it shown in the showcase as a person uses it (gt:film,
+// film: the toolkit's films, each a tool of it shown in the showcase as a person uses it (trame:film,
 // src/md/features/film.md). `tk film` builds and runs it.
 //   film [name...] [-out:dir] [-list]       the films named (none: all) -> <dir>/<name>.mp4 (default build/films)
 #module film_tool
@@ -8,10 +8,10 @@ fmt :: #import "formula:format"
 #import "formula:strings"
 time :: #import "formula:temporal"
 #import "../../examples/showcase"
-#import "gt:film"
-host :: #import "gt:host"
-#import "gt:platform"
-#import "gt:render"
+#import "trame:film"
+host :: #import "trame:host"
+#import "trame:platform"
+#import "trame:render"
 #import "formula:collections"
 #import "formula:memory"
 
@@ -127,7 +127,7 @@ showcase_app :: proc(t: ^Take) -> film.App {
 
 // The title, `seconds` long, then the showcase fades in.
 open_with :: proc(t: ^Take, title, line: string, seconds: f64 = 2.6) {
-	card_show(t.card, "gui_toolkit", title, line)
+	card_show(t.card, "Trame", title, line)
 	film.switch_to(&t.rec, card_app(t.card))
 	film.hold(&t.rec, seconds)
 	film.switch_to(&t.rec, showcase_app(t))
@@ -137,7 +137,7 @@ open_with :: proc(t: ^Take, title, line: string, seconds: f64 = 2.6) {
 // The end card fades in over the last frame of the showcase.
 close_with :: proc(t: ^Take, seconds: f64 = 2.4) {
 	film.pointer_show(&t.rec, false)
-	card_show(t.card, "", "gui_toolkit", "gt.sacha.house")
+	card_show(t.card, "", "Trame", "trame.froment.software")
 	film.switch_to(&t.rec, card_app(t.card))
 	film.fade(&t.rec, 0.7)
 	film.hold(&t.rec, seconds)

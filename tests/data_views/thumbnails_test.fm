@@ -3,20 +3,20 @@
 // not asked again; over the count, the least used go, never one built now; a clear drops what was made and keeps the
 // asks out. The local work (file_thumbnail_make) reduces a real PNG without the system, turns a phone's photo as its EXIF
 // orientation says and draws an SVG.
-//   odin test tests/data_views -collection:gt=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
+//   odin test tests/data_views -collection:trame=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
 #module data_views_test
 
 fmt :: #import "formula:format"
 #import "formula:os"
 #import "formula:strings"
 #import "formula:testing"
-exif :: #import "gt:exif"
-image :: #import "gt:image"
-#import "gt:png"
-#import "gt:render"
-#import "gt:testkit"
-#import "gt:testkit/session"
-#import "gt:ui"
+exif :: #import "trame:exif"
+image :: #import "trame:image"
+#import "trame:png"
+#import "trame:render"
+#import "trame:testkit"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 
@@ -277,7 +277,7 @@ a_png_makes_its_thumbnail_without_the_system :: proc(t: ^testing.T) {
 	full, full_ok := ui.file_thumbnail_make(path, 256, system = false)
 	defer memory.allocator_free_slice(context.allocator, full.rgba)
 	testing.expect(t, full_ok && full.width == w && full.height == h && full.picture == {w, h}, "a small picture as it is")
-	// a file gt:image cannot read, the system not asked: none
+	// a file trame:image cannot read, the system not asked: none
 	text := fmt.printf_alloc(context.temp_allocator, "%s/notes.txt", fmt.value(dir))
 	testing.expect(t, os.write_entire_file(text, transmute([]u8)string("words")))
 	_, text_ok := ui.file_thumbnail_make(text, 64, system = false)

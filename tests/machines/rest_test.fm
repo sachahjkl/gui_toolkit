@@ -4,9 +4,9 @@
 // behind, where a find lights a match while the view glides, what a screen reader is told of what went, the title bar forgotten.
 
 #import "formula:testing"
-#import "gt:platform"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:platform"
+#import "trame:testkit/session"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file") WINDOW :: [2]int{600, 500}

@@ -5,9 +5,9 @@
 
 fmt :: #import "formula:format"
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 #import "formula:os"
 
 @(private = "file") VIEW_H :: 200

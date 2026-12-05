@@ -1,6 +1,6 @@
 # http: requests over HTTP and HTTPS, event streams, WebSockets
 
-`import http "gt:http"` (the package is named `tk_http`: a program may have an `http` package of its own). Requests over
+`import http "trame:http"` (the package is named `tk_http`: a program may have an `http` package of its own). Requests over
 HTTP or HTTPS with what the system has: WinHTTP on Windows (its proxy settings and certificates), libcurl on Linux, loaded at
 run time (`libcurl.so.4`: a program that never asks for a URL starts on a system without it). Every request blocks: call it
 on a thread of its own.
@@ -165,7 +165,7 @@ for {
 - Windows: WinHTTP's WebSocket. Linux: any libcurl (7.18.1 or later), with or without its own WebSocket API: curl makes
   the connection (TLS, a proxy as a tunnel), the package writes the upgrade and the frames.
 - Linux: a `ws://` socket to a loopback address written as such (`127.x.x.x`, `[::1]`) needs no libcurl: the package
-  makes the TCP connection itself (no TLS and no proxy apply there). `gt:cdp` connects there, so a program's tools drive
+  makes the TCP connection itself (no TLS and no proxy apply there). `trame:cdp` connects there, so a program's tools drive
   it in a shell without curl. `ws://localhost` is a name: libcurl looks it up.
 - A frame that breaks the protocol (masked by the server, an unknown opcode) ends the socket: `.Closed`.
 

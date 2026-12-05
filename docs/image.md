@@ -1,6 +1,6 @@
 # image: transformations of pictures
 
-`import image "gt:image"` (or the relative path of the submodule). Pure Odin, no platform code, no GPU, any target. The
+`import image "trame:image"` (or the relative path of the submodule). Pure Odin, no platform code, no GPU, any target. The
 same calls make the same bytes on every system.
 
 The package changes a picture on the CPU before a program saves or sends it: a screenshot cut, scaled, framed, put on a
@@ -193,7 +193,7 @@ Rules a caller can count on:
 | `jpeg_encode(img, quality = 90)` | a baseline JPEG, written here in Odin: the colours not subsampled (4:4:4), so a screenshot's text keeps its edges; alpha laid over white |
 | `webp_encode(img, quality = 85, lossless = false)` | a WebP file by libwebp; `lossless` keeps every pixel. nil in a program built without WebP |
 | `webp_decode(data) -> (img, ok)` | the picture of a WebP file (lossy or lossless, alpha kept) by libwebp, in the allocator; ok is false in a program built without WebP or when the bytes are not WebP |
-| `webp_available()` | whether the program has WebP: `IMAGE_WEBP`. With `-define:IMAGE_WEBP=true`, `gt:image` links the native library (`build/native/gt_native.lib`, `libgt_native.a` elsewhere) built with the part `webp` (`tk build_native -features:...,webp`): libwebp is inside the program on every system, no DLL beside it and no system libwebp. `toolbox.Feature.Webp` does both. A program with a Rust library of its own builds the crate `native/webp` into it and passes `-define:IMAGE_WEBP_NATIVE_LINK=false`: its `gt_webp_*` functions come from there, as with `FONT_NATIVE_LINK` and `MERMAID_NATIVE_LINK` |
+| `webp_available()` | whether the program has WebP: `IMAGE_WEBP`. With `-define:IMAGE_WEBP=true`, `trame:image` links the native library (`build/native/gt_native.lib`, `libgt_native.a` elsewhere) built with the part `webp` (`tk build_native -features:...,webp`): libwebp is inside the program on every system, no DLL beside it and no system libwebp. `toolbox.Feature.Webp` does both. A program with a Rust library of its own builds the crate `native/webp` into it and passes `-define:IMAGE_WEBP_NATIVE_LINK=false`: its `gt_webp_*` functions come from there, as with `FONT_NATIVE_LINK` and `MERMAID_NATIVE_LINK` |
 | `decode(data, allocator, options) -> (img, format, ok)` | the picture of a PNG, JPEG (baseline or progressive), WebP, BMP or GIF file, as RGBA8 in the allocator; a GIF's first frame; the format is read from the first bytes, not from a name. ok is false for another format, a damaged file, a picture past the options' limits, or a WebP in a program built without WebP |
 | `file_format(data)` | `Png`, `Jpeg`, `Webp`, `Bmp`, `Gif` or `Unknown`, from the signature alone (nothing decoded) |
 | `file_dimensions(data) -> (size, ok)` | the size the header says, as stored (before an orientation), nothing decoded: PNG's IHDR, a JPEG's frame header, WebP's VP8, VP8L or VP8X header, BMP's header, a GIF's canvas (its screen grown to its first frame: `gif.canvas_size`) |
@@ -201,8 +201,8 @@ Rules a caller can count on:
 | `decode_bytes(data, scale = 1, turned = false)` | the bytes a decode of that file holds at its peak, from its header (0: no header read): the RGBA, the decoder's own planes, a progressive JPEG's coefficients of the whole picture (2 bytes a sample, whatever the scale), the copies of a turn. What the gate admits and `max_bytes` bounds |
 | `jpeg_native_available()` | whether JPEG is decoded by the native library (`IMAGE_JPEG`) |
 
-A PNG is `gt:png`'s `png.encode`. `decode` reads a PNG with `png.decode`, a BMP with the Odin core's `core:image/bmp`
-(the same decoder as the clipboard's), a WebP with libwebp, a GIF with `gt:gif`'s `gif.decode` (pure Odin: its first
+A PNG is `trame:png`'s `png.encode`. `decode` reads a PNG with `png.decode`, a BMP with the Odin core's `core:image/bmp`
+(the same decoder as the clipboard's), a WebP with libwebp, a GIF with `trame:gif`'s `gif.decode` (pure Odin: its first
 frame on its logical screen, the rest transparent; [gif.md](gif.md) has every frame). A JPEG is the native library's
 (below) when the program has it, else the Odin core's `core:image/jpeg`. To show a picture smaller, `resize` it after
 (`.Bilinear` for a thumbnail).

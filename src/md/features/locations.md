@@ -1,6 +1,6 @@
 # Locations: places that are not plain paths
 
-`gt:location` turns what a person types or another program gives into a path the file system reads: a file's URI
+`trame:location` turns what a person types or another program gives into a path the file system reads: a file's URI
 (`file:///a%20b`), a share of the network (`smb://`, `sftp://`, `ftp://`, `dav://`, `davs://`, `nfs://`, `afp://`).
 classeur wrote it; the file picker needs it too, so it is the toolkit's. The file picker's path bar takes these URIs:
 `File_Source.resolve` makes one a path, and the computer's source (`local_files`) mounts the share on the way.

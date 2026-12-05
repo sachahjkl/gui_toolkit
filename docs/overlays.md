@@ -7,7 +7,7 @@ it. A screen recorder uses one to show the frame of the region it records and a 
 The input region sets which parts of the overlay take the pointer. Elsewhere, clicks and moves go to the windows below.
 
 ```odin
-// with gt:host: the first window of the program, or a later one
+// with trame:host: the first window of the program, or a later one
 o := host.Open_Options{title = "cliche", overlay = true, overlay_area = output.rect}   // output: a capture.Output
 host.host_open(&app.bar, &app.shared, o, build_bar, app)
 
@@ -15,7 +15,7 @@ host.host_open(&app.bar, &app.shared, o, build_bar, app)
 platform.set_input_region(app.bar.win, {{bar_x, bar_y, bar_width, bar_height}})
 ```
 
-Without gt:host:
+Without trame:host:
 
 ```odin
 w := platform.open_overlay("cliche", area)
@@ -36,7 +36,7 @@ render.init_window(&r, w, w.size, transparent = true)
 ## The output
 
 `area` is x, y, width and height of the output to cover, in the desktop's logical coordinates: the ones that
-`gt:capture` gives (`capture.Output.rect`). If all four are zero, the system chooses the output. The output is
+`trame:capture` gives (`capture.Output.rect`). If all four are zero, the system chooses the output. The output is
 chosen in this order:
 
 1. the output whose place is `area`;
@@ -65,7 +65,7 @@ Limits:
   can cover the overlay.
 - X11 has no logical pixels: `area` is in root pixels.
 
-## gt:host
+## trame:host
 
 `Open.overlay` opens the window with `open_overlay`, at `Open.overlay_area`. The window is shown at once. Its frames are
 cleared to transparent whatever `Host.background` says: only what the build draws shows. An overlay can be the program's
@@ -77,7 +77,7 @@ No window opens.
 ## Popups over native child views
 
 When a program embeds a native child window inside its layout (for example, a Windows WebView2 child HWND), call
-`ui.native_child(box)` each frame on the box that holds it. `gt:host` automatically places the main DirectComposition
+`ui.native_child(box)` each frame on the box that holds it. `trame:host` automatically places the main DirectComposition
 surface below child windows (`render.set_under_children`), draws any overlapping tooltips, menus, toasts, text-reveal
 bubbles, floating views, and dialogs on a second `topmost = TRUE` DirectComposition surface of the same window (with
 full premultiplied alpha and unclipped drop shadows), and routes pointer input over interactive intersections through an

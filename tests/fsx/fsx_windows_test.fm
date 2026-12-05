@@ -5,7 +5,7 @@ fmt :: #import "formula:format"
 #import "formula:os"
 win :: #import "formula:windows"
 #import "formula:testing"
-#import "gt:fsx"
+#import "trame:fsx"
 #import "formula:collections"
 #import "formula:memory"
 

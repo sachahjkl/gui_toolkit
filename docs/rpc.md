@@ -1,6 +1,6 @@
 # rpc: a JSON-RPC peer over a child's pipes
 
-`import rpc "gt:rpc"` (or the relative path of the submodule). The package is named `tk_rpc`. Linux and Windows; elsewhere
+`import rpc "trame:rpc"` (or the relative path of the submodule). The package is named `tk_rpc`. Linux and Windows; elsewhere
 a peer ends at once with `Not_Started`. The design is in [src/md/features/rpc.md](../src/md/features/rpc.md).
 
 A peer starts a child that speaks JSON-RPC 2.0 on its standard input and output (an ACP agent, a language server) and
@@ -126,7 +126,7 @@ send blocks.
 | `Message` | |
 |---|---|
 | `kind` | `Request`, `Notification`, `Reply`, `Bad`, `Ended` (the last) |
-| `method`, `params` | a request's or a notification's (`params` a `json.Value`, read with `gt:json`) |
+| `method`, `params` | a request's or a notification's (`params` a `json.Value`, read with `trame:json`) |
 | `id` | a request's id (`Id`: a number, a string of `ID_TEXT_MAX` bytes at most inline, or null): keep it as a value, answer with it |
 | `ok`, `result`, `error`, `local` | a `Reply`: `result` when `ok`; else the child's `error` (`code`, `message`, `data`), or `local` = `.Timed_Out` or `.Ended` |
 | `tag`, `user` | a `Reply`: what `call` was given |

@@ -1,12 +1,12 @@
 # Agent skills
 
-Asked by the user on 2026-11-18. One skill, `gui-toolkit`, in `skills/gui-toolkit/SKILL.md`, published by
+Asked by the user on 2026-11-18. One skill, `trame`, in `skills/trame/SKILL.md`, published by
 `tk skills` (`tools/tk/skills.fm`) as an HTTP catalog on the site and as `gt-skills.zip` in each release. How to
 install it: [docs/skills.md](../../../docs/skills.md).
 
 ## Purpose
 
-A skill gives a coding agent the method and the rules for building a program on `gui_toolkit` at the moment a task
+A skill gives a coding agent the method and the rules for building a program on Trame at the moment a task
 starts, and points it to the guides for each subject.
 
 ## Decisions
@@ -22,7 +22,7 @@ starts, and points it to the guides for each subject.
 - **An HTTP catalog with the toolkit's version.** opencode reads a catalog's `index.json` and keeps the files in a
   cache until a skill's `version` changes. The version is `ui.VERSION`, read from `src/ui/version.fm`: each release
   makes opencode download the skill again, with no number of its own to keep. The site is the catalog
-  (`https://gt.sacha.house/skills/`), written by `site_build`, so one line of `opencode.json` installs it.
+  (`https://trame.froment.software/skills/`), written by `site_build`, so one line of `opencode.json` installs it.
 - **The zip is made beside the demos** (`tk demos`, the Release workflow), from the release's tag. Its root holds the
   skill folders, so it unpacks as it is into `~/.config/opencode/skills` or `~/.claude/skills`. It has no `index.json`:
   a folder of skills has none.

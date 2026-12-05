@@ -2,7 +2,7 @@
 #module lifecycle_test
 
 win :: #import "formula:windows"
-#import "gt:platform"
+#import "trame:platform"
 
 // A window for the tests of a second window: a Win32 window that is never shown (Direct3D and Vulkan draw into it all the same).
 test_window :: proc(title: string) -> platform.Surface_Handles {

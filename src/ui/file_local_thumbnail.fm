@@ -1,6 +1,6 @@
 #module ui
 
-// The local source's thumbnails (src/md/features/thumbnails.md), on the chores: a picture gt:image reads is decoded,
+// The local source's thumbnails (src/md/features/thumbnails.md), on the chores: a picture trame:image reads is decoded,
 // turned as its EXIF orientation says and reduced (a JPEG decoded at 1/2, 1/4 or 1/8 when the native decoder is in; a
 // large one read from the system's cache first, and kept there once made); an SVG drawing is drawn at the side asked;
 // any other file, or a picture it fails to decode, gets the system's thumbnail (its cache, else its thumbnailer). file_thumbnail_make is that work,
@@ -42,7 +42,7 @@ local_thumbnail :: proc(src: ^File_Source, path: string, px: int, reply: File_Re
 	task(reply.state, local_thumb_work, local_thumb_done, j, local_thumb_lost)
 }
 
-// Whether file_thumbnail_make draws a file of this name itself (by its extension: gt:image's pictures, gt:svg's
+// Whether file_thumbnail_make draws a file of this name itself (by its extension: trame:image's pictures, trame:svg's
 // drawings): a program asks it before it reads a file it means to decode itself (classeur's inspector). (A WebP in a
 // program built without IMAGE_WEBP is listed too: its decode fails and the system is asked, as for a damaged file.)
 file_thumbnail_decodes :: proc(name: string) -> bool {
@@ -62,7 +62,7 @@ File_Thumbnail :: struct {
 
 // The thumbnail of the file at `path`, at most `side` pixels on its longer side, its ratio kept, in `allocator`.
 // `system` false: neither the system's cache nor its thumbnailer (a test, a program headless: the person's cache left
-// alone), so only what gt:image decodes. Disk work, and the thumbnailer may take seconds: never on the interface's
+// alone), so only what trame:image decodes. Disk work, and the thumbnailer may take seconds: never on the interface's
 // thread.
 file_thumbnail_make :: proc(path: string, side: int, system: bool, allocator: Allocator = context.allocator) -> (t: File_Thumbnail, ok: bool) {
 	px := max(side, 1)
@@ -92,7 +92,7 @@ file_thumbnail_make :: proc(path: string, side: int, system: bool, allocator: Al
 	// covers the side)
 	pic, _, decoded := img.decode(bytes, a, {orient = true, need_side = px})
 	if !decoded {
-		// (a WebP in a program built without its decoder, a picture gt:image cannot read: the system may)
+		// (a WebP in a program built without its decoder, a picture trame:image cannot read: the system may)
 		if system { return file_thumb_system(path, px, false, allocator) }
 		return
 	}

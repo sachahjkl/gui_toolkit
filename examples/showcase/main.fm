@@ -1,4 +1,4 @@
-// gui_toolkit example: the showcase. Each scene is composed to be looked at, and to be a screenshot: the intents and their
+// Trame example: the showcase. Each scene is composed to be looked at, and to be a screenshot: the intents and their
 // hues, the numbers and ranges, the command palette, a menu that searches, the dialogs, the settings page, a node graph
 // with its inspector, the toasts, the steppers, every theme, the values and the controls they get. Its data is fixed: no clock, no chance, the same picture each run.
 //   odin run tools/tk -- build showcase
@@ -22,15 +22,18 @@ fmt :: #import "formula:format"
 #import "formula:os"
 #import "formula:strconv"
 #import "formula:strings"
-config :: #import "gt:config"
-#import "gt:devtools"
-flowgraph :: #import "gt:flowgraph"
-host :: #import "gt:host"
-#import "gt:platform"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:render"
-#import "gt:ui"
-#import "gt:ascii"
+config :: #import "trame:config"
+#import "trame:devtools"
+#import "trame:draw"
+flowgraph :: #import "trame:flowgraph"
+host :: #import "trame:host"
+paint :: #import "trame:paint"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:render"
+svg :: #import "trame:svg"
+#import "trame:ui"
+#import "trame:ascii"
 #import "formula:collections"
 #import "formula:memory"
 
@@ -45,6 +48,8 @@ SCENE_NAMES := [Scene]string{
 }
 
 WINDOW_SIZE :: [2]int{1280, 800}
+
+TRAME_LOGO_SVG :: #load("../../brand/logo/trame.svg", string)
 
 App :: struct {
 	shared:   host.Shared,
@@ -136,6 +141,9 @@ App :: struct {
 	graph_view: ui.Graph_View,
 	selected:  collections.Array(u64),
 	inspector: ui.Node_Inspector,
+
+	// rasterized transparent Trame logo PNGs kept alive for ui.set_logo chores
+	logo_pngs: [3][]u8,
 }
 
 // What `open` starts from.
@@ -184,12 +192,13 @@ open :: proc(o: Open_Options) -> ^App {
 			}
 		}
 	}
-	if !host.host_open(&app.main, &app.shared, {title = "gui_toolkit showcase", size = size, headless = headless, headless_gpu = o.gpu}, build, app) {
+	if !host.host_open(&app.main, &app.shared, {title = "Trame showcase", size = size, headless = headless, headless_gpu = o.gpu}, build, app) {
 		memory.allocator_free_ptr(context.allocator, app)
 		return nil
 	}
 	h := &app.main
 	h.state.icon_font = ui.lucide_icons()   // (the palette's, the menus' and the buttons' glyphs are Lucide's)
+	logo_init(&app.logo_pngs, &h.state)
 	ui.set_animations(&h.state, .On)          // (a dialog fades in, a toast glides: the same on every system)
 	ui.set_toast_position(&h.state, .Bottom_Right)
 	h.after_input = 4
@@ -210,8 +219,24 @@ open :: proc(o: Open_Options) -> ^App {
 	if rounding >= 0 { _ = config.set_float(&app.prefs, "appearance.rounding", rounding) }
 	graph_make(app)
 	app.announcer = {mode = .Window, window = h.win}
-	app.devtools = devtools.start_from_env(h.win, "gui_toolkit showcase")
+	app.devtools = devtools.start_from_env(h.win, "Trame showcase")
 	return app
+}
+
+@(private = "file")
+logo_init :: proc(logo_pngs: ^[3][]u8, st: ^ui.State) {
+	doc, ok := svg.parse(TRAME_LOGO_SVG)
+	if !ok { return }
+	defer svg.destroy(&doc)
+	sizes := [3]int{32, 64, 128}
+	bg := draw.Color{0, 0, 0, 0}
+	for sz, i in sizes {
+		scale := f32(sz) / max(doc.view[2], f32(1))
+		canvas := svg.raster(&doc, scale, nil, {}, bg)
+		logo_pngs[i] = paint.png_encode(canvas)
+		paint.canvas_destroy(&canvas)
+	}
+	ui.set_logo(st, logo_pngs[:])
 }
 
 // The end of what `open` made.
@@ -228,6 +253,7 @@ close :: proc(app: ^App) {
 	ui.line_edit_wipe(&app.pin)
 	ui.line_edit_destroy(&app.pin)
 	host.host_close(&app.main)
+	for p in app.logo_pngs { memory.allocator_free_slice(context.allocator, p) }
 	collections.array_alloc_destroy(&app.themes)
 	ui.themes_destroy(&app.users)
 	memory.allocator_free_ptr(context.allocator, app)
@@ -292,9 +318,19 @@ values_reset :: proc(app: ^App) {
 }
 
 main :: proc() {
+	frames := -1
+	for a in os.args[1:] {
+		if strings.has_prefix(a, "--frames=") {
+			if n, ok := strconv.parse_int(a[len("--frames="):]); ok { frames = n }
+		}
+	}
 	app := open({args = os.args[1:]})
 	if app == nil { _ = os.write_standard_error("showcase: it cannot start\n"); os.exit_process(1) }
 	defer close(app)
+	if frames >= 0 {
+		for _ in 0 ..< frames { frame(app) }
+		return
+	}
 	if !platform.is_offscreen(app.main.win) { platform.show_window(app.main.win) }
 	for !platform.is_closed(app.main.win) {
 		host.hosts_wait({&app.main})

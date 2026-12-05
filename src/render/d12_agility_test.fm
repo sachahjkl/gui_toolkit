@@ -34,7 +34,7 @@ the_device_comes_from_the_embedded_runtime :: proc(t: ^testing.T) {
 	}
 }
 
-// Compressing and decompressing the Agility payload with gt:flate roundtrips identically, rejects corrupt bytes, and shrinks
+// Compressing and decompressing the Agility payload with trame:flate roundtrips identically, rejects corrupt bytes, and shrinks
 // the embedded D3D12Core.dll when present in the build.
 @(test)
 agility_zlib_roundtrip_and_rejection :: proc(t: ^testing.T) {
@@ -57,8 +57,7 @@ agility_zlib_roundtrip_and_rejection :: proc(t: ^testing.T) {
 			dll, dll_ok := d12_agility_decompress(D12_AGILITY_ZLIB, os.heap_allocator())
 			defer memory.allocator_free_slice(os.heap_allocator(), dll)
 			testing.expect(t, dll_ok && len(dll) > len(D12_AGILITY_ZLIB), "embedded D3D12Core.dll.zlib inflates larger than compressed")
-			digest := (proc(_alloc: Allocator, _in: []u8) -> []u8 { _d := hash.sha256_hash_bytes(_in); _out := memory.allocator_make_slice(_alloc, u8, hash.SHA256_DIGEST_SIZE); _ = memory.bytes_copy(_out, _d[:]); return _out })(context.temp_allocator, dll)
-			testing.expect_value(t, string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(digest, context.temp_allocator)), D12_AGILITY_SHA256)
+			testing.expect_value(t, render_sha256_hex_bytes(dll), D12_AGILITY_SHA256)
 		}
 	}
 }

@@ -1,6 +1,6 @@
 # A body the runner does not watch, and how it ends
 
-`gt:testkit/unwatched` runs a test's body on a thread of its own on Windows (the package comment says why). This file
+`trame:testkit/unwatched` runs a test's body on a thread of its own on Windows (the package comment says why). This file
 records how that body ends when the test fails in it.
 
 ## The fault

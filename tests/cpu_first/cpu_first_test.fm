@@ -12,9 +12,9 @@ filepath :: #import "formula:path"
 #import "formula:strings"
 #import "formula:testing"
 #import "../../examples/fidget"
-png :: #import "gt:png"
-#import "gt:render"
-#import "gt:testkit"
+png :: #import "trame:png"
+#import "trame:render"
+#import "trame:testkit"
 #import "formula:memory"
 
 // A pixel differs when a channel differs by more than this (8 bits): the GPU encodes to sRGB after each blend, the CPU

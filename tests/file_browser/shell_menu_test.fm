@@ -2,9 +2,9 @@
 
 #import "base:runtime"
 #import "formula:testing"
-desktop :: #import "gt:desktop"
-#import "gt:testkit/session"
-#import "gt:ui"
+desktop :: #import "trame:desktop"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:os"
 
 // ui.Shell_Menu: fresh serial applies and renders items, submenus, and bitmap icons; stale serial is dropped; click

@@ -124,7 +124,7 @@ an_odin_command_of_the_project :: proc(t: ^testing.T) {
 	p := Project{toolkit = "gt", collections = {{"x", "ext/x"}}, linux_defines = {"-define:FONT_BACKEND=native"}}
 	check := odin_command(p, "check")
 	build := odin_command(p, "build", "src/fs", {"-o:speed"})
-	testing.expect(t, slice.equal(check[:5], []string{"odin", "check", "src", "-collection:gt=gt/src", "-collection:x=ext/x"}), fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(fmt.printf_alloc(context.allocator, "[len=%d]", fmt.value(len(check))))))
+	testing.expect(t, slice.equal(check[:5], []string{"odin", "check", "src", "-collection:trame=gt/src", "-collection:x=ext/x"}), fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(fmt.printf_alloc(context.allocator, "[len=%d]", fmt.value(len(check))))))
 	testing.expect(t, slice.contains(check, "-vet") && !slice.contains(check, LINUX_LINK_FLAG))
 	testing.expect_value(t, build[2], "src/fs")
 	testing.expect_value(t, build[len(build) - 1], "-o:speed")
@@ -340,7 +340,7 @@ the_notices_of_a_programs_crates_and_works :: proc(t: ^testing.T) {
 	p.features = {.Vt}
 	testing.expect_value(t, third_party_notices(p, out), "")
 	data, _ = (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, out)
-	testing.expect(t, strings.contains(string(data), "- libghostty-vt (Ghostty's terminal emulation, gt:vt): MIT\n"), "the feature's work in the list")
+	testing.expect(t, strings.contains(string(data), "- libghostty-vt (Ghostty's terminal emulation, trame:vt): MIT\n"), "the feature's work in the list")
 	testing.expect(t, strings.contains(string(data), "Mitchell Hashimoto, Ghostty contributors"), "Ghostty's licence")
 	p.features = {}
 

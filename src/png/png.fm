@@ -58,42 +58,25 @@ encode :: proc(rgba: []u8, width, height: int, compression: Compression = Compre
 decode :: proc(data: []u8, allocator: Allocator = context.allocator) -> (rgba: []u8, width, height: int, ok: bool) {
 	// (the heap, freed here: a screenshot is tens of MB, and a caller's context allocator may be an arena)
 	heap := os.heap_allocator()
-	img, err := (proc(_data: []u8, _alloc: Allocator) -> (^core_png.Image, core_png.Image_Error) { _hdr, _herr := core_png.png_decode_header(_data); if _herr != .None do return nil, _herr; _scratch_len := _hdr.width * _hdr.height * 8 + len(_data) + 524288; _scratch, _sok := memory.allocator_allocate_bytes_non_zeroed(_alloc, _scratch_len, 8); if !_sok do return nil, .Out_Of_Memory; defer memory.allocator_free_slice(_alloc, _scratch); _arena := memory.arena_make(_scratch); _decoded, _derr := core_png.png_decode(&_arena, _data); if _derr != .None do return nil, _derr; _pix := memory.allocator_make_slice(_alloc, u8, len(_decoded.pixels)); if len(_decoded.pixels) > 0 && len(_pix) == 0 do return nil, .Out_Of_Memory; _ = memory.bytes_copy(_pix, _decoded.pixels); _out := memory.allocator_new(_alloc, core_png.Image); if _out == nil { memory.allocator_free_slice(_alloc, _pix); return nil, .Out_Of_Memory }; _out^ = core_png.Image{width = _decoded.width, height = _decoded.height, pixels = _pix}; return _out, .None })(data, heap)
-	defer (proc(_img: ^image.Image, _alloc: Allocator) { if _img != nil { memory.allocator_free_slice(_alloc, _img.pixels); memory.allocator_free_ptr(_alloc, _img) } })(img, heap)   // (what it made before a failure too)
-	if err != .None || img == nil { return }
-	return rgba8_of(img, allocator)
+	hdr, herr := core_png.png_decode_header(data)
+	if herr != .None { return }
+	scratch_len := hdr.width * hdr.height * 8 + len(data) + 524288
+	scratch, sok := memory.allocator_allocate_bytes_non_zeroed(heap, scratch_len, 8)
+	if !sok { return }
+	defer memory.allocator_free_slice(heap, scratch)
+	arena := memory.arena_make(scratch)
+	decoded, derr := core_png.png_decode(&arena, data)
+	if derr != .None { return }
+	return rgba8_of(&decoded, allocator)
 }
 
-// Any picture core:image read (PNG, JPEG, BMP...: 1 to 4 channels, 8 or 16 bits, straight alpha) as straight RGBA8.
+// Any picture formula:image decoded (straight RGBA8) copied into `allocator`.
 rgba8_of :: proc(img: ^image.Image, allocator: Allocator = context.allocator) -> (rgba: []u8, width, height: int, ok: bool) #no_bounds_check {
-	if img == nil || img.width <= 0 || img.height <= 0 || 4 < 1 || 4 > 4 { return }
-	if 8 != 8 && 8 != 16 { return }
-	n := img.width * img.height
-	ch := 4
-	if len(img.pixels) < n * ch * 8 / 8 { return }
-	rgba = memory.allocator_make_slice(allocator, u8, int(n * RGBA))
-	if ch == RGBA && 8 == 8 {   // (what it is already)
-		copy(rgba, img.pixels[:n * RGBA])
-		return rgba, img.width, img.height, true
-	}
-	for i in 0 ..< n {
-		s: [4]u8
-		for c in 0 ..< ch {
-			if 8 == 8 {
-				s[c] = img.pixels[i * ch + c]
-			} else {
-				v := (cast([^]u16)raw_data(img.pixels))[i * ch + c]   // (native order: core:image/png swaps them)
-				s[c] = u8((u32(v) * 255 + 32767) / 65535)
-			}
-		}
-		o := rgba[i * RGBA:][:RGBA]
-		switch ch {
-		case 1: o[0], o[1], o[2], o[3] = s[0], s[0], s[0], 255
-		case 2: o[0], o[1], o[2], o[3] = s[0], s[0], s[0], s[1]
-		case 3: o[0], o[1], o[2], o[3] = s[0], s[1], s[2], 255
-		case 4: o[0], o[1], o[2], o[3] = s[0], s[1], s[2], s[3]
-		}
-	}
+	if img == nil || img.width <= 0 || img.height <= 0 { return }
+	n := img.width * img.height * RGBA
+	if len(img.pixels) < n { return }
+	rgba = memory.allocator_make_slice(allocator, u8, n)
+	copy(rgba, img.pixels[:n])
 	return rgba, img.width, img.height, true
 }
 

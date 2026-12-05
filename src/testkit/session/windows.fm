@@ -9,7 +9,7 @@
 //   ui.views_set_windows(&app.views, session.view_windows(s))
 //   w := session.view_window(s, &app.views, "props")   // the window "props" is in (nil: none)
 //
-// An attached application on gt:host keeps its own backend (host.view_windows: offscreen windows with an offscreen
+// An attached application on trame:host keeps its own backend (host.view_windows: offscreen windows with an offscreen
 // owner, framed by its frames); view_window gives each of them as a session too.
 
 #import "formula:strings"

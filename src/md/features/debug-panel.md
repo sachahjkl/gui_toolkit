@@ -1,6 +1,6 @@
 # The debug panel
 
-`gt:debug` lets a program share its own state and its own acts with a debug surface: its values shown and edited
+`trame:debug` lets a program share its own state and its own acts with a debug surface: its values shown and edited
 live, its acts pressed, in a dense window beside the page. The same panels reach the tools: the devtools' `Toolkit`
 domain lists their values, sets one and presses an act by the same names. The view's tools (the wireframe, the
 exploded view, the box tree) show the page; this shows the program.
@@ -87,10 +87,10 @@ right. The views float it, dock it, send it to a window of its own, resize it an
 
 ### Every window has it
 
-Every window that `gt:host` opens has the surface from its open, in a build with the debug window: `host_open` (a
+Every window that `trame:host` opens has the surface from its open, in a build with the debug window: `host_open` (a
 program's windows, its dialogs that are windows, a view's own window) and `host_adopt` attach it. The key works in
 every program, with the View tab; each panel the program registers adds a tab. Each window has its own surface, its
-own window and its own key. A window opened without `gt:host` gets the surface when a panel is registered on its
+own window and its own key. A window opened without `trame:host` gets the surface when a panel is registered on its
 State (`debug.panel`), or by `debug.attach`; a window that `devtools.service` serves gets it too.
 
 The debug window sent to a window of its own is in a view's window, which has its own surface too. There the key acts
@@ -100,11 +100,11 @@ owner's window. Before, it opened a debug window of the debug window, and the on
 
 Why: the surface came with the first panel, and most programs never registered one. The key did nothing there, and
 the View tab (the wireframe, the exploded view, the frame times) was missing where it was wanted (Tower). The window
-is `gt:host`'s: it opens every window, so the attach is in one place and no program has to remember it.
+is `trame:host`'s: it opens every window, so the attach is in one place and no program has to remember it.
 
 Refused:
 
-- **An attach at the first key press** (`ui` would make the surface when the key comes): `ui` cannot import `gt:debug`,
+- **An attach at the first key press** (`ui` would make the surface when the key comes): `ui` cannot import `trame:debug`,
   and the hook is the only link (see below).
 - **An attach in each program's start**: one place to forget per program, and a dialog's window is missed.
 
@@ -113,7 +113,7 @@ State. Nothing per frame while the window is closed (`tests/debug`). A build wit
 the attach to nothing (`tests/lean_build`, step `lean_build_bare`).
 
 The surface is the debug package's, kept in the State's `debug_hook` (`ui.Debug_Hook`): `ui` reads the key, calls the hook, and
-destroys the surface with the State. `ui` cannot import `gt:debug` (that imports `ui`): the hook is the one link. The
+destroys the surface with the State. `ui` cannot import `trame:debug` (that imports `ui`): the hook is the one link. The
 surface allocates with the allocator of the code that made it: a program's tracking allocator sees it.
 
 A panel's procedure that calls `debug.panel` or `debug.panel_remove` changes nothing: every pass walks the list of
@@ -257,14 +257,14 @@ Two defines:
 
 - `TOOLKIT_DEBUG_WINDOW` (`ui.DEBUG_WINDOW`, default true in every build): the window, its key, the View tab (the
   wireframe, the exploded view, the frame times, and their keys W and E), the curve editor, the program's panels, and
-  `gt:host`'s attach. A program that does not want them builds with `-define:TOOLKIT_DEBUG_WINDOW=false`.
+  `trame:host`'s attach. A program that does not want them builds with `-define:TOOLKIT_DEBUG_WINDOW=false`.
 - `TOOLKIT_DEVTOOLS` (default as before: a `-debug` build and a test, or a program's opt-in): the CDP endpoint and its
   tools' commands. A release does not answer a variable of the person's environment.
 
 The cost, measured on `examples/hello` (Linux, `-o:speed`, stripped; hello does not import the devtools, so the
 difference is the debug window, its View tab, the curve editor and the wireframe's and exploded view's keys):
 34,492,224 bytes without, 36,121,224 with: +1,629,000 bytes (+4.7 %), in every program. A program that imports
-`gt:devtools` and opts in adds the server too (about 350 KB, `src/devtools/devtools.odin`). At run time, closed, it
+`trame:devtools` and opts in adds the server too (about 350 KB, `src/devtools/devtools.odin`). At run time, closed, it
 costs a surface per window and one key read per build.
 
 A person who presses the key by chance sees the window open, floating, with the focus in it: the key or Escape closes

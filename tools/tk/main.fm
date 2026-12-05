@@ -27,7 +27,7 @@
 //   make_logo [-out:file]                     draws the logo, 512 px (default .project/image.png)
 //   ppm_diff a.ppm b.ppm [-tolerance:2]       two P6 PPM files (tools/render_probe): the largest and mean difference of a channel, and
 //                                             how many pixels differ by more than the tolerance
-//   crash_symbolize <report> <symbols>        a crash report (gt:crash) with the program's frames named: <symbols> is the build's
+//   crash_symbolize <report> <symbols>        a crash report (trame:crash) with the program's frames named: <symbols> is the build's
 //                                             map (Windows, <exe stem>-<build>.map), a folder of maps, or the executable that
 //                                             crashed (Linux, through addr2line); the report's text again, on standard output
 //   emoji_board [-size:32] [-scale:1] [-step:37] [-font:ttf] [-out-dir:dir]

@@ -4,7 +4,7 @@
 #import "formula:testing"
 thread :: #import "formula:threads"
 win :: #import "formula:windows"
-#import "gt:platform"
+#import "trame:platform"
 
 // What a thread answered: dragdrop_thread_init, twice.
 @(private = "file")

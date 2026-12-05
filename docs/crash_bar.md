@@ -1,7 +1,7 @@
 # crash_bar: the last run's crash, said at the start
 
-`import crash_bar "gt:crash_bar"` (the package is `tk_crash_bar`). When the last run of a program ended abnormally,
-[gt:crash](crash.md) left a report; the next start shows this bar across the window, under its title bar or toolbar, the
+`import crash_bar "trame:crash_bar"` (the package is `tk_crash_bar`). When the last run of a program ended abnormally,
+[trame:crash](crash.md) left a report; the next start shows this bar across the window, under its title bar or toolbar, the
 same in every program:
 
 - what happened, from the report's name and its `reason:` line: "Last time, Papier stopped unexpectedly (segmentation

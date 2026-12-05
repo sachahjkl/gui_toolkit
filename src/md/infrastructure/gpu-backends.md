@@ -284,7 +284,7 @@ differs:
   unordered access, read in `UNORDERED_ACCESS` (the instance heap as a vertex buffer). A buffer decays to `COMMON`
   after `ExecuteCommandLists`: each submit forgets the tracked state of every heap and ring.
 - **The Agility SDK, compressed inside the program**: no DLL stands beside a released program. `tk fetch_d3d12` compresses
-  `D3D12Core.dll` with `gt:flate` (zlib) into `build/D3D12/D3D12Core.dll.zlib`, and `d12_agility.odin` embeds that compressed
+  `D3D12Core.dll` with `trame:flate` (zlib) into `build/D3D12/D3D12Core.dll.zlib`, and `d12_agility.odin` embeds that compressed
   blob (`#load`, pinned by the raw DLL's SHA-256). On the first device of a process, on the device's thread, it checks an
   existing `%LOCALAPPDATA%\gui_toolkit\d3d12\<sha256>\D3D12Core.dll` by SHA-256 directly (zero decompression on warm starts,
   freeing the read buffer immediately from the heap). On a cold start or mismatch, it decompresses the embedded blob, verifies

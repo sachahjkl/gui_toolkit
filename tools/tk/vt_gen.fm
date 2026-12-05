@@ -1,7 +1,7 @@
 // tk gen_vt: src/vt/vt_gen.odin, from the headers of the libghostty-vt that is built (build/vt/ghostty, tk build_native
 // -features:vt): its numbers and its calls, as they are at GHOSTTY_COMMIT. A number copied by hand still links when it
 // moves, and then sets another option; here a name that went stops the tool, and a type it does not know too. What is used
-// is listed below: the headers hold a thousand names, gt:vt forty calls.
+// is listed below: the headers hold a thousand names, trame:vt forty calls.
 //   tk gen_vt [-check] [-headers:folder]
 #module tk
 

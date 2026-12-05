@@ -32,10 +32,10 @@ formula_target :: proc(target: string) -> string {
 	return target
 }
 
-// The standard collections of a gui_toolkit checkout: gt=<root>/src and vendor=<root>/vendor.
+// The standard collections of a Trame checkout: trame=<root>/src and vendor=<root>/vendor.
 toolkit_collections :: proc(root: string, allocator: Allocator = context.temp_allocator) -> [][2]string {
 	out := collections.array_alloc_make(allocator, [2]string, 2)
-	collections.array_alloc_append(&out, [2]string{"gt", fmt.printf_alloc(allocator, "%s/src", fmt.value(root))})
+	collections.array_alloc_append(&out, [2]string{"trame", fmt.printf_alloc(allocator, "%s/src", fmt.value(root))})
 	collections.array_alloc_append(&out, [2]string{"vendor", fmt.printf_alloc(allocator, "%s/vendor", fmt.value(root))})
 	return collections.array_alloc_slice(&out)
 }

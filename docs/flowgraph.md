@@ -1,9 +1,9 @@
 # flowgraph: graphs a person edits and runs
 
-`gt:flowgraph` (package `tk_flowgraph`, `import flowgraph "gt:flowgraph"`) holds a graph of nodes linked port to port
+`trame:flowgraph` (package `tk_flowgraph`, `import flowgraph "trame:flowgraph"`) holds a graph of nodes linked port to port
 (a workflow, a pipeline), the catalog of its node kinds, its JSON text, and a run of it. It has no window and no
 thread: `ui.node_graph` draws a graph ([node_graph.md](node_graph.md)), `ui.node_inspector` edits a node's parameters,
-and the program does each node's work. Its undo is `gt:undo` ([undo.md](undo.md)).
+and the program does each node's work. Its undo is `trame:undo` ([undo.md](undo.md)).
 
 ## The catalog
 

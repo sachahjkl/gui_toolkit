@@ -3,7 +3,7 @@
 
 win :: #import "formula:windows"
 #import "formula:testing"
-#import "gt:platform"
+#import "trame:platform"
 
 // A combination no program of a runner holds: registered, its message is a Hotkey event with its id; unregistered, it
 // can be registered again.

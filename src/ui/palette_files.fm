@@ -1,6 +1,6 @@
 #module ui
 
-// Palette source backed by gt:filesearch (src/md/features/file-search.md): plugs a fast typo-tolerant file and folder
+// Palette source backed by trame:filesearch (src/md/features/file-search.md): plugs a fast typo-tolerant file and folder
 // index into ui.Command_Palette under the Paths ('/') prefix (and optionally plain search) without ever touching disk,
 // search, or LMDB on the interface thread.
 //

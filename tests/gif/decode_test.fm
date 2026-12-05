@@ -8,7 +8,7 @@
 // no colour table, bad code sizes, a screen past MAX_DECODE_PIXELS.
 
 #import "formula:testing"
-#import "gt:gif"
+#import "trame:gif"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

@@ -1,11 +1,11 @@
-# Pen strokes turned into ink (`gt:ink`, package `tk_ink`)
+# Pen strokes turned into ink (`trame:ink`, package `tk_ink`)
 
 ## Purpose
 
 A signature drawn with a mouse or a stylus is a list of pointer samples. Stroked as a polyline of constant width it
 looks like a plotter's line: no thick and thin, no pointed ends, the pointer's steps visible on every curve. A
 signature written with a pen thins where the hand goes fast and thickens where it slows (the corners, the starts), and
-a fountain pen's broad nib is thin along its edge and full across it. `gt:ink` turns the samples into that ink, as
+a fountain pen's broad nib is thin along its edge and full across it. `trame:ink` turns the samples into that ink, as
 geometry: two edges, a polygon or triangles, and the pen's ink as pieces of varying density (below). Drawing it is the
 program's (feuille's signature pad first; any program with freehand marks next).
 
@@ -207,10 +207,10 @@ a slow hand leaves more ink than a fast one. The person who signs wants their pe
   polygon there has a small loop. Opaque ink hides both; a translucent ink must be drawn into a layer (or as the
   polygon with the non-zero rule) so it is not laid twice.
 - `levels` grows each contour by `LEVEL_OVERLAP` about its centre, so two neighbouring pieces of a level overlap
-  instead of sharing an edge. A renderer that smooths each edge near a pixel (gt:draw's polygon fill) sees two
+  instead of sharing an edge. A renderer that smooths each edge near a pixel (trame:draw's polygon fill) sees two
   opposite edges on one line as two boundaries, and the stroke showed a hatching. The union grows by a few per cent of
   a piece: nothing seen. The levels of a grained or skipping ink hold hundreds of contours: draw them with a renderer
-  made for many shapes (a PDF's, a canvas), not gt:draw's polygon fill, which keeps 4096 points a fill.
+  made for many shapes (a PDF's, a canvas), not trame:draw's polygon fill, which keeps 4096 points a fill.
 - The presets' lengths suit a width of a few pixels at 1:1. `scaled` multiplies the width and the tapers together;
   scaling only the width changes the look of the tapers.
 

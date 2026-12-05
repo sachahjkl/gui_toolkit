@@ -1,6 +1,6 @@
 # cli: the command line
 
-`import cli "gt:cli"` (the package is named `tk_cli`). A program's options in one table: `cli.check` answers `--help`
+`import cli "trame:cli"` (the package is named `tk_cli`). A program's options in one table: `cli.check` answers `--help`
 (also `-h`) with the help made from the table, `--version` with the version, and refuses an option the table does not
 have, a switch given a value or an option without the value it needs: it prints why, then the help, and the program ends
 with code 2. A typo or a guess no longer starts the program as if nothing was said.

@@ -31,7 +31,7 @@ connection (`cdp.connect_wait`) and the waits that let a tool drop its sleeps.
 - **The quit is the program's own.** `quit` is a command run in the session (papier: `papier quit`); none closes the
   window over the protocol (`Browser.close`). A program that does not end within its bound is stopped with the desktop,
   and its exit code is -1.
-- **`connect_wait` belongs to `gt:cdp`, the session to `gt:toolbox`.** opencode native starts its program without a
+- **`connect_wait` belongs to `trame:cdp`, the session to `trame:toolbox`.** opencode native starts its program without a
   desktop (Windows too): it needs the free port and the bounded connection, not sway. `connect_wait` takes the program's
   process, optional, so a program that ended at its start fails the wait at once and not at its bound.
 - **The program draws on lavapipe unless the tool asks for the GPU** (`Program_Options.gpu`, `software_vulkan.odin`).

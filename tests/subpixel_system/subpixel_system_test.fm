@@ -7,7 +7,7 @@
 #import "formula:os"
 filepath :: #import "formula:path"
 #import "formula:testing"
-#import "gt:font"
+#import "trame:font"
 #import "formula:strings"
 
 @(test)

@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>gui_toolkit</title>
-<meta name="description" content="A fast, native, immediate-mode GUI toolkit in Odin.">
+<title>Trame</title>
+<meta name="description" content="A fast, native, immediate-mode GUI toolkit in Formula.">
 <link rel="icon" href="img/logo.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="bar">
-  <a class="brand" href="#"><img src="img/logo.png" alt="" width="28" height="28">gui_toolkit</a>
+  <a class="brand" href="#"><img src="img/logo.png" alt="" width="28" height="28">Trame</a>
   <button class="burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><span></span></button>
   <nav id="nav">
     <a href="#features">Features</a>
@@ -24,9 +24,9 @@
 
 <main>
   <section class="hero">
-    <img class="mark" src="img/logo.png" alt="gui_toolkit logo" width="112" height="112">
-    <h1>gui_toolkit</h1>
-    <p class="lead">A fast, native, immediate-mode GUI toolkit in <a href="https://odin-lang.org">Odin</a>.</p>
+    <img class="mark" src="img/logo.png" alt="Trame logo" width="112" height="112">
+    <h1>Trame</h1>
+    <p class="lead">A fast, native, immediate-mode GUI toolkit in <a href="https://formula.modus.systems/">Formula</a>.</p>
     <div class="actions">
       <a class="btn accent" href="https://github.com/sachahjkl/gui_toolkit/blob/master/docs/getting-started.md">Get started</a>
       <a class="btn" href="https://github.com/sachahjkl/gui_toolkit">Source on GitHub</a>
@@ -125,7 +125,7 @@
       <div class="well">
         <h3>As a submodule</h3>
         <p>Add it as a submodule; <code>examples/hello</code> is a window in a few lines.</p>
-        <code>odin build src -collection:gt=ext/gui_toolkit</code>
+        <code>formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor src -o build/app.o</code>
       </div>
       <div class="well">
         <h3>Built with it</h3>
@@ -137,7 +137,7 @@
 </main>
 
 <footer>
-  <p>gui_toolkit, MIT licence. The design of its UI layers follows the <a href="https://github.com/EpicGamesExt/raddebugger">RAD Debugger</a>'s;
+  <p>Trame, MIT licence. The design of its UI layers follows the <a href="https://github.com/EpicGamesExt/raddebugger">RAD Debugger</a>'s;
     this project is the toolkit and the apps built on it, not a port of the debugger.<br><a href="classic/">Classic version</a></p>
 </footer>
 <script>

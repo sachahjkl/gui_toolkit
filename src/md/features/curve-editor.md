@@ -29,12 +29,12 @@ debug.easing("land", &d.land)
 
 `debug.Curve` is plain data the program owns: up to `CURVE_KEYS_MAX` (32) keys sorted by time, each a time, a value, an
 in and an out handle, and the interpolation of the segment that leaves it. `curve_eval`, `curves_eval`, `curve_span`,
-`playback_step` and the key operations (`curve_insert`, `curve_remove`, `curve_smooth`) are in `gt:debug` and compiled in
+`playback_step` and the key operations (`curve_insert`, `curve_remove`, `curve_smooth`) are in `trame:debug` and compiled in
 every build: a release animates its objects with them. Only the editor (`curve`, `curves`, `easing`) is empty without the
 devtools, as every other call of the package.
 
-Why `gt:debug` and not a package of its own: the curve is what the editor makes, its Print is the package's Odin text,
-and one import gives both. A curve does not depend on the surface; `gt:debug` in a release costs its few procedures.
+Why `trame:debug` and not a package of its own: the curve is what the editor makes, its Print is the package's Odin text,
+and one import gives both. A curve does not depend on the surface; `trame:debug` in a release costs its few procedures.
 
 A fixed array, not a dynamic one: a key list that allocates cannot be a constant, and Print gives a literal the program
 pastes as a constant (`HOVER :: debug.Curve{count = 3, keys = {0 = {...}, 1 = {...}, 2 = {...}}}`). Odin refuses an
@@ -106,7 +106,7 @@ In the graph:
 | undo | Ctrl+Z; Ctrl+Shift+Z or Ctrl+Y redoes |
 
 A key moved past another is sorted at once, its selection with it. Each frame of a move applies the whole delta to the
-keys as they were at the press, then sorts them: no drift, and an Escape puts them back. Undo uses `gt:undo`: a step is
+keys as they were at the press, then sorts them: no drift, and an Escape puts them back. Undo uses `trame:undo`: a step is
 the curves before a gesture, an add, a delete, or a field's change (one per field and drag); fifty steps.
 
 The view (its time and value ranges) and the selection are the surface's, by the item's path: they last while the

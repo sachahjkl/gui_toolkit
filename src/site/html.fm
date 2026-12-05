@@ -13,10 +13,32 @@ tk_utf8 :: #import "../utf8"
 
 // The text of a file, which must be UTF-8: JS would have turned the rest into U+FFFD without a word.
 read_utf8 :: proc(path: string) -> (text: string, ok: bool) {
-	data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, path)
-	if err != .None { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "site: %s: %v\n", fmt.value(path), fmt.value(int(err)))); return "", false }
+	data, read_ok := site_read_file(context.temp_allocator, path)
+	if !read_ok { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "site: %s: cannot be read\n", fmt.value(path))); return "", false }
 	if !tk_utf8.valid(data) { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "site: %s is not UTF-8\n", fmt.value(path))); return "", false }
 	return string(data), true
+}
+
+@(private)
+site_read_file :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
+	file, opened := os.file_open_handle(path, {.Read})
+	if !opened { return nil, false }
+	defer _ = os.file_close_handle(&file)
+	out := collections.array_alloc_make(allocator, u8)
+	chunk: [4096]u8
+	for {
+		n, read_ok := os.file_read_handle(&file, chunk[:])
+		if !read_ok {
+			collections.array_alloc_destroy(&out)
+			return nil, false
+		}
+		if n == 0 { break }
+		if !collections.array_alloc_append_slice(&out, chunk[:n]) {
+			collections.array_alloc_destroy(&out)
+			return nil, false
+		}
+	}
+	return collections.array_alloc_slice(&out), true
 }
 
 write_text :: proc(path, text: string) -> bool {
@@ -69,7 +91,27 @@ is_js_space :: proc(r: rune) -> bool {
 	return false
 }
 
-js_trim :: proc(s: string) -> string { return (proc(_s: string, _p: proc(rune) -> bool) -> string { _t := _s; for len(_t) > 0 { _r, _w := utf8.decode_last_rune_string(_t); if _w <= 0 || !_p(rune(_r)) do break; _t = _t[:len(_t) - _w] }; return _t })((proc(_s: string, _p: proc(rune) -> bool) -> string { _t := _s; for len(_t) > 0 { _r, _w := utf8.decode_rune_string(_t); if _w <= 0 || !_p(rune(_r)) do break; _t = _t[_w:] }; return _t })(s, is_js_space), is_js_space) }
+js_trim_left :: proc(s: string) -> string {
+	t := s
+	for len(t) > 0 {
+		r, w := utf8.decode_rune_string(t)
+		if w <= 0 || !is_js_space(rune(r)) { break }
+		t = t[w:]
+	}
+	return t
+}
+
+js_trim_right :: proc(s: string) -> string {
+	t := s
+	for len(t) > 0 {
+		r, w := utf8.decode_last_rune_string(t)
+		if w <= 0 || !is_js_space(rune(r)) { break }
+		t = t[:len(t) - w]
+	}
+	return t
+}
+
+js_trim :: proc(s: string) -> string { return js_trim_right(js_trim_left(s)) }
 
 // What "." does not match.
 has_line_end :: proc(s: string) -> bool {

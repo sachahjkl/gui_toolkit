@@ -5,9 +5,9 @@
 // has a centre zone; the space's line keeps the zones' axes and the stacks' shares.
 
 #import "formula:testing"
-store :: #import "gt:store"
-#import "gt:testkit/session"
-#import "gt:ui"
+store :: #import "trame:store"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 fmt :: #import "formula:format"
 

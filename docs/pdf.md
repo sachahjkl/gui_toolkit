@@ -1,6 +1,6 @@
 # pdf: open, render and write PDF files
 
-`gt:pdf` opens PDF files, renders their pages, and writes new files from pages a program arranges: turned, removed,
+`trame:pdf` opens PDF files, renders their pages, and writes new files from pages a program arranges: turned, removed,
 added, moved, imported from other files, with text stamped on top. The engine is hayro (pure Rust) in `native/pdf`,
 built into the program: nothing ships beside it. The design and its refused alternatives:
 [src/md/features/pdf.md](../src/md/features/pdf.md).
@@ -95,11 +95,11 @@ page.shapes = {frame, mark, arrow, pen}
 
 - `Rect` and `Ellipse` fill and outline the box of their two corners; `Line` and `Arrow` go from their first point to
   their second (the arrow's head there); `Ink` follows its points.
-- `Outline` fills closed contours with its `fill`: a pen's ink from `gt:ink` (`ink.polygon`), its width changing along
+- `Outline` fills closed contours with its `fill`: a pen's ink from `trame:ink` (`ink.polygon`), its width changing along
   the stroke. A point `{NaN, NaN}` starts the next contour.
 - Points are in points, in the page as its source shows it (before `quarters`), y down, as a stamp's `at`.
 - `stroke` and `fill`: alpha 0 for none. A colour less than opaque multiplies with the page, as a highlighter;
-  an `Outline`'s is laid normally, as `gt:ink`'s levels expect.
+  an `Outline`'s is laid normally, as `trame:ink`'s levels expect.
 - The shapes are drawn under the stamps.
 - `group` (a stamp's and a shape's) is the program's: the engine ignores it. Marks of a page with the same non-zero
   group are one mark for the person: a drawn signature's levels of ink, its mention and its caption.

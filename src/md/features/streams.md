@@ -1,6 +1,6 @@
 # Streams and sockets in `tk_http`
 
-`gt:http` reads a server's event stream (Server-Sent Events) and holds a WebSocket over `ws://` or `wss://`. Three
+`trame:http` reads a server's event stream (Server-Sent Events) and holds a WebSocket over `ws://` or `wss://`. Three
 copies existed: opencode native (ureq and tungstenite, in a Rust library), Wren (its own WebSocket on WinHTTP's
 asynchronous API, for its pages) and the toolkit's CDP client (its own frame codec over a plain TCP socket). The CDP
 client now uses this package; opencode native can drop ureq and tungstenite for it.
@@ -16,17 +16,17 @@ client now uses this package; opencode native can drop ureq and tungstenite for 
 - **On Linux the WebSocket is ours, over curl's raw connection.** `CURLOPT_CONNECT_ONLY` = 1, then `curl_easy_send` and
   `curl_easy_recv` (libcurl 7.18.1): we write the upgrade, check `Sec-WebSocket-Accept` and speak the frames
   (`frame.odin`). Distributions build libcurl without its WebSocket API (nixpkgs: `websocketSupport ? false`; before
-  8.11 it was off by default), and `gt:cdp` drives every program's automation through this socket: a dependency on that
+  8.11 it was off by default), and `trame:cdp` drives every program's automation through this socket: a dependency on that
   API breaks them on such a machine.
 - **A `ws://` socket to this machine is a TCP connection of our own, with no libcurl (Linux).** The host is a loopback
   address written as such (`127.x.x.x`, `::1`). Such a socket needs no TLS, and no proxy carries a connection to this
-  machine, so libcurl adds nothing to it. `gt:cdp` connects only there, and it must work wherever a program's tool
+  machine, so libcurl adds nothing to it. `trame:cdp` connects only there, and it must work wherever a program's tool
   runs: a Nix shell has no libcurl unless it lists curl. 0.287.0 put the DevTools client on libcurl, and every program
   whose shell did not list curl lost its live tests: `ws_connect` answered `.No_Client`. The connection is non-blocking,
   bounded by `connect_bound`, with `TCP_NODELAY` as libcurl sets it (a call and its answer are small writes: Nagle's
   wait and the delayed acknowledgement add 40 ms to each). `localhost` goes through libcurl: it is a name to look up.
-- **One codec in the toolkit.** `frame.odin` is the codec `gt:cdp` had, moved here and made private; its tests came with
-  it. `gt:cdp` uses `ws_*`. The devtools server (`src/devtools/server.odin`) speaks the server's side and keeps its own.
+- **One codec in the toolkit.** `frame.odin` is the codec `trame:cdp` had, moved here and made private; its tests came with
+  it. `trame:cdp` uses `ws_*`. The devtools server (`src/devtools/server.odin`) speaks the server's side and keeps its own.
 - **TLS asks for HTTP/1.1.** `CURL_HTTP_VERSION_1_1` keeps ALPN from agreeing on HTTP/2, where an upgrade does not
   exist. A proxy is a tunnel (`HTTPPROXYTUNNEL`): it carries the bytes and answers nothing for the server.
 - **Every call blocks, on a worker.** As `request`. A stream or a socket lives on a thread of its own, never the
@@ -72,7 +72,7 @@ client now uses this package; opencode native can drop ureq and tungstenite for 
 - **A compressed answer is the system client's work (`Request.compressed`).** libcurl (`CURLOPT_ACCEPT_ENCODING`) and
   WinHTTP (`WINHTTP_OPTION_DECOMPRESSION`) decode as the bytes come, so a stream is decoded event by event and
   `max_bytes` counts decoded bytes. Both ask for `gzip, deflate`, what WinHTTP decodes: the two systems ask a server the
-  same. Refused: our `gt:flate` over the body (a second copy, and a stream would need its own inflater per read). A
+  same. Refused: our `trame:flate` over the body (a second copy, and a stream would need its own inflater per read). A
   socket ignores it: the handshake has no body.
 
 ## Refused alternatives

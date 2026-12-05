@@ -5,8 +5,8 @@
 // process's: this binary sets them once, here.)
 
 #import "formula:testing"
-#import "gt:markdown"
-#import "gt:ui"
+#import "trame:markdown"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:os"
 fmt :: #import "formula:format"

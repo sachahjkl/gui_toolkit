@@ -14,7 +14,7 @@ built behind `when HAS_D3D12` (and `#+build windows`), so they contribute nothin
 `HAS_D3D12` say which backends are compiled in; `render.renderer_backend(&r)` and `render.backend_name(&r)` say which backend
 a renderer uses.
 
-Direct3D 12 needs shader model 6.9. The program carries the Agility SDK's runtime compressed with `gt:flate`
+Direct3D 12 needs shader model 6.9. The program carries the Agility SDK's runtime compressed with `trame:flate`
 (`D3D12Core.dll.zlib`, embedded and pinned by the raw DLL's SHA-256): the first device of a process verifies an existing copy
 in `%LOCALAPPDATA%\gui_toolkit\d3d12\<sha256>\` by SHA-256 without decompressing, or decompresses and writes it once (flushed
 with `FlushFileBuffers` before closing), and loads it through `ID3D12SDKConfiguration1::CreateDeviceFactory`. No DLL stands
@@ -45,8 +45,8 @@ A program never names Direct3D, DXGI or Win32 to the renderer. It opens the rend
 which the platform package fills:
 
 ```odin
-import "gt:platform"
-import "gt:render"
+import "trame:platform"
+import "trame:render"
 
 w := platform.open_window("App", {1280, 800})
 r: render.Renderer
@@ -115,7 +115,7 @@ first frame is drawn on the CPU, with the shaders' formulas, and shown on the wi
 call itself): it waits for the device, makes the surface and the pipelines, gives every texture and retained heap made
 meanwhile its GPU object in the same handle, and that frame is drawn on the GPU. If the device does not come, the frames
 stay on the CPU and `render.init_failure` says why. `host.host_open` asks for the stage and asks for the second frame at
-once. During the stage the renderer gives no layer (`acquire_target` returns 0, and `gt:draw` draws a layer's content
+once. During the stage the renderer gives no layer (`acquire_target` returns 0, and `trame:draw` draws a layer's content
 with its alpha), and the CPU leaves out filters, blend modes, planes, pictures and application shaders:
 `render.cpu_frame_exact(&r)` says whether the last CPU frame had none of them. The stage starts only once the device's
 thread knows it has a Vulkan device (milliseconds; with none, init fails at once with the no-graphics sentence). Measured on lavapipe (hello, `-o:speed`, Xvfb, a loaded machine): the first picture at a median
@@ -168,7 +168,7 @@ A large picture's upload (its premultiplication, the copy the driver makes, its 
 thread: a 186 MB picture held it 84 to 140 ms on the software device. `render.Upload` spreads it over frames, a band of
 rows (`UPLOAD_BAND_BYTES`, 1 MiB) at a time, as many bands as a frame's budget holds (`UPLOAD_BUDGET_DEFAULT`, 2 ms),
 one at least; the mip chain is made once, after the last band. The same picture then takes 15 to 19 frames of at most
-2.7 ms each. `gt:pictures` does it for every picture of 16 MiB and more ([pictures.md](pictures.md)).
+2.7 ms each. `trame:pictures` does it for every picture of 16 MiB and more ([pictures.md](pictures.md)).
 
 ```odin
 u, ok := render.upload_begin(r, pixels, w, h)       // the texture made, nothing written; pixels stay the caller's
@@ -197,7 +197,7 @@ render.kept_release(&k)                                   // the texture goes; t
 
 The toolkit's own owners use it (the program's logo, a menu's icons, the setup's marks, the file picker's preview, the
 mark editor). An owner that frees its pixels once uploaded asks for them again at a new generation instead: the
-thumbnails and `gt:pictures` do. The glyph pages of `gt:draw` are reset at `draw.begin_frame`.
+thumbnails and `trame:pictures` do. The glyph pages of `trame:draw` are reset at `draw.begin_frame`.
 
 ## The device at rest
 
@@ -219,7 +219,7 @@ A frame holds as many instances as the program draws. Both backends write them i
 The tables an instance indexes (transforms, clips, points, gradients) are bound whole: past the device's limit for a
 binding (`maxStorageBufferRange` on Vulkan) what is past it is not drawn, and the renderer says so once on
 standard error. A retained heap that would pass its limit refuses the picture. An error in a frame's commands loses that
-frame, never the process. `gt:draw` makes no instance of a rectangle or an image wholly outside the clip ([draw.md](draw.md),
+frame, never the process. `trame:draw` makes no instance of a rectangle or an image wholly outside the clip ([draw.md](draw.md),
 "Clips"). Why: [src/md/infrastructure/frame-limits.md](../src/md/infrastructure/frame-limits.md).
 
 ## What differs between the backends

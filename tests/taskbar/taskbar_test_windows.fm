@@ -8,7 +8,7 @@
 #import "formula:log"
 #import "formula:testing"
 win :: #import "formula:windows"
-#import "gt:platform"
+#import "trame:platform"
 fmt :: #import "formula:format"
 
 @(test)

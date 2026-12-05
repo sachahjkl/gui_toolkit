@@ -4,9 +4,9 @@
 // gives another, a wheel's notches and a scroll up and down give none.
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 
 @(private = "file")
 Swipe_App :: struct { sw: ui.Swipe, next, back: int }

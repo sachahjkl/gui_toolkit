@@ -6,9 +6,9 @@
 // plain text around it leaves the press to autoscroll.
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 
 @(private = "file")
 Middle_App :: struct { link_middle, button_middle: int }

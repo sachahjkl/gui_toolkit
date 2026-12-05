@@ -1,15 +1,15 @@
 // Pixel tests of draw layers (group opacity) on an offscreen renderer (WARP, the software rasterizer: no GPU or
-// window needed), in both blend spaces.   odin test tests/layers -collection:gt=src -vet
+// window needed), in both blend spaces.   odin test tests/layers -collection:trame=src -vet
 #module layers_test
 
 mem :: #import "formula:memory"
 #import "formula:testing"
 thread :: #import "formula:threads"
 time :: #import "formula:temporal"
-#import "gt:draw"
-#import "gt:font"
-#import "gt:render"
-testkit :: #import "gt:testkit"
+#import "trame:draw"
+#import "trame:font"
+#import "trame:render"
+testkit :: #import "trame:testkit"
 #import "formula:collections"
 #import "formula:os"
 fmt :: #import "formula:format"

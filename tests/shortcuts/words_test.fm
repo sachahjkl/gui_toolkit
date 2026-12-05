@@ -1,7 +1,7 @@
 #module shortcuts_test
 
 #import "formula:testing"
-shortcuts :: #import "gt:shortcuts"
+shortcuts :: #import "trame:shortcuts"
 fmt :: #import "formula:format"
 
 // What a settings page says under a shortcut, for each state the system can give.

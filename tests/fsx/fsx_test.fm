@@ -1,5 +1,5 @@
 // Moved here with the file helpers it covers (was Wren's src/base/base_test.odin, remove_tree over temp_dir).
-//   odin test tests/fsx -collection:gt=src -vet
+//   odin test tests/fsx -collection:trame=src -vet
 #module fsx_test
 
 fmt :: #import "formula:format"
@@ -8,8 +8,8 @@ fmt :: #import "formula:format"
 #import "formula:testing"
 thread :: #import "formula:threads"
 time :: #import "formula:temporal"
-base :: #import "gt:base"
-#import "gt:fsx"
+base :: #import "trame:base"
+#import "trame:fsx"
 #import "formula:memory"
 #import "base:target"
 #import "formula:strings"

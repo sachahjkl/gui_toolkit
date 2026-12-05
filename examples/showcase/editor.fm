@@ -6,8 +6,8 @@
 
 fmt :: #import "formula:format"
 #import "formula:math"
-#import "gt:syntax"
-#import "gt:ui"
+#import "trame:syntax"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:os"
 

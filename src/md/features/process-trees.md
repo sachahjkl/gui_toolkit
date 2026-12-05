@@ -5,7 +5,7 @@
 An agent is a child that starts children: `gemini` is node, which runs shells and tools; on Windows an npm install is a
 `.cmd` shim that runs cmd.exe, which runs node. When the program stops the agent, or crashes, the whole tree must go:
 a node left behind holds files, ports and tokens. And on Windows the shim itself is a trap: cmd.exe parses its command
-line again with rules of its own (BatBadBut, CVE-2024-24576). `gt:process` handles both for every program.
+line again with rules of its own (BatBadBut, CVE-2024-24576). `trame:process` handles both for every program.
 
 ## A tree: what ends it
 
@@ -29,8 +29,8 @@ program --(life pipe)--> keeper (the program's executable again, --gt-process-ke
                            \--fork--> child (setsid: group = its pid; PDEATHSIG = SIGKILL) --> grandchildren
 ```
 
-- The keeper is the program's own executable, started again with a hidden argument; `gt:process`'s `@(init)` runs
-  it and ends the process before the program's `main` (as `gt:plugins` hosts a plugin). No second binary to ship.
+- The keeper is the program's own executable, started again with a hidden argument; `trame:process`'s `@(init)` runs
+  it and ends the process before the program's `main` (as `trame:plugins` hosts a plugin). No second binary to ship.
   It holds no copy of the program's memory: a forked copy that does not exec keeps, page by page, every page that the
   program writes after the fork.
 - The program holds the write end of the *life pipe*; the keeper polls its read end and the child's pidfd. The pipe
@@ -117,7 +117,7 @@ Both are one pure procedure (`windows_command_line`), tested on every system wit
 
 ## A tree on a terminal (`tree_start_terminal`)
 
-`gt:pty`'s child is a tree too, with a pseudo-terminal in place of its three ends. One spawn, not a second one beside
+`trame:pty`'s child is a tree too, with a pseudo-terminal in place of its three ends. One spawn, not a second one beside
 the keeper's: the terminal is only another way to give the ends.
 
 - **Linux.** The secondary end goes to the keeper as its three ends, and the spec carries a flag. The child, after its

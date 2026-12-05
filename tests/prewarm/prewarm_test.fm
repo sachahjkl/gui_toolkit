@@ -5,7 +5,7 @@
 // slowest packages of the CI spent most of their time there). A window's renderer still pre-warms: its start hides it.
 
 #import "formula:testing"
-#import "gt:render"
+#import "trame:render"
 #import "formula:os"
 
 @(test)

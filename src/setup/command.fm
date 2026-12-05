@@ -15,7 +15,7 @@
 //                           the machine half of an install for everyone, which Install and Uninstall start as an
 //                           administrator (runas, pkexec): one 0 or 1 per box of Setup_Options.choices, no path; no window
 //
-// A program lists COMMAND_OPTIONS in its table of options (gt:cli), takes the command out with command_of before it
+// A program lists COMMAND_OPTIONS in its table of options (trame:cli), takes the command out with command_of before it
 // opens a window, and for Install, Uninstall, Status and Quit exits with command_run's code.
 
 fmt :: #import "formula:format"

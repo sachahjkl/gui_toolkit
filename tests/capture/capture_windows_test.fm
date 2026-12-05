@@ -1,12 +1,12 @@
 #+build windows
 // The Windows backend on the real desktop: opt-in (CAPTURE_LIVE=1), since it needs a signed-in desktop and reads the
 // screen.
-//   set CAPTURE_LIVE=1 && odin test tests/capture -collection:gt=src -vet
+//   set CAPTURE_LIVE=1 && odin test tests/capture -collection:trame=src -vet
 #module capture_test
 
 #import "formula:os"
 #import "formula:testing"
-#import "gt:capture"
+#import "trame:capture"
 fmt :: #import "formula:format"
 
 @(private = "file")

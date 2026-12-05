@@ -4,7 +4,7 @@
 
 fmt :: #import "formula:format"
 #import "formula:math"
-#import "gt:ui"
+#import "trame:ui"
 #import "formula:os"
 
 // Toggle chips: bit i of `mask` is chip i. They wrap onto more lines when there is not enough room. True when `mask`

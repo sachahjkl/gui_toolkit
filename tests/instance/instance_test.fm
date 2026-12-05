@@ -1,6 +1,6 @@
 // Moved here with the single-instance mechanism it covers (was Wren's src/instance/instance_test.odin), adapted to the
 // neutral API: a name built with `key`, an identity token, and an opaque message the test encodes and decodes itself.
-//   odin test tests/instance -collection:gt=src -vet
+//   odin test tests/instance -collection:trame=src -vet
 #module instance_test
 
 #import "base:runtime"
@@ -10,8 +10,8 @@ fmt :: #import "formula:format"
 #import "formula:testing"
 thread :: #import "formula:threads"
 time :: #import "formula:temporal"
-inst :: #import "gt:instance"
-#import "gt:testkit"
+inst :: #import "trame:instance"
+#import "trame:testkit"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

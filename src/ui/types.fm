@@ -379,7 +379,7 @@ State :: struct {
 	square_depth:  int,           // dense scopes and square views open where the build is: every box's corners square
 	tab_scopes:      [TAB_SCOPE_DEPTH]Tab_Scope,   // tabs_over: the style and the surface of the rows of tabs built inside
 	tab_scope_depth: int,
-	debug_hook:    Debug_Hook,    // the debug surface of gt:debug (debug_hook.odin)
+	debug_hook:    Debug_Hook,    // the debug surface of trame:debug (debug_hook.odin)
 	arena:       virtual.Growing_Arena,
 	build_index: u64,
 	zoom:        f32,                // user zoom factor (Ctrl+wheel, Ctrl +/-/0); multiplies the DPI scale

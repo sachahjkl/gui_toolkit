@@ -2,7 +2,7 @@
 
 #import "formula:math"
 #import "formula:testing"
-#import "gt:ui"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file")

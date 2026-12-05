@@ -6,7 +6,7 @@ for version and diagnostics. A program's author reads [docs/about.md](../../../d
 
 ## Decisions
 
-- **In `gt:ui`, not `gt:prefs_page`.** Every program imports `gt:ui`; a small program or example does not need the
+- **In `trame:ui`, not `trame:prefs_page`.** Every program imports `trame:ui`; a small program or example does not need the
   settings page package to show an About dialog, and `ui` already owns `modal`, `VERSION`, `open`, clipboard
   access, icons, and toasts.
 - **No duplicate header strip.** `about_modal` uses `modal`'s top-right corner close cross without a separate title

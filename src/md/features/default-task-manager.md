@@ -1,7 +1,7 @@
 # The default task manager
 
 A task manager made with the toolkit can take the place of the system's: on Windows, Ctrl+Shift+Esc, the taskbar's
-"Task Manager" and the one of Ctrl+Alt+Del open it. The option is `Part.Task_Manager` of gt:desktop. A program says that
+"Task Manager" and the one of Ctrl+Alt+Del open it. The option is `Part.Task_Manager` of trame:desktop. A program says that
 it is a task manager by offering the part as a setup `Choice`. The how-to is in
 [docs/desktop.md](../../../docs/desktop.md#the-default-task-manager); this file keeps the reasons.
 

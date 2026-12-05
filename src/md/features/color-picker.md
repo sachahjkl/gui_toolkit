@@ -50,7 +50,7 @@ oklch()) steps its components from the keyboard, as a number in a text steps by 
   then shows what a press there gives, the sRGB clip of an OKLCH included. Refused: the renderer's OKLCH gradient
   space, whose clip to sRGB is not the picker's.
 - **No eyedropper.** The platform layer reads no pixel of the screen and has no pointer grab outside the window.
-  `gt:capture` can take a picture of an output, but on a chore, through a portal on some desktops, and without a
+  `trame:capture` can take a picture of an output, but on a chore, through a portal on some desktops, and without a
   click elsewhere on the screen. A screen pick belongs in `platform` (a grab, a magnifier, then a pixel), not in a
   widget. It is in the roadmap.
 

@@ -1,13 +1,13 @@
 // Pixel tests of planes (layers drawn through a 4x4 matrix: CSS 3D transforms) on an offscreen renderer (WARP, the software
-// rasterizer: no GPU or window needed), in both blend spaces.   odin test tests/planes -collection:gt=src -vet
+// rasterizer: no GPU or window needed), in both blend spaces.   odin test tests/planes -collection:trame=src -vet
 // (Linux runs them on Vulkan: odin run tools/run_tests -- planes.)
 #module planes_test
 
 #import "formula:math"
 #import "formula:testing"
-#import "gt:draw"
-#import "gt:font"
-#import "gt:render"
+#import "trame:draw"
+#import "trame:font"
+#import "trame:render"
 #import "formula:os"
 fmt :: #import "formula:format"
 

@@ -1,7 +1,7 @@
 # Child processes
 
 A program runs other programs: git, nix, `journalctl`, `gio`, a thumbnailer, ffmpeg, a plugin's process, its own
-installed copy. `gt:process` starts them: `start` gives the child, `run` waits for its end and gives its output, `pipe`
+installed copy. `trame:process` starts them: `start` gives the child, `run` waits for its end and gives its output, `pipe`
 makes a pipe for a child.
 
 ## One lock, around the spawn only
@@ -69,7 +69,7 @@ a NUL byte are dropped on both systems: Odin's Linux `os.environ` appends a trai
 
 `tests/process_start`: twelve threads run six children each at once, the test program itself started again. A
 package of tests/, not a test file of `src/process`: its `@(init)` (the child's mode) would run in every program that
-imports `gt:process`. `tests/globals` refuses an `@(init)` in a test file of `src`.
+imports `trame:process`. `tests/globals` refuses an `@(init)` in a test file of `src`.
 Each child writes its own argument and input on its standard output and error and exits with its own code. Every
 result must be its own child's, no memory is left (a tracking allocator per thread), and on Linux no descriptor is
 left open. A second test runs a child that waits on another thread, and a quick child must start and end meanwhile.

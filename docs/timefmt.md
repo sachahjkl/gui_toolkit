@@ -1,6 +1,6 @@
 # timefmt: times as people read them
 
-`import "gt:timefmt"` (or the relative path of the submodule). Any target.
+`import "trame:timefmt"` (or the relative path of the submodule). Any target.
 
 A time is milliseconds since 1970 (UTC), as servers and JavaScript give them. The local clock is UTC plus
 `offset_minutes`, which the caller passes. The procedures that format make no system call. Each result is in temp memory

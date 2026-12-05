@@ -1,5 +1,5 @@
 #+build !windows
 #module tree_test
 
-// Linux names a crash's place through gt:testkit/crashsite (temp_folder arms it).
+// Linux names a crash's place through trame:testkit/crashsite (temp_folder arms it).
 crash_reports :: proc() {}

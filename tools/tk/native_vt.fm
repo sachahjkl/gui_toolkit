@@ -1,4 +1,4 @@
-// libghostty-vt, Ghostty's terminal emulation: the part `vt` of the native library (gt:vt). It is a static library of
+// libghostty-vt, Ghostty's terminal emulation: the part `vt` of the native library (trame:vt). It is a static library of
 // its own beside gt_native: Zig builds it, not cargo, from Ghostty's source at the commit of its tag vt-1.0.0, with Zig
 // pinned by version and SHA-256. Zig and Ghostty's source are fetched into build/vt, and nowhere else. Its stamp is the
 // pin itself (VT_STAMP): no source of it is in this repository. See src/md/infrastructure/native-library.md.

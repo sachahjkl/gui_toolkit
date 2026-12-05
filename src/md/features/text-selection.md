@@ -24,7 +24,7 @@ The widgets follow the line, so a program gets it without a flag:
   for a paragraph that is a control's part (a list row's lit name: `matched_label`, a table's lit cell).
 - `label` is not selectable by default: most labels name controls. A label that shows content takes `next({flags =
   {.Selectable}})`. `empty_state`'s title is content (the file browser shows a file's name there).
-- `gt:markdown`, `gt:diff` (no option: a diff is never a control), the file browser's preview and `gt:term` select
+- `trame:markdown`, `trame:diff` (no option: a diff is never a control), the file browser's preview and `trame:term` select
   always. `line_edit` and `text_edit` have their own selection.
 
 ## A click acts, a drag selects
@@ -54,7 +54,7 @@ files in the list, copied the words.
 
 ## Rows built only in view
 
-A container that builds only the rows near the view (`gt:diff`'s view, a lazy column) loses the boxes of a selection
+A container that builds only the rows near the view (`trame:diff`'s view, a lazy column) loses the boxes of a selection
 whose ends scroll out, and a selection whose box is gone ends. A drag that autoscrolls past a screen took its first row
 out, and the selection went. Two facts are needed, nothing more:
 

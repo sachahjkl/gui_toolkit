@@ -5,7 +5,7 @@
 // from what is drawn; None and 0 ms jump.
 
 #import "formula:testing"
-#import "gt:ui"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file")

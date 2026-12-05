@@ -1,6 +1,6 @@
 # png: the PNG codec
 
-`import png "gt:png"` (or the relative path of the submodule; the package is `tk_png`). Pure Odin: no platform code, no C
+`import png "trame:png"` (or the relative path of the submodule; the package is `tk_png`). Pure Odin: no platform code, no C
 library, any target. It is the toolkit's only PNG codec: the clipboard and the tray (`platform`), `paint`, `devtools`,
 `cdp`, `font` (the bitmaps of CBDT emoji), `testkit/session` and the examples use it.
 

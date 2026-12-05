@@ -4,7 +4,7 @@
 // ("14:32", "2:32 pm"), a date ("Nov 10", "Monday", "2026-11-10"); and the sizes and rates beside them ("1.2 MB/s"). Times are milliseconds since 1970 (UTC), as servers and JavaScript give them. The local clock is UTC plus
 // `offset_minutes`, which the caller passes: local_offset_minutes() (local_offset.odin) is the machine's, read by a thread
 // of its own (ui.init starts it), so these procedures stay pure: no system call, and a test gives any offset. Their words
-// and units are in the language in use (gt:i18n).
+// and units are in the language in use (trame:i18n).
 
 fmt :: #import "formula:format"
 #import "formula:math"

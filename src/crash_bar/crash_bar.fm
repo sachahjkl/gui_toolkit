@@ -1,4 +1,4 @@
-// Package crash_bar: the bar a program shows at the start after its last run ended abnormally (gt:crash wrote a report:
+// Package crash_bar: the bar a program shows at the start after its last run ended abnormally (trame:crash wrote a report:
 // a crash, a session killed, an exit of its own). One line across the window, under the program's title bar or toolbar:
 // what happened, then Open the report, Copy, Report on GitHub (a new issue of the program's repository, the report in
 // it), and a cross that dismisses it. It takes a row of the window while it is there and nothing else: no focus, no
@@ -20,7 +20,7 @@ lucide :: #import "../lucide"
 #import "formula:collections"
 #import "formula:memory"
 
-// What ended the last run, from the report's name (gt:crash: crash-, unclean-, exit-).
+// What ended the last run, from the report's name (trame:crash: crash-, unclean-, exit-).
 Kind :: enum u8 {
 	Crash,     // a fault the handler caught (a signal, an exception)
 	Unclean,   // the session ended without a report: killed, the machine stopped

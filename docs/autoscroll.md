@@ -122,7 +122,7 @@ is the floor). The view is the innermost one around the dragged box that can sti
 in a page scrolls to its end, then the page.
 
 The toolkit's selecting drags already do it: the selection of `.Selectable` text (labels, paragraphs, rich text,
-`markdown`, `diff`), `text_edit`, `line_edit` and the terminal's grid (`gt:term`). A widget of a program marks its own
+`markdown`, `diff`), `text_edit`, `line_edit` and the terminal's grid (`trame:term`). A widget of a program marks its own
 selecting drag with one call in each build while the drag is held, then turns the pointer into its selection's moving
 end as usual. The mark lives one build: when the widget stops calling, the scroll stops.
 

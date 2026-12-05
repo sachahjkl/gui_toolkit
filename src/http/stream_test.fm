@@ -434,7 +434,7 @@ socket_conversation :: proc(t: ^testing.T, url: string) {
 }
 
 #if target.OS == .Linux {
-	// A socket to this machine holds no libcurl handle: gt:cdp's client then works where libcurl cannot be loaded (a
+	// A socket to this machine holds no libcurl handle: trame:cdp's client then works where libcurl cannot be loaded (a
 	// program's Nix shell without curl), where 0.287.0's answered .No_Client. A name (localhost) is libcurl's.
 	@(test)
 	a_web_socket_to_this_machine_needs_no_libcurl :: proc(t: ^testing.T) {

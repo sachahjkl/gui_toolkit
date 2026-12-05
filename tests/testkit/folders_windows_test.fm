@@ -4,7 +4,7 @@
 #import "formula:strings"
 win :: #import "formula:windows"
 #import "formula:testing"
-tk :: #import "gt:testkit"
+tk :: #import "trame:testkit"
 #import "formula:memory"
 #import "formula:os"
 fmt :: #import "formula:format"

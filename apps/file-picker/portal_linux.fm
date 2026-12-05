@@ -2,8 +2,8 @@
 #module gt_file_picker
 
 #import "formula:strings"
-req :: #import "gt:file_request"
-#import "gt:process"
+req :: #import "trame:file_request"
+#import "trame:process"
 #import "formula:os"
 
 // The XDG portal's FileChooser backend: each call is answered by this same program, run again with --json.

@@ -10,9 +10,9 @@ fmt :: #import "formula:format"
 
 // Timing measurements are opt-in (-define:SLUG_ATLAS_BENCH=true).
 SLUG_ATLAS_BENCH :: #config(SLUG_ATLAS_BENCH, false)
-#import "gt:draw"
-#import "gt:font"
-#import "gt:render"
+#import "trame:draw"
+#import "trame:font"
+#import "trame:render"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

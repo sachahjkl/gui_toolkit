@@ -4,10 +4,10 @@
 // it, the keyboard latches of a menu, the undo steps and the column of a text, the rows of a list that go.
 
 #import "formula:testing"
-#import "gt:platform"
-store :: #import "gt:store"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:platform"
+store :: #import "trame:store"
+#import "trame:testkit/session"
+#import "trame:ui"
 
 @(private = "file") WINDOW :: [2]int{600, 500}
 @(private = "file") SMALL_WINDOW :: [2]int{300, 250}

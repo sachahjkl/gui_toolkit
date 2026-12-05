@@ -2,7 +2,7 @@
 
 #import "formula:testing"
 time :: #import "formula:temporal"
-#import "gt:platform"
+#import "trame:platform"
 #import "formula:os"
 
 // What the last poll handed out has been read: it is no reason not to wait for more.

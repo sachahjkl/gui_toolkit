@@ -1,7 +1,7 @@
 #module ui
 
 // ui.Mark_Editor: marks drawn on a picture (boxes, arrows, ink, text, hidden parts, a crop) before it is sent, in the
-// box a program gives (docs/mark-editor.md; the design: src/md/features/mark-editor.md). The model is gt:marks: this
+// box a program gives (docs/mark-editor.md; the design: src/md/features/mark-editor.md). The model is trame:marks: this
 // file turns the pointer and the keys into its events, builds the bars and the text field, and runs on the chores what
 // reads every pixel: the mosaics and the blurred copies the screen shows, and the flattening at Done.
 //

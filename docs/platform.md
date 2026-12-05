@@ -66,7 +66,7 @@ calls `raise_window_token(w, token)` (Windows: `raise_window`). Windows: `raise_
 The desktop finds the program's `<id>.desktop` by it, for the icon and the name in a task bar. Without a call, the id is
 the executable's file name. On Windows it does nothing. There, every window of the program (main, secondary, overlay) takes
 the executable's icon (resource 1, at the sizes of the taskbar and of the title: `hIcon` and `hIconSm` of the window
-class), and the process declares the AppUserModelID of its build (`-define:GT_AUMID`, `project_aumid` of gt:toolbox)
+class), and the process declares the AppUserModelID of its build (`-define:GT_AUMID`, `project_aumid` of trame:toolbox)
 before the first window, unless the program declared one already (`desktop.set_process_identity`, `notify_set_app`). `app_user_model_id(publisher, name)` is
 the rule both derive the id with: each in PascalCase of ASCII letters and digits, joined by a dot (`Froment Software`,
 `opencode native`: `FromentSoftware.OpencodeNative`).
@@ -79,11 +79,11 @@ the rule both derive the id with: each in PascalCase of ASCII letters and digits
 On Windows, `is_window_occluded` detects hidden, minimized, DWM-cloaked, and z-order-covered windows via
 `SetWinEventHook` and an opaque rectangle-union walk (`Occlusion_Rect`, `occlusion_rect_covered`,
 `occlusion_rect_empty`, `occlusion_rect_contains`, `occlusion_rect_intersects`, `occlusion_rect_inset`,
-`occlusion_hook_register`, `occlusion_hook_unregister`), pausing animations in `gt:host` while covered and waking
+`occlusion_hook_register`, `occlusion_hook_unregister`), pausing animations in `trame:host` while covered and waking
 immediately when uncovered. AltGr on European Windows keyboard layouts is filtered (`AltGr_State`, `AltGr_Key`,
 `Key_Mod_State`, `altgr_reset`, `altgr_step`, `altgr_filter_mods`) so Right Alt does not report `Ctrl+Alt`.
 
-**Where it is** — `window_output_name(w)`: the monitor the window is on, by the name `gt:capture` gives outputs
+**Where it is** — `window_output_name(w)`: the monitor the window is on, by the name `trame:capture` gives outputs
 ("DP-2", "\\\\.\\DISPLAY1"). Wayland says it with `wl_surface.enter`, after the window's first picture; two monitors of the
 same size are told apart by it, where a window's size cannot. "" before then, and on X11.
 
@@ -431,7 +431,7 @@ reads `org.freedesktop.appearance color-scheme` and `watch_color_scheme(cb)` fir
 - **Recent documents** (`recent_files.fm`): `add_recent_file(path, mime = "")` adds a file to the system's recent
   documents. Linux appends it to the freedesktop `recently-used.xbel`, with its MIME type (`""`: guessed from the
   extension). Windows calls `SHAddToRecentDocs` (`SHARD_PATHW`): the file goes to the user's Recent folder and to the
-  jump list of the program that the type's ProgID names (gt:desktop's Documents part writes that ProgID with the
+  jump list of the program that the type's ProgID names (trame:desktop's Documents part writes that ProgID with the
   program's AppUserModelID). Other systems: nothing. It writes a file or calls the shell: call it from a worker, never
   from the interface's thread (`base.blocking` says so in a debug build).
 - **Cursors** (`cursors_wl_linux.fm`): Wayland names a shape to the compositor through `wp_cursor_shape_v1`, so the

@@ -53,7 +53,7 @@ jobs:
         timeout-minutes: 3
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          formula build --emit-obj --target windows --collection gt=src --collection vendor=vendor tools/tk -o build/tk.obj
+          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/tk -o build/tk.obj
           if ($LASTEXITCODE) { exit 1 }
           lld-link build/tk.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/tk.exe
           if ($LASTEXITCODE) { exit 1 }
@@ -71,7 +71,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 3
         run: |
-          formula build --emit-obj --target windows --collection gt=src --collection vendor=vendor tools/changelog -o build/changelog.obj
+          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/changelog -o build/changelog.obj
           if ($LASTEXITCODE) { exit 1 }
           lld-link build/changelog.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/changelog.exe
           if ($LASTEXITCODE) { exit 1 }
@@ -87,7 +87,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 8
         run: |
-          formula build --emit-obj --target windows --collection gt=src --collection vendor=vendor tools/shaders -o build/shaders_tool.obj
+          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/shaders -o build/shaders_tool.obj
           if ($LASTEXITCODE) { exit 1 }
           lld-link build/shaders_tool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/shaders_tool.exe
           if ($LASTEXITCODE) { exit 1 }
@@ -115,7 +115,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 3
         run: |
-          formula build --emit-obj --target windows --release --collection gt=src --collection vendor=vendor --define "LAUNCHER_MARK=(tk console launcher)" --define LAUNCHER_DEFAULT=wait tools/console_launcher -o build/tk_com.obj
+          formula build --emit-obj --target windows --release --collection trame=src --collection vendor=vendor --define "LAUNCHER_MARK=(tk console launcher)" --define LAUNCHER_DEFAULT=wait tools/console_launcher -o build/tk_com.obj
           if ($LASTEXITCODE) { exit 1 }
           lld-link build/tk_com.obj kernel32.lib shell32.lib /SUBSYSTEM:CONSOLE /OUT:build/tk.com
           if ($LASTEXITCODE) { exit 1 }
@@ -184,7 +184,7 @@ jobs:
         timeout-minutes: 3
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          formula build --emit-obj --target windows --collection gt=src --collection vendor=vendor tools/tk -o build/tk.obj
+          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/tk -o build/tk.obj
           if ($LASTEXITCODE) { exit 1 }
           lld-link build/tk.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/tk.exe
           if ($LASTEXITCODE) { exit 1 }
@@ -300,7 +300,7 @@ jobs:
         timeout-minutes: 12
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          formula build --emit-obj --target windows --collection gt=src --collection vendor=vendor tools/run_tests -o build/run_tests.obj
+          formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/run_tests -o build/run_tests.obj
           if ($LASTEXITCODE) { exit 1 }
           lld-link build/run_tests.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/run_tests.exe
           if ($LASTEXITCODE) { exit 1 }
@@ -356,7 +356,7 @@ jobs:
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection gt=src --collection vendor=vendor tools/tk -o build/tk.o
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o
             cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
             rm -f build/tk.o
             ./build/tk ci -checks -no-cross-checks -jobs:4
@@ -380,7 +380,7 @@ jobs:
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection gt=src --collection vendor=vendor tools/run_tests -o build/run_tests.o
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/run_tests -o build/run_tests.o
             cc -no-pie build/run_tests.o -lm -ldl -lpthread -o build/run_tests
             rm -f build/run_tests.o
             ./build/run_tests -check:windows_amd64 -jobs:4
@@ -431,12 +431,12 @@ jobs:
             set -e
             mkdir -p build
             export VK_DRIVER_FILES="$TOOLKIT_TEST_LAVAPIPE"
-            formula build --emit-obj --collection gt=src --collection vendor=vendor tools/tk -o build/tk.o
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o
             cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
             rm -f build/tk.o
             ./build/tk build_native
             ./build/tk build_native -features:vt
-            formula build --emit-obj --collection gt=src --collection vendor=vendor tools/run_tests -o build/run_tests.o
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/run_tests -o build/run_tests.o
             cc -no-pie build/run_tests.o -lm -ldl -lpthread -o build/run_tests
             rm -f build/run_tests.o
             ./build/run_tests -shard:${{ matrix.shard }}/4 -jobs:4
@@ -481,7 +481,7 @@ jobs:
             set -e
             mkdir -p build
             export VK_DRIVER_FILES="$TOOLKIT_TEST_LAVAPIPE"
-            formula build --emit-obj --collection gt=src --collection vendor=vendor tools/tk -o build/tk.o
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o
             cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
             rm -f build/tk.o
             XORG="sudo $(command -v Xorg)" timeout 480 ./build/tk desktop_tests

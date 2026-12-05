@@ -7,8 +7,8 @@
 
 #import "formula:math"
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:ui"
 
 @(private = "file") WINDOW :: [2]int{900, 640}
 @(private = "file") SMALLER :: [2]int{700, 500}

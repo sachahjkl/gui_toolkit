@@ -80,10 +80,10 @@ run :: proc(command: []string, o: Run_Options = Run_Options{}) -> bool {
 		say_error(o.log, fmt.printf_alloc(context.temp_allocator, "%s cannot start: %v\n", fmt.value(command[0]), fmt.value(int(err))))
 		return false
 	}
-	state, wait_err := (proc(_p: os.Process, _t: time.Duration = -1) -> (os.Process_State, os.Error) { _st, _err := os.process_wait(_p, _t); #if target.OS == .Linux { if _err == .None && _st.exit_code > 128 && _st.exit_code < 192 do _st.exit_code -= 128 }; return _st, _err })(p, o.limit > 0 ? o.limit : os.TIMEOUT_INFINITE)
+	state, wait_err := process_wait_normalized(p, o.limit > 0 ? o.limit : os.TIMEOUT_INFINITE)
 	if wait_err == os.General_Error.Timeout {
 		_ = os.process_kill(p)
-		_, _ = (proc(_p: os.Process, _t: time.Duration = -1) -> (os.Process_State, os.Error) { _st, _err := os.process_wait(_p, _t); #if target.OS == .Linux { if _err == .None && _st.exit_code > 128 && _st.exit_code < 192 do _st.exit_code -= 128 }; return _st, _err })(p, -1)
+		_, _ = process_wait_normalized(p, -1)
 		say_error(o.log, fmt.printf_alloc(context.temp_allocator, "%s: stopped after %v\n", fmt.value(command[0]), fmt.value(i64(o.limit))))
 		return false
 	}
@@ -148,20 +148,54 @@ env_name_equal :: proc(a, b: string) -> bool {
 
 // The SHA-256 of `data`: 64 lower-case hex digits.
 sha256_hex :: proc(data: []byte, allocator: Allocator = context.temp_allocator) -> string {
-	ctx: sha2.Sha256_State
-	ctx = sha2.sha256_init()
-	sha2.sha256_update(&ctx, data)
-	digest: [sha2.SHA256_DIGEST_SIZE]byte
-	_digest_0 := sha2.sha256_final(&ctx); _ = memory.bytes_copy(digest[:], _digest_0[:])
-	return string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(digest[:], allocator))
+	digest := sha2.sha256_hash_bytes(data)
+	dst, ok := memory.allocator_allocate_bytes_non_zeroed(allocator, len(digest) * 2, 1)
+	if !ok { return "" }
+	out, err := hex.hex_encode(dst, digest[:])
+	if err != .None {
+		memory.allocator_free_bytes(allocator, dst)
+		return ""
+	}
+	return string(out)
 }
 
 // The SHA-256 of a file: 64 lower-case hex digits. ok = false: it cannot be read.
 sha256_file :: proc(path: string, allocator: Allocator = context.temp_allocator) -> (sum: string, ok: bool) {
-	data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.allocator, path)
-	if err != .None { return "", false }
+	data, read_ok := toolbox_read_file(context.allocator, path)
+	if !read_ok { return "", false }
 	defer memory.allocator_free_slice(context.allocator, data)
 	return sha256_hex(data, allocator), true
+}
+
+@(private = "file")
+process_wait_normalized :: proc(p: os.Process, limit: time.Duration = -1) -> (os.Process_State, os.Error) {
+	st, err := os.process_wait(p, limit)
+	#if target.OS == .Linux {
+		if err == .None && st.exit_code > 128 && st.exit_code < 192 { st.exit_code -= 128 }
+	}
+	return st, err
+}
+
+@(private = "file")
+toolbox_read_file :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
+	file, opened := os.file_open_handle(path, {.Read})
+	if !opened { return nil, false }
+	defer _ = os.file_close_handle(&file)
+	out := collections.array_alloc_make(allocator, u8)
+	chunk: [4096]u8
+	for {
+		n, read_ok := os.file_read_handle(&file, chunk[:])
+		if !read_ok {
+			collections.array_alloc_destroy(&out)
+			return nil, false
+		}
+		if n == 0 { break }
+		if !collections.array_alloc_append_slice(&out, chunk[:n]) {
+			collections.array_alloc_destroy(&out)
+			return nil, false
+		}
+	}
+	return collections.array_alloc_slice(&out), true
 }
 
 // A line where a run's output goes: the log when there is one, else the standard output.

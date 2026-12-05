@@ -5,8 +5,8 @@
 // build.
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:memory"
 fmt :: #import "formula:format"
 

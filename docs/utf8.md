@@ -1,11 +1,11 @@
 # utf8: portable SIMD UTF-8 validation
 
-`gt:utf8` validates UTF-8 byte slices sixteen bytes at a time using portable `#simd[16]u8` and `base:intrinsics` only
+`trame:utf8` validates UTF-8 byte slices sixteen bytes at a time using portable `#simd[16]u8` and `base:intrinsics` only
 (no `core:` imports). Algorithm: John Keiser and Daniel Lemire, "Validating UTF-8 In Less Than One Instruction Per Byte"
 (2021). Design: [src/md/infrastructure/utf8.md](../src/md/infrastructure/utf8.md).
 
 ```odin
-import tk_utf8 "gt:utf8"
+import tk_utf8 "trame:utf8"
 
 if !tk_utf8.valid(bytes) { return }
 if !tk_utf8.valid_string(text, reject_controls = true) { return }

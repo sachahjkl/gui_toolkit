@@ -1,6 +1,6 @@
 # base: what every package stands on
 
-`import base "gt:base"` (the package is named `gt_base`, so a program keeps its own `base`). Pure Odin, any target. It
+`import base "trame:base"` (the package is named `gt_base`, so a program keeps its own `base`). Pure Odin, any target. It
 holds the interface thread's check (`base.blocking`, [tasks.md](tasks.md)), the start clock (below), the opt-in performance checks
 (`base.perf_enabled`, `base.perf_skip`, [testing.md](testing.md)) and the readers of binary formats below.
 

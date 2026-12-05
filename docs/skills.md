@@ -6,9 +6,9 @@ copied when the skill is published.
 
 | Skill | What it is for |
 |---|---|
-| `gui-toolkit` | Building or changing a program on the toolkit: where state lives, work off the interface's thread, the tests, the changelog, and which page of this documentation to read for each subject. |
+| `trame` | Building or changing a program on Trame: where state lives, work off the interface's thread, the tests, the changelog, and which page of this documentation to read for each subject. |
 
-Its source is [skills/gui-toolkit/SKILL.md](../skills/gui-toolkit/SKILL.md).
+Its source is [skills/trame/SKILL.md](../skills/trame/SKILL.md).
 
 ## Install them in opencode
 
@@ -16,7 +16,7 @@ Add the site's catalog to `opencode.json`, in your project or in `~/.config/open
 
 ```json
 {
-	"skills": ["https://gt.sacha.house/skills/"]
+	"skills": ["https://trame.froment.software/skills/"]
 }
 ```
 
@@ -24,7 +24,7 @@ opencode downloads the skills from there. The catalog's version is the toolkit's
 them again after each release.
 
 Or unpack `gt-skills.zip` from the [latest release](https://github.com/sachahjkl/gui_toolkit/releases/latest) into
-`~/.config/opencode/skills`. It holds the folder `gui-toolkit/`.
+`~/.config/opencode/skills`. It holds the folder `trame/`.
 
 ## Install them in Claude Code
 

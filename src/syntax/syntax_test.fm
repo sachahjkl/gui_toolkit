@@ -138,11 +138,11 @@ lex_and_formula_have_their_colours :: proc(t: ^testing.T) {
 	}
 	check(t, "lex", "let\n  base = { host = \"cache\", memory = 64 MiB } // the base\nin\n  if base.memory > 1 then [base.host] |> join_text(\" \") else []",
 		{{"let", .Keyword}, {"\"cache\"", .Str}, {"// the base", .Comment}, {"if", .Keyword}, {"then", .Keyword}, {"join_text", .Func}})
-	check(t, "formula", "module hello\n\n/* a /* nested */ note */\nsquare :: proc(a: int) -> int { return a * a } // twice\n",
-		{{"module", .Keyword}, {"/* a /* nested */ note */", .Comment}, {"proc", .Keyword}, {"int", .Type}, {"return", .Keyword}, {"// twice", .Comment}})
+	check(t, "formula", "#module hello\n#import \"std:os\"\n\n/* a /* nested */ note */\nsquare :: proc(a: int) -> int { return a * a } // twice\n",
+		{{"#module", .Func}, {"#import", .Func}, {"\"std:os\"", .Str}, {"/* a /* nested */ note */", .Comment}, {"proc", .Keyword}, {"int", .Type}, {"return", .Keyword}, {"// twice", .Comment}})
 	lex, _ := guess("let\n  cfg = base with { memory = base.memory + 512 KiB }\nin\n  [cfg.host] |> join_text(\" · \")")
 	testing.expectf(t, lex.label == "Lex", "a lex snippet: %s", fmt.value(lex.label))
-	fm, _ := guess("module hello\n\nsquare :: proc(a: int) -> int { return a * a }\n\nmain :: proc() -> int { return square(4) + 26 }")
+	fm, _ := guess("#module hello\n#import \"std:os\"\n\nsquare :: proc(a: int) -> int { return a * a }\n\nmain :: proc() -> int { return square(4) + 26 }")
 	testing.expectf(t, fm.label == "Formula", "a formula snippet: %s", fmt.value(fm.label))
 }
 

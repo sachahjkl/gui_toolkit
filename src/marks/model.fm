@@ -72,7 +72,7 @@ shape_refresh :: proc(doc: ^Doc, s: ^Shape) {
 	}
 }
 
-// The pen's ink of a shape: doc.pen at the style's width (its tapers in proportion), through gt:ink.
+// The pen's ink of a shape: doc.pen at the style's width (its tapers in proportion), through trame:ink.
 pen_of :: proc(doc: ^Doc, s: ^Shape) -> ink.Pen {
 	w := max(stroke_px(doc, s), 0.1)
 	return doc.pen.width > 0 ? ink.scaled(doc.pen, w / doc.pen.width) : ink.Pen{nib = .Round, width = w}

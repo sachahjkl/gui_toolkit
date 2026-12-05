@@ -5,7 +5,7 @@
 #import "formula:testing"
 core_image :: #import "formula:image"
 jpeg :: #import "formula:image"
-image :: #import "gt:image"
+image :: #import "trame:image"
 #import "formula:memory"
 #import "formula:os"
 fmt :: #import "formula:format"

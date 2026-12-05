@@ -1,10 +1,10 @@
 #module tk_image
 
 // A picture file of any format a screenshot tool or a chat meets (PNG, JPEG, WebP, BMP, GIF), read by its first bytes,
-// not by its name: a file renamed, or one a browser saved with the wrong extension, still opens. PNG is gt:png's
+// not by its name: a file renamed, or one a browser saved with the wrong extension, still opens. PNG is trame:png's
 // decoder; JPEG (baseline and progressive) is zune-jpeg's in the native library when the program has it (IMAGE_JPEG,
 // jpeg_native.odin), else the Odin core's; BMP is the Odin core's, as the clipboard reads it; WebP is libwebp's
-// (webp.odin); GIF is gt:gif's, its first frame (src/md/features/image-decode.md).
+// (webp.odin); GIF is trame:gif's, its first frame (src/md/features/image-decode.md).
 //
 // Before any pixel is allocated, the picture's size is read from its header (file_dimensions) and checked against the
 // options' limits; a decode that will hold many bytes waits for them at the process's gate (gate.odin).

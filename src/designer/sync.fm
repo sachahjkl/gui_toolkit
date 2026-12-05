@@ -1,4 +1,4 @@
-// Off-thread `gt:tasks` async sync state machine, baseline/dirty tracking, and `gt:undo` history for `gt:designer`.
+// Off-thread `trame:tasks` async sync state machine, baseline/dirty tracking, and `trame:undo` history for `trame:designer`.
 #module designer
 
 #import "formula:collections"
@@ -120,7 +120,7 @@ Session :: struct {
 }
 
 // Initializes a live designer session bound to `target` with compile-time `schema`.
-// Dispatches an async file read on `gt:tasks` when `auto_load` is true (never reads on the UI thread).
+// Dispatches an async file read on `trame:tasks` when `auto_load` is true (never reads on the UI thread).
 session_init :: proc(
 	sess:        ^Session,
 	schema:      Schema,
@@ -323,7 +323,7 @@ session_mark_dirty :: proc(sess: ^Session) {
 	}
 }
 
-// Captures a full value snapshot of the bound struct (safe to store in `gt:undo`).
+// Captures a full value snapshot of the bound struct (safe to store in `trame:undo`).
 snapshot_capture :: proc(sess: ^Session, allocator: Allocator) -> Snapshot {
 	snap: Snapshot
 	if sess.data == nil || sess.struct_size <= 0 do return snap
@@ -576,7 +576,7 @@ session_refresh_preview :: proc(sess: ^Session) {
 	patch_result_destroy(&res, a)
 }
 
-// Dispatches an off-thread file read on `gt:tasks` to load `sess.source_path` and refresh `disk_hash`.
+// Dispatches an off-thread file read on `trame:tasks` to load `sess.source_path` and refresh `disk_hash`.
 session_reload :: proc(sess: ^Session) -> bool {
 	if sess.source_path == "" || sess.worker == nil do return false
 	if sess.in_flight do return false
@@ -599,7 +599,7 @@ session_reload :: proc(sess: ^Session) -> bool {
 	return true
 }
 
-// Dispatches an off-thread AST patch + `fsx.write_atomic` save on `gt:tasks` (never blocks UI thread).
+// Dispatches an off-thread AST patch + `fsx.write_atomic` save on `trame:tasks` (never blocks UI thread).
 session_save :: proc(sess: ^Session, ignore_conflict: bool = false, force_overwrite_expr: bool = false) -> bool {
 	a := os.heap_allocator()
 	if sess.source_path == "" || sess.worker == nil {

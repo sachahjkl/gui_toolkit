@@ -1,6 +1,6 @@
 # film: videos of an interface
 
-`gt:film` records a program made with the toolkit as a video file, as a person would use it: a pointer that glides and
+`trame:film` records a program made with the toolkit as a video file, as a person would use it: a pointer that glides and
 clicks, keys, typed words. The program draws its frames headless, on its graphics card, on the film's clock: a film is
 made faster than it plays, and two runs give the same pictures. Design:
 [src/md/features/film.md](../src/md/features/film.md).

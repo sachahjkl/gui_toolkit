@@ -5,7 +5,7 @@
 #import "formula:posix"
 #import "formula:testing"
 time :: #import "formula:temporal"
-crashsite :: #import "gt:testkit/crashsite"
+crashsite :: #import "trame:testkit/crashsite"
 #import "formula:os"
 #import "base:intrinsics"
 #import "formula:threads"

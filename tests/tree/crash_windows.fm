@@ -2,7 +2,7 @@
 #module tree_test
 
 #import "formula:os"
-crash :: #import "gt:crash"
+crash :: #import "trame:crash"
 
 // run_tests names a folder for crash reports: a crash of this process then says its stack in the CI's log (on Windows
 // the test runner says nothing of an access violation, and the tree's tests crashed there with no word). Called by the

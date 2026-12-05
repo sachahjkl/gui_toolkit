@@ -1,12 +1,12 @@
 // What a user does to an interface, through testkit/session: no window of the system, input through the event path, the real renderer's pixels, the session's clock.
 // One file per subject.
-//   odin test tests/scenarios -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/scenarios -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module scenarios_test
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 #import "formula:memory"
 fmt :: #import "formula:format"
 

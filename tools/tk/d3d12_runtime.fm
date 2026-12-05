@@ -74,7 +74,7 @@ d3d12_runtime_check :: proc(dest: string, debug: bool = false) -> string {
 	return ""
 }
 
-// Compresses `<dest>/D3D12/D3D12Core.dll` into `<dest>/D3D12/D3D12Core.dll.zlib` with gt:flate so embedded binaries shrink.
+// Compresses `<dest>/D3D12/D3D12Core.dll` into `<dest>/D3D12/D3D12Core.dll.zlib` with trame:flate so embedded binaries shrink.
 @(private = "file")
 compress_agility_core :: proc(dest: string) -> string {
 	src := join({dest, AGILITY_DIR, AGILITY_FILES[0].name})

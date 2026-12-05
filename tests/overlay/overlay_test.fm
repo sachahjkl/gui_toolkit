@@ -1,12 +1,12 @@
 // Overlay windows (platform/overlay.odin): the output an area names, the monitors' logical places, the input region in
 // physical pixels. Pure: no window opens.
-//   odin test tests/overlay -collection:gt=src -vet
+//   odin test tests/overlay -collection:trame=src -vet
 #module overlay_test
 
 #import "formula:testing"
-#import "gt:platform"
+#import "trame:platform"
 
-// Two outputs side by side, the second one at 1.5: as gt:capture gives them.
+// Two outputs side by side, the second one at 1.5: as trame:capture gives them.
 @(private = "file")
 OUTPUTS := [2][4]int{{0, 0, 1920, 1080}, {1920, 0, 1707, 960}}
 
@@ -39,7 +39,7 @@ no_area_is_the_systems_choice :: proc(t: ^testing.T) {
 	testing.expect_value(t, platform.overlay_output_index(nil, {0, 0, 10, 10}), -1)
 }
 
-// gt:capture's rule: origins by the smallest scale, sizes by their own.
+// trame:capture's rule: origins by the smallest scale, sizes by their own.
 @(test)
 monitors_have_gt_captures_logical_places :: proc(t: ^testing.T) {
 	physical := [][4]int{{0, 0, 1920, 1080}, {1920, 0, 2560, 1440}}

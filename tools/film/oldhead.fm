@@ -1,7 +1,7 @@
 #module film_tool
 
 #import "../../examples/showcase"
-#import "gt:film"
+#import "trame:film"
 
 // Old Head: the showcase in a theme of 1995 made of data alone (grey faces, two-tone bevels, square corners, a navy
 // selection, a navy caption band with square keys, scroll bars of keys), its densest scenes one after another: the

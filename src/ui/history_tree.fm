@@ -1,5 +1,5 @@
 // Generalized pan/zoom branching history tree canvas widget (src/md/features/history-tree.md).
-// Decoupled from `gt:undo`: callers pass pre-placed `[]History_Tree_Node` slices from `undo.tree_place`
+// Decoupled from `trame:undo`: callers pass pre-placed `[]History_Tree_Node` slices from `undo.tree_place`
 // or any domain tree (such as browser tab session history). Zero package globals.
 #module ui
 

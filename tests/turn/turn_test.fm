@@ -1,10 +1,10 @@
-// gt:turn: exact quarters, agreement with core:math elsewhere, atan2 of the axes, wrap, the conversions.
-//   odin test tests/turn -collection:gt=src -vet
+// trame:turn: exact quarters, agreement with core:math elsewhere, atan2 of the axes, wrap, the conversions.
+//   odin test tests/turn -collection:trame=src -vet
 #module turn_test
 
 #import "formula:math"
 #import "formula:testing"
-turn :: #import "gt:turn"
+turn :: #import "trame:turn"
 fmt :: #import "formula:format"
 
 @(test)

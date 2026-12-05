@@ -7,7 +7,7 @@ fmt :: #import "formula:format"
 #import "formula:strings"
 #import "formula:linux"
 #import "formula:testing"
-#import "gt:process"
+#import "trame:process"
 #import "base:target"
 #import "formula:temporal"
 

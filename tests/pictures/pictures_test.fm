@@ -1,6 +1,6 @@
-// gt:pictures: the size classes, a picture decoded on the chores and made a texture at the next build, two places of
+// trame:pictures: the size classes, a picture decoded on the chores and made a texture at the next build, two places of
 // nearly one size on one texture, the budget that drops the least recent and never what is shown, a broken file Failed.
-//   odin test tests/pictures -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/pictures -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module pictures_test
 
 #import "base:runtime"
@@ -8,14 +8,14 @@ base64 :: #import "formula:encoding"
 #import "formula:sync"
 #import "formula:testing"
 time :: #import "formula:temporal"
-image :: #import "gt:image"
-pictures :: #import "gt:pictures"
-png :: #import "gt:png"
-#import "gt:draw"
-#import "gt:render"
-#import "gt:tasks"
-#import "gt:testkit/session"
-#import "gt:ui"
+image :: #import "trame:image"
+pictures :: #import "trame:pictures"
+png :: #import "trame:png"
+#import "trame:draw"
+#import "trame:render"
+#import "trame:tasks"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:memory"
 #import "formula:os"
 fmt :: #import "formula:format"

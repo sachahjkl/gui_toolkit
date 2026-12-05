@@ -1,6 +1,6 @@
 # ascii: the case of names and protocols
 
-`import "gt:ascii"` (or the relative path of the submodule). Pure Odin, any target.
+`import "trame:ascii"` (or the relative path of the submodule). Pure Odin, any target.
 
 Only `A`-`Z` and `a`-`z` change case. The Kelvin sign U+212A and the long s U+017F stay what they are. Use these
 procedures for names and protocols: HTTP header names, font family names, CSS keywords, file extensions, process names.

@@ -1,6 +1,6 @@
 # Secrets sealed for the user
 
-`gt:secrets` (`tk_secrets`) seals a secret (a password, a token) for the user's account. A program keeps a field in its
+`trame:secrets` (`tk_secrets`) seals a secret (a password, a token) for the user's account. A program keeps a field in its
 own file; the field stands for the secret. opencode native (its servers' passwords) and Wren (its keys) each had their
 own copy of this; this package replaces both.
 

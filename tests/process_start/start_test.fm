@@ -1,4 +1,4 @@
-// gt:process's start and run: children started from many threads at once, each with its own input, output, error and
+// trame:process's start and run: children started from many threads at once, each with its own input, output, error and
 // exit code. The children are this test program, started again with CHILD_ENV set: its @(init) acts and ends before the
 // test runner starts. (A test package of its own, not src/process: Odin builds a package's _test files into every
 // program that imports it, and this @(init) would then run at each program's start.)
@@ -15,8 +15,8 @@ mem :: #import "formula:memory"
 #import "formula:testing"
 thread :: #import "formula:threads"
 time :: #import "formula:temporal"
-#import "gt:process"
-testkit :: #import "gt:testkit"
+#import "trame:process"
+testkit :: #import "trame:testkit"
 #import "formula:collections"
 #import "base:target"
 

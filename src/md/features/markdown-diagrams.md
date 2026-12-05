@@ -1,8 +1,8 @@
 # Mermaid diagrams in Markdown
 
 A ````mermaid``` block in any Markdown a program shows is drawn as its diagram. papier and opencode native each laid
-out the blocks with `gt:mermaid`, for each theme lightness, and kept the drawings in a cache. The shared layer is in
-`gt:markdown`:
+out the blocks with `trame:mermaid`, for each theme lightness, and kept the drawings in a cache. The shared layer is in
+`trame:markdown`:
 
 - `markdown.Diagrams`: the cache, by the text's hash and the lightness, bounded.
 - `View_Options.diagrams`: when set, `view` draws a closed mermaid block as its diagram.
@@ -11,7 +11,7 @@ out the blocks with `gt:mermaid`, for each theme lightness, and kept the drawing
 
 ## Decisions
 
-- **The layout is a procedure the program gives (`Diagrams.layout`), usually `mermaid.layout`.** `gt:mermaid` links
+- **The layout is a procedure the program gives (`Diagrams.layout`), usually `mermaid.layout`.** `trame:mermaid` links
   the native library (gt_native). If `markdown` imported `mermaid`, every program that shows Markdown would link it,
   wanted or not, and the markdown tests would need the native library on every system. With a procedure, `markdown`
   imports `svg` only (pure Odin). Dependencies: `markdown` → `svg` → `draw`, `font`, `paint`, `ascii`, `turn`;

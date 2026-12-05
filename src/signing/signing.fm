@@ -1,33 +1,43 @@
 // Package tk_signing: Ed25519 keys as text. A public key, or the 32-byte seed of a private one, is written as base64url
 // without padding: the form a program builds in (a product's public key), a release workflow keeps in a secret, and
-// the licence and update packages read. (Named tk_signing: import it as `signing "<toolkit>/signing"`.)
+// the licence and update packages read. (Named tk_signing: import it as `signing :: #import "trame:signing"`.)
 #module tk_signing
 
 ed25519 :: #import "formula:crypto"
 base64 :: #import "formula:encoding"
 #import "formula:strings"
 #import "formula:memory"
-#import "formula:os"
 
 // A key (public, or the seed of a private one) of base64url text: its 32 bytes. White space around it is ignored.
 key_decode :: proc(text: string) -> (key: [32]byte, ok: bool) {
-	b, err := (proc(allocator: Allocator, text: string) -> ([]u8, base64.Encoding_Error) { if strings.index_byte(text, '=') >= 0 do return nil, .Invalid_Padding; n, n_err := base64.base64url_decoded_len(transmute([]u8)text); if n_err != .None do return nil, n_err; buf, ok := memory.allocator_allocate_bytes_non_zeroed(allocator, n, 1); if !ok do return nil, .Buffer_Too_Small; return base64.base64url_decode(buf, text) })(context.temp_allocator, strings.trim_space(text))
-	if err != .None || len(b) != 32 { return {}, false }
-	copy(key[:], b)
+	trimmed := strings.trim_space(text)
+	if strings.index_byte(trimmed, '=') >= 0 { return {}, false }
+	n, n_err := base64.base64url_decoded_len(transmute([]u8)trimmed)
+	if n_err != .None || n != len(key) { return {}, false }
+	decoded, err := base64.base64url_decode(key[:], trimmed)
+	if err != .None || len(decoded) != len(key) { return {}, false }
 	return key, true
 }
 
 // The base64url text of a key (no padding).
 key_encode :: proc(key: []byte, allocator: Allocator = context.allocator) -> string {
-	return (proc(allocator: Allocator, src: []u8) -> string { n := base64.base64url_encoded_len(len(src), false); buf, ok := memory.allocator_allocate_bytes_non_zeroed(allocator, n, 1); if !ok do return ""; written, err := base64.base64url_encode(buf, src, false); if err != .None do return ""; return transmute(string)written })(allocator, key)
+	n := base64.base64url_encoded_len(len(key), false)
+	buf, ok := memory.allocator_allocate_bytes_non_zeroed(allocator, n, 1)
+	if !ok { return "" }
+	written, err := base64.base64url_encode(buf, key, false)
+	if err != .None {
+		memory.allocator_free_bytes(allocator, buf)
+		return ""
+	}
+	return transmute(string)written
 }
 
 // The public key (base64url) of a private key's 32-byte seed. False: `seed` is not 32 bytes.
 public_key_of :: proc(seed: []byte, allocator: Allocator = context.allocator) -> (key: string, ok: bool) {
+	if len(seed) != ed25519.ED25519_SEED_SIZE { return "", false }
 	private_key: ed25519.Ed25519_Seed
-	if !(proc(_dst: ^ed25519.Ed25519_Seed, _src: []u8) -> bool { if len(_src) != ed25519.ED25519_SEED_SIZE do return false; for _i in 0 ..< ed25519.ED25519_SEED_SIZE { _dst^[_i] = _src[_i] }; return true })(&private_key, seed) { return "", false }
-	defer (proc(_k: ^ed25519.Ed25519_Seed) { _k^ = {} })(&private_key)
-	public_bytes: [ed25519.ED25519_PUBLIC_KEY_SIZE]byte
-	(proc(_k: ^ed25519.Ed25519_Seed, _dst: []u8) { _pub := ed25519.ed25519_public_key(_k^); if len(_dst) >= ed25519.ED25519_PUBLIC_KEY_SIZE { for _i in 0 ..< ed25519.ED25519_PUBLIC_KEY_SIZE { _dst[_i] = _pub[_i] } } })(&private_key, public_bytes[:])
+	copy(private_key[:], seed)
+	defer private_key = {}
+	public_bytes := ed25519.ed25519_public_key(private_key)
 	return key_encode(public_bytes[:], allocator), true
 }

@@ -1,10 +1,10 @@
 // Fonts held in memory, loaded again and again: a program, or a test package, makes a font state per window and loads
 // the fonts compiled into it into each one.
-//   odin test tests/font_memory -collection:gt=src -vet
+//   odin test tests/font_memory -collection:trame=src -vet
 #module font_memory_test
 
 #import "formula:testing"
-#import "gt:font"
+#import "trame:font"
 #import "formula:memory"
 fmt :: #import "formula:format"
 

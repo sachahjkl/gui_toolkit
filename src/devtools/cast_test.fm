@@ -21,7 +21,7 @@ a_frame_of_a_cast_that_ended_says_nothing :: proc(t: ^testing.T) {
 	h := os.heap_allocator()
 	raw := render.Capture_Raw{size = {1, 1}, pixels = memory.allocator_make_slice(h, u8, 4)}
 	srv.encoding = 1
-	encode_run((proc(_alloc: Allocator, _val: Encode_Job) -> ^Encode_Job { _p := memory.allocator_new(_alloc, Encode_Job); if _p != nil do _p^ = _val; return _p })(h, Encode_Job{srv = srv, raw = raw, frame = true, session = OLD, meta = strings.clone_or_empty(h, "")}))
+	encode_run(encode_job_new(h, Encode_Job{srv = srv, raw = raw, frame = true, session = OLD, meta = strings.clone_or_empty(h, "")}))
 	testing.expect_value(t, srv.cast_same, u64(0))
 	testing.expect_value(t, srv.cast_hash, u64(1234))
 	testing.expect_value(t, srv.screencast.phase, Cast_Phase.Sent)

@@ -1,6 +1,6 @@
 # release: a program's release
 
-`import release "gt:release"` (the package is named `tk_release`). The steps of a release, the same on a laptop and in a
+`import release "trame:release"` (the package is named `tk_release`). The steps of a release, the same on a laptop and in a
 release workflow; a project's own tool (`tools/<tool>`) gives them its `Release_Options` and calls them as its commands.
 
 ```odin
@@ -45,7 +45,7 @@ version given) without the key is refused; a package without a version is not si
 as a secret and uploads `<dist>/*`.
 
 The pure parts are there for a project's own steps: `semver`, `semver_newer`; the version line's (`version_of`,
-`version_set`) are `gt:toolbox`'s ([toolbox.md](toolbox.md)). The changelog's are in `gt:changelog` ([changelog.md](changelog.md)).
+`version_set`) are `trame:toolbox`'s ([toolbox.md](toolbox.md)). The changelog's are in `trame:changelog` ([changelog.md](changelog.md)).
 
 A release workflow on a tag `v*` runs the project's checks, `package`, then `gh release create <tag> <dist>/* --notes-file`
 with `notes`' output (classeur's and papier's `.github/workflows/release.yml`).

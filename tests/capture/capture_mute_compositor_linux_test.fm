@@ -14,7 +14,7 @@ fmt :: #import "formula:format"
 #import "formula:testing"
 thread :: #import "formula:threads"
 time :: #import "formula:temporal"
-#import "gt:capture"
+#import "trame:capture"
 
 // The bound of the whole open: a round trip waits two seconds at most, an open makes two.
 @(private = "file") MUTE_BOUND :: 10 * time.Second

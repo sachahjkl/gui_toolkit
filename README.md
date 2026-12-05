@@ -1,11 +1,11 @@
-<p align="center"><img src=".project/image.png" width="128" alt="gui_toolkit logo"></p>
+<p align="center"><img src="brand/logo/trame.svg" width="128" alt="Trame logo"></p>
 
-<h1 align="center">gui_toolkit</h1>
+<h1 align="center">Trame</h1>
 
 <p align="center"><b>A fast, native, immediate-mode GUI toolkit.</b></p>
 
 <p align="center"><a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.381.0-1d57ba" alt="version 0.381.0"></a>
-<a href="https://gt.sacha.house/"><img src="https://img.shields.io/badge/site-gt.sacha.house-56b6c2" alt="site"></a></p>
+<a href="https://trame.froment.software/"><img src="https://img.shields.io/badge/site-trame.froment.software-56b6c2" alt="site"></a></p>
 
 A native GUI toolkit in [Formula](https://github.com/sachahjkl/formula). You describe the interface in code on every frame; it keeps the state between
 frames and draws with its own renderer: Direct3D 12 on Windows, Vulkan on Linux.
@@ -27,7 +27,7 @@ On Windows it needs nothing beyond Formula's standard library, the vendored bind
     ./build.sh docking      # panels around the content: docked, tabbed, floated and docked back by a drag
     ./build.sh todo -debug
 
-`build.bat` and `./build.sh` build `tools/tk` (`formula build --emit-obj --collection gt=src --collection vendor=vendor tools/tk`) and run `tk build`. Every other step is a command of `./build/tk`: `ci`, `desktop_tests`,
+`build.bat` and `./build.sh` build `tools/tk` (`formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk`) and run `tk build`. Every other step is a command of `./build/tk`: `ci`, `desktop_tests`,
 `release`, `cdp`, `screenshots`, `site_build`, `doc_check`... (the head of `tools/tk/main.fm`). On Linux, `nix develop` provides the pinned Formula compiler and build tools (`flake.nix`).
 
 Needs the Formula compiler (pinned in `flake.nix`) and, on Windows 10+, MSVC (Visual Studio or its Build Tools) and `lld-link`. **Linux**
@@ -50,7 +50,7 @@ few lines (`examples/hello`), the backends and options, the tests, the versions,
 | ![An export dialog: its header and the close button in its corner](docs/screenshots/showcase_dialog.webp) | ![A confirmation: four files deleted for good](docs/screenshots/showcase_confirm.webp) |
 | **Dialogs**: `dialog_header` with its close button, `dialog_body`, `dialog_buttons`; it fades in | **`ui.confirm`**, and `ui.prompt` for an answer typed in |
 | ![The settings page: the themes as cards, the user's own under them](docs/screenshots/showcase_settings_advanced.webp) | ![A node graph and its inspector, Glacier light, edged](docs/screenshots/showcase_graph_light.webp) |
-| **Settings**: `prefs_page` with the standard sets, groups, the folded Advanced part, search, export | **Node graph**: `gt:flowgraph`, `ui.node_graph`, `ui.node_inspector` |
+| **Settings**: `prefs_page` with the standard sets, groups, the folded Advanced part, search, export | **Node graph**: `trame:flowgraph`, `ui.node_graph`, `ui.node_inspector` |
 | ![Toasts over the graph: saved, copied, slow, failed](docs/screenshots/showcase_toasts.webp) | ![Every theme as a card, the finishes and versions](docs/screenshots/showcase_themes.webp) |
 | **Toasts**: `ui.announce` | **26 themes** and a user's own, four finishes, dark and light |
 | ![The edged finish on Kernel](docs/screenshots/showcase_controls_edged.webp) | ![Data: 20,000-row virtualized table and file tree](docs/screenshots/data.png) |
@@ -66,6 +66,9 @@ Screenshots are regenerated with `./build/tk screenshots -build` (default settin
 ## What it looks like
 
 ```formula
+#import "trame:ui"
+host :: #import "trame:host"
+
 if ui.style({width = ui.fill(), radius = em * 0.45}) {
 	if ui.row(.Center) {
 		res := ui.line_edit("###new_task", &app.input, {placeholder = "What needs doing?"})
@@ -255,7 +258,7 @@ the version when one is published ([CONTRIBUTING.md](CONTRIBUTING.md)).
   Rendering, Update, Session), applied as they change (`standard_watch`): pages, groups, a folded Advanced part, search,
   reset, export to JSON / TOML / INI, the themes as cards and the user's own themes file
   ([docs/prefs_page.md](docs/prefs_page.md), [docs/settings.md](docs/settings.md)).
-- **Node graphs**: `gt:flowgraph` holds a graph a person edits and runs (a catalog of kinds, edits that keep it valid,
+- **Node graphs**: `trame:flowgraph` holds a graph a person edits and runs (a catalog of kinds, edits that keep it valid,
   a run as a state machine per node, JSON); `ui.node_graph` draws and edits it (ports by kind, links, band selection,
   zoom, minimap, a run's states) and `ui.node_inspector` edits a node from its kind's schema
   ([docs/flowgraph.md](docs/flowgraph.md), [docs/node_graph.md](docs/node_graph.md)).
@@ -285,7 +288,7 @@ Not there yet: a macOS backend; off Windows, color glyphs in SVG and sbix; on Li
 
 ## Testing
 
-Build `tools/run_tests` with `formula build --emit-obj --collection gt=src --collection vendor=vendor tools/run_tests -o build/run_tests.o && cc -no-pie build/run_tests.o -lm -ldl -lpthread -o build/run_tests` (on Windows, pass `--target windows` and link with `lld-link`). `./build/run_tests affine` runs the unit tests of the affine helpers. `./build/run_tests keyboard`
+Build `tools/run_tests` with `formula build --emit-obj --collection trame=src --collection vendor=vendor tools/run_tests -o build/run_tests.o && cc -no-pie build/run_tests.o -lm -ldl -lpthread -o build/run_tests` (on Windows, pass `--target windows` and link with `lld-link`). `./build/run_tests affine` runs the unit tests of the affine helpers. `./build/run_tests keyboard`
 drives menus, submenus, lists, line edit history and wrapped text with synthetic input, without a window;
 `tests/status` the sample history (ring, resize, statistics, rates) and the frame graph's scale and hit testing;
 `tests/chrome` the integrated title bar's hit test (zones, edges, maximized) and regions, the virtualized list, the wrap

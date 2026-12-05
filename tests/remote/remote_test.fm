@@ -1,9 +1,9 @@
 // tk_remote: a reading's state, and the ticket that drops the answer of a reading given up.
-//   odin test tests/remote -collection:gt=src -vet
+//   odin test tests/remote -collection:trame=src -vet
 #module remote_test
 
 #import "formula:testing"
-remote :: #import "gt:remote"
+remote :: #import "trame:remote"
 
 @(test)
 an_answer_of_an_old_ticket_is_dropped :: proc(t: ^testing.T) {

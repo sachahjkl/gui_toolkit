@@ -1,7 +1,7 @@
 // src/changelog with tools/changelog's options, on a throwaway checkout (a CHANGELOG.md, the file that holds the version,
 // fragments): well formed and malformed fragments, new_fragment, check (orphans, duplicates, a release), assemble with and
 // without fragments, section; and a project of its own (no version file, a hand-written [Unreleased] section).
-//   odin test tests/changelog -collection:gt=src -vet
+//   odin test tests/changelog -collection:trame=src -vet
 #module changelog_test
 
 fmt :: #import "formula:format"
@@ -9,8 +9,8 @@ fmt :: #import "formula:format"
 #import "formula:strings"
 #import "formula:testing"
 tool :: #import "../../tools/changelog"
-changelog :: #import "gt:changelog"
-#import "gt:testkit"
+changelog :: #import "trame:changelog"
+#import "trame:testkit"
 #import "formula:collections"
 
 @(private = "file") BASE_VERSION :: "1.2.3"

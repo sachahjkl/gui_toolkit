@@ -1,14 +1,14 @@
 // A tab dragged out of its bar (ui/tab_out.odin, src/md/features/tab-drag-out.md): the transport each system gets, the gap
 // under the pointer, the machine from the press to each end (Window transport between two offscreen windows, Icon
 // through a scripted system drag), the room the tabs make and the marker in a built bar, the drag icon's pixels.
-//   odin test tests/tab_out -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/tab_out -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module tab_out_test
 
 fmt :: #import "formula:format"
 #import "formula:testing"
-#import "gt:platform"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:platform"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

@@ -239,7 +239,7 @@ test_lines_per_package :: proc(t: ^testing.T) {
 	testing.expect(t, slice.contains(lines[0], "-define:ODIN_TEST_THREADS=1"), "one_thread: one thread")
 	testing.expect(t, !slice.contains(lines[1], "-define:ODIN_TEST_THREADS=1") && slice.contains(lines[1], "-out:build/test_src_fs" + EXE_SUFFIX))
 	tool := (strings.join(context.temp_allocator, lines[2], " ") or_else "")
-	testing.expect(t, strings.has_prefix(tool, "odin test tools/sampletool -collection:gt="), tool)
+	testing.expect(t, strings.has_prefix(tool, "odin test tools/sampletool -collection:trame="), tool)
 	testing.expect(t, !strings.contains(tool, LINUX_LINK_FLAG) && !strings.contains(tool, "TOOLKIT_BLOCKING_CHECK"), "the tool links nothing native")
 
 	named := test_lines(o, "sample.test_a,sample.test_b")

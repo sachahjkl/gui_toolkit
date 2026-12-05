@@ -7,11 +7,11 @@
 // toasts/floating views, covering the native child while menus or modals are open).
 
 #import "formula:testing"
-#import "gt:draw"
-#import "gt:render"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:draw"
+#import "trame:render"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file")

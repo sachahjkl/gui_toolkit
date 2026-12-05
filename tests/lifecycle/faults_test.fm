@@ -1,13 +1,13 @@
 // What the system does not fail on demand, forced (render/faults.odin):
-//   odin test tests/lifecycle -collection:gt=src -vet -define:TOOLKIT_RENDER_FAULTS=true
-//   odin test tests/lifecycle -collection:gt=src -vet -define:TOOLKIT_RENDER_FAULTS=true
+//   odin test tests/lifecycle -collection:trame=src -vet -define:TOOLKIT_RENDER_FAULTS=true
+//   odin test tests/lifecycle -collection:trame=src -vet -define:TOOLKIT_RENDER_FAULTS=true
 #module lifecycle_test
 
 @(require) #import "formula:testing"
 @(require) time :: #import "formula:temporal"
-@(require) #import "gt:draw"
-@(require) #import "gt:font"
-@(require) #import "gt:render"
+@(require) #import "trame:draw"
+@(require) #import "trame:font"
+@(require) #import "trame:render"
 #import "formula:os"
 fmt :: #import "formula:format"
 

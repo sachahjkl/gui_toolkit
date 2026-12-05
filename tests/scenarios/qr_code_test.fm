@@ -6,11 +6,11 @@
 fmt :: #import "formula:format"
 #import "formula:math"
 #import "formula:testing"
-#import "gt:qr"
-#import "gt:render"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:qr"
+#import "trame:render"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 #import "formula:os"
 
 @(private = "file") QR_WINDOW :: [2]int{320, 320}

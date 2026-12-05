@@ -140,15 +140,15 @@ conn_gone :: proc(c: ^Conn) -> bool { return sync.atomic_load(&c.done) }
 
 // Listens on 127.0.0.1:port. nil when the port cannot be had.
 start :: proc(win: ^platform.Window, port: int, title: string = "") -> ^Server {
-	l, err := (proc(_ep: struct { address: net.Ip_Address, port: int }, _bl: i32 = 128) -> (socket.Socket_Handle, socket.Socket_Error) { _l, _err := socket.tcp_listen(net.Socket_Address{address = _ep.address, port = u16(_ep.port)}, _bl); return _l.handle, _err })(struct { address: net.Ip_Address, port: int }{address = net.IP4_LOOPBACK, port = port})
+	listener, err := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = u16(port)}, 128)
 	if err != .None { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "devtools: cannot listen on 127.0.0.1:%d (%v)\n", fmt.value(port), fmt.value(int(err)))); return nil }
 	srv := memory.allocator_new(context.allocator, Server)
-	srv.port, srv.win, srv.listener = port, win, l
-	srv.title = strings.clone_or_empty(context.allocator, title != "" ? title : "gui_toolkit window")
+	srv.port, srv.win, srv.listener = port, win, listener.handle
+	srv.title = strings.clone_or_empty(context.allocator, title != "" ? title : "Trame window")
 	// (not to be guessed: the WebSocket's path needs it, and what serves it to a browser's page is refused)
 	raw: [TARGET_ID_BYTES]u8
 	crypto.rand_bytes(raw[:])
-	srv.id = string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(raw[:], context.allocator))
+	srv.id = devtools_hex_encode(raw[:], context.allocator)
 	srv.accepter = thread.create_and_start_with_poly_data(srv, accept_loop)
 	srv.ticking = thread.create_and_start_with_poly_data(srv, ticker)
 	_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "devtools: listening on ws://127.0.0.1:%d/devtools/page/%s (http://127.0.0.1:%d/json/list)\n", fmt.value(port), fmt.value(srv.id), fmt.value(port)))
@@ -185,9 +185,11 @@ stop :: proc(srv: ^Server, s: ^ui.State = nil) {
 		if srv == nil { return }
 		sync.atomic_store(&srv.stopping, true)
 		if srv.accepter != nil {   // (start_local has neither)
-			(proc(_h: socket.Socket_Handle) { _s := socket.Tcp_Stream{handle = _h}; socket.tcp_close(&_s) })(srv.listener)
+			devtools_close_handle(srv.listener)
 			// (accept may not return on a closed socket everywhere: a connection to ourselves unblocks it)
-			if s, err := (proc(_ep: struct { address: net.Ip_Address, port: int }) -> (socket.Socket_Handle, socket.Socket_Error) { _s, _err := socket.tcp_connect(net.Socket_Address{address = _ep.address, port = u16(_ep.port)}); return _s.handle, _err })(struct { address: net.Ip_Address, port: int }{address = net.IP4_LOOPBACK, port = srv.port}); err == .None { (proc(_h: socket.Socket_Handle) { _s := socket.Tcp_Stream{handle = _h}; socket.tcp_close(&_s) })(s) }
+			if wake_sock, err := socket.tcp_connect(net.Socket_Address{address = net.IP4_LOOPBACK, port = u16(srv.port)}); err == .None {
+				socket.tcp_close(&wake_sock)
+			}
 			thread.join(srv.accepter)
 			thread.destroy(srv.accepter)
 			thread.join(srv.ticking)
@@ -840,7 +842,7 @@ write_node :: proc(sb: ^strings.Allocator_Builder, srv: ^Server, s: ^ui.State, b
 	text := ui.box_text(b)
 	d := f32(dpi(srv))
 	fmt.printf_builder(sb, `{"key":"%x","name":%s,"text":%s,%s`, fmt.value(u64(b.key)), fmt.value(tk_json.quote(b.name)), fmt.value(tk_json.quote(text)), fmt.value(rect_json(b, d)))
-	if b.a11y != nil && b.a11y.role != .Unknown { fmt.printf_builder(sb, `,"role":"%v"`, fmt.value((proc "contextless" (_v: platform.A11y_Role) -> string { #partial switch _v { case .Unknown: return "Unknown"; case .Text_Run: return "Text_Run"; case .Cell: return "Cell"; case .Label: return "Label"; case .Image: return "Image"; case .Link: return "Link"; case .Row: return "Row"; case .List_Item: return "List_Item"; case .List_Marker: return "List_Marker"; case .Tree_Item: return "Tree_Item"; case .List_Box_Option: return "List_Box_Option"; case .Menu_Item: return "Menu_Item"; case .Menu_List_Option: return "Menu_List_Option"; case .Paragraph: return "Paragraph"; case .Generic_Container: return "Generic_Container"; case .Check_Box: return "Check_Box"; case .Radio_Button: return "Radio_Button"; case .Text_Input: return "Text_Input"; case .Button: return "Button"; case .Default_Button: return "Default_Button"; case .Pane: return "Pane"; case .Row_Header: return "Row_Header"; case .Column_Header: return "Column_Header"; case .Row_Group: return "Row_Group"; case .List: return "List"; case .Table: return "Table"; case .Layout_Table_Cell: return "Layout_Table_Cell"; case .Layout_Table_Row: return "Layout_Table_Row"; case .Layout_Table: return "Layout_Table"; case .Switch: return "Switch"; case .Menu: return "Menu"; case .Multiline_Text_Input: return "Multiline_Text_Input"; case .Search_Input: return "Search_Input"; case .Date_Input: return "Date_Input"; case .Date_Time_Input: return "Date_Time_Input"; case .Week_Input: return "Week_Input"; case .Month_Input: return "Month_Input"; case .Time_Input: return "Time_Input"; case .Email_Input: return "Email_Input"; case .Number_Input: return "Number_Input"; case .Password_Input: return "Password_Input"; case .Phone_Number_Input: return "Phone_Number_Input"; case .Url_Input: return "Url_Input"; case .Abbr: return "Abbr"; case .Alert: return "Alert"; case .Alert_Dialog: return "Alert_Dialog"; case .Application: return "Application"; case .Article: return "Article"; case .Audio: return "Audio"; case .Banner: return "Banner"; case .Blockquote: return "Blockquote"; case .Canvas: return "Canvas"; case .Caption: return "Caption"; case .Caret: return "Caret"; case .Code: return "Code"; case .Color_Well: return "Color_Well"; case .Combo_Box: return "Combo_Box"; case .Editable_Combo_Box: return "Editable_Combo_Box"; case .Complementary: return "Complementary"; case .Comment: return "Comment"; case .Content_Deletion: return "Content_Deletion"; case .Content_Insertion: return "Content_Insertion"; case .Content_Info: return "Content_Info"; case .Definition: return "Definition"; case .Description_List: return "Description_List"; case .Details: return "Details"; case .Dialog: return "Dialog"; case .Disclosure_Triangle: return "Disclosure_Triangle"; case .Document: return "Document"; case .Embedded_Object: return "Embedded_Object"; case .Emphasis: return "Emphasis"; case .Feed: return "Feed"; case .Figure_Caption: return "Figure_Caption"; case .Figure: return "Figure"; case .Footer: return "Footer"; case .Form: return "Form"; case .Grid: return "Grid"; case .Grid_Cell: return "Grid_Cell"; case .Group: return "Group"; case .Header: return "Header"; case .Heading: return "Heading"; case .Iframe: return "Iframe"; case .Iframe_Presentational: return "Iframe_Presentational"; case .Ime_Candidate: return "Ime_Candidate"; case .Keyboard: return "Keyboard"; case .Legend: return "Legend"; case .Line_Break: return "Line_Break"; case .List_Box: return "List_Box"; case .Log: return "Log"; case .Main: return "Main"; case .Mark: return "Mark"; case .Marquee: return "Marquee"; case .Math: return "Math"; case .Menu_Bar: return "Menu_Bar"; case .Menu_Item_Check_Box: return "Menu_Item_Check_Box"; case .Menu_Item_Radio: return "Menu_Item_Radio"; case .Menu_List_Popup: return "Menu_List_Popup"; case .Meter: return "Meter"; case .Navigation: return "Navigation"; case .Note: return "Note"; case .Plugin_Object: return "Plugin_Object"; case .Progress_Indicator: return "Progress_Indicator"; case .Radio_Group: return "Radio_Group"; case .Region: return "Region"; case .Root_Web_Area: return "Root_Web_Area"; case .Ruby: return "Ruby"; case .Ruby_Annotation: return "Ruby_Annotation"; case .Scroll_Bar: return "Scroll_Bar"; case .Scroll_View: return "Scroll_View"; case .Search: return "Search"; case .Section: return "Section"; case .Section_Footer: return "Section_Footer"; case .Section_Header: return "Section_Header"; case .Slider: return "Slider"; case .Spin_Button: return "Spin_Button"; case .Splitter: return "Splitter"; case .Status: return "Status"; case .Strong: return "Strong"; case .Suggestion: return "Suggestion"; case .Svg_Root: return "Svg_Root"; case .Tab: return "Tab"; case .Tab_List: return "Tab_List"; case .Tab_Panel: return "Tab_Panel"; case .Term: return "Term"; case .Time: return "Time"; case .Timer: return "Timer"; case .Title_Bar: return "Title_Bar"; case .Toolbar: return "Toolbar"; case .Tooltip: return "Tooltip"; case .Tree: return "Tree"; case .Tree_Grid: return "Tree_Grid"; case .Video: return "Video"; case .Web_View: return "Web_View"; case .Window: return "Window"; case .Pdf_Actionable_Highlight: return "Pdf_Actionable_Highlight"; case .Pdf_Root: return "Pdf_Root"; case .Graphics_Document: return "Graphics_Document"; case .Graphics_Object: return "Graphics_Object"; case .Graphics_Symbol: return "Graphics_Symbol"; case .Doc_Abstract: return "Doc_Abstract"; case .Doc_Acknowledgements: return "Doc_Acknowledgements"; case .Doc_Afterword: return "Doc_Afterword"; case .Doc_Appendix: return "Doc_Appendix"; case .Doc_Back_Link: return "Doc_Back_Link"; case .Doc_Biblio_Entry: return "Doc_Biblio_Entry"; case .Doc_Bibliography: return "Doc_Bibliography"; case .Doc_Biblio_Ref: return "Doc_Biblio_Ref"; case .Doc_Chapter: return "Doc_Chapter"; case .Doc_Colophon: return "Doc_Colophon"; case .Doc_Conclusion: return "Doc_Conclusion"; case .Doc_Cover: return "Doc_Cover"; case .Doc_Credit: return "Doc_Credit"; case .Doc_Credits: return "Doc_Credits"; case .Doc_Dedication: return "Doc_Dedication"; case .Doc_Endnote: return "Doc_Endnote"; case .Doc_Endnotes: return "Doc_Endnotes"; case .Doc_Epigraph: return "Doc_Epigraph"; case .Doc_Epilogue: return "Doc_Epilogue"; case .Doc_Errata: return "Doc_Errata"; case .Doc_Example: return "Doc_Example"; case .Doc_Footnote: return "Doc_Footnote"; case .Doc_Foreword: return "Doc_Foreword"; case .Doc_Glossary: return "Doc_Glossary"; case .Doc_Gloss_Ref: return "Doc_Gloss_Ref"; case .Doc_Index: return "Doc_Index"; case .Doc_Introduction: return "Doc_Introduction"; case .Doc_Note_Ref: return "Doc_Note_Ref"; case .Doc_Notice: return "Doc_Notice"; case .Doc_Page_Break: return "Doc_Page_Break"; case .Doc_Page_Footer: return "Doc_Page_Footer"; case .Doc_Page_Header: return "Doc_Page_Header"; case .Doc_Page_List: return "Doc_Page_List"; case .Doc_Part: return "Doc_Part"; case .Doc_Preface: return "Doc_Preface"; case .Doc_Prologue: return "Doc_Prologue"; case .Doc_Pullquote: return "Doc_Pullquote"; case .Doc_Qna: return "Doc_Qna"; case .Doc_Subtitle: return "Doc_Subtitle"; case .Doc_Tip: return "Doc_Tip"; case .Doc_Toc: return "Doc_Toc"; case .List_Grid: return "List_Grid"; case .Terminal: return "Terminal"; }; return "" })(b.a11y.role))) }
+	if b.a11y != nil && b.a11y.role != .Unknown { fmt.printf_builder(sb, `,"role":"%v"`, fmt.value(a11y_role_name(b.a11y.role))) }
 	if b.a11y != nil && b.a11y.name != "" { fmt.printf_builder(sb, `,"label":%s`, fmt.value(tk_json.quote(b.a11y.name))) }
 	if b.key == ui.focus_key_of(s) { strings.allocator_builder_append_string(sb, `,"focused":true`) }
 	if b.key == ui.hot_key_of(s) { strings.allocator_builder_append_string(sb, `,"hot":true`) }
@@ -848,7 +850,7 @@ write_node :: proc(sb: ^strings.Allocator_Builder, srv: ^Server, s: ^ui.State, b
 	for f in SHOWN_FLAGS {
 		if f not_in b.flags { continue }
 		strings.allocator_builder_append_string(sb, n == 0 ? `,"flags":["` : `","`)
-		fmt.printf_builder(sb, "%v", fmt.value((proc "contextless" (_v: ui.Box_Flag) -> string { #partial switch _v { case .Clickable: return "Clickable"; case .Focusable: return "Focusable"; case .Text_Input: return "Text_Input"; case .Scroll_Self: return "Scroll_Self"; case .View_Scroll_X: return "View_Scroll_X"; case .View_Scroll_Y: return "View_Scroll_Y"; case .View_Clamp_X: return "View_Clamp_X"; case .View_Clamp_Y: return "View_Clamp_Y"; case .Allow_Overflow_X: return "Allow_Overflow_X"; case .Allow_Overflow_Y: return "Allow_Overflow_Y"; case .Floating_X: return "Floating_X"; case .Floating_Y: return "Floating_Y"; case .Clip: return "Clip"; case .Disabled: return "Disabled"; case .Draw_Background: return "Draw_Background"; case .Draw_Border: return "Draw_Border"; case .Draw_Text: return "Draw_Text"; case .Draw_Shadow: return "Draw_Shadow"; case .Draw_Hot_Effects: return "Draw_Hot_Effects"; case .Draw_Focus_Ring: return "Draw_Focus_Ring"; case .Draw_Side_Top: return "Draw_Side_Top"; case .Draw_Side_Bottom: return "Draw_Side_Bottom"; case .Draw_Side_Left: return "Draw_Side_Left"; case .Draw_Side_Right: return "Draw_Side_Right"; case .No_Text_Trunc: return "No_Text_Trunc"; case .Fixed_Radius: return "Fixed_Radius"; case .Wrap: return "Wrap"; case .Text_Wrap: return "Text_Wrap"; case .Window_Caption: return "Window_Caption"; case .Hot_Within: return "Hot_Within"; case .Scrollbar_Left: return "Scrollbar_Left"; case .Scrollbar_None: return "Scrollbar_None"; case .Scrollbar_Reserve: return "Scrollbar_Reserve"; case .Strip_Wheel: return "Strip_Wheel"; case .Selectable: return "Selectable"; case .Middle_Click: return "Middle_Click"; case .Sunken: return "Sunken"; case .Groove: return "Groove"; case .Plate: return "Plate"; case .Focus_Within: return "Focus_Within"; case .Press_Stop: return "Press_Stop"; case .Ctrl_Wheel: return "Ctrl_Wheel"; case .Shift_Wheel_Free: return "Shift_Wheel_Free"; case .Held: return "Held"; case .Lit: return "Lit"; case .Selection_Block: return "Selection_Block"; case .Row: return "Row"; case .Chosen: return "Chosen"; case .Gap: return "Gap"; case .Fits_Width: return "Fits_Width"; case .Custom_Ground: return "Custom_Ground"; }; return "" })(f)))
+		fmt.printf_builder(sb, "%v", fmt.value(box_flag_name(f)))
 		n += 1
 	}
 	if n > 0 { strings.allocator_builder_append_string(sb, `"]`) }
@@ -1021,8 +1023,15 @@ Encode_Job :: struct {
 }
 
 @(private)
+encode_job_new :: proc(allocator: Allocator, val: Encode_Job) -> ^Encode_Job {
+	p := memory.allocator_new(allocator, Encode_Job)
+	if p != nil { p^ = val }
+	return p
+}
+
+@(private)
 encode_start :: proc(j: Encode_Job) {
-	job := (proc(_alloc: Allocator, _val: Encode_Job) -> ^Encode_Job { _p := memory.allocator_new(_alloc, Encode_Job); if _p != nil do _p^ = _val; return _p })(os.heap_allocator(), j)
+	job := encode_job_new(os.heap_allocator(), j)
 	sync.atomic_add(&j.srv.encoding, 1)
 	thread.create_and_start_with_poly_data(job, encode_run, self_cleanup = true)
 }
@@ -1050,7 +1059,7 @@ encode_run :: proc(j: ^Encode_Job) {
 		platform.wake(srv.win)
 	} else {
 		file := png.encode(render.capture_raw_finish(j.raw), j.raw.size.x, j.raw.size.y, .Fast, h)
-		data := (proc(allocator: Allocator, src: []u8) -> string { n := base64.base64_encoded_len(len(src), true); buf, ok := memory.allocator_allocate_bytes_non_zeroed(allocator, n, 1); if !ok do return ""; written, err := base64.base64_encode(buf, src); if err != .None do return ""; return transmute(string)written })(h, file)
+		data := devtools_base64_encode(h, file)
 		if j.frame {
 			event(j.to.conn, j.to.session, "Page.screencastFrame", fmt.printf_alloc(context.temp_allocator, `{"data":"%s",%s}`, fmt.value(data), fmt.value(j.meta)))
 			release(j.to)
@@ -1072,3 +1081,281 @@ encode_run :: proc(j: ^Encode_Job) {
 
 @(private)
 encode_rune :: proc(r: rune) -> ([4]u8, int) { return utf8.encode_rune(r) }
+
+@(private = "file")
+devtools_close_handle :: proc(h: socket.Socket_Handle) {
+	s := socket.Tcp_Stream{handle = h}
+	socket.tcp_close(&s)
+}
+
+@(private = "file")
+devtools_hex_encode :: proc(src: []u8, allocator: Allocator) -> string {
+	dst, ok := memory.allocator_allocate_bytes_non_zeroed(allocator, len(src) * 2, 1)
+	if !ok { return "" }
+	out, err := hex.hex_encode(dst, src)
+	if err != .None {
+		memory.allocator_free_bytes(allocator, dst)
+		return ""
+	}
+	return string(out)
+}
+
+@(private = "file")
+devtools_base64_encode :: proc(allocator: Allocator, src: []u8) -> string {
+	n := base64.base64_encoded_len(len(src), true)
+	buf, ok := memory.allocator_allocate_bytes_non_zeroed(allocator, n, 1)
+	if !ok { return "" }
+	written, err := base64.base64_encode(buf, src)
+	if err != .None {
+		memory.allocator_free_bytes(allocator, buf)
+		return ""
+	}
+	return transmute(string)written
+}
+
+@(private = "file")
+a11y_role_name :: proc "contextless" (v: platform.A11y_Role) -> string {
+	#partial switch v {
+	case .Unknown: return "Unknown"
+	case .Text_Run: return "Text_Run"
+	case .Cell: return "Cell"
+	case .Label: return "Label"
+	case .Image: return "Image"
+	case .Link: return "Link"
+	case .Row: return "Row"
+	case .List_Item: return "List_Item"
+	case .List_Marker: return "List_Marker"
+	case .Tree_Item: return "Tree_Item"
+	case .List_Box_Option: return "List_Box_Option"
+	case .Menu_Item: return "Menu_Item"
+	case .Menu_List_Option: return "Menu_List_Option"
+	case .Paragraph: return "Paragraph"
+	case .Generic_Container: return "Generic_Container"
+	case .Check_Box: return "Check_Box"
+	case .Radio_Button: return "Radio_Button"
+	case .Text_Input: return "Text_Input"
+	case .Button: return "Button"
+	case .Default_Button: return "Default_Button"
+	case .Pane: return "Pane"
+	case .Row_Header: return "Row_Header"
+	case .Column_Header: return "Column_Header"
+	case .Row_Group: return "Row_Group"
+	case .List: return "List"
+	case .Table: return "Table"
+	case .Layout_Table_Cell: return "Layout_Table_Cell"
+	case .Layout_Table_Row: return "Layout_Table_Row"
+	case .Layout_Table: return "Layout_Table"
+	case .Switch: return "Switch"
+	case .Menu: return "Menu"
+	case .Multiline_Text_Input: return "Multiline_Text_Input"
+	case .Search_Input: return "Search_Input"
+	case .Date_Input: return "Date_Input"
+	case .Date_Time_Input: return "Date_Time_Input"
+	case .Week_Input: return "Week_Input"
+	case .Month_Input: return "Month_Input"
+	case .Time_Input: return "Time_Input"
+	case .Email_Input: return "Email_Input"
+	case .Number_Input: return "Number_Input"
+	case .Password_Input: return "Password_Input"
+	case .Phone_Number_Input: return "Phone_Number_Input"
+	case .Url_Input: return "Url_Input"
+	case .Abbr: return "Abbr"
+	case .Alert: return "Alert"
+	case .Alert_Dialog: return "Alert_Dialog"
+	case .Application: return "Application"
+	case .Article: return "Article"
+	case .Audio: return "Audio"
+	case .Banner: return "Banner"
+	case .Blockquote: return "Blockquote"
+	case .Canvas: return "Canvas"
+	case .Caption: return "Caption"
+	case .Caret: return "Caret"
+	case .Code: return "Code"
+	case .Color_Well: return "Color_Well"
+	case .Combo_Box: return "Combo_Box"
+	case .Editable_Combo_Box: return "Editable_Combo_Box"
+	case .Complementary: return "Complementary"
+	case .Comment: return "Comment"
+	case .Content_Deletion: return "Content_Deletion"
+	case .Content_Insertion: return "Content_Insertion"
+	case .Content_Info: return "Content_Info"
+	case .Definition: return "Definition"
+	case .Description_List: return "Description_List"
+	case .Details: return "Details"
+	case .Dialog: return "Dialog"
+	case .Disclosure_Triangle: return "Disclosure_Triangle"
+	case .Document: return "Document"
+	case .Embedded_Object: return "Embedded_Object"
+	case .Emphasis: return "Emphasis"
+	case .Feed: return "Feed"
+	case .Figure_Caption: return "Figure_Caption"
+	case .Figure: return "Figure"
+	case .Footer: return "Footer"
+	case .Form: return "Form"
+	case .Grid: return "Grid"
+	case .Grid_Cell: return "Grid_Cell"
+	case .Group: return "Group"
+	case .Header: return "Header"
+	case .Heading: return "Heading"
+	case .Iframe: return "Iframe"
+	case .Iframe_Presentational: return "Iframe_Presentational"
+	case .Ime_Candidate: return "Ime_Candidate"
+	case .Keyboard: return "Keyboard"
+	case .Legend: return "Legend"
+	case .Line_Break: return "Line_Break"
+	case .List_Box: return "List_Box"
+	case .Log: return "Log"
+	case .Main: return "Main"
+	case .Mark: return "Mark"
+	case .Marquee: return "Marquee"
+	case .Math: return "Math"
+	case .Menu_Bar: return "Menu_Bar"
+	case .Menu_Item_Check_Box: return "Menu_Item_Check_Box"
+	case .Menu_Item_Radio: return "Menu_Item_Radio"
+	case .Menu_List_Popup: return "Menu_List_Popup"
+	case .Meter: return "Meter"
+	case .Navigation: return "Navigation"
+	case .Note: return "Note"
+	case .Plugin_Object: return "Plugin_Object"
+	case .Progress_Indicator: return "Progress_Indicator"
+	case .Radio_Group: return "Radio_Group"
+	case .Region: return "Region"
+	case .Root_Web_Area: return "Root_Web_Area"
+	case .Ruby: return "Ruby"
+	case .Ruby_Annotation: return "Ruby_Annotation"
+	case .Scroll_Bar: return "Scroll_Bar"
+	case .Scroll_View: return "Scroll_View"
+	case .Search: return "Search"
+	case .Section: return "Section"
+	case .Section_Footer: return "Section_Footer"
+	case .Section_Header: return "Section_Header"
+	case .Slider: return "Slider"
+	case .Spin_Button: return "Spin_Button"
+	case .Splitter: return "Splitter"
+	case .Status: return "Status"
+	case .Strong: return "Strong"
+	case .Suggestion: return "Suggestion"
+	case .Svg_Root: return "Svg_Root"
+	case .Tab: return "Tab"
+	case .Tab_List: return "Tab_List"
+	case .Tab_Panel: return "Tab_Panel"
+	case .Term: return "Term"
+	case .Time: return "Time"
+	case .Timer: return "Timer"
+	case .Title_Bar: return "Title_Bar"
+	case .Toolbar: return "Toolbar"
+	case .Tooltip: return "Tooltip"
+	case .Tree: return "Tree"
+	case .Tree_Grid: return "Tree_Grid"
+	case .Video: return "Video"
+	case .Web_View: return "Web_View"
+	case .Window: return "Window"
+	case .Pdf_Actionable_Highlight: return "Pdf_Actionable_Highlight"
+	case .Pdf_Root: return "Pdf_Root"
+	case .Graphics_Document: return "Graphics_Document"
+	case .Graphics_Object: return "Graphics_Object"
+	case .Graphics_Symbol: return "Graphics_Symbol"
+	case .Doc_Abstract: return "Doc_Abstract"
+	case .Doc_Acknowledgements: return "Doc_Acknowledgements"
+	case .Doc_Afterword: return "Doc_Afterword"
+	case .Doc_Appendix: return "Doc_Appendix"
+	case .Doc_Back_Link: return "Doc_Back_Link"
+	case .Doc_Biblio_Entry: return "Doc_Biblio_Entry"
+	case .Doc_Bibliography: return "Doc_Bibliography"
+	case .Doc_Biblio_Ref: return "Doc_Biblio_Ref"
+	case .Doc_Chapter: return "Doc_Chapter"
+	case .Doc_Colophon: return "Doc_Colophon"
+	case .Doc_Conclusion: return "Doc_Conclusion"
+	case .Doc_Cover: return "Doc_Cover"
+	case .Doc_Credit: return "Doc_Credit"
+	case .Doc_Credits: return "Doc_Credits"
+	case .Doc_Dedication: return "Doc_Dedication"
+	case .Doc_Endnote: return "Doc_Endnote"
+	case .Doc_Endnotes: return "Doc_Endnotes"
+	case .Doc_Epigraph: return "Doc_Epigraph"
+	case .Doc_Epilogue: return "Doc_Epilogue"
+	case .Doc_Errata: return "Doc_Errata"
+	case .Doc_Example: return "Doc_Example"
+	case .Doc_Footnote: return "Doc_Footnote"
+	case .Doc_Foreword: return "Doc_Foreword"
+	case .Doc_Glossary: return "Doc_Glossary"
+	case .Doc_Gloss_Ref: return "Doc_Gloss_Ref"
+	case .Doc_Index: return "Doc_Index"
+	case .Doc_Introduction: return "Doc_Introduction"
+	case .Doc_Note_Ref: return "Doc_Note_Ref"
+	case .Doc_Notice: return "Doc_Notice"
+	case .Doc_Page_Break: return "Doc_Page_Break"
+	case .Doc_Page_Footer: return "Doc_Page_Footer"
+	case .Doc_Page_Header: return "Doc_Page_Header"
+	case .Doc_Page_List: return "Doc_Page_List"
+	case .Doc_Part: return "Doc_Part"
+	case .Doc_Preface: return "Doc_Preface"
+	case .Doc_Prologue: return "Doc_Prologue"
+	case .Doc_Pullquote: return "Doc_Pullquote"
+	case .Doc_Qna: return "Doc_Qna"
+	case .Doc_Subtitle: return "Doc_Subtitle"
+	case .Doc_Tip: return "Doc_Tip"
+	case .Doc_Toc: return "Doc_Toc"
+	case .List_Grid: return "List_Grid"
+	case .Terminal: return "Terminal"
+	}
+	return ""
+}
+
+@(private = "file")
+box_flag_name :: proc "contextless" (v: ui.Box_Flag) -> string {
+	#partial switch v {
+	case .Clickable: return "Clickable"
+	case .Focusable: return "Focusable"
+	case .Text_Input: return "Text_Input"
+	case .Scroll_Self: return "Scroll_Self"
+	case .View_Scroll_X: return "View_Scroll_X"
+	case .View_Scroll_Y: return "View_Scroll_Y"
+	case .View_Clamp_X: return "View_Clamp_X"
+	case .View_Clamp_Y: return "View_Clamp_Y"
+	case .Allow_Overflow_X: return "Allow_Overflow_X"
+	case .Allow_Overflow_Y: return "Allow_Overflow_Y"
+	case .Floating_X: return "Floating_X"
+	case .Floating_Y: return "Floating_Y"
+	case .Clip: return "Clip"
+	case .Disabled: return "Disabled"
+	case .Draw_Background: return "Draw_Background"
+	case .Draw_Border: return "Draw_Border"
+	case .Draw_Text: return "Draw_Text"
+	case .Draw_Shadow: return "Draw_Shadow"
+	case .Draw_Hot_Effects: return "Draw_Hot_Effects"
+	case .Draw_Focus_Ring: return "Draw_Focus_Ring"
+	case .Draw_Side_Top: return "Draw_Side_Top"
+	case .Draw_Side_Bottom: return "Draw_Side_Bottom"
+	case .Draw_Side_Left: return "Draw_Side_Left"
+	case .Draw_Side_Right: return "Draw_Side_Right"
+	case .No_Text_Trunc: return "No_Text_Trunc"
+	case .Fixed_Radius: return "Fixed_Radius"
+	case .Wrap: return "Wrap"
+	case .Text_Wrap: return "Text_Wrap"
+	case .Window_Caption: return "Window_Caption"
+	case .Hot_Within: return "Hot_Within"
+	case .Scrollbar_Left: return "Scrollbar_Left"
+	case .Scrollbar_None: return "Scrollbar_None"
+	case .Scrollbar_Reserve: return "Scrollbar_Reserve"
+	case .Strip_Wheel: return "Strip_Wheel"
+	case .Selectable: return "Selectable"
+	case .Middle_Click: return "Middle_Click"
+	case .Sunken: return "Sunken"
+	case .Groove: return "Groove"
+	case .Plate: return "Plate"
+	case .Focus_Within: return "Focus_Within"
+	case .Press_Stop: return "Press_Stop"
+	case .Ctrl_Wheel: return "Ctrl_Wheel"
+	case .Shift_Wheel_Free: return "Shift_Wheel_Free"
+	case .Held: return "Held"
+	case .Lit: return "Lit"
+	case .Selection_Block: return "Selection_Block"
+	case .Row: return "Row"
+	case .Chosen: return "Chosen"
+	case .Gap: return "Gap"
+	case .Fits_Width: return "Fits_Width"
+	case .Custom_Ground: return "Custom_Ground"
+	}
+	return ""
+}

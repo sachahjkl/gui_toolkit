@@ -12,7 +12,7 @@
 //
 // A zero Store is one in memory only (no path: as in tests); every procedure takes it.
 //
-// The package is named `tk_store` (the directory is `store`, imported as `gt:store`), as the toolkit's others.
+// The package is named `tk_store` (the directory is `store`, imported as `trame:store`), as the toolkit's others.
 #module tk_store
 
 #import "base:runtime"

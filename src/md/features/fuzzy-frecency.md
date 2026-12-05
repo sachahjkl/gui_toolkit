@@ -1,6 +1,6 @@
 # SIMD fuzzy matching and frecency
 
-Two pieces ported from modus (`work/fuzzymatch`) into `gt:ui`:
+Two pieces ported from modus (`work/fuzzymatch`) into `trame:ui`:
 1. **A portable SIMD vector fast path** (`src/ui/fuzzy_vectors.odin`) for `ui.fuzzy_score` (`fuzzy_score_folded`).
 2. **A storage-independent frecency model** (`src/ui/frecency.odin`: `ui.Frecency`), matching modus's exact rules so
    both systems rank frequent and recent choices the same way.

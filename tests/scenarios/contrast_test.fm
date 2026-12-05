@@ -5,9 +5,9 @@
 
 #import "formula:math"
 #import "formula:testing"
-#import "gt:draw"
-#import "gt:ui"
-#import "gt:testkit/unwatched"
+#import "trame:draw"
+#import "trame:ui"
+#import "trame:testkit/unwatched"
 fmt :: #import "formula:format"
 
 @(test)

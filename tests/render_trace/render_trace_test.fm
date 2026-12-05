@@ -1,12 +1,12 @@
 // A program's steps in the renderer's trace (render.trace_start, trace_mark, trace_note): on with the renderer's switch,
 // a mark before any trigger says nothing, a worker's note and the interface's marks go on together.
-//   odin test tests/render_trace -collection:gt=src -vet
+//   odin test tests/render_trace -collection:trame=src -vet
 #module render_trace_test
 
 #import "formula:os"
 #import "formula:testing"
 thread :: #import "formula:threads"
-#import "gt:render"
+#import "trame:render"
 
 @(test)
 the_programs_steps_join_the_renderers_trace :: proc(t: ^testing.T) {

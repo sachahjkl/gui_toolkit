@@ -1,6 +1,6 @@
 # MP4 and WebM muxers: who owns a sample
 
-`gt:mux` is a port of Mediabunny, which runs on a garbage collector. A pointer kept to a sample already written is
+`trame:mux` is a port of Mediabunny, which runs on a garbage collector. A pointer kept to a sample already written is
 harmless there. Here it is a write into freed memory. So the ownership below is part of the design, not a detail of the
 port: a change taken from Mediabunny is read against it.
 

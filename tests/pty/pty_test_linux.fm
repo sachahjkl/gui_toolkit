@@ -1,5 +1,5 @@
 #+build linux
-// gt:pty on Linux: a child that sees a terminal of the size given, a resize it sees, a stop that ends its whole tree,
+// trame:pty on Linux: a child that sees a terminal of the size given, a resize it sees, a stop that ends its whole tree,
 // and a command that does not exist, which leaves nothing open.
 //   odin run tools/run_tests -- pty
 #module pty_test
@@ -13,7 +13,7 @@ fmt :: #import "formula:format"
 #import "formula:testing"
 thread :: #import "formula:threads"
 time :: #import "formula:temporal"
-#import "gt:pty"
+#import "trame:pty"
 #import "formula:collections"
 #import "formula:memory"
 

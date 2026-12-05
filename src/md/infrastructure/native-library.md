@@ -27,7 +27,7 @@ Because `gt_native` is a static archive, an archive compiled with all OS default
 
 ## The part vt: libghostty-vt
 
-`gt:vt`'s emulation is Ghostty's, a Zig library: `tk build_native -features:vt` makes `libghostty-vt.a`
+`trame:vt`'s emulation is Ghostty's, a Zig library: `tk build_native -features:vt` makes `libghostty-vt.a`
 (`ghostty-vt-static.lib`) beside `gt_native` in `build/native` (tools/tk/native_vt.odin).
 
 - **Its own library, not a part of gt_native.** Zig builds it, not cargo: one archive would tie a change of a crate to a
@@ -73,7 +73,7 @@ Because `gt_native` is a static archive, an archive compiled with all OS default
     define is unused and the link stops on the builtins (LNK1227).
   - **An executable that links the copy links libghostty-vt too**: the builtins taken out are there only. Only the
     program's own odin commands get `windows_flags`. The thumbnail provider (`thumbnailer_command`) links the
-    original, whose builtins are whole, and needs no `gt:vt`; one that imported `gt:vt` would link both and fail.
+    original, whose builtins are whole, and needs no `trame:vt`; one that imported `trame:vt` would link both and fail.
   - **No `/FORCE:MULTIPLE` with `Feature.Vt`.** It covers only strong duplicates, and the builtins are the only
     duplicates of the two libraries; Tower links without it since the strip. Kept, it would hide a real duplicate
     and make link.exe warn that the image may not run (LNK4088). `Link.force_multiple` stays for a program that wants it.

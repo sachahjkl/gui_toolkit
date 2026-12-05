@@ -1,6 +1,6 @@
 # A second start: the launch message and the window's handler
 
-A second start of a program hands what it was asked to the copy that runs (`gt:instance`). Seven programs wrote the same
+A second start of a program hands what it was asked to the copy that runs (`trame:instance`). Seven programs wrote the same
 steps: encode the launcher's activation token and the arguments, switch on PING and QUIT, post to the interface's thread,
 raise the window with the token. The shared layer has two parts:
 
@@ -57,7 +57,7 @@ Decisions:
 - **on_launch says whether to raise.** cliche and papier take commands that open no window (a capture, a copy). The
   program decides; the host does the raise with the token, which every program wrote the same way.
 - **The strings of a launch are valid only during on_launch.** The program copies what it keeps, as with any message
-  of `gt:instance`.
+  of `trame:instance`.
 - **The host knows nothing of the words.** No paths are made absolute here: the second start does that, in its own
   folder, before it encodes.
 

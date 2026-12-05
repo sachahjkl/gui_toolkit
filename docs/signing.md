@@ -4,7 +4,7 @@
 `licence` and `update` check signatures with such keys, and their tools make and print them.
 
 ```odin
-import signing "gt:signing"
+import signing "trame:signing"
 
 seed, ok := signing.key_decode(secret_text)                       // a public key, or the seed of a private one
 text := signing.key_encode(seed[:], context.temp_allocator)        // back to its text

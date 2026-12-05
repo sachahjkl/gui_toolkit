@@ -60,7 +60,7 @@ Changelog_Release :: struct {
 	groups:         collections.Array(Changelog_Group),
 }
 
-// The changes of one kind (Added, Fixed...) of a version: their Markdown list, laid out by gt:markdown.
+// The changes of one kind (Added, Fixed...) of a version: their Markdown list, laid out by trame:markdown.
 Changelog_Group :: struct {
 	type:   string,
 	kind:   Change_Kind,
@@ -404,7 +404,7 @@ changelog_release_build :: proc(c: ^Changelog, r: ^Changelog_Release, s: Changel
 	if !last { ui.space(ui.ITEM_GAP) }
 }
 
-// A group's bullets, laid out by gt:markdown at the width left to them.
+// A group's bullets, laid out by trame:markdown at the width left to them.
 @(private = "file")
 group_list_build :: proc(g: ^Changelog_Group, release, k: int) {
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})

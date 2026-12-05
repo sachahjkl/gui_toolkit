@@ -2,8 +2,8 @@
 #module lifecycle_test
 
 #import "formula:os"
-#import "gt:base"
-#import "gt:platform"
+#import "trame:base"
+#import "trame:platform"
 
 // A window for the tests of a second window: on Linux a window of the display server, shown (a Wayland or X11 toplevel draws
 // only once mapped). Only on a desktop of the test's own (base.ISOLATION_DISPLAY_ENV: tk desktop_tests, a virtual one):

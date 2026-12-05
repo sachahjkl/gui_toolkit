@@ -1,24 +1,24 @@
 # A local terminal
 
-A program runs a shell, or a command, on this machine, in a pseudo-terminal, and shows it in `gt:term`'s grid. plume
+A program runs a shell, or a command, on this machine, in a pseudo-terminal, and shows it in `trame:term`'s grid. plume
 runs its recipes and a shell in it; Tower logs an agent in through it; any program that wants a terminal gets the same
 one. Before, only Tower had a terminal, and its pseudo-terminals ran on the opencode server, far away.
 
 ## The parts
 
-- **`gt:pty`: the pseudo-terminal and its child.** Linux opens a pseudo-terminal (`openpty`), and its child becomes a
+- **`trame:pty`: the pseudo-terminal and its child.** Linux opens a pseudo-terminal (`openpty`), and its child becomes a
   session leader with the terminal as its controlling one (`setsid`, `TIOCSCTTY`), in a process tree that ends with the
   program (src/md/features/process-trees.md). Windows makes a pseudo console (`CreatePseudoConsole`) and gives it to
   the child through its attribute list. One API: `start` (a command, its folder, its environment, a size), `read` and
   `write` on a worker, `resize`, `stop`, the exit code.
-- **`gt:vt`: the emulation.** libghostty-vt, Ghostty's terminal emulation, as Tower already uses it: the bytes of the
+- **`trame:vt`: the emulation.** libghostty-vt, Ghostty's terminal emulation, as Tower already uses it: the bytes of the
   child go in, a grid of cells, a scrollback, modes and a selection come out, and its encoders turn keys and the mouse
   into bytes as Ghostty does. It moves from Tower into the toolkit: its binding, its pinned build (Ghostty by commit,
   Zig by version and SHA-256), and the `term.Source` that reads its cells. Tower then takes it from here. A
   `vt.Terminal` knows no child: what it sends back (keys, a paste, the mouse, its answers) and its title and new size
-  go to the program's callbacks, which `ui`'s side gives to `gt:pty` ([docs/vt.md](../../../docs/vt.md)).
-- **`gt:term`: the grid on the screen**, as it is (src/md/features/term-rows.md, term-resize.md).
-- **`gt:terminal`: a `Terminal`** joins the three ([docs/terminal.md](../../../docs/terminal.md)): a reader thread per
+  go to the program's callbacks, which `ui`'s side gives to `trame:pty` ([docs/vt.md](../../../docs/vt.md)).
+- **`trame:term`: the grid on the screen**, as it is (src/md/features/term-rows.md, term-resize.md).
+- **`trame:terminal`: a `Terminal`** joins the three ([docs/terminal.md](../../../docs/terminal.md)): a reader thread per
   child posts what it read to the interface's thread, which feeds the emulation and asks a frame; the grid's keys go to
   the child; the size goes to the child once the grid rests (term-resize.md); the end of the child is posted with its
   code. A package of its own, not `ui`: `ui` stays free of `vt` and `pty`, and a program without a terminal links none.
@@ -32,11 +32,11 @@ one. Before, only Tower had a terminal, and its pseudo-terminals ran on the open
   and builds nothing (the rule since the toolkit's v0.375). Zig is needed only where the toolkit builds its natives.
 - **The interface never waits.** Reading the child blocks: a thread per child. Writing can block when the child does
   not read: the keys go to a queue that the same thread writes. Start and stop run on a chore.
-- **The size goes at rest**, once (`gt:term`'s rule): a shell paints its whole screen for each size it takes.
+- **The size goes at rest**, once (`trame:term`'s rule): a shell paints its whole screen for each size it takes.
 - **The child ends with the program**: its process tree (Linux: its group; Windows: a job object), so a shell left open
   is never orphaned.
 
-## `gt:pty`'s choices
+## `trame:pty`'s choices
 
 - **The secondary end by `TIOCGPTPEER`**, not by its path (`ptsname`, then `open`): no other process can open the
   path between the unlock and the open. Linux 4.13; the toolkit already needs 5.3 (`pidfd_open`).
@@ -51,7 +51,7 @@ one. Before, only Tower had a terminal, and its pseudo-terminals ran on the open
 - **The exit code is a shell's**: 128 + the signal when a signal ended the child, so a program shows one number.
 - **`TERM` is the caller's.** The package passes the environment as it is given: the emulator, not the terminal, knows
   which `TERM` it answers to.
-## `gt:terminal`'s choices
+## `trame:terminal`'s choices
 
 - **Two halves: the interface's `Terminal` and a shared `Core`.** The `Terminal` holds what only the interface's
   thread touches (the emulation, the grid, the state the program reads) and is freed at once by `destroy`. The `Core`
@@ -74,7 +74,7 @@ one. Before, only Tower had a terminal, and its pseudo-terminals ran on the open
 - **One post at a time for the output, a bounded inbox.** The reader appends to the inbox and posts only when no post
   waits: a child that writes fast costs one post per frame, not one per read. Beyond `INBOX_MOST` (1 MiB) the reader
   waits for a frame to take it: `yes` fills no memory, and the interface's queue never fills with its posts.
-- **The size from the emulation's `resized`**, which `gt:term` calls once the grid rests: the keeper tells the child the
+- **The size from the emulation's `resized`**, which `trame:term` calls once the grid rests: the keeper tells the child the
   last size it finds, and a size asked before the child started is the one it starts with.
 - **`TERM` and `COLORTERM` are the emulation's**: `xterm-256color` and `truecolor` replace this process's (which describe
   the terminal the program was started from); the program's `env` comes last and wins.

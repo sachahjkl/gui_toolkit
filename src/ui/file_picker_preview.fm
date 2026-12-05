@@ -1,7 +1,7 @@
 #module ui
 
 // The file picker's preview (docs/file-browser.md): the selected file's start, read through the source
-// (File_Source.read) and made ready on the chores: a picture decoded (gt:image: PNG, JPEG, BMP, WebP), a text cut at
+// (File_Source.read) and made ready on the chores: a picture decoded (trame:image: PNG, JPEG, BMP, WebP), a text cut at
 // its last whole character and coloured by its kind (syntax). Only the latest selection counts: a reading has a ticket
 // (remote), and an older one answers nothing. A picture's texture is made at the first draw that shows it (the draw
 // has the renderer) and freed when another file is selected or the dialog closes.

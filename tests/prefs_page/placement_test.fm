@@ -4,9 +4,9 @@
 // moves (not twice for the same place, not while minimized), and nothing restored at a first start.
 
 #import "formula:testing"
-config :: #import "gt:config"
-#import "gt:platform"
-prefs_page :: #import "gt:prefs_page"
+config :: #import "trame:config"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
 #import "formula:os"
 
 @(test)

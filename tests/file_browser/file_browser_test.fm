@@ -3,7 +3,7 @@
 // first: a slow folder answering after the next one was asked; 100 000 entries; names of every kind of character;
 // Save over a file; the dialog closed with a reading under way; an older search's late answer; the program's keys while
 // the browser is open; a row's menu on a source that cannot rename nor trash, a rename and a trash's undo.
-//   odin test tests/file_browser -collection:gt=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
+//   odin test tests/file_browser -collection:trame=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
 //   -define:FILE_BROWSER_TIMING=true: a build of 100 000 entries is timed too (FILE_BROWSER_BUILD_BUDGET_MS)
 #module file_browser_test
 
@@ -13,12 +13,12 @@ fmt :: #import "formula:format"
 #import "formula:strings"
 #import "formula:testing"
 time :: #import "formula:temporal"
-desktop :: #import "gt:desktop"
-#import "gt:fsx"
-#import "gt:platform"
-png :: #import "gt:png"
-#import "gt:testkit/session"
-#import "gt:ui"
+desktop :: #import "trame:desktop"
+#import "trame:fsx"
+#import "trame:platform"
+png :: #import "trame:png"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 #import "base:target"

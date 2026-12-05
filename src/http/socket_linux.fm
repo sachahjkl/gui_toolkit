@@ -5,7 +5,7 @@
 // later): curl does the TCP, the TLS and a proxy's tunnel; the upgrade and the frames are ours (frame.odin).
 // Distributions build libcurl without its WebSocket API (src/md/features/streams.md). curl_easy_recv never blocks: a
 // wait is a poll of the socket and of a pipe that ws_stop writes to. A socket to the loopback (`127.x.x.x`, `::1`) is a
-// non-blocking TCP connection of our own, with no libcurl: gt:cdp's must work where libcurl cannot be loaded.
+// non-blocking TCP connection of our own, with no libcurl: trame:cdp's must work where libcurl cannot be loaded.
 
 #import "formula:c"
 #import "formula:crypto"

@@ -3,17 +3,17 @@
 // What covers a change (a dialog, an internal window, a masked layer) is tests/partial_redraw_layers's.
 // The scenes run in both frame formats, 8 bits and half floats (a translucent window's), and their last frame holds only
 // values in [0, 1], opaque.
-//   odin test tests/partial_redraw -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/partial_redraw -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module partial_redraw_test
 
 fmt :: #import "formula:format"
 #import "formula:log"
 #import "formula:testing"
-#import "gt:draw"
-#import "gt:platform"
-#import "gt:render"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:draw"
+#import "trame:platform"
+#import "trame:render"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:os"
 
 @(private = "file") WINDOW :: [2]int{640, 480}

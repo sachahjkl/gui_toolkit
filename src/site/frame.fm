@@ -69,7 +69,7 @@ footer_html :: proc(m: Meta) -> string {
 	put(&b, `<a href="`, esc(m.repository), `">`, SOURCE_LABEL, "</a></p>\n  <p class=\"small\">")
 	if m.licence != "" { put(&b, "<span>", esc(m.licence), " License</span> · ") }
 	if m.footer_note != "" { put(&b, "<span>", m.footer_note, "</span> · ") }
-	put(&b, `<span>Built in <a href="https://odin-lang.org">Odin</a> on <a href="https://gt.sacha.house/">gui_toolkit</a></span> · `, CLASSIC_LINK, "</p>\n</footer>")
+	put(&b, `<span>Built in <a href="https://formula.modus.systems/">Formula</a> on <a href="https://trame.froment.software/">Trame</a></span> · `, CLASSIC_LINK, "</p>\n</footer>")
 	return strings.allocator_builder_to_string(&b)
 }
 

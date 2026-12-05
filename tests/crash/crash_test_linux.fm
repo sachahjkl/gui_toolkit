@@ -4,8 +4,8 @@
 #import "formula:os"
 #import "formula:posix"
 #import "formula:testing"
-crash :: #import "gt:crash"
-#import "gt:testkit"
+crash :: #import "trame:crash"
+#import "trame:testkit"
 #import "base:target"
 #import "formula:temporal"
 

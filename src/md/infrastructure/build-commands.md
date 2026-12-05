@@ -28,7 +28,7 @@ release.
 
 ## Decisions
 
-- **The changelog command is a value of the options.** gt:changelog imports this package (`toolbox.Project`,
+- **The changelog command is a value of the options.** trame:changelog imports this package (`toolbox.Project`,
   `toolbox.Command`), so this package cannot call `changelog.check`. The program already makes `changelog.command(p)`
   for its list; the check runs that command's `check`. No hook to write, and the words are the changelog's own.
 - **Every catalogue is checked.** The step reads `<folder>/*.txt`: a language added to the folder is checked from then

@@ -2,15 +2,15 @@
 // never larger, centred), and the one-page PDF the print portal gets (its structure, its cross-reference table, its
 // pixels laid over white); where a document's page goes on a printer's sheet, and the PDF of a document's rendered
 // pages. The system's print dialog needs a person: it is never shown here, and nothing goes to a printer.
-//   odin test tests/print -collection:gt=src -vet
+//   odin test tests/print -collection:trame=src -vet
 #module print_test
 
 fmt :: #import "formula:format"
 #import "formula:strconv"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:flate"
-#import "gt:platform"
+#import "trame:flate"
+#import "trame:platform"
 #import "formula:os"
 #import "formula:io"
 

@@ -4,9 +4,9 @@ fmt :: #import "formula:format"
 #import "formula:math"
 #import "formula:slice"
 #import "formula:strings"
-#import "gt:draw"
-#import "gt:platform"
-#import "gt:ui"
+#import "trame:draw"
+#import "trame:platform"
+#import "trame:ui"
 #import "formula:os"
 
 ////////////////////////////////

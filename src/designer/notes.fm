@@ -1,4 +1,4 @@
-// Typed compile-time `@(...)` notes for the live GUI designer (`gt:designer`, src/md/features/designer.md).
+// Typed compile-time `@(...)` notes for the live GUI designer (`trame:designer`, src/md/features/designer.md).
 #module designer
 
 // Marks a struct as editable in the live designer and names the constant or global compound literal to patch.

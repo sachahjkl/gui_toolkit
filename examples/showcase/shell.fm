@@ -5,12 +5,12 @@
 
 fmt :: #import "formula:format"
 #import "formula:math"
-config :: #import "gt:config"
-host :: #import "gt:host"
-#import "gt:platform"
-lucide :: #import "gt:lucide"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:ui"
+config :: #import "trame:config"
+host :: #import "trame:host"
+#import "trame:platform"
+lucide :: #import "trame:lucide"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:os"
 
@@ -112,11 +112,10 @@ top_bar :: proc(app: ^App, em: f32) {
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.8)), radius = 0})
 		if ui.title_bar("###top", {.Draw_Background, .Draw_Side_Bottom}) {
 			ui.spacer(ui.px(em * 0.8))
-			ui.next({width = ui.px(em * 1.6), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, fg = ui.hue_color(.Accent)})
-			ui.build_box({.Draw_Text, .No_Text_Trunc}, lucide.SPARKLES + "###logo")
-			ui.spacer(ui.px(em * 0.3))
+			ui.logo("###logo", math.round(em * 1.6))
+			ui.spacer(ui.px(em * 0.45))
 			ui.next({width = ui.text_size(), height = ui.pct(1), font_size = math.round(em * 1.05), text_pad = 0})
-			ui.label("gui_toolkit###brand")
+			ui.label("Trame###brand")
 			ui.spacer(ui.px(em * 0.5))
 			if ui.tags("weak") {
 				// (a narrow window cuts it first: the window's buttons at the bar's end stay)

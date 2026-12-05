@@ -1,13 +1,13 @@
 // Rows of controls without a window: a check box, a radio or a switch given no width is as wide as its mark and its
 // label, and a click on its label toggles it; a `next` cross alignment holds through `row` / `column`.
-//   odin test tests/states -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/states -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module states_test
 
 #import "formula:sync"
 #import "formula:testing"
-#import "gt:font"
-#import "gt:platform"
-#import "gt:ui"
+#import "trame:font"
+#import "trame:platform"
+#import "trame:ui"
 #import "formula:memory"
 #import "formula:os"
 fmt :: #import "formula:format"

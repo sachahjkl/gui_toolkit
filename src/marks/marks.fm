@@ -3,7 +3,7 @@
 // uses both, src/md/features/mark-editor.md why they are made this way.
 //
 //   the document   the picture's size, the shapes (points in the picture's pixels), the selection, the crop, the undo
-//                  and redo steps (a gt:undo stack, each step a copy of the shapes and the crop)
+//                  and redo steps (a trame:undo stack, each step a copy of the shapes and the crop)
 //   the view       where the picture is in the canvas and how large: fitted, or zoomed and panned
 //   the tool       what a press on the canvas does; each tool keeps its own style (colour, width...)
 //   the mode       the interaction: one state machine, one transition procedure (step)
@@ -41,7 +41,7 @@ Kind :: enum u8 {
 	Ellipse,
 	Arrow,
 	Line,
-	Pen,           // ink: its samples, through gt:ink
+	Pen,           // ink: its samples, through trame:ink
 	Highlighter,   // a translucent box of its colour
 	Text,
 	Pixelate,      // hides what is under its box behind a mosaic of the picture
@@ -220,7 +220,7 @@ Mode :: union #no_nil { Idle, Drawing, Moving, Resizing, Panning, Cropping, Sele
 Button :: enum u8 { Left, Middle, Right }
 
 // The events, in window pixels. pan: Space is held (a left drag pans then). time: milliseconds, any origin (the pen's
-// speed); pressure and tilt: the pointer's, as gt:ink's Sample takes them.
+// speed); pressure and tilt: the pointer's, as trame:ink's Sample takes them.
 Press    :: struct { at: Vec, button: Button, shift, pan, double: bool, time: f64, pressure: f32, tilt: [2]f32 }
 Move     :: struct { at: Vec, shift: bool, time: f64, pressure: f32, tilt: [2]f32 }
 Release  :: struct { at: Vec, button: Button, shift: bool }

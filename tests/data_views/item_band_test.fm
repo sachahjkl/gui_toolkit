@@ -1,12 +1,12 @@
 // The rubber band over a program's own items (ui.Item_Band, src/md/features/view-modes.md): it leaves the rows that
 // cannot be selected as they are and never puts the cursor on one; `changed` is told exactly the rows it changes, at the
 // press, during the drag and at Escape.
-//   odin test tests/data_views -collection:gt=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
+//   odin test tests/data_views -collection:trame=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
 #module data_views_test
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 fmt :: #import "formula:format"
 

@@ -2,9 +2,9 @@
 
 #import "formula:math"
 #import "../../examples/showcase"
-#import "gt:film"
-turn :: #import "gt:turn"
-#import "gt:ui"
+#import "trame:film"
+turn :: #import "trame:turn"
+#import "trame:ui"
 
 // The exploded view over five scenes. Each act: the flat page, the way out into its planes, two beats where the planes
 // squeeze, the mode turns at the bottom and they burst out past their place, the way back. The camera goes round the

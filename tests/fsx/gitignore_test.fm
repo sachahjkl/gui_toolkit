@@ -4,7 +4,7 @@
 #module fsx_test
 
 #import "formula:testing"
-#import "gt:fsx"
+#import "trame:fsx"
 #import "formula:memory"
 #import "formula:os"
 fmt :: #import "formula:format"

@@ -31,7 +31,7 @@ Skill_Def :: struct {
 
 // The skills, in the catalog's order. A folder of skills/ that is not here is an error: a skill is published on purpose.
 SKILLS :: [1]Skill_Def{
-	{name = "gui-toolkit"},
+	{name = "trame"},
 }
 
 // A file of a skill: its path in the skill's folder ('/' between its parts) and its bytes.

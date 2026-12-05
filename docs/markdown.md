@@ -1,6 +1,6 @@
 # markdown: Markdown in a window
 
-`import "gt:markdown"`. Shows Markdown as people and models write it in a chat, a note or a reply: headings,
+`import "trame:markdown"`. Shows Markdown as people and models write it in a chat, a note or a reply: headings,
 paragraphs, bullet and numbered lists (nested by indent), quotes, rules, tables, fenced code, and inline `**bold**`,
 `*italic*`, `` `code` ``, `~~strike~~`, `[links](https://example.org)` and bare web addresses. Each block is a `ui.rich_paragraph`
 (selectable, its links answer the pointer and the keyboard). For Markdown to HTML (a site), see `site.render_markdown`.
@@ -84,9 +84,9 @@ markdown.diagrams_destroy(&app.diagrams)                    // at the end; a lay
 ```
 
 - **`Diagrams`**: `layout` (a `Diagram_Layout`: `proc(text, theme) -> (svg.Document, why)`, `theme` Mermaid's name, run on a
-  chore, never on the interface's thread; `mermaid.layout` is gt:mermaid's), `kept` (the bound, 0: `DIAGRAMS_KEPT`, 32). One
+  chore, never on the interface's thread; `mermaid.layout` is trame:mermaid's), `kept` (the bound, 0: `DIAGRAMS_KEPT`, 32). One
   entry per text and theme; at the bound the one drawn least recently goes. `markdown` does not
-  import `gt:mermaid`: a program links the native library only when it gives `mermaid.layout`.
+  import `trame:mermaid`: a program links the native library only when it gives `mermaid.layout`.
 - **`diagram_of(ds, text, theme = nil) -> ^Diagram`**: during a build, the entry of `text` in `theme` (nil: the State's,
   `ui.diagram_theme`), its layout asked of the chores the first time. `Diagram.pending`: not laid out yet; `Diagram.why`: why it is no diagram; else
   `Diagram.doc`. nil: no layout, or outside a build.

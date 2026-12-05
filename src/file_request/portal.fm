@@ -2,7 +2,7 @@
 
 // The XDG desktop portal's FileChooser backend interface (org.freedesktop.impl.portal.FileChooser) as values: a call
 // of OpenFile, SaveFile or SaveFiles read into a File_Request, and an answer written as the call's reply (response,
-// results). Pure: the bytes are a D-Bus message's body, read and written with gt:dbus's marshalling. The server that
+// results). Pure: the bytes are a D-Bus message's body, read and written with trame:dbus's marshalling. The server that
 // owns the bus name is apps/file-picker's (src/md/features/file-picker.md).
 //
 //	OpenFile  (o handle, s app_id, s parent_window, s title, a{sv} options) -> (u response, a{sv} results)

@@ -1,6 +1,6 @@
 #module devtools
 
-// The program's debug panels (gt:debug, src/md/features/debug-panel.md) for the tools: Toolkit.debugPanels lists them
+// The program's debug panels (trame:debug, src/md/features/debug-panel.md) for the tools: Toolkit.debugPanels lists them
 // and their values, Toolkit.debugSet {path, value} sets one, Toolkit.debugPress {path} presses an act. On the interface
 // thread before this frame's build: the program's code under the call runs there, and the build shows it.
 

@@ -7,7 +7,7 @@ and the interface can be built 30 to 60 ms after the start. Only the GPU is miss
 
 ## The constraint, reduced
 
-To show the first frame, three things are necessary: the frame's description (`render.Frame_Data`, which `gt:draw`
+To show the first frame, three things are necessary: the frame's description (`render.Frame_Data`, which `trame:draw`
 builds without the GPU), the pixels of what it samples (the glyph pages, the Slug curves, the images: all made on the
 CPU and only uploaded), and a way to put pixels in the window. None of these needs a device. The device is necessary
 only to draw fast and to draw every effect.
@@ -57,13 +57,13 @@ given on the CPU, rasterises each frame on the CPU and gives the pixels to the w
   GPU covers: the pixel centres in the quad, and the half-pixel dilation of a Slug glyph. It accumulates in linear light
   in f32 and encodes to 8-bit sRGB once, where the GPU encodes after each blend. The two differ by one step of 8 bits
   at most where nothing clamps.
-- **What it cannot draw exactly is drawn plainly.** During the stage, `acquire_target` gives no layer: `gt:draw` then
+- **What it cannot draw exactly is drawn plainly.** During the stage, `acquire_target` gives no layer: `trame:draw` then
   draws a layer's content with the layer's alpha on each primitive (the path it already has when a target is refused).
   Filters (blur, backdrop, masks), blend modes, planes in perspective, application shaders and video frames are left
   out of the CPU frame. A frame that had one of these is reported (`cpu_frame_exact`), and its next frame on the GPU
   changes those regions. Retained pictures (`ui.swap` during a transition) are not drawn on the CPU: a first frame
   has none.
-- **The colour stripes are decided before the device.** `gt:draw` asks the renderer whether text can have a coverage
+- **The colour stripes are decided before the device.** `trame:draw` asks the renderer whether text can have a coverage
   per colour stripe. During the stage, the answer is yes, because the CPU blends each channel by itself. A device
   without dual-source blending then draws the next frame in grey text. Every Vulkan driver the toolkit meets has the
   feature.

@@ -3,9 +3,9 @@
 // ui.press_data: what a gesture keeps lives as long as its press, and a new press starts from zero.
 
 #import "formula:testing"
-#import "gt:font"
-#import "gt:platform"
-#import "gt:ui"
+#import "trame:font"
+#import "trame:platform"
+#import "trame:ui"
 #import "formula:memory"
 #import "formula:os"
 

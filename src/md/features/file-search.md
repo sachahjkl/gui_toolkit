@@ -1,6 +1,6 @@
 # File search
 
-`gt:filesearch` finds a file by its name as the person types, in the folders they work in, the files they open most
+`trame:filesearch` finds a file by its name as the person types, in the folders they work in, the files they open most
 coming first. classeur searches a folder and what is under it with it; the palette gets a source of files; a launcher
 (ROADMAP.md) gets files for nothing. Content search (grep) comes after names, on the same index.
 

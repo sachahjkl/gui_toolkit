@@ -1,4 +1,4 @@
-// The places that are not plain paths (gt:location): the parts of their URIs, on every system; on Linux, shares gvfs
+// The places that are not plain paths (trame:location): the parts of their URIs, on every system; on Linux, shares gvfs
 // mounted (a runtime folder of the test's, with gvfs's folders in it); on Windows, their UNC paths.
 #+private
 #module location

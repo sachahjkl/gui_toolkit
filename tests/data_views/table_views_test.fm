@@ -1,14 +1,14 @@
 // A table's views (src/md/features/view-modes.md): the grid lays its cards in rows and the arrows move by card and by
 // row; the columns view lays the names column by column and Left and Right move by column; the rubber band selects the
 // cards it covers, Escape gives the selection back; the zoom keys and Ctrl+wheel step the zoom and say so.
-//   odin test tests/data_views -collection:gt=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
+//   odin test tests/data_views -collection:trame=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
 #module data_views_test
 
 fmt :: #import "formula:format"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:os"
 
 @(private = "file") VIEWS_W :: 620

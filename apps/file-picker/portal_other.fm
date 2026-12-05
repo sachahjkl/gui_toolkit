@@ -1,8 +1,8 @@
 #+build !linux
 #module gt_file_picker
 
-req :: #import "gt:file_request"
-#import "gt:process"
+req :: #import "trame:file_request"
+#import "trame:process"
 
 // The XDG desktop portal is Linux's: elsewhere --portal says so.
 portal_serve :: proc() -> int {

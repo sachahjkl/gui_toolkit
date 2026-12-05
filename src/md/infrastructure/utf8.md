@@ -1,6 +1,6 @@
 # UTF-8 validation, sixteen bytes at a time
 
-`gt:utf8` validates UTF-8 byte slices sixteen bytes at a time using portable `#simd[16]u8` and `base:intrinsics` only
+`trame:utf8` validates UTF-8 byte slices sixteen bytes at a time using portable `#simd[16]u8` and `base:intrinsics` only
 (no `core:` imports), following John Keiser and Daniel Lemire, "Validating UTF-8 In Less Than One Instruction Per Byte"
 (Software: Practice and Experience 51(5), 2021; arXiv:2010.03090), ported from modus (`work/utf8simd`).
 

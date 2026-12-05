@@ -1,6 +1,6 @@
 # archive: what a zip or a tar holds
 
-`import archive "gt:archive"` (the package is named `tk_archive`). It reads zips and tars and writes zips; pure Odin (the toolkit's `flate` for the
+`import archive "trame:archive"` (the package is named `tk_archive`). It reads zips and tars and writes zips; pure Odin (the toolkit's `flate` for the
 compressed parts), any target. A file manager shows an archive as a folder with it; a program takes one file out of a
 download with it.
 

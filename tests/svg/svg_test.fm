@@ -1,13 +1,13 @@
 // The svg package's reading: elements, paths, colours, transforms, markers and texts, on its own drawings and on what an earlier
 // Mermaid engine wrote (flowchart.svg, sequence.svg: mermaid-svg's output, kept). Pure: no window.
-//   odin test tests/svg -collection:gt=src -vet
+//   odin test tests/svg -collection:trame=src -vet
 #module svg_test
 
 #import "formula:math"
 #import "formula:testing"
-font :: #import "gt:font"
-paint :: #import "gt:paint"
-svg :: #import "gt:svg"
+font :: #import "trame:font"
+paint :: #import "trame:paint"
+svg :: #import "trame:svg"
 #import "formula:collections"
 #import "formula:os"
 fmt :: #import "formula:format"

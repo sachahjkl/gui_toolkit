@@ -1,6 +1,6 @@
 # fsx: file helpers
 
-`import "gt:fsx"` (or the relative path of the submodule). For programs that keep data on disk: replacing a file atomically,
+`import "trame:fsx"` (or the relative path of the submodule). For programs that keep data on disk: replacing a file atomically,
 reading part of a file while another thread replaces it, and managing directories, the same on Windows and POSIX
 (`fsx_windows.odin`, `fsx_unix.odin`).
 

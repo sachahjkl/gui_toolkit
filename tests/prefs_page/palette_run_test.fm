@@ -2,7 +2,7 @@
 // palette, its value written at once and shown by the page in the same frame, Enter keeps it, Escape puts it back at
 // each level; the row that runs is the item, not its place in a list made again; a locked setting shows its value and
 // why; a command's form gives its values with the choice; Shift+Enter goes to a setting's line.
-//   odin test tests/prefs_page -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/prefs_page -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module prefs_page_test
 
 #import "base:runtime"
@@ -11,11 +11,11 @@ fmt :: #import "formula:format"
 #import "formula:os"
 #import "formula:strings"
 #import "formula:testing"
-config :: #import "gt:config"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:testkit"
-#import "gt:testkit/session"
-#import "gt:ui"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 #import "base:target"

@@ -1,6 +1,6 @@
 # turn: angles in turns
 
-`import turn "gt:turn"` (or the relative path of the submodule). Any target.
+`import turn "trame:turn"` (or the relative path of the submodule). Any target.
 
 Every angle the toolkit takes or gives is in **turns**: a whole circle is 1, a quarter turn 0.25, half a turn 0.5. A
 value read from one API goes into another as it is. The design and its reasons: `src/md/infrastructure/angles.md`.

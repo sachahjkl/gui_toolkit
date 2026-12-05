@@ -46,7 +46,7 @@ Project :: struct {
 	link:          Link,          // what the linker gets beyond the toolkit's own (linker_flag)
 	launcher:      Launcher,      // Windows: the rules of its console launcher, <name>.com beside the program
 	thumbnailer:   string,        // its thumbnail provider's package ("src/thumbnailer"; "": none): Windows builds it as
-	                              // thumbnailer_path(p), a DLL the program embeds (GT_THUMBNAIL_DLL, gt:shell_thumbnail)
+	                              // thumbnailer_path(p), a DLL the program embeds (GT_THUMBNAIL_DLL, trame:shell_thumbnail)
 	licence:       string,        // the program's licence, for its notices ("": "MIT")
 	features:      Features,      // what it takes of the toolkit beyond the core: its defines, native builds and crates
 	crates:        []string,      // its own Rust libraries, for its notices: their Cargo.toml, relative to its root
@@ -64,7 +64,7 @@ Project :: struct {
 	publisher:     string,        // "Froment Software": the company's name ("": none)
 	copyright:     string,        // "Copyright (c) 2026 Froment Software" ("": none)
 	icon:          string,        // the .ico ("": "assets/<name>.ico"): the file's, the shortcuts' and every window's
-	// (the AppUserModelID is not written: project_aumid derives it from the publisher and the title, as gt:desktop's
+	// (the AppUserModelID is not written: project_aumid derives it from the publisher and the title, as trame:desktop's
 	// Identity does from its vendor and its name)
 }
 
@@ -73,15 +73,15 @@ Project :: struct {
 Feature :: enum u8 {
 	Native_Text,        // the native text backend on Windows too (FONT_BACKEND=native); elsewhere it is the only one
 	Accessibility,      // Windows: screen readers through AccessKit (A11Y_ACCESSKIT=true, native/a11y)
-	Mermaid,            // Mermaid diagrams (gt:mermaid, native/mermaid)
+	Mermaid,            // Mermaid diagrams (trame:mermaid, native/mermaid)
 	Devtools,           // the CDP endpoint in a release build too (TOOLKIT_DEVTOOLS=true); a -debug build has it anyway
 	Lucide_Subset,      // only the Lucide icons the sources name are compiled in (lucide_subset, LUCIDE_SUBSET)
 	No_Fallback_Fonts,  // no Roboto or Paper Mono compiled in (FONT_EMBED_FALLBACK=false): the system's fonts only
 	Webp,               // WebP read and written (IMAGE_WEBP=true, native/webp): libwebp built into the program, every system
-	Pdf,                // PDF files opened, rendered and written (GT_PDF=true, native/pdf): gt:pdf, hayro built into the program
-	Filesearch,         // fast file search over directory trees (GT_FILESEARCH=true, native/filesearch): gt:filesearch, fff-search built in
+	Pdf,                // PDF files opened, rendered and written (GT_PDF=true, native/pdf): trame:pdf, hayro built into the program
+	Filesearch,         // fast file search over directory trees (GT_FILESEARCH=true, native/filesearch): trame:filesearch, fff-search built in
 	Jpeg,               // JPEG decoded fast, whole or at 1/2, 1/4, 1/8 (IMAGE_JPEG=true, native/jpeg): zune-jpeg and jpeg-decoder built in
-	Vt,                 // a terminal's emulation (GT_VT=true, gt:vt): libghostty-vt, the native part vt, a Zig library of its own
+	Vt,                 // a terminal's emulation (GT_VT=true, trame:vt): libghostty-vt, the native part vt, a Zig library of its own
 }
 Features :: bit_set[Feature; u16]
 
@@ -115,11 +115,11 @@ Launcher :: struct {
 	                         // whose unknown word opens a window)
 }
 
-// What waits for a program whose command line opens a window: gt:cli's help and version, which print.
+// What waits for a program whose command line opens a window: trame:cli's help and version, which print.
 LAUNCHER_OTHERS_DEFAULT :: "help,-h,--help,version,--version"
 
 // The AppUserModelID of the program's windows: its publisher and its title (else its name) in PascalCase ("Froment
-// Software", "opencode native": "FromentSoftware.OpencodeNative"; platform.app_user_model_id). gt:desktop's Identity
+// Software", "opencode native": "FromentSoftware.OpencodeNative"; platform.app_user_model_id). trame:desktop's Identity
 // derives the same from its vendor and its name, so the taskbar groups the windows with the shortcuts with no string
 // written twice. "" without a publisher: an example or a tool, which the taskbar groups by its executable.
 project_aumid :: proc(p: Project) -> string {
@@ -174,11 +174,11 @@ toolkit_dir :: proc(p: Project) -> string {
 	return TOOLKIT_DEFAULT
 }
 
-// All collections of `p`: gt=<toolkit>/src, vendor=<toolkit>/vendor, plus Project.collections.
+// All collections of `p`: trame=<toolkit>/src, vendor=<toolkit>/vendor, plus Project.collections.
 project_collections :: proc(p: Project, allocator: Allocator = context.temp_allocator) -> [][2]string {
 	out := collections.array_alloc_make(allocator, [2]string, 2 + len(p.collections))
 	gt := toolkit_dir(p)
-	collections.array_alloc_append(&out, [2]string{"gt", fmt.printf_alloc(allocator, "%s/src", fmt.value(gt))})
+	collections.array_alloc_append(&out, [2]string{"trame", fmt.printf_alloc(allocator, "%s/src", fmt.value(gt))})
 	collections.array_alloc_append(&out, [2]string{"vendor", fmt.printf_alloc(allocator, "%s/vendor", fmt.value(gt))})
 	for c in p.collections { collections.array_alloc_append(&out, c) }
 	return collections.array_alloc_slice(&out)
@@ -202,7 +202,7 @@ project_defines :: proc(p: Project, target: fm_target.Os, linked: bool = false, 
 // The flags every command of the project gets: the collections and -vet.
 @(private)
 collection_flags :: proc(p: Project, out: ^collections.Array(string)) {
-	collections.array_alloc_append(out, fmt.printf_alloc(context.temp_allocator, "-collection:gt=%s/src", fmt.value(toolkit_dir(p))))
+	collections.array_alloc_append(out, fmt.printf_alloc(context.temp_allocator, "-collection:trame=%s/src", fmt.value(toolkit_dir(p))))
 	for c in p.collections { collections.array_alloc_append(out, fmt.printf_alloc(context.temp_allocator, "-collection:%s=%s", fmt.value(c[0]), fmt.value(c[1]))) }
 	collections.array_alloc_append(out, "-vet")
 }

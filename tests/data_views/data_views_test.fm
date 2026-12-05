@@ -1,14 +1,14 @@
 // The table of texts (ui.Table): sort by a title's click, reverse, unsorted at the third, a column moved by its title, filter, the selection kept by identity, a column
 // resized by its rule, a cut cell's tooltip; type_to_field (typing anywhere goes to the filter, not when another field
 // has the keyboard); a segment's tooltip.
-//   odin test tests/data_views -collection:gt=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
+//   odin test tests/data_views -collection:trame=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
 #module data_views_test
 
 fmt :: #import "formula:format"
 #import "formula:testing"
-#import "gt:platform"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:platform"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

@@ -1,6 +1,6 @@
 #module tk_host
 
-// A program's start: its log (gt:log) and its crash handler (gt:crash), in the one order that works, before any thread
+// A program's start: its log (trame:log) and its crash handler (trame:crash), in the one order that works, before any thread
 // and any window. Every program wrote the same five lines; their order matters twice: the crash handler takes the log's
 // tail, so the log comes first, and the session begins before the last report is read, because begin_session is what
 // turns a session that ended with no report (a kill, a power cut) into the "unclean" report last_report then gives.

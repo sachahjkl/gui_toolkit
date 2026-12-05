@@ -1,4 +1,4 @@
-// gt:film: a headless window recorded while a script drives it. With no ffmpeg on the PATH the tests that encode say so and
+// trame:film: a headless window recorded while a script drives it. With no ffmpeg on the PATH the tests that encode say so and
 // end: the machine cannot make a film.
 #module film_test
 
@@ -7,10 +7,10 @@ fmt :: #import "formula:format"
 #import "formula:strconv"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:film"
-host :: #import "gt:host"
-#import "gt:render"
-#import "gt:ui"
+#import "trame:film"
+host :: #import "trame:host"
+#import "trame:render"
+#import "trame:ui"
 #import "formula:memory"
 
 @(private = "file") WINDOW :: [2]int{320, 200}

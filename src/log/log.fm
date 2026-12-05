@@ -8,7 +8,7 @@
 //	path     the file's path
 //
 // A line is formatted and kept on the thread that logs, under one lock, in the order the lines came; the writer (one job of a pool
-// of one thread, gt:tasks) appends what is waiting to the file and, with Install_Options.echo, to standard error: the thread that logs never
+// of one thread, trame:tasks) appends what is waiting to the file and, with Install_Options.echo, to standard error: the thread that logs never
 // waits on the disk. Past Install_Options.max_bytes the file is renamed <program>.log.1 (the one before .log.2, and so on, Install_Options.keep of
 // them) and a new one is started.
 //
@@ -16,7 +16,7 @@
 // not written yet included. The crash package does not import this one, nor this one the crash package: the program joins them with
 // a Source (the direction keeps each usable alone).
 //
-// (Named tk_log: core:log is `log`. Import it as `import tk_log "gt:log"`.)
+// (Named tk_log: core:log is `log`. Import it as `import tk_log "trame:log"`.)
 #module tk_log
 
 #import "base:intrinsics"

@@ -4,8 +4,8 @@
 // edge/stack, active tab state, keyboard focus, and shown title without exposing private View_Record internals.
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:ui"
 
 @(private = "file")
 Info_Run :: struct {

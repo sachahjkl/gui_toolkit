@@ -5,8 +5,8 @@
 
 #import "formula:testing"
 thread :: #import "formula:threads"
-#import "gt:font"
-host :: #import "gt:host"
+#import "trame:font"
+host :: #import "trame:host"
 fmt :: #import "formula:format"
 
 @(test)

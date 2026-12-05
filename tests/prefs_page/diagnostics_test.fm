@@ -5,9 +5,9 @@
 
 #import "formula:strings"
 #import "formula:testing"
-host :: #import "gt:host"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:render"
+host :: #import "trame:host"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:render"
 fmt :: #import "formula:format"
 
 @(test)

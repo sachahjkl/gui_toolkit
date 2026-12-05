@@ -4,9 +4,9 @@
 // notification (no window to notify from here); nothing with messages off, but a failure all the same.
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 #import "formula:memory"
 #import "formula:os"
 

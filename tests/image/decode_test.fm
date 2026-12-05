@@ -2,14 +2,14 @@
 
 // image.decode: a file is read by its first bytes, whatever its name: PNG pixel for pixel, JPEG close to its picture,
 // BMP and GIF pixel for pixel, WebP (built in: tools/run_tests passes -define:IMAGE_WEBP=true); what is no picture, or a picture cut short, is refused.
-// (gt:gif's own tests check its decoder on files made by hand: interlace, transparency, damage.)
+// (trame:gif's own tests check its decoder on files made by hand: interlace, transparency, damage.)
 
 #import "formula:testing"
 core_image :: #import "formula:image"
 bmp :: #import "formula:image"
-gif :: #import "gt:gif"
-image :: #import "gt:image"
-png :: #import "gt:png"
+gif :: #import "trame:gif"
+image :: #import "trame:image"
+png :: #import "trame:png"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"
@@ -97,7 +97,7 @@ a_webp_decodes :: proc(t: ^testing.T) {
 @(test)
 a_gif_decodes_its_first_frame_pixel_for_pixel :: proc(t: ^testing.T) {
 	img := decode_sample()
-	// (gt:gif's encoder keeps a frame's colours exactly when they are 256 or fewer: the sample has 91)
+	// (trame:gif's encoder keeps a frame's colours exactly when they are 256 or fewer: the sample has 91)
 	bgra := memory.allocator_make_slice(context.temp_allocator, u8, len(img.pixels))
 	for i := 0; i < len(bgra); i += 4 { bgra[i], bgra[i + 1], bgra[i + 2], bgra[i + 3] = img.pixels[i + 2], img.pixels[i + 1], img.pixels[i], 255 }
 	e: gif.Encoder

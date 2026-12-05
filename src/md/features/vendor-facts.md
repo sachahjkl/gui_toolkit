@@ -5,7 +5,7 @@ installs under one vendor's folder and keys. Five programs copied these facts fi
 VAT status was five edits in five repositories, and one forgotten copy was a wrong imprint. The facts now have one place
 each, and a program gives only what is its own.
 
-## The site (`gt:site`)
+## The site (`trame:site`)
 
 - **`SELLER_FROMENT`** is the imprint's `Seller`. The five copies (papier, classeur, inspecteur, cliche, opencode native)
   were the same twelve fields, byte for byte, when they moved here.
@@ -21,7 +21,7 @@ each, and a program gives only what is its own.
 The vendor's values are constants of the package, not a configuration file: they change with a release of the toolkit,
 as every program follows the toolkit's versions.
 
-## The install (`gt:desktop`)
+## The install (`trame:desktop`)
 
 - **`identity_of(vendor, title, slug)`** derives the names and the marks of an `Identity` by the rule the five programs
   followed by hand: the key is the title in PascalCase ("opencode native": "OpencodeNative"), the vendor's key the

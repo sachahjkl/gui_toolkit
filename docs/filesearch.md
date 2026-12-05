@@ -1,6 +1,6 @@
-# File search (`gt:filesearch`)
+# File search (`trame:filesearch`)
 
-`gt:filesearch` finds files and folders by name as the user types, with typo tolerance, background watching, and
+`trame:filesearch` finds files and folders by name as the user types, with typo tolerance, background watching, and
 frecency ranking backed by LMDB (`fff-search` in `native/filesearch`). A program that enables
 `toolbox.Feature.Filesearch` links it in (`-define:GT_FILESEARCH=true`); without that define, `filesearch.available()`
 is false and `filesearch.open` returns `.Unavailable`.
@@ -9,7 +9,7 @@ None of these calls belong on the interface thread: call `filesearch.open`, `fil
 `filesearch.note_opened` and `filesearch.close` on a worker (such as `ui.task`) and post the page back.
 
 ```odin
-import filesearch "gt:filesearch"
+import filesearch "trame:filesearch"
 
 idx, err := filesearch.open({root = project_dir, frecency_dir = data_dir, watch = true})
 if err == .None {

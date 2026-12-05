@@ -1,8 +1,8 @@
 #module text_test
 
 #import "formula:testing"
-#import "gt:testkit/unwatched"
-#import "gt:font"
+#import "trame:testkit/unwatched"
+#import "trame:font"
 #import "formula:collections"
 #import "formula:os"
 fmt :: #import "formula:format"

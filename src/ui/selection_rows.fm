@@ -5,7 +5,7 @@
 #import "formula:collections"
 #import "formula:os"
 
-// Rows built only in view (gt:diff's view, a lazy column), declared to the text selection so that a selection outlives
+// Rows built only in view (trame:diff's view, a lazy column), declared to the text selection so that a selection outlives
 // the rows it spans (src/md/features/text-selection.md, "Rows built only in view"):
 //
 //   ui.selection_rows_begin({count = len(lines), text = line_text, user = doc})

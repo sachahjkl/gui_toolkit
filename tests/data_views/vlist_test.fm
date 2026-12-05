@@ -1,11 +1,11 @@
 // A virtual list's rows in a Fenwick tree (ui.vlist): a row measured anew is a point update, not a pass over the
 // rows; the tops, the total and the row at a place agree with the heights added up one by one.
-//   odin test tests/data_views -collection:gt=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
+//   odin test tests/data_views -collection:trame=src -vet -define:ODIN_TEST_THREADS=1 (Linux: -define:FONT_BACKEND=native)
 #module data_views_test
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 fmt :: #import "formula:format"

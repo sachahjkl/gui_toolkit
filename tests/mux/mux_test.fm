@@ -5,12 +5,12 @@
 // from ADTS (esds, roll groups), fast start in memory and at the end (a stream), fragments (moof, traf, trun, mfra),
 // WebM's EBML tree (EBML, Segment, SeekHead, Info, Tracks, Cluster, SimpleBlock, Cues) and its append-only form,
 // and the errors.
-//   odin test tests/mux -collection:gt=src -vet
+//   odin test tests/mux -collection:trame=src -vet
 #module mux_test
 
 #import "formula:testing"
 time :: #import "formula:temporal"
-mux :: #import "gt:mux"
+mux :: #import "trame:mux"
 #import "formula:collections"
 fm_memory :: #import "formula:memory"
 #import "formula:os"

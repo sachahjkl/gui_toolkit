@@ -22,7 +22,7 @@ mips. Measured on the software device (lavapipe, `-o:speed`), a 7000 x 7000 pict
 - **A recovered device starts the bands again.** A device lost and recreated gives back the texture empty; the
   upload compares `device_generation` at each step and starts again from row 0 (no zeroing), so the picture made Ready
   never has the top bands of a device that is gone.
-- **The picture is Pending until its last band.** A half-uploaded picture is never drawn; `gt:pictures` keeps its
+- **The picture is Pending until its last band.** A half-uploaded picture is never drawn; `trame:pictures` keeps its
   pixels meanwhile and counts its bytes in the budget only once Ready. A picture dropped while it uploads gives its
   texture to the next frame's destroy and its pixels back at once.
 

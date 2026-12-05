@@ -8,7 +8,7 @@
 //	markdown.view(&doc, "note", text, {diagrams = &app.diagrams})
 //	markdown.diagrams_destroy(&app.diagrams)                      // layouts still running are dropped when they answer
 //
-// The package does not import gt:mermaid: a program that shows Markdown links the native library only when it gives a
+// The package does not import trame:mermaid: a program that shows Markdown links the native library only when it gives a
 // layout.
 
 #import "base:runtime"

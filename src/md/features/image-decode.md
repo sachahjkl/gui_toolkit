@@ -6,8 +6,8 @@ drops its Rust `image` crate for it (ROADMAP, "One image decoder").
 
 ## Decisions
 
-- **The decoders.** PNG is `gt:png`; JPEG and BMP are the Odin core's; WebP is libwebp, built into the program; GIF is
-  `gt:gif` (`gif.decode`), pure Odin. GIF is the toolkit's own because the core has no GIF decoder and `gt:gif`
+- **The decoders.** PNG is `trame:png`; JPEG and BMP are the Odin core's; WebP is libwebp, built into the program; GIF is
+  `trame:gif` (`gif.decode`), pure Odin. GIF is the toolkit's own because the core has no GIF decoder and `trame:gif`
   already holds its LZW and its block format (the encoder); a native library for it was refused: one more library to
   ship on Windows, for 200 lines.
 - **`decode` gives a GIF's first frame; `gif.Decoder` gives them all.** Most programs show a picture as a still
@@ -85,7 +85,7 @@ drops its Rust `image` crate for it (ROADMAP, "One image decoder").
   system library to find. `native/webp` builds libwebp's and sharpyuv's C sources with the target's compiler
   (libwebp-sys, pinned by Cargo.lock), as the part `webp` of the one static native library `gt_native`. A program asks
   for it with `toolbox.Feature.Webp`: the part in `tk build_native` and `-define:IMAGE_WEBP=true`. Without the define,
-  `gt:image` links nothing and `webp_available` is false: a program that does not write WebP does not pay for libwebp.
+  `trame:image` links nothing and `webp_available` is false: a program that does not write WebP does not pay for libwebp.
   Its calls are `gt_webp_*`, never libwebp's names: another libwebp linked into the same program never clashes with
   them. Refused: Google's prebuilt archive (its static `libwebp.lib` calls `SharpYuv*`, and `libsharpyuv.lib` is not in
   it); loading at run time (a DLL beside the program on Windows, the system's libwebp on Linux: one more file to ship,

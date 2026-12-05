@@ -1,4 +1,4 @@
-# Publishes site/ (plain HTML and CSS, its pages made by tk site_build) to GitHub Pages: https://gt.sacha.house/
+# Publishes site/ (plain HTML and CSS, its pages made by tk site_build) to GitHub Pages: https://trame.froment.software/
 # Pages use the "GitHub Actions" source (set once: gh api -X POST repos/sachahjkl/gui_toolkit/pages -f build_type=workflow).
 name: Pages
 
@@ -41,7 +41,7 @@ jobs:
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection gt=src --collection vendor=vendor tools/tk -o build/tk.o
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/tk -o build/tk.o
             cc -no-pie build/tk.o -lm -ldl -lpthread -o build/tk
             rm -f build/tk.o
             ./build/tk site_build site _site

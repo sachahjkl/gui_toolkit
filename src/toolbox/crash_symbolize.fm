@@ -1,6 +1,6 @@
 #module tk_toolbox
 
-// The symbols of a program's crash reports (gt:crash). A release has no PDB and no debug information worth shipping: its report names
+// The symbols of a program's crash reports (trame:crash). A release has no PDB and no debug information worth shipping: its report names
 // the build (crash.build_id) and gives each frame as a module and an offset; these turn the offsets of the program's own module into
 // functions, offline, with what the build left:
 //

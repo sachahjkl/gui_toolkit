@@ -6,9 +6,9 @@
 // scrolls only once it has the keyboard.
 
 #import "formula:testing"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 
 @(private = "file") WINDOW :: [2]int{600, 300}
 @(private = "file") ROW_WIDTH :: 360

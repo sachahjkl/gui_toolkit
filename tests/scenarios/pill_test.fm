@@ -4,10 +4,10 @@
 // lighter; a screen reader reads its words once.
 
 #import "formula:testing"
-#import "gt:lucide"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:lucide"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(test)

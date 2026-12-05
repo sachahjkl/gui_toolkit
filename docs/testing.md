@@ -4,7 +4,7 @@
 `tools/run_tests/main.fm` give the flags). On Windows it runs itself on a desktop of its own: what a test opens can take nobody's focus, mouse or keyboard.
 `odin run tools/run_tests -- <name>` runs one package with what its line gives it: its defines, one test at a time when it
 builds an interface, the failure hooks, and on Linux the native text library. A bare `odin test tests/<name>
--collection:gt=src` (the tests import the toolkit as `gt:`) has none of these, so a test that draws text or drives the ui package's state fails there for no fault of its own: use `run_tests`.
+-collection:trame=src` (the tests import the toolkit as `trame:`) has none of these, so a test that draws text or drives the ui package's state fails there for no fault of its own: use `run_tests`.
 A new package is a line of the list in
 `tools/run_tests/main.fm`.
 
@@ -59,13 +59,13 @@ The rules:
   `session.hide(s)` and `session.show(s)` the application hiding its window and showing it again (its views' windows
   follow).
   `o.refuse` refuses every window; `o.no_positions` is Wayland's rule (no drop outside, no drag of a window onto the
-  owner's targets). An attached application on `gt:host` keeps its own backend (`host.view_windows`): with its window
+  owner's targets). An attached application on `trame:host` keeps its own backend (`host.view_windows`): with its window
   offscreen, its views' windows are offscreen too and its frames frame them; `session.view_window(s, vs, id)` gives
   each as a session (`find`, `click`, `key`, `advance`: the application's clock), with no pixels (`capture` is the
   main window's). A program's test needs no backend of its own. An action that fails ends the test with its message (Linux: `testing.fail_now`; Windows: a time
   limit of 0 after the message, the runner's signal handling allows no more; in a body that `unwatched.run` runs, the
   body ends at once, its cleanups done on its thread, and `run` returns).
-- **A crash names its place.** On Linux, `session.start`, `unwatched.run` and `testkit.temp_folder` arm `gt:testkit/crashsite` (`crashsite.arm()`): a `SIGSEGV`, `SIGILL`, `SIGFPE` or `SIGBUS` writes `crash site: <signal> at <module>+<offset> (<symbol>+<offset>)` to the log, then the test runner's handler runs. A fault on a thread the runner does not stop ends the run at once. A test that uses none of the three calls `crashsite.arm()` itself.
+- **A crash names its place.** On Linux, `session.start`, `unwatched.run` and `testkit.temp_folder` arm `trame:testkit/crashsite` (`crashsite.arm()`): a `SIGSEGV`, `SIGILL`, `SIGFPE` or `SIGBUS` writes `crash site: <signal> at <module>+<offset> (<symbol>+<offset>)` to the log, then the test runner's handler runs. A fault on a thread the runner does not stop ends the run at once. A test that uses none of the three calls `crashsite.arm()` itself.
 - **Barriers, never sleeps.** `session.wait_until(s, ready, "what")`, `wait_box`, `wait_text`, `wait_gone`, `wait_idle` make frames until what they wait for holds; a bound (`bound`, 60 s by default) only ends a failing run. Every input action returns once what it caused is built.
 - **A click as a hand makes it.** `click_at` (and `click`, `click_text`) moves the pointer to its place first and builds frames, even where the pointer already was: the hover and the box in front (`ui.context_take`) come from the build before the press, so a right click needs no `move` before it.
 - **Time is the session's.** `session.advance(s, ms)` moves the clock (`ui.set_clock`) frame by frame: a tooltip's delay, a caret's blink, a held scroll bar arrow's repeat, a scroll bar that hides happen with no wait. Elsewhere: a clock passed in (`Build_Params.time_ms`, `platform.cadence_*` take theirs), a semaphore or a barrier for another thread.

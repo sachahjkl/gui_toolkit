@@ -1,6 +1,6 @@
 #module ui
 
-// What the toolkit remembers of a view, per id: one line of a gt:store file (docs/views.md, "What is remembered").
+// What the toolkit remembers of a view, per id: one line of a trame:store file (docs/views.md, "What is remembered").
 //
 //   props	v1 as=external open=0 dialog=58.0x40.0 internal=120,80,700,480 window=1180x760 at=212,96
 //   sidebar	v1 as=panel open=1 dock=:left:18.0

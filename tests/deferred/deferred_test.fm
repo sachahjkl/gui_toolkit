@@ -1,9 +1,9 @@
 // ui.Deferred: something done once things are quiet, by the toolkit's clock (a test's: ui.set_clock).
-//   odin test tests/deferred -collection:gt=src -vet
+//   odin test tests/deferred -collection:trame=src -vet
 #module deferred_test
 
 #import "formula:testing"
-#import "gt:ui"
+#import "trame:ui"
 
 @(private = "file") WAIT_MS :: 100
 @(private = "file") MOST_MS :: 1000

@@ -1,9 +1,9 @@
 // Which WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE open the window's modal mode: the decision alone (no window, no clock).
-//   odin test tests/size_move -collection:gt=src -use-separate-modules -vet
+//   odin test tests/size_move -collection:trame=src -use-separate-modules -vet
 #module size_move_test
 
 #import "formula:testing"
-#import "gt:platform"
+#import "trame:platform"
 
 // The system's loop runs inside DefWindowProc: its messages count, and nest.
 @(test)

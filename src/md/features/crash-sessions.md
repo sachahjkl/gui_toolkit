@@ -1,4 +1,4 @@
-# Crash sessions (`gt:crash`)
+# Crash sessions (`trame:crash`)
 
 A program learns at its start that its last run ended badly: a crash wrote a report, or nothing did (a kill, the
 out-of-memory killer, a power cut). The second case needs a trace that the run leaves while it runs and removes when it

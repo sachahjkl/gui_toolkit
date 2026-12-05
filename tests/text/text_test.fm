@@ -1,13 +1,13 @@
 // Tests of the DirectWrite text stack: faces, fallback, shaping, bidi, line breaks, color glyphs, the atlas.
-//   odin test tests/text -collection:gt=src -vet
+//   odin test tests/text -collection:trame=src -vet
 #module text_test
 
 fmt :: #import "formula:format"
 #import "formula:sync"
 #import "formula:testing"
-#import "gt:testkit/unwatched"
+#import "trame:testkit/unwatched"
 thread :: #import "formula:threads"
-#import "gt:font"
+#import "trame:font"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

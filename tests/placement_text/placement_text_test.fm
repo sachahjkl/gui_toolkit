@@ -1,9 +1,9 @@
 // A window's placement as a preference's text (platform.placement_text, placement_parse): pure, on every system.
-//   odin test tests/placement_text -collection:gt=src -vet
+//   odin test tests/placement_text -collection:trame=src -vet
 #module placement_text_test
 
 #import "formula:testing"
-#import "gt:platform"
+#import "trame:platform"
 #import "base:target"
 fmt :: #import "formula:format"
 

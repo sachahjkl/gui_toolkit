@@ -4,10 +4,10 @@
 // `backdrop`): darker than without it on a light surface; its straight sides, whole pixels, are the same.
 
 #import "formula:testing"
-#import "gt:draw"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:draw"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file") RING :: draw.Rect{{20, 20}, {120, 80}}

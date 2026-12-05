@@ -251,7 +251,7 @@ status_destroy :: proc(s: ^Status, allocator: Allocator = context.allocator) {
 }
 
 // The AppUserModelID of `id`: its own, else the one its vendor and its name make (platform.app_user_model_id: "Froment
-// Software" and "Papier" give "FromentSoftware.Papier"), the same gt:toolbox gives the build (GT_AUMID) from the Project's
+// Software" and "Papier" give "FromentSoftware.Papier"), the same trame:toolbox gives the build (GT_AUMID) from the Project's
 // publisher and title. In the temporary allocator when derived.
 identity_aumid :: proc(id: Identity) -> string {
 	return id.aumid != "" ? id.aumid : platform.app_user_model_id(id.vendor, id.name)

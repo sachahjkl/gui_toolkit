@@ -1,10 +1,10 @@
 #module pdf_test
 
-// gt:pdf through the native library: a file written from a blank page with a stamp opens, its page renders the stamp
+// trame:pdf through the native library: a file written from a blank page with a stamp opens, its page renders the stamp
 // where it was put, and a list that turns and repeats its pages writes a file of those pages.
 
 #import "formula:testing"
-pdf :: #import "gt:pdf"
+pdf :: #import "trame:pdf"
 #import "formula:memory"
 fmt :: #import "formula:format"
 

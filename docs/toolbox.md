@@ -260,7 +260,7 @@ released under the earlier name: an earlier updater takes only a newer one.
 - `licence keygen`, `licence pubkey`, `licence issue`, `licence verify`: the signing key pair (outside any git work tree, in
   `licence_key_dir(tool)`), a licence signed by hand, a check;
 - `licence secrets <secrets.yaml> <out.env>`: the Worker's secrets decrypted by sops (`sops_dotenv`), to a file git ignores;
-- `paddle [-apply]`: the product and its prices in Paddle's catalogue, over `gt:http`.
+- `paddle [-apply]`: the product and its prices in Paddle's catalogue, over `trame:http`.
 
 [licence.md](licence.md) says the whole flow and each command.
 
@@ -391,7 +391,7 @@ returned, then `check` read freed lists and crashed).
   `opencode native` give `FromentSoftware.OpencodeNative`). `desktop.Identity` derives the same from its `vendor` and its
   `name`, so the windows group with the shortcuts in the taskbar. No `publisher`: `""`, no id (the taskbar groups by the
   executable).
-- `odin_command(p, verb, pkg = "", extra = nil, release = false)` is `odin <verb> <pkg> -collection:gt=<toolkit>/src
+- `odin_command(p, verb, pkg = "", extra = nil, release = false)` is `odin <verb> <pkg> -collection:trame=<toolkit>/src
   <collections> -vet`, the defines of the features, `defines`, on Windows `windows_flags`, on Linux `linux_defines`, the
   linker flag (`linker_flag`), then `extra`. `pkg` `""`: the program's. `release`: the command of a release build.
 - `linker_flag(p, target, verb, release)` is the one `-extra-linker-flags` of a command for `target` (`""`: none). Odin
@@ -422,14 +422,14 @@ returned, then `check` read freed lists and crashed).
   foreign import tower_native { TOWER_NATIVE_LIB, "system:ntdll.lib" }
   ```
 
-  An executable that links a copy links `gt:vt` too: the builtins are only there. The thumbnail provider gets no
+  An executable that links a copy links `trame:vt` too: the builtins are only there. The thumbnail provider gets no
   `windows_flags` and links the original. Its parts, for a tool of its own: `coff_dedup_file(rust_lib, vt_lib, copy) -> (removed, written, why)`,
   `coff_overlapping_builtins(rust, vt)` (the rule), `coff_archive_without(data, members)` (the archive written again,
   both linker members, without `lib.exe`, on any system), `coff_archive_symbols(data)`.
 - `windows_flags(p, linked)` is what `build_windows` made, for a Windows odin command: the console launcher
-  (`-define:GT_CONSOLE_LAUNCHER=<file>` and `GT_CONSOLE_LAUNCHER_MARK`: gt:desktop embeds it and writes it with the PATH
-  entry), the thumbnail provider with `thumbnailer` (`-define:GT_THUMBNAIL_DLL=<file>`: gt:desktop embeds it and writes
-  it with the Thumbnails part), `-define:GT_AUMID=<project_aumid(p)>` (gt:platform declares it before the first window) and, when `linked`, the resource.
+  (`-define:GT_CONSOLE_LAUNCHER=<file>` and `GT_CONSOLE_LAUNCHER_MARK`: trame:desktop embeds it and writes it with the PATH
+  entry), the thumbnail provider with `thumbnailer` (`-define:GT_THUMBNAIL_DLL=<file>`: trame:desktop embeds it and writes
+  it with the Thumbnails part), `-define:GT_AUMID=<project_aumid(p)>` (trame:platform declares it before the first window) and, when `linked`, the resource.
   A file not made yet is left out: a check from Linux builds without them. A tool that builds the program with its own odin
   command (opencode native's) runs `build_windows` and appends these.
 - `build_native(p)` builds what the program needs before an odin command: on Windows `build_windows(p)` (the resource and
@@ -448,7 +448,7 @@ returned, then `check` read freed lists and crashed).
   off Windows, or with `Native_Text`; `a11y` on Windows with `Accessibility`; `mermaid` with `Mermaid`; `webp` with
   `Webp`; `pdf` with `Pdf`; `vt` with `Vt`. None of the Rust ones with `native_carried`: the program's own Rust
   library carries them, and `build_native` makes only the resource, the launcher, the Lucide subset and `vt`.
-- `thumbnailer_path(p)` is the provider, `<name>_thumbnails.dll` beside `program` (the name gt:desktop gives it beside
+- `thumbnailer_path(p)` is the provider, `<name>_thumbnails.dll` beside `program` (the name trame:desktop gives it beside
   the installed executable). `thumbnailer_command(p, release)` is `odin build <thumbnailer> -build-mode:dll` with the
   collections and the features' defines, `-o:speed` for a release, else `-debug -o:none`; not `windows_flags`: the DLL
   embeds nothing. `build_thumbnailer` runs it each time (it imports the program's renderer and the toolkit: a stamp of
@@ -588,7 +588,7 @@ steps ([lucide.md](lucide.md)).
   `launcher_mark(p)` (`(<name> console launcher)`: installed launchers carry it) and the `Launcher`'s rules:
   `default_rule` (`wait` or `detach`; `""`: `detach`) and `others` (`""`: `LAUNCHER_OTHERS_DEFAULT`, the help and the
   version). The program embeds it with no code of its own (`windows_flags`), and the release's archive has it beside the
-  program (gt:release). `check_launcher(p)` checks a release build: it carries its icon, `<launcher> version` says
+  program (trame:release). `check_launcher(p)` checks a release build: it carries its icon, `<launcher> version` says
   `<name> <version>`, and with `refuses_exit`, an unknown command ends with that code.
 - `check_windows(p)` and `check_darwin(p)` are `odin check` of the program for Windows (`windows_amd64`) and macOS
   (`darwin_arm64`), from any system (`odin_check`).

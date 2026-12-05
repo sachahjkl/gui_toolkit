@@ -37,7 +37,7 @@ platform.tray_notify(tray, {title = "Ada", body = "Lunch?", icon = .App})
 | `tray_destroy(t)` | removes the icon; `destroy_window` removes the icons of the window |
 
 An item's `shortcut` shows the keys that do the same, in `hotkey_text` form (`"Ctrl+Print"`, `"Print"`; `""` none).
-The menu only shows them: the program binds the keys itself (`hotkey_register`, `gt:shortcuts`).
+The menu only shows them: the program binds the keys itself (`hotkey_register`, `trame:shortcuts`).
 
 - Windows: the item's text, a tab, then the shortcut. Windows draws it right-aligned.
 - Linux: dbusmenu's `shortcut` property (`aas`): the modifiers by dbusmenu's names (`Control`, `Alt`, `Shift`,

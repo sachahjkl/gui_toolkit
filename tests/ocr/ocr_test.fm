@@ -1,17 +1,17 @@
-// gt:ocr. The pure parts: the reading order of lines, the rule of the scale, the dark ground, the height of lines, the
+// trame:ocr. The pure parts: the reading order of lines, the rule of the scale, the dark ground, the height of lines, the
 // languages of a locale, a picture prepared. Then the engine of this system (Tesseract, Windows.Media.Ocr) reads text
-// the test draws: the toolkit's own Roboto (src/font/data), its outlines read here and filled by gt:paint, dark on light
+// the test draws: the toolkit's own Roboto (src/font/data), its outlines read here and filled by trame:paint, dark on light
 // and light on dark, at the size of a screen's text. With no engine or no English installed, that test says so in the
 // log and passes.
-//   odin test tests/ocr -collection:gt=src -vet
+//   odin test tests/ocr -collection:trame=src -vet
 #module ocr_test
 
 #import "formula:log"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:ascii"
-ocr :: #import "gt:ocr"
-paint :: #import "gt:paint"
+#import "trame:ascii"
+ocr :: #import "trame:ocr"
+paint :: #import "trame:paint"
 #import "formula:memory"
 #import "formula:os"
 fmt :: #import "formula:format"
@@ -192,7 +192,7 @@ english :: proc(installed: []string) -> string {
 }
 
 ////////////////////////////////
-// Text drawn from Roboto's outlines (TrueType: cmap format 4, loca, glyf, hmtx), filled by gt:paint
+// Text drawn from Roboto's outlines (TrueType: cmap format 4, loca, glyf, hmtx), filled by trame:paint
 
 @(private = "file")
 ROBOTO := #load("../../src/font/data/Roboto-Regular.ttf", []u8)

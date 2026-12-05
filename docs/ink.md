@@ -1,6 +1,6 @@
 # ink: pen strokes as ink
 
-`import tk_ink "gt:ink"` (or the relative path of the submodule). Pure Odin, any target: geometry only, no drawing. It
+`import tk_ink "trame:ink"` (or the relative path of the submodule). Pure Odin, any target: geometry only, no drawing. It
 turns the pointer's samples of one stroke into ink whose width follows the speed (or a stylus's pressure), the nib and
 the tapers, as a signature written with a pen. The design is in [src/md/features/ink.md](../src/md/features/ink.md).
 
@@ -42,7 +42,7 @@ for l in ls {
 
 Draw each stroke as its own fills, the levels in order: two strokes in one path would merge and not darken where they
 cross. The levels are stacked (each holds the ones above it), their alphas chosen for source over, as
-`draw.path_fill` lays them. gt:pdf lays an Outline's alpha the same way (normal blending), so a PDF's ink is the
+`draw.path_fill` lays them. trame:pdf lays an Outline's alpha the same way (normal blending), so a PDF's ink is the
 program's; a renderer that multiplies would make a translucent ink about a fifth darker.
 
 ## Types
@@ -50,7 +50,7 @@ program's; a renderer that multiplies would make a translucent ink about a fifth
 `Sample` is `{at: [2]f32, time: f64, pressure: f32}`: the position in the caller's units, the time in milliseconds
 (any origin, not decreasing), the pressure from 0 to 1 (0: unknown). If one sample has a pressure, the width follows
 the pressure; else it follows the speed. Samples without time (all at the same time) give a constant width.
-A program in `gt:ui` takes the pressure from `ui.pointer_pressure()`: a pen's on Windows and on Wayland, 0 for a mouse,
+A program in `trame:ui` takes the pressure from `ui.pointer_pressure()`: a pen's on Windows and on Wayland, 0 for a mouse,
 on X11, and for a device that measures none ([dragdrop.md](dragdrop.md), "Fingers and pens").
 `Sample.tilt` is the pen's lean in turns, as `platform.Pointer_Info.tilt` gives it (-0.25..0.25, x towards the right, y
 towards the user); {0, 0}, a mouse's, is upright and changes nothing. It acts by `Pen.tilt`.

@@ -168,7 +168,7 @@ All dialogs are built in one place, `src/views.odin:44`–`61`, after the page. 
 ### 1.7 Wren (read-only)
 
 Wren builds its dialogs in the frame of each browser window (`windows.odin`). Each browser window is an owner.
-Wren does not use `gt:host`: it has its own loop (`src/host/loop.odin`) and its own windows.
+Wren does not use `trame:host`: it has its own loop (`src/host/loop.odin`) and its own windows.
 
 | Site | Holds | Data | Result | Size |
 |---|---|---|---|---|
@@ -984,7 +984,7 @@ every State (section 4.4).
 
 ### 3.6 What is remembered, and where
 
-In a `gt:store` file in the program's state folder. The program gives the path in `Views_Options.path`, beside its
+In a `trame:store` file in the program's state folder. The program gives the path in `Views_Options.path`, beside its
 other stores (as ocn's `stores.odin:37`). One line per view id, and one per dock space:
 
 ```
@@ -1029,7 +1029,7 @@ after `views_init`.
 - The builds: `testkit/session` with a headless host (`Open_Options.headless`). Internal windows and panels are built
   in the owner's State. The External presentation uses a backend for tests: it opens offscreen windows
   (`open_window_offscreen`) with their own State. A flag of this backend says "no drop outside" to test Wayland's rule.
-- A program's own test (`session.attach` of an app on `gt:host`, its window offscreen) keeps the program's backend:
+- A program's own test (`session.attach` of an app on `trame:host`, its window offscreen) keeps the program's backend:
   `host.view_windows` opens its windows offscreen when the owner's is (section 4.1, decision 18), and
   `session.view_window` gives each one as a session of the attached app. Refused: a test backend per program (ocn's
   `Aside_Window` built the window's frames by hand, and missed what the host does: the step's close, the hooks given).
@@ -1136,7 +1136,7 @@ View_Window_Ask :: struct { title: string, size: [2]int, at: Maybe([2]int), owne
     it shows; dialogs come after it, in end_build). Refused: each view's build calling the overlays (a view in a dialog
     or a panel would build them twice, and every view had to know it), and a hook per kind (the overlays are the
     program's, not a view's).
-18. **Offscreen with its owner.** A view's window of an offscreen owner (a test's app on `gt:host`) is offscreen too
+18. **Offscreen with its owner.** A view's window of an offscreen owner (a test's app on `trame:host`) is offscreen too
     (`Open_Options.headless` for a window that is not the first: no surface; the owner's scale). It builds and draws no
     picture: the offscreen renderer has one target, the first window's, which a test reads. Its State keeps its
     owner's clock (`set_clock` of the root owner, read through `style_owner`: a test's `advance` moves a tooltip there

@@ -5,8 +5,8 @@
 
 fmt :: #import "formula:format"
 #import "formula:math"
-lucide :: #import "gt:lucide"
-#import "gt:ui"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
 #import "formula:os"
 
 // A program of the installer's list and its steps.

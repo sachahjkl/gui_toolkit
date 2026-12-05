@@ -1,6 +1,6 @@
 #module tk_prefs_page
 
-// The Licence page, the same in every program that sells a licence (gt:licence): its state in one word (Unregistered,
+// The Licence page, the same in every program that sells a licence (trame:licence): its state in one word (Unregistered,
 // Registered, a key that is not valid), what a licence is for, and what can be done: buy one (the site's pricing page),
 // paste a key, choose a licence file, remove it. A registered licence is shown as its card (ui.licence_card: the name, the
 // edition, the date and the order on it). One wording in every program; the program gives its product, its name, its

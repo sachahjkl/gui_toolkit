@@ -193,7 +193,7 @@ a person looks for.
   changes nothing of the tree the person left.
 
 Refused: a filter of the rows read only (it finds nothing in a closed folder); an index of the folder kept by the tree
-(a watch of every subfolder; `gt:filesearch` is that index, for a program that wants it).
+(a watch of every subfolder; `trame:filesearch` is that index, for a program that wants it).
 
 ## The file tree's acts
 

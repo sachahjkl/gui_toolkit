@@ -5,7 +5,7 @@ mem :: #import "formula:memory"
 undo_stack :: #import "../undo"
 #import "formula:collections"
 
-// The undo and redo steps of a text being edited (Line_Edit, Text_Edit), on the toolkit's one undo stack (gt:undo).
+// The undo and redo steps of a text being edited (Line_Edit, Text_Edit), on the toolkit's one undo stack (trame:undo).
 // When an edit merges with the step before it is the owner's rule (line_edit_checkpoint, begin_edit).
 
 // The text and selection before an edit. `text` is a heap copy the stack owns.

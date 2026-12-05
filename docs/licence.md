@@ -8,7 +8,7 @@ The pieces, one per concern:
 
 | Piece | Where | What it does |
 |---|---|---|
-| `gt:licence` (package `tk_licence`) | `src/licence` | the key's format, its check, its store in the user's folder (the program) |
+| `trame:licence` (package `tk_licence`) | `src/licence` | the key's format, its check, its store in the user's folder (the program) |
 | the tool's commands | `src/toolbox/licence.fm` | the key pair, a licence issued by hand, a check, the Paddle catalogue, the Worker's secrets |
 | the Worker | `licence-worker/` | a Cloudflare Worker: Paddle's webhook to a signed licence, kept, mailed, shown. One deploy per product |
 | the pages | `src/site/licence.fm` | the pricing page's buy block, the thank-you page, six template pages |
@@ -49,7 +49,7 @@ neutral words that name no product; a program can word its own.
 The program describes its licence once, as a constant:
 
 ```odin
-import licence "gt:licence"
+import licence "trame:licence"
 
 LICENCE :: licence.Product{
 	name           = "app",                    // the payload's "product"
@@ -70,7 +70,7 @@ newer licence.
 
 ### The settings' Licence page
 
-A program with a settings page (gt:prefs_page) does not build its own licence interface: `prefs_page.Licence` holds the
+A program with a settings page (trame:prefs_page) does not build its own licence interface: `prefs_page.Licence` holds the
 store, runs its reads and changes as tasks and shows the **Licence** page, with one wording in every program (Unregistered,
 Buy a licence, Paste a licence key, Choose a licence file…, Remove the licence); a registered licence shows as its card
 ([licence-card.md](licence-card.md)). See [prefs_page.md](prefs_page.md#the-licence).
@@ -191,7 +191,7 @@ The procedures behind them: `licence_keygen`, `licence_pubkey`, `licence_issue`,
 
 ## The Paddle catalogue
 
-`paddle` makes the product and one price per edition in Paddle's catalogue, over `gt:http`: one payment (no billing cycle,
+`paddle` makes the product and one price per edition in Paddle's catalogue, over `trame:http`: one payment (no billing cycle,
 no trial), the tax in the price, a quantity of one, the edition in the price's custom data. Without `-apply` it prints
 what it would send and sends nothing. With `-apply` it needs `PADDLE_API_KEY` (`PADDLE_KEY_ENV`): a server-side key with
 the product and price rights, never saved. It is safe to run again: a product of this name, and a price of this edition,

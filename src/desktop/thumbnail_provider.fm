@@ -3,8 +3,8 @@
 // The Thumbnails part (src/md/features/shell-thumbnails.md): the file managers show the program's documents
 // (`document_types`) as thumbnails that the program draws.
 //
-//   Windows   the program's own thumbnail provider, an in-process COM DLL (gt:shell_thumbnail) that the build embeds
-//             (gt:toolbox: -define:GT_THUMBNAIL_DLL=<file>), written beside the executable as thumbnail_dll_file(exe)
+//   Windows   the program's own thumbnail provider, an in-process COM DLL (trame:shell_thumbnail) that the build embeds
+//             (trame:toolbox: -define:GT_THUMBNAIL_DLL=<file>), written beside the executable as thumbnail_dll_file(exe)
 //             and registered in HKCU (thumbnail_provider_windows.odin)
 //   Linux     a .thumbnailer file that runs the program itself (thumbnail_provider_linux.odin, thumbnailer_text)
 //

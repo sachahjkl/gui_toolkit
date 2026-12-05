@@ -1,5 +1,5 @@
 // Package pty: a child process on a pseudo-terminal. The child believes it writes to a terminal (colours, line editing,
-// isatty, a size), and runs in a process tree that ends with the program (gt:process, process-trees.md). Linux opens a
+// isatty, a size), and runs in a process tree that ends with the program (trame:process, process-trees.md). Linux opens a
 // pseudo-terminal whose secondary end becomes the child's controlling terminal; Windows makes a pseudo console. The
 // design: src/md/features/local-terminal.md.
 //

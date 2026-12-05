@@ -4,7 +4,7 @@
 // the toolkit's messages and broken bytes are no launch.
 
 #import "formula:testing"
-inst :: #import "gt:instance"
+inst :: #import "trame:instance"
 #import "formula:memory"
 #import "formula:os"
 fmt :: #import "formula:format"

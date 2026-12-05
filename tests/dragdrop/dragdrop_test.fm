@@ -1,7 +1,7 @@
 #module dragdrop_test
 
 #import "formula:testing"
-#import "gt:platform"
+#import "trame:platform"
 #import "formula:collections"
 #import "formula:memory"
 #import "formula:os"

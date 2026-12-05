@@ -1,6 +1,6 @@
 # paint: vector pictures drawn on the CPU
 
-`import paint "gt:paint"` (or the relative path of the submodule). The package is named `tk_paint`. Pure Odin, no platform
+`import paint "trame:paint"` (or the relative path of the submodule). The package is named `tk_paint`. Pure Odin, no platform
 code, no GPU, any target. The same calls make the same bytes on every system.
 
 The package draws pictures that a program makes ahead of time: a logo, the sizes of an icon, a check sheet. It does not

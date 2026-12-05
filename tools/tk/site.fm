@@ -20,10 +20,10 @@ toolbox :: #import "../../src/toolbox"
 #import "formula:os"
 
 SITE_META :: tk_site.Meta{
-	url         = "https://gt.sacha.house/",
-	name        = "gui_toolkit",
+	url         = "https://trame.froment.software/",
+	name        = "Trame",
 	repository  = "https://github.com/sachahjkl/gui_toolkit",
-	tagline     = "A fast, native, immediate-mode GUI toolkit in Odin",
+	tagline     = "A fast, native, immediate-mode GUI toolkit in Formula",
 	card        = "img/card.png",
 	logo        = "img/logo.png",
 	theme       = "#111111",
@@ -32,7 +32,7 @@ SITE_META :: tk_site.Meta{
 	author_url  = "https://froment.software",
 	publisher   = "Froment Software",
 	ld_type     = "SoftwareSourceCode",
-	card_title  = "gui_toolkit",
+	card_title  = "Trame",
 	card_size   = 150,
 	card_logo   = 168,
 	card_font   = `"Segoe UI Variable Display", "Segoe UI", sans-serif`,
@@ -40,7 +40,7 @@ SITE_META :: tk_site.Meta{
 
 // What the home's structured data says besides its names.
 @(private = "file") SITE_LD :: [3][2]string{
-	{"programmingLanguage", "Odin"},
+	{"programmingLanguage", "Formula"},
 	{"codeRepository", "https://github.com/sachahjkl/gui_toolkit"},
 	{"license", "https://opensource.org/license/mit"},
 }
@@ -81,7 +81,7 @@ run_site_card :: proc(args: []string) -> string {
 // The site as it is published.
 site_build :: proc(site, out: string) -> string {
 	if !site_changelog(site, out) { return "the changelog's pages were not made" }
-	// (the catalog opencode reads at https://gt.sacha.house/skills/: rebuilt with the site, so it is the checkout's)
+	// (the catalog opencode reads at https://trame.froment.software/skills/: rebuilt with the site, so it is the checkout's)
 	if why := skills_catalog(toolkit_root(), join({out, SKILLS_DIR})); why != "" { return fmt.printf_alloc(context.temp_allocator, "the skills' catalog: %s", fmt.value(why)) }
 	if !tk_site.build_meta(site_meta(toolkit_root()), out, out) { return "what the pages say when shared was not made" }
 	if why := build_docs(join({toolkit_root(), "docs"}), site, out); why != "" { return why }

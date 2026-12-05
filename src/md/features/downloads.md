@@ -9,7 +9,7 @@ each useful alone. The API is in [docs/http.md](../../../docs/http.md) (`http.re
 
 ## The parts
 
-1. **A streamed body** (`gt:http`, `receive`): the answer's body goes to a callback, chunk by chunk, on the request's
+1. **A streamed body** (`trame:http`, `receive`): the answer's body goes to a callback, chunk by chunk, on the request's
    own thread. Memory stays bounded by one chunk, whatever the file's size.
 2. **A notification with a progress bar** (`platform.Notification.progress`): the program sends the same notification
    again with `replace` and a new value; the bar moves in place.
@@ -63,7 +63,7 @@ each useful alone. The API is in [docs/http.md](../../../docs/http.md) (`http.re
   and the dialog starts where it would without it. The order: `start_dir`, the folder the dialog's memory keeps, then
   `start_known`, then the source's start. A folder the system names but the person never made is not one to start in.
 - **The writer is a struct with four calls** (`writer_open`, `writer_append`, `writer_commit`, `writer_abort`), not
-  a callback adaptor of `gt:http`. `fsx` imports nothing of the network; the program's chunk callback calls
+  a callback adaptor of `trame:http`. `fsx` imports nothing of the network; the program's chunk callback calls
   `writer_append`. The temporary file is `<target>.<pid>.<thread>.part`: beside the target (a rename never crosses a
   disk), and its name says what it is to a person who finds it after a crash. Commit closes it, then `replace` (its
   tries on Windows) renames it over the target; abort closes and deletes it. A writer is used by one thread at a time.
@@ -80,7 +80,7 @@ each useful alone. The API is in [docs/http.md](../../../docs/http.md) (`http.re
 - **A pull reader (`read(buf)`) over the body.** See the callback's decision.
 - **A progress callback separate from the chunk callback.** The chunk carries `received` and `length`; a second
   callback would run on the same thread at the same moments.
-- **The body written to the target by `gt:http` itself** (`download(url, path)`). The program decides where a chunk
+- **The body written to the target by `trame:http` itself** (`download(url, path)`). The program decides where a chunk
   goes (a file, a hash, a pipe) and when a partial file is kept.
 - **A progress notification as a toast of its own kind with a handle** (`Notification_Progress_Handle`). The ids of
   `replace` already name a notification across calls; a handle would be a second identity.

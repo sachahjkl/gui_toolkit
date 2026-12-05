@@ -5,8 +5,8 @@
 // Each card says the value it holds.
 
 fmt :: #import "formula:format"
-lucide :: #import "gt:lucide"
-#import "gt:ui"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
 #import "formula:os"
 
 @(private = "file", rodata) MONTHS := [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}

@@ -4,7 +4,7 @@
 #import "formula:posix"
 thread :: #import "formula:threads"
 time :: #import "formula:temporal"
-#import "gt:platform"
+#import "trame:platform"
 #import "formula:testing"
 
 // A nested wait_handle with no limit waits for the handle, as on Windows (0 must not become poll's "do not wait").

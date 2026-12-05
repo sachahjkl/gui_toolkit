@@ -12,7 +12,7 @@ A panel is a procedure. Register it once, on the interface thread; the toolkit r
 tab is shown, or a tool lists, sets or presses.
 
 ```odin
-import "gt:debug"
+import "trame:debug"
 
 drone_debug :: proc(app: ^App) {
 	d := &app.drone
@@ -175,7 +175,7 @@ For a test's pointer: `debug.curve_screen(s, path, {time, value})` is where that
   `debug.open(s)`, `debug.close(s)`, `debug.shown(s)` and `debug.show_panel(s, name)` do the same from the program.
 - The key is read after the program's own keys: a shortcut of the program on the same chord keeps its press, and the
   window does not open. Give the debug window the chord, or open it with `debug.open`.
-- Every window that `gt:host` opens has it. A window opened otherwise gets it with its first `debug.panel`, or
+- Every window that `trame:host` opens has it. A window opened otherwise gets it with its first `debug.panel`, or
   `debug.attach(s)`.
 - It is a view ([views.md](views.md)): it opens floating at the top right, docks at the right, goes to a window of its
   own, and the views remember where. Floating, its tabs are its title bar: drag its free part to move it.
@@ -184,8 +184,8 @@ For a test's pointer: `debug.curve_screen(s, path, {time, value})` is where that
   Its tab comes back when that view closes.
 - The filter field keeps the rows whose sections and label hold each word typed, the words lit as in every filtered
   list.
-- Every window that `gt:host` opens has it (`host_open`, `host_adopt`, a view's own window): the key works in every
-  program, with the View tab, and each panel adds a tab. A window opened without `gt:host` gets it with its first
+- Every window that `trame:host` opens has it (`host_open`, `host_adopt`, a view's own window): the key works in every
+  program, with the View tab, and each panel adds a tab. A window opened without `trame:host` gets it with its first
   panel, or with `debug.attach(s)` for the View tab alone. A window that the devtools serve has it too.
 
 ### A number's field

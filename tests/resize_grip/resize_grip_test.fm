@@ -5,9 +5,9 @@
 
 #import "formula:math"
 #import "formula:testing"
-#import "gt:platform"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:platform"
+#import "trame:testkit/session"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file") GRIP_WINDOW :: [2]int{400, 300}

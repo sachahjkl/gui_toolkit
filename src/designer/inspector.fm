@@ -1,4 +1,4 @@
-// Dense `@(...)`-driven inspector panel and live `.fm` Source Morph diff pane for `gt:designer`.
+// Dense `@(...)`-driven inspector panel and live `.fm` Source Morph diff pane for `trame:designer`.
 #module designer
 
 fmt :: #import "formula:format"

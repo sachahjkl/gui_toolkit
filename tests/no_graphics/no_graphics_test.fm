@@ -1,6 +1,6 @@
 #+build linux
 // A machine with no graphics driver (src/md/infrastructure/no-graphics.md): a program that opens its window there says why
-// and ends with its own exit code; it does not abort, and gt:crash records no crash. The program is this test program
+// and ends with its own exit code; it does not abort, and trame:crash records no crash. The program is this test program
 // itself, started again with GT_NO_GRAPHICS_CHILD set, in a headless sway session (a real Wayland window) whose Vulkan
 // loader is pointed at a driver list that does not exist: the state of a machine without Vulkan, whatever this one has.
 // A machine with Vulkan but no driver for its card draws with lavapipe, Mesa's software device, which the same package installs.
@@ -14,11 +14,11 @@ fmt :: #import "formula:format"
 #import "formula:strings"
 #import "formula:testing"
 time :: #import "formula:temporal"
-crash :: #import "gt:crash"
-host :: #import "gt:host"
-#import "gt:platform"
-#import "gt:render"
-toolbox :: #import "gt:toolbox"
+crash :: #import "trame:crash"
+host :: #import "trame:host"
+#import "trame:platform"
+#import "trame:render"
+toolbox :: #import "trame:toolbox"
 #import "formula:collections"
 
 CHILD_ENV :: "GT_NO_GRAPHICS_CHILD"
@@ -118,7 +118,7 @@ lavapipe_is_the_software_path :: proc(t: ^testing.T) {
 	testing.expectf(t, strings.contains(out, "capture: Ready, red"), "its red frame is presented and read back:\n%s", fmt.value(out))
 }
 
-// The child in a sway session of its own, with `env` over the session's. Also checks the end was clean for gt:crash: the
+// The child in a sway session of its own, with `env` over the session's. Also checks the end was clean for trame:crash: the
 // session file became clean-end.txt, and no report (crash, unclean) was written. ok: the child ran.
 @(private = "file")
 run_child :: proc(t: ^testing.T, what: string, env: []string) -> (state: os.Process_State, out: string, ok: bool) {

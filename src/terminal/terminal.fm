@@ -1,5 +1,5 @@
-// Package terminal: a local terminal in one call per build. It joins gt:pty (the child on a pseudo-terminal), gt:vt
-// (Ghostty's emulation) and gt:term (the grid): a program starts a shell or a command, builds its grid each frame and
+// Package terminal: a local terminal in one call per build. It joins trame:pty (the child on a pseudo-terminal), trame:vt
+// (Ghostty's emulation) and trame:term (the grid): a program starts a shell or a command, builds its grid each frame and
 // routes its events to it. Docs: docs/terminal.md. Intent: src/md/features/local-terminal.md.
 //
 //	t := terminal.start(&app.ui, {command = {"make"}, dir = folder, on_exit = done, user = &app})   // returns at once
@@ -271,7 +271,7 @@ on_title :: proc(user: rawptr, title: string) {
 	if t := c.t; t != nil && t.options.on_title != nil { t.options.on_title(t.options.user, title) }
 }
 
-// The grid rests at a new size (gt:term says it once): the keeper tells the child.
+// The grid rests at a new size (trame:term says it once): the keeper tells the child.
 @(private = "file")
 on_resized :: proc(user: rawptr, cols, rows: int, cell: [2]int) {
 	c := (^Core)(user)

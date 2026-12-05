@@ -1,14 +1,14 @@
 // Docking, the widgets (ui/docking.odin) through the test session's input: a tab dragged onto each drop target, along its
 // strip, out (floating) and back by a double click on the floating panel's title; Escape cancels a drag; the keyboard (the
 // arrows along a strip, Ctrl+Tab, the menu); a handle resized and folded; the roles screen readers get; the save.
-//   odin test tests/docking -collection:gt=src -vet -define:ODIN_TEST_THREADS=1
+//   odin test tests/docking -collection:trame=src -vet -define:ODIN_TEST_THREADS=1
 #module docking_test
 
 fmt :: #import "formula:format"
 #import "formula:testing"
-#import "gt:platform"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:platform"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:os"
 
 @(private = "file") TAB_CLOSE_SEARCH :: 8

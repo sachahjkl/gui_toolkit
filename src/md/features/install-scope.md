@@ -1,6 +1,6 @@
 # An install for me, or for everyone
 
-A program installs itself from its own download (gt:setup over gt:desktop). Until now that install was the person's
+A program installs itself from its own download (trame:setup over trame:desktop). Until now that install was the person's
 alone: their profile, their menu, no administrator. The scope adds a second place: the computer, for every account,
 which an administrator allows. The how-to is in [docs/setup.md](../../../docs/setup.md#for-me-or-for-everyone) and
 [docs/desktop.md](../../../docs/desktop.md#the-scope-of-an-install).
@@ -104,8 +104,8 @@ The updater runs as the person, and cannot write Program Files or `/opt`.
   administrator updates it. `setup.updated` refuses such an install.
 - The updater knows this by the folder, not by the scope: the program's folder takes no file from this process
   (`access` on Linux; on Windows the folder opened for the right to add a file, which the access list grants or
-  refuses). Nothing is written to find it out. Refused: the scope read from setup's facts. gt:update does not depend on
-  gt:setup, and a copy in any folder that its account cannot write has the same answer: no update can be placed there.
+  refuses). Nothing is written to find it out. Refused: the scope read from setup's facts. trame:update does not depend on
+  trame:setup, and a copy in any folder that its account cannot write has the same answer: no update can be placed there.
 
 ## Uninstall on Windows
 

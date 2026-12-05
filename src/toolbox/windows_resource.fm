@@ -94,7 +94,7 @@ WINDOWS_MANIFEST :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 // (absolute: rc.exe reads them from where odin runs it).
 windows_resource_script :: proc(p: Project, v: [3]int, icon, manifest: string, allocator: Allocator = context.temp_allocator) -> string {
 	b := strings.allocator_builder_make(allocator)
-	strings.allocator_builder_append_string(&b, "// Written by the project's tool (gt:toolbox, build_windows) from its Project: do not edit.\r\n")
+	strings.allocator_builder_append_string(&b, "// Written by the project's tool (trame:toolbox, build_windows) from its Project: do not edit.\r\n")
 	strings.allocator_builder_append_string(&b, "#pragma code_page(65001)\r\n\r\n")   // (the texts are UTF-8)
 	fmt.printf_builder(&b, "1 ICON \"%s\"\r\n", fmt.value(rc_text(icon)))
 	fmt.printf_builder(&b, "1 24 \"%s\"\r\n\r\n", fmt.value(rc_text(manifest)))   // (24: RT_MANIFEST; 1: the manifest a process starts with)

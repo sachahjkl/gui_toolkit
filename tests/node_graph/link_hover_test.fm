@@ -5,12 +5,12 @@
 // pixels where the links cross.
 
 #import "formula:testing"
-#import "gt:draw"
-flowgraph :: #import "gt:flowgraph"
-#import "gt:render"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
+#import "trame:draw"
+flowgraph :: #import "trame:flowgraph"
+#import "trame:render"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
 #import "formula:collections"
 fmt :: #import "formula:format"
 

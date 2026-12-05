@@ -10,9 +10,9 @@ fmt :: #import "formula:format"
 filepath :: #import "formula:path"
 #import "formula:strings"
 #import "formula:testing"
-store :: #import "gt:store"
-#import "gt:testkit/session"
-#import "gt:ui"
+store :: #import "trame:store"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:collections"
 
 @(private = "file") WINDOW :: [2]int{1000, 700}

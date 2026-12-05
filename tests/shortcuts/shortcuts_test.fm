@@ -1,11 +1,11 @@
-// The pure parts of gt:shortcuts and of the hotkeys it reads: the portal's trigger of a combination, Print Screen, what
+// The pure parts of trame:shortcuts and of the hotkeys it reads: the portal's trigger of a combination, Print Screen, what
 // makes a combination complete. The portal itself and RegisterHotKey need a desktop: not here.
-//   odin test tests/shortcuts -collection:gt=src -vet
+//   odin test tests/shortcuts -collection:trame=src -vet
 #module shortcuts_test
 
 #import "formula:testing"
-#import "gt:platform"
-shortcuts :: #import "gt:shortcuts"
+#import "trame:platform"
+shortcuts :: #import "trame:shortcuts"
 fmt :: #import "formula:format"
 
 @(private = "file")

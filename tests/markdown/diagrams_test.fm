@@ -1,16 +1,16 @@
 #module markdown_test
 
-// Mermaid blocks (markdown.Diagrams), with a layout of the test's own (the real one is gt:mermaid's: tests/mermaid): a
+// Mermaid blocks (markdown.Diagrams), with a layout of the test's own (the real one is trame:mermaid's: tests/mermaid): a
 // closed block shows its text, then its diagram once the chore answers; a block still being written and a text that is
 // no diagram stay text; the bound drops the diagram drawn least recently; the cache destroyed while a layout runs.
 
 #import "formula:math"
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:markdown"
-svg :: #import "gt:svg"
-#import "gt:testkit/session"
-#import "gt:ui"
+#import "trame:markdown"
+svg :: #import "trame:svg"
+#import "trame:testkit/session"
+#import "trame:ui"
 fmt :: #import "formula:format"
 
 @(private = "file")

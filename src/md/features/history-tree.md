@@ -1,6 +1,6 @@
-# Branching Undo Tree (`gt:undo` `Tree($T)`) and Canvas Widget (`ui.history_tree`)
+# Branching Undo Tree (`trame:undo` `Tree($T)`) and Canvas Widget (`ui.history_tree`)
 
-Generalizes Wren's branching history tree and zoomable tree canvas for every toolkit program (`gt:designer`, Wren, Plume, Galerie, Atelier, Ardoise). Going back and making a new edit never discards the prior future: it creates a sibling branch that stays reachable by a single click.
+Generalizes Wren's branching history tree and zoomable tree canvas for every toolkit program (`trame:designer`, Wren, Plume, Galerie, Atelier, Ardoise). Going back and making a new edit never discards the prior future: it creates a sibling branch that stays reachable by a single click.
 
 ## Irreducible constraints
 
@@ -26,6 +26,6 @@ Generalizes Wren's branching history tree and zoomable tree canvas for every too
 
 ## Refused alternatives
 
-- **Replacing `undo.Stack($T)` everywhere:** single-line text inputs (`ui.Line_Edit`) only need linear undo. Keep `undo.Stack($T)` untouched and add `undo.Tree($T)` beside it in `gt:undo`.
+- **Replacing `undo.Stack($T)` everywhere:** single-line text inputs (`ui.Line_Edit`) only need linear undo. Keep `undo.Stack($T)` untouched and add `undo.Tree($T)` beside it in `trame:undo`.
 - **Per-node `ui.Box` tree:** thousands of boxes would make layout O(N) every frame. One `ui.custom` canvas keeps frame cost proportional to visible nodes only.
-- **Coupling `ui.history_tree` to `gt:undo`:** passing plain `[]History_Tree_Node` lets both `gt:undo` (`gt:designer`, Plume, Galerie) and non-`gt:undo` trees (Wren's browser tab history) share the exact same widget with zero dependency cycles.
+- **Coupling `ui.history_tree` to `trame:undo`:** passing plain `[]History_Tree_Node` lets both `trame:undo` (`trame:designer`, Plume, Galerie) and non-`trame:undo` trees (Wren's browser tab history) share the exact same widget with zero dependency cycles.

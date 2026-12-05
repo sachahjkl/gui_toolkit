@@ -585,7 +585,7 @@ of the title, on its line, weak: one line a row, for a list under a field (the p
 
 ## What is remembered
 
-The memory is a `gt:store` file in the program's state folder (`Views_Options.path`). One line per view id:
+The memory is a `trame:store` file in the program's state folder (`Views_Options.path`). One line per view id:
 
 ```
 props	v1 as=external open=0 dialog=58x40 internal=120,80,700,480 window=1180x760

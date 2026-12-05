@@ -1,6 +1,6 @@
 #module tk_prefs_page
 
-// The program's installation, the same in every program: the offer at a start (gt:setup's dialog, as a modal), the
+// The program's installation, the same in every program: the offer at a start (trame:setup's dialog, as a modal), the
 // Installation page of the settings (setup.page), the user's answer kept in the settings (install.choice), and what an
 // uninstall leaves for the end of the process. A program declares what it is (setup.Setup_Options: its desktop.Identity,
 // its version, its own parts) and calls:

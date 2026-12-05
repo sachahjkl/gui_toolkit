@@ -2,8 +2,8 @@
 
 #import "formula:strings"
 #import "formula:testing"
-#import "gt:ui"
-#import "gt:testkit/unwatched"
+#import "trame:ui"
+#import "trame:testkit/unwatched"
 #import "formula:collections"
 #import "formula:os"
 fmt :: #import "formula:format"

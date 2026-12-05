@@ -1,4 +1,4 @@
-// Package shell_thumbnail (gt:shell_thumbnail): a program's thumbnail provider for Windows Explorer, the in-process COM
+// Package shell_thumbnail (trame:shell_thumbnail): a program's thumbnail provider for Windows Explorer, the in-process COM
 // server of its own small DLL (src/md/features/shell-thumbnails.md, docs/shell-thumbnail.md). The program gives a
 // render procedure; the package does the COM plumbing: the class factory, IInitializeWithStream, IThumbnailProvider,
 // the reference and lock counts.

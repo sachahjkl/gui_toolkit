@@ -52,9 +52,9 @@ d12_cache_open :: proc(r: ^Renderer, dir: string) {
 		for id in D12_Shader { hash.sha256_update(&ctx, d12_shader_code(id)) }
 		digest: [32]u8
 		_digest_0 := hash.sha256_final(&ctx); _ = memory.bytes_copy(digest[:], _digest_0[:])
-		name := fmt.printf_alloc(context.temp_allocator, "%x-%x-%x-%s.bin", fmt.value(v.vendor), fmt.value(v.device_id), fmt.value(v.driver_ver), fmt.value(string((proc(_src: []u8, _alloc: Allocator) -> []u8 { _dst, _ok := memory.allocator_allocate_bytes_non_zeroed(_alloc, len(_src) * 2, 1); if !_ok do return nil; _out, _err := hex.hex_encode(_dst, _src); if _err != .None { memory.allocator_free_bytes(_alloc, _dst); return nil }; return _out })(digest[:8], context.temp_allocator))))
+		name := fmt.printf_alloc(context.temp_allocator, "%x-%x-%x-%s.bin", fmt.value(v.vendor), fmt.value(v.device_id), fmt.value(v.driver_ver), fmt.value(render_hex_encode(digest[:8])))
 		c.path, _ = strings.join(os.heap_allocator(), []string{dir, name}, "/")
-		if data, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(os.heap_allocator(), c.path); err == .None { c.data = data }
+		if data, ok := render_read_file(os.heap_allocator(), c.path); ok { c.data = data }
 	}
 	if len(c.data) > 0 {
 		if hr_failed(device1.CreatePipelineLibrary(device1, raw_data(c.data), d3d12.SIZE_T(len(c.data)), d3d12.IPipelineLibrary_UUID, (^rawptr)(&c.library))) {

@@ -1,6 +1,6 @@
 # diff: a unified diff, read and shown
 
-`import diff "gt:diff"` (the package is named `tk_diff`). A unified diff read into its lines, two texts compared and written as
+`import diff "trame:diff"` (the package is named `tk_diff`). A unified diff read into its lines, two texts compared and written as
 one, and a widget that shows the lines: numbers in two gutters, a sign, an added line on a tint of green and a removed one of red,
 what changed in a changed line on a stronger tint, the code in its colours. A source control client, an editor's "what changed",
 an agent's edits use the same rows.

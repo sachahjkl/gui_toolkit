@@ -1,6 +1,6 @@
 # remote: a value read from a server
 
-`import remote "gt:remote"` (the package is named `tk_remote`). How the reading of a value stands, one machine for every reading
+`import remote "trame:remote"` (the package is named `tk_remote`). How the reading of a value stands, one machine for every reading
 a program makes, and the ticket that drops the answer of a reading given up. Pure Odin, no thread of its own: the thread that
 owns a `Remote` begins and settles it.
 

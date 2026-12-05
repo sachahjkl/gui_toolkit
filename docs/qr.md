@@ -1,6 +1,6 @@
 # qr: QR Codes
 
-`import "gt:qr"` (or the relative path of the submodule). Pure Odin: no platform code, no C library, any target. It
+`import "trame:qr"` (or the relative path of the submodule). Pure Odin: no platform code, no C library, any target. It
 encodes a text or bytes as a QR Code (ISO/IEC 18004, model 2), and reads one from a picture (see [Reading](#reading)).
 `ui.qr_code` draws one in a box.
 

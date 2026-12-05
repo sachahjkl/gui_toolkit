@@ -5,11 +5,11 @@
 // add palette of the catalog.
 
 #import "formula:testing"
-flowgraph :: #import "gt:flowgraph"
-#import "gt:testkit/session"
-#import "gt:testkit/unwatched"
-#import "gt:ui"
-undo :: #import "gt:undo"
+flowgraph :: #import "trame:flowgraph"
+#import "trame:testkit/session"
+#import "trame:testkit/unwatched"
+#import "trame:ui"
+undo :: #import "trame:undo"
 #import "formula:collections"
 #import "formula:os"
 

@@ -6,10 +6,10 @@
 // owner's; view_close closes it.
 
 #import "formula:testing"
-host :: #import "gt:host"
-#import "gt:platform"
-#import "gt:testkit/session"
-#import "gt:ui"
+host :: #import "trame:host"
+#import "trame:platform"
+#import "trame:testkit/session"
+#import "trame:ui"
 #import "formula:memory"
 
 @(private = "file")

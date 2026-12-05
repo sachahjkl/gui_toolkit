@@ -13,7 +13,7 @@
 //   clear_input_region(w)                         // the whole window again
 //   overlay_move(w, other)                        // over another output (Windows, X11); false on Wayland
 //
-// `area` is the output to cover: x, y, width and height in the desktop's logical coordinates (gt:capture's, xdg-output's).
+// `area` is the output to cover: x, y, width and height in the desktop's logical coordinates (trame:capture's, xdg-output's).
 // All zero: the system's choice. The output whose place is `area` is chosen; else the one that holds the centre of
 // `area`; else the one that overlaps it most (overlay_output_index).
 //
@@ -49,8 +49,8 @@ overlay_output_index :: proc(outputs: [][4]int, area: [4]int) -> int {
 	return best
 }
 
-// The logical places of monitors from their physical rects and scales, by gt:capture's rule (capture.layout_logical),
-// so an overlay's area, taken from gt:capture, names the same monitor: the origin divided by the smallest scale, the
+// The logical places of monitors from their physical rects and scales, by trame:capture's rule (capture.layout_logical),
+// so an overlay's area, taken from trame:capture, names the same monitor: the origin divided by the smallest scale, the
 // size by the monitor's own, both rounded down. (Windows: the system gives physical rects.)
 desktop_logical_places :: proc(physical: [][4]int, scales: []f32, allocator: Allocator = context.temp_allocator) -> [][4]int {
 	out := memory.allocator_make_slice(allocator, [4]int, len(physical))

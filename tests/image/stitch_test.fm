@@ -8,7 +8,7 @@
 
 #import "formula:slice"
 #import "formula:testing"
-image :: #import "gt:image"
+image :: #import "trame:image"
 #import "formula:collections"
 #import "formula:os"
 fmt :: #import "formula:format"

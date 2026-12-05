@@ -1,6 +1,6 @@
 #module tk_setup
 
-// The install as a page of the settings (gt:prefs_page's Installation page): the same Dialog, its facts, its work and its
+// The install as a page of the settings (trame:prefs_page's Installation page): the same Dialog, its facts, its work and its
 // events as the modal, drawn in the flow of a page. What the page says: the program and its state, where the installed
 // copy is and which version, this copy and whether it is the installed one, each piece the install puts on the desktop
 // (the menu's entry, Settings > Apps, the start with the session, the PATH and its console launcher), the program's

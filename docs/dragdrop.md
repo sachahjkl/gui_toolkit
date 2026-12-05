@@ -144,8 +144,8 @@ backend makes them (the tip is the left button, its press on the title bar moves
 On Wayland the pen shows the window's cursor through `wp_cursor_shape_v1` (without it, the compositor's own); a
 custom cursor's picture shows as its fallback shape. The pads of a tablet (their buttons, rings and strips) are not read.
 
-In `gt:ui`, `ui.pointer_device()` is the `Pointer_Info` of the device that moved the pointer last in this build (a
-mouse: `kind` `.Mouse`, id 1), and `ui.pointer_pressure()` its pressure as `gt:ink` takes it: the measured pressure
+In `trame:ui`, `ui.pointer_device()` is the `Pointer_Info` of the device that moved the pointer last in this build (a
+mouse: `kind` `.Mouse`, id 1), and `ui.pointer_pressure()` its pressure as `trame:ink` takes it: the measured pressure
 while the tip or the finger is down, else 0. Several moves in one frame: the last one's.
 
 ```odin

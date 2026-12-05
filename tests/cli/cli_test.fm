@@ -2,7 +2,7 @@
 
 #import "formula:strings"
 #import "formula:testing"
-cli :: #import "gt:cli"
+cli :: #import "trame:cli"
 #import "formula:os"
 fmt :: #import "formula:format"
 

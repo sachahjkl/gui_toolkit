@@ -1,14 +1,14 @@
 #module taskbar_test
 
-// The pure parts of the taskbar button (gt:platform taskbar.odin), the same on every system: the count's picture that
+// The pure parts of the taskbar button (trame:platform taskbar.odin), the same on every system: the count's picture that
 // Windows shows and the launcher entry that Linux sends. No window, no bus.
 
 #import "formula:math"
 #import "formula:testing"
-#import "gt:dbus"
-#import "gt:platform"
-#import "gt:render"
-#import "gt:ui"
+#import "trame:dbus"
+#import "trame:platform"
+#import "trame:render"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:memory"
 fmt :: #import "formula:format"

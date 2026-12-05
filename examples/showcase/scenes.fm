@@ -4,10 +4,10 @@
 
 fmt :: #import "formula:format"
 #import "formula:math"
-config :: #import "gt:config"
-lucide :: #import "gt:lucide"
-prefs_page :: #import "gt:prefs_page"
-#import "gt:ui"
+config :: #import "trame:config"
+lucide :: #import "trame:lucide"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:ui"
 #import "formula:collections"
 #import "formula:os"
 
@@ -58,7 +58,7 @@ scene_build :: proc(app: ^App, s: Scene, em: f32) {
 			case .Intents:  intents_build(app, em)
 			case .Controls: controls_build(app, em)
 			case .Menus:    menus_build(app, em)
-			case .Graph:    heading("A node graph and its inspector", "gt:flowgraph holds the workflow and runs it; ui.node_graph draws it in the theme's finish, ui.node_inspector edits a node from its kind's schema.", em); graph_build(app, em)
+			case .Graph:    heading("A node graph and its inspector", "trame:flowgraph holds the workflow and runs it; ui.node_graph draws it in the theme's finish, ui.node_inspector edits a node from its kind's schema.", em); graph_build(app, em)
 			case .Themes:   themes_build(app, em)
 			case .Toolbar:  toolbar_build(app, em)
 			case .Steppers: steppers_build(app, em)
