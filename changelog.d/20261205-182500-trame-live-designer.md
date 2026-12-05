@@ -1,0 +1,3 @@
+type: Added
+
+**Standalone Trame Live Designer and release binaries (`trame-designer`)**: upgraded `examples/designer` into a full immediate-mode GUI designer with starter templates (`Dashboard`, `App Shell`, `Settings`, `Dialog`), an 11-component palette, layers outline with reorder/duplicate/delete, viewport presets (`1280`, `820`, `390`, `Fit`), canvas zoom (`75%`–`150%`), Light/Dark theme toggle, interactive branching undo tree (`trame:undo`), live syntax-highlighted `trame:ui` Formula code preview (`trame:syntax`), off-thread `.fm` export, and prebuilt Linux and Windows GitHub Release binaries (`trame-designer-linux-x64`, `trame-designer-windows-x64.exe`).

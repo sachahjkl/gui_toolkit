@@ -1,0 +1,114 @@
+// Headless scripted tour of the Trame Live Designer (`examples/designer`) recorded via `trame:film`.
+#module film_tool
+
+fmt :: #import "std:format"
+#import "std:os"
+designer_app :: #import "../../examples/designer"
+#import "trame:film"
+#import "trame:platform"
+#import "trame:ui"
+
+@(private = "file")
+dtap :: proc(rec: ^film.Recorder, name: string, text: string = "", within: ^ui.Box = nil, at: [2]f32 = [2]f32{0.5, 0.5}, glide: f64 = 0.28, after: f64 = 0.16) -> bool {
+	b := film.box(rec, name, text, within = within)
+	if b == nil {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "designer film: no box %q %q\n", fmt.value(name), fmt.value(text)))
+		return false
+	}
+	film.move_to(rec, film.center(b, at), glide)
+	film.hold(rec, 0.04)
+	film.click(rec)
+	film.hold(rec, after)
+	return true
+}
+
+// Shoots a crisp 1280x720 30 fps H.264 tour (~15.5 s) of the Trame Live Designer without opening any desktop window.
+designer_shoot :: proc(path: string) -> string {
+	app := designer_app.open({headless = true, size = {1280, 720}})
+	if app == nil do return "the Live Designer does not open"
+	defer designer_app.close(app)
+
+	platform.set_offscreen_dpi(app.main.win, 96)
+	ui.set_animations(&app.main.state, .On)
+	for _ in 0 ..< 4 { designer_app.frame(app) }
+
+	rec: film.Recorder
+	fapp := film.App{
+		win      = app.main.win,
+		state    = &app.main.state,
+		renderer = &app.shared.r,
+		user     = app,
+		frame    = proc(user: rawptr) { designer_app.frame((^designer_app.App)(user)) },
+	}
+	if why := film.start(&rec, fapp, {
+		out     = path,
+		fps     = 30,
+		size    = {1280, 720},
+		quality = 20,
+		encoder = .X264,
+	}); why != "" {
+		return why
+	}
+
+	// 1. Opening tour: RGB logo, live Dashboard canvas, component palette, layers, and inspector (~1.2 s).
+	film.pointer_show(&rec, true, {640, 360})
+	film.hold(&rec, 1.1)
+
+	// 2. Insert a Badge from the palette, rename to "CANARY", pick Warning variant, add Button "Rollback" (~4.2 s).
+	dtap(&rec, "pal_Badge", glide = 0.30, after = 0.16)
+	if dtap(&rec, "insp_label", glide = 0.30, after = 0.08) {
+		film.key(&rec, .A, {.Ctrl}, after = 0.05)
+		film.type_text(&rec, "CANARY", 22)
+		film.key(&rec, .Return, after = 0.15)
+	}
+	if dtap(&rec, "insp_variant", glide = 0.22, after = 0.14) {
+		dtap(&rec, "", "Warning", glide = 0.20, after = 0.22)
+	}
+	dtap(&rec, "pal_Button", glide = 0.30, after = 0.16)
+	if dtap(&rec, "insp_label", glide = 0.30, after = 0.08) {
+		film.key(&rec, .A, {.Ctrl}, after = 0.05)
+		film.type_text(&rec, "Rollback", 22)
+		film.key(&rec, .Return, after = 0.22)
+	}
+
+	// 3. Switch viewport presets (Desktop -> Mobile 390 -> Desktop) and toggle Light / Dark theme (~3.6 s).
+	if vp := film.box(&rec, "vp_mode"); vp != nil {
+		dtap(&rec, "seg2", within = vp, glide = 0.26, after = 0.65) // Mobile 390 responsive layout
+	}
+	dtap(&rec, "tb_theme", glide = 0.25, after = 0.85) // Crisp Light mode
+	if vp := film.box(&rec, "vp_mode"); vp != nil {
+		dtap(&rec, "seg0", within = vp, glide = 0.26, after = 0.50) // Desktop 1280 in Light mode
+	}
+	dtap(&rec, "tb_theme", glide = 0.24, after = 0.35) // Back to Dark mode
+
+	// 4. Branching Undo Tree: switch to History Tree, time-travel back, fork a second branch, and fit graph (~3.8 s).
+	if vm := film.box(&rec, "view_mode"); vm != nil {
+		dtap(&rec, "seg1", within = vm, glide = 0.28, after = 0.55)
+	}
+	dtap(&rec, "tb_undo", glide = 0.25, after = 0.12)
+	dtap(&rec, "tb_undo", glide = 0.04, after = 0.12)
+	dtap(&rec, "tb_undo", glide = 0.04, after = 0.12)
+	dtap(&rec, "tb_undo", glide = 0.04, after = 0.25)
+	if vp := film.box(&rec, "vp_mode"); vp != nil {
+		dtap(&rec, "seg1", within = vp, glide = 0.25, after = 0.35) // Forks Branch 2: Viewport Tablet 820
+	}
+	if ht := film.box(&rec, "blueprint_history_tree"); ht != nil {
+		// Zoom in slightly on the fork so every label on both branches stays razor-sharp.
+		dtap(&rec, "", "+", within = ht, glide = 0.24, after = 0.90)
+	} else {
+		film.hold(&rec, 0.90)
+	}
+
+	// 5. Live syntax-highlighted Formula Code view + smooth scroll + copy toast (~2.8 s).
+	if vm := film.box(&rec, "view_mode"); vm != nil {
+		dtap(&rec, "seg2", within = vm, glide = 0.28, after = 0.50)
+	}
+	if cs := film.box(&rec, "code_scroll"); cs != nil {
+		film.move_to(&rec, film.center(cs), 0.22)
+		film.wheel(&rec, {0, -5}, 0.45)
+		film.hold(&rec, 0.30)
+	}
+	dtap(&rec, "code_copy", glide = 0.24, after = 0.85)
+
+	return film.finish(&rec)
+}

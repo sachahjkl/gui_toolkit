@@ -288,14 +288,23 @@ stack_holds :: proc "contextless" (c: ^Stack_Copy, at: u64) -> bool {
 
 // From a frame to its caller. False: the walk went out of the stack, or would read through a register that is not on it.
 @(private = "file")
-stack_step :: proc "contextless" (c: ^Stack_Copy, ctx: ^win.CONTEXT) -> bool {
+stack_step :: proc "contextless" (c: ^Stack_Copy, ctx: ^win.CONTEXT, allow_frame_pointer: bool = true) -> bool {
 	if !stack_holds(c, ctx.Rsp) { return false }
 	image: u64
 	fn := RtlLookupFunctionEntry(ctx.Rip, &image, nil)
 	if fn == nil {
-		// a leaf, or code without tables: the return address is on top of the stack
-		ctx.Rip = (^u64)(uintptr(ctx.Rsp))^
-		ctx.Rsp += size_of(u64)
+		// Code without .pdata unwind tables (Formula procedures use standard RBP frame chains).
+		if allow_frame_pointer && ctx.Rbp >= ctx.Rsp && stack_holds(c, ctx.Rbp) && stack_holds(c, ctx.Rbp + size_of(u64)) {
+			next_rbp := (^u64)(uintptr(ctx.Rbp))^
+			next_rip := (^u64)(uintptr(ctx.Rbp + size_of(u64)))^
+			ctx.Rsp = ctx.Rbp + 2 * size_of(u64)
+			ctx.Rbp = next_rbp
+			ctx.Rip = next_rip
+		} else {
+			// A true leaf function: the return address is on top of the stack.
+			ctx.Rip = (^u64)(uintptr(ctx.Rsp))^
+			ctx.Rsp += size_of(u64)
+		}
 	} else {
 		// (registers in the order of the context, Rax first: the numbers of the unwind codes)
 		frame := int(([^]u8)(uintptr(image + u64(fn.unwind)))[FRAME_REGISTER_BYTE] & FRAME_REGISTER_MASK)
@@ -323,8 +332,13 @@ search_reaches_the_filter :: proc "contextless" (at: ^win.CONTEXT) -> bool {
 	ctx := at^
 	stack_rebase(&stack, &ctx)
 	for ctx.Rip != 0 {
+		image: u64
+		if RtlLookupFunctionEntry(ctx.Rip, &image, nil) == nil {
+			// Without .pdata, Windows treats this frame as a leaf and pops [RSP], which fails on non-leaf frames.
+			return false
+		}
 		was := ctx.Rsp
-		if !stack_step(&stack, &ctx) { return cut_short }
+		if !stack_step(&stack, &ctx, false) { return cut_short }
 		if ctx.Rsp <= was { return false }   // (a frame pointer written over can lead back down the stack: this walk would never end)
 	}
 	return true

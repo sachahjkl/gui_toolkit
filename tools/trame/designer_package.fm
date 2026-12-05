@@ -1,0 +1,63 @@
+#module trame
+
+fmt :: #import "std:format"
+#import "std:os"
+toolbox :: #import "../../src/toolbox"
+#import "base:target"
+
+DESIGNER_OUT_DEFAULT :: "build/release"
+
+// build_designer [-debug] [-fast]: builds examples/designer as a standalone executable (build/trame-designer[.exe]).
+// Release builds disable the devtools endpoint and target the Windows GUI subsystem with System32 DLL search hardening.
+run_build_designer :: proc(args: []string) -> string {
+	root := toolkit_root()
+	debug := toolbox.has_flag(args, "debug")
+	fast := toolbox.has_flag(args, "fast")
+	return build_program(root, "examples", "designer", debug, devtools = debug, exe = "trame-designer", minimal = fast)
+}
+
+// designer_package [-out:dir]: builds the release Trame Live Designer binary for this OS and writes its SHA-256 file.
+//   Linux:   <dir>/trame-designer-linux-x64 (+ .sha256), with ELF interpreter set to /lib64/ld-linux-x86-64.so.2 and rpath stripped.
+//   Windows: <dir>/trame-designer-windows-x64.exe (+ .sha256), standalone GUI subsystem executable with embedded Agility SDK.
+run_designer_package :: proc(args: []string) -> string {
+	root := toolkit_root()
+	out := toolbox.flag_value(args, "out", join({root, DESIGNER_OUT_DEFAULT}))
+	_ = os.make_directory_all_err(out)
+
+	if why := build_program(root, "examples", "designer", debug = false, devtools = false, exe = "trame-designer"); why != "" {
+		return why
+	}
+
+	built_name := fmt.printf_alloc(context.temp_allocator, "trame-designer%s", fmt.value(EXE))
+	built_path := join({root, "build", built_name})
+
+	#if target.OS == .Windows {
+		asset_name :: "trame-designer-windows-x64.exe"
+	} else {
+		asset_name :: "trame-designer-linux-x64"
+	}
+	asset_path := join({out, asset_name})
+	_ = os.remove(asset_path)
+	if err := os.copy_file(asset_path, built_path); err != .None {
+		return fmt.printf_alloc(context.temp_allocator, "%s cannot be copied to %s: %v", fmt.value(built_path), fmt.value(asset_path), fmt.value(int(err)))
+	}
+
+	#if target.OS != .Windows {
+		if !toolbox.run({"patchelf", "--set-interpreter", "/lib64/ld-linux-x86-64.so.2", "--remove-rpath", asset_path}) {
+			return "patchelf failed (nix develop has it)"
+		}
+		_ = toolbox.run({"strip", "--strip-unneeded", asset_path})
+		_ = toolbox.run({"chmod", "+x", asset_path})
+	}
+
+	sha, sha_ok := toolbox.sha256_file(asset_path)
+	if !sha_ok {
+		return fmt.printf_alloc(context.temp_allocator, "cannot hash %s", fmt.value(asset_path))
+	}
+	sha_path := fmt.printf_alloc(context.temp_allocator, "%s.sha256", fmt.value(asset_path))
+	if !toolbox.write_if_changed(sha_path, fmt.printf_alloc(context.temp_allocator, "%s  %s\n", fmt.value(sha), fmt.value(asset_name))) {
+		return fmt.printf_alloc(context.temp_allocator, "cannot write %s", fmt.value(sha_path))
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "packed %s (%s)\n", fmt.value(asset_path), fmt.value(sha)))
+	return ""
+}

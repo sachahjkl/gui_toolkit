@@ -52,6 +52,13 @@ Explicit state machine per `Session`:
 - **Inspector:** built inside `ui.dense_scope` with collapsible sections (`ui.tree_header`), `ui.drag_number` for bounded/unbounded numbers and vectors, swatch + RGBA controls for `ui.Color`, `ui.dropdown` for enums, `ui.check_mark` for bools, `ui.line_edit` for strings, dirty dots per modified field, Undo/Redo via `trame:undo`, and an optional live source-diff preview.
 - **Canvas overlay:** reads the settled `ui.Box.rect` of boxes matched by `Rect_Handle.box_id` and `Padding.box_id` after the target UI builds. Draws selection outlines, corner/edge drag handles, padding guides, and live pixel rulers without altering the target layout tree. Dragging a handle mutates the bound struct field directly on the interface thread, records a coalesced `trame:undo` snapshot on drag release, and marks the sync session `Dirty`.
 
+### Layer 5: Visual blueprint document and Formula codegen (`blueprint.fm`, `codegen.fm`)
+
+- **Blueprint document (`Blueprint`, `Blueprint_Session`):** stores an ordered component tree (`Root`, `Heading`, `Text`, `Button`, `Primary_Button`, `Input`, `Checkbox`, `Badge`, `Divider`, `Card`, `Row`, `Spacer`), four starter templates (`Dashboard`, `App_Shell`, `Settings`, `Dialog`), viewport presets (`Desktop` 1280, `Tablet` 820, `Mobile` 390, `Fit`), canvas zoom, and Light/Dark theme state.
+- **Branching history:** wraps `Blueprint` snapshots in `undo.Tree(Blueprint)`. Every insertion, duplication, reorder, deletion, template switch, or property commit adds a labeled node without discarding alternate branches. `blueprint_history_panel` connects the tree directly to `ui.history_tree`.
+- **Formula code generator (`blueprint_emit_formula`):** emits idiomatic `trame:ui` Formula code (`#module designed_view`, `View_State`, `build_view`) matching the current component tree. `examples/designer` caches the emitted text and `trame:syntax` spans by `Blueprint.serial` so frames perform no redundant generation or lexing.
+- **Standalone release app (`examples/designer`):** ships as `trame-designer-linux-x64` and `trame-designer-windows-x64.exe` via `tools/trame/designer_package.fm` and `.github/workflows/release.yml`. Export writes `.fm` files off the interface thread through `ui.file_dialog`, `ui.task`, and `fsx.write_atomic`.
+
 ## Refused alternatives
 
 - **String struct tags (`debug:"0..100"`):** untyped, checked only at run time, and cannot carry structured handle metadata (`box_id`, `axis`, `unit`). Replaced by Formula's compile-time typed `@(...)` notes.

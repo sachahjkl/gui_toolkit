@@ -457,3 +457,143 @@ DEFAULT_SAMPLE :: Sample_Card{
 	testing.expect(t, designer.session_history_branches(&sess) == 1, "branch count drops to 1 after prune")
 	testing.expect(t, !designer.session_jump(&sess, emerald_id), "pruned branch is no longer reachable")
 }
+
+@(test)
+blueprint_templates_and_component_insert_duplicate_reorder_delete :: proc(t: ^testing.T) {
+	sess: designer.Blueprint_Session
+	designer.blueprint_session_init(&sess, .Dashboard)
+	defer designer.blueprint_session_destroy(&sess)
+
+	testing.expect(t, sess.doc.nodes.count > 10, "Dashboard template populates components")
+	testing.expect(t, designer.blueprint_session_history_count(&sess) == 1, "initial template is root history node")
+
+	// Switch across starter templates and verify each commits cleanly.
+	_ = designer.blueprint_session_apply_template(&sess, .App_Shell)
+	testing.expect(t, sess.doc.template == .App_Shell && sess.doc.name == "App Shell", "switched to App Shell template")
+	_ = designer.blueprint_session_apply_template(&sess, .Settings)
+	testing.expect(t, sess.doc.template == .Settings && sess.doc.name == "Settings", "switched to Settings template")
+	_ = designer.blueprint_session_apply_template(&sess, .Dialog)
+	testing.expect(t, sess.doc.template == .Dialog && sess.doc.name == "Dialog", "switched to Dialog template")
+	testing.expect(t, designer.blueprint_session_history_count(&sess) == 4, "template switches recorded in history")
+
+	// Insert a Card container into Root, then insert a Primary_Button inside that Card.
+	sess.doc.selected_id = sess.doc.nodes.data[0].id
+	card_id := designer.blueprint_session_insert(&sess, .Card)
+	testing.expect(t, card_id > 0 && sess.doc.selected_id == card_id, "Card inserted and selected")
+	btn_id := designer.blueprint_session_insert(&sess, .Primary_Button)
+	btn := designer.blueprint_find(&sess.doc, btn_id)
+	testing.expect(t, btn != nil && btn.parent_id == card_id, "Primary_Button nests inside selected Card container")
+
+	// Insert sibling Badge right after Primary_Button inside the same Card.
+	badge_id := designer.blueprint_session_insert(&sess, .Badge)
+	badge := designer.blueprint_find(&sess.doc, badge_id)
+	testing.expect(t, badge != nil && badge.parent_id == card_id, "Badge inserted as sibling under Card")
+
+	// Reorder Badge up before Primary_Button, then back down.
+	kids_before := designer.blueprint_children(&sess.doc, card_id, context.temp_allocator)
+	testing.expect(t, len(kids_before) == 2 && kids_before[0] == btn_id && kids_before[1] == badge_id, "initial child order")
+	testing.expect(t, designer.blueprint_session_move(&sess, badge_id, -1), "move Badge up")
+	kids_up := designer.blueprint_children(&sess.doc, card_id, context.temp_allocator)
+	testing.expect(t, len(kids_up) == 2 && kids_up[0] == badge_id && kids_up[1] == btn_id, "Badge moved before Primary_Button")
+	testing.expect(t, !designer.blueprint_session_move(&sess, badge_id, -1), "cannot move first sibling up")
+	testing.expect(t, designer.blueprint_session_move(&sess, badge_id, 1), "move Badge back down")
+
+	// Duplicate Card container and verify its entire subtree clones with unique IDs.
+	before_count := sess.doc.nodes.count
+	dup_card := designer.blueprint_session_duplicate(&sess, card_id)
+	testing.expect(t, dup_card > 0 && dup_card != card_id, "Card duplicated with new ID")
+	testing.expect(t, sess.doc.nodes.count == before_count + 3, "Card and its 2 children duplicated")
+	dup_kids := designer.blueprint_children(&sess.doc, dup_card, context.temp_allocator)
+	testing.expect(t, len(dup_kids) == 2 && dup_kids[0] != btn_id && dup_kids[1] != badge_id, "duplicated children have distinct IDs")
+
+	// Delete duplicated Card removes its subtree; Root cannot be deleted.
+	testing.expect(t, !designer.blueprint_session_delete(&sess, sess.doc.nodes.data[0].id), "Root cannot be deleted")
+	testing.expect(t, designer.blueprint_session_delete(&sess, dup_card), "delete duplicated Card succeeds")
+	testing.expect(t, sess.doc.nodes.count == before_count, "subtree removed cleanly on delete")
+	testing.expect(t, designer.blueprint_find(&sess.doc, dup_card) == nil, "deleted Card no longer present")
+}
+
+@(test)
+blueprint_viewport_theme_and_formula_codegen :: proc(t: ^testing.T) {
+	sess: designer.Blueprint_Session
+	designer.blueprint_session_init(&sess, .Dashboard, .Desktop, true)
+	defer designer.blueprint_session_destroy(&sess)
+
+	testing.expect(t, designer.blueprint_viewport_width(.Desktop) == 1280, "Desktop preset is 1280 px")
+	testing.expect(t, designer.blueprint_viewport_width(.Tablet) == 820, "Tablet preset is 820 px")
+	testing.expect(t, designer.blueprint_viewport_width(.Mobile) == 390, "Mobile preset is 390 px")
+	testing.expect(t, designer.blueprint_viewport_width(.Fit) == 0, "Fit preset is flexible (0)")
+
+	sess.doc.viewport = .Mobile
+	sess.doc.zoom = 1.25
+	sess.doc.dark_mode = false
+
+	// Edit selected node label and insert an Input + Checkbox to verify generated Formula code.
+	_ = designer.blueprint_set_label(&sess.doc, sess.doc.selected_id, "Launch App", sess.allocator)
+	in_id := designer.blueprint_session_insert(&sess, .Input)
+	_ = designer.blueprint_set_label(&sess.doc, in_id, "API Endpoint", sess.allocator)
+	_ = designer.blueprint_set_placeholder(&sess.doc, in_id, "https://api.example.com", sess.allocator)
+
+	code := designer.blueprint_emit_formula(&sess.doc, context.allocator)
+	defer memory.allocator_free_string(context.allocator, code)
+
+	testing.expect(t, strings.contains(code, "#module designed_view"), "codegen emits #module header")
+	testing.expect(t, strings.contains(code, `#import "trame:ui"`), "codegen imports trame:ui")
+	testing.expect(t, strings.contains(code, "View_State :: struct"), "codegen emits View_State for interactive fields")
+	testing.expect(t, strings.contains(code, "build_view :: proc(st: ^View_State)"), "codegen emits build_view proc")
+	testing.expect(t, strings.contains(code, "Mobile 390"), "codegen records active viewport preset")
+	testing.expect(t, strings.contains(code, `"Launch App"`), "codegen reflects live label edit")
+	testing.expect(t, strings.contains(code, "ui.line_edit("), "codegen emits ui.line_edit")
+	testing.expect(t, strings.contains(code, `placeholder = "https://api.example.com"`), "codegen emits placeholder option")
+	testing.expect(t, strings.contains(code, "ui.check_mark("), "codegen emits ui.check_mark")
+	testing.expect(t, strings.contains(code, "ui.pill("), "codegen emits ui.pill for badges")
+}
+
+@(test)
+blueprint_branching_undo_fork_jump_and_prune :: proc(t: ^testing.T) {
+	sess: designer.Blueprint_Session
+	designer.blueprint_session_init(&sess, .Dashboard)
+	defer designer.blueprint_session_destroy(&sess)
+
+	root_hist := sess.history.current
+	base_nodes := sess.doc.nodes.count
+
+	// Branch A: insert Badge, then insert Danger Button.
+	b_id := designer.blueprint_insert(&sess.doc, .Badge, sess.allocator)
+	_ = designer.blueprint_set_label(&sess.doc, b_id, "ALPHA", sess.allocator)
+	alpha_hist := designer.blueprint_session_commit(&sess, "Add ALPHA", "Badge")
+
+	d_id := designer.blueprint_insert(&sess.doc, .Button, sess.allocator)
+	_ = designer.blueprint_set_label(&sess.doc, d_id, "Rollback", sess.allocator)
+	rollback_hist := designer.blueprint_session_commit(&sess, "Add Rollback", "Branch A")
+
+	testing.expect(t, sess.doc.nodes.count == base_nodes + 2, "Branch A added 2 nodes")
+	testing.expect(t, designer.blueprint_session_history_branches(&sess) == 1, "single branch before fork")
+
+	// Undo back to ALPHA, then fork Branch B (Mobile viewport + Primary Button).
+	testing.expect(t, designer.blueprint_session_undo(&sess), "undo to ALPHA")
+	testing.expect(t, sess.history.current == alpha_hist && sess.doc.nodes.count == base_nodes + 1, "ALPHA state restored")
+
+	sess.doc.viewport = .Mobile
+	p_id := designer.blueprint_insert(&sess.doc, .Primary_Button, sess.allocator)
+	_ = designer.blueprint_set_label(&sess.doc, p_id, "Ship Mobile", sess.allocator)
+	mobile_hist := designer.blueprint_session_commit(&sess, "Mobile Ship", "Branch B")
+
+	testing.expect(t, designer.blueprint_session_history_count(&sess) == 4, "all 4 history nodes retained across fork")
+	testing.expect(t, designer.blueprint_session_history_branches(&sess) == 2, "fork creates 2 distinct branches")
+	testing.expect(t, sess.doc.viewport == .Mobile, "Branch B active viewport is Mobile")
+
+	// Jump back to Branch A (Rollback) and verify exact components and Desktop viewport restore.
+	testing.expect(t, designer.blueprint_session_jump(&sess, rollback_hist), "jump to Branch A leaf")
+	testing.expect(t, sess.doc.viewport == .Desktop, "Branch A Desktop viewport restored")
+	restored := designer.blueprint_find(&sess.doc, d_id)
+	testing.expect(t, restored != nil && restored.label == "Rollback" && restored.kind == .Button, "Branch A Rollback button restored")
+	testing.expect(t, restored.label != "Ship Mobile", "Branch B label absent on Branch A")
+
+	// Prune inactive Branch B; root and ancestors cannot be pruned.
+	testing.expect(t, !designer.blueprint_session_prune(&sess, root_hist), "cannot prune root")
+	testing.expect(t, !designer.blueprint_session_prune(&sess, alpha_hist), "cannot prune ancestor of current")
+	testing.expect(t, designer.blueprint_session_prune(&sess, mobile_hist), "prune inactive Branch B succeeds")
+	testing.expect(t, designer.blueprint_session_history_count(&sess) == 3, "3 history nodes remain after prune")
+	testing.expect(t, designer.blueprint_session_history_branches(&sess) == 1, "1 branch remains after prune")
+}

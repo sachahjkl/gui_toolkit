@@ -2,9 +2,21 @@
 
 `trame:designer` (`#import "trame:designer"`) is a live, note-driven GUI designer built on Formula's compile-time `@(...)` notes, `base:compiler` introspection, `std:lang/lexer`, and `std:lang/parser`. Annotate a Formula struct with `@(designer.Editable)` and field notes, extract its static schema at compile time with `#run designer.schema_of(T)`, and edit values live through an inspector, direct canvas handles, a branching undo tree, and an asynchronous `.fm` source patcher.
 
-The design rationale and refused alternatives are recorded in [src/md/features/designer.md](../src/md/features/designer.md). A complete runnable example lives in `examples/designer/main.fm` (`./build/trame build designer`).
+The design rationale and refused alternatives are recorded in [src/md/features/designer.md](../src/md/features/designer.md).
 
-![Live designer showing canvas handles, property inspector, and AST source diff](screenshots/designer_live.webp)
+## Standalone Trame Live Designer
+
+Download the prebuilt `trame-designer-linux-x64` or `trame-designer-windows-x64.exe` binary from GitHub Releases, or build it from source with `./build/trame build designer` (`examples/designer/main.fm`).
+
+The standalone designer provides:
+
+- **Workspace controls:** starter templates (`Dashboard`, `App Shell`, `Settings`, `Dialog`), viewport presets (`1280`, `820`, `390`, `Fit`), canvas zoom (`75%` to `150%`), and a Light/Dark theme toggle.
+- **Component palette and layers:** insert `Heading`, `Text`, `Button`, `Primary`, `Input`, `Checkbox`, `Badge`, `Divider`, `Card`, `Row`, and `Spacer` nodes, then reorder, duplicate (`Ctrl+D`), or delete (`Delete`) them.
+- **Live Property Inspector:** edit labels, placeholders, variants, alignment, corner radius, width mode, padding, and gap with instant preview updates.
+- **Branching Undo Tree:** switch to `History Tree` to jump to any prior state, fork a new branch from an earlier node, or right-click to prune inactive branches (`Ctrl+Z` / `Ctrl+Y`).
+- **Live Formula Code:** switch to `Formula Code` to view syntax-highlighted `trame:ui` code from `blueprint_emit_formula`, copy it to the clipboard, or export a `.fm` file off the interface thread.
+
+![Live designer showing canvas, component palette, layers, and property inspector](screenshots/designer_live.webp)
 
 ## 1. Annotate a struct and extract its schema
 
@@ -112,5 +124,5 @@ All disk I/O runs on a `trame:tasks` worker thread. Before writing via `fsx.writ
 
 ## Tests
 
-- Run `./build/run_tests designer` (`tests/designer/`) to verify compile-time schema extraction, identity-anchored AST patching, comment preservation, expression locking, conflict detection, and branching history.
-- Run `./build/trame build designer && ./build/designer --headless --frames=3` as a headless smoke test of the full example. Pass `--demo-morphed` or `--demo-branches` to inspect interactive preview states without modifying disk files.
+- Run `./build/run_tests designer` (`tests/designer/`) to verify compile-time schema extraction, identity-anchored AST patching, comment preservation, expression locking, conflict detection, component blueprint mutations, Formula code generation, and branching history.
+- Run `./build/trame build designer && ./build/designer --headless --frames=3` as a headless smoke test of the full application. Pass `--demo-morphed` or `--demo-branches` to inspect preview states without modifying disk files.

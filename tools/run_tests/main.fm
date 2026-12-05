@@ -793,7 +793,7 @@ print_tail :: proc(path: string) {
 	if report < 0 {
 		// (a failed wait's words: on Windows its test ends as "Test timed out", far below them)
 		first := max(len(lines) - FAILURE_LINES, 0)
-		for l in lines[:first] { if strings.contains(l, "[ERROR]") { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%v\n", fmt.value(l))) } }
+		for l in lines[:first] { if strings.contains(l, "[ERROR]") || strings.has_prefix(l, "FAIL ") { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%v\n", fmt.value(l))) } }
 		for l in lines[first:] { _ = os.write_standard_output(fmt.printf_alloc(context.allocator, "%v\n", fmt.value(l))) }
 		return
 	}

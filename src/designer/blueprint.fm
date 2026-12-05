@@ -1,0 +1,792 @@
+// Visual component-tree blueprint document, starter templates, and branching undo history for `trame:designer`.
+#module designer
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../ui"
+undo :: #import "../undo"
+
+// Component types available in the Live Designer palette.
+Node_Kind :: enum u8 {
+	Root,
+	Heading,
+	Text,
+	Button,
+	Primary_Button,
+	Input,
+	Checkbox,
+	Badge,
+	Divider,
+	Card,
+	Row,
+	Spacer,
+}
+
+Node_Variant :: enum u8 {
+	Neutral,
+	Primary,
+	Accent,
+	Success,
+	Warning,
+	Danger,
+}
+
+Node_Align :: enum u8 {
+	Left,
+	Center,
+	Right,
+}
+
+Width_Mode :: enum u8 {
+	Fill,
+	Auto,
+	Fixed,
+}
+
+Viewport_Preset :: enum u8 {
+	Desktop,
+	Tablet,
+	Mobile,
+	Fit,
+}
+
+Template_Kind :: enum u8 {
+	Dashboard,
+	App_Shell,
+	Settings,
+	Dialog,
+}
+
+Blueprint_Node :: struct {
+	id:          i32,
+	parent_id:   i32,
+	kind:        Node_Kind,
+	label:       string,
+	placeholder: string,
+	variant:     Node_Variant,
+	align:       Node_Align,
+	width_mode:  Width_Mode,
+	fixed_width: f32,
+	padding:     f32,
+	gap:         f32,
+	radius:      f32,
+	spacer_size: f32,
+	checked:     bool,
+	enabled:     bool,
+}
+
+Blueprint :: struct {
+	name:        string,
+	nodes:       collections.Array(Blueprint_Node),
+	next_id:     i32,
+	selected_id: i32,
+	viewport:    Viewport_Preset,
+	zoom:        f32,
+	dark_mode:   bool,
+	template:    Template_Kind,
+	serial:      u64,
+}
+
+Blueprint_Session :: struct {
+	doc:       Blueprint,
+	history:   undo.Tree(Blueprint),
+	allocator: Allocator,
+}
+
+BLUEPRINT_UNDO_LIMIT :: 128
+
+// Returns true for node kinds that can hold child components.
+blueprint_is_container :: proc(kind: Node_Kind) -> bool {
+	#partial switch kind {
+	case .Root, .Card, .Row:
+		return true
+	}
+	return false
+}
+
+// Human-readable name for a component kind.
+blueprint_kind_label :: proc(kind: Node_Kind) -> string {
+	switch kind {
+	case .Root:           return "Screen"
+	case .Heading:        return "Heading"
+	case .Text:           return "Text"
+	case .Button:         return "Button"
+	case .Primary_Button: return "Primary Button"
+	case .Input:          return "Input"
+	case .Checkbox:       return "Checkbox"
+	case .Badge:          return "Badge"
+	case .Divider:        return "Divider"
+	case .Card:           return "Card"
+	case .Row:            return "Row"
+	case .Spacer:         return "Spacer"
+	}
+	return "Component"
+}
+
+// Returns the target width in logical pixels for a viewport preset (0 for Fit).
+blueprint_viewport_width :: proc(vp: Viewport_Preset) -> f32 {
+	switch vp {
+	case .Desktop: return 1280
+	case .Tablet:  return 820
+	case .Mobile:  return 390
+	case .Fit:     return 0
+	}
+	return 0
+}
+
+blueprint_viewport_label :: proc(vp: Viewport_Preset) -> string {
+	switch vp {
+	case .Desktop: return "Desktop 1280"
+	case .Tablet:  return "Tablet 820"
+	case .Mobile:  return "Mobile 390"
+	case .Fit:     return "Fit"
+	}
+	return "Fit"
+}
+
+blueprint_template_label :: proc(tpl: Template_Kind) -> string {
+	switch tpl {
+	case .Dashboard: return "Dashboard"
+	case .App_Shell: return "App Shell"
+	case .Settings:  return "Settings"
+	case .Dialog:    return "Dialog"
+	}
+	return "Dashboard"
+}
+
+blueprint_variant_label :: proc(v: Node_Variant) -> string {
+	switch v {
+	case .Neutral: return "Neutral"
+	case .Primary: return "Primary"
+	case .Accent:  return "Accent"
+	case .Success: return "Success"
+	case .Warning: return "Warning"
+	case .Danger:  return "Danger"
+	}
+	return "Neutral"
+}
+
+// Releases all heap memory owned by `doc`.
+blueprint_destroy :: proc(doc: ^Blueprint, allocator: Allocator) {
+	if doc == nil do return
+	if len(doc.name) > 0 do memory.allocator_free_string(allocator, doc.name)
+	for n in collections.array_alloc_slice(&doc.nodes) {
+		if len(n.label) > 0 do memory.allocator_free_string(allocator, n.label)
+		if len(n.placeholder) > 0 do memory.allocator_free_string(allocator, n.placeholder)
+	}
+	collections.array_alloc_destroy(&doc.nodes)
+	doc^ = {}
+}
+
+// Deep-clones `src` into a fresh `Blueprint` whose strings are owned by `allocator`.
+blueprint_clone :: proc(src: ^Blueprint, allocator: Allocator) -> Blueprint {
+	out := Blueprint{
+		name        = strings.clone_or_empty(allocator, src.name),
+		nodes       = collections.array_alloc_make(allocator, Blueprint_Node, src.nodes.count),
+		next_id     = src.next_id,
+		selected_id = src.selected_id,
+		viewport    = src.viewport,
+		zoom        = src.zoom,
+		dark_mode   = src.dark_mode,
+		template    = src.template,
+		serial      = src.serial,
+	}
+	for n in collections.array_alloc_slice(&src.nodes) {
+		cn := n
+		cn.label = strings.clone_or_empty(allocator, n.label)
+		cn.placeholder = strings.clone_or_empty(allocator, n.placeholder)
+		collections.array_alloc_append(&out.nodes, cn)
+	}
+	return out
+}
+
+// Returns the pointer to the node matching `id`, or nil.
+blueprint_find :: proc(doc: ^Blueprint, id: i32) -> ^Blueprint_Node {
+	if doc == nil do return nil
+	for i in 0 ..< doc.nodes.count {
+		if doc.nodes.data[i].id == id {
+			return &doc.nodes.data[i]
+		}
+	}
+	return nil
+}
+
+// Returns the array index of the node matching `id`, or -1.
+blueprint_index_of :: proc(doc: ^Blueprint, id: i32) -> int {
+	if doc == nil do return -1
+	for i in 0 ..< doc.nodes.count {
+		if doc.nodes.data[i].id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// Collects the direct child IDs of `parent_id` in sibling order.
+blueprint_children :: proc(doc: ^Blueprint, parent_id: i32, allocator: Allocator = context.temp_allocator) -> []i32 {
+	out := collections.array_alloc_make(allocator, i32, 0)
+	for n in collections.array_alloc_slice(&doc.nodes) {
+		if n.parent_id == parent_id {
+			collections.array_alloc_append(&out, n.id)
+		}
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+// Returns the default node prototype for a component palette kind.
+blueprint_default_node :: proc(kind: Node_Kind, parent_id: i32, id: i32, allocator: Allocator) -> Blueprint_Node {
+	n := Blueprint_Node{
+		id          = id,
+		parent_id   = parent_id,
+		kind        = kind,
+		variant     = .Neutral,
+		align       = .Left,
+		width_mode  = .Fill,
+		fixed_width = 220,
+		padding     = 0,
+		gap         = 10,
+		radius      = 8,
+		spacer_size = 16,
+		checked     = false,
+		enabled     = true,
+	}
+	switch kind {
+	case .Root:
+		n.label = strings.clone_or_empty(allocator, "Screen")
+		n.padding = 24
+		n.gap = 16
+		n.radius = 12
+	case .Heading:
+		n.label = strings.clone_or_empty(allocator, "Section Heading")
+	case .Text:
+		n.label = strings.clone_or_empty(allocator, "Clear supporting copy with immediate-mode layout.")
+	case .Button:
+		n.label = strings.clone_or_empty(allocator, "Action")
+		n.width_mode = .Auto
+	case .Primary_Button:
+		n.label = strings.clone_or_empty(allocator, "Continue")
+		n.variant = .Primary
+		n.width_mode = .Auto
+	case .Input:
+		n.label = strings.clone_or_empty(allocator, "Field Label")
+		n.placeholder = strings.clone_or_empty(allocator, "Enter value...")
+	case .Checkbox:
+		n.label = strings.clone_or_empty(allocator, "Enable option")
+		n.checked = true
+		n.width_mode = .Auto
+	case .Badge:
+		n.label = strings.clone_or_empty(allocator, "STATUS")
+		n.variant = .Accent
+		n.width_mode = .Auto
+		n.radius = 6
+	case .Divider:
+		n.label = strings.clone_or_empty(allocator, "Divider")
+	case .Card:
+		n.label = strings.clone_or_empty(allocator, "Card")
+		n.padding = 18
+		n.gap = 12
+		n.radius = 10
+	case .Row:
+		n.label = strings.clone_or_empty(allocator, "Row")
+		n.padding = 0
+		n.gap = 12
+		n.radius = 8
+	case .Spacer:
+		n.label = strings.clone_or_empty(allocator, "Spacer")
+		n.spacer_size = 16
+	}
+	return n
+}
+
+// Replaces `node.label` safely with a heap-owned copy.
+blueprint_set_label :: proc(doc: ^Blueprint, id: i32, text: string, allocator: Allocator) -> bool {
+	n := blueprint_find(doc, id)
+	if n == nil || n.label == text do return false
+	if len(n.label) > 0 do memory.allocator_free_string(allocator, n.label)
+	n.label = strings.clone_or_empty(allocator, text)
+	doc.serial += 1
+	return true
+}
+
+// Replaces `node.placeholder` safely with a heap-owned copy.
+blueprint_set_placeholder :: proc(doc: ^Blueprint, id: i32, text: string, allocator: Allocator) -> bool {
+	n := blueprint_find(doc, id)
+	if n == nil || n.placeholder == text do return false
+	if len(n.placeholder) > 0 do memory.allocator_free_string(allocator, n.placeholder)
+	n.placeholder = strings.clone_or_empty(allocator, text)
+	doc.serial += 1
+	return true
+}
+
+// Appends a node to `doc` with `parent_id` and returns its new ID.
+@(private = "file")
+bp_add :: proc(doc: ^Blueprint, parent_id: i32, kind: Node_Kind, label: string, allocator: Allocator, placeholder: string = "", variant: Node_Variant = .Neutral, align: Node_Align = .Left, width_mode: Width_Mode = .Fill, fixed_width: f32 = 220, padding: f32 = 0, gap: f32 = 10, radius: f32 = 8, spacer_size: f32 = 16, checked: bool = false, enabled: bool = true) -> i32 {
+	id := doc.next_id
+	doc.next_id += 1
+	collections.array_alloc_append(&doc.nodes, Blueprint_Node{
+		id          = id,
+		parent_id   = parent_id,
+		kind        = kind,
+		label       = strings.clone_or_empty(allocator, label),
+		placeholder = strings.clone_or_empty(allocator, placeholder),
+		variant     = variant,
+		align       = align,
+		width_mode  = width_mode,
+		fixed_width = fixed_width,
+		padding     = padding,
+		gap         = gap,
+		radius      = radius,
+		spacer_size = spacer_size,
+		checked     = checked,
+		enabled     = enabled,
+	})
+	return id
+}
+
+// Builds one of the four starter templates into a fresh `Blueprint`.
+blueprint_make_template :: proc(tpl: Template_Kind, allocator: Allocator, viewport: Viewport_Preset = .Desktop, zoom: f32 = 1.0, dark_mode: bool = true) -> Blueprint {
+	doc := Blueprint{
+		name        = strings.clone_or_empty(allocator, blueprint_template_label(tpl)),
+		nodes       = collections.array_alloc_make(allocator, Blueprint_Node, 16),
+		next_id     = 1,
+		selected_id = 1,
+		viewport    = viewport,
+		zoom        = zoom,
+		dark_mode   = dark_mode,
+		template    = tpl,
+		serial      = 1,
+	}
+
+	switch tpl {
+	case .Dashboard:
+		root := bp_add(&doc, 0, .Root, "Dashboard", allocator, padding = 24, gap = 16, radius = 12)
+		hdr := bp_add(&doc, root, .Row, "Header Row", allocator, gap = 12)
+		_ = bp_add(&doc, hdr, .Heading, "Telemetry Overview", allocator, width_mode = .Auto)
+		_ = bp_add(&doc, hdr, .Badge, "LIVE", allocator, variant = .Success, width_mode = .Auto, radius = 6)
+		_ = bp_add(&doc, hdr, .Spacer, "Spacer", allocator)
+		cta := bp_add(&doc, hdr, .Primary_Button, "Deploy Release", allocator, variant = .Primary, width_mode = .Auto)
+		_ = bp_add(&doc, root, .Divider, "Divider", allocator)
+
+		kpis := bp_add(&doc, root, .Row, "Metrics Row", allocator, gap = 14)
+		c1 := bp_add(&doc, kpis, .Card, "Frame Card", allocator, padding = 16, gap = 6, radius = 10)
+		_ = bp_add(&doc, c1, .Badge, "FRAME TIME", allocator, variant = .Accent, width_mode = .Auto, radius = 6)
+		_ = bp_add(&doc, c1, .Heading, "0.8 ms", allocator)
+		_ = bp_add(&doc, c1, .Text, "Damaged-rect GPU pass with Slug text.", allocator)
+
+		c2 := bp_add(&doc, kpis, .Card, "Idle Card", allocator, padding = 16, gap = 6, radius = 10)
+		_ = bp_add(&doc, c2, .Badge, "IDLE CPU", allocator, variant = .Success, width_mode = .Auto, radius = 6)
+		_ = bp_add(&doc, c2, .Heading, "0.0 %", allocator)
+		_ = bp_add(&doc, c2, .Text, "Sleeps cleanly until next input event.", allocator)
+
+		panel := bp_add(&doc, root, .Card, "Release Panel", allocator, padding = 18, gap = 12, radius = 10)
+		_ = bp_add(&doc, panel, .Heading, "Quick Release", allocator)
+		_ = bp_add(&doc, panel, .Input, "Version Tag", allocator, placeholder = "v0.9.4")
+		_ = bp_add(&doc, panel, .Checkbox, "Verify Minisign checksums", allocator, width_mode = .Auto, checked = true)
+		actions := bp_add(&doc, panel, .Row, "Action Row", allocator, gap = 10)
+		_ = bp_add(&doc, actions, .Primary_Button, "Publish", allocator, variant = .Primary, width_mode = .Auto)
+		_ = bp_add(&doc, actions, .Button, "Dry Run", allocator, variant = .Neutral, width_mode = .Auto)
+		doc.selected_id = cta
+
+	case .App_Shell:
+		root := bp_add(&doc, 0, .Root, "App Shell", allocator, padding = 20, gap = 14, radius = 12)
+		bar := bp_add(&doc, root, .Row, "Top Bar", allocator, gap = 10)
+		_ = bp_add(&doc, bar, .Heading, "Workspace", allocator, width_mode = .Auto)
+		_ = bp_add(&doc, bar, .Badge, "NATIVE", allocator, variant = .Accent, width_mode = .Auto, radius = 6)
+		_ = bp_add(&doc, bar, .Spacer, "Spacer", allocator)
+		_ = bp_add(&doc, bar, .Button, "Share", allocator, width_mode = .Auto)
+		_ = bp_add(&doc, bar, .Primary_Button, "New File", allocator, variant = .Primary, width_mode = .Auto)
+		_ = bp_add(&doc, root, .Divider, "Divider", allocator)
+
+		body := bp_add(&doc, root, .Row, "Split Body", allocator, gap = 16)
+		nav := bp_add(&doc, body, .Card, "Sidebar", allocator, width_mode = .Fixed, fixed_width = 190, padding = 14, gap = 8, radius = 10)
+		_ = bp_add(&doc, nav, .Text, "Views", allocator)
+		_ = bp_add(&doc, nav, .Button, "Overview", allocator, variant = .Accent)
+		_ = bp_add(&doc, nav, .Button, "Documents", allocator)
+		_ = bp_add(&doc, nav, .Button, "History", allocator)
+
+		main_card := bp_add(&doc, body, .Card, "Main View", allocator, padding = 18, gap = 12, radius = 10)
+		_ = bp_add(&doc, main_card, .Heading, "Active Project", allocator)
+		_ = bp_add(&doc, main_card, .Text, "Plain Formula procedures rebuild layout each frame while focus and scroll persist by key.", allocator)
+		_ = bp_add(&doc, main_card, .Input, "Quick Filter", allocator, placeholder = "Filter modules...")
+		row := bp_add(&doc, main_card, .Row, "Footer Row", allocator, gap = 10)
+		_ = bp_add(&doc, row, .Primary_Button, "Open", allocator, variant = .Primary, width_mode = .Auto)
+		_ = bp_add(&doc, row, .Button, "Inspect", allocator, width_mode = .Auto)
+		doc.selected_id = main_card
+
+	case .Settings:
+		root := bp_add(&doc, 0, .Root, "Settings", allocator, padding = 24, gap = 16, radius = 12)
+		_ = bp_add(&doc, root, .Heading, "Preferences", allocator)
+		_ = bp_add(&doc, root, .Text, "All settings take effect immediately with zero restart.", allocator)
+		_ = bp_add(&doc, root, .Divider, "Divider", allocator)
+
+		c1 := bp_add(&doc, root, .Card, "Appearance", allocator, padding = 18, gap = 12, radius = 10)
+		_ = bp_add(&doc, c1, .Heading, "Appearance", allocator)
+		_ = bp_add(&doc, c1, .Checkbox, "Follow system light and dark mode", allocator, width_mode = .Auto, checked = true)
+		_ = bp_add(&doc, c1, .Checkbox, "Reduce motion animations", allocator, width_mode = .Auto, checked = false)
+		_ = bp_add(&doc, c1, .Input, "Monospace Font", allocator, placeholder = "Paper Mono")
+
+		c2 := bp_add(&doc, root, .Card, "Updates", allocator, padding = 18, gap = 12, radius = 10)
+		_ = bp_add(&doc, c2, .Heading, "Updates", allocator)
+		_ = bp_add(&doc, c2, .Checkbox, "Verify signed release manifests", allocator, width_mode = .Auto, checked = true)
+		row := bp_add(&doc, c2, .Row, "Save Row", allocator, gap = 10)
+		_ = bp_add(&doc, row, .Primary_Button, "Save Changes", allocator, variant = .Primary, width_mode = .Auto)
+		_ = bp_add(&doc, row, .Button, "Reset Defaults", allocator, variant = .Danger, width_mode = .Auto)
+		doc.selected_id = c1
+
+	case .Dialog:
+		root := bp_add(&doc, 0, .Root, "Dialog", allocator, padding = 24, gap = 16, radius = 12)
+		dlg := bp_add(&doc, root, .Card, "Export Dialog", allocator, align = .Center, width_mode = .Fixed, fixed_width = 440, padding = 22, gap = 14, radius = 12)
+		top := bp_add(&doc, dlg, .Row, "Title Row", allocator, gap = 10)
+		_ = bp_add(&doc, top, .Heading, "Export Formula Module", allocator, width_mode = .Auto)
+		_ = bp_add(&doc, top, .Spacer, "Spacer", allocator)
+		_ = bp_add(&doc, top, .Badge, "READY", allocator, variant = .Success, width_mode = .Auto, radius = 6)
+		_ = bp_add(&doc, dlg, .Text, "Generate clean trame:ui source code matching your component tree.", allocator)
+		_ = bp_add(&doc, dlg, .Divider, "Divider", allocator)
+		_ = bp_add(&doc, dlg, .Input, "Module Name", allocator, placeholder = "designer_view")
+		_ = bp_add(&doc, dlg, .Checkbox, "Include standalone main entry point", allocator, width_mode = .Auto, checked = true)
+		_ = bp_add(&doc, dlg, .Spacer, "Spacer", allocator, spacer_size = 8)
+		btns := bp_add(&doc, dlg, .Row, "Dialog Buttons", allocator, gap = 10)
+		_ = bp_add(&doc, btns, .Spacer, "Spacer", allocator)
+		_ = bp_add(&doc, btns, .Button, "Cancel", allocator, width_mode = .Auto)
+		_ = bp_add(&doc, btns, .Primary_Button, "Export .fm", allocator, variant = .Primary, width_mode = .Auto)
+		doc.selected_id = dlg
+	}
+	return doc
+}
+
+// Inserts a new component of `kind` into the selected container (or after the selected leaf node in its parent).
+blueprint_insert :: proc(doc: ^Blueprint, kind: Node_Kind, allocator: Allocator) -> i32 {
+	if doc == nil || doc.nodes.count == 0 do return 0
+	parent_id := doc.nodes.data[0].id
+	insert_after_idx := doc.nodes.count - 1
+
+	if sel_idx := blueprint_index_of(doc, doc.selected_id); sel_idx >= 0 {
+		sel := &doc.nodes.data[sel_idx]
+		if blueprint_is_container(sel.kind) {
+			parent_id = sel.id
+			insert_after_idx = doc.nodes.count - 1
+		} else {
+			parent_id = sel.parent_id
+			insert_after_idx = sel_idx
+		}
+	}
+
+	id := doc.next_id
+	doc.next_id += 1
+	node := blueprint_default_node(kind, parent_id, id, allocator)
+
+	// Append then shift into `insert_after_idx + 1` so sibling order is preserved cleanly.
+	collections.array_alloc_append(&doc.nodes, node)
+	target_idx := insert_after_idx + 1
+	for i := doc.nodes.count - 1; i > target_idx; i -= 1 {
+		doc.nodes.data[i] = doc.nodes.data[i - 1]
+	}
+	doc.nodes.data[target_idx] = node
+
+	doc.selected_id = id
+	doc.serial += 1
+	return id
+}
+
+// Duplicates `node_id` (and its entire subtree if it is a container) as the next sibling.
+blueprint_duplicate :: proc(doc: ^Blueprint, node_id: i32, allocator: Allocator) -> i32 {
+	if doc == nil || doc.nodes.count == 0 do return 0
+	idx := blueprint_index_of(doc, node_id)
+	if idx <= 0 do return 0 // Root cannot be duplicated.
+
+	orig := doc.nodes.data[idx]
+	new_root_id := dup_subtree(doc, orig.id, orig.parent_id, idx + 1, allocator)
+	if new_root_id > 0 {
+		doc.selected_id = new_root_id
+		doc.serial += 1
+	}
+	return new_root_id
+}
+
+@(private = "file")
+dup_subtree :: proc(doc: ^Blueprint, src_id: i32, new_parent_id: i32, insert_at: int, allocator: Allocator) -> i32 {
+	src_idx := blueprint_index_of(doc, src_id)
+	if src_idx < 0 do return 0
+	src := doc.nodes.data[src_idx]
+
+	new_id := doc.next_id
+	doc.next_id += 1
+	copy_node := src
+	copy_node.id = new_id
+	copy_node.parent_id = new_parent_id
+	copy_node.label = strings.clone_or_empty(allocator, src.label)
+	copy_node.placeholder = strings.clone_or_empty(allocator, src.placeholder)
+
+	// Capture existing children before mutating `doc.nodes`.
+	child_ids := blueprint_children(doc, src_id, context.temp_allocator)
+
+	at := clamp(insert_at, 0, doc.nodes.count)
+	collections.array_alloc_append(&doc.nodes, copy_node)
+	for i := doc.nodes.count - 1; i > at; i -= 1 {
+		doc.nodes.data[i] = doc.nodes.data[i - 1]
+	}
+	doc.nodes.data[at] = copy_node
+
+	for cid in child_ids {
+		_ = dup_subtree(doc, cid, new_id, doc.nodes.count, allocator)
+	}
+	return new_id
+}
+
+// Deletes `node_id` and all of its descendants. Returns false if `node_id` is Root or missing.
+blueprint_delete :: proc(doc: ^Blueprint, node_id: i32, allocator: Allocator) -> bool {
+	if doc == nil || doc.nodes.count == 0 do return false
+	idx := blueprint_index_of(doc, node_id)
+	if idx <= 0 do return false // Root cannot be deleted.
+
+	parent_id := doc.nodes.data[idx].parent_id
+	siblings := blueprint_children(doc, parent_id, context.temp_allocator)
+	next_sel := parent_id
+	for s, si in siblings {
+		if s == node_id {
+			if si + 1 < len(siblings) {
+				next_sel = siblings[si + 1]
+			} else if si > 0 {
+				next_sel = siblings[si - 1]
+			}
+			break
+		}
+	}
+
+	// Mark node and all descendants for removal.
+	remove_set := collections.map_alloc_make(context.temp_allocator, i32, bool, 8)
+	collections.map_alloc_set(&remove_set, node_id, true)
+	changed := true
+	for changed {
+		changed = false
+		for n in collections.array_alloc_slice(&doc.nodes) {
+			if !collections.map_alloc_get_or_zero(&remove_set, n.id) && collections.map_alloc_get_or_zero(&remove_set, n.parent_id) {
+				collections.map_alloc_set(&remove_set, n.id, true)
+				changed = true
+			}
+		}
+	}
+
+	write := 0
+	for read in 0 ..< doc.nodes.count {
+		n := doc.nodes.data[read]
+		if collections.map_alloc_get_or_zero(&remove_set, n.id) {
+			if len(n.label) > 0 do memory.allocator_free_string(allocator, n.label)
+			if len(n.placeholder) > 0 do memory.allocator_free_string(allocator, n.placeholder)
+		} else {
+			doc.nodes.data[write] = n
+			write += 1
+		}
+	}
+	doc.nodes.count = write
+	doc.selected_id = next_sel
+	doc.serial += 1
+	return true
+}
+
+// Moves `node_id` earlier (`delta < 0`) or later (`delta > 0`) among its siblings.
+blueprint_move :: proc(doc: ^Blueprint, node_id: i32, delta: int) -> bool {
+	if doc == nil || delta == 0 do return false
+	idx := blueprint_index_of(doc, node_id)
+	if idx <= 0 do return false
+
+	parent_id := doc.nodes.data[idx].parent_id
+	sib_indices := collections.array_alloc_make(context.temp_allocator, int, 0)
+	pos := -1
+	for i in 0 ..< doc.nodes.count {
+		if doc.nodes.data[i].parent_id == parent_id {
+			if i == idx do pos = sib_indices.count
+			collections.array_alloc_append(&sib_indices, i)
+		}
+	}
+	if pos < 0 do return false
+	other_pos := delta < 0 ? pos - 1 : pos + 1
+	if other_pos < 0 || other_pos >= sib_indices.count do return false
+
+	other_idx := sib_indices.data[other_pos]
+	tmp := doc.nodes.data[idx]
+	doc.nodes.data[idx] = doc.nodes.data[other_idx]
+	doc.nodes.data[other_idx] = tmp
+	doc.serial += 1
+	return true
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Branching undo session backed by `trame:undo` (`undo.Tree(Blueprint)`)
+
+@(private = "file")
+blueprint_free_heap :: proc(bp: ^Blueprint) {
+	blueprint_destroy(bp, os.heap_allocator())
+}
+
+// Initializes a Live Designer blueprint session with starter template `tpl` as its history root.
+blueprint_session_init :: proc(s: ^Blueprint_Session, tpl: Template_Kind = .Dashboard, viewport: Viewport_Preset = .Desktop, dark_mode: bool = true) {
+	a := os.heap_allocator()
+	s^ = {allocator = a}
+	s.doc = blueprint_make_template(tpl, a, viewport, 1.0, dark_mode)
+	undo.tree_init(&s.history, blueprint_clone(&s.doc, a), blueprint_template_label(tpl), "Initial layout", a)
+}
+
+// Frees the session's live document and entire branching history tree.
+blueprint_session_destroy :: proc(s: ^Blueprint_Session) {
+	if s == nil do return
+	blueprint_destroy(&s.doc, s.allocator)
+	undo.tree_destroy(&s.history, blueprint_free_heap)
+	s^ = {}
+}
+
+// Commits the current document state as a new child node in the branching undo tree.
+blueprint_session_commit :: proc(s: ^Blueprint_Session, label: string, detail: string = "") -> i32 {
+	if s == nil do return undo.NO_NODE
+	s.doc.serial += 1
+	return undo.tree_commit(&s.history, blueprint_clone(&s.doc, s.allocator), label, detail, BLUEPRINT_UNDO_LIMIT, blueprint_free_heap)
+}
+
+// Switches to starter template `tpl` and commits a new history node.
+blueprint_session_apply_template :: proc(s: ^Blueprint_Session, tpl: Template_Kind) -> i32 {
+	if s == nil do return undo.NO_NODE
+	vp := s.doc.viewport
+	zm := s.doc.zoom
+	dm := s.doc.dark_mode
+	ser := s.doc.serial + 1
+	blueprint_destroy(&s.doc, s.allocator)
+	s.doc = blueprint_make_template(tpl, s.allocator, vp, zm, dm)
+	s.doc.serial = ser
+	return blueprint_session_commit(s, fmt.printf_alloc(context.temp_allocator, "Template: %s", fmt.value(blueprint_template_label(tpl))), "starter layout")
+}
+
+// Inserts a component from the palette and commits a labeled node to the undo tree.
+blueprint_session_insert :: proc(s: ^Blueprint_Session, kind: Node_Kind) -> i32 {
+	if s == nil do return 0
+	id := blueprint_insert(&s.doc, kind, s.allocator)
+	if id > 0 {
+		_ = blueprint_session_commit(s, fmt.printf_alloc(context.temp_allocator, "Add %s", fmt.value(blueprint_kind_label(kind))), s.doc.name)
+	}
+	return id
+}
+
+// Duplicates `node_id` and commits a labeled node to the undo tree.
+blueprint_session_duplicate :: proc(s: ^Blueprint_Session, node_id: i32) -> i32 {
+	if s == nil do return 0
+	orig := blueprint_find(&s.doc, node_id)
+	orig_lbl := orig != nil ? strings.clone_or_empty(context.temp_allocator, orig.label) : "Component"
+	id := blueprint_duplicate(&s.doc, node_id, s.allocator)
+	if id > 0 {
+		_ = blueprint_session_commit(s, fmt.printf_alloc(context.temp_allocator, "Duplicate %s", fmt.value(orig_lbl)), blueprint_kind_label(blueprint_find(&s.doc, id).kind))
+	}
+	return id
+}
+
+// Deletes `node_id` and commits a labeled node to the undo tree.
+blueprint_session_delete :: proc(s: ^Blueprint_Session, node_id: i32) -> bool {
+	if s == nil do return false
+	orig := blueprint_find(&s.doc, node_id)
+	if orig == nil || node_id <= 1 do return false
+	orig_lbl := strings.clone_or_empty(context.temp_allocator, orig.label)
+	if !blueprint_delete(&s.doc, node_id, s.allocator) do return false
+	_ = blueprint_session_commit(s, fmt.printf_alloc(context.temp_allocator, "Delete %s", fmt.value(orig_lbl)), "")
+	return true
+}
+
+// Reorders `node_id` among its siblings (`delta < 0` moves up, `delta > 0` moves down) and commits to the undo tree.
+blueprint_session_move :: proc(s: ^Blueprint_Session, node_id: i32, delta: int) -> bool {
+	if s == nil do return false
+	if !blueprint_move(&s.doc, node_id, delta) do return false
+	n := blueprint_find(&s.doc, node_id)
+	detail := n != nil ? n.label : ""
+	_ = blueprint_session_commit(s, delta < 0 ? "Move Up" : "Move Down", detail)
+	return true
+}
+
+blueprint_session_can_undo :: proc(s: ^Blueprint_Session) -> bool {
+	return s != nil && undo.tree_can_undo(&s.history)
+}
+
+blueprint_session_can_redo :: proc(s: ^Blueprint_Session) -> bool {
+	return s != nil && undo.tree_can_redo(&s.history)
+}
+
+blueprint_session_history_count :: proc(s: ^Blueprint_Session) -> int {
+	return s != nil ? undo.tree_node_count(&s.history) : 0
+}
+
+blueprint_session_history_branches :: proc(s: ^Blueprint_Session) -> int {
+	return s != nil ? undo.tree_branch_count(&s.history) : 0
+}
+
+@(private = "file")
+restore_blueprint :: proc(s: ^Blueprint_Session, snap: ^Blueprint) {
+	ser := s.doc.serial + 1
+	blueprint_destroy(&s.doc, s.allocator)
+	s.doc = blueprint_clone(snap, s.allocator)
+	s.doc.serial = ser
+}
+
+blueprint_session_undo :: proc(s: ^Blueprint_Session) -> bool {
+	if s == nil do return false
+	snap, ok := undo.tree_undo(&s.history)
+	if !ok do return false
+	restore_blueprint(s, snap)
+	return true
+}
+
+blueprint_session_redo :: proc(s: ^Blueprint_Session) -> bool {
+	if s == nil do return false
+	snap, ok := undo.tree_redo(&s.history)
+	if !ok do return false
+	restore_blueprint(s, snap)
+	return true
+}
+
+blueprint_session_jump :: proc(s: ^Blueprint_Session, node_id: i32) -> bool {
+	if s == nil do return false
+	snap, ok := undo.tree_jump(&s.history, node_id)
+	if !ok do return false
+	restore_blueprint(s, snap)
+	return true
+}
+
+blueprint_session_prune :: proc(s: ^Blueprint_Session, node_id: i32) -> bool {
+	if s == nil do return false
+	return undo.tree_prune(&s.history, node_id, blueprint_free_heap)
+}
+
+// Renders the interactive pan/zoom branching history tree for a `Blueprint_Session`.
+blueprint_history_panel :: proc(s: ^Blueprint_Session, view: ^ui.History_Tree_View) -> bool {
+	if s == nil || view == nil do return false
+	placed, rows, cols := undo.tree_place(&s.history, context.temp_allocator)
+	nodes := memory.allocator_make_slice(context.temp_allocator, ui.History_Tree_Node, len(placed))
+	for p, i in placed {
+		nodes[i] = ui.History_Tree_Node{
+			id         = p.id,
+			parent_idx = p.parent_idx,
+			col        = p.col,
+			row        = p.row,
+			on_path    = p.on_path,
+			current    = p.current,
+			label      = p.label,
+			detail     = p.detail,
+			children   = p.children,
+		}
+	}
+	ui.next({width = ui.fill(), height = ui.fill()})
+	res := ui.history_tree(
+		"###blueprint_history_tree",
+		view,
+		nodes,
+		rows,
+		cols,
+		s.history.serial,
+		{show_toolbar = true, show_minimap = true, allow_prune = true},
+	)
+	if res.clicked >= 0 {
+		return blueprint_session_jump(s, res.clicked)
+	}
+	if res.pruned >= 0 {
+		_ = blueprint_session_prune(s, res.pruned)
+	}
+	return false
+}

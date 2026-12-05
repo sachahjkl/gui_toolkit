@@ -54,13 +54,22 @@ jobs:
         timeout-minutes: 5
         run: ./build/trame.exe file_picker_package -out:build/demos
 
+      - name: trame-designer (trame designer_package)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          ./build/trame.exe designer_package -out:build/demos
+          if ($LASTEXITCODE) { exit 1 }
+
       - name: Attach them to the release
         shell: pwsh
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload $env:TAG (Get-ChildItem build/demos/*.zip).FullName --clobber
+        run: |
+          $assets = @(Get-ChildItem build/demos/*.zip) + @(Get-Item build/demos/trame-designer-windows-x64.exe, build/demos/trame-designer-windows-x64.exe.sha256)
+          gh release upload $env:TAG $assets.FullName --clobber
 
   native-windows:
     name: trame_native (Windows x64)
@@ -189,3 +198,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: gh release upload "$TAG" build/release/trame-file-picker-linux-x64.tar.gz --clobber
+
+  designer-linux:
+    name: trame-designer (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: Mic92/niks3-action@v1
+        with:
+          server-url: https://cache.froment.software
+
+      - name: trame-designer (trame designer_package)
+        run: |
+          export TRAME_NATIVE_PREBUILT="$(nix build --no-link --print-out-paths .#native)"
+          nix develop --command sh -c '
+            set -e
+            mkdir -p build
+            formula build --emit-obj --collection trame=src --collection vendor=vendor tools/trame -o build/trame.o
+            cc -no-pie build/trame.o -lm -ldl -lpthread -o build/trame
+            rm -f build/trame.o
+            ./build/trame designer_package -out:build/release
+          '
+
+      - name: Attach it to the release
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" build/release/trame-designer-linux-x64 build/release/trame-designer-linux-x64.sha256 --clobber
