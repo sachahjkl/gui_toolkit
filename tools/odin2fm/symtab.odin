@@ -38,21 +38,22 @@ Container_Kind :: enum u8 {
 }
 
 Type_Info :: struct {
-	kind:         Container_Kind,
-	is_ptr:       bool,
-	is_proc_type: bool,
-	pkg_dir:      string, // canonical package directory key for cross-package types, or BUILTIN_*_PKG
-	type_name:    string, // unqualified struct/alias name or "Allocator" / "Logger"
-	raw_type:     string, // exact declared Odin type text (trimmed)
-	elem_type:    string, // raw source text of element type
-	key_type:     string, // raw source text of map key type
-	val_type:     string, // raw source text of map value type
-	fixed_len:    int,    // statically known element count for Fixed_Array (0 if unknown)
-	elem_expr:    ^ast.Expr,
-	key_expr:     ^ast.Expr,
-	val_expr:     ^ast.Expr,
-	proc_type:    ^ast.Proc_Type,
-	origin_src:   string, // source buffer owning elem_expr/key_expr/val_expr/proc_type
+	kind:              Container_Kind,
+	is_ptr:            bool,
+	is_proc_type:      bool,
+	proc_cstring_mask: u64,    // bit i is set when parameter i of a proc type has type `cstring`
+	pkg_dir:           string, // canonical package directory key for cross-package types, or BUILTIN_*_PKG
+	type_name:         string, // unqualified struct/alias name or "Allocator" / "Logger"
+	raw_type:          string, // exact declared Odin type text (trimmed)
+	elem_type:         string, // raw source text of element type
+	key_type:          string, // raw source text of map key type
+	val_type:          string, // raw source text of map value type
+	fixed_len:         int,    // statically known element count for Fixed_Array (0 if unknown)
+	elem_expr:         ^ast.Expr,
+	key_expr:          ^ast.Expr,
+	val_expr:          ^ast.Expr,
+	proc_type:         ^ast.Proc_Type,
+	origin_src:        string, // source buffer owning elem_expr/key_expr/val_expr/proc_type
 }
 
 type_info_is_known :: proc(ti: Type_Info) -> bool {
@@ -69,6 +70,7 @@ Exported_Package :: struct {
 	dir:                 string,
 	structs:             map[string]Struct_Info,
 	type_aliases:        map[string]Type_Info,
+	enums:               map[string][]string,
 	globals:             map[string]Type_Info,
 	proc_returns:        map[string][]Type_Info,
 	proc_cstring_params: map[string][]int,
@@ -88,6 +90,7 @@ Package_Symtab :: struct {
 	pkg_dir:             string,
 	structs:             map[string]Struct_Info,
 	type_aliases:        map[string]Type_Info,
+	enums:               map[string][]string,
 	globals:             map[string]Type_Info,
 	proc_returns:        map[string][]Type_Info,
 	proc_cstring_params: map[string][]int,
@@ -110,6 +113,7 @@ Scope_Stack :: struct {
 symtab_init :: proc(pkg: ^Package_Symtab, allocator := context.allocator) {
 	pkg.structs = make(map[string]Struct_Info, 64, allocator)
 	pkg.type_aliases = make(map[string]Type_Info, 32, allocator)
+	pkg.enums = make(map[string][]string, 16, allocator)
 	pkg.globals = make(map[string]Type_Info, 64, allocator)
 	pkg.proc_returns = make(map[string][]Type_Info, 64, allocator)
 	pkg.proc_cstring_params = make(map[string][]int, 32, allocator)
@@ -126,6 +130,10 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 	}
 	delete(pkg.structs)
 	delete(pkg.type_aliases)
+	for _, variants in pkg.enums {
+		delete(variants)
+	}
+	delete(pkg.enums)
 	delete(pkg.globals)
 	for _, rets in pkg.proc_returns {
 		delete(rets)
@@ -285,6 +293,10 @@ project_index_destroy :: proc(idx: ^Project_Index) {
 		}
 		delete(epkg.structs)
 		delete(epkg.type_aliases)
+		for _, variants in epkg.enums {
+			delete(variants)
+		}
+		delete(epkg.enums)
 		delete(epkg.globals)
 		for _, rets in epkg.proc_returns {
 			delete(rets)
@@ -318,10 +330,11 @@ project_index_own :: proc(idx: ^Project_Index, s: string) -> string {
 @(private = "file")
 export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_dir: string, ti: Type_Info) -> Type_Info {
 	out := Type_Info{
-		kind         = ti.kind,
-		is_ptr       = ti.is_ptr,
-		is_proc_type = ti.is_proc_type,
-		fixed_len    = ti.fixed_len,
+		kind              = ti.kind,
+		is_ptr            = ti.is_ptr,
+		is_proc_type      = ti.is_proc_type,
+		proc_cstring_mask = ti.proc_cstring_mask,
+		fixed_len         = ti.fixed_len,
 	}
 	resolved_dir := ti.pkg_dir
 	if len(resolved_dir) == 0 && local_pkg != nil {
@@ -496,6 +509,7 @@ project_index_add_package :: proc(
 	epkg.dir = clean_abs
 	epkg.structs = make(map[string]Struct_Info, len(local_pkg.structs))
 	epkg.type_aliases = make(map[string]Type_Info, len(local_pkg.type_aliases))
+	epkg.enums = make(map[string][]string, len(local_pkg.enums))
 	epkg.globals = make(map[string]Type_Info, len(local_pkg.globals))
 	epkg.proc_returns = make(map[string][]Type_Info, len(local_pkg.proc_returns))
 	epkg.proc_cstring_params = make(map[string][]int, len(local_pkg.proc_cstring_params))
@@ -517,6 +531,13 @@ project_index_add_package :: proc(
 	}
 	for aname, ati in local_pkg.type_aliases {
 		epkg.type_aliases[project_index_own(idx, aname)] = export_type_info(idx, &local_pkg, clean_abs, ati)
+	}
+	for ename, variants in local_pkg.enums {
+		evariants := make([]string, len(variants))
+		for vname, i in variants {
+			evariants[i] = project_index_own(idx, vname)
+		}
+		epkg.enums[project_index_own(idx, ename)] = evariants
 	}
 	for gname, gti in local_pkg.globals {
 		epkg.globals[project_index_own(idx, gname)] = export_type_info(idx, &local_pkg, clean_abs, gti)
@@ -698,10 +719,11 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 
 	case ^ast.Proc_Type:
 		return Type_Info{
-			raw_type     = strings.trim_space(expr_src_slice(src, expr)),
-			is_proc_type = true,
-			proc_type    = e,
-			origin_src   = src,
+			raw_type          = strings.trim_space(expr_src_slice(src, expr)),
+			is_proc_type      = true,
+			proc_cstring_mask = proc_cstring_param_mask(e),
+			proc_type         = e,
+			origin_src        = src,
 		}
 
 	case ^ast.Dynamic_Array_Type:
@@ -1054,6 +1076,9 @@ symtab_infer_expr :: proc(
 		}
 		if e.name == "ODIN_OS" || e.name == "ODIN_ARCH" || e.name == "ODIN_ENDIAN" {
 			return Type_Info{kind = .Enum, raw_type = e.name}
+		}
+		if e.name == "ODIN_VERSION" || e.name == "ODIN_COMPILER" {
+			return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 		}
 		return {}
 
@@ -1620,6 +1645,55 @@ extract_struct_info :: proc(pkg: ^Package_Symtab, src: string, st: ^ast.Struct_T
 	return si
 }
 
+@(private = "file")
+extract_enum_variants :: proc(et: ^ast.Enum_Type, allocator := context.allocator) -> []string {
+	if et == nil || len(et.fields) == 0 do return nil
+	variants := make([dynamic]string, 0, len(et.fields), allocator)
+	seen_names := make(map[string]bool, len(et.fields), context.temp_allocator)
+	seen_vals := make(map[int]bool, len(et.fields), context.temp_allocator)
+	next_val := 0
+	has_next_val := true
+	for field in et.fields {
+		if field == nil do continue
+		name := ""
+		val := 0
+		has_val := false
+		#partial switch f in field.derived_expr {
+		case ^ast.Ident:
+			name = f.name
+			if has_next_val {
+				val = next_val
+				has_val = true
+				next_val += 1
+			}
+		case ^ast.Field_Value:
+			if fid, fok := f.field.derived_expr.(^ast.Ident); fok {
+				name = fid.name
+			}
+			if v, vok := eval_simple_int(f.value); vok {
+				val = v
+				has_val = true
+				next_val = v + 1
+				has_next_val = true
+			} else {
+				has_next_val = false
+			}
+		}
+		if len(name) == 0 || name in seen_names do continue
+		if has_val {
+			if val in seen_vals do continue
+			seen_vals[val] = true
+		}
+		seen_names[name] = true
+		append(&variants, name)
+	}
+	if len(variants) == 0 {
+		delete(variants)
+		return nil
+	}
+	return variants[:]
+}
+
 is_type_decl_rhs :: proc(expr: ^ast.Expr) -> bool {
 	if expr == nil do return false
 	#partial switch _ in expr.derived_expr {
@@ -1678,6 +1752,19 @@ symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 						delete(new_si.using_types)
 					} else {
 						pkg.structs[id.name] = new_si
+					}
+				case ^ast.Enum_Type:
+					pkg.type_aliases[id.name] = Type_Info{
+						kind       = .Enum,
+						type_name  = id.name,
+						raw_type   = id.name,
+						origin_src = src,
+					}
+					if variants := extract_enum_variants(v); len(variants) > 0 {
+						if prev, has_prev := pkg.enums[id.name]; has_prev {
+							delete(prev)
+						}
+						pkg.enums[id.name] = variants
 					}
 				case ^ast.Proc_Lit, ^ast.Proc_Group:
 					pkg.defined_procs[id.name] = true
@@ -1746,6 +1833,38 @@ symtab_set_proc_returns :: proc(pkg: ^Package_Symtab, name: string, rets: []Type
 		delete(prev)
 	}
 	pkg.proc_returns[name] = rets
+}
+
+@(private = "file")
+proc_cstring_param_mask :: proc(pt: ^ast.Proc_Type) -> u64 {
+	if pt == nil || pt.params == nil || len(pt.params.list) == 0 do return 0
+	mask: u64 = 0
+	param_idx := 0
+	for field in pt.params.list {
+		if field == nil do continue
+		count := max(1, len(field.names))
+		is_cstring := false
+		if field.type != nil {
+			if id, is_id := field.type.derived_expr.(^ast.Ident); is_id && id.name == "cstring" {
+				is_cstring = true
+			}
+		} else {
+			for name_expr in field.names {
+				if id, is_id := name_expr.derived_expr.(^ast.Ident); is_id && id.name == "cstring" && param_idx < 64 {
+					mask |= u64(1) << u64(param_idx)
+				}
+				param_idx += 1
+			}
+			continue
+		}
+		for _ in 0..<count {
+			if is_cstring && param_idx < 64 {
+				mask |= u64(1) << u64(param_idx)
+			}
+			param_idx += 1
+		}
+	}
+	return mask
 }
 
 @(private = "file")

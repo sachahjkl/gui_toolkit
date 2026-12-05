@@ -3829,3 +3829,184 @@ walk :: proc(text: string, ring: ^Ring) -> int {
 	testing.expectf(t, strings.contains(out, "for &b in ring.buffers { collections.array_alloc_destroy(&b) }"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 }
+
+@(test)
+test_wave16_odin_version_raw_slice_and_runtime_mem :: proc(t: ^testing.T) {
+	src := `package sample
+
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
+
+Color :: [4]u8
+
+about :: proc(b: ^strings.Builder) {
+	fmt.sbprintf(b, "Compiler: %s %s\n", ODIN_COMPILER, ODIN_VERSION)
+}
+
+words :: proc "contextless" (pixels: []Color, w, h: int) -> []u32 {
+	return transmute([]u32)runtime.Raw_Slice{data = raw_data(pixels), len = w * h}
+}
+
+pos_slice :: proc "contextless" (ptr: rawptr, n: int) -> []u8 {
+	return transmute([]u8)runtime.Raw_Slice{ptr, n}
+}
+
+mem_ops :: proc(dst, src: [^]u8, a, b: []u8, n: int) -> bool {
+	runtime.mem_copy_non_overlapping(dst, src, n)
+	runtime.mem_copy(dst, src, n)
+	runtime.mem_zero(dst, n)
+	return len(a) == len(b) && runtime.memory_compare(raw_data(a), raw_data(b), len(a)) == 0
+}
+`
+	imap, _ := import_map_build("")
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	out, ok := translate_source(src, "sample.odin", &opts, &stats)
+	defer delete(out)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, `import "formula:memory"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_builder(b, "Compiler: %s %s\n", fmt.value("formula"), fmt.value("formula-0.5"))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `return ([^]u32)(raw_data(pixels))[:w * h]`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `return ([^]u8)(ptr)[:n]`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `memory.copy_mem(dst, src, n)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `memory.set(dst, 0, n)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `memory.bytes_compare(([^]u8)(raw_data(a))[:len(a)], ([^]u8)(raw_data(b))[:len(a)]) == 0`), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave16_struct_proc_cstring_time_weekday_and_expectf :: proc(t: ^testing.T) {
+	src := `package sample
+
+import "core:testing"
+import "core:time"
+
+CURSOR_FONT_NAME :: "cursor"
+
+X11_Cursor_Lib :: struct {
+	open_font: proc "c" (fid: u32, name_len: u16, name: cstring) -> u32,
+}
+
+xc: X11_Cursor_Lib
+
+open_cursor :: proc() -> u32 {
+	return xc.open_font(1, len(CURSOR_FONT_NAME), CURSOR_FONT_NAME)
+}
+
+day_of :: proc(ts: time.Time) -> time.Weekday {
+	return time.weekday(ts)
+}
+
+check_it :: proc(t: ^testing.T, what: string, n: int, pos: [2]int, loc := #caller_location) {
+	testing.expectf(t, n == 0, "%s: %d at %v", what, n, pos, loc = loc)
+	testing.expectf(t, n == 0, "no args")
+}
+`
+	imap, _ := import_map_build("")
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+
+	out, ok := translate_source(src, "sample.odin", &opts, &stats)
+	defer delete(out)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, `import fmt "formula:format"`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `xc.open_font(1, len(CURSOR_FONT_NAME), cstring(raw_data(CURSOR_FONT_NAME)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `time.weekday(time.plain_date_from_epoch_days(time.floor_divide_i64(time.time_to_unix_nano(ts), time.NANOSECONDS_PER_DAY)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `testing.expectf(t, n == 0, "%s: %d at %v", fmt.value(what), fmt.value(n), fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(pos[0]), fmt.value(pos[1]))), loc = loc)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `testing.expectf(t, n == 0, "no args")`), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave16_reflect_enum_string_and_import_drop :: proc(t: ^testing.T) {
+	enum_src := `package sample
+
+Opcode :: enum u8 {
+	invalid = 0,
+	push_i32 = 1,
+	alias_push = 1,
+	add = 2,
+}
+`
+	only_enum_src := `package sample
+
+import "core:reflect"
+
+fmt_op :: proc(op: Opcode, code: []u8) -> (string, string) {
+	a := reflect.enum_string(op)
+	b := reflect.enum_string(Opcode(code[0]))
+	return a, b
+}
+`
+	mixed_reflect_src := `package sample
+
+import "core:reflect"
+
+Foo :: struct { x: int }
+
+mixed :: proc(op: Opcode) -> (string, int) {
+	return reflect.enum_string(op), reflect.struct_field_count(Foo)
+}
+`
+	imap, _ := import_map_build("")
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap}
+
+	// Case 1: all reflect.* calls lowered -> import "core:reflect" is dropped cleanly.
+	{
+		stats: Translate_Stats
+		stats_init(&stats)
+		defer stats_destroy(&stats)
+		inputs := [2]Source_Input{
+			{filename = "opcodes.odin", src = enum_src},
+			{filename = "interp.odin", src = only_enum_src},
+		}
+		outs, all_ok := translate_package_sources(inputs[:], &opts, &stats)
+		defer {
+			for s in outs do delete(s)
+			delete(outs)
+		}
+		out := outs[1]
+		testing.expect(t, all_ok)
+		testing.expect_value(t, stats.parse_errors, 0)
+		testing.expect_value(t, len(stats.unmapped_imports), 0)
+		testing.expectf(t, !strings.contains(out, `"core:reflect"`), "expected core:reflect dropped:\n%s", out)
+		testing.expectf(t, strings.contains(out, `(proc "contextless" (_v: Opcode) -> string { #partial switch _v { case .invalid: return "invalid"; case .push_i32: return "push_i32"; case .add: return "add"; }; return "" })(op)`), "got:\n%s", out)
+		testing.expectf(t, strings.contains(out, `})(Opcode(code[0]))`), "got:\n%s", out)
+		testing.expectf(t, !strings.contains(out, `alias_push`), "duplicate enum value should be deduplicated:\n%s", out)
+	}
+
+	// Case 2: unlowered reflect.* remains -> import "core:reflect" is preserved and flagged.
+	{
+		stats: Translate_Stats
+		stats_init(&stats)
+		defer stats_destroy(&stats)
+		inputs := [2]Source_Input{
+			{filename = "opcodes.odin", src = enum_src},
+			{filename = "mixed.odin", src = mixed_reflect_src},
+		}
+		outs, all_ok := translate_package_sources(inputs[:], &opts, &stats)
+		defer {
+			for s in outs do delete(s)
+			delete(outs)
+		}
+		out := outs[1]
+		testing.expect(t, all_ok)
+		testing.expect_value(t, stats.parse_errors, 0)
+		testing.expect(t, len(stats.unmapped_imports) == 1)
+		testing.expectf(t, strings.contains(out, `import "core:reflect"`), "expected core:reflect preserved:\n%s", out)
+		testing.expectf(t, strings.contains(out, `reflect.struct_field_count(Foo)`), "got:\n%s", out)
+	}
+}
