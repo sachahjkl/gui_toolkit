@@ -480,8 +480,8 @@ work :: proc(s: ^State, sl: []int, bits: bit_set[Flag], allocator := context.all
 	testing.expect(t, strings.contains(ops_out, "allocator: Allocator = context.allocator, loc := #caller_location"))
 	testing.expect(t, strings.contains(ops_out, "a := collections.array_alloc_make(context.allocator, int, 0)"))
 	testing.expect(t, strings.contains(ops_out, "b := collections.array_alloc_make(allocator, int, 16)"))
-	testing.expect(t, strings.contains(ops_out, "c := collections.array_alloc_make(context.allocator, u8, 0)"))
-	testing.expect(t, strings.contains(ops_out, "m := collections.map_alloc_make(context.allocator, string, int, 8)"))
+	testing.expect(t, strings.contains(ops_out, "c := collections.array_alloc_make(context.temp_allocator, u8, 0)"))
+	testing.expect(t, strings.contains(ops_out, "m := collections.map_alloc_make(context.temp_allocator, string, int, 8)"))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_append(&a, 10)"))
 	testing.expect(t, strings.contains(ops_out, "collections.array_alloc_append_slice(&a, sl)"))
 	testing.expectf(t, strings.contains(ops_out, "collections.array_alloc_append_slice(&g_bytes, []u8{1, 2, 3})"), "got ops_out:\n%s", ops_out)
@@ -515,7 +515,7 @@ work :: proc(s: ^State, sl: []int, bits: bit_set[Flag], allocator := context.all
 	testing.expect(t, strings.contains(ops_out, "math.atan(0.5) + math.atan2(1.0, 2.0) + math.asin(0.2) + math.acos(0.2)"))
 	testing.expect(t, strings.contains(ops_out, "math.pow(2.0, 3.0) + math.exp(1.0) + math.log(2.0) + math.log2(8.0) + math.log10(100.0)"))
 	testing.expect(t, strings.contains(ops_out, "math.is_nan(w) || math.is_inf(w)"))
-	testing.expect_value(t, stats.flagged_counts["temp_allocator"], 2)
+	testing.expect_value(t, stats.flagged_counts["temp_allocator"], 0)
 }
 
 @(test)
@@ -991,16 +991,16 @@ format_all :: proc(b: ^strings.Builder, buf: []u8, items: [dynamic]int, alloc: r
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
 	testing.expect(t, strings.contains(out, `fmt.printf_builder(b, "plain")`))
-	testing.expect(t, strings.contains(out, `fmt.printf_builder(b, "n=%d nested=%s", fmt.value(items.count), fmt.value(fmt.printf_alloc(context.allocator, "k=%d", fmt.value(items.data[0]))))`))
+	testing.expect(t, strings.contains(out, `fmt.printf_builder(b, "n=%d nested=%s", fmt.value(items.count), fmt.value(fmt.printf_alloc(context.temp_allocator, "k=%d", fmt.value(items.data[0]))))`))
 	testing.expect(t, strings.contains(out, `s1 := fmt.printf_alloc(context.allocator, "hello")`))
 	testing.expect(t, strings.contains(out, `s2 := fmt.printf_alloc(context.allocator, "hello %d %s", fmt.value(42), fmt.value(s1))`))
 	testing.expect(t, strings.contains(out, `s3 := fmt.printf_alloc(alloc, "owned %s", fmt.value(s2))`))
 	testing.expect(t, strings.contains(out, `s4 := fmt.printf_alloc(alloc, "zero-vararg")`))
-	testing.expect(t, strings.contains(out, `s5 := fmt.printf_alloc(context.allocator, "temp %d", fmt.value(7))`))
+	testing.expect(t, strings.contains(out, `s5 := fmt.printf_alloc(context.temp_allocator, "temp %d", fmt.value(7))`))
 	testing.expect(t, strings.contains(out, `s6 := fmt.printf_alloc(os.heap_allocator(), "heap %d", fmt.value(9))`))
 	testing.expect(t, strings.contains(out, `s7 := fmt.printf_alloc(context.allocator, "spread", ..args)`))
-	testing.expect(t, strings.contains(out, `t0 := fmt.printf_alloc(context.allocator, "static")`))
-	testing.expect(t, strings.contains(out, `t1 := fmt.printf_alloc(context.allocator, "%s=%d", fmt.value(t0), fmt.value(items.count))`))
+	testing.expect(t, strings.contains(out, `t0 := fmt.printf_alloc(context.temp_allocator, "static")`))
+	testing.expect(t, strings.contains(out, `t1 := fmt.printf_alloc(context.temp_allocator, "%s=%d", fmt.value(t0), fmt.value(items.count))`))
 	testing.expect(t, strings.contains(out, `b0 := fmt.printf_buffer(buf, "empty")`))
 	testing.expect(t, strings.contains(out, `b1 := fmt.printf_buffer(buf, "%s:%d", fmt.value(b0), fmt.value(3))`))
 	testing.expect(t, strings.contains(out, `b2 := fmt.printf_buffer(buf, "fwd", ..args)`))
@@ -1020,7 +1020,7 @@ say :: proc(x: int) -> string {
 
 	testing.expect(t, ok_alias)
 	testing.expect(t, strings.contains(out_alias, `import f "formula:format"`))
-	testing.expect(t, strings.contains(out_alias, `return f.printf_alloc(context.allocator, "%d", f.value(x))`))
+	testing.expect(t, strings.contains(out_alias, `return f.printf_alloc(context.temp_allocator, "%d", f.value(x))`))
 }
 
 @(test)
@@ -1138,7 +1138,7 @@ work :: proc(st: ^State, v: #simd[16]u8, s: string, nums: []int, alloc := contex
 	testing.expect(t, strings.contains(out, "transmute(u16)simd.mask_u8(v)"))
 	testing.expect(t, strings.contains(out, `p1 := strings.split_alloc(context.allocator, s, ",")`))
 	testing.expect(t, strings.contains(out, `p2 := strings.split_alloc(alloc, s, ",")`))
-	testing.expect(t, strings.contains(out, `p3 := strings.split_alloc(context.allocator, s, ",")`))
+	testing.expect(t, strings.contains(out, `p3 := strings.split_alloc(context.temp_allocator, s, ",")`))
 	testing.expect(t, strings.contains(out, "l1 := strings.split_lines_alloc(context.allocator, s)"))
 	testing.expect(t, strings.contains(out, "l2 := strings.split_lines_alloc(alloc, s)"))
 	testing.expect(t, strings.contains(out, "f1 := strings.fields_alloc(context.allocator, s)"))
@@ -1203,7 +1203,7 @@ check_target :: proc() -> bool {
 	testing.expect(t, ok)
 	testing.expect_value(t, stats.parse_errors, 0)
 	testing.expect(t, strings.contains(out, `import "base:target"`))
-	testing.expect(t, strings.contains(out, "BLOCKING_CHECK :: #config(TOOLKIT_BLOCKING_CHECK, #config(DEBUG, false))"))
+	testing.expect(t, strings.contains(out, "BLOCKING_CHECK :: bool(#config(TOOLKIT_BLOCKING_CHECK, #config(DEBUG, false)))"))
 	testing.expect(t, strings.contains(out, "DEVTOOLS :: #config(TOOLKIT_DEVTOOLS, #config(DEBUG, false) || #config(TEST, false))"))
 	testing.expect(t, strings.contains(out, "when target.OS == .Windows {\n\tSEP :: \";\"\n} else {\n\tSEP :: \":\"\n}"))
 	testing.expect(t, strings.contains(out, "IS_LE :: target.ENDIAN == .Little"))
@@ -1327,13 +1327,13 @@ array_and_sync_ops :: proc(h: ^Holder, out: ^[dynamic]u8, kind: string) {
 	testing.expect(t, strings.contains(out, "r |= (b >= c) | (a == c) | (b != c)"))
 
 	// strings.concatenate / replace_all / index / last_index
-	testing.expect(t, strings.contains(out, `c1 := (strings.concatenate(context.allocator, []string{a, "/", b}) or_else "")`))
+	testing.expect(t, strings.contains(out, `c1 := (strings.concatenate(context.temp_allocator, []string{a, "/", b}) or_else "")`))
 	testing.expect(t, strings.contains(out, `c2 := (strings.concatenate(alloc, []string{c1, "!"}) or_else "")`))
 	testing.expect(t, strings.contains(out, `c3 := (strings.concatenate(context.allocator, parts) or_else "")`))
 	testing.expect(t, strings.contains(out, `c4, c4_ok := strings.concatenate(alloc, []string{a, b})`))
 	testing.expect(t, strings.contains(out, `c4, c4_ok = strings.concatenate(alloc, parts)`))
 	testing.expect(t, strings.contains(out, `c5 := strings.concatenate(alloc, []string{a, b}) or_else "fb"`))
-	testing.expect(t, strings.contains(out, `r1, _ := strings.replace_all(context.allocator, s, "\\", "/")`))
+	testing.expect(t, strings.contains(out, `r1, _ := strings.replace_all(context.temp_allocator, s, "\\", "/")`))
 	testing.expect(t, strings.contains(out, `r1, _ = strings.replace_all(context.allocator, r1, "-", "_")`))
 	testing.expect(t, strings.contains(out, `r2 := strings.replace_all(alloc, r1, "a", "b") or_else ""`))
 	testing.expect(t, strings.contains(out, `i1 := strings.index_string(s, "needle")`))
@@ -1447,7 +1447,7 @@ ctx_ops_second_proc :: proc(a: Allocator) {
 	testing.expectf(t, strings.contains(out, "defer { _ctx_0 := context; _ctx_0.allocator = saved; context = _ctx_0 }"), "got:\n%s", out)
 	testing.expect(t, strings.contains(out, "defer { _ctx_1 := context; _ctx_1.allocator = saved; context = _ctx_1 }"))
 	testing.expect(t, strings.contains(out, "_ctx_2 := context; _ctx_2.allocator = a; context = _ctx_2"))
-	testing.expect(t, strings.contains(out, "_ctx_3 := context; _ctx_3.allocator = os.heap_allocator(); context = _ctx_3"))
+	testing.expect(t, strings.contains(out, "_ctx_3 := context; _ctx_3.temp_allocator = os.heap_allocator(); context = _ctx_3"))
 	testing.expect(t, strings.contains(out, "if cond do { _ctx_4 := context; _ctx_4.allocator = b; context = _ctx_4 }"))
 	testing.expect(t, strings.contains(out, "else do { _ctx_5 := context; _ctx_5.allocator = a; context = _ctx_5 }"))
 	testing.expect(t, strings.contains(out, "if cond { _ctx_6 := context; _ctx_6.allocator = b; context = _ctx_6 }"))
@@ -1554,14 +1554,14 @@ encoding_and_io_ops :: proc(w: io.Writer) -> (base64.Error, b64.Error) {
 	testing.expect(t, strings.contains(out, "_ = lit.nanoseconds + now2.nanoseconds + doc.stamp.nanoseconds + other_t._nsec"))
 	testing.expect(t, strings.contains(out, "return os.tick_now().nanoseconds + os.tick_now().nanoseconds"))
 
-	// runtime.Context -> Context & runtime.default_context() -> Context{}
+	// runtime.Context -> Context & runtime.default_context() -> Context{allocator = os.heap_allocator()}
 	testing.expect(t, strings.contains(out, "ctx:       Context,"))
 	testing.expect(t, strings.contains(out, "runtime_and_os_ops :: proc() -> Context"))
-	testing.expect(t, strings.contains(out, "c := Context{}"))
-	testing.expect(t, strings.contains(out, "context = Context{}"))
+	testing.expect(t, strings.contains(out, "c := Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}"))
+	testing.expect(t, strings.contains(out, "context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}"))
 
 	// os.environ -> os.environ_list
-	testing.expect(t, strings.contains(out, "env, _ := os.environ_list(context.allocator)"))
+	testing.expect(t, strings.contains(out, "env, _ := os.environ_list(context.temp_allocator)"))
 
 	// sync.RW_Mutex vs sync.Mutex
 	testing.expect(t, strings.contains(out, "sync.rw_mutex_shared_lock(&doc.rw)"))
@@ -1787,11 +1787,11 @@ quick_ops :: proc(p: string, ptr: rawptr, level: runtime.Logger_Level) -> cstrin
 
 	// filepath.abs -> os.path_abs
 	testing.expect(t, strings.contains(out, "a1, _ := os.path_abs(context.allocator, p)"))
-	testing.expect(t, strings.contains(out, "a2, _ := os.path_abs(context.allocator, p)"))
+	testing.expect(t, strings.contains(out, "a2, _ := os.path_abs(context.temp_allocator, p)"))
 
 	// strings.clone_to_cstring -> strings.clone_to_cstring(alloc, s), cstring preserved
 	testing.expect(t, strings.contains(out, "c1 := strings.clone_to_cstring(context.allocator, p)"))
-	testing.expect(t, strings.contains(out, "return strings.clone_to_cstring(context.allocator, p)"))
+	testing.expect(t, strings.contains(out, "return strings.clone_to_cstring(context.temp_allocator, p)"))
 }
 
 @(test)
@@ -1867,7 +1867,7 @@ clone_or_return :: proc(items: []int, alloc: runtime.Allocator) -> (out: []int, 
 	testing.expect_value(t, stats.parse_errors, 0)
 
 	testing.expectf(t, strings.contains(out, `a := os.get_env(context.allocator, "HOME")`), "got:\n%s", out)
-	testing.expect(t, strings.contains(out, `b := os.get_env(context.allocator, "PATH")`))
+	testing.expect(t, strings.contains(out, `b := os.get_env(context.temp_allocator, "PATH")`))
 	testing.expect(t, strings.contains(out, `c := os.get_env(alloc, "USER")`))
 	testing.expect(t, strings.contains(out, `v1, ok1 := os.lookup_env(context.allocator, "CI")`))
 	testing.expect(t, strings.contains(out, `v2, ok2 := os.lookup_env(alloc, "TERM")`))
@@ -1875,7 +1875,7 @@ clone_or_return :: proc(items: []int, alloc: runtime.Allocator) -> (out: []int, 
 	testing.expect(t, strings.contains(out, `s1 := slice.clone_or_nil(context.allocator, items)`))
 	testing.expect(t, strings.contains(out, `s2 := slice.clone_or_nil(alloc, items)`))
 	testing.expect(t, strings.contains(out, `s3, err3 := slice.clone(alloc, items)`))
-	testing.expect(t, strings.contains(out, `s4, err4 = slice.clone(context.allocator, items)`))
+	testing.expect(t, strings.contains(out, `s4, err4 = slice.clone(context.temp_allocator, items)`))
 	testing.expect(t, strings.contains(out, `s5 := slice.clone(alloc, items) or_else nil`))
 	testing.expect(t, strings.contains(out, `memory.allocator_free_slice(context.allocator, s1)`))
 	testing.expect(t, strings.contains(out, `return slice.clone_or_nil(alloc, items)`))
@@ -1969,7 +1969,7 @@ read_json :: proc(raw: string, bytes: []u8, alloc: runtime.Allocator, p: json.Ob
 	testing.expectf(t, strings.contains(out, `v1, _ := json.parse_value(context.allocator, transmute([]u8)(raw))`), "got:\n%s", out)
 	testing.expect(t, strings.contains(out, `v2, _ := json.parse_value(alloc, transmute([]u8)(raw))`))
 	testing.expect(t, strings.contains(out, `v3, _ := json.parse_value(alloc, transmute([]u8)(raw))`))
-	testing.expect(t, strings.contains(out, `v4, _ := json.parse_value(context.allocator, bytes)`))
+	testing.expect(t, strings.contains(out, `v4, _ := json.parse_value(context.temp_allocator, bytes)`))
 
 	testing.expect(t, strings.contains(out, `cur := json.object_get(&obj, "a") or_else nil`))
 	testing.expect(t, strings.contains(out, `got, found := json.object_get(&obj, "b")`))
@@ -2266,7 +2266,7 @@ run_ops :: proc(dir: string, alloc: runtime.Allocator, opts: runtime.Logger_Opti
 	// os.exists and os.read_all_directory_by_path.
 	testing.expect(t, strings.contains(out, "if !os.path_exists(dir)"))
 	testing.expect(t, strings.contains(out, "e1, _ := os.read_directory_entries_err(context.allocator, dir)"))
-	testing.expect(t, strings.contains(out, "e2, _ := os.read_directory_entries_err(context.allocator, dir)"))
+	testing.expect(t, strings.contains(out, "e2, _ := os.read_directory_entries_err(context.temp_allocator, dir)"))
 	testing.expect(t, strings.contains(out, "e3, _ := os.read_directory_entries_err(alloc, dir)"))
 	testing.expect(t, strings.contains(out, "e4, _ := os.read_directory_entries_err(alloc, dir)"))
 
@@ -2646,7 +2646,7 @@ check_target :: proc(target: runtime.Odin_OS_Type, p: string, cs: cstring, data:
 	testing.expectf(t, strings.contains(out, "target: fm_target.Os"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `t := strings.trim_cutset(p, "/")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "s := strings.clone_or_empty(alloc, string(cs))"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `parts := strings.split_n_alloc(context.allocator, t, "/", 2)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `parts := strings.split_n_alloc(context.temp_allocator, t, "/", 2)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "b.length > 0"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "strings.contains(transmute(string)(data), boundary)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "strings.index_byte(transmute(string)(data), 0)"), "got:\n%s", out)
@@ -2695,7 +2695,7 @@ dump :: proc(text: string, g: Gradient, sb: ^strings.Builder, mode: u8) -> strin
 	testing.expect_value(t, stats.rule_counts["fmt_value_enum"], 2)
 	testing.expect_value(t, stats.rule_counts["for_in_dynamic_array_rvalue"], 1)
 
-	testing.expectf(t, strings.contains(out, `fmt.printf_alloc(context.allocator, "not JSON: %v", fmt.value(int(err.kind)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_alloc(context.temp_allocator, "not JSON: %v", fmt.value(int(err.kind)))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `fmt.printf_builder(sb, "%v %v", fmt.value((proc "contextless" (_v: Gradient_Kind) -> string { #partial switch _v { case .Linear: return "Linear"; case .Radial: return "Radial"; }; return "" })(g.kind)), fmt.value((proc "contextless" (_v: Gradient_Kind) -> string { #partial switch _v { case .Linear: return "Linear"; case .Radial: return "Radial"; }; return "" })(Gradient_Kind(mode))))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_ra_0 := make_items(); for x in collections.array_alloc_slice(&_ra_0)"), "got:\n%s", out)
 }
@@ -2859,7 +2859,7 @@ report :: proc(what: string, m: Mode, parts: []string, allocator := context.allo
 	testing.expectf(t, strings.contains(out, `_ = os.write_standard_output(what)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%v %v", fmt.value(what), fmt.value((proc "contextless" (_v: Mode) -> string { #partial switch _v { case .Fast: return "Fast"; case .Slow: return "Slow"; }; return "" })(m))))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `a := (strings.join(allocator, parts, "+") or_else "")`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `b := (strings.join(context.allocator, []string{a, what}, "\n") or_else "")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `b := (strings.join(context.temp_allocator, []string{a, what}, "\n") or_else "")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `c := (strings.join(context.allocator, parts, ",") or_else "")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `d, ok := strings.join(allocator, parts, " ")`), "got:\n%s", out)
 }
@@ -2900,7 +2900,7 @@ format_and_io :: proc(path: string, f: f64, u: u64, n: i64, text: string) -> (st
 	testing.expect_value(t, stats.rule_counts["os_write_bool_nil_cmp"], 3)
 	testing.expect_value(t, stats.rule_counts["allocator_error_nil_to_none"], 1)
 
-	testing.expectf(t, strings.contains(out, `s1 := (strconv.format_float(fbuf[:], f) or_else "")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s1 := (strconv.format_float(fbuf[:], f, -1) or_else "")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `s2 := (strconv.format_float(fbuf[:], f, 3) or_else "")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `s3 := (strconv.format_uint(ibuf[:], u, 10) or_else "")`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `s4 := (strconv.format_int(ibuf[:], n, 16) or_else "")`), "got:\n%s", out)
@@ -3130,7 +3130,7 @@ make_surface :: proc(w, h: int, alloc: runtime.Allocator) -> ^Surface {
 	testing.expectf(t, strings.contains(out, "bc := collections.array_alloc_make(alloc, u8, 64)"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 	testing.expectf(t, strings.contains(out, "copy := (proc(_alloc: Allocator, _val: Surface) -> ^Surface { _p := memory.allocator_new(_alloc, Surface); if _p != nil do _p^ = _val; return _p })(context.allocator, s^)"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "memory.allocator_free_all(context.allocator)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "memory.allocator_free_all(context.temp_allocator)"), "got:\n%s", out)
 }
 
 @(test)
@@ -3202,7 +3202,7 @@ exercise :: proc(dir, name, text: string, seed, msg, sig_in: []u8, alloc := cont
 	testing.expectf(t, strings.contains(out, "b := filepath.base_name(p)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "e := filepath.extension(p)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "a := filepath.is_absolute(p)"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "entries, derr := os.read_directory_entries_err(context.allocator, dir)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "entries, derr := os.read_directory_entries_err(context.temp_allocator, dir)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if derr != .None { return false }"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "_, _ = sync.atomic_compare_exchange_strong(&flag, old, u8(2))"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "priv: ed25519.Ed25519_Seed"), "got:\n%s", out)
@@ -3266,7 +3266,7 @@ exercise :: proc(s: string, item: ^Item, blk: rawptr, alloc: Allocator) -> strin
 	testing.expectf(t, strings.contains(out, "w.logger = Logger{}"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "memory.allocator_free_ptr(alloc, item)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "memory.allocator_free_bytes(alloc, ([^]u8)(blk)[:4096])"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "a := strings.to_lower_alloc(context.allocator, s)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "a := strings.to_lower_alloc(context.temp_allocator, s)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "b := strings.to_upper_alloc(context.allocator, s)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "c := strings.to_lower_alloc(alloc, s)"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
@@ -3458,16 +3458,16 @@ work :: proc(p: ^Fc_Pattern, count: u32, cap_u16: u16, n: int, w: u64, hdr: []u8
 	testing.expect_value(t, stats.rule_counts["fmt_ctprintf"], 1)
 	testing.expect_value(t, stats.rule_counts["inject_at_spread_dynamic_array"], 1)
 
-	testing.expectf(t, strings.contains(out, "guids := memory.allocator_make_slice(context.allocator, u32, int(count))"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "profs := memory.allocator_make_slice(context.allocator, i32, int(max(get_n(), 1)))"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "buf := collections.array_alloc_make(context.allocator, u8, int(count))"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "m := collections.map_alloc_make(context.allocator, string, int, int(cap_u16))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "guids := memory.allocator_make_slice(context.temp_allocator, u32, int(count))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "profs := memory.allocator_make_slice(context.temp_allocator, i32, int(max(get_n(), 1)))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "buf := collections.array_alloc_make(context.temp_allocator, u8, int(count))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "m := collections.map_alloc_make(context.temp_allocator, string, int, int(cap_u16))"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "plain := memory.allocator_make_slice(context.allocator, u8, n)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "lit := memory.allocator_make_slice(context.allocator, u8, 16)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `FcPatternAddString(p, "family", cstring(raw_data(FC_SENTINEL)))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "intrinsics.count_ones(w)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "intrinsics.count_leading_zeros(_v)"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `strings.clone_to_cstring(context.allocator, fmt.printf_alloc(context.allocator, "/dev/dri/renderD%d", fmt.value(128)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `strings.clone_to_cstring(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "/dev/dri/renderD%d", fmt.value(128)))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "collections.array_alloc_inject_at(_arr, _idx + _k, _item)"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 }
@@ -3568,7 +3568,7 @@ setup :: proc(s: ^Session, data: []u8, path: string, f: ^os.File) -> (runtime.Lo
 	testing.expectf(t, strings.contains(out, "temp: os.Growing_Arena,"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "os.growing_arena_init(&s.temp)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "defer os.growing_arena_destroy(&s.temp)"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "s.ctx.allocator = os.growing_arena_allocator(&s.temp)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "s.ctx.temp_allocator = os.growing_arena_allocator(&s.temp)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "ta := os.growing_arena_allocator(&s.temp)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "when !true {"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if level < .Silent { return \"ERROR\" }"), "got:\n%s", out)
@@ -3583,10 +3583,10 @@ setup :: proc(s: ^Session, data: []u8, path: string, f: ^os.File) -> (runtime.Lo
 	testing.expectf(t, strings.contains(out, "if werr != .None || n <= 0"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if serr != .None || sz < 0"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "if os.sync(f) != .None || os.close(f) != .None || os.chmod(path, {}) != .None"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "if env, eerr := os.environ_list(context.allocator); !eerr"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "if abs, aerr := os.path_abs(context.allocator, path); aerr"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if env, eerr := os.environ_list(context.temp_allocator); !eerr"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if abs, aerr := os.path_abs(context.temp_allocator, path); aerr"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "lg := Logger{procedure = transmute(rawptr)my_log, data = s}"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "al := Allocator{procedure = transmute(rawptr)my_alloc, data = s}"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "al := Allocator{procedure = transmute(rawptr)(proc(_d: rawptr, _m: memory.Allocator_Mode, _sz, _al: int, _old: rawptr, _osz: int) -> ([]u8, bool) { _b, _e := my_alloc(_d, _m, _sz, _al, _old, _osz); return _b, _e == .None }), data = s}"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 }
 
@@ -3725,11 +3725,11 @@ run_all :: proc(
 	testing.expectf(t, strings.contains(out, "if rerr != .None && rerr != .Not_Exist"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "hex.hex_encode(_dst, _src)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "hex.hex_decode(_dst, _src)"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `rep1 := strings.repeat_alloc(context.allocator, "\u2022", n)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `rep1 := strings.repeat_alloc(context.temp_allocator, "\u2022", n)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `rep2 := strings.repeat_alloc(context.allocator, "x", n)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `s1 := fmt.printf_alloc(allocator, "%s", fmt.value(path))`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `s2 := fmt.printf_alloc(context.allocator, "%v", fmt.value(n + 1))`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `s3 := fmt.printf_alloc(context.allocator, "%v", fmt.value((proc "contextless" (_v: Outcome) -> string { #partial switch _v { case .None: return "None"; case .Done: return "Done"; case .Failed: return "Failed"; }; return "" })(outcome)))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s2 := fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(n + 1))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `s3 := fmt.printf_alloc(context.temp_allocator, "%v", fmt.value((proc "contextless" (_v: Outcome) -> string { #partial switch _v { case .None: return "None"; case .Done: return "Done"; case .Failed: return "Failed"; }; return "" })(outcome)))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `fmt.value(fmt.printf_alloc(context.allocator, "[%v, %v]", fmt.value(win_size[0]), fmt.value(win_size[1])))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `fmt.value(int(target.OS))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `fmt.printf_builder(&sb, "%v %v", fmt.value((proc "contextless" (_v: Outcome) -> string { #partial switch _v { case .None: return "None"; case .Done: return "Done"; case .Failed: return "Failed"; }; return "" })(outcome)), fmt.value(n))`), "got:\n%s", out)
@@ -4719,7 +4719,7 @@ exercise :: proc(rec: map[string]string, a, b: []string, fi: os.File_Info, mode:
 	testing.expect_value(t, stats.rule_counts["fmt_value_enum"], 1)
 	testing.expect_value(t, stats.rule_counts["linux_s_islnk"], 1)
 	testing.expectf(t, strings.contains(out, "os.path_exists(_p) && !os.is_directory(_p)"), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, "os.temp_directory(context.allocator)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "os.temp_directory(context.temp_allocator)"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "case .Other, .Symlink:"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "posix.signal(.SIGTERM, transmute(rawptr)(on_sig))"), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, "collections.Map(string, string)"), "got:\n%s", out)
@@ -5436,7 +5436,7 @@ view :: proc(s: ^State) {
 	testing.expectf(t, strings.contains(out, `watch(label, value)`), "existing any must not double-wrap:\n%s", out)
 	testing.expectf(t, strings.contains(out, `watch("build", reflect.Any{data = &(s.build_index), id = typeid_of(u64)})`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `watch("boxes", ((proc(_v: int) -> reflect.Any { _p := memory.allocator_new(context.allocator, int); _p^ = _v; return reflect.Any{data = _p, id = typeid_of(int)} })(boxes_built(s))))`), "got:\n%s", out)
-	testing.expectf(t, strings.contains(out, `watch("focus", ((proc(_v: string) -> reflect.Any { _p := memory.allocator_new(context.allocator, string); _p^ = _v; return reflect.Any{data = _p, id = typeid_of(string)} })(fmt.printf_alloc(context.allocator, "%x", fmt.value(s.build_index)))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `watch("focus", ((proc(_v: string) -> reflect.Any { _p := memory.allocator_new(context.allocator, string); _p^ = _v; return reflect.Any{data = _p, id = typeid_of(string)} })(fmt.printf_alloc(context.temp_allocator, "%x", fmt.value(s.build_index)))))`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `watch("empty", reflect.Any{})`), "got:\n%s", out)
 }
 
@@ -5579,7 +5579,7 @@ run_local :: proc() -> bool {
 	testing.expect_value(t, stats.rule_counts["net_shutdown"], 1)
 	testing.expect_value(t, stats.rule_counts["strings_builder_buf_index"], 1)
 	testing.expect_value(t, stats.rule_counts["reorder_local_proc_decls"], 1)
-	testing.expectf(t, strings.contains(out, `json.marshal_value(v, context.allocator)`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `json.marshal_value(v, context.temp_allocator)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `json.clone_value(json.Value(p), h)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `json.destroy_value(h, c)`), "got:\n%s", out)
 	testing.expectf(t, strings.contains(out, `fmt.value((proc "contextless" (_v: Reason) -> string { #partial switch _v { case .No: return "No"; case .Resize: return "Resize"; case .Theme: return "Theme"; }; return "" })(why))`), "got:\n%s", out)
@@ -5901,14 +5901,14 @@ anon_params :: proc(int, ^Pass) -> bool {
 
 	// 1. deferred_none with qualified callee + defaults + stripped require_results
 	testing.expectf(t, strings.contains(out,
-`row :: proc(cross := Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool #expand {
+`row :: proc(cross: Cross_Align = Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool #expand {
 	__deferred_r0 := __row_impl(cross, flags, id)
 	defer ui.pop_parent()
 	return __deferred_r0
 }
 
 @(private = "file")
-__row_impl :: proc(cross := Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool {`), "row mismatch:\n%s", out)
+__row_impl :: proc(cross: Cross_Align = Cross_Align.Start, flags: Box_Flags = {}, id: string = "") -> bool {`), "row mismatch:\n%s", out)
 
 	// 2. deferred_in with void return
 	testing.expectf(t, strings.contains(out,
@@ -6060,4 +6060,251 @@ f :: proc(b: ^strings.Builder, buf: []u8, id: int) {
 	testing.expectf(t, strings.contains(out, `"plain %d"`), "plain printf mismatch:\n%s", out)
 	testing.expectf(t, strings.contains(out, `fmt.value(int(Kind.Beta))`), "int verb on enum mismatch:\n%s", out)
 	testing.expectf(t, strings.contains(out, `case .Alpha: return "Alpha"; case .Beta: return "Beta";`), "v verb on enum mismatch:\n%s", out)
+}
+
+@(test)
+test_wave26_runtime_lowering_fixes :: proc(t: ^testing.T) {
+	src := `package wave26_rt
+
+import "core:encoding/base64"
+import "core:fmt"
+
+f :: proc(n: int, c: int, text: string) {
+	a := make([dynamic]int, n)
+	b := make([dynamic]int, n, c, context.temp_allocator)
+	z := make([dynamic]int, 0, c)
+	_, _ = base64.decode(text, base64.DEC_URL_TABLE, allocator = context.temp_allocator, options = {.Strict, .No_Padding})
+	_ = fmt.aprintf(` + "`" + `{{"schema":%d}}` + "`" + ` + "\n", n)
+	_ = a; _ = b; _ = z
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, "array_alloc_resize(&_arr, _n)"), "make non-zero len should resize:\n%s", out)
+	testing.expectf(t, strings.contains(out, "proc(_a: Allocator, _n: int, _c: int)"), "3-arg make non-zero len should pass cap:\n%s", out)
+	testing.expectf(t, strings.contains(out, "z := collections.array_alloc_make(context.allocator, int, c)"), "0-len make should stay array_alloc_make:\n%s", out)
+	testing.expectf(t, strings.contains(out, "strings.index_byte(text, '=') >= 0 do return nil, .Invalid_Padding"), "base64 No_Padding should reject '=':\n%s", out)
+	testing.expectf(t, strings.contains(out, "`{\"schema\":%d}` + \"\\n\""), "printf string concat brace unescape mismatch:\n%s", out)
+}
+
+@(test)
+test_wave26_src_test_packages_lowering :: proc(t: ^testing.T) {
+	src := `package wave26_tests
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:math"
+import "core:math/rand"
+import "core:mem"
+import "core:net"
+import "core:os"
+import "core:sync"
+import "core:sys/linux"
+import "core:sys/posix"
+import "core:testing"
+import "core:time"
+
+SAMPLE :: "a" + "b"
+
+f :: proc(t: ^testing.T, s: net.TCP_Socket, sema: ^sync.Sema, pid: posix.pid_t) {
+	T :: struct { x: string }
+	item := T{"hi"}
+	testing.expect_value(t, item.x, "hi")
+	testing.expect_value(t, os.symlink("a", "b"), nil)
+	_ = fmt.tprintf("%s", os.temp_dir(context.temp_allocator))
+	tmp, _ := os.temp_dir(context.temp_allocator)
+	_ = tmp
+	_ = os.get_uid()
+	_ = os.change_times("a", time.now(), time.now()) == nil
+	old, _ := os.lookup_env("PATH", context.allocator)
+	delete(old)
+	_ = sync.sema_wait_with_timeout(sema, time.Second)
+	err: net.Network_Error
+	if err == nil { net.send_tcp(s, transmute([]u8)string("ok")) }
+	start := time.tick_now()
+	testing.expectf(t, true, "%v", time.tick_since(start))
+	_ = math.DEG_PER_RAD
+	q: [4][2]f32
+	testing.expectf(t, true, "%v", q)
+	state, _ := os.process_wait(os.Process{})
+	testing.expectf(t, true, "%v", state)
+	r := rand.create(7)
+	gen := rand.default_random_generator(&r)
+	_ = rand.int_max(10, gen)
+	halves := [2][2]f16{{0.25, 0.5}, {1, -2}}
+	_ = halves
+	_, jerr := json.parse_string("{}", allocator = context.temp_allocator)
+	testing.expect_value(t, jerr, json.Error.None)
+	_ = os.write_entire_file("out", SAMPLE)
+	if posix.kill(pid, .NONE) != .OK {}
+	mem.free_all(context.temp_allocator)
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	_ = mem.tracking_allocator(&track)
+	_ = len(track.allocation_map)
+	_ = len(track.bad_free_array)
+	pair: [2]linux.Fd
+	_ = linux.socketpair(.UNIX, .STREAM, .HOPOPT, &pair)
+	linux.unlink(SAMPLE)
+	linux.rmdir("d")
+	linux.chmod("d", {.IRUSR})
+	linux.symlink("a", "b")
+	msg: posix.msghdr
+	_ = posix.recvmsg(0, &msg, {})
+	_ = posix.accept(0, nil, nil)
+	_ = posix.bind(0, nil, 0)
+	_ = posix.listen(0, 1)
+	posix.setenv("K", "V", true)
+	posix.unsetenv("K")
+	_ = posix.symlink("a", "b")
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, `_odin2fm_expect_value(t, item.x, "hi")`), "shadowed T expect_value mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `os.symlink("a", "b"), .None`), "expect_value nil->.None mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `tmp, _ := os.temp_directory(context.temp_allocator)`), "2-val temp_dir mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_d, _ := os.temp_directory(_a); return _d`), "1-val temp_dir mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `linux.getuid()`), "os.get_uid mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `uintptr(280)`), "os.change_times mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `allocator_free_string(context.allocator, old)`), "lookup_env delete string mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `linux.FUTEX_WAIT`), "sema_wait_with_timeout mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `err: socket.Socket_Error`), "Network_Error mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_, _ = socket.tcp_write`), "bare send_tcp mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value(i64(os.tick_since(start)))`), "tick_since fmt.value mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `57.2957795130823208767981548141051703`), "DEG_PER_RAD mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.value(q[0][0])`), "nested fixed array fmt.value mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `{pid=%d, exit_code=%d, exited=%v}`), "Process_State fmt.value mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `rand.random_from_seed(7)`), "rand.create mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `math.f32_to_f16(f32(0.25))`), "f16 comp lit elem mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `json.Parse_Error{}`), "json.Error.None mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `os.write_entire_file("out", transmute([]u8)(SAMPLE))`), "string concat const write_entire_file mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `posix.kill(pid, .NONE) != 0`), "posix.kill != .OK mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `mem.allocator_free_all(context.temp_allocator)`), "mem.free_all mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_Odin2fm_Tracking_Allocator`), "Tracking_Allocator mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `track.allocation_map.count`), "tracking allocation_map.count mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `track.bad_free_array.count`), "tracking bad_free_array.count mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `linux.file_mode_set`), "linux.chmod mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `linux.SYS_RECVMSG`), "posix.recvmsg mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `linux.socket_accept`), "posix.accept mismatch:\n%s", out)
+}
+
+@(test)
+test_wave27_runtime_lowering_fixes :: proc(t: ^testing.T) {
+	src := `package p
+import "base:runtime"
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "core:sys/posix"
+
+f_isolated :: proc(f: f64, p: os.Process) {
+	buf: [64]byte
+	_ = strconv.write_float(buf[:], f, 'g', -1, 64)
+	_ = strconv.write_float(buf[:], f, 'f', 3, 64)
+	_ = fmt.tprintf("v=%v", f)
+	_ = context.temp_allocator
+	free_all(context.temp_allocator)
+	_, _ = os.process_wait(p)
+	_ = posix.dlopen("libx.so", posix.RTLD_LOCAL + {.NOW})
+	_ = posix.dlopen("liby.so", {.NOW})
+	_ = runtime.default_context()
+}
+
+f_reassigned :: proc() {
+	context.temp_allocator = context.allocator
+	_ = fmt.tprintf("x")
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, `strconv.format_float(buf[:], f, -1)`), "write_float -1 mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `strconv.format_float(buf[:], f, 3)`), "write_float 3 mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_alloc(context.temp_allocator, "v=%v"`), "isolated tprintf mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `memory.allocator_free_all(context.temp_allocator)`), "free_all temp mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_st.exit_code > 128 && _st.exit_code < 192`), "process_wait signal norm mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `posix.RTLD_LOCAL | posix.RTLD_NOW`), "dlopen RTLD_LOCAL+{.NOW} mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `posix.dlopen("liby.so", posix.RTLD_NOW)`), "dlopen {.NOW} mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}`), "default_context mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fmt.printf_alloc(context.temp_allocator, "x")`), "reassigned temp_allocator mismatch:\n%s", out)
+}
+
+@(test)
+test_wave29_tests_parity :: proc(t: ^testing.T) {
+	src := `package p
+import "base:runtime"
+import "core:c/libc"
+import "core:fmt"
+import "core:mem"
+import "core:sync"
+import "core:time"
+
+Color :: distinct [4]u8
+Style :: struct { link: string, bold: bool }
+Run :: struct { text: string, using style: Style }
+Mode :: enum { A, B }
+
+take_runs :: proc(runs: []Run, alloc: mem.Allocator, bound: time.Duration) {}
+fail_now :: proc(msg: string) -> ! { panic(msg) }
+
+diverging_caller :: proc() -> [2]f32 {
+	fail_now("boom")
+}
+
+shadow_param :: proc(read := true) -> int {
+	if read {
+		read :: proc(x: int) -> int { return x + 1 }
+		return read(5)
+	}
+	return 0
+}
+
+f :: proc(p: rawptr, alloc_proc: mem.Allocator_Proc, found: bit_set[Mode]) {
+	c: Color
+	_ = c.r
+	runtime.memset(p, 0xAB, 16)
+	take_runs({{text = "hi", link = "u"}, {text = "b", bold = true}}, {alloc_proc, p}, 20e9)
+	b: sync.Barrier
+	sync.barrier_init(&b, 2)
+	sync.barrier_wait(&b)
+	_ = libc.system("true")
+	_ = Maybe(int)(42)
+	for m in found {
+		_ = fmt.tprintf("%v", m)
+	}
+	LINES :: [?]string{"a", "b"}
+	helper :: proc() -> int {
+		x := LINES
+		return len(x)
+	}
+	_ = helper()
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expectf(t, strings.contains(out, `c[0]`), "distinct swizzle mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `mem.set(p, 0xAB, 16)`), "runtime.memset mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `{text = "hi", style = {link = "u"}}`), "using comp lit group mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `{transmute(rawptr)(proc(_d: rawptr, _m: mem.Allocator_Mode, _sz, _al: int, _old: rawptr, _osz: int) -> ([]u8, bool) { _b, _e := alloc_proc(_d, _m, _sz, _al, _old, _osz); return _b, _e == .None }), p}`), "positional Allocator arg mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `20000000000`), "sci float Duration mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `fail_now("boom"); return {}`), "diverging trailing return mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_fn_read :: proc`), "shadow param proc rename mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `return _fn_read(5)`), "shadow param call rename mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_Odin2fm_Barrier`), "sync.Barrier mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_odin2fm_c_system`), "libc.system mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `proc(_v: int) -> Maybe(int)`), "Maybe cast mismatch:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_odin2fm_lc_0_LINES`), "hoisted local const comp lit mismatch:\n%s", out)
 }

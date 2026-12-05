@@ -141,10 +141,12 @@ Exported_Package :: struct {
 	enums:               map[string][]string,
 	globals:             map[string]Type_Info,
 	proc_returns:        map[string][]Type_Info,
+	proc_params:         map[string][]Type_Info,
 	poly_typeid_rets:    map[string]Poly_Typeid_Ret,
 	proc_cstring_params: map[string][]int,
 	proc_any_params:     map[string][]int,
 	generic_procs:       map[string]bool,
+	diverging_procs:     map[string]bool,
 	string_consts:       map[string]bool,
 	optional_ok_procs:   map[string]bool,
 	fmt_vararg_procs:    map[string]int,
@@ -169,10 +171,12 @@ Package_Symtab :: struct {
 	enums:               map[string][]string,
 	globals:             map[string]Type_Info,
 	proc_returns:        map[string][]Type_Info,
+	proc_params:         map[string][]Type_Info,
 	poly_typeid_rets:    map[string]Poly_Typeid_Ret,
 	proc_cstring_params: map[string][]int,
 	proc_any_params:     map[string][]int,
 	generic_procs:       map[string]bool,
+	diverging_procs:     map[string]bool,
 	string_consts:       map[string]bool,
 	optional_ok_procs:   map[string]bool,
 	fmt_vararg_procs:    map[string]int,
@@ -189,6 +193,7 @@ Scope_Frame :: struct {
 	structs:          map[string]Struct_Info,
 	bit_fields:       map[string]Bit_Field_Info,
 	renamed_procs:    map[string]string,
+	hoisted_consts:   map[string]string,
 	is_proc_boundary: bool,
 }
 
@@ -216,10 +221,12 @@ symtab_init :: proc(pkg: ^Package_Symtab, allocator := context.allocator) {
 	pkg.enums = make(map[string][]string, 16, allocator)
 	pkg.globals = make(map[string]Type_Info, 64, allocator)
 	pkg.proc_returns = make(map[string][]Type_Info, 64, allocator)
+	pkg.proc_params = make(map[string][]Type_Info, 64, allocator)
 	pkg.poly_typeid_rets = make(map[string]Poly_Typeid_Ret, 8, allocator)
 	pkg.proc_cstring_params = make(map[string][]int, 32, allocator)
 	pkg.proc_any_params = make(map[string][]int, 8, allocator)
 	pkg.generic_procs = make(map[string]bool, 16, allocator)
+	pkg.diverging_procs = make(map[string]bool, 4, allocator)
 	pkg.string_consts = make(map[string]bool, 32, allocator)
 	pkg.optional_ok_procs = make(map[string]bool, 16, allocator)
 	pkg.fmt_vararg_procs = make(map[string]int, 8, allocator)
@@ -247,6 +254,10 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 		delete(rets)
 	}
 	delete(pkg.proc_returns)
+	for _, params in pkg.proc_params {
+		delete(params)
+	}
+	delete(pkg.proc_params)
 	delete(pkg.poly_typeid_rets)
 	for _, idxs in pkg.proc_cstring_params {
 		delete(idxs)
@@ -257,6 +268,7 @@ symtab_destroy :: proc(pkg: ^Package_Symtab) {
 	}
 	delete(pkg.proc_any_params)
 	delete(pkg.generic_procs)
+	delete(pkg.diverging_procs)
 	delete(pkg.string_consts)
 	delete(pkg.optional_ok_procs)
 	delete(pkg.fmt_vararg_procs)
@@ -281,6 +293,7 @@ scope_stack_destroy :: proc(ss: ^Scope_Stack) {
 		}
 		delete(f.bit_fields)
 		delete(f.renamed_procs)
+		delete(f.hoisted_consts)
 	}
 	delete(ss.frames)
 }
@@ -306,6 +319,7 @@ scope_pop :: proc(ss: ^Scope_Stack) {
 	}
 	delete(last.bit_fields)
 	delete(last.renamed_procs)
+	delete(last.hoisted_consts)
 }
 
 scope_set :: proc(ss: ^Scope_Stack, name: string, ti: Type_Info) {
@@ -362,6 +376,28 @@ scope_lookup_renamed_proc :: proc(ss: ^Scope_Stack, name: string) -> (renamed: s
 	for i := len(ss.frames) - 1; i >= 0; i -= 1 {
 		if r, found := ss.frames[i].renamed_procs[name]; found {
 			return r, true
+		}
+	}
+	return "", false
+}
+
+scope_set_hoisted_const :: proc(ss: ^Scope_Stack, name, hoisted: string) {
+	if ss == nil || len(ss.frames) == 0 || len(name) == 0 || name == "_" do return
+	frame := &ss.frames[len(ss.frames) - 1]
+	if frame.hoisted_consts == nil {
+		frame.hoisted_consts = make(map[string]string, 2)
+	}
+	frame.hoisted_consts[name] = hoisted
+}
+
+scope_lookup_hoisted_const :: proc(ss: ^Scope_Stack, name: string) -> (hoisted: string, ok: bool) {
+	if ss == nil || len(name) == 0 do return "", false
+	for i := len(ss.frames) - 1; i >= 0; i -= 1 {
+		if h, found := ss.frames[i].hoisted_consts[name]; found {
+			return h, true
+		}
+		if name in ss.frames[i].vars {
+			return "", false
 		}
 	}
 	return "", false
@@ -618,6 +654,10 @@ project_index_destroy :: proc(idx: ^Project_Index) {
 			delete(rets)
 		}
 		delete(epkg.proc_returns)
+		for _, params in epkg.proc_params {
+			delete(params)
+		}
+		delete(epkg.proc_params)
 		delete(epkg.poly_typeid_rets)
 		for _, idxs in epkg.proc_cstring_params {
 			delete(idxs)
@@ -628,6 +668,7 @@ project_index_destroy :: proc(idx: ^Project_Index) {
 		}
 		delete(epkg.proc_any_params)
 		delete(epkg.generic_procs)
+		delete(epkg.diverging_procs)
 		delete(epkg.string_consts)
 		delete(epkg.optional_ok_procs)
 		delete(epkg.fmt_vararg_procs)
@@ -906,10 +947,12 @@ project_index_add_package :: proc(
 	epkg.enums = make(map[string][]string, len(local_pkg.enums))
 	epkg.globals = make(map[string]Type_Info, len(local_pkg.globals))
 	epkg.proc_returns = make(map[string][]Type_Info, len(local_pkg.proc_returns))
+	epkg.proc_params = make(map[string][]Type_Info, len(local_pkg.proc_params))
 	epkg.poly_typeid_rets = make(map[string]Poly_Typeid_Ret, len(local_pkg.poly_typeid_rets))
 	epkg.proc_cstring_params = make(map[string][]int, len(local_pkg.proc_cstring_params))
 	epkg.proc_any_params = make(map[string][]int, len(local_pkg.proc_any_params))
 	epkg.generic_procs = make(map[string]bool, len(local_pkg.generic_procs))
+	epkg.diverging_procs = make(map[string]bool, len(local_pkg.diverging_procs))
 	epkg.string_consts = make(map[string]bool, len(local_pkg.string_consts))
 	epkg.optional_ok_procs = make(map[string]bool, len(local_pkg.optional_ok_procs))
 	epkg.fmt_vararg_procs = make(map[string]int, len(local_pkg.fmt_vararg_procs))
@@ -988,6 +1031,13 @@ project_index_add_package :: proc(
 		}
 		epkg.proc_returns[project_index_own(idx, pname)] = erets
 	}
+	for pname, params in local_pkg.proc_params {
+		eparams := make([]Type_Info, len(params))
+		for pti, i in params {
+			eparams[i] = export_type_info(idx, &local_pkg, clean_abs, pti)
+		}
+		epkg.proc_params[project_index_own(idx, pname)] = eparams
+	}
 	for pname, pr in local_pkg.poly_typeid_rets {
 		epkg.poly_typeid_rets[project_index_own(idx, pname)] = pr
 	}
@@ -1003,6 +1053,9 @@ project_index_add_package :: proc(
 	}
 	for pname in local_pkg.generic_procs {
 		epkg.generic_procs[project_index_own(idx, pname)] = true
+	}
+	for pname in local_pkg.diverging_procs {
+		epkg.diverging_procs[project_index_own(idx, pname)] = true
 	}
 	for cname in local_pkg.string_consts {
 		epkg.string_consts[project_index_own(idx, cname)] = true
@@ -1114,6 +1167,14 @@ symtab_lookup_struct_field :: proc(pkg: ^Package_Symtab, struct_name: string, fi
 	if pkg_dir == BUILTIN_OS_PKG || struct_name == "os.File_Info" {
 		if (struct_name == "File_Info" || struct_name == "os.File_Info") && field_name == "type" {
 			return Type_Info{kind = .Enum, pkg_dir = BUILTIN_OS_PKG, type_name = "File_Type", raw_type = "os.File_Type"}, true
+		}
+	}
+	if pkg_dir == BUILTIN_MEM_PKG && struct_name == "Tracking_Allocator" {
+		switch field_name {
+		case "allocation_map":
+			return Type_Info{kind = .Map, key_type = "rawptr", val_type = "int"}, true
+		case "bad_free_array":
+			return Type_Info{kind = .Dynamic_Array, elem_type = "rawptr"}, true
 		}
 	}
 	if pkg_dir == BUILTIN_VULKAN_PKG {
@@ -1328,10 +1389,16 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 		if e.underlying != nil {
 			under = strings.trim_space(expr_src_slice(src, e.underlying))
 		}
+		bs_elem := ""
+		if e.elem != nil {
+			bs_elem = strings.trim_space(expr_src_slice(src, e.elem))
+		}
 		return Type_Info{
 			kind       = .Bit_Set,
 			raw_type   = strings.trim_space(expr_src_slice(src, expr)),
 			elem_type  = under,
+			key_type   = bs_elem,
+			pkg_dir    = pkg.pkg_dir if pkg != nil else "",
 			origin_src = src,
 		}
 
@@ -1466,6 +1533,15 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			case "Endpoint":
 				if target_dir == BUILTIN_NET_PKG {
 					return Type_Info{pkg_dir = BUILTIN_NET_PKG, type_name = "Endpoint", raw_type = raw}
+				}
+			case "Network_Error", "Dial_Error", "Bind_Error", "Listen_Error", "Accept_Error",
+			     "TCP_Recv_Error", "TCP_Send_Error", "Shutdown_Error", "Set_Option_Error", "Socket_Error":
+				if target_dir == BUILTIN_NET_PKG {
+					return Type_Info{kind = .Enum, type_name = "socket.Socket_Error", raw_type = raw}
+				}
+			case "Tracking_Allocator":
+				if target_dir == BUILTIN_MEM_PKG {
+					return Type_Info{pkg_dir = BUILTIN_MEM_PKG, type_name = "Tracking_Allocator", raw_type = raw}
 				}
 			case "Odin_OS_Type", "Odin_Arch_Type", "Odin_Endian_Type":
 				return Type_Info{kind = .Enum, raw_type = raw}
@@ -1614,12 +1690,22 @@ symtab_elem_type :: proc(pkg: ^Package_Symtab, ti: Type_Info, file_imports: ^map
 }
 
 // Extracts the key and value Type_Info of a Map.
-symtab_map_kv_types :: proc(pkg: ^Package_Symtab, ti: Type_Info) -> (key_ti, val_ti: Type_Info) {
+symtab_map_kv_types :: proc(pkg: ^Package_Symtab, ti: Type_Info, file_imports: ^map[string]string = nil) -> (key_ti, val_ti: Type_Info) {
 	if ti.key_expr != nil {
 		key_ti = symtab_type_from_expr(pkg, ti.origin_src, ti.key_expr)
+	} else if len(ti.key_type) > 0 {
+		key_ti = symtab_elem_type(pkg, Type_Info{elem_type = ti.key_type, pkg_dir = ti.pkg_dir}, file_imports)
+		if !type_info_is_known(key_ti) {
+			key_ti = Type_Info{type_name = ti.key_type, raw_type = ti.key_type, pkg_dir = ti.pkg_dir}
+		}
 	}
 	if ti.val_expr != nil {
 		val_ti = symtab_type_from_expr(pkg, ti.origin_src, ti.val_expr)
+	} else if len(ti.val_type) > 0 {
+		val_ti = symtab_elem_type(pkg, Type_Info{elem_type = ti.val_type, pkg_dir = ti.pkg_dir}, file_imports)
+		if !type_info_is_known(val_ti) {
+			val_ti = Type_Info{type_name = ti.val_type, raw_type = ti.val_type, pkg_dir = ti.pkg_dir}
+		}
 	}
 	return key_ti, val_ti
 }
@@ -1740,6 +1826,9 @@ symtab_infer_expr :: proc(
 			}
 			if rt.pkg_dir == BUILTIN_TIME_PKG && rt.type_name == "Duration" {
 				return rt
+			}
+			if e.op.kind == .Add && (lt.kind == .String || rt.kind == .String) {
+				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 			}
 		}
 		return {}
@@ -2074,10 +2163,16 @@ symtab_infer_expr :: proc(
 					case "write_entire_file", "remove_all",
 					     "set_env", "unset_env":
 						return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
-					case "close", "sync", "flush", "chmod", "symlink", "link", "truncate",
+					case "close", "sync", "flush", "chmod", "symlink", "link", "truncate", "change_times",
 					     "process_kill", "process_close", "chdir", "change_directory", "set_working_directory", "remove",
 					     "make_directory", "make_directory_all", "rename", "copy_file", "copy_directory_all":
 						return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+					}
+				}
+				if target_dir == BUILTIN_TIME_PKG {
+					switch se.field.name {
+					case "tick_since", "tick_diff", "diff", "since":
+						return Type_Info{pkg_dir = BUILTIN_TIME_PKG, type_name = "Duration", raw_type = "time.Duration"}
 					}
 				}
 				if target_dir == BUILTIN_LINUX_PKG {
@@ -2090,6 +2185,8 @@ symtab_infer_expr :: proc(
 					switch se.field.name {
 					case "commit", "decommit", "protect":
 						return Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
+					case "arena_init_growing", "arena_init_static", "arena_init_buffer":
+						return Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 					}
 				}
 				if target_dir == BUILTIN_REFLECT_PKG {
@@ -2445,6 +2542,11 @@ symtab_infer_multi_rhs :: proc(
 						case "environ":
 							out := make([]Type_Info, 2, allocator)
 							out[0] = Type_Info{kind = .Slice, elem_type = "string", raw_type = "[]string"}
+							out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
+							return out
+						case "lookup_env":
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 							out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 							return out
 						}
@@ -3029,6 +3131,103 @@ symtab_set_proc_returns :: proc(pkg: ^Package_Symtab, name: string, rets: []Type
 }
 
 @(private = "file")
+proc_param_types :: proc(
+	pkg: ^Package_Symtab,
+	src: string,
+	pt: ^ast.Proc_Type,
+	file_imports: ^map[string]string = nil,
+	allocator := context.allocator,
+) -> []Type_Info {
+	if pt == nil || pt.params == nil || len(pt.params.list) == 0 do return nil
+	out := make([dynamic]Type_Info, 0, len(pt.params.list), allocator)
+	for field in pt.params.list {
+		if field == nil do continue
+		if field.type != nil {
+			ti := symtab_type_from_expr(pkg, src, field.type, nil, file_imports)
+			count := max(1, len(field.names))
+			for _ in 0..<count {
+				append(&out, ti)
+			}
+		} else if field.default_value != nil {
+			ti := symtab_infer_expr(pkg, nil, src, field.default_value, nil, file_imports)
+			count := max(1, len(field.names))
+			for _ in 0..<count {
+				append(&out, ti)
+			}
+		} else {
+			for name_expr in field.names {
+				ti := symtab_type_from_expr(pkg, src, name_expr, nil, file_imports)
+				append(&out, ti)
+			}
+		}
+	}
+	if len(out) == 0 {
+		delete(out)
+		return nil
+	}
+	return out[:]
+}
+
+@(private = "file")
+symtab_set_proc_params :: proc(pkg: ^Package_Symtab, name: string, params: []Type_Info) {
+	if len(params) == 0 do return
+	if prev, has_prev := pkg.proc_params[name]; has_prev {
+		delete(prev)
+	}
+	pkg.proc_params[name] = params
+}
+
+symtab_lookup_proc_params :: proc(
+	pkg: ^Package_Symtab,
+	callee: ^ast.Expr,
+	file_imports: ^map[string]string,
+) -> []Type_Info {
+	if pkg == nil || callee == nil do return nil
+	#partial switch e in callee.derived_expr {
+	case ^ast.Ident:
+		if params, ok := pkg.proc_params[e.name]; ok {
+			return params
+		}
+	case ^ast.Selector_Expr:
+		if e.field != nil {
+			if pkg_id, is_id := e.expr.derived_expr.(^ast.Ident); is_id && file_imports != nil {
+				if target_dir, has_dir := file_imports^[pkg_id.name]; has_dir && pkg.project != nil {
+					if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
+						if params, ok := epkg.proc_params[e.field.name]; ok {
+							return params
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+symtab_is_diverging_proc :: proc(
+	pkg: ^Package_Symtab,
+	callee: ^ast.Expr,
+	file_imports: ^map[string]string,
+) -> bool {
+	if pkg == nil || callee == nil do return false
+	#partial switch e in callee.derived_expr {
+	case ^ast.Ident:
+		return e.name in pkg.diverging_procs
+	case ^ast.Selector_Expr:
+		if e.field != nil {
+			if pkg_id, is_id := e.expr.derived_expr.(^ast.Ident); is_id && file_imports != nil {
+				if target_dir, has_dir := file_imports^[pkg_id.name]; has_dir && pkg.project != nil {
+					if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
+						return e.field.name in epkg.diverging_procs
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+@(private = "file")
 proc_cstring_param_mask :: proc(pt: ^ast.Proc_Type) -> u64 {
 	if pt == nil || pt.params == nil || len(pt.params.list) == 0 do return 0
 	mask: u64 = 0
@@ -3225,6 +3424,7 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 				if pl, is_pl := s.values[idx].derived_expr.(^ast.Proc_Lit); is_pl {
 					rets := proc_return_types(pkg, src, pl.type, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
+					symtab_set_proc_params(pkg, id.name, proc_param_types(pkg, src, pl.type, file_imports))
 					symtab_set_proc_cstring_params(pkg, id.name, proc_cstring_param_indices(pl.type))
 					symtab_set_proc_any_params(pkg, id.name, proc_any_param_indices(pl.type))
 					if pr, prok := proc_poly_typeid_return(pl.type); prok {
@@ -3232,6 +3432,9 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 					}
 					if pl.type != nil && pl.type.generic {
 						pkg.generic_procs[id.name] = true
+					}
+					if pl.type != nil && pl.type.diverging {
+						pkg.diverging_procs[id.name] = true
 					}
 					if pl.type != nil && .Optional_Ok in pl.type.tags && len(rets) == 2 {
 						pkg.optional_ok_procs[id.name] = true
@@ -3247,6 +3450,7 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 				if pt, is_pt := s.type.derived_expr.(^ast.Proc_Type); is_pt && !s.is_mutable {
 					rets := proc_return_types(pkg, src, pt, file_imports)
 					symtab_set_proc_returns(pkg, id.name, rets)
+					symtab_set_proc_params(pkg, id.name, proc_param_types(pkg, src, pt, file_imports))
 					symtab_set_proc_cstring_params(pkg, id.name, proc_cstring_param_indices(pt))
 					symtab_set_proc_any_params(pkg, id.name, proc_any_param_indices(pt))
 					if pr, prok := proc_poly_typeid_return(pt); prok {
@@ -3254,6 +3458,9 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 					}
 					if pt.generic {
 						pkg.generic_procs[id.name] = true
+					}
+					if pt.diverging {
+						pkg.diverging_procs[id.name] = true
 					}
 					if .Optional_Ok in pt.tags && len(rets) == 2 {
 						pkg.optional_ok_procs[id.name] = true
@@ -3347,6 +3554,31 @@ symtab_build :: proc(pkg: ^Package_Symtab, files: []^ast.File, opts: ^Translate_
 		if file == nil do continue
 		for decl in file.decls {
 			symtab_scan_stmt_pass2(pkg, file.src, decl, &file_imports_list[i])
+		}
+	}
+
+	// Pass 3: propagate return types from Proc_Group members to the group name.
+	for file in files {
+		if file == nil do continue
+		for decl in file.decls {
+			vd, is_vd := decl.derived_stmt.(^ast.Value_Decl)
+			if !is_vd || vd.is_mutable do continue
+			for name_expr, idx in vd.names {
+				id, ok := name_expr.derived_expr.(^ast.Ident)
+				if !ok || idx >= len(vd.values) || vd.values[idx] == nil do continue
+				pg, is_pg := vd.values[idx].derived_expr.(^ast.Proc_Group)
+				if !is_pg || id.name in pkg.proc_returns do continue
+				for member in pg.args {
+					mid, mok := member.derived_expr.(^ast.Ident)
+					if !mok do continue
+					if mrets, found := pkg.proc_returns[mid.name]; found && len(mrets) > 0 {
+						cloned := make([]Type_Info, len(mrets))
+						copy(cloned, mrets)
+						symtab_set_proc_returns(pkg, id.name, cloned)
+						break
+					}
+				}
+			}
 		}
 	}
 }
@@ -3452,8 +3684,9 @@ scope_bind_proc_sig :: proc(pkg: ^Package_Symtab, ss: ^Scope_Stack, src: string,
 				ti = symtab_type_from_expr(pkg, src, field.type, ss, file_imports)
 			} else if field.default_value != nil {
 				ti = symtab_infer_expr(pkg, ss, src, field.default_value, nil, file_imports)
+			} else {
+				continue
 			}
-			if !type_info_is_known(ti) do continue
 			for name_expr in field.names {
 				if id, ok := name_expr.derived_expr.(^ast.Ident); ok {
 					scope_set(ss, id.name, ti)
@@ -3594,6 +3827,7 @@ is_fmt_printf_proc_name :: proc(name: string) -> bool {
 	switch name {
 	case "bprintf", "sbprintf", "aprintf", "tprintf", "printf", "eprintf",
 	     "printfln", "eprintfln", "fprintf", "wprintf",
+	     "tprint", "tprintln", "aprint", "aprintln", "print", "println", "eprint", "eprintln",
 	     "printf_buffer", "printf_builder", "printf_alloc":
 		return true
 	}
@@ -3673,8 +3907,11 @@ expr_forwards_vararg_to_fmt :: proc(expr: ^ast.Expr, vname: string, file_imports
 				}
 				if is_fmt {
 					if e.ellipsis.kind == .Ellipsis && len(e.args) > 0 {
-						if aid, is_aid := e.args[len(e.args) - 1].derived_expr.(^ast.Ident); is_aid && aid.name == vname {
-							return true
+						for arg in e.args {
+							if _, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv do continue
+							if aid, is_aid := arg.derived_expr.(^ast.Ident); is_aid && aid.name == vname {
+								return true
+							}
 						}
 					}
 					for arg in e.args {

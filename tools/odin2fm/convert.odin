@@ -365,6 +365,21 @@ project_index_build :: proc(root_dir: string, opts: ^Translate_Options, allocato
 	}
 	if len(root_dir) > 0 && os.is_dir(root_dir) {
 		project_index_scan_dir_recursive(&idx, root_dir, root_dir, opts, "")
+		// Also index sibling `examples` and `tools` directories when they exist next to `root_dir`,
+		// so relative imports such as `../../examples/todo` or `../../tools/changelog` resolve in symtab.
+		if abs_root, aerr := os.get_absolute_path(root_dir, context.allocator); aerr == nil {
+			defer delete(abs_root)
+			parent_dir := filepath.dir(abs_root)
+			for sib in ([]string{"examples", "tools"}) {
+				sib_dir, _ := filepath.join({parent_dir, sib}, context.allocator)
+				defer delete(sib_dir)
+				clean_sib, _ := filepath.clean(sib_dir, context.allocator)
+				defer delete(clean_sib)
+				if clean_sib != abs_root && os.is_dir(clean_sib) && !(clean_sib in idx.packages_by_dir) {
+					project_index_scan_dir_recursive(&idx, clean_sib, clean_sib, opts, "")
+				}
+			}
+		}
 	}
 	return idx
 }
