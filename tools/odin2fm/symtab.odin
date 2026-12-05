@@ -64,6 +64,7 @@ Container_Kind :: enum u8 {
 Type_Info :: struct {
 	kind:              Container_Kind,
 	is_ptr:            bool,
+	is_const:          bool,   // true for compile-time local `::` constants (not runtime vars)
 	is_proc_type:      bool,
 	proc_is_generic:   bool,
 	proc_cstring_mask: u64,    // bit i is set when parameter i of a proc type has type `cstring`
@@ -78,11 +79,12 @@ Type_Info :: struct {
 	key_expr:          ^ast.Expr,
 	val_expr:          ^ast.Expr,
 	proc_type:         ^ast.Proc_Type,
-	origin_src:        string, // source buffer owning elem_expr/key_expr/val_expr/proc_type
+	inline_struct:     ^ast.Struct_Type,
+	origin_src:        string, // source buffer owning elem_expr/key_expr/val_expr/proc_type/inline_struct
 }
 
 type_info_is_known :: proc(ti: Type_Info) -> bool {
-	return ti.kind != .Other || len(ti.type_name) > 0 || len(ti.raw_type) > 0
+	return ti.kind != .Other || len(ti.type_name) > 0 || len(ti.raw_type) > 0 || ti.inline_struct != nil
 }
 
 Bit_Field_Member :: struct {
@@ -171,6 +173,7 @@ Scope_Frame :: struct {
 	type_aliases:     map[string]Type_Info,
 	structs:          map[string]Struct_Info,
 	bit_fields:       map[string]Bit_Field_Info,
+	renamed_procs:    map[string]string,
 	is_proc_boundary: bool,
 }
 
@@ -252,6 +255,7 @@ scope_stack_destroy :: proc(ss: ^Scope_Stack) {
 			delete(bfi.members)
 		}
 		delete(f.bit_fields)
+		delete(f.renamed_procs)
 	}
 	delete(ss.frames)
 }
@@ -276,6 +280,7 @@ scope_pop :: proc(ss: ^Scope_Stack) {
 		delete(bfi.members)
 	}
 	delete(last.bit_fields)
+	delete(last.renamed_procs)
 }
 
 scope_set :: proc(ss: ^Scope_Stack, name: string, ti: Type_Info) {
@@ -309,15 +314,32 @@ scope_set_type_alias :: proc(ss: ^Scope_Stack, name: string, ti: Type_Info) {
 
 scope_lookup_type_alias :: proc(ss: ^Scope_Stack, name: string) -> (ti: Type_Info, ok: bool) {
 	if ss == nil || len(name) == 0 do return {}, false
+	// Compile-time local type declarations are visible across nested proc boundaries in Odin.
 	for i := len(ss.frames) - 1; i >= 0; i -= 1 {
 		if found_ti, found := ss.frames[i].type_aliases[name]; found {
 			return found_ti, true
 		}
-		if ss.frames[i].is_proc_boundary {
-			break
-		}
 	}
 	return {}, false
+}
+
+scope_set_renamed_proc :: proc(ss: ^Scope_Stack, name, renamed: string) {
+	if ss == nil || len(ss.frames) == 0 || len(name) == 0 || name == "_" do return
+	frame := &ss.frames[len(ss.frames) - 1]
+	if frame.renamed_procs == nil {
+		frame.renamed_procs = make(map[string]string, 2)
+	}
+	frame.renamed_procs[name] = renamed
+}
+
+scope_lookup_renamed_proc :: proc(ss: ^Scope_Stack, name: string) -> (renamed: string, ok: bool) {
+	if ss == nil || len(name) == 0 do return "", false
+	for i := len(ss.frames) - 1; i >= 0; i -= 1 {
+		if r, found := ss.frames[i].renamed_procs[name]; found {
+			return r, true
+		}
+	}
+	return "", false
 }
 
 scope_set_struct :: proc(ss: ^Scope_Stack, name: string, si: Struct_Info) {
@@ -346,12 +368,10 @@ scope_set_bit_field :: proc(ss: ^Scope_Stack, name: string, bfi: Bit_Field_Info)
 
 scope_lookup_bit_field :: proc(ss: ^Scope_Stack, name: string) -> (bfi: ^Bit_Field_Info, ok: bool) {
 	if ss == nil || len(name) == 0 do return nil, false
+	// Compile-time local bit_field declarations are visible across nested proc boundaries in Odin.
 	for i := len(ss.frames) - 1; i >= 0; i -= 1 {
 		if found_bf, found := &ss.frames[i].bit_fields[name]; found {
 			return found_bf, true
-		}
-		if ss.frames[i].is_proc_boundary {
-			break
 		}
 	}
 	return nil, false
@@ -447,12 +467,10 @@ symtab_lookup_bit_field_access :: proc(
 
 scope_lookup_struct :: proc(ss: ^Scope_Stack, name: string) -> (si: ^Struct_Info, ok: bool) {
 	if ss == nil || len(name) == 0 do return nil, false
+	// Compile-time local struct declarations are visible across nested proc boundaries in Odin.
 	for i := len(ss.frames) - 1; i >= 0; i -= 1 {
 		if found_si, found := &ss.frames[i].structs[name]; found {
 			return found_si, true
-		}
-		if ss.frames[i].is_proc_boundary {
-			break
 		}
 	}
 	return nil, false
@@ -1167,6 +1185,12 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 			origin_src = src,
 		}
 
+	case ^ast.Struct_Type:
+		return Type_Info{
+			inline_struct = e,
+			origin_src    = src,
+		}
+
 	case ^ast.Enum_Type:
 		return Type_Info{
 			kind       = .Enum,
@@ -1675,6 +1699,17 @@ symtab_infer_expr :: proc(
 					return bfa.member.field_type
 				}
 			}
+			if base_ti.inline_struct != nil && base_ti.inline_struct.fields != nil {
+				st_src := base_ti.origin_src if len(base_ti.origin_src) > 0 else src
+				for field in base_ti.inline_struct.fields.list {
+					if field == nil || field.type == nil do continue
+					for name_expr in field.names {
+						if fid, fok := name_expr.derived_expr.(^ast.Ident); fok && fid.name == e.field.name {
+							return symtab_type_from_expr(pkg, st_src, field.type, ss, file_imports)
+						}
+					}
+				}
+			}
 			if len(base_ti.type_name) > 0 {
 				if si, sok := symtab_lookup_struct_info(pkg, ss, base_ti.type_name, base_ti.pkg_dir); sok && si != nil {
 					if bfi, bok := si.bit_fields[e.field.name]; bok {
@@ -1784,6 +1819,12 @@ symtab_infer_expr :: proc(
 		if id, ok := e.expr.derived_expr.(^ast.Ident); ok {
 			if id.name == "string" {
 				return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
+			}
+			if id.name == "rawptr" {
+				return Type_Info{type_name = "rawptr", raw_type = "rawptr"}
+			}
+			if id.name == "reserve" || id.name == "reserve_soa" {
+				return Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
 			}
 			if (id.name == "make" || id.name == "make_soa") && len(e.args) >= 1 {
 				return symtab_type_from_expr(pkg, src, e.args[0], ss, file_imports)
@@ -1981,6 +2022,20 @@ symtab_infer_expr :: proc(
 					}
 					return Type_Info{kind = .Slice}
 				}
+			case "clone_to_dynamic":
+				if pkg_id, is_pkg := se.expr.derived_expr.(^ast.Ident); is_pkg && pkg_id.name == "slice" {
+					if len(e.args) >= 1 {
+						src_ti := symtab_infer_expr(pkg, ss, src, e.args[0], file_globals, file_imports)
+						return Type_Info{
+							kind       = .Dynamic_Array,
+							pkg_dir    = src_ti.pkg_dir,
+							elem_type  = src_ti.elem_type,
+							elem_expr  = src_ti.elem_expr,
+							origin_src = src_ti.origin_src,
+						}
+					}
+					return Type_Info{kind = .Dynamic_Array}
+				}
 			case "object":
 				if pkg_id, is_pkg := se.expr.derived_expr.(^ast.Ident); is_pkg && strings.contains(pkg_id.name, "json") {
 					return Type_Info{kind = .Json_Object, type_name = "json.Object"}
@@ -2133,7 +2188,8 @@ symtab_infer_multi_rhs :: proc(
 					if target_dir == BUILTIN_OS_PKG {
 						switch se.field.name {
 						case "read_link", "temp_directory", "temp_dir", "get_working_directory", "get_executable_path",
-						     "user_home_dir", "user_config_dir", "user_cache_dir", "get_absolute_path":
+						     "user_home_dir", "user_config_dir", "user_cache_dir", "get_absolute_path",
+						     "make_directory_temp":
 							out := make([]Type_Info, 2, allocator)
 							out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
@@ -2640,9 +2696,9 @@ symtab_scan_stmt_pass1 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 						// Potential type alias `Alias :: Other_Struct` (resolved lazily if Other_Struct is a type).
 						pkg.type_aliases[id.name] = Type_Info{type_name = rhs_id.name}
 					} else if rhs_se, is_se := val.derived_expr.(^ast.Selector_Expr); is_se {
-						// Potential cross-package type alias `Alias :: other_pkg.Struct`.
+						// Potential cross-package type alias `Alias :: other_pkg.Struct` or `Vec2 :: draw.Vec2`.
 						ati := symtab_type_from_expr(pkg, src, rhs_se, nil, file_imports)
-						if type_info_is_known(ati) && len(ati.type_name) > 0 {
+						if type_info_is_known(ati) && (len(ati.type_name) > 0 || ati.kind != .Other) {
 							pkg.type_aliases[id.name] = ati
 						}
 					} else if s.type == nil {

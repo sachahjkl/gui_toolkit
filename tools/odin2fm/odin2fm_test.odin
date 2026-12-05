@@ -230,8 +230,8 @@ work :: proc(xs: []int, cond: bool) -> int {
 
 	testing.expect(t, ok, "edge-case translation should succeed")
 	testing.expect_value(t, stats.parse_errors, 0)
-	testing.expect(t, strings.contains(out, "transmute(f64)u64(0x7ff8_0000_0000_0000)"))
-	testing.expect(t, strings.contains(out, "transmute(f32)u32(0x7fc0_0000)"))
+	testing.expect(t, strings.contains(out, "math.NAN_F64"))
+	testing.expect(t, strings.contains(out, "math.NAN_F32"))
 	testing.expect(t, !strings.contains(out, "#subtype"))
 	testing.expect(t, strings.count(out, "using b: Base,") == 2)
 	testing.expect(t, !strings.contains(out, "#directory"))
@@ -514,7 +514,7 @@ work :: proc(s: ^State, sl: []int, bits: bit_set[Flag], allocator := context.all
 	testing.expect(t, strings.contains(ops_out, "math.sqrt(4.0) + math.absolute(-2.0) + math.sin(0.5) + math.cos(0.5) + math.tan(0.5)"))
 	testing.expect(t, strings.contains(ops_out, "math.atan(0.5) + math.atan2(1.0, 2.0) + math.asin(0.2) + math.acos(0.2)"))
 	testing.expect(t, strings.contains(ops_out, "math.pow(2.0, 3.0) + math.exp(1.0) + math.log(2.0) + math.log2(8.0) + math.log10(100.0)"))
-	testing.expect(t, strings.contains(ops_out, "math.is_nan(w) || math.is_inf(w, 0)"))
+	testing.expect(t, strings.contains(ops_out, "math.is_nan(w) || math.is_inf(w)"))
 	testing.expect_value(t, stats.flagged_counts["temp_allocator"], 2)
 }
 
@@ -2322,7 +2322,8 @@ work :: proc(s: ^State, a, b: int) -> int {
 	testing.expect(t, !strings.contains(out, `base:builtin`))
 	testing.expect(t, strings.contains(out, `import sha1 "formula:crypto"`))
 	testing.expect(t, strings.contains(out, `import md5 "formula:crypto"`))
-	testing.expect(t, strings.contains(out, `import tokenizer "formula:lexer"`))
+	testing.expect(t, !strings.contains(out, `core:odin/tokenizer`))
+	testing.expect(t, !strings.contains(out, `formula:lexer`))
 	testing.expect(t, strings.contains(out, `_ = collections.array_alloc_resize(&s.body, a)`))
 	testing.expect(t, strings.contains(out, `return min(a, b)`))
 }
@@ -4953,4 +4954,267 @@ load :: proc(h: rawptr, fn: ^proc "c" (rawptr)) -> bool {
 	testing.expect_value(t, stats.parse_errors, 0)
 	testing.expect_value(t, stats.rule_counts["cstring_poly_lit_arg_cast"], 1)
 	testing.expectf(t, strings.contains(out, `return sym(h, cstring("rsvg_handle_new_from_data"), fn)`), "got:\n%s", out)
+}
+
+@(test)
+test_wave21_desktop_thread_data_and_name :: proc(t: ^testing.T) {
+	src := `package wave21_desktop
+
+import "core:thread"
+
+Watch_State :: struct { fd: int }
+
+thread_name :: proc() -> Maybe(string) { return "watch" }
+worker :: proc(data: rawptr) { _ = data }
+
+start :: proc(st: ^Watch_State, raw: rawptr) -> ^thread.Thread {
+	_ = thread.create_and_start_with_data(raw, worker, name = nil)
+	return thread.create_and_start_with_data(st, worker, priority = .Low, name = thread_name())
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["thread_data_rawptr"], 1)
+	testing.expect_value(t, stats.rule_counts["thread_name_maybe_unwrap"], 2)
+	testing.expectf(t, strings.contains(out, `thread.create_and_start_with_data(raw, worker, name = "")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `thread.create_and_start_with_data(rawptr(st), worker, priority = .Low, name = ((thread_name()).? or_else ""))`), "got:\n%s", out)
+}
+
+@(test)
+test_wave21_ui_memory_slice_map_inject :: proc(t: ^testing.T) {
+	src := `package wave21_ui_a
+
+import "base:runtime"
+import "core:mem"
+import "core:slice"
+
+Feature :: struct { tag: [4]u8, value: u32 }
+Binding :: struct { code: int }
+Keymap  :: struct { bindings: map[string]Binding }
+Edit    :: struct { buf: [dynamic]u8 }
+
+free_items :: proc(p: rawptr, typed: ^int, text: string, a: mem.Allocator) {
+	mem.free(p, a)
+	mem.free(typed)
+	free(rawptr(raw_data(text)), runtime.heap_allocator())
+}
+
+toggle :: proc(list: []Feature, tag: [4]u8) -> []Feature {
+	out := slice.clone_to_dynamic(list, context.temp_allocator)
+	for &f in out {
+		if f.tag == tag { f.value = 1; return out[:] }
+	}
+	append(&out, Feature{tag = tag, value = 1})
+	return out[:]
+}
+
+bound :: proc(km: ^Keymap, id: string) -> (b: Binding, ok: bool) {
+	return km.bindings[id]
+}
+
+insert_txt :: proc(e: ^Edit, idx: int, text: string) {
+	inject_at_elems(&e.buf, idx, ..transmute([]u8)text)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["free_rawptr"], 2)
+	testing.expect_value(t, stats.rule_counts["free_ptr"], 1)
+	testing.expect_value(t, stats.rule_counts["slice_clone_to_dynamic"], 1)
+	testing.expect_value(t, stats.rule_counts["inject_at_spread_dynamic_array"], 1)
+	testing.expectf(t, strings.contains(out, "mem.allocator_free_ptr(a, (^u8)(p))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "mem.allocator_free_ptr(context.allocator, typed)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "mem.allocator_free_ptr(os.heap_allocator(), (^u8)(rawptr(raw_data(text))))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "(proc(_a: Allocator, _s: []Feature) -> collections.Array(Feature)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "for &f in collections.array_alloc_slice(&out)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "return collections.array_alloc_slice(&out)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "return collections.map_alloc_get(&km.bindings, id)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_inject_at(_arr, _idx + _k, _item)"), "got:\n%s", out)
+}
+
+@(test)
+test_wave21_ui_structs_math_switch_and_shadow_proc :: proc(t: ^testing.T) {
+	src := `package wave21_ui_b
+
+import "base:runtime"
+import "core:math"
+import "core:math/linalg"
+
+Vec2 :: [2]f32
+Mod  :: enum { Ctrl, Shift }
+Mods :: bit_set[Mod]
+
+Palette :: struct {
+	go: struct { id, act: string, due: bool },
+}
+
+Table_Data :: struct {
+	groups: [dynamic]int,
+}
+
+cleanup :: proc(p: ^Palette, d: ^Table_Data, target: string) {
+	delete(p.go.id)
+	delete(p.go.act)
+
+	Open :: struct { target: string }
+	o := new(Open, runtime.heap_allocator())
+	o.target = target
+	work :: proc(raw: rawptr) {
+		o := (^Open)(raw)
+		delete(o.target, runtime.heap_allocator())
+		free(o, runtime.heap_allocator())
+	}
+	work(o)
+
+	Group_Ctx :: struct { d: ^Table_Data }
+	cmp :: proc(raw: rawptr, a, b: int) -> bool {
+		x := (^Group_Ctx)(raw)
+		return x.d.groups[a] < x.d.groups[b]
+	}
+	_ = cmp
+}
+
+rgb_of :: proc(r, g, b: f32) -> u32 {
+	byte :: proc(l: f32) -> u32 { return u32(math.round(l * 255)) }
+	return byte(r) << 16 | byte(g) << 8 | byte(b)
+}
+
+clamp_and_dist :: proc(a, b: Vec2, x, y: f32) -> f32 {
+	if math.is_inf(x, 0) { return 0 }
+	return math.max(math.min(x, y), linalg.length(a - b))
+}
+
+handle_mods :: proc(mods: Mods) -> int {
+	ctrl := Mods{.Ctrl}
+	shift := Mods{.Shift}
+	switch mods {
+	case {}:    return 0
+	case ctrl:  return 1
+	case shift: return 2
+	case:       return -1
+	}
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["delete_string"], 3)
+	testing.expect_value(t, stats.rule_counts["rename_builtin_shadow_proc"], 1)
+	testing.expect_value(t, stats.rule_counts["math_min_max_to_builtin"], 2)
+	testing.expect_value(t, stats.rule_counts["math_is_inf_sign"], 1)
+	testing.expect_value(t, stats.rule_counts["linalg_length_array"], 1)
+	testing.expect_value(t, stats.rule_counts["switch_runtime_case_to_tagless"], 1)
+	testing.expectf(t, strings.contains(out, "memory.allocator_free_string(context.allocator, p.go.id)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "memory.allocator_free_string(context.allocator, p.go.act)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "memory.allocator_free_string(os.heap_allocator(), o.target)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "return x.d.groups.data[a] < x.d.groups.data[b]"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_fn_byte :: proc(l: f32) -> u32"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "return _fn_byte(r) << 16 | _fn_byte(g) << 8 | _fn_byte(b)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if math.is_inf(x)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "max(min(x, y),"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `linalg.sqrt(_v[0] * _v[0] + _v[1] * _v[1])`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "case mods == {}:"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "case mods == ctrl:"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "case mods == shift:"), "got:\n%s", out)
+}
+
+@(test)
+test_wave21_site_and_js :: proc(t: ^testing.T) {
+	src := `package wave21_site_js
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:simd"
+import "core:strings"
+
+NAN :: f64(0h7ff8_0000_0000_0000)
+INF :: f64(0h7ff0_0000_0000_0000)
+
+site_ops :: proc() -> bool {
+	made, made_err := os.make_directory_temp("", "tmp-", context.allocator)
+	if made_err != nil { fmt.eprintfln("err: %v", made_err); return false }
+	b := strings.builder_make()
+	ws := strings.write_string
+	wb := strings.write_byte
+	ws(&b, made)
+	wb(&b, '\n')
+	return true
+}
+
+js_ops :: proc(a, b: #simd[16]u8, arr: ^[dynamic]u8, mode: mem.Allocator_Mode) -> (mem.Allocator_Error, mem.Allocator_Mode) {
+	Jit_Fn :: #type proc "c" (x: int) -> u64
+	fn := transmute(Jit_Fn)uintptr(0)
+	_ = fn
+	if simd.reduce_or(simd.lanes_ne(a, b)) != 0 {
+		return .Out_Of_Memory, .Free
+	}
+	err: mem.Allocator_Error
+	err = reserve(arr, 16)
+	m := mode == .Resize ? .Alloc : .Alloc_Non_Zeroed
+	return err, m
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["strip_helper_type"], 1)
+	testing.expectf(t, strings.contains(out, "NAN :: f64(math.NAN_F64)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "INF :: f64(math.INF_F64)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "if made_err != .None"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "fmt.value(int(made_err))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "ws := strings.allocator_builder_append_string"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "wb := strings.allocator_builder_append_byte"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `Jit_Fn :: proc "c" (x: int) -> u64`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "intrinsics.simd_reduce_or(intrinsics.simd_lanes_ne(a, b)) != 0"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "(mem.Allocator_Error.None if collections.array_alloc_reserve(arr, 16) else mem.Allocator_Error.Out_Of_Memory)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "mode == .Resize ? .Allocate : .Allocate_Non_Zeroed"), "got:\n%s", out)
+}
+
+@(test)
+test_wave21_odin_tokenizer_inline :: proc(t: ^testing.T) {
+	src := `package wave21_tok
+
+import "core:odin/tokenizer"
+
+scan_idents :: proc(text: string) -> int {
+	t: tokenizer.Tokenizer
+	tokenizer.init(&t, text, "a.odin", proc(pos: tokenizer.Pos, msg: string, args: ..any) {})
+	toks := make([dynamic]tokenizer.Token, context.temp_allocator)
+	for {
+		tok := tokenizer.scan(&t)
+		if tok.kind == .EOF { break }
+		if tok.kind == .Ident { append(&toks, tok) }
+	}
+	return len(toks)
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["strip_inlined_stdlib_import"], 1)
+	testing.expect(t, stats.rule_counts["odin_tokenizer_inline"] >= 4)
+	testing.expect(t, !strings.contains(out, "core:odin/tokenizer"))
+	testing.expect(t, !strings.contains(out, "formula:lexer"))
+	testing.expectf(t, strings.contains(out, "t: _Odin_Tokenizer"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `_odin_tok_init(&t, text, "a.odin")`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "tok := _odin_tok_scan(&t)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "_Odin_Token :: struct"), "got:\n%s", out)
 }
