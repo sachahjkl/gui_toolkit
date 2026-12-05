@@ -7417,6 +7417,51 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
 					inc_rule(r.stats, "os_permissions_const")
 					return
+				case "O_RDONLY":
+					rep := rewriter_owned(r, fmt.aprintf("%s.File_Flags{{.Read}}", pkg_id.name))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "os_file_flag_const")
+					return
+				case "O_WRONLY":
+					rep := rewriter_owned(r, fmt.aprintf("%s.File_Flags{{.Write}}", pkg_id.name))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "os_file_flag_const")
+					return
+				case "O_RDWR":
+					rep := rewriter_owned(r, fmt.aprintf("%s.File_Flags{{.Read, .Write}}", pkg_id.name))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "os_file_flag_const")
+					return
+				case "O_CREATE":
+					rep := rewriter_owned(r, fmt.aprintf("%s.File_Flags{{.Create}}", pkg_id.name))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "os_file_flag_const")
+					return
+				case "O_TRUNC":
+					rep := rewriter_owned(r, fmt.aprintf("%s.File_Flags{{.Trunc}}", pkg_id.name))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "os_file_flag_const")
+					return
+				case "O_APPEND":
+					rep := rewriter_owned(r, fmt.aprintf("%s.File_Flags{{.Append}}", pkg_id.name))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "os_file_flag_const")
+					return
+				case "O_EXCL":
+					rep := rewriter_owned(r, fmt.aprintf("%s.File_Flags{{.Excl}}", pkg_id.name))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "os_file_flag_const")
+					return
+				case "O_NONBLOCK":
+					rep := rewriter_owned(r, fmt.aprintf("%s.File_Flags{{.Non_Blocking}}", pkg_id.name))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "os_file_flag_const")
+					return
+				case "O_INHERITABLE":
+					rep := rewriter_owned(r, fmt.aprintf("%s.File_Flags{{.Inheritable}}", pkg_id.name))
+					edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+					inc_rule(r.stats, "os_file_flag_const")
+					return
 				}
 			}
 			if pkg_id.name in r.linux_aliases {
@@ -8083,6 +8128,32 @@ visit_expr :: proc(r: ^Rewriter, expr: ^ast.Expr, in_type_pos: bool, in_control_
 							rep := rewriter_owned(r, int_txt)
 							edit_replace(&r.edits, val_expr.pos.offset, val_expr.end.offset, rep, depth + 1)
 							inc_rule(r.stats, "sci_float_to_int_lit")
+						}
+					}
+				}
+				if has_param_ti {
+					pti := param_types[arg_idx]
+					cast_ty := ""
+					switch pti.type_name {
+					case "uint", "uintptr", "u64", "u32", "u16", "u8":
+						cast_ty = pti.type_name
+					case "size_t":
+						cast_ty = "uint"
+					}
+					if len(cast_ty) > 0 {
+						val_expr := arg
+						if fv, is_fv := arg.derived_expr.(^ast.Field_Value); is_fv {
+							val_expr = fv.value
+						}
+						if val_expr != nil {
+							if inner_call, is_ce := unwrap_parens(val_expr).derived_expr.(^ast.Call_Expr); is_ce {
+								if bname, _, bok := extract_builtin_callee_name(r, inner_call.expr); bok && (bname == "len" || bname == "cap") {
+									open_txt := rewriter_owned(r, fmt.aprintf("%s(", cast_ty))
+									edit_open(&r.edits, val_expr.pos.offset, open_txt, depth)
+									edit_close(&r.edits, val_expr.end.offset, ")", depth)
+									inc_rule(r.stats, "len_arg_uint_cast")
+								}
+							}
 						}
 					}
 				}
@@ -13208,6 +13279,20 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 		switch field {
 		case "builder_make", "builder_make_none":
 			return rewrite_strings_builder_make(r, e, pkg_id.name, false, depth)
+		case "builder_init":
+			if len(e.args) >= 1 && len(e.args) <= 2 {
+				for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
+				b_txt := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
+				alloc_txt := "context.allocator"
+				if len(e.args) == 2 {
+					alloc_txt = edits_apply_range(r.src, e.args[1].pos.offset, e.args[1].end.offset, &r.edits, context.temp_allocator)
+				}
+				edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+				rep := rewriter_owned(r, fmt.aprintf("(%s)^ = %s.allocator_builder_make(%s)", b_txt, pkg_id.name, alloc_txt))
+				edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+				inc_rule(r.stats, "strings_builder_init")
+				return true
+			}
 		case "builder_make_len_cap":
 			return rewrite_strings_builder_make(r, e, pkg_id.name, true, depth)
 		case "builder_destroy":
@@ -13951,6 +14036,18 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 
 	if pkg_id.name in r.slice_aliases {
 		switch field {
+		case "reinterpret":
+			if len(e.args) == 2 {
+				if arr_t, is_slice_t := e.args[0].derived_expr.(^ast.Array_Type); is_slice_t && arr_t.len == nil && arr_t.elem != nil {
+					visit_expr(r, arr_t.elem, false, false, depth + 1)
+					visit_expr(r, e.args[1], false, false, depth + 1)
+					elem_txt := edits_apply_range(r.src, arr_t.elem.pos.offset, arr_t.elem.end.offset, &r.edits, context.temp_allocator)
+					edit_discard_range(&r.edits, e.args[0].pos.offset, e.args[0].end.offset)
+					edit_replace(&r.edits, e.args[0].pos.offset, e.args[0].end.offset, rewriter_owned(r, strings.clone(elem_txt)), depth)
+					inc_rule(r.stats, "slice_reinterpret_elem")
+					return true
+				}
+			}
 		case "min":
 			for arg in e.args do visit_expr(r, arg, false, false, depth + 1)
 			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "min_value", depth)
@@ -14675,6 +14772,25 @@ try_rewrite_stdlib_call :: proc(r: ^Rewriter, e: ^ast.Call_Expr, is_expr_stmt: b
 	}
 
 	if pkg_id.name in r.rand_aliases {
+		if field == "reset" && len(e.args) >= 1 && len(e.args) <= 2 {
+			visit_expr(r, e.args[0], false, false, depth + 1)
+			seed_txt := edits_apply_range(r.src, e.args[0].pos.offset, e.args[0].end.offset, &r.edits, context.temp_allocator)
+			dst_txt := "_odin2fm_default_rng"
+			if len(e.args) == 2 {
+				visit_expr(r, e.args[1], false, false, depth + 1)
+				gen_txt := edits_apply_range(r.src, e.args[1].pos.offset, e.args[1].end.offset, &r.edits, context.temp_allocator)
+				dst_txt = fmt.tprintf("(%s)^", gen_txt)
+			} else if r.proc_has_rng_local {
+				dst_txt = "_odin2fm_rng^"
+			} else {
+				r.used_default_rng = true
+			}
+			edit_discard_range(&r.edits, e.pos.offset, e.end.offset)
+			rep := rewriter_owned(r, fmt.aprintf("%s = %s.random_from_seed(%s)", dst_txt, pkg_id.name, seed_txt))
+			edit_replace(&r.edits, e.pos.offset, e.end.offset, rep, depth)
+			inc_rule(r.stats, "rand_reset")
+			return true
+		}
 		if field == "create" && len(e.args) == 1 {
 			visit_expr(r, e.args[0], false, false, depth + 1)
 			edit_replace(&r.edits, se.field.pos.offset, se.field.end.offset, "random_from_seed", depth)

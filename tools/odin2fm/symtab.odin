@@ -3480,6 +3480,10 @@ symtab_scan_stmt_pass2 :: proc(pkg: ^Package_Symtab, src: string, stmt: ^ast.Stm
 				if type_info_is_known(ti) {
 					pkg.globals[id.name] = ti
 				}
+				if ti.is_proc_type && ti.proc_type != nil {
+					pt_src := ti.origin_src if len(ti.origin_src) > 0 else src
+					symtab_set_proc_params(pkg, id.name, proc_param_types(pkg, pt_src, ti.proc_type, file_imports))
+				}
 			} else if idx < len(s.values) && s.values[idx] != nil {
 				ti := symtab_infer_expr(pkg, nil, src, s.values[idx], nil, file_imports)
 				if type_info_is_known(ti) {

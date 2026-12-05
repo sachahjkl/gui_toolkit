@@ -6385,3 +6385,29 @@ needs_assert :: proc(t: ^testing.T) {
 	testing.expectf(t, strings.contains(out, `err != .None`), "bmp.save_to_buffer err nil mismatch:\n%s", out)
 	testing.expectf(t, strings.contains(out, `_odin2fm_pid := i64(intrinsics.syscall(uintptr(57)))`), "expect_assert_message mismatch:\n%s", out)
 }
+
+@(test)
+test_len_arg_uint_cast :: proc(t: ^testing.T) {
+	src := `package sample
+
+Compile_Fn :: #type proc "c" (src: [^]u8, src_len: uint, err: [^]u8, err_cap: uint) -> i32
+qjsc_compile: Compile_Fn
+
+call_it :: proc(source: string) -> i32 {
+	err: [512]u8
+	return qjsc_compile(raw_data(source), len(source), raw_data(err[:]), len(err))
+}
+`
+	imap, ok := import_map_build("")
+	testing.expect(t, ok)
+	defer delete(imap)
+	opts := Translate_Options{import_map = imap}
+	stats: Translate_Stats
+	stats_init(&stats)
+	defer stats_destroy(&stats)
+	out, translated := translate_source(src, "sample.odin", &opts, &stats)
+	defer delete(out)
+	testing.expect(t, translated)
+	testing.expect_value(t, stats.rule_counts["len_arg_uint_cast"], 2)
+	testing.expectf(t, strings.contains(out, `qjsc_compile(raw_data(source), uint(len(source)), raw_data(err[:]), uint(len(err)))`), "len_arg_uint_cast mismatch:\n%s", out)
+}
