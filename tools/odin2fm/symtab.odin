@@ -22,6 +22,9 @@ BUILTIN_DIFF_PKG       :: "core:diff"
 BUILTIN_NET_PKG        :: "formula:net"
 BUILTIN_IO_PKG         :: "formula:io"
 BUILTIN_FMT_PKG        :: "formula:format"
+BUILTIN_SYNC_PKG       :: "formula:sync"
+BUILTIN_TIME_PKG       :: "formula:temporal"
+BUILTIN_VULKAN_PKG     :: "vendor:vulkan"
 
 OS_Tag :: enum u8 {
 	Linux,
@@ -449,7 +452,9 @@ export_type_info :: proc(idx: ^Project_Index, local_pkg: ^Package_Symtab, pkg_di
 		   resolved_dir == BUILTIN_IMAGE_PKG || resolved_dir == BUILTIN_IMAGE_PNG_PKG ||
 		   resolved_dir == BUILTIN_IMAGE_BMP_PKG || resolved_dir == BUILTIN_IMAGE_JPEG_PKG ||
 		   resolved_dir == BUILTIN_LINUX_PKG || resolved_dir == BUILTIN_DIFF_PKG ||
-		   resolved_dir == BUILTIN_NET_PKG {
+		   resolved_dir == BUILTIN_NET_PKG || resolved_dir == BUILTIN_IO_PKG ||
+		   resolved_dir == BUILTIN_FMT_PKG || resolved_dir == BUILTIN_SYNC_PKG ||
+		   resolved_dir == BUILTIN_TIME_PKG || resolved_dir == BUILTIN_VULKAN_PKG {
 			out.pkg_dir = resolved_dir
 		} else {
 			out.pkg_dir = project_index_own(idx, resolved_dir)
@@ -543,6 +548,15 @@ resolve_file_import_dirs :: proc(
 			continue
 		case "core:fmt", "formula:format":
 			out^[alias] = BUILTIN_FMT_PKG
+			continue
+		case "core:sync", "formula:sync":
+			out^[alias] = BUILTIN_SYNC_PKG
+			continue
+		case "core:time", "formula:temporal":
+			out^[alias] = BUILTIN_TIME_PKG
+			continue
+		case "vendor:vulkan":
+			out^[alias] = BUILTIN_VULKAN_PKG
 			continue
 		}
 
@@ -739,12 +753,22 @@ symtab_resolve_alias :: proc(pkg: ^Package_Symtab, ti: Type_Info, ss: ^Scope_Sta
 	return cur
 }
 
-symtab_lookup_struct_field :: proc(pkg: ^Package_Symtab, struct_name: string, field_name: string, pkg_dir := "", depth := 0) -> (ti: Type_Info, ok: bool) {
+symtab_lookup_struct_field :: proc(pkg: ^Package_Symtab, struct_name: string, field_name: string, pkg_dir := "", depth := 0, ss: ^Scope_Stack = nil) -> (ti: Type_Info, ok: bool) {
 	if len(struct_name) == 0 || len(field_name) == 0 || depth > 6 {
 		return {}, false
 	}
 	if pkg_dir == BUILTIN_POSIX_PKG {
 		return symtab_lookup_builtin_posix_field(struct_name, field_name)
+	}
+	if pkg_dir == BUILTIN_OS_PKG || struct_name == "os.File_Info" {
+		if (struct_name == "File_Info" || struct_name == "os.File_Info") && field_name == "type" {
+			return Type_Info{kind = .Enum, pkg_dir = BUILTIN_OS_PKG, type_name = "File_Type", raw_type = "os.File_Type"}, true
+		}
+	}
+	if pkg_dir == BUILTIN_VULKAN_PKG {
+		if struct_name == "PhysicalDeviceProperties" && field_name == "deviceType" {
+			return Type_Info{kind = .Enum, pkg_dir = BUILTIN_VULKAN_PKG, type_name = "PhysicalDeviceType", raw_type = "vk.PhysicalDeviceType"}, true
+		}
 	}
 	if len(pkg_dir) > 0 {
 		if pkg != nil && pkg.project != nil {
@@ -755,7 +779,7 @@ symtab_lookup_struct_field :: proc(pkg: ^Package_Symtab, struct_name: string, fi
 					}
 					for emb in si.using_types {
 						if emb == struct_name do continue
-						if fti, fok := symtab_lookup_struct_field(pkg, emb, field_name, pkg_dir, depth + 1); fok {
+						if fti, fok := symtab_lookup_struct_field(pkg, emb, field_name, pkg_dir, depth + 1, ss); fok {
 							return fti, true
 						}
 					}
@@ -764,14 +788,26 @@ symtab_lookup_struct_field :: proc(pkg: ^Package_Symtab, struct_name: string, fi
 		}
 		return {}, false
 	}
+	// Check local struct declarations (e.g. `Errors :: struct { bytes: [dynamic]u8 }` inside a proc) before package structs.
+	if lsi, lok := scope_lookup_struct(ss, struct_name); lok && lsi != nil {
+		if fti, fok := lsi.fields[field_name]; fok {
+			return symtab_resolve_alias(pkg, fti, ss), true
+		}
+		for emb in lsi.using_types {
+			if emb == struct_name do continue
+			if fti, fok := symtab_lookup_struct_field(pkg, emb, field_name, "", depth + 1, ss); fok {
+				return fti, true
+			}
+		}
+	}
 	if pkg != nil {
 		if si, found := pkg.structs[struct_name]; found {
 			if fti, fok := si.fields[field_name]; fok {
-				return symtab_resolve_alias(pkg, fti), true
+				return symtab_resolve_alias(pkg, fti, ss), true
 			}
 			for emb in si.using_types {
 				if emb == struct_name do continue
-				if fti, fok := symtab_lookup_struct_field(pkg, emb, field_name, "", depth + 1); fok {
+				if fti, fok := symtab_lookup_struct_field(pkg, emb, field_name, "", depth + 1, ss); fok {
 					return fti, true
 				}
 			}
@@ -1003,6 +1039,18 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				if target_dir == BUILTIN_OS_PKG {
 					return Type_Info{pkg_dir = BUILTIN_OS_PKG, type_name = "File", raw_type = raw}
 				}
+			case "File_Info":
+				if target_dir == BUILTIN_OS_PKG {
+					return Type_Info{pkg_dir = BUILTIN_OS_PKG, type_name = "File_Info", raw_type = raw}
+				}
+			case "File_Type":
+				if target_dir == BUILTIN_OS_PKG {
+					return Type_Info{kind = .Enum, pkg_dir = BUILTIN_OS_PKG, type_name = "File_Type", raw_type = raw}
+				}
+			case "Duration":
+				if target_dir == BUILTIN_TIME_PKG {
+					return Type_Info{pkg_dir = BUILTIN_TIME_PKG, type_name = "Duration", raw_type = raw}
+				}
 			case "TCP_Socket":
 				if target_dir == BUILTIN_NET_PKG {
 					return Type_Info{pkg_dir = BUILTIN_NET_PKG, type_name = "TCP_Socket", raw_type = raw}
@@ -1022,10 +1070,25 @@ symtab_type_from_expr :: proc(pkg: ^Package_Symtab, src: string, expr: ^ast.Expr
 				if target_dir == BUILTIN_LINUX_PKG {
 					return Type_Info{pkg_dir = BUILTIN_LINUX_PKG, type_name = e.field.name, raw_type = raw}
 				}
+				if target_dir == BUILTIN_VULKAN_PKG {
+					switch e.field.name {
+					case "Result", "Format", "PhysicalDeviceType", "ColorSpaceKHR", "PresentModeKHR",
+					     "SharingMode", "ImageLayout", "StructureType", "DescriptorType",
+					     "BlendFactor", "BlendOp", "CompareOp", "Filter", "SamplerAddressMode",
+					     "PrimitiveTopology", "PolygonMode", "FrontFace", "SampleCountFlagBits":
+						return Type_Info{kind = .Enum, pkg_dir = BUILTIN_VULKAN_PKG, type_name = e.field.name, raw_type = raw}
+					}
+					if strings.has_suffix(e.field.name, "Flags") || strings.has_suffix(e.field.name, "FlagsEXT") ||
+					   strings.has_suffix(e.field.name, "FlagsKHR") || strings.has_suffix(e.field.name, "Flags2") {
+						return Type_Info{kind = .Bit_Set, pkg_dir = BUILTIN_VULKAN_PKG, type_name = e.field.name, raw_type = raw}
+					}
+					return Type_Info{pkg_dir = BUILTIN_VULKAN_PKG, type_name = e.field.name, raw_type = raw}
+				}
 				if target_dir != BUILTIN_JSON_PKG && target_dir != BUILTIN_BUILTIN_PKG &&
 				   target_dir != BUILTIN_OS_PKG && target_dir != BUILTIN_BASE64_PKG &&
 				   target_dir != BUILTIN_DIFF_PKG && target_dir != BUILTIN_NET_PKG &&
-				   target_dir != BUILTIN_IO_PKG && target_dir != BUILTIN_FMT_PKG {
+				   target_dir != BUILTIN_IO_PKG && target_dir != BUILTIN_FMT_PKG &&
+				   target_dir != BUILTIN_SYNC_PKG && target_dir != BUILTIN_TIME_PKG {
 					ti := Type_Info{pkg_dir = target_dir, type_name = e.field.name, raw_type = raw}
 					return symtab_resolve_alias(pkg, ti, ss)
 				}
@@ -1070,6 +1133,9 @@ symtab_elem_type :: proc(pkg: ^Package_Symtab, ti: Type_Info, file_imports: ^map
 	}
 	if elem == "f16" {
 		return Type_Info{is_ptr = is_ptr, type_name = "f16", raw_type = ti.elem_type}
+	}
+	if elem == "cstring" {
+		return Type_Info{is_ptr = is_ptr, type_name = "cstring", raw_type = ti.elem_type}
 	}
 	if strings.has_prefix(elem, "[") {
 		if close_b := strings.index_byte(elem, ']'); close_b > 1 {
@@ -1261,6 +1327,12 @@ symtab_infer_expr :: proc(
 			if rt.kind == .Fixed_Array && rt.fixed_len > 0 {
 				return rt
 			}
+			if lt.pkg_dir == BUILTIN_TIME_PKG && lt.type_name == "Duration" {
+				return lt
+			}
+			if rt.pkg_dir == BUILTIN_TIME_PKG && rt.type_name == "Duration" {
+				return rt
+			}
 		}
 		return {}
 
@@ -1291,6 +1363,12 @@ symtab_infer_expr :: proc(
 				if target_dir, has_dir := file_imports^[pkg_id.name]; has_dir {
 					if target_dir == BUILTIN_OS_PKG && (e.field.name == "stdin" || e.field.name == "stdout" || e.field.name == "stderr") {
 						return Type_Info{is_ptr = true, pkg_dir = BUILTIN_OS_PKG, type_name = "File", raw_type = "^os.File"}
+					}
+					if target_dir == BUILTIN_TIME_PKG {
+						switch e.field.name {
+						case "Nanosecond", "Microsecond", "Millisecond", "Second", "Minute", "Hour":
+							return Type_Info{pkg_dir = BUILTIN_TIME_PKG, type_name = "Duration", raw_type = "time.Duration"}
+						}
 					}
 					if pkg != nil && pkg.project != nil {
 						if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
@@ -1331,7 +1409,7 @@ symtab_infer_expr :: proc(
 				}
 			}
 			if len(base_ti.type_name) > 0 {
-				if fti, ok := symtab_lookup_struct_field(pkg, base_ti.type_name, e.field.name, base_ti.pkg_dir); ok {
+				if fti, ok := symtab_lookup_struct_field(pkg, base_ti.type_name, e.field.name, base_ti.pkg_dir, 0, ss); ok {
 					return fti
 				}
 			}
@@ -1374,6 +1452,18 @@ symtab_infer_expr :: proc(
 	case ^ast.Comp_Lit:
 		if e.type != nil {
 			return symtab_type_from_expr(pkg, src, e.type, ss, file_imports)
+		}
+		return {}
+
+	case ^ast.Proc_Lit:
+		if e.type != nil {
+			return Type_Info{
+				raw_type          = strings.trim_space(expr_src_slice(src, e.type)),
+				is_proc_type      = true,
+				proc_cstring_mask = proc_cstring_param_mask(e.type),
+				proc_type         = e.type,
+				origin_src        = src,
+			}
 		}
 		return {}
 
@@ -1513,6 +1603,43 @@ symtab_infer_expr :: proc(
 				}
 				if target_dir == BUILTIN_BASE64_PKG && se.field.name == "encode" {
 					return Type_Info{kind = .String, type_name = "string", raw_type = "string"}
+				}
+				if target_dir == BUILTIN_SYNC_PKG {
+					switch se.field.name {
+					case "atomic_load", "atomic_load_explicit",
+					     "atomic_exchange", "atomic_exchange_explicit",
+					     "atomic_add", "atomic_add_explicit",
+					     "atomic_sub", "atomic_sub_explicit":
+						if len(e.args) >= 1 {
+							arg0 := e.args[0]
+							if ue, is_ue := arg0.derived_expr.(^ast.Unary_Expr); is_ue && ue.op.kind == .And && ue.expr != nil {
+								return symtab_infer_expr(pkg, ss, src, ue.expr, file_globals, file_imports)
+							}
+							pti := symtab_infer_expr(pkg, ss, src, arg0, file_globals, file_imports)
+							pti.is_ptr = false
+							return pti
+						}
+					}
+				}
+				if target_dir == BUILTIN_VULKAN_PKG {
+					switch se.field.name {
+					case "CreateInstance", "CreateDevice", "CreateSwapchainKHR", "AcquireNextImageKHR",
+					     "QueueSubmit", "QueueSubmit2", "QueuePresentKHR", "WaitForFences", "ResetFences",
+					     "DeviceWaitIdle", "QueueWaitIdle", "AllocateMemory", "BindBufferMemory", "BindImageMemory",
+					     "MapMemory", "CreateBuffer", "CreateImage", "CreateImageView", "CreateSampler",
+					     "CreateShaderModule", "CreatePipelineCache", "CreateGraphicsPipelines", "CreateComputePipelines",
+					     "CreateDescriptorSetLayout", "CreatePipelineLayout", "CreateDescriptorPool",
+					     "CreateCommandPool", "AllocateCommandBuffers", "BeginCommandBuffer", "EndCommandBuffer",
+					     "CreateFence", "CreateSemaphore", "CreateQueryPool", "GetQueryPoolResults",
+					     "GetPhysicalDeviceSurfaceSupportKHR", "GetPhysicalDeviceSurfaceCapabilitiesKHR",
+					     "GetPhysicalDeviceSurfaceFormatsKHR", "GetPhysicalDeviceSurfacePresentModesKHR",
+					     "EnumerateInstanceVersion", "EnumerateInstanceExtensionProperties",
+					     "EnumerateInstanceLayerProperties", "EnumeratePhysicalDevices",
+					     "EnumerateDeviceExtensionProperties", "CreateDebugUtilsMessengerEXT",
+					     "CreateWaylandSurfaceKHR", "CreateXcbSurfaceKHR", "CreateWin32SurfaceKHR",
+					     "GetFenceStatus", "GetPipelineCacheData", "FlushMappedMemoryRanges", "InvalidateMappedMemoryRanges":
+						return Type_Info{kind = .Enum, pkg_dir = BUILTIN_VULKAN_PKG, type_name = "Result", raw_type = "vk.Result"}
+					}
 				}
 				if len(target_dir) > 0 && pkg != nil && pkg.project != nil {
 					if epkg, found := pkg.project.packages_by_dir[target_dir]; found && epkg != nil {
@@ -1695,7 +1822,7 @@ symtab_infer_multi_rhs :: proc(
 							return out
 						case "stat", "lstat", "fstat":
 							out := make([]Type_Info, 2, allocator)
-							out[0] = Type_Info{type_name = "os.File_Info", raw_type = "os.File_Info"}
+							out[0] = Type_Info{pkg_dir = BUILTIN_OS_PKG, type_name = "File_Info", raw_type = "os.File_Info"}
 							out[1] = Type_Info{kind = .Enum, type_name = "os.Error", raw_type = "os.Error"}
 							return out
 						case "read", "read_at", "read_full", "write", "write_at", "write_string", "write_byte":
@@ -1766,6 +1893,21 @@ symtab_infer_multi_rhs :: proc(
 						out[0] = Type_Info{kind = .String, type_name = "string", raw_type = "string"}
 						out[1] = Type_Info{kind = .Bool_Ok, type_name = "bool", raw_type = "bool"}
 						return out
+					}
+					if pkg_id.name == "slice" && se.field.name == "map_keys" && len(call.args) >= 1 {
+						map_ti := symtab_infer_expr(pkg, ss, src, call.args[0], file_globals, file_imports)
+						if map_ti.kind == .Map {
+							out := make([]Type_Info, 2, allocator)
+							out[0] = Type_Info{
+								kind       = .Slice,
+								pkg_dir    = map_ti.pkg_dir,
+								elem_type  = map_ti.key_type,
+								elem_expr  = map_ti.key_expr,
+								origin_src = map_ti.origin_src,
+							}
+							out[1] = Type_Info{kind = .Enum, type_name = "Allocator_Error", raw_type = "Allocator_Error"}
+							return out
+						}
 					}
 					if target_dir == BUILTIN_BASE64_PKG && se.field.name == "decode" {
 						out := make([]Type_Info, 2, allocator)

@@ -4528,3 +4528,203 @@ exercise :: proc(p: ^Pdf_Out, d: ^Dock, raw: []u8, src_rect: [4]f32, tex: f32) {
 	testing.expectf(t, strings.contains(out, "collections.array_alloc_destroy(&tmp)"), "got:\n%s", out)
 	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
 }
+
+@(test)
+test_wave19_labeled_blocks_and_if :: proc(t: ^testing.T) {
+	src := `package sample
+
+run :: proc(cond: bool) -> int {
+	x := 0
+	recording: {
+		if !cond { x = 1; break recording }
+		for i in 0 ..< 3 {
+			if i == 2 { break recording }
+			x += 1
+		}
+	}
+	reading: if cond {
+		if x > 0 { break reading }
+		x = 99
+	}
+	return x
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["labeled_block_to_for"], 1)
+	testing.expect_value(t, stats.rule_counts["labeled_if_to_for"], 1)
+	testing.expectf(t, strings.contains(out, "recording: for _ in 0 ..< 1 {"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "break recording"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "reading: for _ in 0 ..< 1 { if cond {"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "break reading"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave19_process_and_local_structs :: proc(t: ^testing.T) {
+	src := `package sample
+
+import "core:io"
+import "core:os"
+import "core:strings"
+
+start_child :: proc(allowed: bool) -> (p: os.Process, err: os.Error) {
+	if !allowed { return {}, io.Error.Permission_Denied }
+	return {}, nil
+}
+
+capture :: proc(p: os.Process) -> (int, []u8, cstring) {
+	Errors :: struct {
+		bytes: [dynamic]u8,
+	}
+	errors := new(Errors)
+	s := errors.bytes[:]
+	delete(errors.bytes)
+	free(errors)
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "/proc/self/exe")
+	c := strings.to_cstring(&b) or_else ""
+	return p.pid, s, c
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["io_error_to_os_error"], 1)
+	testing.expect_value(t, stats.rule_counts["strings_to_cstring"], 1)
+	testing.expect_value(t, stats.rule_counts["os_process_pid_read"], 1)
+	testing.expectf(t, strings.contains(out, "return {}, os.Error.Permission_Denied"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "s := collections.array_alloc_slice(&errors.bytes)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.array_alloc_destroy(&errors.bytes)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "memory.Allocator_Error"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "return int(p.pid), s, c"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave19_render_atomics_and_fmt :: proc(t: ^testing.T) {
+	src := `package sample
+
+import "core:fmt"
+import "core:log"
+import "core:mem"
+import "core:slice"
+import "core:sync"
+import "core:time"
+
+State :: enum { Not_Started, Creating, Ready, Failed }
+Flag :: enum u32 { A, B }
+Flags :: distinct bit_set[Flag; u32]
+Preload :: struct { state: State }
+Item :: struct { a, b: int }
+
+exercise :: proc(p: ^Preload, a, b: ^Item, ok: bool, bound: time.Duration, name: cstring, h: [^]f16, loc := #caller_location) -> (int, []u8, string) {
+	F :: Flags{.A}
+	_ = .A in F
+	st := sync.atomic_load(&p.state)
+	sync.atomic_store(&p.state, ok ? .Ready : .Failed)
+	log.errorf("bad %s", name, location = loc)
+	log.warnf("slow %v", bound)
+	cmp := mem.compare_ptrs(a, b, size_of(Item))
+	raw := mem.ptr_to_bytes(a)
+	slice.ptr_swap_non_overlapping(a, b, size_of(Item))
+	msg := fmt.tprintf("%v %s %v %v", st, name, bound, h[0])
+	return cmp, raw, msg
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["strip_distinct_bit_set"], 1)
+	testing.expect_value(t, stats.rule_counts["local_const_comp_lit_to_var"], 1)
+	testing.expect_value(t, stats.rule_counts["qualify_atomic_enum_dot"], 2)
+	testing.expect_value(t, stats.rule_counts["log_fmt_call"], 2)
+	testing.expect_value(t, stats.rule_counts["mem_compare_ptrs"], 1)
+	testing.expect_value(t, stats.rule_counts["mem_ptr_to_bytes"], 1)
+	testing.expect_value(t, stats.rule_counts["slice_ptr_swap_non_overlapping"], 1)
+	testing.expectf(t, strings.contains(out, "Flags :: bit_set[Flag; u32]"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "F := Flags{.A}"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "sync.atomic_store(&p.state, ok ? State.Ready : State.Failed)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `log.error(fmt.printf_alloc(context.allocator, "bad %s", fmt.value(string(name))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, `log.warning(fmt.printf_alloc(context.allocator, "slow %v", fmt.value(i64(bound))))`), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "mem.bytes_compare(([^]u8)(a)[:int(size_of(Item))], ([^]u8)(b)[:int(size_of(Item))])"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "([^]u8)(a)[:size_of((a)^)]"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "fmt.value(int(st))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "fmt.value(string(name))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "fmt.value(i64(bound))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "fmt.value(math.f16_to_f32(h[0]))"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
+
+@(test)
+test_wave19_stdlib_os_slice_strings_posix :: proc(t: ^testing.T) {
+	src := `package sample
+
+import "core:fmt"
+import "core:os"
+import "core:slice"
+import "core:strings"
+import "core:sys/linux"
+import "core:sys/posix"
+
+Outcome :: enum { None, Ok }
+
+is_space :: proc(r: rune) -> bool { return r == ' ' }
+on_sig :: proc "c" (sig: posix.Signal) {}
+
+exercise :: proc(rec: map[string]string, a, b: []string, fi: os.File_Info, mode: linux.Mode) -> (bool, string, []string, string) {
+	has := os.is_file("/tmp/a")
+	tmp, _ := os.temp_dir(context.temp_allocator)
+	switch fi.type {
+	case .Regular:
+	case .Directory:
+	case .Undetermined, .Symlink, .Named_Pipe, .Socket, .Block_Device, .Character_Device:
+	}
+	posix.signal(.SIGTERM, on_sig)
+	keys, _ := slice.map_keys(rec, context.temp_allocator)
+	_ = keys
+	joined := slice.concatenate([][]string{a, b}, context.temp_allocator)
+	trimmed := strings.trim_right_proc(strings.trim_left_proc(" hi ", is_space), is_space)
+	for x in Outcome {
+		_ = fmt.tprintf("%v", x)
+	}
+	lnk := linux.S_ISLNK(mode)
+	return has && lnk, tmp, joined, trimmed
+}
+`
+	out, stats, ok := run_translate(src)
+	defer delete(out)
+	defer stats_destroy(&stats)
+
+	testing.expect(t, ok)
+	testing.expect_value(t, stats.parse_errors, 0)
+	testing.expect_value(t, stats.rule_counts["os_is_file"], 1)
+	testing.expect_value(t, stats.rule_counts["os_temp_dir_to_temp_directory"], 1)
+	testing.expect_value(t, stats.rule_counts["os_file_type_case_variant"], 1)
+	testing.expect_value(t, stats.rule_counts["posix_signal_handler_rawptr"], 1)
+	testing.expect_value(t, stats.rule_counts["slice_map_keys"], 1)
+	testing.expect_value(t, stats.rule_counts["slice_concatenate"], 1)
+	testing.expect_value(t, stats.rule_counts["strings_trim_proc"], 2)
+	testing.expect_value(t, stats.rule_counts["fmt_value_enum"], 1)
+	testing.expect_value(t, stats.rule_counts["linux_s_islnk"], 1)
+	testing.expectf(t, strings.contains(out, "os.path_exists(_p) && !os.is_directory(_p)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "os.temp_directory(context.allocator)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "case .Other, .Symlink:"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "posix.signal(.SIGTERM, transmute(rawptr)(on_sig))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "collections.Map(string, string)"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "utf8.decode_rune_string"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "utf8.decode_last_rune_string"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "fmt.value(int(x))"), "got:\n%s", out)
+	testing.expectf(t, strings.contains(out, "(transmute(u32)(mode) & linux.S_IFMT) == u32(0o120000)"), "got:\n%s", out)
+	testing.expectf(t, !strings.contains(out, "%!("), "format error in:\n%s", out)
+}
