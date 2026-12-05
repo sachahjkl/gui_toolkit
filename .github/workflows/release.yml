@@ -43,7 +43,7 @@ jobs:
           New-Item -ItemType Directory -Force build | Out-Null
           formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/trame -o build/trame.obj
           if ($LASTEXITCODE) { exit 1 }
-          lld-link build/trame.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/trame.exe
+          lld-link build/trame.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/trame.exe
           if ($LASTEXITCODE) { exit 1 }
           Remove-Item -Force -ErrorAction SilentlyContinue build/trame.obj
           ./build/trame.exe demos -out:build/demos
@@ -91,7 +91,7 @@ jobs:
           New-Item -ItemType Directory -Force build | Out-Null
           formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/trame -o build/trame.obj
           if ($LASTEXITCODE) { exit 1 }
-          lld-link build/trame.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/trame.exe
+          lld-link build/trame.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/trame.exe
           if ($LASTEXITCODE) { exit 1 }
           Remove-Item -Force -ErrorAction SilentlyContinue build/trame.obj
           ./build/trame.exe native_package -out:build/release
