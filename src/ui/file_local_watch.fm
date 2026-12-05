@@ -88,10 +88,31 @@ local_watch_start :: proc(s: ^State) -> ^File_Local_Watch {
 // running at all (more than 20 s on the CI's WARP runner, where test programs side by side make frames without a
 // pause: a file made in the folder shown never showed). It frees itself with the allocator it was made with, after its
 // owner may be gone: the process's heap, not the caller's, which may be a test's tracker, destroyed by then.
+@(private = "file")
+Watch_Thread_Start :: struct {
+	data: rawptr,
+	run:  proc(data: rawptr),
+	name: string,
+}
+
+@(private = "file")
+watch_thread_entry :: proc(raw: rawptr) {
+	st := (^Watch_Thread_Start)(raw)
+	data, run, name := st.data, st.run, st.name
+	memory.allocator_free_ptr(os.heap_allocator(), st)
+	watch_thread_name_set(name)
+	memory.allocator_free_all(context.temp_allocator)
+	run(data)
+}
+
 @(private)
 folder_watch_thread_start :: proc(data: rawptr, run: proc(data: rawptr), name: string) -> ^thread.Thread {
 	_ctx_0 := context; _ctx_0.allocator = os.heap_allocator(); context = _ctx_0
-	return thread.create_and_start_with_data(data, run, self_cleanup = true, name = name)
+	st := memory.allocator_new(os.heap_allocator(), Watch_Thread_Start)
+	st^ = Watch_Thread_Start{data = data, run = run, name = name}
+	th := thread.create_and_start_with_data(rawptr(st), watch_thread_entry, self_cleanup = true, name = name)
+	if th == nil { memory.allocator_free_ptr(os.heap_allocator(), st) }
+	return th
 }
 
 // The waiting thread: what it is told goes to `told`, and one wake is posted while none is queued.

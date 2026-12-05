@@ -196,7 +196,7 @@ bands_are_their_definition :: proc(t: ^testing.T) {
 	GLYPHS :: 300
 	s := setup(t)
 	defer teardown(s)
-	q :: proc(v: f32) -> f32 { return f32(math.f32_to_f16(f32(v))) }
+	q :: proc(v: f32) -> f32 { return math.f16_to_f32(math.f32_to_f16(v)) }
 	in_band :: proc(c: Curve, axis, band, n: int, lo, span: f32) -> bool {
 		if c.lo[axis] == c.hi[axis] { return false }   // parallel to the band's rays
 		a := lo + span * f32(band) / f32(n) - font.BAND_EPSILON

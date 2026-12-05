@@ -24,11 +24,19 @@ timefmt :: #import "../timefmt"
 
 NO_STATE_MESSAGE :: "ui: no begin_build on this thread"
 
+@(private)
+ui_trap :: proc(msg: string, loc := #caller_location) -> ! {
+	if context.assertion_failed != nil {
+		context.assertion_failed(msg, loc)
+	}
+	panic(msg)
+}
+
 // The thread's current state. A public proc called on a thread where no begin_build (nor init, use) selected one stops here, saying so,
 // instead of crashing further on a nil state: one branch.
 @(private)
 gs :: #force_inline proc() -> ^State {
-	if current == nil { panic(NO_STATE_MESSAGE) }
+	if current == nil { ui_trap(NO_STATE_MESSAGE) }
 	return current
 }
 
@@ -254,7 +262,7 @@ inactive :: proc() -> bool { return current != nil && current.inactive }
 begin_build :: proc(s: ^State, p: Build_Params) {
 	base.interface_thread_mark()   // (from now on, a call of the toolkit that blocks on this thread is said: base.blocking)
 	// (a frame made from a message pumped during a build: a loop of the system such as TrackPopupMenu, a modal dialog)
-	assert(build_of == nil, "ui: begin_build inside another build")
+	if build_of != nil { ui_trap("ui: begin_build inside another build") }
 	build_of = s
 	use(s)
 	s.build_index += 1

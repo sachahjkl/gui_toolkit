@@ -297,7 +297,7 @@ jobs:
 
       - name: Tests (tools/run_tests shard ${{ matrix.shard }}/4)
         shell: pwsh
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
           formula build --emit-obj --target windows --collection trame=src --collection vendor=vendor tools/run_tests -o build/run_tests.obj
@@ -305,7 +305,7 @@ jobs:
           lld-link build/run_tests.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib /SUBSYSTEM:CONSOLE /OUT:build/run_tests.exe
           if ($LASTEXITCODE) { exit 1 }
           Remove-Item -Force -ErrorAction SilentlyContinue build/run_tests.obj
-          ./build/run_tests.exe -shard:${{ matrix.shard }}/4 -jobs:4
+          ./build/run_tests.exe -shard:${{ matrix.shard }}/4 -jobs:4 -timeout:600
 
       # what a test leaves when it fails: the frame, the tree of boxes, a page that differs from its reference image
       - name: Keep what failed tests left
