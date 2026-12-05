@@ -20,7 +20,7 @@ toolbox :: #import "../../src/toolbox"
 // The folders a cited path starts with.
 @(private = "file") PATH_ROOTS :: [14]string{"tools", "examples", "tests", "docs", "src", "native", "res", "assets", "ui", "draw", "render", "font", "platform", "devtools"}
 // The packages whose names are checked: `ui.box`, `cdp.connect`.
-@(private = "file") PACKAGES :: [32]string{"ui", "draw", "render", "font", "platform", "config", "arena", "instance", "testkit", "i18n", "fsx", "flate", "devtools", "cdp", "site", "desktop", "process", "update", "paint", "png", "qr", "toolbox", "svg", "mermaid", "store", "notices", "crash", "flowgraph", "undo", "licence", "signing", "filesearch"}
+@(private = "file") PACKAGES :: [31]string{"ui", "draw", "render", "font", "platform", "config", "instance", "testkit", "i18n", "fsx", "flate", "devtools", "cdp", "site", "desktop", "process", "update", "paint", "png", "qr", "toolbox", "svg", "mermaid", "store", "notices", "crash", "flowgraph", "undo", "licence", "signing", "filesearch"}
 // Flags of other programs (git, cargo).
 @(private = "file") SYSTEM_FLAGS :: [7]string{"--recursive", "--init", "--locked", "--release", "--force", "--target-dir", "--no-verify"}
 @(private = "file") NOT_NAMES :: [6]string{"fm", "odin", "md", "mjs", "exe", "wgsl"}

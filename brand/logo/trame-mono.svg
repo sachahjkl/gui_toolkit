@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Trame monochrome mark">
+  <!-- Pure currentColor monochrome layered panes (ideal for 16px-32px icons, favicons, and badges) -->
+  <g id="pane-back" transform="translate(49, 76) matrix(0.84, -0.36, 0, 1, 0, 0)">
+    <rect x="0" y="0" width="110" height="102" rx="16" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-opacity="0.55" stroke-width="7"/>
+  </g>
+  <g id="pane-mid" transform="translate(82, 97) matrix(0.84, -0.36, 0, 1, 0, 0)">
+    <rect x="0" y="0" width="110" height="102" rx="16" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-opacity="0.80" stroke-width="7.5"/>
+  </g>
+  <g id="pane-front" transform="translate(115, 118) matrix(0.84, -0.36, 0, 1, 0, 0)">
+    <rect x="0" y="0" width="110" height="102" rx="16" fill="currentColor" fill-opacity="0.32" stroke="currentColor" stroke-width="8"/>
+  </g>
+</svg>

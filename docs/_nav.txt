@@ -6,11 +6,6 @@
 Start
   getting-started.md  Getting started
   builds.md           What a build holds
-
-Plugins
-  gt-runtime.md       Plugins and gt-runtime
-  plugin-api.md       The plugin API
-  plugins.md          plugins: plugins in a program
   skills.md           Agent skills
 
 Drawing and text
@@ -102,7 +97,6 @@ Platform and system
   config.md           config: preferences
   store.md            store: small files of keys and values
   json.md             json: JSON read and written
-  js.md               js: a JavaScript engine
   notices.md          notices: what the user missed
   capture.md          capture: screens and windows as pictures
   film.md             film: videos of an interface
@@ -116,7 +110,6 @@ Frames and threads
   post.md             Calls from other threads
   tasks.md            Work off the interface's thread
   locks.md            Locks
-  arena.md            arena: lifetimes
   flate.md            flate: DEFLATE streams
   png.md              png: the PNG codec
   gif.md              gif: animated GIF encoder and decoder

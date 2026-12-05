@@ -86,7 +86,7 @@ Session :: struct {
 	field_valid:         [MAX_FIELDS]bool,
 
 	baseline:            Snapshot,
-	undo_stack:          undo.Stack(Snapshot),
+	history:             undo.Tree(Snapshot),
 	owned_strings:       [MAX_FIELDS]string,
 	line_edits:          [MAX_FIELDS]ui.Line_Edit,
 	line_edit_focused:   [MAX_FIELDS]bool,
@@ -96,7 +96,7 @@ Session :: struct {
 	color_pick:          ui.Color_Pick,
 
 	drag_active:         bool,
-	drag_before:         Snapshot,
+	drag_field:          int,
 	active_handle_field: int,
 
 	source_path:         string,
@@ -149,6 +149,7 @@ session_init_raw :: proc(
 	sess.data = data
 	sess.type_id = type_id
 	sess.open_color_field = -1
+	sess.drag_field = -1
 	sess.active_handle_field = -1
 	sess.auto_save_delay_ms = DEFAULT_AUTO_SAVE_DELAY_MS
 	sess.pool = pool
@@ -173,6 +174,7 @@ session_init_raw :: proc(
 	}
 
 	sess.baseline = snapshot_capture(sess, a)
+	undo.tree_init(&sess.history, snapshot_capture(sess, a), "Initial", "", a)
 
 	effective_path := source_path != "" ? source_path : schema.source_file
 	sess.source_path = strings.clone_or_empty(a, effective_path)
@@ -210,10 +212,7 @@ session_destroy :: proc(sess: ^Session) {
 	}
 
 	snapshot_destroy(&sess.baseline, a)
-	if sess.drag_active {
-		snapshot_destroy(&sess.drag_before, a)
-	}
-	undo.destroy(&sess.undo_stack, snapshot_free_heap)
+	undo.tree_destroy(&sess.history, snapshot_free_heap)
 	for i in 0 ..< MAX_FIELDS {
 		if len(sess.owned_strings[i]) > 0 {
 			memory.allocator_free_string(a, sess.owned_strings[i])
@@ -367,58 +366,148 @@ snapshot_free_heap :: proc(snap: ^Snapshot) {
 	snapshot_destroy(snap, os.heap_allocator())
 }
 
-session_push_undo :: proc(sess: ^Session, before: Snapshot) {
-	undo.push(&sess.undo_stack, before, UNDO_LIMIT, snapshot_free_heap)
+// Commits the current live struct state as a new child node in the branching undo tree.
+session_commit_edit :: proc(sess: ^Session, label: string, detail: string = "") -> i32 {
+	if sess == nil do return undo.NO_NODE
+	snap := snapshot_capture(sess, os.heap_allocator())
+	id := undo.tree_commit(&sess.history, snap, label, detail, UNDO_LIMIT, snapshot_free_heap)
+	session_mark_dirty(sess)
+	return id
+}
+
+// Commits the current live struct state with a human-readable label and detail derived from `field_idx`.
+session_commit_field_edit :: proc(sess: ^Session, field_idx: int) -> i32 {
+	if sess == nil do return undo.NO_NODE
+	if field_idx < 0 || field_idx >= sess.schema.field_count || !sess.field_valid[field_idx] {
+		return session_commit_edit(sess, "Edit")
+	}
+	spec := &sess.schema.fields[field_idx]
+	ptr := session_field_ptr(sess, field_idx)
+	name := field_display_label(spec)
+	if ptr == nil {
+		return session_commit_edit(sess, name)
+	}
+
+	label := name
+	detail := ""
+	switch spec.kind {
+	case .Float:
+		v := read_float_value(ptr, sess.field_types[field_idx])
+		val_str := format_field_literal(context.temp_allocator, .Float, ptr, sess.field_types[field_idx], spec)
+		if spec.has_range && spec.range.unit != "" {
+			label = fmt.printf_alloc(context.temp_allocator, "%s %s %s", fmt.value(name), fmt.value(val_str), fmt.value(spec.range.unit))
+		} else {
+			label = fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(name), fmt.value(val_str))
+		}
+		detail = fmt.printf_alloc(context.temp_allocator, "%s = %s", fmt.value(spec.name), fmt.value(val_str))
+		_ = v
+	case .Int:
+		val_str := format_field_literal(context.temp_allocator, .Int, ptr, sess.field_types[field_idx], spec)
+		if spec.has_range && spec.range.unit != "" {
+			label = fmt.printf_alloc(context.temp_allocator, "%s %s %s", fmt.value(name), fmt.value(val_str), fmt.value(spec.range.unit))
+		} else {
+			label = fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(name), fmt.value(val_str))
+		}
+		detail = fmt.printf_alloc(context.temp_allocator, "%s = %s", fmt.value(spec.name), fmt.value(val_str))
+	case .Bool:
+		bv := read_bool_value(ptr, sess.field_types[field_idx])
+		label = fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(name), fmt.value(bv ? "on" : "off"))
+		detail = fmt.printf_alloc(context.temp_allocator, "%s = %s", fmt.value(spec.name), fmt.value(bv ? "true" : "false"))
+	case .Enum:
+		val_str := format_field_literal(context.temp_allocator, .Enum, ptr, sess.field_types[field_idx], spec)
+		shown := strings.has_prefix(val_str, ".") ? val_str[1:] : val_str
+		label = fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(name), fmt.value(shown))
+		detail = fmt.printf_alloc(context.temp_allocator, "%s = %s", fmt.value(spec.name), fmt.value(val_str))
+	case .Color:
+		c := (^ui.Color)(ptr)^
+		r := clamp(int(c[0] * 255 + 0.5), 0, 255)
+		g := clamp(int(c[1] * 255 + 0.5), 0, 255)
+		b := clamp(int(c[2] * 255 + 0.5), 0, 255)
+		label = fmt.printf_alloc(context.temp_allocator, "%s color", fmt.value(name))
+		detail = fmt.printf_alloc(context.temp_allocator, "#%02X%02X%02X", fmt.value(r), fmt.value(g), fmt.value(b))
+	case .String:
+		label = name
+		detail = (^string)(ptr)^
+	case .Vec2, .Vec3, .Vec4:
+		label = name
+		detail = format_field_literal(context.temp_allocator, spec.kind, ptr, sess.field_types[field_idx], spec)
+	case .Unsupported:
+	}
+
+	return session_commit_edit(sess, label, detail)
 }
 
 session_can_undo :: proc(sess: ^Session) -> bool {
-	return undo.can_undo(&sess.undo_stack)
+	if sess == nil do return false
+	return undo.tree_can_undo(&sess.history)
 }
 
 session_can_redo :: proc(sess: ^Session) -> bool {
-	return undo.can_redo(&sess.undo_stack)
+	if sess == nil do return false
+	return undo.tree_can_redo(&sess.history)
+}
+
+session_history_count :: proc(sess: ^Session) -> int {
+	if sess == nil do return 0
+	return undo.tree_node_count(&sess.history)
+}
+
+session_history_branches :: proc(sess: ^Session) -> int {
+	if sess == nil do return 0
+	return undo.tree_branch_count(&sess.history)
 }
 
 session_undo :: proc(sess: ^Session) -> bool {
-	if !undo.can_undo(&sess.undo_stack) do return false
-	a := os.heap_allocator()
-	now := snapshot_capture(sess, a)
-	back, ok := undo.undo(&sess.undo_stack, now)
-	if !ok {
-		snapshot_destroy(&now, a)
-		return false
-	}
-	snapshot_apply(sess, &back)
-	snapshot_destroy(&back, a)
+	if sess == nil do return false
+	snap, ok := undo.tree_undo(&sess.history)
+	if !ok do return false
+	snapshot_apply(sess, snap)
 	session_mark_dirty(sess)
 	session_refresh_preview(sess)
 	return true
 }
 
 session_redo :: proc(sess: ^Session) -> bool {
-	if !undo.can_redo(&sess.undo_stack) do return false
-	a := os.heap_allocator()
-	now := snapshot_capture(sess, a)
-	again, ok := undo.redo(&sess.undo_stack, now)
-	if !ok {
-		snapshot_destroy(&now, a)
-		return false
-	}
-	snapshot_apply(sess, &again)
-	snapshot_destroy(&again, a)
+	if sess == nil do return false
+	snap, ok := undo.tree_redo(&sess.history)
+	if !ok do return false
+	snapshot_apply(sess, snap)
 	session_mark_dirty(sess)
 	session_refresh_preview(sess)
 	return true
 }
 
-// Reverts all fields back to the last synced baseline (recording an undo step first).
+// Jumps directly to any alive history node, restoring its snapshot and updating the active redo path.
+session_jump :: proc(sess: ^Session, node_id: i32) -> bool {
+	if sess == nil do return false
+	snap, ok := undo.tree_jump(&sess.history, node_id)
+	if !ok do return false
+	snapshot_apply(sess, snap)
+	session_mark_dirty(sess)
+	session_refresh_preview(sess)
+	return true
+}
+
+// Removes a history branch (refuses root or strict ancestors of current).
+session_prune :: proc(sess: ^Session, node_id: i32) -> bool {
+	if sess == nil do return false
+	prev := sess.history.current
+	if !undo.tree_prune(&sess.history, node_id, snapshot_free_heap) do return false
+	if sess.history.current != prev {
+		if snap, ok := undo.tree_current(&sess.history); ok {
+			snapshot_apply(sess, snap)
+			session_mark_dirty(sess)
+			session_refresh_preview(sess)
+		}
+	}
+	return true
+}
+
+// Reverts all fields back to the last synced baseline (recording a "Reset" commit in the history tree).
 session_reset :: proc(sess: ^Session) -> bool {
 	if !session_is_dirty(sess) do return false
-	a := os.heap_allocator()
-	before := snapshot_capture(sess, a)
-	session_push_undo(sess, before)
 	snapshot_apply(sess, &sess.baseline)
-	session_mark_dirty(sess)
+	_ = session_commit_edit(sess, "Reset", "Reverted to baseline")
 	session_refresh_preview(sess)
 	return true
 }

@@ -21,9 +21,10 @@ inspector :: proc(sess: ^Session) {
 	st := ui.current_state()
 	mouse_down := st != nil && (.Left in st.buttons_down)
 	if sess.drag_active && !mouse_down {
-		session_push_undo(sess, sess.drag_before)
-		sess.drag_before = {}
+		_ = session_commit_field_edit(sess, sess.drag_field)
 		sess.drag_active = false
+		sess.drag_field = -1
+		sess.active_handle_field = -1
 	}
 
 	if ui.dense_scope() {
@@ -148,7 +149,7 @@ inspector :: proc(sess: ^Session) {
 }
 
 // Renders the live `.fm` Source Morph diff preview pane showing the exact AST-patched lines.
-code_preview :: proc(sess: ^Session) {
+code_preview :: proc(sess: ^Session, show_header: bool = true) {
 	if sess == nil do return
 	session_poll(sess)
 
@@ -159,36 +160,38 @@ code_preview :: proc(sess: ^Session) {
 
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column(id = "###designer_code_pane") {
-			// Header bar with file basename, target symbol, and dirty count.
-			ui.next({width = ui.fill(), height = ui.px(math.round(em * 2.1)), axis = .X, cross = .Center, bg = ui.color("well")})
-			if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom, .Draw_Side_Top}, "###designer_code_hdr") {
-				ui.spacer(ui.px(pad))
-				ui.icon(lucide.CODE_2, math.round(em * 1.1), icon_font = ui.lucide_icons())
-				ui.spacer(ui.px(gap * 2))
-				ui.next({width = ui.text_size(0), height = ui.pct(1)})
-				ui.build_box({.Draw_Text, .No_Text_Trunc}, "Source Morph###label")
-				ui.spacer(ui.px(gap * 2))
-				sym := sess.schema.source_symbol != "" ? sess.schema.source_symbol : sess.schema.type_name
-				if sym != "" {
-					ui.pill("morph_sym", sym, "", ui.color("accent"), {mono = true})
-				}
-				ui.spacer(ui.fill())
-				base_name := path_basename(sess.source_path)
-				if base_name != "" {
-					ui.next({width = ui.text_size(0), height = ui.pct(1), font = ui.mono_font()})
-					if ui.tags("weak") {
-						ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###file", fmt.value(base_name)))
-					}
+			if show_header {
+				// Header bar with file basename, target symbol, and dirty count.
+				ui.next({width = ui.fill(), height = ui.px(math.round(em * 2.1)), axis = .X, cross = .Center, bg = ui.color("well")})
+				if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom, .Draw_Side_Top}, "###designer_code_hdr") {
+					ui.spacer(ui.px(pad))
+					ui.icon(lucide.CODE_2, math.round(em * 1.1), icon_font = ui.lucide_icons())
 					ui.spacer(ui.px(gap * 2))
+					ui.next({width = ui.text_size(0), height = ui.pct(1)})
+					ui.build_box({.Draw_Text, .No_Text_Trunc}, "Source Morph###label")
+					ui.spacer(ui.px(gap * 2))
+					sym := sess.schema.source_symbol != "" ? sess.schema.source_symbol : sess.schema.type_name
+					if sym != "" {
+						ui.pill("morph_sym", sym, "", ui.color("accent"), {mono = true})
+					}
+					ui.spacer(ui.fill())
+					base_name := path_basename(sess.source_path)
+					if base_name != "" {
+						ui.next({width = ui.text_size(0), height = ui.pct(1), font = ui.mono_font()})
+						if ui.tags("weak") {
+							ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###file", fmt.value(base_name)))
+						}
+						ui.spacer(ui.px(gap * 2))
+					}
+					dirty_n := session_dirty_count(sess)
+					if dirty_n > 0 {
+						lbl := dirty_n == 1 ? "1 edit" : fmt.printf_alloc(context.temp_allocator, "%d edits", fmt.value(dirty_n))
+						ui.pill("morph_dirty", lbl, lucide.PENCIL, ui.hue(.Yellow))
+					} else {
+						ui.pill("morph_clean", "Synced", lucide.CHECK, ui.hue(.Green))
+					}
+					ui.spacer(ui.px(pad))
 				}
-				dirty_n := session_dirty_count(sess)
-				if dirty_n > 0 {
-					lbl := dirty_n == 1 ? "1 edit" : fmt.printf_alloc(context.temp_allocator, "%d edits", fmt.value(dirty_n))
-					ui.pill("morph_dirty", lbl, lucide.PENCIL, ui.hue(.Yellow))
-				} else {
-					ui.pill("morph_clean", "Synced", lucide.CHECK, ui.hue(.Green))
-				}
-				ui.spacer(ui.px(pad))
 			}
 
 			// Diff content body.
@@ -311,8 +314,6 @@ render_field_row :: proc(sess: ^Session, idx: int, in_section: bool, mouse_down:
 			return
 		}
 
-		a := os.heap_allocator()
-		before := snapshot_capture(sess, a)
 		changed := false
 		continuous := false
 
@@ -462,18 +463,12 @@ render_field_row :: proc(sess: ^Session, idx: int, in_section: bool, mouse_down:
 
 		if changed {
 			if continuous && mouse_down {
-				if !sess.drag_active {
-					sess.drag_active = true
-					sess.drag_before = before
-				} else {
-					snapshot_destroy(&before, a)
-				}
+				sess.drag_active = true
+				sess.drag_field = idx
+				session_mark_dirty(sess)
 			} else {
-				session_push_undo(sess, before)
+				_ = session_commit_field_edit(sess, idx)
 			}
-			session_mark_dirty(sess)
-		} else {
-			snapshot_destroy(&before, a)
 		}
 
 		ui.spacer(ui.px(math.round(em * 0.45)))

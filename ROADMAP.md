@@ -248,23 +248,6 @@
 - **Personal keys and aliases in Wren.** A person sets a key or an alias for a command the same way in every program:
   papier, classeur, inspecteur, cliche and Tower read the toolkit's keymap; Wren moves to it last (its
   `Command.name` becomes `ui.Command.id`). Intent: [src/md/features/keymap.md](src/md/features/keymap.md), "Migration".
-- **Plugins in JavaScript.** A person adds commands, settings and views to a program with a plugin, which reaches only
-  what they granted and never slows the window. Done: commands and toasts, views, settings (API level 3), `gt-runtime`
-  with its JavaScript demos, the API explorer on the site, the plugin host in a process of its own (a crash or a hang of
-  a plugin no longer reaches the program), capabilities (API level 4: the grant dialog, the plugin's data folder,
-  files, `fetch` by origin, the clipboard, all done by the program's broker), lazy lists (API level 5), the process's
-  sandbox on Linux, rich views (API level 6: icons by name, tones, badges, highlights), a program's own module
-  (`from "app"`: the mechanism, its calls, events, permissions and generated `app.d.ts`), palette sources, menu and
-  tool bar entries and a manifest's languages (API level 7), a plugin's settings' titles that follow the language
-  without a reload, a lazy list's active row and its `onActivate` (API level 8). Next: Tower turns plugins
-  on and writes its module (sessions, messages, the composer) in its own repository. Intent:
-  [src/md/features/plugins.md](src/md/features/plugins.md).
-- **A plugin's process sandboxed by the system on Windows and macOS.** On Linux a plugin's process opens no file and no
-  socket by itself (Landlock and a seccomp filter); elsewhere it still has the person's rights. Left: Windows, an
-  AppContainer or a restricted token with a low integrity level, given by the program when it starts the process
-  (`sandbox_spawn`; its pipes inherited, nothing else); macOS, the profile of `sandbox_init` once the toolkit builds
-  there. Each is done when `tests/plugins/sandbox_test.fm` sees "escaped: none" there. Intent:
-  [src/md/features/plugins.md](src/md/features/plugins.md), "As built: the sandbox".
 - **Binary delta updates.** Releases ship a signed binary patch alongside the full executable so `gt:update` downloads
   only the changed bytes between versions and reconstructs the verified target binary locally, cutting update download
   size and wait time on slow connections. Intent: [src/md/features/updates.md](src/md/features/updates.md).

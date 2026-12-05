@@ -19,9 +19,9 @@ fm_target :: #import "base:target"
 }
 
 // The examples, and the ones the CI builds on each system.
-EXAMPLES       :: [16]string{"hello", "fidget", "todo", "smoke", "transforms", "effects", "stream", "panes", "docking", "cursors", "markdown", "whatsnew", "showcase", "plugins", "debug_panel", "designer"}
-CI_EXAMPLES_WINDOWS :: [11]string{"hello", "fidget", "todo", "smoke", "transforms", "effects", "docking", "showcase", "plugins", "debug_panel", "designer"}
-CI_EXAMPLES_LINUX   :: [11]string{"hello", "smoke", "todo", "markdown", "panes", "docking", "whatsnew", "showcase", "plugins", "debug_panel", "designer"}
+EXAMPLES       :: [15]string{"hello", "fidget", "todo", "smoke", "transforms", "effects", "stream", "panes", "docking", "cursors", "markdown", "whatsnew", "showcase", "debug_panel", "designer"}
+CI_EXAMPLES_WINDOWS :: [10]string{"hello", "fidget", "todo", "smoke", "transforms", "effects", "docking", "showcase", "debug_panel", "designer"}
+CI_EXAMPLES_LINUX   :: [10]string{"hello", "smoke", "todo", "markdown", "panes", "docking", "whatsnew", "showcase", "debug_panel", "designer"}
 
 
 // The packages of the library: every folder under src/ that holds Formula files (a list written by hand forgot ten).
@@ -96,7 +96,7 @@ run_build :: proc(args: []string) -> string {
 	known := false
 	for e in EXAMPLES { known ||= e == example }
 	all := EXAMPLES
-	if !known { return fmt.printf_alloc(context.temp_allocator, "no example nor program %s (%s, %s)", fmt.value(example), fmt.value((strings.join(context.temp_allocator, all[:], ", ") or_else "")), fmt.value("gt-runtime")) }
+	if !known { return fmt.printf_alloc(context.temp_allocator, "no example nor program %s (%s, %s)", fmt.value(example), fmt.value((strings.join(context.temp_allocator, all[:], ", ") or_else "")), fmt.value("file-picker")) }
 	return build_example(toolkit_root(), example, debug, minimal = fast)
 }
 
@@ -105,10 +105,9 @@ build_example :: proc(root, example: string, debug: bool, devtools: bool = true,
 	return build_program(root, "examples", example, debug, devtools, minimal = minimal)
 }
 
-// The programs the toolkit ships (apps/<name>), built as an example is: gt-runtime, which runs one plugin as an
-// application (src/md/features/plugins.md), and file-picker, the file picker any program calls (gt-file-picker,
-// src/md/features/file-picker.md). Without the devtools endpoint unless asked: a person runs them.
-APPS :: [2]string{"gt-runtime", "file-picker"}
+// The programs the toolkit ships (apps/<name>), built as an example is: file-picker, the file picker any program calls
+// (gt-file-picker, src/md/features/file-picker.md). Without the devtools endpoint unless asked: a person runs them.
+APPS :: [1]string{"file-picker"}
 
 // The executable of a program of apps/ (its folder's name, else what its users call).
 app_exe :: proc(app: string) -> string { return app == "file-picker" ? "gt-file-picker" : app }
@@ -338,10 +337,8 @@ run_ci :: proc(args: []string) -> string {
 		have, _ := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, join({root, "src", "lucide", "lucide.fm"}))
 		if why != "" || string(have) != lucide_source(icons) { collections.array_alloc_append(&failed, "src/lucide/lucide.fm is not what gen_lucide makes of lucide.ttf") }
 	}
-	// (the plugin API's files as its declarations make them: a call changed without its .d.ts, or an old level broken)
-	if why := run_plugin_api({"-check"}); why != "" { collections.array_alloc_append(&failed, fmt.printf_alloc(context.allocator, "plugin_api: %s", fmt.value(why))) }
-	// (the skills as the release and the site will publish them: a reference renamed in docs/, or a level the skill no
-	// longer names, fails here and not in the Release workflow)
+	// (the skills as the release and the site will publish them: a reference renamed in docs/
+	// fails here and not in the Release workflow)
 	if why := run_skills({"-check"}); why != "" { collections.array_alloc_append(&failed, fmt.printf_alloc(context.allocator, "skills: %s", fmt.value(why))) }
 	// (the renderer and app shaders as Shokado compiles them from the Bento sources on disk)
 	_ = os.make_directory_all_err(join({root, "build"}))

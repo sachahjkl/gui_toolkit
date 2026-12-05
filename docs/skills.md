@@ -1,16 +1,14 @@
 # Agent skills
 
-Two skills teach a coding agent to work with the toolkit. opencode and Claude Code load them when a task needs them.
-Each skill is a `SKILL.md` and the references it names: pages of this documentation and the plugin API's types,
+One skill teaches a coding agent to work with the toolkit. opencode and Claude Code load it when a task needs it.
+The skill is a `SKILL.md` and the references it names: pages of this documentation,
 copied when the skill is published.
 
 | Skill | What it is for |
 |---|---|
-| `gt-plugin` | Writing, running and testing a plugin in JavaScript for a program of the toolkit, or a small application for gt-runtime: the manifest, views, lazy lists, settings, permissions. |
-| `gui-toolkit` | Building or changing a program in Odin on the toolkit: where state lives, work off the interface's thread, the tests, the changelog, and which page of this documentation to read for each subject. |
+| `gui-toolkit` | Building or changing a program on the toolkit: where state lives, work off the interface's thread, the tests, the changelog, and which page of this documentation to read for each subject. |
 
-Their sources are [skills/gt-plugin/SKILL.md](../skills/gt-plugin/SKILL.md) and
-[skills/gui-toolkit/SKILL.md](../skills/gui-toolkit/SKILL.md).
+Its source is [skills/gui-toolkit/SKILL.md](../skills/gui-toolkit/SKILL.md).
 
 ## Install them in opencode
 
@@ -26,7 +24,7 @@ opencode downloads the skills from there. The catalog's version is the toolkit's
 them again after each release.
 
 Or unpack `gt-skills.zip` from the [latest release](https://github.com/sachahjkl/gui_toolkit/releases/latest) into
-`~/.config/opencode/skills`. It holds the folders `gt-plugin/` and `gui-toolkit/`.
+`~/.config/opencode/skills`. It holds the folder `gui-toolkit/`.
 
 ## Install them in Claude Code
 

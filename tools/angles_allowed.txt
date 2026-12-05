@@ -4,6 +4,5 @@
 # "<dir>/<file>  # why"
 exif/exif.fm  # a photo's GPS place: EXIF stores degrees, minutes and seconds, and every map speaks in degrees
 image/resize.fm  # the Lanczos kernel's π (sin(πx) / πx): a formula, not an angle
-js/b_number.fm  # JavaScript's Math.PI: the language's constant
 ui/color_step.fm  # CSS colour text: a hue is written in deg, grad, rad or turn, and stepped in the unit it is written in
 render/render.fm  # the gradient table the shaders read: a conic's start in radians (the HLSL is compiled, and rebuilt on Windows only)

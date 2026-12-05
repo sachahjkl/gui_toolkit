@@ -166,8 +166,8 @@ program of that name earlier on the PATH. On other systems, `system_program` ret
   (`TEST262_QJS_VERSION`), unchanged, from its release source. A file is written only when it differs, so two runs can
   share `dir`.
 
-The archives and QuickJS-ng's source stay in `dir`. `tk js_test262` (the toolkit's native judge) and Wren's runner of its
-Wasm image call it, so both judge against the same suite and the same reference.
+The archives and QuickJS-ng's source stay in `dir`. Wren's runner of its
+Wasm image calls it to judge against the pinned suite and reference.
 
 The tests (`odin test src/toolbox`) run without a network: the hashes, `env_with`, a run with a log and a time limit, a
 capture in another folder and environment, a pinned file kept, a `file:` URL downloaded, and a wrong SHA-256 refused.
@@ -335,16 +335,14 @@ it does not take. Only `tool_main` turns it into the process's exit code: 0, 1 a
 `<tool> <command>: why`. `ended(ok) -> Exit` is `.Done` or `.Failed` for a step that said why itself.
 `command_find(commands, name)` and `args_check(command, args)` are the dispatcher's steps.
 
-`generated_files(root, files, check, command = "") -> string` writes each `[path from root, text]` of a tool's files
-made from a declaration (a program's `app.d.ts` and its reference page, `plugin_api.app_module_dts`), only those that
-changed; with `check` it writes nothing and says which differ, `command` named as the way to make them again. `tk
-plugin_api` uses it for the toolkit's own `gt.d.ts`.
+`generated_files(root, files, check, command = "") -> string` writes each `[path from root, text]` of a tool's generated
+files, only those that changed; with `check` it writes nothing and says which differ, `command` named as the way to make
+them again.
 
 ```odin
-{name = "app_api", usage = "[-check]: app.d.ts and app-api.md from the module's declaration", run = proc(args: []string) -> cli.Exit {
-	m := my_app_module.declaration()
-	files := [][2]string{{"plugin-api/app.d.ts", plugin_api.app_module_dts(&m)}, {"app-api.md", plugin_api.app_module_markdown(&m)}}
-	return toolbox.done(toolbox.generated_files(".", files, toolbox.has_flag(args, "check"), "mytool app_api"))
+{name = "gen_docs", usage = "[-check]: generated files from declarations", run = proc(args: []string) -> cli.Exit {
+	files := [][2]string{{"generated/api.md", build_markdown()}}
+	return toolbox.done(toolbox.generated_files(".", files, toolbox.has_flag(args, "check"), "mytool gen_docs"))
 }},
 ```
 

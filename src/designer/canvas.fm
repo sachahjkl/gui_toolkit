@@ -58,9 +58,9 @@ canvas_overlay :: proc(sess: ^Session, state: ^ui.State = nil) {
 
 	// Commit any active handle drag once the left mouse button is released.
 	if sess.drag_active && !(.Left in s.buttons_down) {
-		session_push_undo(sess, sess.drag_before)
-		sess.drag_before = {}
+		_ = session_commit_field_edit(sess, sess.drag_field)
 		sess.drag_active = false
+		sess.drag_field = -1
 		sess.active_handle_field = -1
 	}
 
@@ -289,10 +289,6 @@ handle_knob :: proc(
 		if !p.taken {
 			p.taken = true
 			p.start_val = cur_val
-			if !sess.drag_active {
-				sess.drag_active = true
-				sess.drag_before = snapshot_capture(sess, os.heap_allocator())
-			}
 		}
 		sess.active_handle_field = field_idx
 		delta_px := sig.drag_delta.x * dx_weight + sig.drag_delta.y * dy_weight
@@ -301,6 +297,8 @@ handle_knob :: proc(
 		if math.absolute(next_val - cur_val) > 1e-6 {
 			write_scalar_field(sess, field_idx, next_val)
 			cur_val = next_val
+			sess.drag_active = true
+			sess.drag_field = field_idx
 			session_mark_dirty(sess)
 		}
 		return true, cur_val

@@ -157,8 +157,7 @@ focus loses it on that first frame shown, not before.
 A view whose content waits for an answer (a source's, a worker's) calls `view_not_ready(v)` in its build: its dialog,
 or its internal window, stays unseen, built at each frame, until a build no longer calls it, for 100 ms at most from its
 opening. A content that came later than that, or that changed size, calls `view_refit(v)`: an internal window the person
-did not resize takes the height of what is in it again (one build as tall as its content, then that height). A plugin's
-view does both with its first list (docs/plugins.md). The palette
+did not resize takes the height of what is in it again (one build as tall as its content, then that height). The palette
 does so until the ranking of its question has seen every source's answer, so it appears with its rows. A dialog shown
 is not hidden again. `view_size` with another size before the dialog shows holds it too: the first frame drawn has the
 size asked. The toolkit's dialogs that a key summons are `quick`: the palette, the shortcuts' sheet, a prompt, the file

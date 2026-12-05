@@ -6,14 +6,12 @@
 //   -zip:<file>    the same skills as a zip, <skill>/ at its root (tk demos writes gt-skills.zip for the release)
 //   -check         reads and checks them, writes nothing (ci)
 // The checks: each skill of SKILLS has its folder and each folder its skill; the frontmatter has a name (the folder's)
-// and a description that a YAML reader takes as written; each `references/<file>` the text names has a source; the
-// level that gt-plugin names ("API level <n>") is PLUGIN_API_LEVEL.
+// and a description that a YAML reader takes as written; each `references/<file>` the text names has a source.
 
 #import "formula:json"
 fmt :: #import "formula:format"
 #import "formula:os"
 #import "formula:slice"
-#import "formula:strconv"
 #import "formula:strings"
 archive :: #import "../../src/archive"
 toolbox :: #import "../../src/toolbox"
@@ -24,26 +22,16 @@ SKILLS_DIR :: "skills"
 // The toolkit's version, the catalog's version of every skill: opencode downloads a skill again when it changes.
 SKILLS_VERSION_SOURCE :: "src/ui/version.fm"
 SKILLS_ZIP_NAME :: "gt-skills.zip"
-// What a skill writes to name the plugin API's level: the check compares the number after it with PLUGIN_API_LEVEL.
-SKILLS_LEVEL_FORM :: "API level "
 // Claude Code and opencode both cut a longer description.
 SKILLS_DESCRIPTION_MAX :: 1024
 
 Skill_Def :: struct {
-	name:        string,
-	names_level: bool,   // its SKILL.md says the plugin API's level, in SKILLS_LEVEL_FORM
+	name: string,
 }
 
 // The skills, in the catalog's order. A folder of skills/ that is not here is an error: a skill is published on purpose.
-SKILLS :: [2]Skill_Def{
-	{name = "gt-plugin", names_level = true},
+SKILLS :: [1]Skill_Def{
 	{name = "gui-toolkit"},
-}
-
-// A reference that is not a page of docs/ and its source. Every other `references/<name>.md` is docs/<name>.md; a name
-// with neither is an error.
-SKILL_SOURCES :: [1][2]string{
-	{"gt.d.ts", "plugin-api/gt.d.ts"},
 }
 
 // A file of a skill: its path in the skill's folder ('/' between its parts) and its bytes.
@@ -82,8 +70,6 @@ run_skills :: proc(args: []string) -> string {
 skills_read :: proc(root, skills_dir: string) -> (skills: []Skill, version: string, why: string) {
 	version, why = toolkit_version(root)
 	if why != "" { return }
-	level: int
-	if level, why = plugin_api_level(root); why != "" { return }
 
 	defs := SKILLS
 	entries, err := os.read_directory_entries_err(context.temp_allocator, skills_dir)
@@ -92,31 +78,30 @@ skills_read :: proc(root, skills_dir: string) -> (skills: []Skill, version: stri
 		if e.type != .Directory { continue }
 		known := false
 		for d in defs { known ||= d.name == e.name }
-		if !known { return nil, "", fmt.printf_alloc(context.temp_allocator, "%s/%s is not a skill of SKILLS (tools/tk/skills.odin)", fmt.value(skills_dir), fmt.value(e.name)) }
+		if !known { return nil, "", fmt.printf_alloc(context.temp_allocator, "%s/%s is not a skill of SKILLS (tools/tk/skills.fm)", fmt.value(skills_dir), fmt.value(e.name)) }
 	}
 
 	out := collections.array_alloc_make(context.temp_allocator, Skill, 0)
 	for d in defs {
 		s: Skill
-		if s, why = skill_read(root, skills_dir, d, level); why != "" { return nil, "", why }
+		if s, why = skill_read(root, skills_dir, d); why != "" { return nil, "", why }
 		collections.array_alloc_append(&out, s)
 	}
 	return collections.array_alloc_slice(&out), version, ""
 }
 
 @(private = "file")
-skill_read :: proc(root, skills_dir: string, d: Skill_Def, level: int) -> (s: Skill, why: string) {
+skill_read :: proc(root, skills_dir: string, d: Skill_Def) -> (s: Skill, why: string) {
 	path := join({skills_dir, d.name, "SKILL.md"})
 	text, ok := read_text(path)
 	if !ok { return {}, fmt.printf_alloc(context.temp_allocator, "%s cannot be read", fmt.value(path)) }
 	if why = skill_frontmatter_check(text, d.name); why != "" { return {}, fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(path), fmt.value(why)) }
-	if why = skill_level_check(text, d.names_level, level); why != "" { return {}, fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(path), fmt.value(why)) }
 
 	files := collections.array_alloc_make(context.temp_allocator, Skill_File, 0)
 	collections.array_alloc_append(&files, Skill_File{path = "SKILL.md", data = transmute([]byte)text})
 	for name in skill_references(text) {
 		source := skill_source(root, name)
-		if source == "" { return {}, fmt.printf_alloc(context.temp_allocator, "%s: references/%s has no source (SKILL_SOURCES in tools/tk/skills.odin, or docs/%s)", fmt.value(path), fmt.value(name), fmt.value(name)) }
+		if source == "" { return {}, fmt.printf_alloc(context.temp_allocator, "%s: references/%s has no source (docs/%s)", fmt.value(path), fmt.value(name), fmt.value(name)) }
 		data, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, join({root, source}))
 		if rerr != .None { return {}, fmt.printf_alloc(context.temp_allocator, "%s: references/%s: %s cannot be read: %v", fmt.value(path), fmt.value(name), fmt.value(source), fmt.value(int(rerr))) }
 		collections.array_alloc_append(&files, Skill_File{path = fmt.printf_alloc(context.temp_allocator, "references/%s", fmt.value(name)), data = data})
@@ -149,25 +134,6 @@ skill_frontmatter_check :: proc(text, folder: string) -> string {
 	return ""
 }
 
-// Each "API level <n>" of the text names PLUGIN_API_LEVEL; a skill that names the level names it once at least.
-skill_level_check :: proc(text: string, names_level: bool, level: int) -> string {
-	found := 0
-	rest := text
-	for {
-		at := strings.index_string(rest, SKILLS_LEVEL_FORM)
-		if at < 0 { break }
-		rest = rest[at + len(SKILLS_LEVEL_FORM):]
-		j := 0
-		for j < len(rest) && rest[j] >= '0' && rest[j] <= '9' { j += 1 }
-		if j == 0 { continue }
-		n, _ := strconv.parse_int(rest[:j])
-		if n != level { return fmt.printf_alloc(context.temp_allocator, "it says %s%d, the API is at level %d (PLUGIN_API_LEVEL)", fmt.value(SKILLS_LEVEL_FORM), fmt.value(n), fmt.value(level)) }
-		found += 1
-	}
-	if names_level && found == 0 { return fmt.printf_alloc(context.temp_allocator, "it does not say the API's level as %q%d", fmt.value(SKILLS_LEVEL_FORM), fmt.value(level)) }
-	return ""
-}
-
 // The files the text names as `references/<file>`, each once, in the order it names them. A name is a file of the
 // folder references/ itself: no '/' and no "..", so a catalog's paths stay inside the skill.
 skill_references :: proc(text: string) -> []string {
@@ -190,10 +156,8 @@ skill_references :: proc(text: string) -> []string {
 	return collections.array_alloc_slice(&out)
 }
 
-// The source of a reference, from the root: SKILL_SOURCES, else docs/<name> when it is a page there; "" for none.
+// The source of a reference, from the root: docs/<name> when it is a page there; "" for none.
 skill_source :: proc(root, name: string) -> string {
-	sources := SKILL_SOURCES
-	for s in sources { if s[0] == name { return s[1] } }
 	if strings.has_suffix(name, ".md") && os.path_exists(join({root, "docs", name})) { return fmt.printf_alloc(context.temp_allocator, "docs/%s", fmt.value(name)) }
 	return ""
 }
@@ -277,16 +241,6 @@ toolkit_version :: proc(root: string) -> (version: string, why: string) {
 	value := constant_value(text, "VERSION")
 	if len(value) < 3 || value[0] != '"' || value[len(value) - 1] != '"' { return "", fmt.printf_alloc(context.temp_allocator, "%s has no VERSION :: \"x.y.z\"", fmt.value(path)) }
 	return value[1:len(value) - 1], ""
-}
-
-// PLUGIN_API_LEVEL of src/plugin_api/api.fm, the level a plugin of this toolkit is written for.
-plugin_api_level :: proc(root: string) -> (level: int, why: string) {
-	path := join({root, "src", "plugin_api", "api.fm"})
-	text, ok := read_text(path)
-	if !ok { return 0, fmt.printf_alloc(context.temp_allocator, "%s cannot be read", fmt.value(path)) }
-	n, parsed := strconv.parse_int(constant_value(text, "PLUGIN_API_LEVEL"))
-	if !parsed || n < 1 { return 0, fmt.printf_alloc(context.temp_allocator, "%s has no PLUGIN_API_LEVEL :: <n>", fmt.value(path)) }
-	return n, ""
 }
 
 // The text after `NAME ::` on the line that declares it, up to a comment ("" when no line does).

@@ -2,7 +2,7 @@ name: Release
 
 # The programs and native library of a release: when `tk release` publishes a GitHub release, the examples meant to be shown
 # (tools/tk/demos.fm) are built for Windows x64 from its tag and attached to it, one zip each (tk demos), with
-# gt-runtime-windows-x64.zip and gt-skills.zip, the agent skills with that tag's references (tools/tk/skills.fm);
+# gt-skills.zip, the agent skills with that tag's references (tools/tk/skills.fm);
 # gt-file-picker for Windows and Linux (tk file_picker_package: gt-file-picker-windows-x64.zip,
 # gt-file-picker-linux-x64.tar.gz); and prebuilt gt_native static libraries with their canonical source STAMP and SHA-256
 # (gt-native-windows-x64.zip, gt-native-linux-x64.tar.gz compiled in debian:bookworm for glibc 2.36 compatibility), and

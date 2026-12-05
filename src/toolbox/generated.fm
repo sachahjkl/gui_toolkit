@@ -1,8 +1,7 @@
 #module tk_toolbox
 
-// Files a tool makes from a declaration (a program's module "app": plugin_api.app_module_dts; the toolkit's plugin
-// API: `tk plugin_api`): written when they changed, or, with `check`, compared only (a CI's way: a declaration changed
-// and its files not made again fails).
+// Files a tool generates from a declaration: written when they changed, or, with `check`, compared only (a CI check
+// fails when a declaration changed without regenerating its files).
 
 fmt :: #import "formula:format"
 #import "formula:os"

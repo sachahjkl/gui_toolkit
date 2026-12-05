@@ -23,10 +23,9 @@ vmem :: #import "formula:os"
 
 GLOBALS_WRITE :: #config(GLOBALS_WRITE, false)
 // The packages whose globals are listed, under the repository's src (tools/globals_allowed.txt names them from there).
-GLOBALS_DIRS :: [48]string{
-	"arena", "ascii", "base", "cdp", "changelog", "config", "crash", "dbus", "debug", "designer", "desktop", "devtools", "draw", "flate", "font", "fsx", "http", "i18n", "instance",
-	"js", "js/bigint", "js/datetime", "js/frontend", "js/numconv", "js/regexp", "js/unicode",
-	"json", "log", "ocr", "paint", "platform", "plugin_api", "plugins", "png", "process", "qr", "render", "shell_thumbnail", "site", "term", "terminal", "timefmt", "toolbox", "update",
+GLOBALS_DIRS :: [38]string{
+	"ascii", "base", "cdp", "changelog", "config", "crash", "dbus", "debug", "designer", "desktop", "devtools", "draw", "flate", "font", "fsx", "http", "i18n", "instance",
+	"json", "log", "ocr", "paint", "platform", "png", "process", "qr", "render", "shell_thumbnail", "site", "term", "terminal", "timefmt", "toolbox", "update",
 	"testkit", "testkit/crashsite", "testkit/session", "ui",
 }
 GLOBAL_CLASSES :: [4]string{"const", "process", "thread", "test"}

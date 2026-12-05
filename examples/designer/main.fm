@@ -7,6 +7,7 @@
 //   ./build/tk build designer
 //   ./build/designer                                   interactive window
 //   ./build/designer --demo-morphed                    live edits + AST diff preview (no disk write)
+//   ./build/designer --demo-branches                   branching undo tree demo (no disk write)
 //   ./build/designer --headless --frames=3             headless smoke check
 //   ./build/designer --theme=Glacier --light           pick a theme of ui.THEMES, light mode
 #module designer_example
@@ -109,11 +110,14 @@ App :: struct {
 	main:         host.Host,
 	devtools:     ^devtools.Server,
 	card:         Card_Style,
-	sess:         designer.Session,
-	right_width:  f32,
-	diff_height:  f32,
-	demo_morphed: bool,
-	cta_clicks:   int,
+	sess:          designer.Session,
+	history_view:  ui.History_Tree_View,
+	right_width:   f32,
+	diff_height:   f32,
+	bottom_tab:    int,
+	demo_morphed:  bool,
+	demo_branches: bool,
+	cta_clicks:    int,
 	choice:       ui.Theme_Choice,
 	shown:        ui.Theme_Shown,
 }
@@ -179,7 +183,8 @@ build :: proc(h: ^host.Host, size: host.Vec2) {
 				ui.next({width = ui.text_size(0), height = ui.pct(1)})
 				ui.build_box({.Draw_Text, .No_Text_Trunc}, "Live Canvas###stage_title")
 				ui.spacer(ui.px(math.round(10 * sc)))
-				ui.pill("stage_mode", app.demo_morphed ? "Demo Morphed" : "@(designer.Editable)", "", ui.color("accent"), {mono = true})
+				mode_pill := app.demo_branches ? "Demo Branches" : (app.demo_morphed ? "Demo Morphed" : "@(designer.Editable)")
+				ui.pill("stage_mode", mode_pill, "", ui.color("accent"), {mono = true})
 				ui.spacer(ui.fill())
 				ui.next({width = ui.text_size(0), height = ui.pct(1)})
 				if ui.tags("weak") {
@@ -253,7 +258,48 @@ build :: proc(h: ^host.Host, size: host.Vec2) {
 
 			ui.next({width = ui.fill(), height = ui.px(math.round(app.diff_height * sc)), axis = .Y})
 			if ui.column(.Start, {.Clip}, "###diff_wrap") {
-				designer.code_preview(&app.sess)
+				if ui.dense_scope() {
+					em := ui.font_size()
+					gap := ui.dense_gap()
+					pad := math.round(em * 0.55)
+					n_nodes := designer.session_history_count(&app.sess)
+					n_branches := designer.session_history_branches(&app.sess)
+					hist_label := fmt.printf_alloc(
+						context.temp_allocator,
+						"History Tree (%d · %d %s)",
+						fmt.value(n_nodes),
+						fmt.value(n_branches),
+						fmt.value(n_branches == 1 ? "branch" : "branches"),
+					)
+
+					ui.next({width = ui.fill(), height = ui.px(math.round(em * 2.25)), axis = .X, cross = .Center, bg = ui.color("well")})
+					if ui.row(.Center, {.Draw_Background, .Draw_Side_Bottom, .Draw_Side_Top}, "###bottom_pane_hdr") {
+						ui.spacer(ui.px(pad))
+						_ = ui.segmented("###bottom_tabs", []string{"Source Morph", hist_label}, &app.bottom_tab)
+						ui.spacer(ui.fill())
+						if app.bottom_tab == 0 {
+							dirty_n := designer.session_dirty_count(&app.sess)
+							if dirty_n > 0 {
+								lbl := dirty_n == 1 ? "1 edit" : fmt.printf_alloc(context.temp_allocator, "%d edits", fmt.value(dirty_n))
+								ui.pill("morph_dirty", lbl, lucide.PENCIL, ui.hue(.Yellow))
+							} else {
+								ui.pill("morph_clean", "Synced", lucide.CHECK, ui.hue(.Green))
+							}
+						} else {
+							ui.next({width = ui.text_size(0), height = ui.pct(1)})
+							if ui.tags("weak") {
+								ui.build_box({.Draw_Text, .No_Text_Trunc}, "Click jump · Right-click prune###hist_hint")
+							}
+						}
+						ui.spacer(ui.px(pad))
+						_ = gap
+					}
+				}
+				if app.bottom_tab == 0 {
+					designer.code_preview(&app.sess, show_header = false)
+				} else {
+					designer.history_panel(&app.sess, &app.history_view)
+				}
 			}
 		}
 	}
@@ -408,10 +454,7 @@ metric_chip :: proc(id, k, v: string, tint: ui.Color, sc: f32) {
 }
 
 apply_demo_morph :: proc(app: ^App) {
-	// Record initial state in undo stack, then apply visible live edits and compute AST diff in memory.
-	before := designer.snapshot_capture(&app.sess, os.heap_allocator())
-	designer.session_push_undo(&app.sess, before)
-
+	// Apply visible live edits, commit to the undo tree, and compute the AST diff in memory.
 	app.card.width = 456
 	app.card.height = 316
 	app.card.padding = 28
@@ -422,15 +465,53 @@ apply_demo_morph :: proc(app: ^App) {
 	designer.session_set_string_field(&app.sess, 8, "Formula Live Designer")
 	designer.session_set_string_field(&app.sess, 10, "Ship Native UI")
 
+	_ = designer.session_commit_edit(&app.sess, "Demo morph", "456 × 316 · Coral")
 	designer.session_set_source_snapshot(&app.sess, EMBEDDED_SOURCE)
-	designer.session_mark_dirty(&app.sess)
 	designer.session_refresh_preview(&app.sess)
+}
+
+apply_demo_branches :: proc(app: ^App) {
+	// Branch 1: Widen -> Coral accent.
+	app.card.width = 456
+	app.card.height = 304
+	_ = designer.session_commit_edit(&app.sess, "Widen 456", "456 × 304 px")
+
+	app.card.accent = {0.92, 0.38, 0.32, 1}
+	app.card.badge_tone = {0.34, 0.64, 0.98, 1}
+	coral_id := designer.session_commit_edit(&app.sess, "Coral accent", "#EB6152")
+
+	// Undo back to Widen 456, then fork an alternate Emerald compact direction.
+	_ = designer.session_undo(&app.sess)
+	app.card.width = 356
+	app.card.padding = 18
+	app.card.accent = {0.16, 0.72, 0.52, 1}
+	app.card.badge_tone = {0.95, 0.72, 0.24, 1}
+	_ = designer.session_commit_edit(&app.sess, "Emerald compact", "356 px · #29B885")
+
+	app.card.radius = 8
+	_ = designer.session_commit_edit(&app.sess, "Radius 8 px", "sharp corners")
+
+	// Jump back to Coral accent and continue polishing the active branch.
+	_ = designer.session_jump(&app.sess, coral_id)
+	app.card.alignment = .Center
+	app.card.radius = 22
+	_ = designer.session_commit_edit(&app.sess, "Center align", "centered · r 22 px")
+
+	designer.session_set_string_field(&app.sess, 8, "Formula Live Designer")
+	designer.session_set_string_field(&app.sess, 10, "Ship Native UI")
+	_ = designer.session_commit_edit(&app.sess, "Hero copy", "title & CTA")
+
+	designer.session_set_source_snapshot(&app.sess, EMBEDDED_SOURCE)
+	designer.session_refresh_preview(&app.sess)
+	app.bottom_tab = 1
+	app.diff_height = 310
 }
 
 main :: proc() {
 	frames := -1
 	headless := false
 	demo_morphed := false
+	demo_branches := false
 	app := memory.allocator_new(context.allocator, App)
 	defer memory.allocator_free_ptr(context.allocator, app)
 	app.choice = {name = "Graphite", mode = .Dark, finish = .Flat}
@@ -440,15 +521,17 @@ main :: proc() {
 	for a in os.args[1:] {
 		switch {
 		case strings.has_prefix(a, "--frames="): frames, _ = strconv.parse_int(a[len("--frames="):])
-		case a == "--headless":     headless = true
-		case a == "--demo-morphed": demo_morphed = true
-		case a == "--light":        app.choice.mode = .Light
+		case a == "--headless":      headless = true
+		case a == "--demo-morphed":  demo_morphed = true
+		case a == "--demo-branches": demo_branches = true
+		case a == "--light":         app.choice.mode = .Light
 		case strings.has_prefix(a, "--theme="): app.choice.name = a[len("--theme="):]
 		}
 	}
 
 	app.card = DEFAULT_CARD
 	app.demo_morphed = demo_morphed
+	app.demo_branches = demo_branches
 
 	if !host.host_open(&app.main, &app.shared, {title = "Live Designer", size = WINDOW_SIZE, headless = headless}, build, app) {
 		os.exit_process(1)
@@ -456,10 +539,13 @@ main :: proc() {
 	defer host.host_close(&app.main)
 
 	h := &app.main
-	// In `--demo-morphed` mode we seed from `EMBEDDED_SOURCE` in memory and never touch disk.
-	designer.session_init(&app.sess, CARD_SCHEMA, &app.card, ui_state = &h.state, auto_load = !demo_morphed)
+	// In demo modes we seed from `EMBEDDED_SOURCE` in memory and never touch disk.
+	demo_mode := demo_morphed || demo_branches
+	designer.session_init(&app.sess, CARD_SCHEMA, &app.card, ui_state = &h.state, auto_load = !demo_mode)
 	defer designer.session_destroy(&app.sess)
-	if demo_morphed {
+	if demo_branches {
+		apply_demo_branches(app)
+	} else if demo_morphed {
 		apply_demo_morph(app)
 	}
 

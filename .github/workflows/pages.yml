@@ -9,7 +9,6 @@ on:
       - "site/**"
       - "CHANGELOG.md"
       - "docs/**"
-      - "plugin-api/**"
       - "skills/**"
       - "tools/tk/**"
       - "src/site/**"

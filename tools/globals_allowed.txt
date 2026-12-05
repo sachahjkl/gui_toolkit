@@ -21,7 +21,6 @@ fsx/fsx_windows.fm temp_lock process  # guards the temporary folder's form kept 
 fsx/fsx_windows.fm temp_kept_named process  # the name of the temporary folder its kept form is of (locked)
 fsx/fsx_windows.fm temp_kept_form process  # the temporary folder's long form, read on the disk once per name (locked)
 changelog/changelog.fm TYPE_NAMES const  # Keep a Changelog's types, a table
-plugins/page.fm PAGE_TAGS const  # the words the palette finds the Plugins page by, a table
 config/config_test.fm DEFS test
 config/export_test.fm EXPORT_DEFS test
 config/search_test.fm SEARCH_DEFS test
@@ -155,107 +154,6 @@ i18n/i18n.fm generation process  # counts the changes of language (atomic): a ca
 i18n/i18n.fm cache thread  # the address of a literal to its entry, per thread (tr is contextless and takes no lock)
 instance/instance_linux.fm owners_mu process  # the instance owners started in the process (locked: owners_mu)
 instance/instance_linux.fm owners process  # the instance owners started in the process (locked: owners_mu)
-js/atoms_table.fm predef_atom_text const  # the predefined atoms' text in quickjs-atom.h's order, a table
-js/b_global.fm uri_reserved const  # ECMAScript's uriReserved set, a table
-js/b_global.fm uri_unescaped_extra const  # the marks of ECMAScript's uriUnescaped set, a table
-js/b_iterator.fm BUILTIN_FROM_ASYNC const  # the bytecode of Array.fromAsync, compiled in (#load), only read
-js/b_iterator.fm BUILTIN_ZIP const  # the bytecode of Iterator.zip, compiled in (#load), only read
-js/b_iterator.fm BUILTIN_ZIP_KEYED const  # the bytecode of Iterator.zipKeyed, compiled in (#load), only read
-js/b_string.fm html_table const  # Annex B's HTML methods: name, tag, attribute, a table
-js/b_typed.fm elem_size const  # each typed array element's size, a table
-js/b_typed.fm elem_names const  # each typed array's constructor name, a table
-js/b_typed.fm atomics_lock process  # a spin lock (atomic) around Atomics on a SharedArrayBuffer: one for the process, so that agents on any thread exclude each other
-js/b_typed.fm B64 const  # base64's alphabet (RFC 4648), a table
-js/b_typed.fm B64URL const  # base64url's alphabet (RFC 4648), a table
-js/opcodes.fm opcode_info const  # each opcode's size, stack effect and format, a table
-js/serialize.fm LAZY_CODE const  # the one instruction of a function not read yet: its address marks it, never written
-js/value.fm TRUE const  # the value true, never written
-js/value.fm FALSE const  # the value false, never written
-js/bigint/strconv.fm digit_chars const  # the digits of radixes 2 to 36, a table
-js/datetime/datetime.fm month_days const  # the days of each month, a table
-js/datetime/datetime.fm month_names const  # the months' short names, a table
-js/datetime/datetime.fm day_names const  # the days' short names, a table
-js/datetime/parse.fm js_tzabbr const  # the time zone abbreviations Date.parse knows, a table
-js/frontend/atoms.fm PREDEFINED_ATOMS const  # the predefined atoms in quickjs-atom.h's order, a table
-js/frontend/js_defs.fm A_using const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_length const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_name const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_eval const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_prototype const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_constructor const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_value const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_get const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_set const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_of const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A___proto__ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_undefined const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_arguments const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A__eval_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A__ret_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A__var_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A__arg_var_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A__with_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A__using_dispose_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_use const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_dispose const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_disposeAsync const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_target const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_concat const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_done const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_next const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_raw const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_new_target const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_this_active_func const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_home_object const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_computed_field const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_static_computed_field const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_class_fields_init const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_brand const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_hash_constructor const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_as const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_from const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_meta const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A__default_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A__star_ const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_async const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_default const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_return const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_function const  # a predefined atom's number, found in PREDEFINED_ATOMS once at start (@(init)): the same for every runtime
-js/frontend/js_defs.fm A_ECMAScript_ignore const  # never written: it stays the null atom (0), and no code reads it
-js/frontend/js_regexp.fm reop_size const  # each regexp opcode's size, a table
-js/frontend/js_regexp.fm re_gc_names const  # the General_Category values \p{} takes, a table
-js/frontend/js_regexp.fm re_script_names const  # the Script values \p{} takes, a table
-js/frontend/js_regexp.fm re_prop_names const  # the binary properties \p{} takes, a table
-js/frontend/js_regexp.fm re_sequence_prop_names const  # the properties of strings \p{} takes (v flag), a table
-js/frontend/opcodes.fm op_info const  # each opcode's size, stack effect and format, a table
-js/frontend/opcodes.fm temp_op_info const  # each temporary opcode's size and format, a table
-js/frontend/settings.fm PREFS const  # the front-end's preference definitions, a table (config.register copies them)
-js/numconv/dtoa.fm pow5_table const  # a table of the number conversions (QuickJS's dtoa)
-js/numconv/dtoa.fm pow5h_table const  # a table of the number conversions (QuickJS's dtoa)
-js/numconv/dtoa.fm pow5_inv_table const  # a table of the number conversions (QuickJS's dtoa)
-js/numconv/dtoa.fm mul_log2_radix_table const  # a table of the number conversions (QuickJS's dtoa)
-js/numconv/dtoa.fm digits_per_limb_table const  # a table of the number conversions (QuickJS's dtoa)
-js/numconv/dtoa.fm radix_base_table const  # a table of the number conversions (QuickJS's dtoa)
-js/numconv/dtoa.fm dtoa_max_digits_table const  # a table of the number conversions (QuickJS's dtoa)
-js/numconv/dtoa.fm atod_max_digits_table const  # a table of the number conversions (QuickJS's dtoa)
-js/numconv/dtoa.fm max_exponent const  # a table of the number conversions (QuickJS's dtoa)
-js/numconv/dtoa.fm min_exponent const  # a table of the number conversions (QuickJS's dtoa)
-js/regexp/settings.fm PREFS const  # the regexp engine's preference definitions, a table (config.register copies them)
-js/unicode/settings.fm PREFS const  # the Unicode data's preference definition, a table (config.register copies it)
-js/unicode/tables_generated.fm general_category_tables const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm binary_prop_tables const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm script_tables const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm script_ext_tables const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm simple_fold_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm full_fold_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm special_lower_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm special_upper_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm simple_upper_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm simple_lower_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm decomp_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm combining_class_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm compose_table const  # generated from the pinned UCD (tools/js_unicode_gen), a table
-js/unicode/tables_generated.fm sequence_prop_tables const  # generated from the pinned UCD (tools/js_unicode_gen), a table
 ocr/ocr.fm LANGUAGE_CODES const  # a table: ISO 639-1 to Tesseract's codes
 ocr/ocr_linux.fm tess process  # a library of the system, loaded once (sync.Once), then only read
 ocr/ocr_linux.fm tess_once process  # a library of the system, loaded once (sync.Once), then only read

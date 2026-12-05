@@ -343,13 +343,11 @@ DEFAULT_SAMPLE :: Sample_Card{
 	testing.expect(t, sess.has_disk_hash, "initial async load populated BLAKE3 hash")
 	testing.expect(t, sess.sync_state == .Clean, "initial state is Clean")
 
-	// Edit with undo snapshot.
-	before := designer.snapshot_capture(&sess, os.heap_allocator())
+	// Edit with undo tree commit.
 	card.width = 420
 	card.align = .Right
 	designer.session_set_string_field(&sess, 6, "Beta")
-	designer.session_push_undo(&sess, before)
-	designer.session_mark_dirty(&sess)
+	_ = designer.session_commit_edit(&sess, "Edit Beta", "width 420")
 	designer.session_poll(&sess)
 
 	testing.expect(t, sess.sync_state == .Dirty, "state transitions to Dirty")
@@ -385,4 +383,77 @@ DEFAULT_SAMPLE :: Sample_Card{
 
 	still_disk, ok2 := fsx.read_all(src_path, context.temp_allocator)
 	testing.expect(t, ok2 && strings.contains(string(still_disk), "// external edit"), "conflict leaves external edit untouched on disk")
+}
+
+@(test)
+session_branching_history_undo_jump_and_prune :: proc(t: ^testing.T) {
+	initial_src := `#module demo
+
+DEFAULT_SAMPLE :: Sample_Card{
+	width    = 360,
+	height   = 240,
+	radius   = 12,
+	padding  = 20,
+	accent   = {0.25, 0.55, 0.95, 1},
+	elevated = true,
+	title    = "Alpha",
+	align    = .Left,
+}
+`
+	card := Sample_Card{
+		width    = 360,
+		height   = 240,
+		radius   = 12,
+		padding  = 20,
+		accent   = {0.25, 0.55, 0.95, 1},
+		elevated = true,
+		title    = "Alpha",
+		align    = .Left,
+	}
+
+	sess: designer.Session
+	designer.session_init(&sess, SAMPLE_SCHEMA, &card, auto_load = false)
+	defer designer.session_destroy(&sess)
+	designer.session_set_source_snapshot(&sess, initial_src)
+
+	testing.expect(t, designer.session_history_count(&sess) == 1, "initial root node exists")
+	testing.expect(t, designer.session_history_branches(&sess) == 1, "initial single branch")
+
+	// Branch A: Widen -> Coral.
+	card.width = 456
+	widen_id := designer.session_commit_edit(&sess, "Widen 456", "456 px")
+	card.accent = {0.92, 0.38, 0.32, 1}
+	designer.session_set_string_field(&sess, 6, "Coral Hero")
+	coral_id := designer.session_commit_edit(&sess, "Coral accent", "#EB6152")
+	designer.session_poll(&sess)
+	testing.expect(t, strings.contains(sess.last_diff, `+	title    = "Coral Hero",`), "branch A diff reflects Coral Hero")
+
+	// Undo back to Widen 456, then fork Branch B (Emerald compact) without losing Coral!
+	testing.expect(t, designer.session_undo(&sess), "undo to Widen 456")
+	testing.expect(t, sess.history.current == widen_id && card.width == 456 && card.title == "Alpha", "restored Widen 456")
+
+	card.width = 340
+	card.radius = 8
+	designer.session_set_string_field(&sess, 6, "Emerald Compact")
+	emerald_id := designer.session_commit_edit(&sess, "Emerald compact", "340 px")
+	designer.session_poll(&sess)
+
+	testing.expect(t, designer.session_history_count(&sess) == 4, "all 4 nodes preserved across fork")
+	testing.expect(t, designer.session_history_branches(&sess) == 2, "two distinct branches exist")
+	testing.expect(t, strings.contains(sess.last_diff, `+	title    = "Emerald Compact",`), "branch B diff reflects Emerald Compact")
+	testing.expect(t, strings.contains(sess.last_diff, `+	radius   = 8,`), "branch B diff reflects radius 8")
+
+	// Jumping back to the abandoned Coral branch restores its exact struct fields and AST diff!
+	testing.expect(t, designer.session_jump(&sess, coral_id), "jump to preserved Coral branch")
+	testing.expect(t, card.width == 456 && card.radius == 12 && card.title == "Coral Hero", "exact Coral branch struct restored")
+	testing.expect(t, strings.contains(sess.last_diff, `+	width    = 456,`), "Coral AST diff restored")
+	testing.expect(t, strings.contains(sess.last_diff, `+	title    = "Coral Hero",`), "Coral string diff restored")
+
+	// Pruning refuses root and strict ancestor (widen_id), but succeeds on sibling emerald_id.
+	testing.expect(t, !designer.session_prune(&sess, sess.history.root), "cannot prune root")
+	testing.expect(t, !designer.session_prune(&sess, widen_id), "cannot prune ancestor of current")
+	testing.expect(t, designer.session_prune(&sess, emerald_id), "prune sibling branch succeeds")
+	testing.expect(t, designer.session_history_count(&sess) == 3, "node count drops to 3 after prune")
+	testing.expect(t, designer.session_history_branches(&sess) == 1, "branch count drops to 1 after prune")
+	testing.expect(t, !designer.session_jump(&sess, emerald_id), "pruned branch is no longer reachable")
 }

@@ -15,8 +15,8 @@ DEMOS :: [11]string{"hello", "fidget", "todo", "transforms", "effects", "panes",
 
 DEMOS_OUT_DEFAULT :: "build/demos"
 
-// demos [-out:dir]: every demo built as `tk build <demo>` builds it, without the devtools endpoint, each in <dir>/<demo>-windows-x64.zip,
-// then gt-runtime-windows-x64.zip and gt-skills.zip (skills.odin). A demo's zip holds the
+// demos [-out:dir]: every demo built as `tk build <demo>` builds it, without the devtools endpoint, each in <dir>/<example>-windows-x64.zip,
+// then gt-skills.zip (skills.odin). A demo's zip holds the
 // exe alone: on Windows a demo needs nothing beside it (Direct3D 12 and DirectWrite are the system's, the Agility SDK's runtime is embedded, the native library is not
 // linked by default, the icons are in the .rc, transforms #loads its picture, what docking writes it makes itself).
 run_demos :: proc(args: []string) -> string {
@@ -37,46 +37,9 @@ run_demos :: proc(args: []string) -> string {
 		if zerr := archive.zip_end(&w); zerr != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written: %v", fmt.value(zip), fmt.value((proc "contextless" (_v: archive.Error) -> string { #partial switch _v { case .None: return "None"; case .Unreadable: return "Unreadable"; case .Not_An_Archive: return "Not_An_Archive"; case .Bad_Data: return "Bad_Data"; case .Unsupported: return "Unsupported"; case .Not_Found: return "Not_Found"; case .Too_Large: return "Too_Large"; case .Unsafe_Name: return "Unsafe_Name"; }; return "" })(zerr))) }
 		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "packed %s\n", fmt.value(zip)))
 	}
-	if why := pack_runtime(root, out); why != "" { return why }
 	// (the agent skills of this release beside its programs: their references are this tag's docs)
 	skills := join({out, SKILLS_ZIP_NAME})
 	if why := skills_zip(root, skills); why != "" { return fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(skills), fmt.value(why)) }
 	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "packed %s\n", fmt.value(skills)))
-	return ""
-}
-
-// gt-runtime-windows-x64.zip: gt-runtime.exe and the JavaScript demos beside it (examples/js/<demo> as js/<demo>), so that
-// `gt-runtime js\todo` runs one where the zip was opened. (The release job runs on Windows: no Linux archive yet.)
-@(private = "file")
-pack_runtime :: proc(root, out: string) -> string {
-	if why := build_app(root, "gt-runtime", false); why != "" { return why }
-	exe_name := fmt.printf_alloc(context.temp_allocator, "gt-runtime%s", fmt.value(EXE))
-	exe, err := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, join({root, "build", exe_name}))
-	if err != .None { return fmt.printf_alloc(context.temp_allocator, "build/%s cannot be read: %v", fmt.value(exe_name), fmt.value(int(err))) }
-	zip := join({out, "gt-runtime-windows-x64.zip"})
-	w: archive.Zip_Writer
-	archive.zip_begin(&w, zip)
-	archive.zip_add(&w, exe_name, exe, mode = 0o755)
-	if why := zip_folder(&w, join({root, "examples", "js"}), "js"); why != "" { return why }
-	if zerr := archive.zip_end(&w); zerr != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be written: %v", fmt.value(zip), fmt.value((proc "contextless" (_v: archive.Error) -> string { #partial switch _v { case .None: return "None"; case .Unreadable: return "Unreadable"; case .Not_An_Archive: return "Not_An_Archive"; case .Bad_Data: return "Bad_Data"; case .Unsupported: return "Unsupported"; case .Not_Found: return "Not_Found"; case .Too_Large: return "Too_Large"; case .Unsafe_Name: return "Unsafe_Name"; }; return "" })(zerr))) }
-	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "packed %s\n", fmt.value(zip)))
-	return ""
-}
-
-// Every file under `dir`, as `prefix`/<its path under dir> (with '/', as a zip names them).
-@(private = "file")
-zip_folder :: proc(w: ^archive.Zip_Writer, dir, prefix: string) -> string {
-	entries, err := os.read_directory_entries_err(context.temp_allocator, dir)
-	if err != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be read: %v", fmt.value(dir), fmt.value(int(err))) }
-	for e in entries {
-		name := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(prefix), fmt.value(e.name))
-		if e.type == .Directory {
-			if why := zip_folder(w, e.fullpath, name); why != "" { return why }
-			continue
-		}
-		data, rerr := (proc(allocator: Allocator, path: string) -> ([]u8, os.Error) { file, opened := os.file_open_handle(path, {.Read}); if !opened do return nil, .IO_Error; defer _ = os.file_close_handle(&file); out := collections.array_alloc_make(allocator, u8); chunk: [4096]u8; for { n, read_ok := os.file_read_handle(&file, chunk[:]); if !read_ok { collections.array_alloc_destroy(&out); return nil, .IO_Error }; if n == 0 do break; if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, .IO_Error } }; return collections.array_alloc_slice(&out), .None })(context.temp_allocator, e.fullpath)
-		if rerr != .None { return fmt.printf_alloc(context.temp_allocator, "%s cannot be read: %v", fmt.value(e.fullpath), fmt.value(int(rerr))) }
-		archive.zip_add(w, name, data)
-	}
 	return ""
 }
